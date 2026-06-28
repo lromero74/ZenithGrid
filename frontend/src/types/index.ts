@@ -190,6 +190,7 @@ export interface Trade {
   trade_type: string;
   order_id: string | null;
   dca_levels?: number;   // how many SO levels this trade covers (>1 for a cascade)
+  trigger_reason?: string | null;  // why this order fired (null for pre-v3.15.1 trades)
 }
 
 export interface Signal {

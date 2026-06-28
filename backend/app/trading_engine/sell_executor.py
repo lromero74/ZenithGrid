@@ -367,6 +367,7 @@ async def _create_sell_trade_record(
     position.btc_usd_price_at_close = btc_usd_price_at_close
     position.profit_usd = profit_usd
     trigger_reason = (signal_data or {}).get("exit_trigger_reason") or position.exit_reason or "Automated exit"
+    trade.trigger_reason = trigger_reason
     record_exit_provenance(position, trigger_reason, order_id)
 
     # CRITICAL: Commit trade and position close IMMEDIATELY

@@ -174,6 +174,25 @@ class TestExecuteBuy:
         db.commit.assert_awaited()
 
     @pytest.mark.asyncio
+    async def test_buy_records_trigger_reason_from_signal_data(self):
+        """The executed trade captures the trigger_reason carried in signal_data."""
+        db = _make_db()
+        trade = await execute_buy(
+            db=db,
+            exchange=_make_exchange(),
+            trading_client=_make_trading_client(),
+            bot=_make_bot(),
+            product_id="ETH-USD",
+            position=_make_position(),
+            quote_amount=100.0,
+            current_price=3000.0,
+            trade_type="initial",
+            signal_data={"trigger_reason": "RSI(14) < 30 on 15m"},
+        )
+        assert trade is not None
+        assert trade.trigger_reason == "RSI(14) < 30 on 15m"
+
+    @pytest.mark.asyncio
     async def test_buy_updates_average_price(self):
         """When adding to an existing position, average buy price is recalculated."""
         db = _make_db()

@@ -618,7 +618,10 @@ async def _execute_buy_trade(
                         "signal": signal_data,
                     }
 
-            # LONG ORDER: Buy BTC with USD (existing logic)
+            # LONG ORDER: Buy BTC with USD (existing logic). Carry the buy reason
+            # into signal_data so the executed trade records why it fired
+            # (entry signal for a base order, price-deviation for a safety order).
+            buy_signal_data = {**(signal_data or {}), "trigger_reason": buy_reason}
             trade = await execute_buy(
                 db=db,
                 exchange=exchange,
@@ -629,7 +632,7 @@ async def _execute_buy_trade(
                 quote_amount=quote_amount,
                 current_price=current_price,
                 trade_type=trade_type,
-                signal_data=signal_data,
+                signal_data=buy_signal_data,
                 commit_on_error=not is_new_position,  # Don't commit errors for base orders
             )
 
