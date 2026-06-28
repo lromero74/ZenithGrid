@@ -110,6 +110,7 @@ async def _create_short_sell_trade_record(
     actual_price: float,
     trade_type: str,
     fee_quote: float = 0.0,
+    trigger_reason: Optional[str] = None,
 ) -> Trade:
     """
     Create Trade record and update position's short tracking fields.
@@ -139,6 +140,7 @@ async def _create_short_sell_trade_record(
         trade_type=trade_type,
         order_id=order_id,
         fee_quote=fee_quote,
+        trigger_reason=trigger_reason,
     )
 
     db.add(trade)
@@ -451,6 +453,7 @@ async def execute_sell_short(
         actual_price=actual_price,
         trade_type=trade_type,
         fee_quote=fee_quote,
+        trigger_reason=signal_data.get("trigger_reason") if signal_data else None,
     )
 
     # === NON-CRITICAL OPERATIONS BELOW ===
