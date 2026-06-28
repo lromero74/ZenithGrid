@@ -16,6 +16,9 @@ from sqlalchemy.orm import selectinload
 
 from app.exchange_clients.base import ExchangeClient
 from app.models import Bot, Position
+from app.strategies.safety_order_calculator import (
+    calculate_safety_order_size, resolve_fixed_base_order_size,
+)
 
 
 def calculate_expected_position_budget(config: dict, aggregate_value: float) -> float:
@@ -78,38 +81,16 @@ def calculate_expected_position_budget(config: dict, aggregate_value: float) -> 
     if base_order_type in ["fixed", "fixed_btc", "fixed_usd"] and max_safety_orders > 0:
         total_expected = 0.0
 
-        # Get base order size
-        # IMPORTANT: Match the logic in calculate_base_order_size() - prioritize base_order_btc over base_order_fixed
-        base_order_btc = config.get("base_order_btc", 0.0001)
-        base_order_fixed = config.get("base_order_fixed", 0.001)
-
-        # Use base_order_btc if it's explicitly set (not default) or if order_type is "fixed_btc"
-        if base_order_type == "fixed_btc" or (base_order_btc != 0.0001 and base_order_btc < base_order_fixed):
-            base_order_size = base_order_btc
-        else:
-            base_order_size = base_order_fixed
-        # Exchange-specific minimums are enforced by order_validation at execution time
+        # Get base order size via the single source of truth (btc-vs-fixed selection).
+        # Exchange-specific minimums are enforced by order_validation at execution time.
+        base_order_size = resolve_fixed_base_order_size(config)
         total_expected += base_order_size
 
-        # Calculate safety orders with volume scaling
-        safety_order_type = config.get("safety_order_type", "percentage_of_base")
-        volume_scale = config.get("safety_order_volume_scale", 1.0)
-
+        # Calculate safety orders with volume scaling. auto_calculate_order_sizes
+        # is guaranteed False here (early return above), so calculate_safety_order_size
+        # — the single source of truth for SO sizing — yields identical numbers.
         for order_num in range(1, max_safety_orders + 1):
-            # Calculate base safety order size
-            # IMPORTANT: Match the logic in calculate_safety_order_size()
-            if safety_order_type == "percentage_of_base":
-                base_safety_size = base_order_size * (config.get("safety_order_percentage", 50.0) / 100.0)
-            elif safety_order_type in ["fixed", "fixed_btc"]:
-                # Prioritize safety_order_btc over safety_order_fixed (match execution logic)
-                base_safety_size = config.get("safety_order_btc", 0.0001)
-            else:
-                # Fallback for legacy configs
-                base_safety_size = config.get("safety_order_fixed", 0.0005)
-
-            # Apply volume scaling (each subsequent order scales up)
-            safety_order_size = base_safety_size * (volume_scale ** (order_num - 1))
-            total_expected += safety_order_size
+            total_expected += calculate_safety_order_size(config, base_order_size, order_num)
 
         return total_expected
 
@@ -156,25 +137,11 @@ def calculate_max_deal_cost(config: dict, base_order_size: float) -> float:
                 total += order_size
         return total
 
-    # Standard safety order calculation (matches lines 92-109 logic)
-    safety_order_type = config.get("safety_order_type", "percentage_of_base")
-    volume_scale = config.get("safety_order_volume_scale", 1.0)
-
+    # Standard safety order calculation — defer to calculate_safety_order_size,
+    # the single source of truth (handles percentage_of_base, fixed/fixed_btc with
+    # auto_calculate_order_sizes, legacy fallback, and volume scaling).
     for order_num in range(1, max_safety_orders + 1):
-        if safety_order_type == "percentage_of_base":
-            base_safety_size = base_order_size * (config.get("safety_order_percentage", 50.0) / 100.0)
-        elif safety_order_type in ["fixed", "fixed_btc"]:
-            if config.get("auto_calculate_order_sizes", False):
-                # When auto-calc is on, safety orders equal base order (then volume-scaled)
-                # Matches indicator_based.py calculate_safety_order_size() lines 971-973
-                base_safety_size = base_order_size
-            else:
-                base_safety_size = config.get("safety_order_btc", 0.0001)
-        else:
-            base_safety_size = config.get("safety_order_fixed", 0.0005)
-
-        safety_order_size = base_safety_size * (volume_scale ** (order_num - 1))
-        total += safety_order_size
+        total += calculate_safety_order_size(config, base_order_size, order_num)
 
     return total
 

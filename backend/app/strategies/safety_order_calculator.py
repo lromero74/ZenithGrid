@@ -65,6 +65,22 @@ def get_total_multiplier(config: Dict) -> float:
     return 1.0 + (max_safety_orders * 0.5)  # Fallback
 
 
+def resolve_fixed_base_order_size(config: Dict) -> float:
+    """Flat (non-auto-calc) base order size for a fixed/fixed_btc bot.
+
+    Single source of truth for the btc-vs-fixed selection: prefer ``base_order_btc``
+    when it's explicitly set below ``base_order_fixed`` (or the order type is
+    ``fixed_btc``), otherwise ``base_order_fixed``.
+    """
+    base_order_btc = config.get("base_order_btc", 0.0001)
+    base_order_fixed = config.get("base_order_fixed", 0.001)
+    if config.get("base_order_type", "percentage") == "fixed_btc" or (
+        base_order_btc != 0.0001 and base_order_btc < base_order_fixed
+    ):
+        return base_order_btc
+    return base_order_fixed
+
+
 def calculate_base_order_size(config: Dict, balance: float) -> float:
     """Calculate base order size based on configuration.
 
@@ -109,12 +125,7 @@ def calculate_base_order_size(config: Dict, balance: float) -> float:
             # Degenerate config: floor to the whole budget rather than divide by zero.
             return balance
         else:
-            base_order_btc = config.get("base_order_btc", 0.0001)
-            base_order_fixed = config.get("base_order_fixed", 0.001)
-            if order_type == "fixed_btc" or (base_order_btc != 0.0001 and base_order_btc < base_order_fixed):
-                return base_order_btc
-            else:
-                return base_order_fixed
+            return resolve_fixed_base_order_size(config)
     else:
         return config.get("base_order_fixed", 0.001)
 

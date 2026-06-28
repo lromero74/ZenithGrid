@@ -278,8 +278,8 @@ async def get_news(
                 stale_cache = json.load(f)
             logger.info("Serving from JSON cache (database empty)")
             return NewsResponse(**stale_cache)
-        except Exception:
-            pass
+        except Exception as e:
+            logger.warning("Stale news JSON cache unreadable: %s", e)
 
     if not get_last_news_refresh():
         logger.info("No news cache available - triggering initial fetch...")

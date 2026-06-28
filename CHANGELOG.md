@@ -5,6 +5,15 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.17.1] - 2026-06-28
+
+### Fixed
+- **Budget calculation could error for bidirectional bots that held open positions.** The reservation lookup now loads each bot's positions correctly, so available-capital math runs reliably for accounts running long/short bots.
+- **Auto-buy limit orders now keep their intended dollar amount when re-priced.** Previously, when a pending stablecoin→BTC limit order was re-priced after a couple of minutes, it reused the old coin quantity — so a price move between placement and re-price made it spend slightly more or less than intended. It now re-derives the size from the target spend at the new price.
+
+### Changed
+- Internal robustness: consolidated the safety-order sizing math to a single shared implementation (no behavior change), and replaced several silently-swallowed errors with proper warnings so issues are diagnosable in the logs.
+
 ## [v3.17.0] - 2026-06-28
 
 ### Added

@@ -3950,7 +3950,8 @@
       "count_deployed_safety_orders",
       "effective_max_safety_orders",
       "entry_trades_for_position",
-      "get_total_multiplier"
+      "get_total_multiplier",
+      "resolve_fixed_base_order_size"
     ]
   },
   "backend/app/strategies/spatial_arbitrage.py": {

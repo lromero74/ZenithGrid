@@ -3,12 +3,56 @@
 import pytest
 from unittest.mock import MagicMock
 
+from app.strategies.safety_order_calculator import (
+    calculate_safety_order_size,
+    resolve_fixed_base_order_size,
+)
 from app.trading_engine.position_manager import (
     all_positions_exhausted_safety_orders,
     calculate_expected_position_budget,
     calculate_max_deal_cost,
     compute_grace_expanded_budget,
 )
+
+
+# ---------------------------------------------------------------------------
+# Single-source-of-truth parity (CLAUDE.md rule 13): position_manager must NOT
+# re-derive SO sizing — it defers to calculate_safety_order_size.
+# ---------------------------------------------------------------------------
+
+class TestSafetyOrderSizingParity:
+    @pytest.mark.parametrize("so_type,scale,so_pct", [
+        ("percentage_of_base", 1.0, 50.0),
+        ("percentage_of_base", 1.2, 50.0),
+        ("percentage_of_base", 1.5, 100.0),
+        ("fixed", 1.0, 50.0),
+        ("fixed_btc", 1.3, 50.0),
+    ])
+    def test_expected_budget_matches_canonical(self, so_type, scale, so_pct):
+        cfg = {
+            "base_order_type": "fixed", "base_order_fixed": 0.01, "base_order_btc": 0.0001,
+            "max_safety_orders": 4, "safety_order_type": so_type,
+            "safety_order_percentage": so_pct, "safety_order_volume_scale": scale,
+            "safety_order_btc": 0.0002,
+        }
+        base = resolve_fixed_base_order_size(cfg)
+        expected = base + sum(calculate_safety_order_size(cfg, base, n) for n in range(1, 5))
+        assert calculate_expected_position_budget(cfg, 0.0) == pytest.approx(expected)
+
+    @pytest.mark.parametrize("so_type,scale", [
+        ("percentage_of_base", 1.0),
+        ("percentage_of_base", 1.4),
+        ("fixed", 1.2),
+    ])
+    def test_max_deal_cost_matches_canonical(self, so_type, scale):
+        cfg = {
+            "max_safety_orders": 3, "safety_order_type": so_type,
+            "safety_order_percentage": 50.0, "safety_order_volume_scale": scale,
+            "safety_order_btc": 0.0002,
+        }
+        base = 0.02
+        expected = base + sum(calculate_safety_order_size(cfg, base, n) for n in range(1, 4))
+        assert calculate_max_deal_cost(cfg, base) == pytest.approx(expected)
 
 
 # ---------------------------------------------------------------------------

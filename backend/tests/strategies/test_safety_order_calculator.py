@@ -20,7 +20,31 @@ from app.strategies.safety_order_calculator import (
     calculate_base_order_size,
     effective_max_safety_orders,
     get_total_multiplier,
+    resolve_fixed_base_order_size,
 )
+
+
+class TestResolveFixedBaseOrderSize:
+    """The btc-vs-fixed selection extracted as a single source of truth."""
+
+    def test_fixed_btc_type_prefers_btc(self):
+        cfg = {"base_order_type": "fixed_btc", "base_order_btc": 0.002, "base_order_fixed": 0.01}
+        assert resolve_fixed_base_order_size(cfg) == pytest.approx(0.002)
+
+    def test_default_btc_falls_back_to_fixed(self):
+        # base_order_btc left at the 0.0001 default -> use base_order_fixed.
+        cfg = {"base_order_type": "fixed", "base_order_fixed": 0.05}
+        assert resolve_fixed_base_order_size(cfg) == pytest.approx(0.05)
+
+    def test_explicit_btc_below_fixed_wins(self):
+        cfg = {"base_order_type": "fixed", "base_order_btc": 0.0005, "base_order_fixed": 0.01}
+        assert resolve_fixed_base_order_size(cfg) == pytest.approx(0.0005)
+
+    def test_matches_calculate_base_order_size_non_autocalc(self):
+        # Parity with the canonical consumer when auto-calc is off.
+        cfg = {"base_order_type": "fixed_btc", "base_order_btc": 0.003, "base_order_fixed": 0.01,
+               "auto_calculate_order_sizes": False, "max_safety_orders": 3}
+        assert resolve_fixed_base_order_size(cfg) == calculate_base_order_size(cfg, 1000.0)
 
 
 def _cfg(**overrides):
