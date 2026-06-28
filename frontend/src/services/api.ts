@@ -1404,3 +1404,46 @@ export const backtestingApi = {
       '/backtesting/run', req,
     ).then((res) => res.data),
 };
+
+// Risk-alert rules
+export type AlertRuleType =
+  | 'bot_inactivity_hours'
+  | 'account_drawdown_pct'
+  | 'position_safety_orders_remaining';
+
+export interface AlertRule {
+  id: number;
+  rule_type: AlertRuleType;
+  threshold: number;
+  account_id: number | null;
+  enabled: boolean;
+  cooldown_minutes: number;
+  notify_email: boolean;
+  last_triggered_at: string | null;
+}
+
+export interface AlertRuleCreate {
+  rule_type: AlertRuleType;
+  threshold: number;
+  account_id?: number | null;
+  enabled?: boolean;
+  cooldown_minutes?: number;
+  notify_email?: boolean;
+}
+
+export interface AlertRuleUpdate {
+  threshold?: number;
+  enabled?: boolean;
+  cooldown_minutes?: number;
+  notify_email?: boolean;
+}
+
+export const alertRulesApi = {
+  getAll: () => api.get<AlertRule[]>('/alert-rules').then((res) => res.data),
+  create: (body: AlertRuleCreate) =>
+    api.post<AlertRule>('/alert-rules', body).then((res) => res.data),
+  update: (id: number, body: AlertRuleUpdate) =>
+    api.patch<AlertRule>(`/alert-rules/${id}`, body).then((res) => res.data),
+  remove: (id: number) =>
+    api.delete<void>(`/alert-rules/${id}`).then((res) => res.data),
+};

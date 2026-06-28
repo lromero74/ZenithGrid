@@ -183,3 +183,29 @@ class TelegramSettings(Base):
 
     # Relationships
     user = relationship("User")
+
+
+class AlertRule(Base):
+    """User-configured risk-alert rule.
+
+    Evaluated periodically (see alert_rules_service); when the threshold is
+    crossed it fires a notification (and optionally email), then honours a
+    cooldown before it can fire again. account_id NULL means "all of the user's
+    accounts".
+    """
+    __tablename__ = "alert_rules"
+    __table_args__ = {'schema': 'system'}
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("auth.users.id", ondelete="CASCADE"), nullable=False, index=True)
+    account_id = Column(
+        Integer, ForeignKey("trading.accounts.id", ondelete="CASCADE"), nullable=True,
+    )  # NULL = all of the user's accounts
+    # bot_inactivity_hours | account_drawdown_pct | position_safety_orders_remaining
+    rule_type = Column(String, nullable=False)
+    threshold = Column(Float, nullable=False)
+    enabled = Column(Boolean, default=True, nullable=False)
+    cooldown_minutes = Column(Integer, default=360, nullable=False)  # min gap between firings
+    notify_email = Column(Boolean, default=False, nullable=False)
+    last_triggered_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=utcnow)

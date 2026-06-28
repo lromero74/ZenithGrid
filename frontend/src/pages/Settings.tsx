@@ -9,6 +9,7 @@ import { PortfolioManagement } from '../components/account/PortfolioManagement'
 import { SpeculativeAllocationSection } from '../components/settings/SpeculativeAllocationSection'
 import { SpeculativeWeightsHistory } from '../components/settings/SpeculativeWeightsHistory'
 import { BlacklistManager } from '../components/settings/BlacklistManager'
+import { RiskAlertsManager } from '../components/settings/RiskAlertsManager'
 import { ActiveSessions } from '../components/settings/ActiveSessions'
 import { AdminDisplayNameField } from '../components/settings/AdminDisplayNameField'
 import { useAccount } from '../contexts/AccountContext'
@@ -511,6 +512,9 @@ export default function Settings() {
           </button>
         </div>
       </div>
+
+      {/* Risk Alerts Section */}
+      <RiskAlertsManager />
 
       {/* User Profile & Security Section */}
       <div className="card p-6">
