@@ -9,6 +9,7 @@ import logging
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from app.models import Bot
 
@@ -53,6 +54,9 @@ async def calculate_available_usd(
     query = (
         select(Bot)
         .join(Account, Bot.account_id == Account.id)
+        # get_total_reserved_usd() iterates bot.positions; eager-load it so the
+        # async session doesn't lazy-load (raises MissingGreenlet) per bot.
+        .options(selectinload(Bot.positions))
         .where(
             Bot.is_active.is_(True),
             Bot.account_id == account_id,  # CRITICAL: Same account only
@@ -123,6 +127,9 @@ async def calculate_available_btc(
     query = (
         select(Bot)
         .join(Account, Bot.account_id == Account.id)
+        # get_total_reserved_btc() iterates bot.positions; eager-load it so the
+        # async session doesn't lazy-load (raises MissingGreenlet) per bot.
+        .options(selectinload(Bot.positions))
         .where(
             Bot.is_active.is_(True),
             Bot.account_id == account_id,  # CRITICAL: Same account only

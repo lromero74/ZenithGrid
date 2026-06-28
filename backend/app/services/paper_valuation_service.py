@@ -8,12 +8,15 @@ sync without hammering Coinbase.
 
 import asyncio
 import json
+import logging
 from typing import Any
 
 from app.coinbase_api.public_market_data import (
     get_btc_usd_price as get_public_btc_usd_price,
     get_current_price as get_public_price,
 )
+
+logger = logging.getLogger(__name__)
 
 PAPER_PRICE_CONCURRENCY = 5
 _STABLES = {"USD", "USDC", "USDT"}
@@ -77,8 +80,8 @@ async def _get_asset_valuation(
             "usd_value": usd_value,
             "btc_value": btc_value,
         }
-    except Exception:
-        pass
+    except Exception as e:
+        logger.debug("USD price unavailable for %s, trying BTC pair: %s", currency, e)
 
     try:
         async with semaphore:
@@ -93,7 +96,8 @@ async def _get_asset_valuation(
             "usd_value": usd_value,
             "btc_value": btc_value,
         }
-    except Exception:
+    except Exception as e:
+        logger.warning("Both USD and BTC price paths failed for %s; reporting zero value: %s", currency, e)
         return {
             "asset": currency,
             "amount": amount,

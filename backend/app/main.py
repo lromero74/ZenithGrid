@@ -820,6 +820,9 @@ async def websocket_endpoint(websocket: WebSocket, token: str = None):
             user_permissions = _get_user_permissions(user)
             display_name = user.display_name or f"Player {user_id}"
     except Exception:
+        # Log the cause (token decode/DB/revocation errors) so auth failures are
+        # diagnosable; the token itself is a secret and is deliberately not logged.
+        logger.warning("WebSocket authentication failed", exc_info=True)
         await websocket.close(code=4001, reason="Authentication failed")
         return
 

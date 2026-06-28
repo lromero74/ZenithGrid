@@ -38,6 +38,10 @@ STABLE_PAIRS = {
 # Backwards-compatible alias
 EXCLUDED_PAIRS = STABLE_PAIRS
 
+# How far a "stable" pair's price may stray from its 1.0 peg before we stop
+# treating it as pegged (0.5%). Used by both the spot and candle peg checks.
+STABLE_PAIR_PEG_TOLERANCE = 0.005
+
 # Non-USD quote currencies for stable pair detection (frozenset for O(1) lookup)
 _NON_USD_QUOTES = frozenset({"BTC", "ETH", "SOL"})
 
@@ -257,7 +261,7 @@ class TradingPairMonitor(SessionMakerMixin):
         if product_id in STABLE_PAIRS:
             return False
 
-        tolerance = 0.005  # 0.5%
+        tolerance = STABLE_PAIR_PEG_TOLERANCE
 
         if product_id.endswith("-USD"):
             # Stablecoin check: price ~$1.00
@@ -296,7 +300,7 @@ class TradingPairMonitor(SessionMakerMixin):
                 logger.debug(f"No candle data for {product_id}, skipping stable verification")
                 return False
 
-            tolerance = 0.005  # 0.5%
+            tolerance = STABLE_PAIR_PEG_TOLERANCE
             for candle in candles:
                 try:
                     low = float(candle.get("low", 0))
