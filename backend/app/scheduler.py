@@ -63,6 +63,16 @@ def register_jobs(startup_time: datetime, scheduler: AsyncIOScheduler = schedule
         replace_existing=True,
     )
 
+    from app.services.alert_rules_service import evaluate_alert_rules
+    scheduler.add_job(
+        evaluate_alert_rules,
+        IntervalTrigger(minutes=10),
+        id="alert_rules_evaluator",
+        max_instances=1,
+        coalesce=True,
+        replace_existing=True,
+    )
+
     from app.services.transfer_sync_service import run_transfer_sync_once
     scheduler.add_job(
         run_transfer_sync_once,

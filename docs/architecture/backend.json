@@ -151,6 +151,11 @@
       "purpose": "Deposit/withdrawal tracking: sync transfers from Coinbase, list with filtering, manual entry, summary stats. GET /api/transfers/summary and GET /api/transfers/recent-summary now aggregate in SQL (GROUP BY + SUM) instead of loading all rows into Python. v2.168.10: the GET read endpoints use accessible_account_ids from app.services.account_access so shared-account members (manager and shadow roles) can view transfer history, summary, and the dashboard recent-transfers widget for accounts shared with them, not just the account owner."
     },
     {
+      "file": "routers/alert_rules_router.py",
+      "prefix": "/api/alert-rules",
+      "purpose": "User-configured risk-alert rules: GET list, POST create, PATCH update, DELETE; all endpoints scoped to current_user; create verifies account ownership via accessible_accounts_filter when account_id is supplied. Included in main.py."
+    },
+    {
       "file": "routers/webhook_router.py",
       "prefix": "/api/webhooks",
       "purpose": "Inbound webhook endpoints (e.g. exchange order-fill callbacks). Applies a per-IP rate limit so a single source cannot flood the endpoint."
@@ -549,6 +554,25 @@
         "price",
         "indicator_values"
       ]
+    },
+    {
+      "name": "AlertRule",
+      "table": "alert_rules",
+      "schema": "system",
+      "file": "models/system.py",
+      "key_fields": [
+        "id",
+        "user_id",
+        "account_id",
+        "rule_type",
+        "threshold",
+        "enabled",
+        "cooldown_minutes",
+        "notify_email",
+        "last_triggered_at",
+        "created_at"
+      ],
+      "purpose": "User-configured risk-alert rule. account_id is nullable (rule may be account-scoped or global). rule_type is one of RULE_TYPES: bot_inactivity_hours, account_drawdown_pct, position_safety_orders_remaining. Fires a 'risk_alert' WS message via ws_manager.send_to_user; honors per-rule cooldown_minutes between re-fires. FKs CASCADE. Added in v3.17.0 (migration 097)."
     },
     {
       "name": "Settings",
@@ -1659,6 +1683,11 @@
       "type": "infrastructure"
     },
     {
+      "file": "services/alert_rules_service.py",
+      "purpose": "User-configured risk-alert evaluation. evaluate_alert_rules(session_maker=None) iterates all enabled AlertRule rows and runs three DB-only checks keyed by rule_type (RULE_TYPES set): bot_inactivity_hours, account_drawdown_pct, position_safety_orders_remaining. On trigger, fires ws_manager.send_to_user with message type 'risk_alert' and stamps AlertRule.last_triggered_at to honor per-rule cooldown_minutes. Scheduled via APScheduler job id 'alert_rules_evaluator' (10-minute IntervalTrigger in scheduler.py).",
+      "type": "background"
+    },
+    {
       "file": "services/websocket_manager.py",
       "purpose": "WebSocket connection manager for real-time order fill notifications",
       "type": "infrastructure"
@@ -1865,7 +1894,7 @@
   "core_modules": [
     {
       "file": "main.py",
-      "purpose": "FastAPI application entry point, startup/shutdown events, background task orchestration. v2.165.0 wires start_speculative_calibration_monitor / stop_speculative_calibration_monitor into the startup/shutdown hooks for the daily speculative-bucket calibration loop. v2.168.0 adds check_all_pending_safety_orders (from safety_order_monitor) to the monitor loop, called alongside check_all_pending_limit_orders each cycle. v3.3.0 wires start_position_coin_audit_monitor / stop_position_coin_audit_monitor into startup/shutdown (called after the speculative calibration monitor) for the hourly coin-coverage safety audit. v3.13.20 calls the limit/safety order monitors through their session_maker-scoped path so exchange polling happens outside the parent monitor transaction."
+      "purpose": "FastAPI application entry point, startup/shutdown events, background task orchestration. v2.165.0 wires start_speculative_calibration_monitor / stop_speculative_calibration_monitor into the startup/shutdown hooks for the daily speculative-bucket calibration loop. v2.168.0 adds check_all_pending_safety_orders (from safety_order_monitor) to the monitor loop, called alongside check_all_pending_limit_orders each cycle. v3.3.0 wires start_position_coin_audit_monitor / stop_position_coin_audit_monitor into startup/shutdown (called after the speculative calibration monitor) for the hourly coin-coverage safety audit. v3.13.20 calls the limit/safety order monitors through their session_maker-scoped path so exchange polling happens outside the parent monitor transaction. v3.17.0 includes alert_rules_router.router."
     },
     {
       "file": "ai_service.py",
@@ -1961,7 +1990,7 @@
     },
     {
       "file": "scheduler.py",
-      "purpose": "APScheduler AsyncIOScheduler managing all non-realtime background jobs (replaced hand-rolled loops at v2.126.0)"
+      "purpose": "APScheduler AsyncIOScheduler managing all non-realtime background jobs (replaced hand-rolled loops at v2.126.0). v3.17.0 adds job id 'alert_rules_evaluator' (10-minute IntervalTrigger) calling alert_rules_service.evaluate_alert_rules."
     },
     {
       "file": "event_bus.py",
@@ -2429,10 +2458,16 @@
       "interval": "Daily (24 hours, APScheduler)",
       "scheduler_tier": "Tier 3 \u2014 APScheduler batch",
       "purpose": "Analyze actual vs target hit-rate on closed speculative-bucket trades per account; email a calibration alert (via email_service.send_speculative_calibration_email) and broadcast a 'speculative_calibration_alert' WebSocket event when the recommended allocation diverges. Enforces a 30-day per-user cooldown via Account.speculative_calibration_last_alerted_at."
+    },
+    {
+      "name": "AlertRulesEvaluator",
+      "interval": "10 minutes (APScheduler, job id 'alert_rules_evaluator')",
+      "scheduler_tier": "Tier 3 \u2014 APScheduler batch",
+      "purpose": "Evaluate all enabled user AlertRule rows against live DB state; fires a 'risk_alert' WebSocket message to the rule owner on threshold breach. Per-rule cooldown_minutes prevents re-firing. Rule types: bot_inactivity_hours, account_drawdown_pct, position_safety_orders_remaining."
     }
   ],
   "migrations": {
-    "count": 107,
+    "count": 108,
     "naming_pattern": "snake_case descriptive names (e.g., add_account_value_snapshots.py)",
     "directory": "backend/migrations/",
     "discovery": "Auto-discovered by update.py",
@@ -2544,7 +2579,8 @@
       "093_fix_bots_id_sequence.py",
       "094_report_generation_status.py",
       "add_perf_indexes_tier3.py",
-      "set_fk_delete_policies.py"
+      "set_fk_delete_policies.py",
+      "097_add_alert_rules.py"
     ]
   }
 }
