@@ -13,6 +13,7 @@ Background async task that runs every 30 seconds to:
 import asyncio
 from app.utils.timeutil import utcnow
 import logging
+from app.constants import PROP_DEFAULT_INITIAL_DEPOSIT
 from typing import Optional
 
 logger = logging.getLogger(__name__)
@@ -104,7 +105,7 @@ async def _check_account(db, account):
     if not state:
         state = PropFirmState(
             account_id=account.id,
-            initial_deposit=account.prop_initial_deposit or 100000.0,
+            initial_deposit=account.prop_initial_deposit or PROP_DEFAULT_INITIAL_DEPOSIT,
             daily_start_equity=equity,
             daily_start_timestamp=utcnow(),
             current_equity=equity,
@@ -138,7 +139,7 @@ async def _check_account(db, account):
     # Calculate drawdowns
     daily_dd = 0.0
     total_dd = 0.0
-    initial_deposit = state.initial_deposit or 100000.0
+    initial_deposit = state.initial_deposit or PROP_DEFAULT_INITIAL_DEPOSIT
 
     if state.daily_start_equity and state.daily_start_equity > 0:
         daily_dd = calculate_daily_drawdown_pct(

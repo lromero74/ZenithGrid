@@ -12,6 +12,12 @@ from typing import Dict
 # pnl_service.resolve_btc_usd_price(), never an inline literal that can drift.
 FALLBACK_BTC_USD_PRICE: float = 100_000.0
 
+# Prop-firm challenge defaults — used when an account hasn't overridden them.
+# Single source of truth (were duplicated across exchange_service + prop_guard_monitor).
+PROP_DEFAULT_INITIAL_DEPOSIT: float = 100_000.0
+PROP_DEFAULT_DAILY_DRAWDOWN_PCT: float = 4.5
+PROP_DEFAULT_TOTAL_DRAWDOWN_PCT: float = 9.0
+
 USD_EQUIVALENT_CURRENCIES = frozenset({
     "USD",
     "USDC",
