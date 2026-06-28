@@ -37,6 +37,7 @@ from app.models.social import (
 )
 from app.models.system import (
     Settings, MarketData, AIBotLog, ScannerLog, IndicatorLog, TelegramSettings,
+    AlertRule,
 )
 from app.models.donations import Donation
 from app.models.sharing import (
@@ -71,6 +72,7 @@ __all__ = [
     "ChatChannel", "ChatChannelMember", "ChatMessage", "ChatMessageReaction",
     # System
     "Settings", "MarketData", "AIBotLog", "ScannerLog", "IndicatorLog", "TelegramSettings",
+    "AlertRule",
     # Donations
     "Donation",
     # Sharing

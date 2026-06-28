@@ -1981,6 +1981,24 @@
       "update_ai_credential"
     ]
   },
+  "backend/app/routers/alert_rules_router.py": {
+    "classes": {
+      "AlertRuleCreate": [
+        "_positive",
+        "_valid_type"
+      ],
+      "AlertRuleResponse": [
+        "_iso"
+      ]
+    },
+    "functions": [
+      "_get_owned_rule",
+      "create_alert_rule",
+      "delete_alert_rule",
+      "list_alert_rules",
+      "update_alert_rule"
+    ]
+  },
   "backend/app/routers/automation_router.py": {
     "classes": {},
     "functions": [
@@ -2561,6 +2579,17 @@
       "calculate_market_metrics",
       "get_ai_grid_recommendations",
       "run_ai_grid_optimization"
+    ]
+  },
+  "backend/app/services/alert_rules_service.py": {
+    "classes": {},
+    "functions": [
+      "_check_account_drawdown",
+      "_check_bot_inactivity",
+      "_check_safety_orders_remaining",
+      "_fire",
+      "_scope_account_ids",
+      "evaluate_alert_rules"
     ]
   },
   "backend/app/services/article_content_service.py": {

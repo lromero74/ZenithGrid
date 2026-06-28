@@ -38,7 +38,7 @@
     {
       "file": "pages/Settings.tsx",
       "route": "/settings",
-      "purpose": "User settings, password, accounts, AI credentials, blacklist config. v2.165.0 renders SpeculativeAllocationSection for the per-account speculative bucket cap (0-50%) and adds a mount-time effect that detects ?dismiss_token=&account_id= on the URL (deep link from the calibration alert email) and POSTs to speculativeBucketApi.dismissCalibrationAlert to stamp the 30-day cooldown. v2.166.0 extends the same mount-time effect to also recognize ?apply_token=&account_id=&proposal_id= URLs (the one-click apply link from the calibration alert email) and POSTs to speculativeBucketApi.applyWeightsProposal, and renders <SpeculativeWeightsHistory accountId={a.id}/> inside the Speculative Bucket card below each account's allocation section."
+      "purpose": "User settings, password, accounts, AI credentials, blacklist config. v2.165.0 renders SpeculativeAllocationSection for the per-account speculative bucket cap (0-50%) and adds a mount-time effect that detects ?dismiss_token=&account_id= on the URL (deep link from the calibration alert email) and POSTs to speculativeBucketApi.dismissCalibrationAlert to stamp the 30-day cooldown. v2.166.0 extends the same mount-time effect to also recognize ?apply_token=&account_id=&proposal_id= URLs (the one-click apply link from the calibration alert email) and POSTs to speculativeBucketApi.applyWeightsProposal, and renders <SpeculativeWeightsHistory accountId={a.id}/> inside the Speculative Bucket card below each account's allocation section. v3.17.0 renders <RiskAlertsManager/> for user-configured risk-alert rules."
     },
     {
       "file": "pages/Login.tsx",
@@ -477,6 +477,10 @@
         "purpose": "Read-only collapsed table of past SpeculativeWeightsProposal rows per account (v2.166.0). Fetches via speculativeBucketApi.listWeightsProposals(accountId); renders status badges (applied / pending / superseded / reverted / rejected) with distinct colors and a summary of the before/after weight deltas. Self-hides when the account has no proposal history. Paired test file SpeculativeWeightsHistory.test.tsx covers the render paths with vitest."
       },
       {
+        "file": "components/settings/RiskAlertsManager.tsx",
+        "purpose": "Settings section for user-configured risk-alert rules: list, create, toggle enabled, and delete AlertRule entries via alertRulesApi; renders one card per rule showing rule_type, threshold, cooldown, and notify_email. Added in v3.17.0."
+      },
+      {
         "file": "components/settings/BlacklistManager.tsx",
         "purpose": "Coin blacklist with AI review"
       },
@@ -711,7 +715,7 @@
       "exports": [
         "NotificationProvider"
       ],
-      "purpose": "Provider component for NotificationContext; extracted from NotificationContext.tsx in v3.14.10 lint-debt refactor"
+      "purpose": "Provider component for NotificationContext; extracted from NotificationContext.tsx in v3.14.10 lint-debt refactor. v3.17.0 adds a WS message handler for type 'risk_alert' which surfaces an info toast to the user."
     },
     {
       "file": "contexts/VideoPlayerContext.tsx",
@@ -969,6 +973,10 @@
       {
         "name": "speculativeBucketApi",
         "purpose": "Speculative bucket endpoints: get(accountId) -> SpeculativeBucketInfo (bucket_usd, used_usd, remaining_usd, utilization_pct, open_speculative_positions, speculative_allocation_pct) backing the Dashboard bucket card, and dismissCalibrationAlert({ account_id, dismiss_token }) which posts the signed token from the calibration alert email to stamp the 30-day cooldown. Added in v2.165.0. v2.166.0 adds applyWeightsProposal(accountId, token, proposalId) for the one-click apply link (POST /accounts/{id}/speculative-weights/apply-proposal) and listWeightsProposals(accountId) (GET /accounts/{id}/speculative-weights/proposals) which backs the SpeculativeWeightsHistory table; a new SpeculativeWeightsProposal TypeScript type is exported from api.ts."
+      },
+      {
+        "name": "alertRulesApi",
+        "purpose": "Risk-alert rule CRUD: getAll() -> AlertRule[], create(rule: AlertRuleCreate) -> AlertRule, update(id, patch: AlertRuleUpdate) -> AlertRule, remove(id) -> void. Backed by /api/alert-rules. Added in v3.17.0. Types AlertRule, AlertRuleCreate, AlertRuleUpdate, and AlertRuleType are exported from api.ts."
       }
     ]
   },
@@ -1002,7 +1010,8 @@
         "dca_order",
         "sell_order",
         "partial_fill",
-        "speculative_calibration_alert"
+        "speculative_calibration_alert",
+        "risk_alert"
       ],
       "limits": {
         "max_connections_per_user": 5,
@@ -1045,7 +1054,11 @@
         "DashboardStats",
         "Settings",
         "SpeculativeBucketInfo (bucket_usd, used_usd, remaining_usd, utilization_pct, open_speculative_positions, speculative_allocation_pct) \u2014 added v2.165.0",
-        "SpeculativeWeightsProposal (id, account_id, status, algorithm, sample_size, baseline_weights, proposed_weights, divergence_pp, created_at, decided_at) \u2014 added v2.166.0"
+        "SpeculativeWeightsProposal (id, account_id, status, algorithm, sample_size, baseline_weights, proposed_weights, divergence_pp, created_at, decided_at) \u2014 added v2.166.0",
+        "AlertRuleType (string union: 'bot_inactivity_hours' | 'account_drawdown_pct' | 'position_safety_orders_remaining') \u2014 added v3.17.0",
+        "AlertRule (id, user_id, account_id, rule_type, threshold, enabled, cooldown_minutes, notify_email, last_triggered_at, created_at) \u2014 added v3.17.0",
+        "AlertRuleCreate (rule_type, threshold, enabled, cooldown_minutes, notify_email, account_id?) \u2014 added v3.17.0",
+        "AlertRuleUpdate (partial AlertRuleCreate fields) \u2014 added v3.17.0"
       ],
       "market": [
         "Candle",

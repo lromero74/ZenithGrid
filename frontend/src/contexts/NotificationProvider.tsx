@@ -331,6 +331,13 @@ export function NotificationProvider({ children }: NotificationProviderProps) {
             })
             // Trigger a refresh of pending invitations in AccountContext
             window.dispatchEvent(new CustomEvent('account:invitation_received'))
+          } else if (data.type === 'risk_alert') {
+            addToast({
+              type: 'info',
+              title: (data.title as string) ?? 'Risk alert',
+              message: (data.message as string) ?? 'A risk-alert rule was triggered.',
+              persistent: true,
+            })
           } else if (data.type === 'admin:user_presence') {
             window.dispatchEvent(new CustomEvent('admin:user_presence', {
               detail: { user_id: data.user_id, is_online: data.is_online },
