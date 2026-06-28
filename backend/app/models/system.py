@@ -8,6 +8,7 @@ from sqlalchemy import (
     DateTime,
     Float,
     ForeignKey,
+    Index,
     Integer,
     JSON,
     String,
@@ -50,7 +51,11 @@ class MarketData(Base):
 
 class AIBotLog(Base):
     __tablename__ = "ai_bot_logs"
-    __table_args__ = {'schema': 'system'}
+    __table_args__ = (
+        # Decision-logs endpoint filters by (bot_id, product_id, timestamp).
+        Index("ix_ai_bot_logs_bot_product_ts", "bot_id", "product_id", "timestamp"),
+        {'schema': 'system'},
+    )
 
     id = Column(Integer, primary_key=True, index=True)
     bot_id = Column(Integer, ForeignKey("trading.bots.id"), index=True)
@@ -109,7 +114,11 @@ class IndicatorLog(Base):
     Captures which conditions were checked, their values, and results.
     """
     __tablename__ = "indicator_logs"
-    __table_args__ = {'schema': 'system'}
+    __table_args__ = (
+        # Decision-logs endpoint filters by (bot_id, product_id, timestamp).
+        Index("ix_indicator_logs_bot_product_ts", "bot_id", "product_id", "timestamp"),
+        {'schema': 'system'},
+    )
 
     id = Column(Integer, primary_key=True, index=True)
     bot_id = Column(Integer, ForeignKey("trading.bots.id"), index=True)

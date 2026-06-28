@@ -743,6 +743,7 @@ async def unban_ip(
             if unban_result.returncode == 0:
                 unbanned_jails.append(jail)
     except Exception as e:
+        logger.exception("Unhandled error — returning 500")
         raise HTTPException(status_code=500, detail=f"Unban failed: {e}")
 
     # Also remove firewalld rich rule if present

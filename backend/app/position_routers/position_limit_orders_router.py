@@ -221,6 +221,7 @@ async def get_position_ticker(
     except HTTPException:
         raise
     except Exception:
+        logger.exception("Unhandled error — returning 500")
         raise HTTPException(status_code=500, detail="An internal error occurred")
 
 
@@ -280,6 +281,7 @@ async def check_market_close_slippage(
     except HTTPException:
         raise
     except Exception:
+        logger.exception("Unhandled error — returning 500")
         raise HTTPException(status_code=500, detail="An internal error occurred")
 
 
@@ -320,6 +322,7 @@ async def cancel_limit_close(
     except HTTPException:
         raise
     except Exception:
+        logger.exception("Unhandled error — returning 500")
         raise HTTPException(status_code=500, detail="An internal error occurred")
 
 

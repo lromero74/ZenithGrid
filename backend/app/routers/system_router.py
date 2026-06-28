@@ -586,6 +586,7 @@ async def get_status(
 
         return {"api_connected": connection_ok, "monitor": monitor_status, "timestamp": utcnow().isoformat()}
     except Exception:
+        logger.exception("Unhandled error — returning 500")
         raise HTTPException(status_code=500, detail="An internal error occurred")
 
 
@@ -669,6 +670,7 @@ async def get_dashboard(
         )
 
     except Exception:
+        logger.exception("Unhandled error — returning 500")
         raise HTTPException(status_code=500, detail="An internal error occurred")
 
 
