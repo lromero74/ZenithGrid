@@ -5,6 +5,11 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.17.0] - 2026-06-28
+
+### Added
+- **Configurable risk alerts.** A new "Risk Alerts" section in Settings lets you create your own watch rules and get a pop-up when one trips. Three conditions are available: a bot with an open position that hasn't traded in N hours, an account that has fallen N% below its 30-day peak, and a position that has N (or fewer) safety orders left to deploy. Each rule can target one account or all of them, can be enabled/disabled, and has a per-rule cooldown so a persistent condition won't spam you. Rules are checked automatically every few minutes.
+
 ## [v3.16.0] - 2026-06-28
 
 ### Added
