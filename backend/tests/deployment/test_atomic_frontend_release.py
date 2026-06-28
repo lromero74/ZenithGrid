@@ -1,11 +1,31 @@
 """Tests for atomic frontend release activation and rollback."""
 
 import os
+import shutil
 import subprocess
 from pathlib import Path
 
+import pytest
+
 
 SCRIPT = Path(__file__).resolve().parents[3] / "deployment" / "activate-frontend-release.sh"
+
+
+def _has_passwordless_sudo() -> bool:
+    """activate-frontend-release.sh publishes the nginx root via sudo. Without
+    passwordless sudo (e.g. a dev laptop or CI shell) the script exits non-zero
+    after the symlink swap, so the success-path tests can't run there."""
+    if shutil.which("sudo") is None:
+        return False
+    return subprocess.run(
+        ["sudo", "-n", "true"], capture_output=True
+    ).returncode == 0
+
+
+requires_sudo = pytest.mark.skipif(
+    not _has_passwordless_sudo(),
+    reason="needs passwordless sudo (script publishes the nginx root via sudo)",
+)
 
 
 def _make_release(frontend_root: Path, version: str, *, assets: bool = True) -> None:
@@ -27,6 +47,7 @@ def _run(frontend_root: Path, *args: str) -> subprocess.CompletedProcess:
     )
 
 
+@requires_sudo
 def test_activation_migrates_legacy_dist_and_switches_symlink_atomically(tmp_path):
     frontend_root = tmp_path / "frontend"
     legacy_dist = frontend_root / "dist"
@@ -42,6 +63,7 @@ def test_activation_migrates_legacy_dist_and_switches_symlink_atomically(tmp_pat
     assert "legacy-" in (frontend_root / ".previous-frontend-release").read_text()
 
 
+@requires_sudo
 def test_rollback_switches_to_previous_release_and_records_current(tmp_path):
     frontend_root = tmp_path / "frontend"
     _make_release(frontend_root, "v3.4.4")

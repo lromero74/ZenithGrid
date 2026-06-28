@@ -800,8 +800,8 @@ async def get_ban_details(
                 if not line.strip():
                     continue
                 patterns.append({"source": source, "line": line.strip()[:500]})
-        except Exception:
-            pass
+        except Exception as e:
+            logger.debug("grep log search failed for %s (%s): %s", source, log_path, e)
 
     async def _zgrep_log(log_path: str, source: str):
         """Search gzipped rotated logs."""
@@ -819,8 +819,8 @@ async def get_ban_details(
                 if not line.strip():
                     continue
                 patterns.append({"source": source, "line": line.strip()[:500]})
-        except Exception:
-            pass
+        except Exception as e:
+            logger.debug("zgrep log search failed for %s (%s): %s", source, log_path, e)
 
     # Search current + rotated logs (plain text and gzipped)
     import glob

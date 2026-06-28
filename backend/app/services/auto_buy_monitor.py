@@ -36,6 +36,7 @@ class AutoBuyPendingOrder:
     size: float        # base currency amount (BTC)
     price: float       # limit price
     placed_at: datetime
+    spend_amount: float  # quote (USD) the order is meant to spend — preserved across re-prices
 
 
 class AutoBuyMonitor(SessionMakerMixin):
@@ -298,6 +299,7 @@ class AutoBuyMonitor(SessionMakerMixin):
                     size=btc_size,
                     price=current_price,
                     placed_at=utcnow(),
+                    spend_amount=spend_amount,
                 )
 
                 logger.info(
@@ -358,11 +360,16 @@ class AutoBuyMonitor(SessionMakerMixin):
                 logger.error(f"Auto-buy: could not get price for {pending.product_id}")
                 return
 
+            # Re-size to preserve the original spend intent: the order is meant to
+            # spend `spend_amount` quote, so the base size must track the new price
+            # (reusing the old base size would over/under-spend by the price move).
+            new_size = pending.spend_amount / new_price
+
             # Place new limit order at current price
             result = await client.create_limit_order(
                 product_id=pending.product_id,
                 side=pending.side,
-                size=str(pending.size),
+                size=str(new_size),
                 price=str(new_price)
             )
 
@@ -385,13 +392,14 @@ class AutoBuyMonitor(SessionMakerMixin):
                 account_id=pending.account_id,
                 product_id=pending.product_id,
                 side=pending.side,
-                size=pending.size,
+                size=new_size,
                 price=new_price,
                 placed_at=utcnow(),
+                spend_amount=pending.spend_amount,
             )
 
             logger.info(
-                f"Re-priced order: {pending.size:.8f} BTC @ ${new_price:.2f} "
+                f"Re-priced order: {new_size:.8f} BTC @ ${new_price:.2f} "
                 f"(Old: ${pending.price:.2f}, New Order: {new_order_id})"
             )
 

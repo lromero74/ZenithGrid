@@ -31,6 +31,7 @@ class TestAutoBuyPendingOrder:
             size=0.001,
             price=50000.0,
             placed_at=now,
+            spend_amount=50.0,
         )
         assert order.order_id == "order-123"
         assert order.account_id == 1
@@ -39,6 +40,7 @@ class TestAutoBuyPendingOrder:
         assert order.size == pytest.approx(0.001)
         assert order.price == pytest.approx(50000.0)
         assert order.placed_at == now
+        assert order.spend_amount == pytest.approx(50.0)
 
 
 # ---------------------------------------------------------------------------
@@ -280,6 +282,7 @@ class TestCheckPendingOrders:
             size=0.01,
             price=49000.0,
             placed_at=utcnow() - timedelta(minutes=3),
+            spend_amount=490.0,  # 0.01 BTC @ $49,000
         )
         monitor._pending_orders["old-order-1"] = old_order
 
@@ -307,6 +310,12 @@ class TestCheckPendingOrders:
         assert "new-order-1" in monitor._pending_orders
         new_pending = monitor._pending_orders["new-order-1"]
         assert new_pending.price == pytest.approx(51000.0)
+        # Spend intent preserved: size re-derived from spend_amount / new_price,
+        # NOT the stale base size (which would over/under-spend after the move).
+        assert new_pending.spend_amount == pytest.approx(490.0)
+        assert new_pending.size == pytest.approx(490.0 / 51000.0)
+        submitted = mock_client.create_limit_order.await_args.kwargs
+        assert float(submitted["size"]) == pytest.approx(490.0 / 51000.0)
 
     @pytest.mark.asyncio
     @patch('app.database.async_session_maker')
@@ -323,6 +332,7 @@ class TestCheckPendingOrders:
             size=0.01,
             price=49000.0,
             placed_at=utcnow() - timedelta(minutes=3),
+            spend_amount=490.0,
         )
         monitor._pending_orders["filled-order"] = old_order
 

@@ -745,7 +745,10 @@ async def _submit_sell_market_order(
             )
             await db.commit()
         except Exception:
-            pass
+            logger.warning(
+                "Failed to write sell-failure audit entry for position %s",
+                position.id, exc_info=True,
+            )  # Best-effort audit; don't mask the original sell error below
 
         raise
 

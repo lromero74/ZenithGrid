@@ -8,7 +8,9 @@ and validation of bidirectional budget sufficiency.
 import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from app.models import Account, Bot, User
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from app.models import Account, Bot, Position, User
 from app.services.budget_calculator import (
     calculate_available_usd,
     calculate_available_btc,
@@ -120,6 +122,41 @@ class TestCalculateAvailableUsd:
         )
         # Bot is excluded so its reservation not counted
         assert result == 10000.0
+
+
+class TestPositionsEagerLoaded:
+    """Regression: get_total_reserved_* iterates bot.positions, so the bot query
+    must eager-load positions. A fresh session (no identity-map cache) would raise
+    MissingGreenlet on lazy access without selectinload(Bot.positions)."""
+
+    @pytest.mark.asyncio
+    async def test_open_long_position_reserved_without_missing_greenlet(self, async_engine, db_session):
+        user, account = await _create_account_and_user(db_session, email="eager@test.com")
+        bot = Bot(
+            user_id=user.id, account_id=account.id,
+            name="BiDi Long", strategy_type="dca_grid",
+            strategy_config={"enable_bidirectional": "true"},
+            is_active=True, reserved_usd_for_longs=0.0, reserved_btc_for_shorts=0.0,
+        )
+        db_session.add(bot)
+        await db_session.flush()
+        # Open long position holding 0.1 BTC -> reserves 0.1 * price USD.
+        db_session.add(Position(
+            bot_id=bot.id, user_id=user.id, account_id=account.id,
+            product_id="BTC-USD", status="open", direction="long",
+            total_base_acquired=0.1,
+        ))
+        await db_session.commit()
+
+        # Fresh session so the bot is loaded cold and .positions would lazy-load.
+        maker = async_sessionmaker(async_engine, class_=AsyncSession, expire_on_commit=False)
+        async with maker() as fresh:
+            result = await calculate_available_usd(
+                fresh, raw_usd_balance=10000.0, current_btc_price=50000.0,
+                account_id=account.id,
+            )
+        # 10000 - (0.1 BTC * 50000) = 5000 available.
+        assert result == pytest.approx(5000.0)
 
 
 class TestCalculateAvailableBtc:
