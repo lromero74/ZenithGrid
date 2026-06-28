@@ -21,7 +21,7 @@ type TimelineItem =
 function PositionLogsModal({ botId, productId, positionId, positionOpenedAt, isOpen, onClose }: PositionLogsModalProps) {
   const [filterDecision, setFilterDecision] = useState<string>('all')
 
-  const { data: logs = [], isLoading, refetch } = useQuery({
+  const { data: logs = [], isLoading } = useQuery({
     queryKey: ['position-decision-logs', botId, productId, positionOpenedAt],
     queryFn: async () => {
       // Fetch unified decision logs (AI + Indicator) for this bot/product combination
@@ -82,13 +82,6 @@ function PositionLogsModal({ botId, productId, positionId, positionOpenedAt, isO
 
   const orderEvents = useMemo(() => buildOrderEvents(trades), [trades])
 
-  // Auto-refetch when opening
-  useEffect(() => {
-    if (isOpen) {
-      refetch()
-    }
-  }, [isOpen, refetch])
-
   // Handle ESC key to close modal
   useEffect(() => {
     const handleEscape = (e: KeyboardEvent) => {
@@ -125,6 +118,9 @@ function PositionLogsModal({ botId, productId, positionId, positionOpenedAt, isO
   const timeline: TimelineItem[] = timelineItems.sort((a, b) => b.ts - a.ts)
 
   const quoteSymbol = productId.includes('-') ? productId.split('-')[1] : ''
+  const isUsdQuote = ['USD', 'USDC', 'USDT', 'EUR'].includes(quoteSymbol)
+  // USD-like quotes show 2 decimals; crypto quotes (BTC, ETH) show 8.
+  const fmtPrice = (p: number) => p.toFixed(isUsdQuote ? 2 : 8)
 
   const getDecisionIcon = (decision: string) => {
     switch (decision.toLowerCase()) {
@@ -249,7 +245,7 @@ function PositionLogsModal({ botId, productId, positionId, positionOpenedAt, isO
                         <div className="text-slate-200">
                           {order.baseAmount.toFixed(8)} {productId.split('-')[0]}
                         </div>
-                        <div>@ {order.price.toFixed(8)} {quoteSymbol}</div>
+                        <div>@ {fmtPrice(order.price)} {quoteSymbol}</div>
                       </div>
                     </div>
                   </div>
@@ -290,7 +286,7 @@ function PositionLogsModal({ botId, productId, positionId, positionOpenedAt, isO
                             {log.current_price && (
                               <span className="flex items-center space-x-1">
                                 <Target className="w-3 h-3" />
-                                <span>{log.current_price.toFixed(8)} BTC</span>
+                                <span>{fmtPrice(log.current_price)} {quoteSymbol}</span>
                               </span>
                             )}
                             {log.position_status && (
@@ -341,7 +337,7 @@ function PositionLogsModal({ botId, productId, positionId, positionOpenedAt, isO
                             {log.current_price && (
                               <span className="flex items-center space-x-1">
                                 <Target className="w-3 h-3" />
-                                <span>{log.current_price.toFixed(8)} BTC</span>
+                                <span>{fmtPrice(log.current_price)} {quoteSymbol}</span>
                               </span>
                             )}
                           </div>

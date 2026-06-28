@@ -845,7 +845,12 @@ async def get_position(
 
     # Check if position's coin is blacklisted
     base_symbol = position.product_id.split("-")[0]  # "ETH-BTC" -> "ETH"
-    blacklist_query = select(BlacklistedCoin).where(BlacklistedCoin.symbol == base_symbol)
+    blacklist_query = select(BlacklistedCoin).where(
+        BlacklistedCoin.symbol == base_symbol,
+        # Only the global entry or THIS user's override — never another user's
+        # private category override (which would leak / show the wrong category).
+        or_(BlacklistedCoin.user_id.is_(None), BlacklistedCoin.user_id == current_user.id),
+    )
     blacklist_result = await db.execute(blacklist_query)
     blacklisted_coin = blacklist_result.scalars().first()
     if blacklisted_coin:
