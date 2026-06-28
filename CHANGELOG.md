@@ -5,6 +5,21 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.15.2] - 2026-06-28
+
+### Fixed
+- **Decision History prices now show the correct currency and precision.** Prices render in the pair's quote currency (e.g. USD with 2 decimals) instead of always being labelled "BTC" with 8 decimals.
+- **Short positions now record why each order fired**, matching long positions.
+- **A position's blacklist/category label is no longer affected by other users' private overrides.**
+- Hardened a bot-config edge case that could error when a bot had no strategy configured.
+
+### Changed
+- **Faster Decision History and reports.** Added database indexes for the decision-log lookups, removed a redundant double-fetch when opening the Decision History, and report goal progress now computes in parallel.
+- **More accurate perpetual-futures P&L** — the closing execution fee is now deducted (previously only funding fees were), and perps trades record an explicit timestamp.
+
+### Internal
+- Production 500 errors are now logged with a traceback (previously several handlers swallowed them silently). Consolidated duplicated prop-firm default constants and disambiguated two same-named formatting helpers.
+
 ## [v3.15.1] - 2026-06-28
 
 ### Added

@@ -24,6 +24,7 @@ from app.exchange_clients.factory import (
 )
 from app.exchange_clients.paper_trading_client import PaperTradingClient
 from app.models import Account
+from app.constants import PROP_DEFAULT_INITIAL_DEPOSIT, PROP_DEFAULT_DAILY_DRAWDOWN_PCT, PROP_DEFAULT_TOTAL_DRAWDOWN_PCT
 
 logger = logging.getLogger(__name__)
 
@@ -238,7 +239,7 @@ async def get_exchange_client_for_account(
                 mt5=MT5BridgeCredentials(
                     bridge_url=bridge_url,
                     magic_number=config.get("magic_number", 12345),
-                    account_balance=account.prop_initial_deposit or 100000.0,
+                    account_balance=account.prop_initial_deposit or PROP_DEFAULT_INITIAL_DEPOSIT,
                 ),
             ))
 
@@ -300,9 +301,9 @@ async def get_exchange_client_for_account(
             inner=client,
             account_id=account_id,
             db_session_maker=prop_sm,
-            daily_drawdown_pct=account.prop_daily_drawdown_pct or 4.5,
-            total_drawdown_pct=account.prop_total_drawdown_pct or 9.0,
-            initial_deposit=account.prop_initial_deposit or 100000.0,
+            daily_drawdown_pct=account.prop_daily_drawdown_pct or PROP_DEFAULT_DAILY_DRAWDOWN_PCT,
+            total_drawdown_pct=account.prop_total_drawdown_pct or PROP_DEFAULT_TOTAL_DRAWDOWN_PCT,
+            initial_deposit=account.prop_initial_deposit or PROP_DEFAULT_INITIAL_DEPOSIT,
             ws_state=ws_state,
         )
         logger.info(

@@ -9,7 +9,7 @@ import uuid
 from datetime import datetime
 from typing import Any, Callable, Dict, List, Optional
 
-from app.precision import format_base_amount
+from app.precision import format_base_amount_for_api
 from app.product_precision import format_quote_amount_for_product, format_base_amount_for_product
 
 logger = logging.getLogger(__name__)
@@ -421,7 +421,7 @@ async def sell_eth_for_btc(request_func: Callable, eth_amount: float, product_id
     base_currency = product_id.split("-")[0] if "-" in product_id else "ETH"
 
     return await create_market_order(
-        request_func, product_id=product_id, side="SELL", size=format_base_amount(eth_amount, base_currency)
+        request_func, product_id=product_id, side="SELL", size=format_base_amount_for_api(eth_amount, base_currency)
     )
 
 
@@ -456,5 +456,5 @@ async def sell_for_usd(request_func: Callable, base_amount: float, product_id: s
     base_currency = product_id.split("-")[0] if "-" in product_id else "ETH"
 
     return await create_market_order(
-        request_func, product_id=product_id, side="SELL", size=format_base_amount(base_amount, base_currency)
+        request_func, product_id=product_id, side="SELL", size=format_base_amount_for_api(base_amount, base_currency)
     )

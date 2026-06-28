@@ -327,7 +327,7 @@ async def _decide_buy(
     # preflight persisted it to bot.soft_ceiling_effective_max just above).
     effective_max_deals = (
         bot.soft_ceiling_effective_max
-        if bot.strategy_config.get("enable_soft_ceiling", False)
+        if (bot.strategy_config and bot.strategy_config.get("enable_soft_ceiling", False))
         else None
     )
     should_buy, quote_amount, buy_reason = await strategy.should_buy(
@@ -581,8 +581,10 @@ async def _execute_buy_trade(
 
             # Execute short order using existing sell infrastructure
             # For base orders (trade_type="initial"), we execute market sell
-            # For safety orders, we check config for limit vs market
-
+            # For safety orders, we check config for limit vs market.
+            # Carry the reason so the executed short trade records why it fired
+            # (mirrors the long path below).
+            short_signal_data = {**(signal_data or {}), "trigger_reason": buy_reason}
             trade = await execute_sell_short(
                 db=db,
                 exchange=exchange,
@@ -593,7 +595,7 @@ async def _execute_buy_trade(
                 base_amount=base_amount,
                 current_price=current_price,
                 trade_type=trade_type,
-                signal_data=signal_data,
+                signal_data=short_signal_data,
                 commit_on_error=not is_new_position,
             )
         else:

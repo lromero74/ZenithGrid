@@ -154,9 +154,12 @@ async def execute_perps_open(
         db.add(position)
         await db.flush()
 
-        # Create Trade record
+        # Create Trade record. (Open execution fee isn't fetched here to avoid an
+        # extra get_order round-trip on every open; the close path books the exit
+        # fee. fee_quote defaults to 0 for the open.)
         trade = Trade(
             position_id=position.id,
+            timestamp=utcnow(),
             side=side.lower(),
             quote_amount=size_usdc,
             base_amount=base_size,
@@ -282,11 +285,13 @@ async def execute_perps_close(
         # perps can slip on thin INTX books, and the estimate would mis-state realized
         # P&L vs. the exchange statement.
         fill_price = current_price
+        exec_fee = 0.0
         try:
             order_details = await client.get_order(order_id)
             afp = float(order_details.get("average_filled_price", 0) or 0)
             if afp > 0:
                 fill_price = afp
+            exec_fee = float(order_details.get("total_fees", 0) or 0)
         except Exception:
             logger.warning(
                 f"Perps close #{position.id}: could not fetch fill price; using estimate",
@@ -297,18 +302,21 @@ async def execute_perps_close(
             profit_usdc = (fill_price - position.average_buy_price) * base_size
         else:
             profit_usdc = (position.short_average_sell_price - fill_price) * base_size
-        profit_usdc -= position.funding_fees_total or 0.0
+        # Deduct both funding fees and the close execution fee (was only funding).
+        profit_usdc -= (position.funding_fees_total or 0.0) + exec_fee
         profit_pct = (profit_usdc / cost_basis * 100) if cost_basis > 0 else 0.0
 
         # Create closing trade record
         trade = Trade(
             position_id=position.id,
+            timestamp=utcnow(),
             side=close_side.lower(),
             quote_amount=base_size * fill_price,
             base_amount=base_size,
             price=fill_price,
             trade_type="sell",
             order_id=order_id,
+            fee_quote=exec_fee,
         )
         db.add(trade)
 

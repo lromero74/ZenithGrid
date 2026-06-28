@@ -66,6 +66,7 @@ async def cancel_position(
     except HTTPException:
         raise
     except Exception:
+        logger.exception("Unhandled error — returning 500")
         raise HTTPException(status_code=500, detail="An internal error occurred")
 
 

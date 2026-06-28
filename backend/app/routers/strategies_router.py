@@ -1,3 +1,4 @@
+import logging
 """
 Strategies Router
 
@@ -12,6 +13,8 @@ from pydantic import BaseModel, ConfigDict
 from app.models import User
 from app.auth.dependencies import get_current_user
 from app.strategies import StrategyRegistry
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/strategies", tags=["strategies"])
 
@@ -66,6 +69,7 @@ async def list_strategies(current_user: User = Depends(get_current_user)):
         return strategies
 
     except Exception:
+        logger.exception("Unhandled error — returning 500")
         raise HTTPException(status_code=500, detail="An internal error occurred")
 
 
@@ -110,4 +114,5 @@ async def get_strategy(strategy_id: str, current_user: User = Depends(get_curren
     except ValueError:
         raise HTTPException(status_code=404, detail="Not found")
     except Exception:
+        logger.exception("Unhandled error — returning 500")
         raise HTTPException(status_code=500, detail="An internal error occurred")

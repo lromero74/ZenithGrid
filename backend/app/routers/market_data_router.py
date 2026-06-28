@@ -77,6 +77,7 @@ async def get_ticker(product_id: str, coinbase: CoinbaseClient = Depends(get_coi
             "time": utcnow().isoformat(),
         }
     except Exception:
+        logger.exception("Unhandled error — returning 500")
         raise HTTPException(status_code=500, detail="An internal error occurred")
 
 
@@ -121,6 +122,7 @@ async def get_prices_batch(products: str, coinbase: CoinbaseClient = Depends(get
     except (HTTPException, AppError):
         raise
     except Exception:
+        logger.exception("Unhandled error — returning 500")
         raise HTTPException(status_code=500, detail="An internal error occurred")
 
 
@@ -340,6 +342,7 @@ async def get_products(
 
         return {"products": filtered_products, "count": len(filtered_products)}
     except Exception:
+        logger.exception("Unhandled error — returning 500")
         raise HTTPException(status_code=500, detail="An internal error occurred")
 
 

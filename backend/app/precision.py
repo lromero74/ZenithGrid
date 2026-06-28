@@ -9,7 +9,7 @@ PREVIEW_INVALID_QUOTE_SIZE_PRECISION and similar errors.
 from decimal import Decimal, ROUND_DOWN
 
 
-def format_quote_amount(amount: float, quote_currency: str) -> str:
+def format_quote_amount_for_api(amount: float, quote_currency: str) -> str:
     """
     Format quote currency amount with proper precision for Coinbase.
 
@@ -21,9 +21,9 @@ def format_quote_amount(amount: float, quote_currency: str) -> str:
         Properly formatted string with correct precision, trailing zeros removed
 
     Examples:
-        >>> format_quote_amount(0.00012345678, "BTC")
+        >>> format_quote_amount_for_api(0.00012345678, "BTC")
         '0.00012346'  # Rounded to 8 decimals, trailing zeros removed
-        >>> format_quote_amount(10.5000, "USD")
+        >>> format_quote_amount_for_api(10.5000, "USD")
         '10.5'  # Rounded to 2 decimals, trailing zeros removed
     """
     # Define precision by currency
@@ -48,7 +48,7 @@ def format_quote_amount(amount: float, quote_currency: str) -> str:
     return result
 
 
-def format_base_amount(amount: float, base_currency: str) -> str:
+def format_base_amount_for_api(amount: float, base_currency: str) -> str:
     """
     Format base currency amount with proper precision for Coinbase.
 
@@ -60,7 +60,7 @@ def format_base_amount(amount: float, base_currency: str) -> str:
         Properly formatted string with correct precision, trailing zeros removed
 
     Examples:
-        >>> format_base_amount(1.23456789, "ETH")
+        >>> format_base_amount_for_api(1.23456789, "ETH")
         '1.23456789'  # 8 decimals for crypto
     """
     # Most crypto uses 8 decimal places

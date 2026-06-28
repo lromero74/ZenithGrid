@@ -1748,8 +1748,8 @@
   "backend/app/precision.py": {
     "classes": {},
     "functions": [
-      "format_base_amount",
-      "format_quote_amount"
+      "format_base_amount_for_api",
+      "format_quote_amount_for_api"
     ]
   },
   "backend/app/price_feeds/aggregator.py": {
