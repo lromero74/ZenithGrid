@@ -21,6 +21,7 @@ import {
   type BlockingState,
 } from './SpeculativePresetPanel'
 import { useAccount } from '../../../contexts/AccountContext'
+import StrategyPreview from '../../../components/bots/StrategyPreview'
 
 interface BotFormModalProps {
   showModal: boolean
@@ -486,6 +487,16 @@ export function BotFormModal({
                 warnings={validationWarnings}
               />
             )}
+
+          {/* Strategy Preview — backtest the current config before enabling */}
+          {!readOnly && (
+            <StrategyPreview
+              strategyType={formData.strategy_type}
+              strategyConfig={formData.strategy_config}
+              productId={formData.product_ids[0]}
+              accountId={selectedAccount?.id}
+            />
+          )}
 
           {/* Actions */}
           <FormActions
