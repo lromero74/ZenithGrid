@@ -84,6 +84,7 @@ class TradeResponse(BaseModel):
     trade_type: str  # "initial", "dca", "safety_order_1", etc.
     order_id: Optional[str]
     dca_levels: int = 1  # how many SO levels this trade covers (>1 for a cascade)
+    trigger_reason: Optional[str] = None  # why this order fired (None for pre-v3.15.1 trades)
 
     model_config = ConfigDict(from_attributes=True)
 

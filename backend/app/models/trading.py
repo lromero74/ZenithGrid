@@ -631,6 +631,12 @@ class Trade(Base):
     macd_signal = Column(Float, nullable=True)
     macd_histogram = Column(Float, nullable=True)
 
+    # Human-readable reason this order fired, captured at execution time
+    # (e.g. the entry signal, or "Safety order — price -4.2% from avg"). Surfaced
+    # in the position Decision History. Nullable: pre-v3.15.1 trades have none and
+    # the UI derives a reason from the ledger instead.
+    trigger_reason = Column(Text, nullable=True)
+
     position = relationship("Position", back_populates="trades")
 
 

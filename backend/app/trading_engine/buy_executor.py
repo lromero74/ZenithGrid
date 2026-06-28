@@ -157,6 +157,7 @@ async def _create_buy_trade_record(
         macd_value=signal_data.get("macd_value") if signal_data else None,
         macd_signal=signal_data.get("macd_signal") if signal_data else None,
         macd_histogram=signal_data.get("macd_histogram") if signal_data else None,
+        trigger_reason=signal_data.get("trigger_reason") if signal_data else None,
     )
 
     db.add(trade)
@@ -846,6 +847,7 @@ async def _create_close_short_trade_record(
     position.profit_usd = profit_usd
     position.exit_fees_quote = exit_fees_quote
     trigger_reason = (signal_data or {}).get("exit_trigger_reason") or position.exit_reason or "Automated exit"
+    trade.trigger_reason = trigger_reason
     record_exit_provenance(position, trigger_reason, order_id)
 
     await db.commit()

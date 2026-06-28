@@ -75,6 +75,11 @@ export function buildOrderEvents(trades: Trade[]): OrderEvent[] {
       reason = isLong ? 'Sold to close' : 'Bought to cover'
     }
 
+    // Prefer the verbatim reason the engine recorded at execution time, if any;
+    // otherwise keep the reason derived from the ledger above.
+    const stored = (t.trigger_reason || '').trim()
+    if (stored) reason = stored
+
     events.push({
       kind: 'order',
       id: `trade-${t.id}`,

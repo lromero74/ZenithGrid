@@ -52,6 +52,23 @@ describe('buildOrderEvents', () => {
     expect(ev[1].label).toBe('Safety orders #1–#2')
   })
 
+  test('stored trigger_reason overrides the derived reason', () => {
+    const ev = buildOrderEvents([
+      trade({ id: 1, side: 'buy', trade_type: 'initial', price: 100, base_amount: 1, quote_amount: 100, timestamp: '2026-06-15T00:00:00Z' }),
+      trade({ id: 2, side: 'buy', trade_type: 'dca', price: 90, base_amount: 1, quote_amount: 90, timestamp: '2026-06-15T01:00:00Z', trigger_reason: 'Grace safety order — price -10% deviation' }),
+    ])
+    expect(ev[1].label).toBe('Safety order #1')          // label still derived
+    expect(ev[1].reason).toBe('Grace safety order — price -10% deviation')  // reason from engine
+  })
+
+  test('blank trigger_reason falls back to derived reason', () => {
+    const ev = buildOrderEvents([
+      trade({ id: 1, side: 'buy', trade_type: 'initial', price: 100, base_amount: 1, quote_amount: 100, timestamp: '2026-06-15T00:00:00Z' }),
+      trade({ id: 2, side: 'buy', trade_type: 'dca', price: 90, base_amount: 1, quote_amount: 90, timestamp: '2026-06-15T01:00:00Z', trigger_reason: '   ' }),
+    ])
+    expect(ev[1].reason).toBe('10.00% below average entry')
+  })
+
   test('short position: safety order shows % above average entry', () => {
     const ev = buildOrderEvents([
       trade({ id: 1, side: 'sell', trade_type: 'initial', price: 100, base_amount: 1, quote_amount: 100, timestamp: '2026-06-15T00:00:00Z' }),
