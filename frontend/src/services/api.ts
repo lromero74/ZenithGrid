@@ -1366,3 +1366,41 @@ export const botValidationApi = {
       strategy_config: {},
     }).then((res) => res.data),
 };
+
+// ---------------------------------------------------------------------------
+// Backtesting — replay a strategy config over historical candles (Strategy Preview)
+// ---------------------------------------------------------------------------
+
+export interface BacktestResult {
+  total_return_pct: number;
+  total_profit_quote: number;
+  num_trades: number;
+  num_wins: number;
+  num_losses: number;
+  win_rate: number;
+  max_drawdown_pct: number;
+  avg_trade_profit: number;
+  avg_trade_duration_bars: number;
+  profit_factor: number;
+  trades?: { trade_type: string }[];
+  positions?: { profit_pct: number }[];
+}
+
+export interface BacktestRequest {
+  strategy_type: string;
+  strategy_config: Record<string, unknown>;
+  product_id: string;
+  start_ts: number;  // unix seconds
+  end_ts: number;    // unix seconds
+  granularity?: string;
+  initial_capital?: number;
+  fee_pct?: number;
+  account_id?: number;
+}
+
+export const backtestingApi = {
+  run: (req: BacktestRequest) =>
+    api.post<{ status: string; result?: BacktestResult; error?: string }>(
+      '/backtesting/run', req,
+    ).then((res) => res.data),
+};
