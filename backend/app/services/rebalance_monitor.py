@@ -25,7 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.constants import BUY_FEE_RESERVE, FALLBACK_BTC_USD_PRICE
 from app.models import Account, Position
-from app.precision import format_base_amount
+from app.precision import format_base_amount_for_api
 from app.services.realmoney_audit import set_subsystem
 from app.services.exchange_service import get_exchange_client_for_account
 from app.services.session_maker_mixin import SessionMakerMixin
@@ -728,7 +728,7 @@ class RebalanceMonitor(SessionMakerMixin):
                     # from rounding/hold timing differences
                     coin = sweep["coin"]
                     sell_amount = sweep["amount"] * SELL_BALANCE_HAIRCUT
-                    size_str = format_base_amount(sell_amount, coin)
+                    size_str = format_base_amount_for_api(sell_amount, coin)
                     if float(size_str) <= 0:
                         continue
 

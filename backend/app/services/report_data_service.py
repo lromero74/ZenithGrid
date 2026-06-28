@@ -8,6 +8,7 @@ Gathers metrics for report generation:
 - Prior period data for comparisons
 """
 
+import asyncio
 import logging
 from app.utils.timeutil import utcnow
 import math
@@ -17,6 +18,7 @@ from typing import Any, Dict, List, Optional
 from sqlalchemy import and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.database import async_session_maker
 from app.models import (
     Account, AccountTransfer, AccountValueSnapshot, Bot, Position, Report,
     ReportGoal,
@@ -65,20 +67,23 @@ async def gather_report_data(
         closed_positions, transfer_data["all_transfers"], transfer_data["net_deposits_usd"],
     )
 
-    # Compute goal progress
-    goal_data = []
-    for goal in goals:
-        goal_progress = await compute_goal_progress(
-            db, goal,
-            current_usd=end_value["usd"],
-            current_btc=end_value["btc"],
-            period_profit_usd=trade_stats["period_profit_usd"],
-            period_profit_btc=trade_stats["period_profit_btc"],
-            period_start=period_start,
-            period_end=period_end,
-            account_id=account_id,
-        )
-        goal_data.append(goal_progress)
+    # Compute goal progress concurrently. Each goal gets its own session because a
+    # single AsyncSession can't run queries concurrently; compute_goal_progress
+    # reads only scalar goal attributes, so a separate session is safe.
+    async def _goal_progress(goal):
+        async with async_session_maker() as goal_db:
+            return await compute_goal_progress(
+                goal_db, goal,
+                current_usd=end_value["usd"],
+                current_btc=end_value["btc"],
+                period_profit_usd=trade_stats["period_profit_usd"],
+                period_profit_btc=trade_stats["period_profit_btc"],
+                period_start=period_start,
+                period_end=period_end,
+                account_id=account_id,
+            )
+
+    goal_data = list(await asyncio.gather(*[_goal_progress(g) for g in goals]))
 
     return {
         "account_value_usd": end_value["usd"],

@@ -112,6 +112,7 @@ async def add_funds_to_position(
     except HTTPException:
         raise
     except Exception:
+        logger.exception("Unhandled error — returning 500")
         raise HTTPException(status_code=500, detail="An internal error occurred")
 
 
@@ -146,4 +147,5 @@ async def update_position_notes(
     except HTTPException:
         raise
     except Exception:
+        logger.exception("Unhandled error — returning 500")
         raise HTTPException(status_code=500, detail="An internal error occurred")

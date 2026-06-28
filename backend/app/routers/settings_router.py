@@ -214,6 +214,7 @@ async def test_connection(request: TestConnectionRequest, current_user: User = D
     except (HTTPException, AppError):
         raise
     except Exception:
+        logger.exception("Unhandled error — returning 500")
         raise HTTPException(status_code=500, detail="An internal error occurred")
 
 
