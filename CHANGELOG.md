@@ -5,6 +5,12 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.17.9] - 2026-06-29
+
+### Changed
+- **Report deposit accounting is now boundary-accurate.** A deposit that clears in the gap between a report period's cutoff and when the daily account snapshot is actually captured is now counted in that period (the transfer window aligns to the snapshot's real capture time), eliminating the small phantom "unreconciled" gaps those edge cases produced.
+- **The report AI now understands the golden-ratio ladder strategy.** When safety orders are scaled by ~1.618 with a deliberately small base order, the AI is told this is an intentional scale-in strategy — so it no longer frames the small base order as "under-sizing" or the safety-order ladder as over-exposure.
+
 ## [v3.17.8] - 2026-06-29
 
 ### Changed

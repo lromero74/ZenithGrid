@@ -533,6 +533,30 @@ def _build_strategy_prompt_section(data: Dict[str, Any]) -> str:
         "— actual capital at risk is bounded by the per-bot budget and soft "
         "ceiling, not the nominal deal count."
     )
+    # Detect a deliberate golden-ratio ladder-in: a small base order with safety
+    # orders volume/step-scaled by ~φ (1.618). The model otherwise reads the small
+    # base as under-sizing and the safety ladder as over-exposure.
+
+    def _is_golden(v):
+        return v is not None and 1.5 <= v <= 1.75
+
+    ladders_golden = any(
+        _is_golden(bs.get("config", {}).get("safety_order_volume_scale"))
+        or _is_golden(bs.get("config", {}).get("safety_order_step_scale"))
+        for bs in bot_strategies
+    )
+    if ladders_golden:
+        strat_lines.append(
+            "  - Intentional golden-ratio ladder-in: the small base order is "
+            "BY DESIGN. The user starts small and scales into safety orders by ~1.618 "
+            "(the golden ratio) in both price step and size on each dip — averaging "
+            "down deeper and larger only as a position falls further. Do NOT frame "
+            "the small base order as 'under-sizing', 'tight scalping', or weak "
+            "conviction, and do NOT frame the scaling safety-order ladder as "
+            "over-exposure or a risk to flag — it is the deliberate entry strategy. "
+            "Evaluate sizing in the context of this ladder, not the base order alone."
+        )
+
     # Detect BTC-pair bots and add crypto-maximalist context
     has_btc_pairs = any(
         any(p.endswith("-BTC") for p in bs.get("pairs", []))
