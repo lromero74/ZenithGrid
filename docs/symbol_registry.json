@@ -3364,6 +3364,7 @@
       "_compute_income_goal_progress",
       "_compute_native_accounting",
       "_enrich_snapshot_data",
+      "_expense_trajectory_on_track",
       "_gather_bot_strategies",
       "_gather_post_window_deposits",
       "_gather_trade_stats",
