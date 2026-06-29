@@ -5,6 +5,11 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.17.4] - 2026-06-29
+
+### Security
+- **Strategy settings are now range-checked when a bot is created or updated.** Values that fall outside a strategy parameter's declared range (or are the wrong type / not a real number) are rejected with a clear message, instead of being passed through to the trading engine. This closes a gap where a config submitted directly to the API or via JSON import could carry a nonsensical value (e.g. a wildly large volume scale or a negative safety-order count). Normal bots are unaffected — the checks use the same ranges the bot form already shows, and over-allocation budgets remain allowed.
+
 ## [v3.17.3] - 2026-06-29
 
 ### Changed

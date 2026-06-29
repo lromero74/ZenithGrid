@@ -2650,7 +2650,8 @@
     "functions": [
       "auto_correct_market_focus",
       "validate_bidirectional_budget_config",
-      "validate_quote_currency"
+      "validate_quote_currency",
+      "validate_strategy_config_bounds"
     ]
   },
   "backend/app/services/brand_service.py": {
