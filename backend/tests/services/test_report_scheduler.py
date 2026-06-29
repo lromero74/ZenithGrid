@@ -18,7 +18,12 @@ from datetime import datetime, timedelta
 from unittest.mock import MagicMock, patch
 import pytest
 
-from app.services.report_scheduler import _normalize_recipient
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from app.models import (
+    ReportGoal, ReportSchedule, ReportScheduleGoal, User,
+)
+from app.services.report_scheduler import _fetch_schedule_goals, _normalize_recipient
 from app.services.report_schedule_timing import (
     compute_next_run_flexible,
     compute_period_bounds_flexible,
@@ -863,3 +868,53 @@ class TestDeliverReport:
         assert any_sent is False
         assert "AccessDenied" in error
         assert "ses:SendRawEmail" in error
+
+
+class TestFetchScheduleGoals:
+    """Regression: _fetch_schedule_goals must work when the schedule was loaded
+    WITHOUT eager-loading goal_links. The manual 'Generate Now' worker loads it via
+    Session.get(); reading the lazy relationship there raised MissingGreenlet on the
+    async session and failed the report immediately."""
+
+    @pytest.mark.asyncio
+    async def test_works_on_get_loaded_schedule(self, async_engine, db_session):
+        user = User(email="rsched@test.com", hashed_password="x", is_active=True)
+        db_session.add(user)
+        await db_session.flush()
+        schedule = ReportSchedule(user_id=user.id, name="Weekly", periodicity="weekly")
+        goal = ReportGoal(
+            user_id=user.id, name="Reach 1 BTC", target_type="balance",
+            target_currency="USD", target_value=100000.0, time_horizon_months=12,
+            target_date=datetime(2027, 1, 1),
+        )
+        db_session.add_all([schedule, goal])
+        await db_session.flush()
+        db_session.add(ReportScheduleGoal(schedule_id=schedule.id, goal_id=goal.id))
+        await db_session.commit()
+        sched_id, goal_id = schedule.id, goal.id
+
+        # Fresh session + Session.get() — the manual worker's exact load path, which
+        # does NOT eager-load goal_links.
+        maker = async_sessionmaker(async_engine, class_=AsyncSession, expire_on_commit=False)
+        async with maker() as fresh:
+            reloaded = await fresh.get(ReportSchedule, sched_id)
+            goals = await _fetch_schedule_goals(fresh, reloaded, user.id)
+
+        assert [g.id for g in goals] == [goal_id]
+
+    @pytest.mark.asyncio
+    async def test_returns_empty_when_no_links(self, async_engine, db_session):
+        user = User(email="rsched2@test.com", hashed_password="x", is_active=True)
+        db_session.add(user)
+        await db_session.flush()
+        schedule = ReportSchedule(user_id=user.id, name="Weekly", periodicity="weekly")
+        db_session.add(schedule)
+        await db_session.commit()
+        sched_id = schedule.id
+
+        maker = async_sessionmaker(async_engine, class_=AsyncSession, expire_on_commit=False)
+        async with maker() as fresh:
+            reloaded = await fresh.get(ReportSchedule, sched_id)
+            goals = await _fetch_schedule_goals(fresh, reloaded, user.id)
+
+        assert goals == []

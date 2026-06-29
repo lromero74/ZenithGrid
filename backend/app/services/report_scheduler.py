@@ -24,6 +24,7 @@ from app.models import (
     Report,
     ReportGoal,
     ReportSchedule,
+    ReportScheduleGoal,
     User,
 )
 
@@ -112,10 +113,19 @@ def _normalize_recipient(item) -> str:
 async def _fetch_schedule_goals(
     db: AsyncSession, schedule: "ReportSchedule", user_id: int,
 ) -> list:
-    """Resolve the ReportGoal ORM rows linked to this schedule (user-scoped)."""
-    if not schedule.goal_links:
-        return []
-    goal_ids = [link.goal_id for link in schedule.goal_links]
+    """Resolve the ReportGoal ORM rows linked to this schedule (user-scoped).
+
+    Queries the link table directly rather than reading ``schedule.goal_links`` so
+    it works no matter how the schedule was loaded. The manual-generation worker
+    loads it via ``Session.get()`` (no eager-load), and touching the lazy
+    relationship there raises MissingGreenlet on the async session.
+    """
+    goal_id_rows = await db.execute(
+        select(ReportScheduleGoal.goal_id).where(
+            ReportScheduleGoal.schedule_id == schedule.id
+        )
+    )
+    goal_ids = list(goal_id_rows.scalars().all())
     if not goal_ids:
         return []
     result = await db.execute(
