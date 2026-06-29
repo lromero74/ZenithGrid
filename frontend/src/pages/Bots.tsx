@@ -350,10 +350,12 @@ function Bots() {
       }
     }
 
-    // Step 6: Validate budget_percentage if provided
+    // Step 6: Validate budget_percentage if provided. No upper bound — >100% is
+    // intentional over-allocation (the bot form allows it with a warning), so only
+    // reject negatives / non-numbers here to stay consistent with that.
     if (parsedData.budget_percentage !== undefined) {
-      if (typeof parsedData.budget_percentage !== 'number' || parsedData.budget_percentage < 0 || parsedData.budget_percentage > 100) {
-        errors.push('budget_percentage must be a number between 0 and 100')
+      if (typeof parsedData.budget_percentage !== 'number' || parsedData.budget_percentage < 0) {
+        errors.push('budget_percentage must be a number of 0 or greater')
       }
     }
 

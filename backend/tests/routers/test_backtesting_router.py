@@ -11,7 +11,52 @@ from unittest.mock import patch, MagicMock
 from fastapi import HTTPException
 
 from app.models import User, Account
-from app.routers.backtesting_router import _prepare_backtest_inputs
+from app.routers.backtesting_router import (
+    BacktestRequest,
+    MAX_OPTIMIZE_COMBINATIONS,
+    OptimizeRequest,
+    _prepare_backtest_inputs,
+    optimize_strategy,
+)
+
+
+class TestRequestBounds:
+    def test_initial_capital_must_be_positive(self):
+        with pytest.raises(ValueError):
+            BacktestRequest(
+                strategy_type="indicator_based", strategy_config={}, product_id="BTC-USD",
+                start_ts=1, end_ts=2, initial_capital=0,
+            )
+
+    def test_fee_pct_bounded(self):
+        with pytest.raises(ValueError):
+            BacktestRequest(
+                strategy_type="indicator_based", strategy_config={}, product_id="BTC-USD",
+                start_ts=1, end_ts=2, fee_pct=150,
+            )
+
+    def test_optimize_top_n_bounded(self):
+        with pytest.raises(ValueError):
+            OptimizeRequest(
+                strategy_type="indicator_based", strategy_config={}, parameter_ranges={},
+                product_id="BTC-USD", start_ts=1, end_ts=2, top_n=999,
+            )
+
+    @pytest.mark.asyncio
+    async def test_optimize_rejects_oversized_sweep(self, db_session):
+        me = User(id=720, email="opt@test.com", hashed_password="x", is_active=True)
+        db_session.add(me)
+        await db_session.flush()
+        # 26 * 26 = 676 combinations > the 500 cap.
+        req = OptimizeRequest(
+            strategy_type="indicator_based", strategy_config={},
+            parameter_ranges={"a": list(range(26)), "b": list(range(26))},
+            product_id="BTC-USD", start_ts=1, end_ts=2,
+        )
+        with pytest.raises(HTTPException) as exc:
+            await optimize_strategy(req, current_user=me, db=db_session)
+        assert exc.value.status_code == 400
+        assert str(MAX_OPTIMIZE_COMBINATIONS) in exc.value.detail
 
 
 @pytest.mark.asyncio
