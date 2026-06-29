@@ -803,3 +803,49 @@ class TestGoldenRatioLadderNote:
     def test_note_absent_for_flat_scale(self):
         prompt = _build_summary_prompt(self._data(1.0), "Jun 22 - Jun 29, 2026")
         assert "golden-ratio ladder-in" not in prompt
+
+
+class TestUnrealizedSignAndResidualAttribution:
+    """A negative unrealized change must read as a LOSS (the old code dropped the
+    minus sign → the model called losses gains), and a residual that matches a
+    just-past-boundary deposit must be attributed definitively."""
+
+    def _base(self, **over):
+        d = {
+            "account_value_usd": 446.92, "period_start_value_usd": 128.37,
+            "period_profit_usd": 4.71, "net_deposits_usd": 277.87,
+            "total_deposits_usd": 277.87, "total_withdrawals_usd": 0.0,
+            "adjusted_account_growth_usd": 40.69, "deposits_source": "transfers",
+        }
+        d.update(over)
+        return d
+
+    def test_negative_unrealized_reads_as_loss(self):
+        prompt = _build_summary_prompt(self._base(unrealized_pnl_change_usd=-9.36),
+                                       "Jun 22 - Jun 29")
+        assert "-$9.36" in prompt
+        assert "unrealized LOSS" in prompt
+        assert "DECREASE in value" in prompt
+
+    def test_positive_unrealized_reads_as_gain(self):
+        prompt = _build_summary_prompt(self._base(unrealized_pnl_change_usd=9.36),
+                                       "Jun 22 - Jun 29")
+        assert "+$9.36" in prompt
+        assert "unrealized GAIN" in prompt
+
+    def test_residual_attributed_to_boundary_deposit(self):
+        prompt = _build_summary_prompt(
+            self._base(unrealized_pnl_change_usd=-9.22,
+                       post_window_deposits=[{"date": "2026-06-29 02:44", "amount_usd": 48.0}]),
+            "Jun 22 - Jun 29",
+        )
+        assert "CONFIRMED DEPOSIT that straddled the period boundary" in prompt
+        assert "$48.00 on 2026-06-29 02:44" in prompt
+
+    def test_residual_hedged_when_no_matching_deposit(self):
+        prompt = _build_summary_prompt(
+            self._base(unrealized_pnl_change_usd=-9.22, post_window_deposits=[]),
+            "Jun 22 - Jun 29",
+        )
+        assert "unreconciled (possible unsynced transfer)" in prompt
+        assert "CONFIRMED DEPOSIT" not in prompt

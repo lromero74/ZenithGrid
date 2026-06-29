@@ -319,7 +319,9 @@ def _build_capital_prompt_section(data: Dict[str, Any]) -> str:
     mve = data.get("market_value_effect_usd")
     mve_line = ""
     if mve is not None:
-        mve_sign = "+" if mve >= 0 else ""
+        # Signed value — negatives MUST keep their minus sign (a prior bug used ""
+        # for negatives + abs(), rendering a loss as a positive number).
+        mve_sign = "+" if mve >= 0 else "-"
         start_bp = data.get("start_btc_usd_price")
         end_bp = data.get("end_btc_usd_price")
         btc_price_detail = ""
@@ -338,12 +340,21 @@ def _build_capital_prompt_section(data: Dict[str, Any]) -> str:
     upnl_line = ""
     upnl_change = data.get("unrealized_pnl_change_usd")
     if upnl_change is not None and abs(upnl_change) >= 0.01:
-        upnl_sign = "+" if upnl_change >= 0 else ""
+        # State the DIRECTION in words, not just a sign — the model previously read
+        # a negative change (with a dropped minus) as a favorable gain.
+        if upnl_change >= 0:
+            upnl_desc = (
+                f"+${upnl_change:,.2f} (unrealized GAIN — open positions are worth "
+                f"more than their cost; prices moved in your favor)"
+            )
+        else:
+            upnl_desc = (
+                f"-${abs(upnl_change):,.2f} (unrealized LOSS — open positions are "
+                f"worth LESS than their cost; prices moved AGAINST these holdings. "
+                f"This is a DECREASE in value, not a gain.)"
+            )
         upnl_line = (
-            f"\n  - Open position value change (unrealized): "
-            f"{upnl_sign}${abs(upnl_change):,.2f}"
-            f"\n    (price movement on assets held in open trades, "
-            f"e.g. ETH, BTC-pair positions)"
+            f"\n  - Open position value change (unrealized): {upnl_desc}"
         )
 
     if deposits_source == "implied":
@@ -384,17 +395,41 @@ def _build_capital_prompt_section(data: Dict[str, Any]) -> str:
         residual_line = ""
         if abs(residual) >= 0.50:
             res_sign = "+" if residual >= 0 else "-"
-            residual_line = (
-                f"\n  - UNRECONCILED RESIDUAL: {res_sign}${abs(residual):,.2f}"
-                f"\n    (Account change minus recorded deposits, realized profit, "
-                f"unrealized change and market effect does NOT fully reconcile. "
-                f"This residual is most likely an inflow/outflow the transfer sync "
-                f"has not captured — a reward, interest credit, or a not-yet-synced "
-                f"deposit — or valuation rounding. Do NOT invent deposits or "
-                f"withdrawals to explain it, and do NOT present your own "
-                f"reconciliation math; report it as 'unreconciled (possible "
-                f"unsynced transfer)'.)"
+            # If a deposit was recorded just past the period boundary and roughly
+            # matches a positive residual, attribute it DEFINITIVELY — its value is
+            # already in the ending balance; only its timestamp fell after the cutoff.
+            post_deposits = data.get("post_window_deposits") or []
+            post_total = round(sum(d.get("amount_usd", 0) for d in post_deposits), 2)
+            matched = (
+                residual > 0 and post_deposits
+                and abs(post_total - residual) <= max(5.0, 0.25 * residual)
             )
+            if matched:
+                dep_desc = "; ".join(
+                    f"${d['amount_usd']:,.2f} on {d['date']}" for d in post_deposits
+                )
+                residual_line = (
+                    f"\n  - UNRECONCILED RESIDUAL: {res_sign}${abs(residual):,.2f}"
+                    f"\n    (This is a CONFIRMED DEPOSIT that straddled the period "
+                    f"boundary: {dep_desc} — recorded just after this period's cutoff. "
+                    f"Its value is already in the ending balance, but its transfer "
+                    f"timestamp fell just past the period end, so it isn't in this "
+                    f"period's net deposits. State plainly that the residual is this "
+                    f"deposit (money the user added), NOT trading profit or a "
+                    f"mystery — it will be counted in the next period.)"
+                )
+            else:
+                residual_line = (
+                    f"\n  - UNRECONCILED RESIDUAL: {res_sign}${abs(residual):,.2f}"
+                    f"\n    (Account change minus recorded deposits, realized profit, "
+                    f"unrealized change and market effect does NOT fully reconcile. "
+                    f"This residual is most likely an inflow/outflow the transfer sync "
+                    f"has not captured — a reward, interest credit, or a not-yet-synced "
+                    f"deposit — or valuation rounding. Do NOT invent deposits or "
+                    f"withdrawals to explain it, and do NOT present your own "
+                    f"reconciliation math; report it as 'unreconciled (possible "
+                    f"unsynced transfer)'.)"
+                )
         capital_section = (
             f"\nCapital Movements & Account Reconciliation:"
             f"{trade_line}"

@@ -3365,6 +3365,7 @@
       "_compute_native_accounting",
       "_enrich_snapshot_data",
       "_gather_bot_strategies",
+      "_gather_post_window_deposits",
       "_gather_trade_stats",
       "_gather_transfer_data",
       "_get_account_value_at",
