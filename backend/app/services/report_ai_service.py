@@ -373,7 +373,28 @@ def _build_capital_prompt_section(data: Dict[str, Any]) -> str:
             f"unrealized PnL changes + valuation adjustments."
         )
     else:
-        # Real transfer records available — show actual deposits/withdrawals
+        # Real transfer records available — show actual deposits/withdrawals.
+        # Compute the residual the components DON'T explain, and present it
+        # explicitly so the model doesn't run (and mis-sign) its own reconciliation.
+        residual = round(
+            account_change - net_deposits - period_profit
+            - (upnl_change or 0.0) - (mve or 0.0),
+            2,
+        )
+        residual_line = ""
+        if abs(residual) >= 0.50:
+            res_sign = "+" if residual >= 0 else "-"
+            residual_line = (
+                f"\n  - UNRECONCILED RESIDUAL: {res_sign}${abs(residual):,.2f}"
+                f"\n    (Account change minus recorded deposits, realized profit, "
+                f"unrealized change and market effect does NOT fully reconcile. "
+                f"This residual is most likely an inflow/outflow the transfer sync "
+                f"has not captured — a reward, interest credit, or a not-yet-synced "
+                f"deposit — or valuation rounding. Do NOT invent deposits or "
+                f"withdrawals to explain it, and do NOT present your own "
+                f"reconciliation math; report it as 'unreconciled (possible "
+                f"unsynced transfer)'.)"
+            )
         capital_section = (
             f"\nCapital Movements & Account Reconciliation:"
             f"{trade_line}"
@@ -385,6 +406,7 @@ def _build_capital_prompt_section(data: Dict[str, Any]) -> str:
             f"\n    (Deposits: ${total_dep:,.2f} / Withdrawals: ${total_wth:,.2f})"
             f"\n  - Adjusted growth (excluding deposits): ${adj_growth:,.2f}"
             f"{mve_line}"
+            f"{residual_line}"
         )
 
     # Append transfer records — aggregate staking rewards, list others individually
@@ -428,7 +450,13 @@ def _build_strategy_prompt_section(data: Dict[str, Any]) -> str:
     for bs in bot_strategies:
         cfg = bs.get("config", {})
         st = bs.get("strategy_type", "unknown")
-        pairs = ", ".join(bs.get("pairs", []))
+        # Trim the watchlist: a bot may scan hundreds of pairs — listing them all
+        # is noise that buries the signal. Show the count + a small sample.
+        pair_list = bs.get("pairs", [])
+        if len(pair_list) > 6:
+            pairs = f"{len(pair_list)} pairs (e.g. {', '.join(pair_list[:6])}, …)"
+        else:
+            pairs = ", ".join(pair_list)
         trades = bs.get("trades_in_period", 0)
         wins = bs.get("wins_in_period", 0)
         strat_lines.append(
@@ -437,6 +465,18 @@ def _build_strategy_prompt_section(data: Dict[str, Any]) -> str:
         )
         # Core DCA parameters
         params = []
+        # Actual per-deal sizing & capital ceiling (so risk isn't estimated blind).
+        bos = cfg.get("base_order_size")
+        if bos is not None:
+            params.append(f"base_order_size=${bos:,.2f}")
+        budget_pct = cfg.get("long_budget_percentage", cfg.get("budget_percentage"))
+        if budget_pct is not None:
+            params.append(f"budget={budget_pct}% of portfolio")
+        if cfg.get("enable_soft_ceiling"):
+            params.append("soft_ceiling=enabled")
+        grace = cfg.get("grace_safety_orders")
+        if grace:
+            params.append(f"grace_safety_orders={grace}")
         tp = cfg.get("take_profit_percentage")
         if tp is not None:
             params.append(f"take_profit={tp}%")
@@ -484,6 +524,14 @@ def _build_strategy_prompt_section(data: Dict[str, Any]) -> str:
         "SO1, 4% for SO2, 8% for SO3) AND the momentum indicator "
         "conditions to be met. This prevents premature averaging down. "
         "High win rates are expected — positions close only when profitable."
+    )
+    strat_lines.append(
+        "  - Capital is budget-gated: each bot deploys at most its budget "
+        "(budget% of portfolio value), and with soft_ceiling enabled the engine "
+        "caps committed capital well below max_concurrent_deals × base_order. Do "
+        "NOT estimate risk as max_concurrent_deals × the full safety-order ladder "
+        "— actual capital at risk is bounded by the per-bot budget and soft "
+        "ceiling, not the nominal deal count."
     )
     # Detect BTC-pair bots and add crypto-maximalist context
     has_btc_pairs = any(

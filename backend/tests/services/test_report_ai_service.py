@@ -700,3 +700,75 @@ class TestSummarizeConditions:
 
     def test_no_conditions_key(self):
         assert _summarize_conditions({"groups": [{"conditions": []}]}) == ""
+
+
+class TestPromptReconciliationResidual:
+    """The capital section must surface an explicit residual when the components
+    don't reconcile, so the model doesn't fabricate its own (mis-signed) math."""
+
+    def _data(self):
+        # Mirrors prod report 330: components don't sum to the account change.
+        return {
+            "account_value_usd": 446.92,
+            "period_start_value_usd": 128.37,
+            "period_profit_usd": 4.71,
+            "net_deposits_usd": 277.87,
+            "total_deposits_usd": 277.87,
+            "total_withdrawals_usd": 0.0,
+            "adjusted_account_growth_usd": 40.69,
+            "unrealized_pnl_change_usd": -9.22,
+            "deposits_source": "transfers",
+        }
+
+    def test_residual_line_present_and_correct(self):
+        prompt = _build_summary_prompt(self._data(), "Jun 22 - Jun 29, 2026")
+        assert "UNRECONCILED RESIDUAL" in prompt
+        # 318.55 - 277.87 - 4.71 - (-9.22) = 45.19 with these rounded inputs.
+        assert "$45.19" in prompt
+        assert "unsynced transfer" in prompt
+
+    def test_no_residual_line_when_reconciled(self, sample_report_data):
+        # sample fixture reconciles exactly (residual 0) -> no residual line.
+        sample_report_data["deposits_source"] = "transfers"
+        prompt = _build_summary_prompt(sample_report_data, "Jan 1 - Jan 7, 2026")
+        assert "UNRECONCILED RESIDUAL" not in prompt
+
+
+class TestPromptStrategyEnrichment:
+    """Strategy section must surface real sizing/budget/soft-ceiling and trim the
+    watchlist, so the model grounds its risk analysis instead of guessing."""
+
+    def _data(self):
+        pairs = [f"C{i}-USD" for i in range(392)]
+        return {
+            "account_value_usd": 446.0, "period_start_value_usd": 128.0,
+            "period_profit_usd": 4.71, "net_deposits_usd": 277.87,
+            "total_deposits_usd": 277.87, "total_withdrawals_usd": 0.0,
+            "adjusted_account_growth_usd": 40.0,
+            "bot_strategies": [{
+                "name": "RSI OVERSOLD", "strategy_type": "indicator_based",
+                "pairs": pairs, "trades_in_period": 30, "wins_in_period": 30,
+                "config": {
+                    "base_order_size": 5.225, "long_budget_percentage": 50,
+                    "enable_soft_ceiling": True, "grace_safety_orders": 2,
+                    "max_concurrent_deals": 50, "max_safety_orders": 3,
+                    "take_profit_percentage": 1.62,
+                },
+            }],
+        }
+
+    def test_surfaces_sizing_budget_softceiling_grace(self):
+        prompt = _build_summary_prompt(self._data(), "Jun 22 - Jun 29, 2026")
+        assert "base_order_size=$5.23" in prompt or "base_order_size=$5.22" in prompt
+        assert "budget=50% of portfolio" in prompt
+        assert "soft_ceiling=enabled" in prompt
+        assert "grace_safety_orders=2" in prompt
+
+    def test_pairs_trimmed_not_dumped(self):
+        prompt = _build_summary_prompt(self._data(), "Jun 22 - Jun 29, 2026")
+        assert "392 pairs" in prompt
+        assert "C300-USD" not in prompt  # not every pair is listed
+
+    def test_budget_gating_note_present(self):
+        prompt = _build_summary_prompt(self._data(), "Jun 22 - Jun 29, 2026")
+        assert "budget-gated" in prompt

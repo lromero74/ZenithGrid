@@ -5,6 +5,12 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.17.8] - 2026-06-29
+
+### Changed
+- **Report AI analysis gets better inputs.** The AI summary now sees each bot's actual base order size, budget %, soft-ceiling, and grace safety orders (instead of guessing), and is told that capital is budget-gated — so its risk assessment reflects real constraints rather than a worst-case `max deals × full ladder` estimate. The bot watchlist is summarized as a count plus a few examples rather than dumping hundreds of pairs.
+- **Reports now flag an unreconciled residual.** When account growth doesn't fully add up from recorded deposits, realized profit, and unrealized changes, the leftover is shown explicitly as "unreconciled (possible unsynced transfer)" and the AI is told not to invent deposits/withdrawals to explain it. This surfaces inflows the transfer sync may have missed instead of hiding the mismatch.
+
 ## [v3.17.7] - 2026-06-29
 
 ### Fixed
