@@ -570,8 +570,12 @@ async def startup_event():
     # Also swap the module-level singleton so rate_limiters.py picks up Redis
     import app.auth_routers.rate_limit_backend as _rlb_module
     _rlb_module.rate_limit_backend = _redis_rl
+    # Swap the proxy's delegate IN PLACE (not a rebind) so every module that
+    # imported the proxy — including the trader process's buy/sell executors —
+    # routes through Redis. A rebind would leave their import-time references on
+    # the old in-process backend, silently dropping order-fill events in split mode.
     import app.services.broadcast_backend as _bb_module
-    _bb_module.broadcast_backend = _redis_bc
+    _bb_module.broadcast_backend.set_backend(_redis_bc)
     logger.info("ServiceRegistry + singletons: Redis backends active (RedisBroadcast, RedisRateLimitBackend)")
 
     # Start Redis pub/sub subscriber task for WebSocket fan-out

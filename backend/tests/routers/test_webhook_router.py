@@ -86,6 +86,25 @@ async def _make_bot(
 
 
 # =============================================================================
+# TradingViewAlert.side validation
+# =============================================================================
+
+
+class TestAlertSideValidation:
+    def test_normalises_case_and_whitespace(self):
+        from app.routers.webhook_router import TradingViewAlert
+        assert TradingViewAlert(token="t", side="BUY").side == "buy"
+        assert TradingViewAlert(token="t", side="  Sell ").side == "sell"
+
+    @pytest.mark.parametrize("bad", ["buy_all", "", "long", "x" * 10000, "buy;drop"])
+    def test_rejects_non_buy_sell(self, bad):
+        from pydantic import ValidationError
+        from app.routers.webhook_router import TradingViewAlert
+        with pytest.raises(ValidationError):
+            TradingViewAlert(token="t", side=bad)
+
+
+# =============================================================================
 # Rate limiter tests
 # =============================================================================
 
