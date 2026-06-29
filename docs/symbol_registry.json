@@ -3359,6 +3359,7 @@
   "backend/app/services/report_data_service.py": {
     "classes": {},
     "functions": [
+      "_aligned_window_boundary",
       "_compute_expenses_goal_progress",
       "_compute_income_goal_progress",
       "_compute_native_accounting",

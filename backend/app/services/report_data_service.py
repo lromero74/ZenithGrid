@@ -12,7 +12,7 @@ import asyncio
 import logging
 from app.utils.timeutil import utcnow
 import math
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional
 
 from sqlalchemy import and_, func, select
@@ -57,10 +57,26 @@ async def gather_report_data(
     result = await db.execute(select(Position).where(and_(*pos_filters)))
     closed_positions = result.scalars().all()
 
+    # Align the deposit/withdrawal window to the snapshots' ACTUAL capture times,
+    # not the nominal period midnights. The equity change is measured between when
+    # the two snapshots were taken; counting transfers over that same window stops a
+    # deposit that cleared in the gap between the period boundary and the daily
+    # snapshot run from landing in the equity but not in net_deposits.
+    transfer_window_start = _aligned_window_boundary(
+        start_value.get("snapshot_created_at"), period_start
+    )
+    transfer_window_end = _aligned_window_boundary(
+        end_value.get("snapshot_created_at"), period_end
+    )
+    if transfer_window_end < transfer_window_start:
+        transfer_window_start, transfer_window_end = period_start, period_end
+
     # Gather sub-sections
     trade_stats = _gather_trade_stats(closed_positions)
     bot_strategies = await _gather_bot_strategies(db, closed_positions)
-    transfer_data = await _gather_transfer_data(db, user_id, account_id, period_start, period_end)
+    transfer_data = await _gather_transfer_data(
+        db, user_id, account_id, transfer_window_start, transfer_window_end
+    )
     accounting = _compute_native_accounting(
         start_value, end_value,
         trade_stats["period_profit_usd"], trade_stats["period_profit_btc"],
@@ -186,18 +202,36 @@ async def _gather_bot_strategies(
     return bot_strategies
 
 
+def _aligned_window_boundary(capture_time: Optional[datetime], nominal: datetime) -> datetime:
+    """Return the transfer-window boundary aligned to a snapshot's capture time.
+
+    Live daily snapshots are captured within hours of their nominal date, so the
+    real capture time is the right boundary (it's when the equity was measured).
+    Backfilled or test rows have a ``created_at`` that is just the insert time and
+    unrelated to the nominal date — only trust the capture time when it falls
+    within a day of the nominal boundary, otherwise fall back to nominal.
+    """
+    if capture_time is not None and nominal <= capture_time <= nominal + timedelta(days=1):
+        return capture_time
+    return nominal
+
+
 async def _gather_transfer_data(
     db: AsyncSession,
     user_id: int,
     account_id: Optional[int],
-    period_start: datetime,
-    period_end: datetime,
+    window_start: datetime,
+    window_end: datetime,
 ) -> Dict[str, Any]:
-    """Query deposits/withdrawals in the period and compute totals."""
+    """Query deposits/withdrawals in the window and compute totals.
+
+    The window is the snapshot-capture-aligned interval (see caller), not the
+    nominal report period, so transfers line up with the equity change.
+    """
     transfer_filters = [
         AccountTransfer.user_id == user_id,
-        AccountTransfer.occurred_at >= period_start,
-        AccountTransfer.occurred_at <= period_end,
+        AccountTransfer.occurred_at >= window_start,
+        AccountTransfer.occurred_at <= window_end,
     ]
     if account_id:
         transfer_filters.append(AccountTransfer.account_id == account_id)
@@ -773,6 +807,11 @@ async def _get_account_value_at(
         "btc_portion_btc": None, "usd_portion_usd": None,
         "unrealized_pnl_usd": None, "unrealized_pnl_btc": None,
         "btc_usd_price": None,
+        # Actual capture time of the snapshot (None when no snapshot). Used to align
+        # the transfer-counting window with the equity-change window so a deposit
+        # that clears between the period's nominal midnight and when the daily
+        # snapshot was actually taken isn't dropped from net_deposits.
+        "snapshot_created_at": None,
     }
 
     filters = [
@@ -800,6 +839,7 @@ async def _get_account_value_at(
                 "unrealized_pnl_usd": snapshot.unrealized_pnl_usd,
                 "unrealized_pnl_btc": snapshot.unrealized_pnl_btc,
                 "btc_usd_price": snapshot.btc_usd_price,
+                "snapshot_created_at": snapshot.created_at,
             })
     else:
         # All accounts — sum the latest snapshot per account
@@ -828,6 +868,7 @@ async def _get_account_value_at(
                 func.sum(AccountValueSnapshot.unrealized_pnl_usd),
                 func.sum(AccountValueSnapshot.unrealized_pnl_btc),
                 func.max(AccountValueSnapshot.btc_usd_price),
+                func.max(AccountValueSnapshot.created_at),
             )
             .join(
                 subq,
@@ -847,6 +888,7 @@ async def _get_account_value_at(
                 "unrealized_pnl_usd": row[4],
                 "unrealized_pnl_btc": row[5],
                 "btc_usd_price": row[6],
+                "snapshot_created_at": row[7],
             })
 
     return default
