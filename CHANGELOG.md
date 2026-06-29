@@ -5,6 +5,11 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.17.3] - 2026-06-29
+
+### Changed
+- Internal hardening of the notification broadcast layer (defensive guard against a delegate-resolution edge case). No user-facing behavior change.
+
 ## [v3.17.2] - 2026-06-28
 
 ### Fixed

@@ -238,7 +238,11 @@ class _BroadcastProxy:
 
     def __getattr__(self, name: str):
         # Reached only for attributes not defined on the proxy — forward to the
-        # live backend (e.g. a backend-specific helper).
+        # live backend (e.g. a backend-specific helper). Guard `_backend` itself so
+        # a missing delegate (e.g. during copy/unpickle before __init__) raises
+        # AttributeError instead of recursing infinitely.
+        if name == "_backend":
+            raise AttributeError(name)
         return getattr(self._backend, name)
 
 
