@@ -77,6 +77,14 @@ async def gather_report_data(
     transfer_data = await _gather_transfer_data(
         db, user_id, account_id, transfer_window_start, transfer_window_end
     )
+    # Deposits recorded just AFTER the window — these explain a positive residual:
+    # their value is already in the ending equity (provisional credit) but their
+    # transfer timestamp fell just past the period boundary, so they weren't counted
+    # as in-period deposits. Surfacing them lets the report attribute the residual to
+    # a confirmed deposit instead of hedging.
+    post_window_deposits = await _gather_post_window_deposits(
+        db, user_id, account_id, transfer_window_end
+    )
     accounting = _compute_native_accounting(
         start_value, end_value,
         trade_stats["period_profit_usd"], trade_stats["period_profit_btc"],
@@ -122,6 +130,7 @@ async def gather_report_data(
         "transfer_count": len(transfer_data["all_transfers"]),
         "deposits_source": accounting["deposits_source"],
         "transfer_records": transfer_data["transfer_records"],
+        "post_window_deposits": post_window_deposits,
         "trade_summary": {
             "total_trades": trade_stats["total_trades"],
             "winning_trades": trade_stats["winning_trades"],
@@ -200,6 +209,34 @@ async def _gather_bot_strategies(
             "wins_in_period": bot_wins,
         })
     return bot_strategies
+
+
+async def _gather_post_window_deposits(
+    db: AsyncSession, user_id: int, account_id: Optional[int],
+    window_end: datetime, grace_days: int = 2,
+) -> list:
+    """Deposits recorded in the short grace window just after the period's end.
+
+    These are the prime suspects for a positive unreconciled residual: a deposit
+    whose provisional credit is already in the ending balance but whose recorded
+    timestamp fell just past the boundary. Returns [{date, amount_usd}].
+    """
+    filters = [
+        AccountTransfer.user_id == user_id,
+        AccountTransfer.transfer_type == "deposit",
+        AccountTransfer.occurred_at > window_end,
+        AccountTransfer.occurred_at <= window_end + timedelta(days=grace_days),
+    ]
+    if account_id:
+        filters.append(AccountTransfer.account_id == account_id)
+    rows = (await db.execute(select(AccountTransfer).where(and_(*filters)))).scalars().all()
+    return [
+        {
+            "date": t.occurred_at.strftime("%Y-%m-%d %H:%M") if t.occurred_at else "",
+            "amount_usd": round(t.amount_usd or 0, 2),
+        }
+        for t in sorted(rows, key=lambda t: t.occurred_at or datetime.min)
+    ]
 
 
 def _aligned_window_boundary(capture_time: Optional[datetime], nominal: datetime) -> datetime:

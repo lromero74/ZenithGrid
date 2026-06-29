@@ -5,6 +5,12 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.17.10] - 2026-06-29
+
+### Fixed
+- **Report AI no longer mislabels an unrealized loss as a gain.** A sign-handling bug fed the AI an unrealized (and market-value) change with its minus sign dropped, so a loss showed as a positive number and got described as a favorable gain. The change is now stated with explicit direction (unrealized LOSS vs GAIN).
+- **A boundary-straddling deposit is now attributed definitively.** When an unreconciled residual matches a deposit recorded just after the period's cutoff (its value already in the ending balance), the report now states plainly that the residual IS that deposit, instead of hedging ("possibly an unsynced transfer").
+
 ## [v3.17.9] - 2026-06-29
 
 ### Changed

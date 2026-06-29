@@ -443,6 +443,29 @@ class TestGatherReportData:
         assert data["transfer_records"][0]["date"] == "2025-01-15"
         assert data["net_deposits_usd"] == pytest.approx(100.0)
 
+    @pytest.mark.asyncio
+    async def test_post_window_deposits_surfaced(self, db_session):
+        """A deposit recorded shortly after the period end is surfaced in
+        post_window_deposits (so the residual can be attributed to it)."""
+        _make_user(db_session)
+        _make_account(db_session)
+        _make_snapshot(db_session, date=datetime(2025, 1, 1), usd=1000)
+        _make_snapshot(db_session, date=datetime(2025, 1, 31), usd=1050)
+        _make_transfer(db_session, transfer_type="deposit", amount_usd=48.0,
+                       occurred_at=datetime(2025, 2, 1, 2, 44))   # 1 day after end
+        _make_transfer(db_session, transfer_type="deposit", amount_usd=99.0,
+                       occurred_at=datetime(2025, 2, 5))          # beyond grace
+        await db_session.flush()
+
+        data = await gather_report_data(
+            db_session, user_id=1, account_id=1,
+            period_start=datetime(2025, 1, 1),
+            period_end=datetime(2025, 1, 31),
+            goals=[],
+        )
+        pwd = data["post_window_deposits"]
+        assert [d["amount_usd"] for d in pwd] == [48.0]
+
 
 # ===========================================================================
 # Tests for get_prior_period_data
