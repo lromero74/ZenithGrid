@@ -772,3 +772,34 @@ class TestPromptStrategyEnrichment:
     def test_budget_gating_note_present(self):
         prompt = _build_summary_prompt(self._data(), "Jun 22 - Jun 29, 2026")
         assert "budget-gated" in prompt
+
+
+class TestGoldenRatioLadderNote:
+    """The prompt must explain the small-base + golden-ratio safety-order ladder is
+    intentional, so the model stops framing it as under-sizing / over-exposure."""
+
+    def _data(self, volume_scale):
+        return {
+            "account_value_usd": 446.0, "period_start_value_usd": 128.0,
+            "period_profit_usd": 4.71, "net_deposits_usd": 277.87,
+            "total_deposits_usd": 277.87, "total_withdrawals_usd": 0.0,
+            "adjusted_account_growth_usd": 40.0,
+            "bot_strategies": [{
+                "name": "RSI OVERSOLD", "strategy_type": "indicator_based",
+                "pairs": ["BTC-USD"], "trades_in_period": 30, "wins_in_period": 30,
+                "config": {
+                    "base_order_size": 1.0, "max_safety_orders": 3,
+                    "safety_order_volume_scale": volume_scale,
+                    "safety_order_step_scale": volume_scale,
+                },
+            }],
+        }
+
+    def test_note_present_for_golden_ratio_scale(self):
+        prompt = _build_summary_prompt(self._data(1.62), "Jun 22 - Jun 29, 2026")
+        assert "golden-ratio ladder-in" in prompt
+        assert "BY DESIGN" in prompt
+
+    def test_note_absent_for_flat_scale(self):
+        prompt = _build_summary_prompt(self._data(1.0), "Jun 22 - Jun 29, 2026")
+        assert "golden-ratio ladder-in" not in prompt
