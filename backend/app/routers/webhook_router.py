@@ -26,7 +26,7 @@ import time
 from typing import Any, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -95,6 +95,17 @@ class TradingViewAlert(BaseModel):
     price: Optional[float] = None  # Optional price from alert
     quantity: Optional[float] = None  # Optional quantity (informational)
     message: Optional[str] = None  # Optional free-text from TradingView
+
+    @field_validator("side")
+    @classmethod
+    def _valid_side(cls, v: str) -> str:
+        # Normalise (TradingView users may send "BUY"/" sell ") then enforce the
+        # buy/sell contract, so junk like "buy_all" or a giant string can't reach
+        # the signal processor at full confidence.
+        normalised = (v or "").lower().strip()
+        if normalised not in ("buy", "sell"):
+            raise ValueError("side must be 'buy' or 'sell'")
+        return normalised
 
 
 class WebhookResponse(BaseModel):

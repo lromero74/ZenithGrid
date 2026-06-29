@@ -389,19 +389,21 @@ async def cleanup_in_memory_caches():
         cleanup_old_tasks()
 
         # --- Auto-buy & rebalance monitor timers ---
-        auto_buy = getattr(main_module, 'auto_buy_monitor', None)
-        rebalance = getattr(main_module, 'rebalance_monitor', None)
-        monitor_cleanup = {}
-        if auto_buy or rebalance:
-            async with _default_session_maker() as _db:
-                _res = await _db.execute(
-                    select(Account.id).where(Account.is_active.is_(True))
-                )
-                active_ids = {row[0] for row in _res.fetchall()}
-            if auto_buy:
-                monitor_cleanup['auto_buy'] = auto_buy.cleanup_stale_entries(active_ids)
-            if rebalance:
-                monitor_cleanup['rebalance'] = rebalance.cleanup_stale_entries(active_ids)
+        # These singletons live in their service modules (NOT on app.main), so the
+        # old getattr(main_module, ...) always returned None and the prune never
+        # ran — letting _pending_orders / _account_timers grow unbounded. Import
+        # them directly.
+        from app.services.auto_buy_monitor import auto_buy_monitor as _auto_buy
+        from app.services.rebalance_monitor import rebalance_monitor as _rebalance
+        async with _default_session_maker() as _db:
+            _res = await _db.execute(
+                select(Account.id).where(Account.is_active.is_(True))
+            )
+            active_ids = {row[0] for row in _res.fetchall()}
+        monitor_cleanup = {
+            'auto_buy': _auto_buy.cleanup_stale_entries(active_ids),
+            'rebalance': _rebalance.cleanup_stale_entries(active_ids),
+        }
 
         # --- Game WS rate-limit dicts ---
         from app.services.game_ws_handler import prune_game_rate_timestamps
@@ -425,6 +427,7 @@ async def cleanup_in_memory_caches():
             f"price_cache={len(_price_cache)}(-{price_evicted}) | "
             f"rooms_cleaned={rooms_cleaned} | "
             f"monitor={monitor_stats} | "
+            f"timers_pruned={monitor_cleanup} | "
             f"ws_stale={ws_stale}"
         )
     except Exception as e:
