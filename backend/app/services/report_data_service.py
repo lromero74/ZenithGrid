@@ -20,8 +20,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import async_session_maker
 from app.models import (
-    Account, AccountTransfer, AccountValueSnapshot, Bot, Position, Report,
-    ReportGoal,
+    Account, AccountTransfer, AccountValueSnapshot, Bot, GoalProgressSnapshot,
+    Position, Report, ReportGoal,
 )
 
 logger = logging.getLogger(__name__)
@@ -648,6 +648,55 @@ async def _compute_income_goal_progress(
     }
 
 
+async def _expense_trajectory_on_track(
+    db: AsyncSession,
+    goal: ReportGoal,
+    current_coverage_pct: float,
+    now: datetime,
+    time_elapsed_pct: float,
+    recent_window_days: int = 14,
+) -> tuple:
+    """Is the goal on track to reach 100% coverage by its deadline, by trajectory?
+
+    Projects current coverage forward at the RECENT run-rate (coverage gained over
+    the trailing ``recent_window_days``) to the target date. on_track when the
+    projection reaches 100%. Rewards a rising income trend rather than penalising an
+    early-but-accelerating long-horizon goal.
+
+    Returns (on_track: bool, projected_coverage_pct: float|None). Falls back to the
+    linear ``coverage% >= time%`` test (projected None) when there isn't enough
+    history to measure a rate, or when the target date has passed.
+    """
+    if current_coverage_pct >= 100:
+        return True, 100.0
+    if not (goal.start_date and goal.target_date) or goal.target_date <= now:
+        return current_coverage_pct >= time_elapsed_pct, None
+
+    window_start = now - timedelta(days=recent_window_days)
+    rows = (await db.execute(
+        select(GoalProgressSnapshot.snapshot_date, GoalProgressSnapshot.progress_pct)
+        .where(
+            GoalProgressSnapshot.goal_id == goal.id,
+            GoalProgressSnapshot.snapshot_date >= window_start,
+        )
+        .order_by(GoalProgressSnapshot.snapshot_date)
+    )).all()
+
+    # Need an earlier reference point to measure a rate; otherwise fall back.
+    if len(rows) < 1:
+        return current_coverage_pct >= time_elapsed_pct, None
+    earliest_date, earliest_pct = rows[0][0], rows[0][1] or 0.0
+    span_days = max((now - earliest_date).days, 1)
+    if span_days < 1 or earliest_date >= now:
+        return current_coverage_pct >= time_elapsed_pct, None
+
+    rate_per_day = (current_coverage_pct - earliest_pct) / span_days  # %/day
+    days_remaining = max((goal.target_date - now).days, 0)
+    projected = current_coverage_pct + rate_per_day * days_remaining
+    projected = max(0.0, projected)
+    return projected >= 100.0, projected
+
+
 async def _compute_expenses_goal_progress(
     db: AsyncSession,
     goal: ReportGoal,
@@ -789,14 +838,22 @@ async def _compute_expenses_goal_progress(
     precision = 8 if is_btc else 2
     progress_pct = coverage["coverage_pct"]
 
-    # On-track: compare coverage progress against time elapsed toward target date
+    # Time elapsed toward the target date (kept for display / fallback).
     time_elapsed_pct = 0.0
     if goal.start_date and goal.target_date:
         total_duration = (goal.target_date - goal.start_date).total_seconds()
         elapsed = (now - goal.start_date).total_seconds()
         if total_duration > 0:
             time_elapsed_pct = min(max(elapsed / total_duration * 100, 0), 100)
-    on_track = progress_pct >= time_elapsed_pct
+
+    # On-track = TRAJECTORY to deadline: project coverage forward at the recent
+    # run-rate and check whether it reaches 100% by the target date. This rewards a
+    # rising income trend instead of penalising a long-horizon goal that is early
+    # but accelerating. Falls back to the linear (coverage% >= time%) test when
+    # there isn't enough history to measure a rate.
+    on_track, projected_coverage_pct = await _expense_trajectory_on_track(
+        db, goal, progress_pct, now, time_elapsed_pct,
+    )
 
     return {
         "goal_id": goal.id,
@@ -808,6 +865,9 @@ async def _compute_expenses_goal_progress(
         "progress_pct": round(min(progress_pct, 100), 1),
         "on_track": on_track,
         "time_elapsed_pct": round(time_elapsed_pct, 1),
+        "projected_coverage_pct": (
+            round(projected_coverage_pct, 1) if projected_coverage_pct is not None else None
+        ),
         # Expenses-specific fields
         "expense_period": expense_period,
         "tax_withholding_pct": tax_pct,

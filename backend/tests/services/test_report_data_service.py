@@ -9,12 +9,12 @@ Covers:
 """
 
 import pytest
-from datetime import datetime
+from datetime import datetime, timedelta
 from unittest.mock import patch
 
 from app.models import (
-    Account, AccountTransfer, AccountValueSnapshot, Bot, Position,
-    Report, ReportGoal, User,
+    Account, AccountTransfer, AccountValueSnapshot, Bot, GoalProgressSnapshot,
+    Position, Report, ReportGoal, User,
 )
 from app.services.report_data_service import (
     gather_report_data,
@@ -22,7 +22,64 @@ from app.services.report_data_service import (
     compute_goal_progress,
     _get_account_value_at,
     _lookback_realized_income,
+    _expense_trajectory_on_track,
 )
+
+
+class TestExpenseTrajectoryOnTrack:
+    """on_track for expense goals is trajectory-based: project recent coverage
+    run-rate to the deadline and check it reaches 100% (rewards a rising trend)."""
+
+    @pytest.mark.asyncio
+    async def test_rising_fast_is_on_track(self, db_session):
+        _make_user(db_session)
+        goal = _make_goal(target_type="expenses")
+        db_session.add(goal)
+        await db_session.flush()
+        now = datetime(2025, 6, 1)
+        # 0% -> (current 8%) over the recent 14-day window: steep rise.
+        db_session.add(GoalProgressSnapshot(
+            goal_id=goal.id, user_id=1, snapshot_date=now - timedelta(days=14),
+            current_value=0.0, target_value=100.0, progress_pct=0.0, on_track=False))
+        await db_session.flush()
+        on_track, projected = await _expense_trajectory_on_track(db_session, goal, 8.0, now, 70.0)
+        assert on_track is True
+        assert projected > 100
+
+    @pytest.mark.asyncio
+    async def test_flat_is_behind(self, db_session):
+        _make_user(db_session)
+        goal = _make_goal(target_type="expenses")
+        db_session.add(goal)
+        await db_session.flush()
+        now = datetime(2025, 6, 1)
+        db_session.add(GoalProgressSnapshot(
+            goal_id=goal.id, user_id=1, snapshot_date=now - timedelta(days=14),
+            current_value=0.0, target_value=100.0, progress_pct=0.4, on_track=False))
+        await db_session.flush()
+        on_track, projected = await _expense_trajectory_on_track(db_session, goal, 0.5, now, 70.0)
+        assert on_track is False
+        assert projected < 100
+
+    @pytest.mark.asyncio
+    async def test_fully_covered_is_on_track(self, db_session):
+        goal = _make_goal(target_type="expenses")
+        now = datetime(2025, 6, 1)
+        on_track, projected = await _expense_trajectory_on_track(db_session, goal, 100.0, now, 70.0)
+        assert on_track is True
+        assert projected == 100.0
+
+    @pytest.mark.asyncio
+    async def test_no_history_falls_back_to_linear(self, db_session):
+        _make_user(db_session)
+        goal = _make_goal(target_type="expenses")
+        db_session.add(goal)
+        await db_session.flush()
+        now = datetime(2025, 6, 1)
+        # No snapshots in the recent window -> linear fallback (coverage >= time%).
+        on_track, projected = await _expense_trajectory_on_track(db_session, goal, 5.0, now, 70.0)
+        assert on_track is False  # 5% < 70% elapsed
+        assert projected is None
 
 
 # ---------------------------------------------------------------------------

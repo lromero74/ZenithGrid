@@ -5,6 +5,11 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.17.11] - 2026-06-29
+
+### Fixed
+- **Expense-coverage goals no longer show a misleading "Behind" status.** The status now reflects your TRAJECTORY toward the deadline — it projects your recent coverage run-rate forward and checks whether it reaches 100% by the target date — instead of demanding a strict straight-line pace. And the progress chart now plots coverage % against a real 0→100% pace line, fixing a bug where the "ideal" line was pinned near zero (because these goals have no dollar target), which made the chart look wildly ahead while the badge said behind.
+
 ## [v3.17.10] - 2026-06-29
 
 ### Fixed
