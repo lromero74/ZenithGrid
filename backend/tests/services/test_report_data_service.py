@@ -392,6 +392,57 @@ class TestGatherReportData:
         assert records[0]["date"] == "2025-01-20"
         assert records[1]["date"] == "2025-01-05"
 
+    @pytest.mark.asyncio
+    async def test_deposit_after_midnight_before_snapshot_is_counted(self, db_session):
+        """Case A: a deposit that clears between the nominal period end (midnight)
+        and when the daily snapshot was actually captured IS counted — its value is
+        in the end-snapshot equity, so excluding it would create a phantom residual."""
+        _make_user(db_session)
+        _make_account(db_session)
+        _make_snapshot(db_session, date=datetime(2025, 1, 1), usd=1000)
+        end_snap = _make_snapshot(db_session, date=datetime(2025, 1, 31), usd=1050)
+        end_snap.created_at = datetime(2025, 1, 31, 1, 42)  # captured ~1.7h after midnight
+        _make_transfer(db_session, transfer_type="deposit", amount_usd=50.0,
+                       occurred_at=datetime(2025, 1, 31, 0, 30))  # in the gap
+        await db_session.flush()
+
+        data = await gather_report_data(
+            db_session, user_id=1, account_id=1,
+            period_start=datetime(2025, 1, 1),
+            period_end=datetime(2025, 1, 31),
+            goals=[],
+        )
+        assert data["net_deposits_usd"] == pytest.approx(50.0)
+        assert data["transfer_count"] == 1
+
+    @pytest.mark.asyncio
+    async def test_deposit_after_snapshot_capture_excluded_from_window(self, db_session):
+        """Case B (report 330): with other in-window transfers present, a deposit
+        whose timestamp is AFTER the end-snapshot capture is excluded from the
+        transfer window — so transfer-based net_deposits omit it (and it shows up as
+        the unreconciled residual instead of being silently absorbed)."""
+        _make_user(db_session)
+        _make_account(db_session)
+        _make_snapshot(db_session, date=datetime(2025, 1, 1), usd=1000)
+        end_snap = _make_snapshot(db_session, date=datetime(2025, 1, 31), usd=1150)
+        end_snap.created_at = datetime(2025, 1, 31, 1, 42)
+        _make_transfer(db_session, transfer_type="deposit", amount_usd=100.0,
+                       occurred_at=datetime(2025, 1, 15))          # in window
+        _make_transfer(db_session, transfer_type="deposit", amount_usd=50.0,
+                       occurred_at=datetime(2025, 1, 31, 2, 44))   # after capture → excluded
+        await db_session.flush()
+
+        data = await gather_report_data(
+            db_session, user_id=1, account_id=1,
+            period_start=datetime(2025, 1, 1),
+            period_end=datetime(2025, 1, 31),
+            goals=[],
+        )
+        # Only the in-window deposit is in the records and transfer-based deposits.
+        assert data["transfer_count"] == 1
+        assert data["transfer_records"][0]["date"] == "2025-01-15"
+        assert data["net_deposits_usd"] == pytest.approx(100.0)
+
 
 # ===========================================================================
 # Tests for get_prior_period_data
