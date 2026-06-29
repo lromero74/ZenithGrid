@@ -657,6 +657,11 @@ async def get_goal_trend_data(
     is_btc = goal.target_currency == "BTC"
     precision = 8 if is_btc else 2
 
+    # Expense-coverage goals have no dollar target (target_value is a placeholder),
+    # so the trend is plotted as COVERAGE % vs a straight-line pace to 100% — not the
+    # raw income dollars against a meaningless ~0 ideal line.
+    is_expense = goal.target_type == "expenses"
+
     data_points = []
     for snap in snapshots:
         elapsed = (snap.snapshot_date - goal.start_date).total_seconds()
@@ -665,12 +670,17 @@ async def get_goal_trend_data(
         else:
             fraction = 1.0
         fraction = min(max(fraction, 0.0), 1.0)
-        ideal_value = ideal_start + (target - ideal_start) * fraction
+        if is_expense:
+            actual_value = round(snap.progress_pct or 0.0, 2)   # coverage %
+            ideal_value = round(100.0 * fraction, 2)            # pace toward 100%
+        else:
+            actual_value = round(snap.current_value, precision)
+            ideal_value = round(ideal_start + (target - ideal_start) * fraction, precision)
 
         data_points.append({
             "date": snap.snapshot_date.strftime("%Y-%m-%d"),
-            "current_value": round(snap.current_value, precision),
-            "ideal_value": round(ideal_value, precision),
+            "current_value": actual_value,
+            "ideal_value": ideal_value,
             "progress_pct": snap.progress_pct,
             "on_track": snap.on_track,
         })
@@ -681,7 +691,7 @@ async def get_goal_trend_data(
         data_points.append({
             "date": target_date_str,
             "current_value": None,
-            "ideal_value": round(target, precision),
+            "ideal_value": round(100.0 if is_expense else target, precision),
             "progress_pct": None,
             "on_track": None,
         })
