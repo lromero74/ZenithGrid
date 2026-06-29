@@ -138,6 +138,16 @@ class TestModuleSingleton:
             broadcast_backend.set_backend(original)
         assert isinstance(broadcast_backend._backend, InProcessBroadcast)
 
+    def test_getattr_does_not_recurse_when_backend_missing(self):
+        """A proxy with no _backend (e.g. pre-__init__ copy) raises AttributeError
+        rather than recursing forever via __getattr__."""
+        from app.services.broadcast_backend import _BroadcastProxy
+        bare = _BroadcastProxy.__new__(_BroadcastProxy)  # __init__ NOT called
+        # A name NOT defined on the proxy routes through __getattr__ -> would recurse
+        # on self._backend without the guard. Expect AttributeError, not RecursionError.
+        with pytest.raises(AttributeError):
+            bare.some_backend_only_helper  # noqa: B018 — triggers __getattr__
+
     def test_inprocess_accepts_injected_manager(self):
         """Edge case: InProcessBroadcast can be constructed with a custom manager."""
         from app.services.broadcast_backend import InProcessBroadcast
