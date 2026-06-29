@@ -18,23 +18,29 @@ from app.services.report_generator_service.expense_schedule import (
 )
 
 
+def _badge_span(bg: str, color: str, text: str) -> str:
+    """A status-badge pill. ``white-space:nowrap`` keeps short labels (Uncovered,
+    Blocked, On Track) on a single line so the Status column claims its width from
+    the wrappable Category/Name columns instead of breaking mid-word on mobile."""
+    return (
+        f'<span style="background:{bg}; color:{color}; padding:1px 6px;'
+        f' border-radius:4px; font-size:10px; font-weight:600;'
+        f' white-space:nowrap;">{text}</span>'
+    )
+
+
 def _build_expense_status_badge(item: dict) -> str:
     """Return an HTML badge span for an expense item's coverage status."""
     status = item.get("status", "uncovered")
     if status == "covered":
-        badge_bg, badge_color, badge_text = "#065f46", "#6ee7b7", "Covered"
+        bg, color, text = "#065f46", "#6ee7b7", "Covered"
     elif status == "partial":
-        cp = item.get("coverage_pct", 0)
-        badge_bg, badge_color, badge_text = "#78350f", "#fcd34d", _fmt_coverage_pct(cp)
+        bg, color, text = "#78350f", "#fcd34d", _fmt_coverage_pct(item.get("coverage_pct", 0))
     elif status == "blocked":
-        badge_bg, badge_color, badge_text = "#1e1b4b", "#a5b4fc", "Blocked"
+        bg, color, text = "#1e1b4b", "#a5b4fc", "Blocked"
     else:
-        badge_bg, badge_color, badge_text = "#7f1d1d", "#fca5a5", "Uncovered"
-    return (
-        f'<span style="background: {badge_bg}; color: {badge_color};'
-        f' padding: 1px 6px; border-radius: 4px; font-size: 10px;'
-        f' font-weight: 600;">{badge_text}</span>'
-    )
+        bg, color, text = "#7f1d1d", "#fca5a5", "Uncovered"
+    return _badge_span(bg, color, text)
 
 
 def _build_savings_status_badge(entry: dict) -> str:
@@ -43,37 +49,17 @@ def _build_savings_status_badge(entry: dict) -> str:
     on_track = entry.get("dynamic_on_track", False) or entry.get("savings_on_track", False)
     is_ready = entry.get("is_ready", False)
     if is_ready:
-        return (
-            '<span style="background:#1e3a5f; color:#93c5fd; padding:1px 6px;'
-            ' border-radius:4px; font-size:10px; font-weight:600;">Ready</span>'
-        )
+        return _badge_span("#1e3a5f", "#93c5fd", "Ready")
     if status == "funded" or on_track:
-        return (
-            '<span style="background:#065f46; color:#6ee7b7; padding:1px 6px;'
-            ' border-radius:4px; font-size:10px; font-weight:600;">On Track</span>'
-        )
+        return _badge_span("#065f46", "#6ee7b7", "On Track")
     elif status == "past_due":
-        return (
-            '<span style="background:#7f1d1d; color:#fca5a5; padding:1px 6px;'
-            ' border-radius:4px; font-size:10px; font-weight:600;">Past Due</span>'
-        )
+        return _badge_span("#7f1d1d", "#fca5a5", "Past Due")
     elif status == "blocked":
-        return (
-            '<span style="background:#1e1b4b; color:#a5b4fc; padding:1px 6px;'
-            ' border-radius:4px; font-size:10px; font-weight:600;">Blocked</span>'
-        )
+        return _badge_span("#1e1b4b", "#a5b4fc", "Blocked")
     elif status == "partial":
-        pct = entry.get("coverage_pct", 0)
-        return (
-            f'<span style="background:#78350f; color:#fcd34d; padding:1px 6px;'
-            f' border-radius:4px; font-size:10px; font-weight:600;">'
-            f'Behind ({_fmt_coverage_pct(pct)})</span>'
-        )
+        return _badge_span("#78350f", "#fcd34d", f"Behind ({_fmt_coverage_pct(entry.get('coverage_pct', 0))})")
     else:
-        return (
-            '<span style="background:#78350f; color:#fcd34d; padding:1px 6px;'
-            ' border-radius:4px; font-size:10px; font-weight:600;">Behind</span>'
-        )
+        return _badge_span("#78350f", "#fcd34d", "Behind")
 
 
 def _spend_line(prefix: str, fmt: str, target_amt: float, gross_target: float,
