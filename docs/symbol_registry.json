@@ -3414,6 +3414,7 @@
   "backend/app/services/report_generator_service/expense_sections.py": {
     "classes": {},
     "functions": [
+      "_badge_span",
       "_build_deposit_hints_html",
       "_build_expense_changes_html",
       "_build_expense_coverage_html",
