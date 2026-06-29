@@ -547,8 +547,11 @@ async def signup(
             detail="Public registration is currently disabled. Contact an administrator.",
         )
 
-    # Rate limit by IP
-    client_ip = http_request.client.host if http_request.client else "unknown"
+    # Rate limit by IP. Use get_client_ip (reads X-Forwarded-For) like the login
+    # path — behind nginx/Cloudflare, http_request.client.host is always the
+    # loopback, which would collapse every signup into one shared rate-limit /
+    # disposable-email-jail bucket.
+    client_ip = get_client_ip(http_request)
     _check_signup_rate_limit(client_ip)
     _record_signup_attempt(client_ip)
 

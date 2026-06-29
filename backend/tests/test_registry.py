@@ -33,7 +33,8 @@ class TestDefaultRegistry:
         from app.registry import _default_registry
         from app.services.broadcast_backend import broadcast_backend, InProcessBroadcast
         assert _default_registry.broadcast is broadcast_backend
-        assert isinstance(_default_registry.broadcast, InProcessBroadcast)
+        # The singleton is a swappable proxy; its default delegate is InProcessBroadcast.
+        assert isinstance(_default_registry.broadcast._backend, InProcessBroadcast)
 
     def test_rate_limiter_is_module_singleton(self):
         """Happy path: registry.rate_limiter is the same object as rate_limit_backend."""

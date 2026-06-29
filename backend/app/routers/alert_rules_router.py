@@ -4,8 +4,8 @@ import logging
 from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, ConfigDict, field_validator
-from sqlalchemy import select
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.dependencies import get_current_user
@@ -17,13 +17,17 @@ from app.services.alert_rules_service import RULE_TYPES
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/alert-rules", tags=["alert-rules"])
 
+# Cap rules per user so the scheduler's "load all enabled rules every cycle" stays
+# bounded and one user can't degrade evaluation for everyone.
+MAX_RULES_PER_USER = 50
+
 
 class AlertRuleCreate(BaseModel):
     rule_type: str
-    threshold: float
+    threshold: float = Field(..., ge=0, le=1e9)
     account_id: Optional[int] = None  # null = all of the user's accounts
     enabled: bool = True
-    cooldown_minutes: int = 360
+    cooldown_minutes: int = Field(360, ge=1, le=525600)  # 1 min .. 1 year
     notify_email: bool = False
 
     @field_validator("rule_type")
@@ -42,9 +46,9 @@ class AlertRuleCreate(BaseModel):
 
 
 class AlertRuleUpdate(BaseModel):
-    threshold: Optional[float] = None
+    threshold: Optional[float] = Field(None, ge=0, le=1e9)
     enabled: Optional[bool] = None
-    cooldown_minutes: Optional[int] = None
+    cooldown_minutes: Optional[int] = Field(None, ge=1, le=525600)
     notify_email: Optional[bool] = None
 
 
@@ -92,6 +96,15 @@ async def create_alert_rule(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
+    # Cap the number of rules per user (keeps the scheduler's per-cycle load bounded).
+    existing = (await db.execute(
+        select(func.count()).select_from(AlertRule).where(AlertRule.user_id == current_user.id)
+    )).scalar_one()
+    if existing >= MAX_RULES_PER_USER:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Alert rule limit reached ({MAX_RULES_PER_USER}). Delete a rule first.",
+        )
     # If pinned to an account, verify the user can access it.
     if body.account_id is not None:
         if body.account_id not in await accessible_account_ids(db, current_user.id):

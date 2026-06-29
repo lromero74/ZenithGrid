@@ -112,8 +112,9 @@ export const PositionCard = memo(function PositionCard({
     if (!bot) return
     setShowBotMenu(false)
     // Read fresh bot state from the query cache to avoid acting on a stale
-    // closure value (the card is memo'd and may not have re-rendered).
-    const cachedBots = queryClient.getQueryData<Bot[]>(['bots'])
+    // closure value (the card is memo'd and may not have re-rendered). The bots
+    // query is keyed by account, so a bare ['bots'] key never matches — scope it.
+    const cachedBots = queryClient.getQueryData<Bot[]>(['bots', bot.account_id])
     const freshBot = cachedBots?.find(b => b.id === bot.id)
     const isActive = freshBot ? freshBot.is_active : bot.is_active
     try {

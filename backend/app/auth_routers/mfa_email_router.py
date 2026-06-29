@@ -109,6 +109,12 @@ async def mfa_verify_email_link(
     No mfa_token needed — user clicked a link from their email.
     The token in the URL identifies the user and MFA session.
     """
+    # Brute-force defence: rate-limit by the link token, matching the
+    # verify-email-code / resend-email paths. The token is single-use, but
+    # without this an attacker with a session could hammer token guesses.
+    _check_mfa_rate_limit(request.token)
+    _record_mfa_attempt(request.token)
+
     # Find the token record
     result = await db.execute(
         select(EmailVerificationToken).where(

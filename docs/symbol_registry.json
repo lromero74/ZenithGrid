@@ -2434,7 +2434,11 @@
     ]
   },
   "backend/app/routers/webhook_router.py": {
-    "classes": {},
+    "classes": {
+      "TradingViewAlert": [
+        "_valid_side"
+      ]
+    },
     "functions": [
       "_check_ip_rate_limit",
       "_check_rate_limit",
@@ -2678,6 +2682,15 @@
         "broadcast_order_fill",
         "send_to_room",
         "send_to_user"
+      ],
+      "_BroadcastProxy": [
+        "__getattr__",
+        "__init__",
+        "broadcast",
+        "broadcast_order_fill",
+        "send_to_room",
+        "send_to_user",
+        "set_backend"
       ]
     },
     "functions": [

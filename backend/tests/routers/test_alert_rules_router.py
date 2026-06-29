@@ -53,6 +53,32 @@ class TestAlertRulesCrud:
             AlertRuleCreate(rule_type="not_a_rule", threshold=1.0)
 
     @pytest.mark.asyncio
+    async def test_threshold_and_cooldown_bounds(self, db_session):
+        with pytest.raises(ValueError):
+            AlertRuleCreate(rule_type="account_drawdown_pct", threshold=-1.0)
+        with pytest.raises(ValueError):
+            AlertRuleCreate(rule_type="account_drawdown_pct", threshold=5.0, cooldown_minutes=0)
+        with pytest.raises(ValueError):
+            AlertRuleCreate(rule_type="account_drawdown_pct", threshold=1e12)
+
+    @pytest.mark.asyncio
+    async def test_per_user_rule_cap(self, db_session):
+        from app.routers.alert_rules_router import MAX_RULES_PER_USER
+        user = await _user(db_session, "cap@test.com")
+        await db_session.commit()
+        for _ in range(MAX_RULES_PER_USER):
+            await create_alert_rule(
+                AlertRuleCreate(rule_type="bot_inactivity_hours", threshold=6.0),
+                db=db_session, current_user=user,
+            )
+        with pytest.raises(HTTPException) as exc:
+            await create_alert_rule(
+                AlertRuleCreate(rule_type="bot_inactivity_hours", threshold=6.0),
+                db=db_session, current_user=user,
+            )
+        assert exc.value.status_code == 400
+
+    @pytest.mark.asyncio
     async def test_cannot_pin_to_inaccessible_account(self, db_session):
         owner = await _user(db_session, "owner@test.com")
         attacker = await _user(db_session, "attacker@test.com")

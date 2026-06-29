@@ -5,6 +5,21 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.17.2] - 2026-06-28
+
+### Fixed
+- **Background memory cleanup for the auto-buy and rebalance monitors now actually runs.** A wiring bug meant their stale-entry pruning never fired, so internal timer/order tracking could grow over a long-running process. The periodic sweep now prunes them and reports the counts.
+- **Order-fill pop-ups will keep working under the split web/trader process layout.** Notifications raised by the trading process are now routed through the shared channel so they reach your browser (previously they could be dropped in that deployment mode).
+
+### Security
+- **Signup rate limiting and the throwaway-email block now use the real client IP** (read from the proxy headers) instead of the loopback address, so they can no longer be trivially bypassed or accidentally lock out everyone at once.
+- **The MFA email-link verification endpoint is now rate-limited**, matching the email-code and resend paths.
+- **TradingView webhook alerts now validate the `side` field** — only `buy`/`sell` (any case) are accepted; anything else is rejected before it reaches the trading engine.
+- **Input bounds added** to reject nonsensical or resource-abusive requests: non-negative bot reservation/budget values (over-allocation above 100% is still allowed by design), alert-rule thresholds/cooldowns (plus a 50-rule-per-user cap), and backtest/optimize parameters (positive capital, sane fee range, and a cap on optimization sweep size).
+
+### Changed
+- Minor frontend correctness fixes: the bot start/stop control reads fresh state from the right cache key, and a trade pop-up no longer shows "(0%)" when no profit percentage was provided.
+
 ## [v3.17.1] - 2026-06-28
 
 ### Fixed

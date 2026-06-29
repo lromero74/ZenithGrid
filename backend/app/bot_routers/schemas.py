@@ -7,7 +7,7 @@ Shared request/response models for all bot router modules.
 from datetime import datetime
 from typing import List, Optional
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class BotCreate(BaseModel):
@@ -20,9 +20,12 @@ class BotCreate(BaseModel):
     product_id: str = "ETH-BTC"  # Legacy - kept for backward compatibility
     product_ids: Optional[List[str]] = None  # Multi-pair support
     split_budget_across_pairs: bool = False  # Budget splitting toggle
-    reserved_btc_balance: float = 0.0  # BTC allocated to this bot (legacy)
-    reserved_usd_balance: float = 0.0  # USD allocated to this bot (legacy)
-    budget_percentage: float = 0.0  # % of aggregate portfolio value (preferred)
+    reserved_btc_balance: float = Field(0.0, ge=0)  # BTC allocated to this bot (legacy)
+    reserved_usd_balance: float = Field(0.0, ge=0)  # USD allocated to this bot (legacy)
+    # NO upper bound: >100% is intentional over-allocation (multiple bots can each
+    # exceed 100% of the portfolio; the UI shows an "Intentional Over-Allocation"
+    # warning). Only negatives are rejected.
+    budget_percentage: float = Field(0.0, ge=0)  # % of aggregate portfolio value
     webhook_enabled: bool = False  # Enable TradingView webhook for this bot
 
 
@@ -35,11 +38,14 @@ class BotUpdate(BaseModel):
     product_id: Optional[str] = None
     product_ids: Optional[List[str]] = None
     split_budget_across_pairs: Optional[bool] = None
-    reserved_btc_balance: Optional[float] = None
-    reserved_usd_balance: Optional[float] = None
-    budget_percentage: Optional[float] = None
+    reserved_btc_balance: Optional[float] = Field(None, ge=0)
+    reserved_usd_balance: Optional[float] = Field(None, ge=0)
+    # No upper bound — over-allocation (>100%) is intentional; see BotCreate.
+    budget_percentage: Optional[float] = Field(None, ge=0)
     bot_rebalancer_enabled: Optional[bool] = None
-    bot_rebalancer_target_pct: Optional[float] = None
+    # Rebalancer target tracks per-bot allocation, which can exceed 100% when bots
+    # over-allocate, so it is not capped at 100 either.
+    bot_rebalancer_target_pct: Optional[float] = Field(None, ge=0)
 
 
 class BotResponse(BaseModel):

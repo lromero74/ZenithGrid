@@ -7,8 +7,10 @@ Endpoints for running backtests and retrieving results.
 import logging
 from typing import Any, Dict, List, Optional
 
+import math
+
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -33,8 +35,8 @@ class BacktestRequest(BaseModel):
     start_ts: int  # Unix timestamp (seconds)
     end_ts: int  # Unix timestamp (seconds)
     granularity: str = "FIVE_MINUTE"  # Candle interval
-    initial_capital: float = 1000.0
-    fee_pct: float = 0.0
+    initial_capital: float = Field(1000.0, gt=0)  # gt 0 — 0 would divide-by-zero in the engine
+    fee_pct: float = Field(0.0, ge=0, le=100)
     account_id: Optional[int] = None  # For account-scoped data fetching
 
 
@@ -172,11 +174,16 @@ class OptimizeRequest(BaseModel):
     start_ts: int  # Unix timestamp (seconds)
     end_ts: int  # Unix timestamp (seconds)
     granularity: str = "FIVE_MINUTE"
-    initial_capital: float = 1000.0
-    fee_pct: float = 0.0
+    initial_capital: float = Field(1000.0, gt=0)
+    fee_pct: float = Field(0.0, ge=0, le=100)
     fitness_metric: str = "total_return_pct"
-    top_n: int = 5
+    top_n: int = Field(5, ge=1, le=50)
     account_id: Optional[int] = None  # For account-scoped data fetching
+
+
+# A parameter sweep runs one full backtest per combination synchronously; cap the
+# Cartesian product so a request can't pin a CPU for minutes (resource-exhaustion).
+MAX_OPTIMIZE_COMBINATIONS = 500
 
 
 @router.post("/optimize", response_model=BacktestResponse)
@@ -191,6 +198,18 @@ async def optimize_strategy(
     fetched candles, and returns the configurations ranked by ``fitness_metric``.
     """
     from app.backtesting.optimizer import run_optimization
+
+    # Guard the synchronous Cartesian sweep against resource exhaustion.
+    combinations = math.prod(len(v) for v in request.parameter_ranges.values()) \
+        if request.parameter_ranges else 1
+    if combinations > MAX_OPTIMIZE_COMBINATIONS:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"Parameter sweep too large: {combinations} combinations exceeds the "
+                f"{MAX_OPTIMIZE_COMBINATIONS} limit. Narrow the parameter ranges."
+            ),
+        )
 
     account_id, candles = await _prepare_backtest_inputs(
         db, current_user, request.strategy_type, request.account_id,

@@ -200,4 +200,46 @@ async def route_redis_message(channel: str, raw: str, manager: WebSocketManager)
 # Module-level singleton — same pattern as ws_manager and event_bus
 # ---------------------------------------------------------------------------
 
-broadcast_backend: BroadcastBackend = InProcessBroadcast(ws_manager)
+class _BroadcastProxy:
+    """Stable wrapper whose underlying backend can be swapped in place.
+
+    Modules bind this proxy at import time (``from ... import broadcast_backend``).
+    startup_event() activates Redis fan-out for multi-process deployments by calling
+    ``set_backend(RedisBroadcast())`` — which mutates the proxy's delegate rather
+    than rebinding the module name, so every importer (incl. the trader process's
+    buy/sell executors) immediately routes through Redis instead of silently keeping
+    the original in-process backend and dropping order-fill events.
+
+    The four Protocol methods are defined explicitly (so the proxy satisfies the
+    runtime-checkable ``BroadcastBackend``); ``__getattr__`` forwards anything else.
+    Tests that ``patch("<module>.broadcast_backend", AsyncMock())`` still work — they
+    replace the imported name in their target module, untouched by this proxy.
+    """
+
+    def __init__(self, backend: BroadcastBackend) -> None:
+        self._backend = backend
+
+    def set_backend(self, backend: BroadcastBackend) -> None:
+        self._backend = backend
+
+    async def broadcast(self, message: dict, user_id: Optional[int] = None) -> None:
+        await self._backend.broadcast(message, user_id=user_id)
+
+    async def send_to_user(self, user_id: int, message: dict) -> None:
+        await self._backend.send_to_user(user_id, message)
+
+    async def send_to_room(
+        self, player_ids: set, message: dict, exclude_user: Optional[int] = None,
+    ) -> None:
+        await self._backend.send_to_room(player_ids, message, exclude_user=exclude_user)
+
+    async def broadcast_order_fill(self, event: OrderFillEvent) -> None:
+        await self._backend.broadcast_order_fill(event)
+
+    def __getattr__(self, name: str):
+        # Reached only for attributes not defined on the proxy — forward to the
+        # live backend (e.g. a backend-specific helper).
+        return getattr(self._backend, name)
+
+
+broadcast_backend: BroadcastBackend = _BroadcastProxy(InProcessBroadcast(ws_manager))

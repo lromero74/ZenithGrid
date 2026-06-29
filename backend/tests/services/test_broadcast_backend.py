@@ -114,15 +114,29 @@ class TestInProcessBroadcast:
 
 class TestModuleSingleton:
 
-    def test_module_singleton_exists_and_is_correct_type(self):
-        """Happy path: module-level broadcast_backend singleton is InProcessBroadcast."""
+    def test_module_singleton_default_delegate_is_inprocess(self):
+        """The singleton is a swappable proxy whose default delegate is
+        InProcessBroadcast (startup swaps the delegate to RedisBroadcast)."""
         from app.services.broadcast_backend import broadcast_backend, InProcessBroadcast
-        assert isinstance(broadcast_backend, InProcessBroadcast)
+        assert isinstance(broadcast_backend._backend, InProcessBroadcast)
 
     def test_singleton_satisfies_protocol(self):
         """Happy path: broadcast_backend isinstance check passes BroadcastBackend Protocol."""
         from app.services.broadcast_backend import broadcast_backend, BroadcastBackend
         assert isinstance(broadcast_backend, BroadcastBackend)
+
+    def test_set_backend_swaps_delegate_in_place(self):
+        """Swapping the delegate is honoured by importers that bound the proxy."""
+        from app.services.broadcast_backend import (
+            broadcast_backend, InProcessBroadcast, RedisBroadcast,
+        )
+        original = broadcast_backend._backend
+        try:
+            broadcast_backend.set_backend(RedisBroadcast())
+            assert isinstance(broadcast_backend._backend, RedisBroadcast)
+        finally:
+            broadcast_backend.set_backend(original)
+        assert isinstance(broadcast_backend._backend, InProcessBroadcast)
 
     def test_inprocess_accepts_injected_manager(self):
         """Edge case: InProcessBroadcast can be constructed with a custom manager."""
