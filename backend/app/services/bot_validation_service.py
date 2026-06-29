@@ -7,12 +7,64 @@ bot_crud_router create_bot() and update_bot() to deduplicate logic.
 """
 
 import logging
+import math
 from typing import List, Optional, Tuple
 
 from app.exceptions import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
+
+
+def validate_strategy_config_bounds(strategy_type: str, config: Optional[dict]) -> None:
+    """Reject strategy_config values that fall outside the strategy's *own declared*
+    parameter bounds (min_value/max_value/options) or are the wrong type / non-finite.
+
+    Only keys that correspond to a declared StrategyParameter are checked; everything
+    else in the config (budget %, soft-ceiling, grace, condition lists, …) is left
+    untouched. The declared bounds are the same ones the UI renders as input min/max,
+    so well-formed bots are unaffected — this closes the API-direct / JSON-import hole
+    where a value like ``safety_order_volume_scale: 1e10`` or ``max_safety_orders: -1``
+    would otherwise reach the trading engine verbatim.
+
+    Raises ValidationError (→ HTTP 400) listing every problem found.
+    """
+    if not config:
+        return
+    # Lazy import to avoid any import-cycle at module load.
+    from app.strategies import StrategyRegistry
+    try:
+        definition = StrategyRegistry.get_definition(strategy_type)
+    except Exception:
+        # Unknown strategy is reported separately by the caller; don't mask it here.
+        return
+
+    errors: List[str] = []
+    for param in definition.parameters:
+        if param.name not in config:
+            continue
+        value = config[param.name]
+        if value is None:
+            continue
+        label = param.display_name or param.name
+        if param.type in ("float", "int"):
+            # bool is an int subclass — reject it for numeric params explicitly.
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                errors.append(f"{label}: expected a number")
+                continue
+            if not math.isfinite(value):
+                errors.append(f"{label}: must be a finite number")
+                continue
+            if param.min_value is not None and value < param.min_value:
+                errors.append(f"{label}: must be ≥ {param.min_value} (got {value})")
+            if param.max_value is not None and value > param.max_value:
+                errors.append(f"{label}: must be ≤ {param.max_value} (got {value})")
+        elif param.type == "string" and param.options:
+            if value not in param.options:
+                errors.append(f"{label}: must be one of {param.options}")
+
+    if errors:
+        raise ValidationError("Invalid strategy configuration: " + "; ".join(errors))
 
 
 def validate_quote_currency(pairs: List[str]) -> Optional[str]:

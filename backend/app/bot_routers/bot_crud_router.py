@@ -130,10 +130,14 @@ async def create_bot(
         auto_correct_market_focus,
         validate_bidirectional_budget_config,
         validate_quote_currency,
+        validate_strategy_config_bounds,
     )
 
     all_pairs = bot_data.product_ids if bot_data.product_ids else ([bot_data.product_id] if bot_data.product_id else [])
     quote_currency = validate_quote_currency(all_pairs)
+
+    # Range/type-check declared strategy params (raises ValidationError → 400).
+    validate_strategy_config_bounds(bot_data.strategy_type, bot_data.strategy_config)
 
     # Auto-correct market_focus for AI autonomous bots based on quote currency
     auto_correct_market_focus(
@@ -438,6 +442,9 @@ async def update_bot(
             StrategyRegistry.get_strategy(bot.strategy_type, merged_config)
         except ValueError:
             raise HTTPException(status_code=400, detail="Invalid strategy configuration")
+        # Range/type-check declared params (raises ValidationError → 400 on violation).
+        from app.services.bot_validation_service import validate_strategy_config_bounds
+        validate_strategy_config_bounds(bot.strategy_type, merged_config)
         bot.strategy_config = merged_config
 
     if bot_update.product_id is not None:
