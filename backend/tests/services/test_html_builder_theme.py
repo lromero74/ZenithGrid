@@ -121,3 +121,36 @@ class TestBuildReportHtmlColorScheme:
         assert html.startswith("<!DOCTYPE html>")
         assert "</html>" in html
         assert "<body" in html
+
+
+class TestResponsiveReport:
+    """Report HTML must not overflow on narrow (phone) viewports."""
+
+    def _html(self, scheme="dark"):
+        return build_report_html(BuildReportHtmlParams(
+            report_data=_MINIMAL_DATA, ai_summary=None,
+            user_name="Test User", period_label="Jan 1-7",
+            color_scheme=scheme,
+        ))
+
+    def test_has_viewport_meta(self):
+        assert 'name="viewport"' in self._html()
+
+    def test_cells_allow_wrapping(self):
+        # Long category/name text must be allowed to wrap so a table's min-width
+        # can't push columns off the screen.
+        html = self._html()
+        assert "overflow-wrap: anywhere" in html
+        assert "word-break: break-word" in html
+
+    def test_has_small_screen_media_query(self):
+        assert "@media (max-width: 520px)" in self._html()
+
+    def test_images_constrained_to_width(self):
+        assert "max-width: 100%" in self._html()
+
+    def test_responsive_style_survives_clean_theme(self):
+        # _apply_clean_theme rewrites colors — the responsive rules must remain.
+        html = self._html(scheme="clean")
+        assert "overflow-wrap: anywhere" in html
+        assert "@media (max-width: 520px)" in html
