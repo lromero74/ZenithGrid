@@ -1879,3 +1879,33 @@ class TestAccountNameInReport:
         )
         assert result is not None
         assert isinstance(result, bytes)
+
+
+class TestStatusBadgesNoWrap:
+    """Status badges must stay on one line so the mobile Status column claims its
+    width from the wrappable Category/Name columns (no 'Unco/vere/d' breaking)."""
+
+    def test_expense_badge_is_nowrap(self):
+        from app.services.report_generator_service.expense_sections import (
+            _build_expense_status_badge,
+        )
+        for status, label in [
+            ("uncovered", "Uncovered"), ("blocked", "Blocked"), ("covered", "Covered"),
+        ]:
+            html = _build_expense_status_badge({"status": status})
+            assert "white-space:nowrap" in html
+            assert label in html
+
+    def test_savings_badge_is_nowrap(self):
+        from app.services.report_generator_service.expense_sections import (
+            _build_savings_status_badge,
+        )
+        for entry, label in [
+            ({"status": "blocked"}, "Blocked"),
+            ({"is_ready": True}, "Ready"),
+            ({"status": "past_due"}, "Past Due"),
+            ({"savings_on_track": True}, "On Track"),
+        ]:
+            html = _build_savings_status_badge(entry)
+            assert "white-space:nowrap" in html
+            assert label in html
