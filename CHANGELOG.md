@@ -5,6 +5,11 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.17.6] - 2026-06-29
+
+### Fixed
+- **"Generate Now" on a report schedule no longer fails instantly.** Manually kicking off a report whose schedule had goals linked errored out immediately due to an internal database-loading bug in the background generator. Manual generation now loads the linked goals correctly, matching the automatic scheduled runs.
+
 ## [v3.17.5] - 2026-06-29
 
 ### Fixed
