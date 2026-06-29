@@ -13,7 +13,68 @@ from app.exceptions import ValidationError
 from app.services.bot_validation_service import (
     validate_quote_currency,
     auto_correct_market_focus,
+    validate_strategy_config_bounds,
 )
+from app.strategies import StrategyDefinition, StrategyParameter, StrategyRegistry
+
+
+def _fake_definition():
+    return StrategyDefinition(
+        id="indicator_based", name="X", description="x",
+        parameters=[
+            StrategyParameter(name="scale", display_name="Scale", description="",
+                              type="float", default=1.0, min_value=1.0, max_value=5.0),
+            StrategyParameter(name="count", display_name="Count", description="",
+                              type="int", default=3, min_value=0, max_value=50),
+            StrategyParameter(name="mode", display_name="Mode", description="",
+                              type="string", default="a", options=["a", "b"]),
+            StrategyParameter(name="freeform", display_name="Free", description="",
+                              type="float", default=0.0),  # no bounds
+        ],
+    )
+
+
+class TestValidateStrategyConfigBounds:
+    def setup_method(self):
+        self._orig = StrategyRegistry.get_definition
+        StrategyRegistry.get_definition = staticmethod(lambda _t: _fake_definition())
+
+    def teardown_method(self):
+        StrategyRegistry.get_definition = self._orig
+
+    def test_in_range_config_passes(self):
+        validate_strategy_config_bounds("indicator_based", {"scale": 3.0, "count": 10, "mode": "b"})
+
+    def test_none_or_empty_config_is_noop(self):
+        validate_strategy_config_bounds("indicator_based", None)
+        validate_strategy_config_bounds("indicator_based", {})
+
+    def test_unknown_keys_ignored(self):
+        # budget / grace / etc. are not declared params — must not be rejected.
+        validate_strategy_config_bounds("indicator_based", {"budget_percentage": 150, "grace": 9})
+
+    @pytest.mark.parametrize("cfg,needle", [
+        ({"scale": 1e10}, "≤ 5.0"),
+        ({"scale": 0.0}, "≥ 1.0"),
+        ({"count": -1}, "≥ 0"),
+        ({"scale": float("inf")}, "finite"),
+        ({"scale": "big"}, "expected a number"),
+        ({"scale": True}, "expected a number"),  # bool is not a valid number
+        ({"mode": "z"}, "one of"),
+    ])
+    def test_out_of_bounds_rejected(self, cfg, needle):
+        with pytest.raises(ValidationError) as exc:
+            validate_strategy_config_bounds("indicator_based", cfg)
+        assert needle in str(exc.value)
+
+    def test_freeform_param_without_bounds_accepts_any_finite(self):
+        validate_strategy_config_bounds("indicator_based", {"freeform": 1e9})
+
+    def test_unknown_strategy_does_not_raise(self):
+        StrategyRegistry.get_definition = staticmethod(
+            lambda _t: (_ for _ in ()).throw(ValueError("nope"))
+        )
+        validate_strategy_config_bounds("nonexistent", {"scale": 999})
 
 
 # ---------------------------------------------------------------------------

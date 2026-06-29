@@ -88,6 +88,37 @@ class TestCreateBot:
         assert result.open_positions_count == 0
 
     @pytest.mark.asyncio
+    @patch("app.strategies.StrategyRegistry.get_strategy")
+    @patch("app.services.bot_validation_service.validate_bidirectional_budget_config", new_callable=AsyncMock)
+    @patch("app.services.bot_validation_service.auto_correct_market_focus")
+    @patch("app.services.bot_validation_service.validate_quote_currency", return_value="BTC")
+    async def test_create_bot_rejects_out_of_bounds_param(
+        self, mock_validate_quote, mock_auto_correct, mock_bidir, mock_get_strategy, db_session
+    ):
+        """A strategy_config value outside the declared parameter bounds is rejected
+        (max_concurrent_deals max is 1000) — closes the API-direct over-range hole."""
+        from app.bot_routers.bot_crud_router import create_bot
+        from app.bot_routers.schemas import BotCreate
+        from app.exceptions import ValidationError
+
+        user = _make_user(db_session, email="bounds@example.com")
+        db_session.add(user)
+        await db_session.flush()
+
+        bot_data = BotCreate(
+            name="Over Range Bot",
+            strategy_type="indicator_based",
+            strategy_config={"max_concurrent_deals": 99999},
+            product_id="ETH-BTC",
+            product_ids=["ETH-BTC"],
+        )
+
+        with pytest.raises(ValidationError) as exc_info:
+            await create_bot(bot_data=bot_data, db=db_session, current_user=user)
+        assert exc_info.value.status_code == 400
+        assert "Max Concurrent Deals" in str(exc_info.value)
+
+    @pytest.mark.asyncio
     async def test_create_bot_unknown_strategy_returns_400(self, db_session):
         """Failure: unknown strategy_type returns 400."""
         from fastapi import HTTPException
