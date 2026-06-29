@@ -5,6 +5,11 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.17.7] - 2026-06-29
+
+### Fixed
+- **Report Status badges no longer break mid-word on mobile.** Coverage badges like "Uncovered" and "Blocked" stay on one line; the Status column now takes the width it needs from the roomier Category/Name columns instead of getting crammed.
+
 ## [v3.17.6] - 2026-06-29
 
 ### Fixed
