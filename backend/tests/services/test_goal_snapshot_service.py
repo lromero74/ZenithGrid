@@ -669,13 +669,16 @@ class TestExpenseGoalTrendData:
         assert len(result["data_points"]) == 6
         assert result["ideal_start_value"] == 0.0
         assert result["ideal_end_value"] == 600.0
-        # First point ideal should be near 0 (small fraction elapsed)
+        # Expense goals plot COVERAGE % vs a 0->100% pace line (not dollars vs a
+        # placeholder dollar target). First point ideal is near 0 (small fraction).
         first = result["data_points"][0]
         assert first["ideal_value"] < 20.0
-        # Last point is projected target endpoint
+        # Actual line is coverage %, matching the snapshot progress_pct.
+        assert first["current_value"] == pytest.approx(first["progress_pct"], abs=0.01)
+        # Last point is the target endpoint: 100% coverage, not the $ target_value.
         last = result["data_points"][-1]
         assert last["current_value"] is None
-        assert last["ideal_value"] == 600.0
+        assert last["ideal_value"] == 100.0
 
 
 # ---- Account-level filtering tests ----
