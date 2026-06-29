@@ -469,6 +469,7 @@ def _build_expense_coverage_html(
                         {covered} / {total}</td>
                 </tr>
             </table>
+            <div class="rpt-scroll">
             <table style="width: 100%; border-collapse: collapse; border-top: 1px solid #334155;
                           padding-top: 8px;">
                 <tr>
@@ -483,6 +484,7 @@ def _build_expense_coverage_html(
                 </tr>
                 {item_rows}
             </table>
+            </div>
             {savings_html}
             {changes_html}
             {dep_line}"""

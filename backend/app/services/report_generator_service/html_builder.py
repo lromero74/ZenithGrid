@@ -260,10 +260,26 @@ def build_report_html(params: BuildReportHtmlParams) -> str:
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>{b['shortName']} Performance Report</title>
+    <style>
+        /* Responsive rules for narrow (phone) viewports. Inline styles still apply
+           in email clients that strip <style>; this layer fixes the in-app iframe
+           and PDF, where multi-column tables previously overflowed the screen. */
+        img {{ max-width: 100%; height: auto; }}
+        table {{ width: 100%; max-width: 100%; }}
+        /* Let long category/name text wrap so a table's min-width can't exceed the
+           viewport (the cause of the Status column being pushed off the edge). */
+        td, th {{ overflow-wrap: anywhere; word-break: break-word; }}
+        /* Belt-and-suspenders: any table tagged wide scrolls instead of clipping. */
+        .rpt-scroll {{ overflow-x: auto; -webkit-overflow-scrolling: touch; max-width: 100%; }}
+        @media (max-width: 520px) {{
+            .rpt-body {{ padding: 12px !important; }}
+            table {{ font-size: 11px !important; }}
+        }}
+    </style>
 </head>
 <body style="margin: 0; padding: 0; background-color: #0f172a; color: #e2e8f0;
              font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;">
-<div style="max-width: 700px; margin: 0 auto; padding: 20px;">
+<div class="rpt-body" style="max-width: 700px; margin: 0 auto; padding: 20px;">
     {_report_header(b, params.user_name, params.period_label, brand_color,
                     params.schedule_name, params.account_name)}
     {metrics_html}

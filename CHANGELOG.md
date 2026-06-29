@@ -5,6 +5,11 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.17.5] - 2026-06-29
+
+### Fixed
+- **Generated reports are now readable on mobile.** Report tables (expense items, savings targets, etc.) no longer push their right-most columns — like the coverage Status badges — off the edge of a phone screen. Long category/name text now wraps, fonts and padding tighten on narrow screens, and any table that still can't fit scrolls horizontally instead of being clipped. (Applies to newly generated reports.)
+
 ## [v3.17.4] - 2026-06-29
 
 ### Security
