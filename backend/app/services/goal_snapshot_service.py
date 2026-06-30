@@ -706,8 +706,12 @@ async def get_goal_trend_data(
             "start_date": goal.start_date.strftime("%Y-%m-%d"),
             "target_date": goal.target_date.strftime("%Y-%m-%d"),
         },
-        "ideal_start_value": round(ideal_start, precision),
-        "ideal_end_value": target,
+        "ideal_start_value": 0.0 if is_expense else round(ideal_start, precision),
+        # Expense goals are plotted on a 0->100% coverage scale (see the per-point
+        # loop above), so the end value the horizon-endpoint interpolation uses must
+        # be 100, NOT the dollar expense total — otherwise the synthetic horizon
+        # point lands on the old dollar scale and the ideal line doglegs up.
+        "ideal_end_value": 100.0 if is_expense else target,
         "data_points": data_points,
     }
 
