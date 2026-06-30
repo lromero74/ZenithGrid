@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Routes, Route, Link, useLocation, Navigate, useNavigate, useSearchParams } from 'react-router-dom'
-import { Activity, Settings as SettingsIcon, TrendingUp, DollarSign, Bot, BarChart3, Wallet, History, Newspaper, LogOut, AlertTriangle, X, Sun, Snowflake, Leaf, Sprout, Truck, FileText, Gamepad2, MessageSquare, Users, Shield } from 'lucide-react'
+import { Activity, Settings as SettingsIcon, TrendingUp, DollarSign, Bot, BarChart3, Wallet, History, Newspaper, LogOut, AlertTriangle, X, Sun, Snowflake, Leaf, Sprout, Truck, FileText, Gamepad2, MessageSquare, Users, Shield, FlaskConical } from 'lucide-react'
 import { useMarketSeason } from './hooks/useMarketSeason'
 import { useAccountValueSummary } from './hooks/useAccountValueSummary'
 import { useMarketPrice } from './hooks/useMarketPrice'
@@ -65,6 +65,7 @@ const routeImporters: Record<string, () => Promise<{ default: React.ComponentTyp
   '/history': () => import('./pages/ClosedPositions'),
   '/bots': () => import('./pages/Bots'),
   '/charts': () => import('./pages/Charts'),
+  '/perps-backtest': () => import('./pages/PerpsBacktest'),
   '/portfolio': () => import('./pages/Portfolio'),
   '/news': () => import('./pages/News'),
   '/reports': () => import('./pages/Reports'),
@@ -88,6 +89,7 @@ const Positions = lazyWithReload(routeImporters['/positions'])
 const ClosedPositions = lazyWithReload(routeImporters['/history'])
 const Bots = lazyWithReload(routeImporters['/bots'])
 const Charts = lazyWithReload(routeImporters['/charts'])
+const PerpsBacktest = lazyWithReload(routeImporters['/perps-backtest'])
 const Portfolio = lazyWithReload(routeImporters['/portfolio'])
 const News = lazyWithReload(routeImporters['/news'])
 const Reports = lazyWithReload(routeImporters['/reports'])
@@ -552,6 +554,19 @@ function AppContent() {
                 <span className="hidden lg:inline">Reports</span>
               </div>
             </Link>
+            <Link
+              to="/perps-backtest"
+              className={`px-0 lg:px-4 py-3 font-medium transition-colors text-sm lg:text-base ${
+                location.pathname === '/perps-backtest'
+                  ? 'text-blue-400 border-b-2 border-blue-400'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              <div className="flex items-center space-x-1 lg:space-x-2">
+                <FlaskConical className="w-4 h-4" />
+                <span className="hidden lg:inline">Backtest</span>
+              </div>
+            </Link>
 
             {/* Separator */}
             <div className="hidden lg:flex items-center px-1">
@@ -656,6 +671,7 @@ function AppContent() {
             <Route path="/portfolio" element={<Portfolio />} />
             <Route path="/news" element={<News />} />
             <Route path="/charts" element={<Charts />} />
+            <Route path="/perps-backtest" element={<PerpsBacktest />} />
             <Route path="/reports" element={<Reports />} />
             <Route path="/settings" element={<Settings />} />
             <Route path="/games/*" element={<Games />} />
