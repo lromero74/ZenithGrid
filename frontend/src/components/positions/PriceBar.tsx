@@ -41,7 +41,13 @@ export const PriceBar = memo(({ position, currentPrice: _currentPrice, pnl, stra
     // Calculate DCA levels using price_deviation and step_scale
     const priceDeviation = strategyConfig.price_deviation || 2.0
     const stepScale = strategyConfig.safety_order_step_scale || 1.0
-    const maxDCAOrders = strategyConfig.max_safety_orders || 3
+    const configuredMaxDCA = strategyConfig.max_safety_orders || 3
+    // Grace (bonus) SOs fire after the configured ones; extend the ladder past
+    // the configured max so the price bar still shows the levels a deal can
+    // reach. Grace levels are flagged below and drawn in amber (matching the
+    // deal chart) — they're excluded from budget but DO still trigger.
+    const graceDCAOrders = strategyConfig.grace_safety_orders || 0
+    const maxDCAOrders = configuredMaxDCA + graceDCAOrders
     // Prefer the backend's authoritative count (sums cascade levels); fall back
     // to trade_count - 1 (one base order), which undercounts cascades.
     const completedDCAs = position.safety_orders_deployed
@@ -115,6 +121,7 @@ export const PriceBar = memo(({ position, currentPrice: _currentPrice, pnl, stra
       currentPriceValue,
       targetPrice,
       dcaPrices,
+      configuredMaxDCA,
       minPrice,
       priceRange,
       entryPosition,
@@ -200,6 +207,12 @@ export const PriceBar = memo(({ position, currentPrice: _currentPrice, pnl, stra
           {/* DCA Level Tick Marks - show all remaining DCA targets */}
           {priceData.dcaPrices.map((dca, idx) => {
             const dcaBarPosition = ((dca.price - priceData.minPrice) / priceData.priceRange) * 100
+            // Grace SOs (level beyond the configured max) render in amber with a
+            // "G" label, matching the deal chart, so non-standard levels stand out.
+            const isGrace = dca.level > priceData.configuredMaxDCA
+            const tickColor = isGrace ? 'bg-amber-500' : 'bg-purple-400'
+            const textColor = isGrace ? 'text-amber-500' : 'text-purple-400'
+            const label = isGrace ? `G${dca.level - priceData.configuredMaxDCA}` : `SO${dca.level}`
             // Show every SO label; stagger adjacent ones onto two rows so they don't
             // overlap (the old "first + last only when >3" rule hid every middle label
             // once a deal had 4+ safety orders).
@@ -213,9 +226,9 @@ export const PriceBar = memo(({ position, currentPrice: _currentPrice, pnl, stra
                   top: '100%'
                 }}
               >
-                <div className={`w-px ${idx === 0 ? 'h-3' : 'h-2'} bg-purple-400`} />
-                <div className={`text-[8px] text-purple-400 whitespace-nowrap ${idx % 2 === 0 ? 'mt-0.5' : 'mt-3'}`}>
-                  SO{dca.level}
+                <div className={`w-px ${idx === 0 ? 'h-3' : 'h-2'} ${tickColor}`} />
+                <div className={`text-[8px] ${textColor} whitespace-nowrap ${idx % 2 === 0 ? 'mt-0.5' : 'mt-3'}`}>
+                  {label}
                 </div>
               </div>
             )
