@@ -60,20 +60,23 @@ async def _prepare_backtest_inputs(
     start_ts: int,
     end_ts: int,
     granularity: str,
+    validate_strategy: bool = True,
 ) -> tuple:
     """Validate the strategy, resolve the account, and fetch+sort historical candles.
 
     Shared by /run and /optimize so the validation + account-scoped data fetch has a
     single source of truth. Returns (account_id, candles); raises HTTPException on any
-    validation or fetch failure.
+    validation or fetch failure. ``validate_strategy=False`` skips the registry check
+    for non-registered strategies (e.g. the monitor-driven bull_flag scanner).
     """
     from app.services.exchange_service import get_exchange_client_for_account
-    from app.strategies import StrategyRegistry
 
-    try:
-        StrategyRegistry.get_definition(strategy_type)
-    except ValueError:
-        raise HTTPException(status_code=400, detail=f"Unknown strategy: {strategy_type}")
+    if validate_strategy:
+        from app.strategies import StrategyRegistry
+        try:
+            StrategyRegistry.get_definition(strategy_type)
+        except ValueError:
+            raise HTTPException(status_code=400, detail=f"Unknown strategy: {strategy_type}")
 
     # Determine which account to use for fetching candles (account-scoped).
     if account_id is None:
@@ -160,6 +163,58 @@ async def run_backtest(
         )
     except Exception as e:
         logger.error(f"Backtest failed: {e}", exc_info=True)
+        return BacktestResponse(status="error", error=str(e))
+
+    return BacktestResponse(status="ok", result=result.to_dict())
+
+
+class BullFlagPerpsBacktestRequest(BaseModel):
+    """Request to backtest the bull-flag 2R setup on leveraged perps."""
+    strategy_config: Dict[str, Any] = Field(default_factory=dict)
+    product_id: str
+    start_ts: int
+    end_ts: int
+    granularity: str = "FIVE_MINUTE"
+    initial_capital: float = Field(1000.0, gt=0)
+    leverage: int = Field(5, ge=1, le=10)
+    fee_pct: float = Field(0.0, ge=0, le=100)
+    maintenance_margin_pct: float = Field(0.0, ge=0, le=100)
+    account_id: Optional[int] = None
+
+
+@router.post("/run-bull-flag-perps", response_model=BacktestResponse)
+async def run_bull_flag_perps_backtest(
+    request: BullFlagPerpsBacktestRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> BacktestResponse:
+    """Backtest the bull-flag 2R setup on leveraged perpetual futures.
+
+    Replays candles through the bull-flag detector and simulates leveraged deals
+    with the same trailing 2R exit math the live engine uses. ``product_id`` is the
+    market whose candles are fetched (e.g. ``BTC-USD`` as a price proxy for
+    ``BTC-PERP``); ``leverage`` applies the perps return multiplier.
+    """
+    from app.backtesting.bull_flag_backtest import run_bull_flag_backtest
+
+    account_id, candles = await _prepare_backtest_inputs(
+        db, current_user, "bull_flag", request.account_id,
+        request.product_id, request.start_ts, request.end_ts, request.granularity,
+        validate_strategy=False,
+    )
+
+    try:
+        result = await run_bull_flag_backtest(
+            strategy_config=request.strategy_config,
+            candles=candles,
+            product_id=request.product_id,
+            initial_capital=request.initial_capital,
+            leverage=request.leverage,
+            fee_pct=request.fee_pct,
+            maintenance_margin_pct=request.maintenance_margin_pct,
+        )
+    except Exception as e:
+        logger.error(f"Bull-flag perps backtest failed: {e}", exc_info=True)
         return BacktestResponse(status="error", error=str(e))
 
     return BacktestResponse(status="ok", result=result.to_dict())

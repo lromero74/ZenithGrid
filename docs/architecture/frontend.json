@@ -54,6 +54,11 @@
       "file": "pages/Admin.tsx",
       "route": "/admin",
       "purpose": "Admin management page with tabs for users, groups, and roles (RBAC administration)"
+    },
+    {
+      "file": "pages/PerpsBacktest.tsx",
+      "route": "/perps-backtest",
+      "purpose": "Perps bull-flag backtest page (nav label 'Backtest'). Form + results view for the leveraged perpetual-futures bull-flag 2R backtest: user inputs candle parameters, leverage (1-10), and account scope; results show per-deal simulation details and aggregate statistics. Form construction delegated to buildBullFlagPerpsRequest and DEFAULT_PERPS_BACKTEST_FORM in pages/perpsBacktest.helpers.ts; API call via backtestingApi.runBullFlagPerps."
     }
   ],
   "components": {
@@ -977,6 +982,10 @@
       {
         "name": "alertRulesApi",
         "purpose": "Risk-alert rule CRUD: getAll() -> AlertRule[], create(rule: AlertRuleCreate) -> AlertRule, update(id, patch: AlertRuleUpdate) -> AlertRule, remove(id) -> void. Backed by /api/alert-rules. Added in v3.17.0. Types AlertRule, AlertRuleCreate, AlertRuleUpdate, and AlertRuleType are exported from api.ts."
+      },
+      {
+        "name": "backtestingApi",
+        "purpose": "Backtesting endpoints: runBullFlagPerps(request: BullFlagPerpsBacktestRequest) -> BacktestResult; calls POST /api/backtesting/run-bull-flag-perps with leverage (1-10), candle parameters, and account_id. BullFlagPerpsBacktestRequest type is exported from api.ts."
       }
     ]
   },
