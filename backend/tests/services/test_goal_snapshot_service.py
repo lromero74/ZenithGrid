@@ -31,10 +31,35 @@ from app.services.goal_snapshot_service import (
     _get_expense_snapshot_values,
     backfill_goal_snapshots,
     capture_goal_snapshots,
+    clip_trend_data,
     get_goal_trend_data,
     _get_current_value_for_goal,
     _get_target_for_goal,
 )
+
+
+class TestClipTrendExpenseNoDogleg:
+    """The clipped main chart's synthetic horizon endpoint must stay on the same
+    0->100% coverage scale as the snapshot points — otherwise the ideal line
+    doglegs up to the dollar-expense total at the chart edge."""
+
+    def test_expense_horizon_endpoint_matches_coverage_scale(self):
+        trend = {
+            "goal": {"start_date": "2026-06-08", "target_date": "2028-12-31",
+                     "target_type": "expenses"},
+            "ideal_start_value": 0.0, "ideal_end_value": 100.0,
+            "data_points": [
+                {"date": "2026-06-29", "current_value": 0.52, "ideal_value": 2.24,
+                 "progress_pct": 0.52, "on_track": True},
+                {"date": "2026-06-30", "current_value": 0.49, "ideal_value": 2.35,
+                 "progress_pct": 0.49, "on_track": True},
+            ],
+        }
+        clipped = clip_trend_data(trend, "2026-07-01")
+        endpoint = clipped["data_points"][-1]
+        assert endpoint["current_value"] is None  # ideal-only horizon point
+        # ~2.4% (continuation of the pace line), NOT the ~31 a $1,265 end-value gives.
+        assert endpoint["ideal_value"] < 5.0
 
 
 # ---- Unit tests for helper functions ----
@@ -668,7 +693,8 @@ class TestExpenseGoalTrendData:
         # 5 real snapshots + 1 target endpoint
         assert len(result["data_points"]) == 6
         assert result["ideal_start_value"] == 0.0
-        assert result["ideal_end_value"] == 600.0
+        # Expense goals are on a 0->100% coverage scale, not the dollar expense total.
+        assert result["ideal_end_value"] == 100.0
         # Expense goals plot COVERAGE % vs a 0->100% pace line (not dollars vs a
         # placeholder dollar target). First point ideal is near 0 (small fraction).
         first = result["data_points"][0]
