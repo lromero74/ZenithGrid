@@ -849,3 +849,46 @@ class TestUnrealizedSignAndResidualAttribution:
         )
         assert "unreconciled (possible unsynced transfer)" in prompt
         assert "CONFIRMED DEPOSIT" not in prompt
+
+
+class TestPromptMissingKnowledgeFixes:
+    """Feed the model real per-bot P&L, the goal trajectory, and a stronger
+    golden-ratio note so it stops fabricating and stops pushing base-order growth."""
+
+    def _data(self, **over):
+        d = {
+            "account_value_usd": 446.0, "period_start_value_usd": 128.0,
+            "period_profit_usd": 4.71, "net_deposits_usd": 277.87,
+            "total_deposits_usd": 277.87, "total_withdrawals_usd": 0.0,
+            "adjusted_account_growth_usd": 40.0,
+            "bot_strategies": [{
+                "name": "MACD", "strategy_type": "indicator_based",
+                "pairs": ["BTC-USD"], "trades_in_period": 2, "wins_in_period": 2,
+                "profit_usd_in_period": 0.30,
+                "config": {"base_order_size": 1.05, "safety_order_volume_scale": 1.62},
+            }],
+            "goals": [{
+                "name": "Must-Pay", "target_type": "expenses", "target_currency": "USD",
+                "expense_period": "monthly", "on_track": False,
+                "progress_pct": 1.0, "time_elapsed_pct": 2.3,
+                "projected_coverage_pct": 71.5,
+                "expense_coverage": {"coverage_pct": 1.0, "total_expenses": 1265.07,
+                                     "income_after_tax": 12.73, "covered_count": 0, "total_count": 6},
+            }],
+        }
+        d.update(over)
+        return d
+
+    def test_per_bot_realized_pnl_present(self):
+        prompt = _build_summary_prompt(self._data(), "Jun 22 - Jun 29")
+        assert "realized P&L $0.30" in prompt
+        assert "avg $0.15/trade" in prompt
+
+    def test_goal_trajectory_projection_present(self):
+        prompt = _build_summary_prompt(self._data(), "Jun 22 - Jun 29")
+        assert "~72% coverage by the target date" in prompt
+        assert "Do NOT compute or state a naive" in prompt
+
+    def test_golden_note_discourages_base_increase(self):
+        prompt = _build_summary_prompt(self._data(), "Jun 22 - Jun 29")
+        assert "Do NOT recommend increasing the base order size" in prompt

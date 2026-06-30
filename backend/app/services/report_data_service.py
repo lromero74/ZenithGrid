@@ -185,9 +185,11 @@ async def _gather_bot_strategies(
     # Pre-group position stats by bot_id in a single O(P) pass
     trades_by_bot: Dict[int, int] = {}
     wins_by_bot: Dict[int, int] = {}
+    profit_by_bot: Dict[int, float] = {}
     for p in closed_positions:
         if p.bot_id:
             trades_by_bot[p.bot_id] = trades_by_bot.get(p.bot_id, 0) + 1
+            profit_by_bot[p.bot_id] = profit_by_bot.get(p.bot_id, 0.0) + (p.profit_usd or 0.0)
             if (p.profit_usd or 0) > 0:
                 wins_by_bot[p.bot_id] = wins_by_bot.get(p.bot_id, 0) + 1
 
@@ -200,6 +202,7 @@ async def _gather_bot_strategies(
         pairs = bot.product_ids or ([bot.product_id] if bot.product_id else [])
         bot_trades = trades_by_bot.get(bid, 0)
         bot_wins = wins_by_bot.get(bid, 0)
+        bot_profit = round(profit_by_bot.get(bid, 0.0), 2)
         bot_strategies.append({
             "name": bot.name,
             "strategy_type": bot.strategy_type,
@@ -207,6 +210,9 @@ async def _gather_bot_strategies(
             "config": cfg,
             "trades_in_period": bot_trades,
             "wins_in_period": bot_wins,
+            # Actual realized USD profit for this bot's closed deals this period —
+            # so the model reports real per-bot performance instead of fabricating it.
+            "profit_usd_in_period": bot_profit,
         })
     return bot_strategies
 
