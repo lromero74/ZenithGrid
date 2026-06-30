@@ -260,6 +260,26 @@ def _build_goals_prompt_section(data: Dict[str, Any]) -> str:
                 f"Based on {g.get('sample_trades', 0)} trades over "
                 f"{g.get('lookback_days_used', 0)} days"
             )
+            # Authoritative pace = TRAJECTORY to the deadline, not a naive linear
+            # extrapolation of one week's profit. Feed the projection so the model's
+            # narrative matches the on-track badge instead of inventing a
+            # "decades to 100%" figure.
+            proj = g.get("projected_coverage_pct")
+            pace = "ON TRACK" if g.get("on_track") else "BEHIND"
+            if proj is not None:
+                goals_lines.append(
+                    f"    Trajectory ({pace}): at the recent coverage run-rate, projected "
+                    f"to reach ~{_fmt_ai_coverage_pct(proj)} coverage by the target date. "
+                    f"Judge pace by THIS trajectory toward the deadline. Do NOT compute "
+                    f"or state a naive 'X years to 100% at this week's profit' figure, and "
+                    f"do NOT call the goal hopeless — it is long-horizon and income is "
+                    f"expected to grow; report whether the trajectory reaches the target."
+                )
+            else:
+                goals_lines.append(
+                    f"    Status: {pace} (coverage {_fmt_ai_coverage_pct(cov_pct)} vs "
+                    f"{g.get('time_elapsed_pct', 0)}% of the timeline elapsed)."
+                )
             partial_name = coverage.get("partial_item_name")
             partial_short = coverage.get("partial_item_shortfall")
             next_name = coverage.get("next_uncovered_name")
@@ -494,9 +514,14 @@ def _build_strategy_prompt_section(data: Dict[str, Any]) -> str:
             pairs = ", ".join(pair_list)
         trades = bs.get("trades_in_period", 0)
         wins = bs.get("wins_in_period", 0)
+        profit = bs.get("profit_usd_in_period")
+        profit_str = ""
+        if profit is not None:
+            avg = (profit / trades) if trades else 0.0
+            profit_str = f", realized P&L ${profit:,.2f} (avg ${avg:,.2f}/trade)"
         strat_lines.append(
             f"  Bot: {bs['name']} ({st}, {pairs}) — "
-            f"{trades} trades ({wins}W/{trades - wins}L)"
+            f"{trades} trades ({wins}W/{trades - wins}L){profit_str}"
         )
         # Core DCA parameters
         params = []
@@ -589,7 +614,11 @@ def _build_strategy_prompt_section(data: Dict[str, Any]) -> str:
             "the small base order as 'under-sizing', 'tight scalping', or weak "
             "conviction, and do NOT frame the scaling safety-order ladder as "
             "over-exposure or a risk to flag — it is the deliberate entry strategy. "
-            "Evaluate sizing in the context of this ladder, not the base order alone."
+            "Evaluate sizing in the context of this ladder, not the base order alone. "
+            "Do NOT recommend increasing the base order size to 'boost profit' — that "
+            "breaks the ladder design. If you suggest growing absolute profit, do it "
+            "WITHIN this structure (e.g. more capital/budget %, more concurrent deals, "
+            "or compounding) — never by enlarging the base order."
         )
 
     # Detect BTC-pair bots and add crypto-maximalist context
