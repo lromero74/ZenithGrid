@@ -5,6 +5,11 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.17.15] - 2026-06-30
+
+### Fixed
+- **The compact price bar on each position card now shows grace safety orders.** Previously, once a deal filled all of its configured safety orders, the price bar drew no further tick marks — even when the bot still had "grace" (bonus) safety orders available to fire. The bar now extends the ladder to include grace levels and draws them in amber with "G" labels (matching the full deal chart), so you can see the remaining levels a deal can still reach.
+
 ## [v3.17.14] - 2026-06-30
 
 ### Changed
