@@ -5,6 +5,11 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.18.0] - 2026-06-30
+
+### Added
+- **Perps bull-flag 2R backtest.** A new **Backtest** tab lets you replay the bull-flag setup over historical candles and simulate leveraged perpetual-futures deals — entering on the breakout, risking a defined stop (1R), targeting 2R, and trailing the rest. It models leverage, fees, and isolated-margin liquidation (so you can see, for example, that at 10x a liquidation happens before a wider stop ever triggers). Pick a product, date range, granularity, and leverage, and get total return, win rate, profit factor, drawdown, and a per-deal breakdown. The simulation uses the same trailing-exit math as the live trading engine.
+
 ## [v3.17.15] - 2026-06-30
 
 ### Fixed
