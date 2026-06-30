@@ -5,6 +5,11 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.17.13] - 2026-06-30
+
+### Fixed
+- **Expense-coverage trend chart no longer doglegs up at the right edge.** The ideal (pace) line's end-of-chart point was still computed on the old dollar-expense scale while the rest of the line used the new 0→100% coverage scale, so it shot up to ~$31 at the edge. Both now use the same coverage scale, giving a smooth pace line.
+
 ## [v3.17.12] - 2026-06-29
 
 ### Changed
