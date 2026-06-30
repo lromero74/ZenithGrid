@@ -5,6 +5,13 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.17.12] - 2026-06-29
+
+### Changed
+- **Report AI gets real per-bot performance.** Each bot's actual realized P&L is now provided, so the analysis reports true per-strategy numbers instead of fabricating a per-bot profit breakdown (which previously produced impossible figures like a "loss" on an all-wins bot).
+- **The AI's goal narrative now uses the trajectory projection.** It's given the projected coverage at the deadline (matching the on-track badge) and told not to state a naive "decades to 100%" extrapolation — so the goal section is consistent with the trajectory-based status.
+- **The golden-ratio ladder is better respected.** The AI is now explicitly told not to recommend increasing the base order size to "boost profit" (which breaks the deliberate small-base scale-in design) and to suggest growth within the ladder instead.
+
 ## [v3.17.11] - 2026-06-29
 
 ### Fixed
