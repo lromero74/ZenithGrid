@@ -7,10 +7,10 @@ import { render, screen } from '@testing-library/react'
 import { PriceBar } from './PriceBar'
 
 // Loose shapes — PriceBar reads a handful of fields with defaults.
-const makePosition = () =>
+const makePosition = (deployed = 0) =>
   ({
     average_buy_price: 100,
-    safety_orders_deployed: 0,
+    safety_orders_deployed: deployed,
     direction: 'long',
     product_id: 'BASED1-USD',
     strategy_config_snapshot: {},
@@ -37,5 +37,74 @@ describe('PriceBar safety-order labels', () => {
     for (const n of [1, 2, 3, 4]) {
       expect(screen.getByText(`SO${n}`)).toBeTruthy()
     }
+  })
+})
+
+describe('PriceBar grace safety orders', () => {
+  const graceConfig = {
+    max_safety_orders: 3,
+    grace_safety_orders: 2,
+    price_deviation: 2.0,
+    safety_order_step_scale: 1.0,
+    take_profit_percentage: 2,
+  }
+
+  test('renders configured SOs plus grace G-labels when none filled', () => {
+    render(
+      <PriceBar
+        position={makePosition(0)}
+        currentPrice={99}
+        pnl={{ currentPrice: 99, percent: -1 } as never}
+        strategyConfig={graceConfig}
+        fundsUsedPercent={0}
+      />
+    )
+    for (const n of [1, 2, 3]) expect(screen.getByText(`SO${n}`)).toBeTruthy()
+    for (const g of [1, 2]) expect(screen.getByText(`G${g}`)).toBeTruthy()
+  })
+
+  test('shows grace ticks once configured SOs are exhausted (the reported bug)', () => {
+    render(
+      <PriceBar
+        position={makePosition(3)}
+        currentPrice={90}
+        pnl={{ currentPrice: 90, percent: -10 } as never}
+        strategyConfig={graceConfig}
+        fundsUsedPercent={100}
+      />
+    )
+    // Configured SOs all filled — none of SO1..SO3 remain on the bar.
+    for (const n of [1, 2, 3]) expect(screen.queryByText(`SO${n}`)).toBeNull()
+    // The two grace SOs still render.
+    for (const g of [1, 2]) expect(screen.getByText(`G${g}`)).toBeTruthy()
+  })
+
+  test('grace tick uses the amber grace color', () => {
+    const { container } = render(
+      <PriceBar
+        position={makePosition(3)}
+        currentPrice={90}
+        pnl={{ currentPrice: 90, percent: -10 } as never}
+        strategyConfig={graceConfig}
+        fundsUsedPercent={100}
+      />
+    )
+    const graceLabel = screen.getByText('G1')
+    expect(graceLabel.className).toContain('amber')
+    expect(container.querySelector('.bg-amber-500')).toBeTruthy()
+  })
+
+  test('grace=0 renders no G-labels (unchanged from today)', () => {
+    render(
+      <PriceBar
+        position={makePosition(0)}
+        currentPrice={99}
+        pnl={{ currentPrice: 99, percent: -1 } as never}
+        strategyConfig={{ ...graceConfig, grace_safety_orders: 0 }}
+        fundsUsedPercent={0}
+      />
+    )
+    expect(screen.queryByText('G1')).toBeNull()
+    for (const n of [1, 2, 3]) expect(screen.getByText(`SO${n}`)).toBeTruthy()
   })
 })
