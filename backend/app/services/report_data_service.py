@@ -140,6 +140,7 @@ async def gather_report_data(
         "bot_strategies": bot_strategies,
         "market_value_effect_usd": accounting["market_value_effect_usd"],
         "unrealized_pnl_change_usd": accounting["unrealized_pnl_change_usd"],
+        "unrealized_pnl_usd": accounting.get("unrealized_pnl_usd"),
         "start_btc_usd_price": start_value.get("btc_usd_price"),
         "end_btc_usd_price": end_value.get("btc_usd_price"),
     }
@@ -408,12 +409,22 @@ def _compute_native_accounting(
     # True trading-driven account growth = (end - start) - net deposits
     adjusted_growth_usd = round(account_growth_usd - net_deposits_usd, 2)
 
+    # Absolute unrealized P&L on open positions at period end — the figure the
+    # live UI shows. Distinct from unrealized_pnl_change_usd (the period delta).
+    end_upnl_abs = end_value.get("unrealized_pnl_usd")
+    end_upnl_btc = end_value.get("unrealized_pnl_btc")
+    end_btc_price = end_value.get("btc_usd_price")
+    if end_upnl_abs is not None and end_upnl_btc and end_btc_price:
+        end_upnl_abs = end_upnl_abs + end_upnl_btc * end_btc_price
+    unrealized_pnl_usd = round(end_upnl_abs, 2) if end_upnl_abs is not None else None
+
     return {
         "net_deposits_usd": net_deposits_usd,
         "adjusted_growth_usd": adjusted_growth_usd,
         "deposits_source": deposits_source,
         "market_value_effect_usd": market_value_effect_usd,
         "unrealized_pnl_change_usd": unrealized_pnl_change_usd,
+        "unrealized_pnl_usd": unrealized_pnl_usd,
     }
 
 

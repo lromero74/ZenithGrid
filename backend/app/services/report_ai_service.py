@@ -374,7 +374,20 @@ def _build_capital_prompt_section(data: Dict[str, Any]) -> str:
                 f"This is a DECREASE in value, not a gain.)"
             )
         upnl_line = (
-            f"\n  - Open position value change (unrealized): {upnl_desc}"
+            f"\n  - Open position value CHANGE this period (unrealized): {upnl_desc}"
+        )
+
+    # Absolute current unrealized P&L (the total the live UI shows) — distinct from
+    # the period change above. Report both so the two never get conflated.
+    upnl_abs = data.get("unrealized_pnl_usd")
+    upnl_abs_line = ""
+    if upnl_abs is not None and abs(upnl_abs) >= 0.01:
+        abs_sign = "+" if upnl_abs >= 0 else "-"
+        upnl_abs_line = (
+            f"\n  - Total unrealized P&L on open positions right now: "
+            f"{abs_sign}${abs(upnl_abs):,.2f} (the CURRENT total amount open positions "
+            f"are up/down — matches the live 'uPnL (active)' figure; NOT the same as "
+            f"the period change above)"
         )
 
     if deposits_source == "implied":
@@ -389,6 +402,7 @@ def _build_capital_prompt_section(data: Dict[str, Any]) -> str:
             f"\n    (from ${start_val:,.2f} to ${end_val:,.2f})"
             f"\n  - Trading profit in period (realized): ${period_profit:,.2f}"
             f"{upnl_line}"
+            f"{upnl_abs_line}"
             f"{mve_line}"
             f"\n  - Accounting residual: {residual_sign}${abs(residual):,.2f}"
             f"\n    (This is a BALANCING FIGURE from native-currency accounting, "
@@ -457,6 +471,7 @@ def _build_capital_prompt_section(data: Dict[str, Any]) -> str:
             f"\n    (from ${start_val:,.2f} to ${end_val:,.2f})"
             f"\n  - Trading profit in period (realized): ${period_profit:,.2f}"
             f"{upnl_line}"
+            f"{upnl_abs_line}"
             f"\n  - Net deposits/withdrawals: ${net_deposits:,.2f}"
             f"\n    (Deposits: ${total_dep:,.2f} / Withdrawals: ${total_wth:,.2f})"
             f"\n  - Adjusted growth (excluding deposits): ${adj_growth:,.2f}"

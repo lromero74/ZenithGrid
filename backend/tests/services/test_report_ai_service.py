@@ -892,3 +892,29 @@ class TestPromptMissingKnowledgeFixes:
     def test_golden_note_discourages_base_increase(self):
         prompt = _build_summary_prompt(self._data(), "Jun 22 - Jun 29")
         assert "Do NOT recommend increasing the base order size" in prompt
+
+
+class TestAbsoluteVsChangeUnrealized:
+    """Report both the CURRENT total unrealized P&L (matches live UI) and the
+    period CHANGE, clearly distinguished, so they're never conflated."""
+
+    def _data(self, **over):
+        d = {
+            "account_value_usd": 446.0, "period_start_value_usd": 128.0,
+            "period_profit_usd": 4.71, "net_deposits_usd": 277.87,
+            "total_deposits_usd": 277.87, "total_withdrawals_usd": 0.0,
+            "adjusted_account_growth_usd": 40.0, "deposits_source": "transfers",
+            "unrealized_pnl_change_usd": -4.37, "unrealized_pnl_usd": -17.90,
+        }
+        d.update(over)
+        return d
+
+    def test_both_change_and_absolute_present(self):
+        p = _build_summary_prompt(self._data(), "Jun 29 - Jun 30")
+        assert "CHANGE this period (unrealized): -$4.37" in p
+        assert "Total unrealized P&L on open positions right now: -$17.90" in p
+        assert "matches the live 'uPnL (active)' figure" in p
+
+    def test_absolute_omitted_when_missing(self):
+        p = _build_summary_prompt(self._data(unrealized_pnl_usd=None), "Jun 29 - Jun 30")
+        assert "Total unrealized P&L on open positions right now" not in p
