@@ -56,6 +56,11 @@
       "purpose": "Aggregator for bot sub-routers (CRUD, control, logs, validation)"
     },
     {
+      "file": "routers/backtesting_router.py",
+      "prefix": "/api/backtesting",
+      "purpose": "POST /api/backtesting/run-bull-flag-perps: account-scoped endpoint that accepts BullFlagPerpsBacktestRequest (leverage 1-10, candle parameters, account_id) and runs run_bull_flag_backtest() from backtesting.bull_flag_backtest over the requested candle series, returning a BacktestResult with per-deal simulation details and aggregate statistics."
+    },
+    {
       "file": "routers/coin_icons_router.py",
       "prefix": "/api/coin-icons",
       "purpose": "Proxy and cache cryptocurrency icons to avoid CORS"
@@ -1726,7 +1731,7 @@
       },
       {
         "file": "trading_engine/trailing_stops.py",
-        "purpose": "Trailing stop loss and trailing take profit management"
+        "purpose": "Trailing stop loss and trailing take profit management. Single source of truth for TSL/TTP 2R/trailing exit math via three pure sync decision helpers: step_update_trailing_stop_loss, step_update_trailing_take_profit, and step_check_bull_flag_exit. The existing async functions are thin commit-wrappers around these helpers; the backtesting module consumes the sync helpers directly without touching the database."
       },
       {
         "file": "trading_engine/fill_reconciler.py",
@@ -1889,6 +1894,16 @@
       "file": "strategies/indicator_params.py",
       "class": "N/A (config schema)",
       "purpose": "Strategy parameter schema for indicator-based bots. v3.11.0: adds grace_safety_orders (int, default 0) — the number of additional safety orders permitted beyond max_safety_orders when a deal crosses into grace territory."
+    }
+  ],
+  "backtesting": [
+    {
+      "file": "backtesting/bull_flag_backtest.py",
+      "purpose": "Bull-flag perps backtesting module. simulate_perps_deal() simulates one leveraged perpetual-futures bull-flag deal including leveraged P&L, isolated-margin liquidation price, and 2R trailing exits (consumes the pure sync helpers from trading_engine/trailing_stops.py). run_bull_flag_backtest() orchestrates the bull_flag_scanner detector over a full candle series, runs simulate_perps_deal() for each detected signal, and returns a BacktestResult with per-deal details and aggregate statistics (win rate, avg P&L, max drawdown, liquidation count).",
+      "public_functions": [
+        "simulate_perps_deal()",
+        "run_bull_flag_backtest()"
+      ]
     }
   ],
   "core_modules": [
