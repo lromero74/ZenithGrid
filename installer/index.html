@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>ZenithGrid · Setup</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<script>
+  tailwind.config = { theme: { extend: {
+    fontFamily: { sans: ['Inter','system-ui','sans-serif'], mono: ['JetBrains Mono','monospace'] },
+    colors: { brand: { 400:'#60a5fa', 500:'#3b82f6', 600:'#4f46e5' } },
+  }}}
+</script>
+<style>
+  body{background:#0a0e1a;}
+  .bg-grid{background-image:linear-gradient(rgba(99,102,241,.05) 1px,transparent 1px),linear-gradient(90deg,rgba(99,102,241,.05) 1px,transparent 1px);background-size:34px 34px;}
+  .glow{box-shadow:0 0 80px -20px rgba(79,70,229,.5);}
+  .step-enter{animation:fade .35s ease both;}
+  @keyframes fade{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+  .log::-webkit-scrollbar{width:8px}.log::-webkit-scrollbar-thumb{background:#1e293b;border-radius:8px}
+  input,select{transition:all .15s}
+</style>
+</head>
+<body class="text-slate-200 font-sans min-h-screen bg-grid">
+<div class="min-h-screen flex items-center justify-center p-4 sm:p-8">
+  <div class="w-full max-w-3xl">
+    <!-- brand -->
+    <div class="flex items-center gap-3 mb-6 justify-center">
+      <div class="w-11 h-11 rounded-xl bg-gradient-to-br from-brand-500 to-brand-600 flex items-center justify-center glow">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17l5-5 4 4 8-9"/><path d="M3 21h18"/></svg>
+      </div>
+      <div><div class="text-xl font-extrabold tracking-tight text-white">ZenithGrid</div>
+        <div class="text-xs text-slate-400 -mt-0.5">Setup Wizard</div></div>
+    </div>
+
+    <div class="bg-slate-900/70 backdrop-blur border border-slate-800 rounded-2xl shadow-2xl overflow-hidden">
+      <!-- stepper -->
+      <div class="px-6 sm:px-8 pt-6">
+        <div id="stepper" class="flex items-center justify-between"></div>
+      </div>
+      <!-- content -->
+      <div id="content" class="px-6 sm:px-8 py-7 min-h-[300px]"></div>
+      <!-- footer -->
+      <div class="px-6 sm:px-8 py-4 border-t border-slate-800 flex items-center justify-between bg-slate-900/40">
+        <button id="back" class="text-sm text-slate-400 hover:text-white transition disabled:opacity-30 disabled:cursor-not-allowed">← Back</button>
+        <div id="hint" class="text-xs text-slate-500"></div>
+        <button id="next" class="px-5 py-2 rounded-lg text-sm font-semibold text-white bg-gradient-to-r from-brand-500 to-brand-600 hover:opacity-90 transition disabled:opacity-40 disabled:cursor-not-allowed shadow-lg shadow-brand-600/20">Continue</button>
+      </div>
+    </div>
+    <p class="text-center text-xs text-slate-600 mt-4">Running locally on your machine · nothing is sent anywhere</p>
+  </div>
+</div>
+
+<script>
+const TOKEN = "__SETUP_TOKEN__";
+const api = (p, opts={}) => fetch(p + (p.includes('?')?'&':'?') + 'token=' + TOKEN,
+  {...opts, headers:{'Content-Type':'application/json',...(opts.headers||{})}});
+const STEPS = ['Welcome','Dependencies','Database','Settings','Admin','Done'];
+let i = 0, state = { db_backend:'sqlite' };
+
+const el = s => document.getElementById(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const badge = (ok,label) => `<span class="inline-flex items-center gap-1.5 text-sm ${ok?'text-emerald-400':'text-amber-400'}">
+  <span class="w-1.5 h-1.5 rounded-full ${ok?'bg-emerald-400':'bg-amber-400'}"></span>${label}</span>`;
+
+function renderStepper(){
+  el('stepper').innerHTML = STEPS.map((s,n)=>{
+    const done = n<i, active = n===i;
+    const circle = done
+      ? `<div class="w-8 h-8 rounded-full bg-gradient-to-br from-brand-500 to-brand-600 flex items-center justify-center text-white text-xs">✓</div>`
+      : `<div class="w-8 h-8 rounded-full flex items-center justify-center text-xs font-semibold ${active?'bg-gradient-to-br from-brand-500 to-brand-600 text-white':'bg-slate-800 text-slate-500'}">${n+1}</div>`;
+    const line = n<STEPS.length-1 ? `<div class="flex-1 h-px mx-2 ${n<i?'bg-brand-500':'bg-slate-800'}"></div>` : '';
+    return `<div class="flex items-center ${n<STEPS.length-1?'flex-1':''}">
+      <div class="flex flex-col items-center gap-1.5">${circle}
+        <span class="text-[10px] ${active?'text-white':'text-slate-500'} hidden sm:block">${s}</span></div>${line}</div>`;
+  }).join('');
+}
+
+const views = {
+  0: async () => {
+    setHint(''); el('next').textContent='Continue';
+    const r = await (await api('/api/check')).json();
+    state.check = r;
+    const allGood = r.python_ok && r.npm;
+    return `<div class="step-enter">
+      <h2 class="text-2xl font-bold text-white mb-1">Welcome 👋</h2>
+      <p class="text-slate-400 mb-6 text-sm">Let's get ZenithGrid running on your machine. First, a quick check of what you have.</p>
+      <div class="grid sm:grid-cols-2 gap-3">
+        <div class="bg-slate-800/50 rounded-xl p-4">${badge(r.python_ok,`Python ${esc(r.python)}`)}
+          <div class="text-xs text-slate-500 mt-1">${r.python_ok?'Ready':'Need Python 3.10+'}</div></div>
+        <div class="bg-slate-800/50 rounded-xl p-4">${badge(r.npm,'Node / npm')}
+          <div class="text-xs text-slate-500 mt-1">${r.npm?'Ready':'Install Node.js to build the UI'}</div></div>
+        <div class="bg-slate-800/50 rounded-xl p-4">${badge(r.git,'Git')}
+          <div class="text-xs text-slate-500 mt-1">${r.git?'Ready':'Optional'}</div></div>
+        <div class="bg-slate-800/50 rounded-xl p-4">${badge(true,'Disk & permissions')}
+          <div class="text-xs text-slate-500 mt-1">Installing into this folder</div></div>
+      </div>
+      ${allGood?'':'<p class="text-amber-400/90 text-xs mt-4">Install the missing prerequisites above, then re-run the wizard.</p>'}</div>`;
+  },
+  1: async () => {
+    el('next').textContent='Continue';
+    return `<div class="step-enter">
+      <h2 class="text-2xl font-bold text-white mb-1">Dependencies</h2>
+      <p class="text-slate-400 mb-5 text-sm">Installing Python packages and the frontend. This can take a few minutes.</p>
+      <div class="space-y-3 mb-4">
+        <button id="pipBtn" onclick="runStream('/api/install-python','pip',this)" class="w-full text-left px-4 py-3 rounded-xl bg-slate-800/50 hover:bg-slate-800 transition flex items-center justify-between">
+          <span class="text-sm font-medium">① Python packages <span class="text-slate-500">(backend)</span></span>
+          <span id="pipState" class="text-xs text-slate-500">click to install</span></button>
+        <button id="npmBtn" onclick="runStream('/api/install-frontend','npm',this)" class="w-full text-left px-4 py-3 rounded-xl bg-slate-800/50 hover:bg-slate-800 transition flex items-center justify-between">
+          <span class="text-sm font-medium">② Frontend <span class="text-slate-500">(UI)</span></span>
+          <span id="npmState" class="text-xs text-slate-500">click to install</span></button>
+      </div>
+      <pre id="log" class="log font-mono text-[11px] leading-relaxed text-emerald-300/80 bg-black/40 rounded-xl p-4 h-44 overflow-auto whitespace-pre-wrap"></pre></div>`;
+  },
+  2: async () => `<div class="step-enter">
+    <h2 class="text-2xl font-bold text-white mb-1">Database</h2>
+    <p class="text-slate-400 mb-5 text-sm">Where should ZenithGrid store its data?</p>
+    <div class="space-y-3">
+      <label class="block cursor-pointer">
+        <input type="radio" name="db" value="sqlite" ${state.db_backend==='sqlite'?'checked':''} onchange="state.db_backend='sqlite';rerender()" class="peer sr-only">
+        <div class="rounded-xl border p-4 transition peer-checked:border-brand-500 peer-checked:bg-brand-600/10 border-slate-800 bg-slate-800/40">
+          <div class="font-semibold text-white text-sm">SQLite <span class="ml-2 text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300">Recommended</span></div>
+          <div class="text-xs text-slate-400 mt-1">Zero config, a single file. Perfect for running locally.</div></div></label>
+      <label class="block cursor-pointer">
+        <input type="radio" name="db" value="postgres" ${state.db_backend==='postgres'?'checked':''} onchange="state.db_backend='postgres';rerender()" class="peer sr-only">
+        <div class="rounded-xl border p-4 transition peer-checked:border-brand-500 peer-checked:bg-brand-600/10 border-slate-800 bg-slate-800/40">
+          <div class="font-semibold text-white text-sm">PostgreSQL</div>
+          <div class="text-xs text-slate-400 mt-1">For production / larger setups.</div>
+          ${state.db_backend==='postgres'?`<input id="pgurl" placeholder="postgresql+asyncpg://user:pass@localhost:5432/zenithgrid" class="mt-3 w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm focus:border-brand-500 focus:ring-1 focus:ring-brand-500 outline-none font-mono">`:''}</div></label>
+    </div></div>`,
+  3: async () => `<div class="step-enter">
+    <h2 class="text-2xl font-bold text-white mb-1">Settings</h2>
+    <p class="text-slate-400 mb-5 text-sm">Optional — you can add exchange & AI keys later in the app. Leave blank to skip.</p>
+    <div class="space-y-3">
+      <div><label class="text-xs text-slate-400">Coinbase API key name <span class="text-slate-600">(optional)</span></label>
+        <input id="cbkey" value="${esc(state.coinbase_key_name||'')}" class="mt-1 w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm focus:border-brand-500 focus:ring-1 focus:ring-brand-500 outline-none"></div>
+      <div><label class="text-xs text-slate-400">Anthropic API key <span class="text-slate-600">(optional, for AI features)</span></label>
+        <input id="aikey" type="password" value="${esc(state.anthropic_key||'')}" class="mt-1 w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm focus:border-brand-500 focus:ring-1 focus:ring-brand-500 outline-none"></div>
+    </div></div>`,
+  4: async () => `<div class="step-enter">
+    <h2 class="text-2xl font-bold text-white mb-1">Admin account</h2>
+    <p class="text-slate-400 mb-5 text-sm">Create the login you'll use to manage ZenithGrid.</p>
+    <div class="space-y-3">
+      <div><label class="text-xs text-slate-400">Email</label>
+        <input id="email" type="email" value="${esc(state.email||'')}" class="mt-1 w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm focus:border-brand-500 focus:ring-1 focus:ring-brand-500 outline-none"></div>
+      <div><label class="text-xs text-slate-400">Password <span class="text-slate-600">(min 8 chars)</span></label>
+        <input id="pw" type="password" class="mt-1 w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm focus:border-brand-500 focus:ring-1 focus:ring-brand-500 outline-none"></div>
+      <div><label class="text-xs text-slate-400">Display name <span class="text-slate-600">(optional)</span></label>
+        <input id="name" value="${esc(state.display_name||'')}" class="mt-1 w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm focus:border-brand-500 focus:ring-1 focus:ring-brand-500 outline-none"></div>
+    </div><p id="adminErr" class="text-red-400 text-xs mt-3"></p></div>`,
+  5: async () => {
+    el('back').style.visibility='hidden'; el('next').style.visibility='hidden';
+    return `<div class="step-enter text-center py-6">
+      <div class="w-16 h-16 mx-auto rounded-2xl bg-gradient-to-br from-emerald-400 to-brand-600 flex items-center justify-center glow mb-5">
+        <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg></div>
+      <h2 class="text-2xl font-bold text-white mb-2">You're all set 🎉</h2>
+      <p class="text-slate-400 text-sm mb-6 max-w-md mx-auto">ZenithGrid is installed and configured. ${esc(state.finishHint||'')}</p>
+      <a href="${esc(state.finishUrl||'#')}" target="_blank" rel="noopener" class="inline-block px-6 py-2.5 rounded-lg text-sm font-semibold text-white bg-gradient-to-r from-brand-500 to-brand-600 hover:opacity-90 transition shadow-lg shadow-brand-600/30">Open ZenithGrid →</a>
+      <p class="text-xs text-slate-600 mt-5">You can close this window.</p></div>`;
+  },
+};
+
+function setHint(t){ el('hint').textContent = t; }
+async function rerender(){
+  renderStepper();
+  el('content').innerHTML = await views[i]();
+  el('back').disabled = i===0;
+  el('back').style.visibility = i===5?'hidden':'visible';
+  el('next').style.visibility = i===5?'hidden':'visible';
+}
+
+function runStream(url, key, btn){
+  el(key+'State').textContent='installing…'; btn.disabled=true;
+  const log = el('log'); const ev = new EventSource(url+'?token='+TOKEN);
+  ev.addEventListener('log', e=>{ log.textContent += JSON.parse(e.data)+'\n'; log.scrollTop=log.scrollHeight; });
+  ev.addEventListener('done', ()=>{ el(key+'State').innerHTML='<span class="text-emerald-400">✓ done</span>'; ev.close(); state['did_'+key]=true; });
+  ev.addEventListener('error', e=>{ el(key+'State').innerHTML='<span class="text-red-400">failed</span>'; btn.disabled=false; ev.close(); });
+}
+
+el('back').onclick = ()=>{ if(i>0){ i--; rerender(); } };
+el('next').onclick = async ()=>{
+  // per-step validation / actions
+  if(i===0 && !(state.check?.python_ok)) return;
+  if(i===2 && state.db_backend==='postgres'){ const u=el('pgurl')?.value?.trim(); if(!u) return; state.database_url=u; }
+  if(i===3){ state.coinbase_key_name=el('cbkey').value.trim(); state.anthropic_key=el('aikey').value.trim(); }
+  if(i===4){
+    const email=el('email').value.trim(), pw=el('pw').value, name=el('name').value.trim();
+    if(!email||pw.length<8){ el('adminErr').textContent='Enter an email and a password of at least 8 characters.'; return; }
+    state.email=email; state.display_name=name;
+    el('next').disabled=true; setHint('Configuring…');
+    // configure (env + db) then admin
+    const cfg = { db_backend:state.db_backend };
+    if(state.database_url) cfg.database_url=state.database_url;
+    if(state.coinbase_key_name) cfg.coinbase_key_name=state.coinbase_key_name;
+    if(state.anthropic_key) cfg.anthropic_api_key=state.anthropic_key;
+    let r = await (await api('/api/configure',{method:'POST',body:JSON.stringify(cfg)})).json();
+    if(!r.ok){ el('adminErr').textContent='Database setup failed: '+(r.message||''); el('next').disabled=false; setHint(''); return; }
+    setHint('Creating admin…');
+    r = await (await api('/api/admin',{method:'POST',body:JSON.stringify({email,password:pw,display_name:name})})).json();
+    if(!r.ok){ el('adminErr').textContent='Admin creation failed: '+(r.message||''); el('next').disabled=false; setHint(''); return; }
+    const f = await (await api('/api/finish',{method:'POST',body:'{}'})).json();
+    state.finishUrl=f.url; state.finishHint=f.hint||'';
+    i=5; el('next').disabled=false; setHint(''); return rerender();
+  }
+  i++; rerender();
+};
+rerender();
+</script>
+</body>
+</html>
