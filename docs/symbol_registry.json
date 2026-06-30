@@ -326,6 +326,16 @@
       "run_backtest"
     ]
   },
+  "backend/app/backtesting/bull_flag_backtest.py": {
+    "classes": {},
+    "functions": [
+      "_deal_margin",
+      "_new_deal_position",
+      "_ohlc",
+      "run_bull_flag_backtest",
+      "simulate_perps_deal"
+    ]
+  },
   "backend/app/backtesting/optimizer.py": {
     "classes": {
       "OptimizationReport": [
@@ -2015,7 +2025,8 @@
     "functions": [
       "_prepare_backtest_inputs",
       "optimize_strategy",
-      "run_backtest"
+      "run_backtest",
+      "run_bull_flag_perps_backtest"
     ]
   },
   "backend/app/routers/blacklist_router.py": {
@@ -4179,6 +4190,9 @@
     "functions": [
       "check_bull_flag_exit_conditions",
       "setup_bull_flag_position_stops",
+      "step_check_bull_flag_exit",
+      "step_update_trailing_stop_loss",
+      "step_update_trailing_take_profit",
       "update_trailing_stop_loss",
       "update_trailing_take_profit"
     ]

@@ -1382,8 +1382,17 @@ export interface BacktestResult {
   avg_trade_profit: number;
   avg_trade_duration_bars: number;
   profit_factor: number;
+  final_capital?: number;
+  initial_capital?: number;
   trades?: { trade_type: string }[];
-  positions?: { profit_pct: number }[];
+  positions?: {
+    profit_pct: number;
+    entry_price?: number;
+    exit_price?: number;
+    profit_quote?: number;
+    opened_at?: number;
+    closed_at?: number;
+  }[];
 }
 
 export interface BacktestRequest {
@@ -1398,10 +1407,27 @@ export interface BacktestRequest {
   account_id?: number;
 }
 
+export interface BullFlagPerpsBacktestRequest {
+  product_id: string;
+  start_ts: number;  // unix seconds
+  end_ts: number;    // unix seconds
+  granularity?: string;
+  initial_capital?: number;
+  leverage?: number;       // 1–10
+  fee_pct?: number;
+  maintenance_margin_pct?: number;
+  strategy_config?: Record<string, unknown>;
+  account_id?: number;
+}
+
 export const backtestingApi = {
   run: (req: BacktestRequest) =>
     api.post<{ status: string; result?: BacktestResult; error?: string }>(
       '/backtesting/run', req,
+    ).then((res) => res.data),
+  runBullFlagPerps: (req: BullFlagPerpsBacktestRequest) =>
+    api.post<{ status: string; result?: BacktestResult; error?: string }>(
+      '/backtesting/run-bull-flag-perps', req,
     ).then((res) => res.data),
 };
 
