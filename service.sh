@@ -906,7 +906,7 @@ case "${1:-}" in
 
         # macOS: no nginx, no systemd — skip mode-switching and use direct process management
         if [ "$OS_TYPE" = "Darwin" ]; then
-            local mac_label="$TARGET_MODE"
+            mac_label="$TARGET_MODE"
             [ "$TARGET_MODE" = "dev" ] && mac_label="$TARGET_MODE / $SERVICE_TARGET"
             echo -e "${YELLOW}========================================${NC}"
             echo -e "${YELLOW}  Restarting Trading Bot (${mac_label})${NC}"
