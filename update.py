@@ -1195,11 +1195,29 @@ Examples:
     parser.add_argument('--changelog', '-c', nargs='?', const='5', default=None,
                         metavar='N|VERSION',
                         help='Show changelog: N versions (default 5) or specific version (e.g., v0.86.0)')
+    parser.add_argument('--migrate-only', action='store_true',
+                        help=(
+                            'Only back up and run migrations — no git pull, no pip/npm install, '
+                            'no service management. For deploy scripts (e.g. ship-lightsail.sh) that '
+                            'already control the pull and the service stop/start themselves and just '
+                            'need migrations applied against the already-updated checkout in between.'
+                        ))
 
     args = parser.parse_args()
 
     # Determine project root (where this script is located)
     project_root = Path(__file__).parent.absolute()
+
+    if args.migrate_only:
+        print_header("Zenith Grid Migrations")
+        if not args.no_backup and not backup_database(project_root, args.dry_run):
+            print_error("Migration failed at database backup step")
+            sys.exit(1)
+        if not run_migrations(project_root, args.dry_run):
+            print_error("Migration failed")
+            sys.exit(1)
+        print_success("Migrations complete")
+        sys.exit(0)
 
     # Detect OS
     os_type = detect_os()
@@ -1254,13 +1272,12 @@ Examples:
     services_to_restart = {'backend', 'frontend'}  # Default to both
     npm_changed = True  # Default to True if skipping pull
     pip_changed = True  # Default to True if skipping pull
-    changed_files = []
     if args.skip_pull:
         print_step(1, "Skipping git pull (--skip-pull)")
         print_info("Assuming changes were already pulled manually - will restart all services")
         has_changes = True  # Assume there are changes to process
     else:
-        success, has_changes, services_to_restart, npm_changed, pip_changed, changed_files = git_pull(
+        success, has_changes, services_to_restart, npm_changed, pip_changed = git_pull(
             project_root,
             args.dry_run,
         )
