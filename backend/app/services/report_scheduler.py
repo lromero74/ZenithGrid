@@ -638,8 +638,8 @@ async def _deliver_report(params: DeliverReportParams) -> tuple[bool, str | None
                     f"Report email sent to {email} (scheme={scheme})"
                 )
             else:
-                # send_report_email returns False only when SES is disabled.
-                last_error = "Email sending is disabled (SES_ENABLED is false)"
+                # send_report_email returns False only when outbound email is disabled.
+                last_error = "Email sending is disabled (EMAIL_PROVIDER=none or SES_ENABLED=false)"
                 logger.warning(
                     f"Failed to send report email to {email}: {last_error}"
                 )

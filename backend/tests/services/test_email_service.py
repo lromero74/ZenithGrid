@@ -52,6 +52,9 @@ def patch_ses(mock_ses_client):
 def ses_enabled():
     """Ensure SES is enabled for tests that need it."""
     with patch("app.services.email_service.settings") as mock_settings:
+        mock_settings.email_provider = "ses"
+        mock_settings.email_from_email = ""
+        mock_settings.email_from_name = "TestBot"
         mock_settings.ses_enabled = True
         mock_settings.ses_region = "us-east-1"
         mock_settings.ses_sender_email = "noreply@test.com"
@@ -64,11 +67,32 @@ def ses_enabled():
 def ses_disabled():
     """SES disabled fixture."""
     with patch("app.services.email_service.settings") as mock_settings:
+        mock_settings.email_provider = "none"
+        mock_settings.email_from_email = ""
+        mock_settings.email_from_name = "TestBot"
         mock_settings.ses_enabled = False
         mock_settings.ses_region = "us-east-1"
         mock_settings.ses_sender_email = "noreply@test.com"
         mock_settings.aws_access_key_id = ""
         mock_settings.aws_secret_access_key = ""
+        yield mock_settings
+
+
+@pytest.fixture
+def smtp_enabled():
+    """SMTP enabled fixture."""
+    with patch("app.services.email_service.settings") as mock_settings:
+        mock_settings.email_provider = "smtp"
+        mock_settings.email_from_email = "alerts@test.com"
+        mock_settings.email_from_name = "TestBot"
+        mock_settings.ses_enabled = True
+        mock_settings.ses_sender_email = ""
+        mock_settings.smtp_host = "smtp.example.com"
+        mock_settings.smtp_port = 587
+        mock_settings.smtp_username = "alerts@test.com"
+        mock_settings.smtp_password = "app-password"
+        mock_settings.smtp_use_tls = True
+        mock_settings.smtp_use_ssl = False
         yield mock_settings
 
 
@@ -214,6 +238,33 @@ class TestSendEmail:
         result = _send_email(
             "user@example.com", "Subject", "<p>HTML</p>", "Text"
         )
+        assert result is False
+
+    def test_send_email_smtp_success_returns_true(self, smtp_enabled):
+        """Happy path: SMTP provider sends a multipart email."""
+        from app.services.email_service import _send_email
+
+        with patch("app.services.email_service._smtp_send_message", return_value=True) as smtp_send:
+            result = _send_email(
+                "user@example.com", "Test Subject", "<p>HTML</p>", "Plain text"
+            )
+
+        assert result is True
+        smtp_send.assert_called_once()
+        msg, recipients = smtp_send.call_args[0]
+        assert msg["From"] == "TestBot <alerts@test.com>"
+        assert msg["To"] == "user@example.com"
+        assert msg["Subject"] == "Test Subject"
+        assert recipients == ["user@example.com"]
+
+    def test_send_email_disabled_provider_returns_false(self, ses_disabled):
+        """Failure: EMAIL_PROVIDER=none skips delivery."""
+        from app.services.email_service import _send_email
+
+        result = _send_email(
+            "user@example.com", "Subject", "<p>HTML</p>", "Text"
+        )
+
         assert result is False
 
 
@@ -578,6 +629,30 @@ class TestSendReportEmail:
         call_kwargs = patch_ses.send_raw_email.call_args[1]
         destinations = call_kwargs["Destinations"]
         assert destinations == ["user@example.com"]
+
+    def test_report_email_smtp_sends_raw_mime_to_all_recipients(self, smtp_enabled):
+        """Happy path: SMTP provider sends report MIME including CC recipients."""
+        from app.services.email_service import send_report_email
+
+        with patch("app.services.email_service._smtp_send_message", return_value=True) as smtp_send:
+            result = send_report_email(
+                to="primary@example.com",
+                cc=["cc@example.com"],
+                subject="Report",
+                html_body="<p>Body</p>",
+                text_body="Body",
+                pdf_attachment=b"%PDF-1.4 fake pdf content",
+                pdf_filename="report.pdf",
+            )
+
+        assert result is True
+        smtp_send.assert_called_once()
+        msg, recipients = smtp_send.call_args[0]
+        assert msg["From"] == "TestBot <alerts@test.com>"
+        assert msg["To"] == "primary@example.com"
+        assert msg["Cc"] == "cc@example.com"
+        assert recipients == ["primary@example.com", "cc@example.com"]
+        assert "report.pdf" in msg.as_string()
 
     def test_report_email_ses_disabled_returns_false(self, ses_disabled):
         """Failure: returns False when SES is disabled."""

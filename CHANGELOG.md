@@ -5,6 +5,15 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.18.9] - 2026-07-01
+
+### Added
+- **Home installs can configure local-friendly email delivery.** Email sending now supports `EMAIL_PROVIDER=none`, `ses`, or `smtp`, so reports and auth emails can use Amazon SES in production, a mailbox SMTP server on a home computer, or stay disabled for local-only installs.
+- **The browser setup wizard now includes email delivery settings.** Local setup defaults to no outbound email, with SMTP and SES options available when report email delivery is needed.
+
+### Fixed
+- **Email-disabled messages are provider-aware.** Startup and report scheduling now describe disabled email generically instead of assuming every installation uses SES.
+
 ## [v3.18.8] - 2026-07-01
 
 ### Fixed

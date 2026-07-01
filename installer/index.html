@@ -58,7 +58,7 @@ const TOKEN = "__SETUP_TOKEN__";
 const api = (p, opts={}) => fetch(p + (p.includes('?')?'&':'?') + 'token=' + TOKEN,
   {...opts, headers:{'Content-Type':'application/json',...(opts.headers||{})}});
 const STEPS = ['Welcome','Dependencies','Database','Settings','Admin','Done'];
-let i = 0, state = { db_backend:'sqlite' };
+let i = 0, state = { db_backend:'sqlite', email_provider:'none' };
 
 const el = s => document.getElementById(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -143,6 +143,30 @@ const views = {
         <textarea id="cbprivate" rows="5" placeholder="-----BEGIN EC PRIVATE KEY-----" class="mt-1 w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm focus:border-brand-500 focus:ring-1 focus:ring-brand-500 outline-none font-mono resize-y">${esc(state.coinbase_private_key||'')}</textarea></div>
       <div><label class="text-xs text-slate-400">Anthropic API key <span class="text-slate-600">(optional, for AI features)</span></label>
         <input id="aikey" type="password" value="${esc(state.anthropic_key||'')}" class="mt-1 w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm focus:border-brand-500 focus:ring-1 focus:ring-brand-500 outline-none"></div>
+      <div class="rounded-xl border border-slate-700 bg-slate-800/40 p-4 space-y-3">
+        <div>
+          <label class="text-xs text-slate-400">Email delivery</label>
+          <select id="emailProvider" onchange="state.email_provider=this.value;rerender()" class="mt-1 w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm focus:border-brand-500 focus:ring-1 focus:ring-brand-500 outline-none">
+            <option value="none" ${state.email_provider==='none'?'selected':''}>Skip email for local-only use</option>
+            <option value="smtp" ${state.email_provider==='smtp'?'selected':''}>SMTP mailbox</option>
+            <option value="ses" ${state.email_provider==='ses'?'selected':''}>Amazon SES</option>
+          </select>
+        </div>
+        <div><label class="text-xs text-slate-400">Frontend URL for email links</label>
+          <input id="frontendUrl" value="${esc(state.frontend_url||'http://localhost:5173')}" class="mt-1 w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm focus:border-brand-500 focus:ring-1 focus:ring-brand-500 outline-none"></div>
+        ${state.email_provider!=='none'?`<div><label class="text-xs text-slate-400">From email</label>
+          <input id="emailFrom" type="email" value="${esc(state.email_from_email||'')}" class="mt-1 w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm focus:border-brand-500 focus:ring-1 focus:ring-brand-500 outline-none"></div>`:''}
+        ${state.email_provider==='smtp'?`<div class="grid sm:grid-cols-2 gap-3">
+          <div><label class="text-xs text-slate-400">SMTP host</label>
+            <input id="smtpHost" value="${esc(state.smtp_host||'')}" placeholder="smtp.gmail.com" class="mt-1 w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm focus:border-brand-500 focus:ring-1 focus:ring-brand-500 outline-none"></div>
+          <div><label class="text-xs text-slate-400">SMTP port</label>
+            <input id="smtpPort" type="number" value="${esc(state.smtp_port||'587')}" class="mt-1 w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm focus:border-brand-500 focus:ring-1 focus:ring-brand-500 outline-none"></div>
+          <div><label class="text-xs text-slate-400">SMTP username</label>
+            <input id="smtpUser" value="${esc(state.smtp_username||'')}" class="mt-1 w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm focus:border-brand-500 focus:ring-1 focus:ring-brand-500 outline-none"></div>
+          <div><label class="text-xs text-slate-400">SMTP password / app password</label>
+            <input id="smtpPass" type="password" value="${esc(state.smtp_password||'')}" class="mt-1 w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm focus:border-brand-500 focus:ring-1 focus:ring-brand-500 outline-none"></div>
+        </div>`:''}
+      </div>
     </div></div>`,
   4: async () => `<div class="step-enter">
     <h2 class="text-2xl font-bold text-white mb-1">Admin account</h2>
@@ -200,10 +224,19 @@ el('next').onclick = async ()=>{
     state.coinbase_key_name=el('cbkey').value.trim();
     state.coinbase_private_key=el('cbprivate').value.trim();
     state.anthropic_key=el('aikey').value.trim();
+    state.email_provider=el('emailProvider').value;
+    state.frontend_url=el('frontendUrl').value.trim() || 'http://localhost:5173';
+    state.email_from_email=el('emailFrom')?.value?.trim() || '';
+    state.smtp_host=el('smtpHost')?.value?.trim() || '';
+    state.smtp_port=el('smtpPort')?.value?.trim() || '587';
+    state.smtp_username=el('smtpUser')?.value?.trim() || '';
+    state.smtp_password=el('smtpPass')?.value || '';
     if((state.coinbase_key_name&&!state.coinbase_private_key)||(!state.coinbase_key_name&&state.coinbase_private_key)){
       setHint('Coinbase needs both key name and private key.');
       return;
     }
+    if(state.email_provider!=='none'&&!state.email_from_email){ setHint('Email delivery needs a from address.'); return; }
+    if(state.email_provider==='smtp'&&!state.smtp_host){ setHint('SMTP delivery needs a host.'); return; }
     setHint('');
   }
   if(i===4){
@@ -216,6 +249,18 @@ el('next').onclick = async ()=>{
     const cfg = { db_backend:state.db_backend };
     if(state.database_url) cfg.database_url=state.database_url;
     if(state.anthropic_key) cfg.anthropic_api_key=state.anthropic_key;
+    cfg.email_provider=state.email_provider;
+    cfg.frontend_url=state.frontend_url;
+    cfg.email_from_email=state.email_from_email;
+    if(state.email_provider==='ses') cfg.ses_sender_email=state.email_from_email;
+    if(state.email_provider==='smtp'){
+      cfg.smtp_host=state.smtp_host;
+      cfg.smtp_port=state.smtp_port;
+      cfg.smtp_username=state.smtp_username;
+      cfg.smtp_password=state.smtp_password;
+      cfg.smtp_use_tls='true';
+      cfg.smtp_use_ssl='false';
+    }
     let r = await (await api('/api/configure',{method:'POST',body:JSON.stringify(cfg)})).json();
     if(!r.ok){ el('adminErr').textContent='Database setup failed: '+(r.message||''); el('next').disabled=false; setHint(''); return; }
     setHint('Creating admin…');

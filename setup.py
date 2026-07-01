@@ -3022,6 +3022,54 @@ CORS_ORIGINS=http://localhost:3000,http://localhost:5173
 
     env_content += """
 # =============================================================================
+# Email Delivery
+# EMAIL_PROVIDER options: none, ses, smtp
+# Use "none" for local-only installs without outbound email.
+# =============================================================================
+"""
+
+    email_provider_default = 'none'
+    if (
+        existing_env.get('SES_ENABLED', '').lower() == 'true'
+        and existing_env.get('SES_SENDER_EMAIL')
+    ):
+        email_provider_default = 'ses'
+    email_provider = _env_config_value(config, existing_env, 'email_provider', email_provider_default)
+    frontend_url = _env_config_value(config, existing_env, 'frontend_url', 'http://localhost:5173')
+    email_from_email = _env_config_value(config, existing_env, 'email_from_email')
+    email_from_name = _env_config_value(config, existing_env, 'email_from_name', 'ZenithGrid')
+
+    env_content += f"EMAIL_PROVIDER={email_provider}\n"
+    env_content += f"FRONTEND_URL={frontend_url}\n"
+    env_content += f"EMAIL_FROM_NAME={email_from_name}\n"
+    if email_from_email:
+        env_content += f"EMAIL_FROM_EMAIL={email_from_email}\n"
+    else:
+        env_content += "# EMAIL_FROM_EMAIL=\n"
+
+    if email_provider == 'smtp':
+        env_content += f"SMTP_HOST={config.get('smtp_host', existing_env.get('SMTP_HOST', ''))}\n"
+        env_content += f"SMTP_PORT={config.get('smtp_port', existing_env.get('SMTP_PORT', '587'))}\n"
+        env_content += f"SMTP_USERNAME={config.get('smtp_username', existing_env.get('SMTP_USERNAME', ''))}\n"
+        env_content += f"SMTP_PASSWORD={config.get('smtp_password', existing_env.get('SMTP_PASSWORD', ''))}\n"
+        env_content += f"SMTP_USE_TLS={config.get('smtp_use_tls', existing_env.get('SMTP_USE_TLS', 'true'))}\n"
+        env_content += f"SMTP_USE_SSL={config.get('smtp_use_ssl', existing_env.get('SMTP_USE_SSL', 'false'))}\n"
+    else:
+        env_content += "# SMTP_HOST=\n# SMTP_PORT=587\n# SMTP_USERNAME=\n# SMTP_PASSWORD=\n"
+        env_content += "# SMTP_USE_TLS=true\n# SMTP_USE_SSL=false\n"
+
+    ses_region = _env_config_value(config, existing_env, 'ses_region', 'us-east-1')
+    ses_sender_email = _env_config_value(config, existing_env, 'ses_sender_email', email_from_email)
+    ses_enabled = 'true' if email_provider == 'ses' else 'false'
+    env_content += f"SES_REGION={ses_region}\n"
+    env_content += f"SES_ENABLED={ses_enabled}\n"
+    if ses_sender_email:
+        env_content += f"SES_SENDER_EMAIL={ses_sender_email}\n"
+    else:
+        env_content += "# SES_SENDER_EMAIL=\n"
+
+    env_content += """
+# =============================================================================
 # Application Settings
 # =============================================================================
 DEBUG=false

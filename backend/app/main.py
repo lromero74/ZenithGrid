@@ -530,7 +530,13 @@ async def startup_event():
         raise RuntimeError("JWT_SECRET_KEY must be set to a secure value before starting the application")
 
     # Warn if email/URL config is empty (non-fatal — only needed for email features)
-    if not settings.ses_sender_email:
+    email_provider = (settings.email_provider or "").lower()
+    if email_provider == "none":
+        logger.warning("EMAIL_PROVIDER=none — email features (verification, MFA, reports) are disabled")
+    elif email_provider == "smtp":
+        if not settings.smtp_host or not settings.email_from_email:
+            logger.warning("SMTP email is selected but SMTP_HOST or EMAIL_FROM_EMAIL is missing")
+    elif not (settings.ses_sender_email or settings.email_from_email):
         logger.warning("SES_SENDER_EMAIL is not set — email features (verification, MFA) will not work")
     if not settings.frontend_url:
         logger.warning("FRONTEND_URL is not set — email links will be broken")
