@@ -484,11 +484,12 @@ def _build_deposit_hints_html(
     dep = g.get("deposit_needed")
     dep_partial = g.get("deposit_partial")
     dep_next = g.get("deposit_next")
+    pace_catchup = g.get("deposit_pace_catchup")
     # Labels may come from the goal dict (savings-gap path) or from coverage (expense path)
     partial_name = coverage.get("partial_item_name") or g.get("deposit_partial_label")
     next_name = coverage.get("next_uncovered_name") or g.get("deposit_next_label")
 
-    if dep is None and not partial_name and not next_name:
+    if dep is None and not partial_name and not next_name and pace_catchup is None:
         return ""
 
     dep_parts = []
@@ -529,6 +530,11 @@ def _build_deposit_hints_html(
             dep_parts.append(
                 f"Cover all listed expenses: deposit ~{prefix}{dep:{fmt}} {currency} total"
             )
+
+    if pace_catchup is not None:
+        dep_parts.append(
+            f"Catch up to ideal pace: deposit ~{prefix}{pace_catchup:{fmt}} {currency}"
+        )
 
     return "".join(
         f'<p style="color: #94a3b8; font-size: 11px; margin: {4 if i else 8}px 0 0 0;">'

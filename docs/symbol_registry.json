@@ -3383,6 +3383,7 @@
       "_compute_expenses_goal_progress",
       "_compute_income_goal_progress",
       "_compute_native_accounting",
+      "_compute_pace_catchup_deposit",
       "_enrich_snapshot_data",
       "_expense_trajectory_on_track",
       "_gather_bot_strategies",
