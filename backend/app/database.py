@@ -16,6 +16,7 @@ _pg_server_settings = {
     "search_path": "auth,trading,reporting,social,content,system,public",
     "application_name": f"zenithgrid-{_process_role}",
 }
+_sqlite_schema_translate_map = {s: None for s in ("auth", "trading", "reporting", "social", "content", "system")}
 
 
 class Base(DeclarativeBase):
@@ -45,6 +46,7 @@ if settings.is_postgres:
     _engine_kwargs["connect_args"] = {"server_settings": _pg_server_settings}
 else:
     _engine_kwargs["connect_args"] = {"check_same_thread": False}
+    _engine_kwargs["execution_options"] = {"schema_translate_map": _sqlite_schema_translate_map}
 
 engine = create_async_engine(settings.database_url, **_engine_kwargs)
 
@@ -87,6 +89,7 @@ if settings.is_postgres:
     _read_engine_kwargs["connect_args"] = {"server_settings": _pg_server_settings}
 else:
     _read_engine_kwargs["connect_args"] = {"check_same_thread": False}
+    _read_engine_kwargs["execution_options"] = {"schema_translate_map": _sqlite_schema_translate_map}
 
 read_engine = create_async_engine(settings.database_url, **_read_engine_kwargs)
 
@@ -184,6 +187,7 @@ def get_sync_engine():
         kwargs = {}
         if "sqlite" in sync_url:
             kwargs["connect_args"] = {"check_same_thread": False}
+            kwargs["execution_options"] = {"schema_translate_map": _sqlite_schema_translate_map}
         else:
             # Long-running prod: validate/recycle pooled conns so a stale one doesn't
             # raise OperationalError on the next use after an idle period.

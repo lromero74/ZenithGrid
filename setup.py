@@ -31,6 +31,7 @@ import platform
 import re
 import secrets
 import shutil
+import socket
 import sqlite3
 import subprocess
 import sys
@@ -862,6 +863,116 @@ def check_git_installed():
         return True
     except (subprocess.CalledProcessError, FileNotFoundError):
         return False
+
+
+def get_redis_server_path():
+    """Find redis-server even when Homebrew's opt bin is not on PATH."""
+    redis_path = shutil.which('redis-server')
+    if redis_path:
+        return redis_path
+
+    brew_path = get_brew_path()
+    if brew_path:
+        redis_path = Path(brew_path).resolve().parent.parent / 'opt' / 'redis' / 'bin' / 'redis-server'
+        if redis_path.exists():
+            return str(redis_path)
+
+    for candidate in ('/opt/homebrew/opt/redis/bin/redis-server', '/usr/local/opt/redis/bin/redis-server'):
+        if Path(candidate).exists():
+            return candidate
+
+    return None
+
+
+def check_redis_installed():
+    """Check if redis-server is installed."""
+    return get_redis_server_path() is not None
+
+
+def check_redis_running(host='127.0.0.1', port=6379):
+    """Check if Redis is accepting TCP connections."""
+    try:
+        with socket.create_connection((host, port), timeout=1):
+            return True
+    except OSError:
+        return False
+
+
+def install_redis():
+    """Install Redis where the setup script can safely manage it."""
+    os_type = detect_os()
+    if check_redis_installed():
+        return True
+
+    if os_type == 'mac':
+        brew_path = get_brew_path()
+        if not brew_path:
+            print_error("Redis is required but Homebrew was not found")
+            print_info("Install Homebrew, then run: brew install redis")
+            return False
+
+        result = run_with_spinner(
+            [brew_path, 'install', 'redis'],
+            "Installing Redis",
+            success_msg="Redis installed",
+            error_msg="Failed to install Redis",
+        )
+        return result.returncode == 0
+
+    if os_type == 'linux':
+        print_error("Redis is required but redis-server was not found")
+        print_info("Install Redis with your package manager, then rerun setup.")
+        print_info("Examples: sudo apt install redis-server  OR  sudo dnf install redis")
+        return False
+
+    print_error("Redis is required but redis-server was not found")
+    return False
+
+
+def start_redis():
+    """Start Redis if it is installed but not already running."""
+    if check_redis_running():
+        print_success("Redis is running")
+        return True
+
+    if not check_redis_installed():
+        return False
+
+    os_type = detect_os()
+    if os_type == 'mac':
+        brew_path = get_brew_path()
+        if brew_path:
+            subprocess.run([brew_path, 'services', 'start', 'redis'], capture_output=True, check=False)
+            time.sleep(1)
+            if check_redis_running():
+                print_success("Redis started")
+                return True
+
+    redis_server = get_redis_server_path()
+    if not redis_server:
+        return False
+
+    subprocess.run([redis_server, '--daemonize', 'yes'], capture_output=True, check=False)
+    time.sleep(1)
+    if check_redis_running():
+        print_success("Redis started")
+        return True
+
+    print_error("Redis is installed but could not be started")
+    return False
+
+
+def ensure_redis_available():
+    """Install and start Redis so the backend can boot."""
+    if check_redis_running():
+        print_success("Redis is running")
+        return True
+
+    print_info("Redis is required for rate limits, WebSocket fan-out, and trading leadership.")
+    if not check_redis_installed() and not install_redis():
+        return False
+
+    return start_redis()
 
 
 def check_node_modules_exists(project_root):
@@ -3308,6 +3419,15 @@ def run_setup():
         else:
             print_info("Please install Node.js to run the frontend.")
             print_info("Download from: https://nodejs.org/")
+
+    # Redis is required at backend startup for rate limits, WebSocket fan-out,
+    # and the trading-leader lease. Make setup own it instead of leaving the
+    # first app start to fail.
+    print_step("2b", "Redis Runtime")
+    if not ensure_redis_available():
+        print_warning("Redis is not available; the backend will not start until Redis is installed and running.")
+        if not prompt_yes_no("Continue setup anyway?", default='no'):
+            return False
 
     # Step 3: Database Backend Selection & Initialization
     print_step(3, "Database Initialization")

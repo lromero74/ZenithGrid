@@ -45,3 +45,11 @@ def test_setup_uses_create_all_not_raw_ddl():
     assert "schema_translate_map" in body, "SQLite init must flatten domain schemas to None"
     raw = body.count("CREATE TABLE IF NOT EXISTS")
     assert raw == 0, f"setup.py still hand-maintains {raw} raw CREATE TABLE statements (will drift)"
+
+
+def test_runtime_sqlite_engine_flattens_domain_schemas():
+    """Runtime init_db must match setup.py for SQLite; otherwise a fresh install
+    succeeds but backend startup fails trying to create auth.users in SQLite."""
+    src = (SETUP_PY.parent / "backend" / "app" / "database.py").read_text()
+    assert "schema_translate_map" in src
+    assert "_sqlite_schema_translate_map" in src
