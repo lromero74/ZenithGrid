@@ -39,6 +39,22 @@ def test_api_requires_token():
         r = urllib.request.urlopen(f"http://127.0.0.1:{port}/api/check?token={web_server.TOKEN}", timeout=5)
         data = json.loads(r.read())
         assert "python_ok" in data and "venv_exists" in data
+        assert "os" in data and "homebrew_installed" in data
+    finally:
+        httpd.shutdown()
+
+
+def test_api_check_os_and_homebrew_fields():
+    httpd, port = _start()
+    try:
+        r = urllib.request.urlopen(
+            f"http://127.0.0.1:{port}/api/check?token={web_server.TOKEN}", timeout=5
+        )
+        data = json.loads(r.read())
+        assert data["os"] in ("darwin", "linux", "windows")
+        assert isinstance(data["homebrew_installed"], bool)
+        if data["os"] != "darwin":
+            assert data["homebrew_installed"] is True  # always True on non-mac
     finally:
         httpd.shutdown()
 
@@ -62,9 +78,28 @@ def test_api_state_returns_fields():
             f"http://127.0.0.1:{port}/api/state?token={web_server.TOKEN}", timeout=10
         )
         data = json.loads(r.read())
-        for field in ("venv_exists", "deps_installed", "node_modules", "env_exists", "db_exists"):
+        for field in ("venv_exists", "deps_installed", "node_modules", "env_exists", "db_exists", "homebrew_installed"):
             assert field in data, f"missing field: {field}"
         assert isinstance(data["deps_installed"], bool)
         assert isinstance(data["env_exists"], bool)
+        assert isinstance(data["homebrew_installed"], bool)
+    finally:
+        httpd.shutdown()
+
+
+def test_api_install_homebrew_rejects_on_linux():
+    """On non-macOS the endpoint returns a streaming error event, not a 200 JSON body."""
+    import platform
+    if platform.system().lower() == "darwin":
+        return  # only testable on Linux in CI
+    httpd, port = _start()
+    try:
+        # The endpoint streams SSE — just confirm it doesn't 403 and returns 200
+        r = urllib.request.urlopen(
+            f"http://127.0.0.1:{port}/api/install-homebrew?token={web_server.TOKEN}", timeout=5
+        )
+        assert r.status == 200
+        body = r.read().decode()
+        assert "macOS-only" in body or "error" in body
     finally:
         httpd.shutdown()

@@ -11,6 +11,7 @@ import json
 import os
 import platform
 import secrets
+import shutil
 import socket
 import subprocess
 import sys
@@ -170,7 +171,10 @@ class Handler(BaseHTTPRequestHandler):
 
         if path == "/api/check":
             import setup
+            sys_platform = platform.system().lower()
+            homebrew_installed = bool(setup.get_brew_path()) if sys_platform == "darwin" else True
             return self._json(200, {
+                "os": sys_platform,
                 "python": sys.version.split()[0],
                 "python_ok": sys.version_info >= (3, 10),
                 "npm": setup.check_npm_installed(),
@@ -179,6 +183,7 @@ class Handler(BaseHTTPRequestHandler):
                 "redis_running": setup.check_redis_running(),
                 "venv_exists": setup.check_venv_exists(PROJECT_ROOT),
                 "node_modules": setup.check_node_modules_exists(PROJECT_ROOT),
+                "homebrew_installed": homebrew_installed,
             })
         if path == "/api/install-python":
             import setup
@@ -216,6 +221,8 @@ class Handler(BaseHTTPRequestHandler):
                     deps_ok = result.returncode == 0
                 except Exception:
                     pass
+            sys_platform = platform.system().lower()
+            homebrew_installed = bool(setup.get_brew_path()) if sys_platform == "darwin" else True
             return self._json(200, {
                 "venv_exists": venv_ok,
                 "deps_installed": deps_ok,
@@ -223,7 +230,92 @@ class Handler(BaseHTTPRequestHandler):
                 "env_exists": env_ok,
                 "db_exists": db_ok,
                 "redis_running": setup.check_redis_running(),
+                "homebrew_installed": homebrew_installed,
             })
+        if path == "/api/install-homebrew":
+            self._sse_open()
+            try:
+                if platform.system().lower() != "darwin":
+                    self._sse("error", {"ok": False, "message": "Homebrew is macOS-only"})
+                    return
+                import setup
+                self._sse("log", "Starting Homebrew installation…")
+                self._sse("log", "⚠  If asked for your password, type it in the terminal window where the wizard is running.")
+                env = {**os.environ, "NONINTERACTIVE": "1"}
+                try:
+                    tty = open("/dev/tty", "r")  # noqa: WPS515
+                except OSError:
+                    tty = subprocess.DEVNULL
+                proc = subprocess.Popen(
+                    ["/bin/bash", "-c",
+                     "curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh | bash"],
+                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                    text=True, bufsize=1, env=env, stdin=tty,
+                )
+                for line in proc.stdout:
+                    self._sse("log", line.rstrip("\n"))
+                proc.wait()
+                if proc.returncode == 0:
+                    setup.update_shell_path_for_homebrew()
+                    self._sse("done", {"ok": True})
+                else:
+                    self._sse("error", {"ok": False, "code": proc.returncode})
+            except Exception as e:  # noqa: BLE001
+                try:
+                    self._sse("error", {"ok": False, "message": str(e)})
+                except Exception:
+                    pass
+            return
+
+        if path == "/api/install-node":
+            self._sse_open()
+            try:
+                import setup
+                sys_platform = platform.system().lower()
+                if sys_platform == "darwin":
+                    brew = setup.get_brew_path()
+                    if not brew:
+                        self._sse("error", {"ok": False, "message": "Homebrew not found — install it first"})
+                        return
+                    cmd = [brew, "install", "node"]
+                    stdin = subprocess.DEVNULL
+                elif sys_platform == "linux":
+                    if shutil.which("apt-get"):
+                        cmd = ["sudo", "apt-get", "install", "-y", "nodejs", "npm"]
+                    elif shutil.which("dnf"):
+                        cmd = ["sudo", "dnf", "install", "-y", "nodejs", "npm"]
+                    elif shutil.which("pacman"):
+                        cmd = ["sudo", "pacman", "-S", "--noconfirm", "nodejs", "npm"]
+                    else:
+                        self._sse("error", {"ok": False,
+                                            "message": "No supported package manager found. Install Node.js from https://nodejs.org"})
+                        return
+                    self._sse("log", "⚠  If asked for your password, type it in the terminal window.")
+                    try:
+                        stdin = open("/dev/tty", "r")  # noqa: WPS515
+                    except OSError:
+                        stdin = subprocess.DEVNULL
+                else:
+                    self._sse("error", {"ok": False, "message": f"Unsupported platform: {sys_platform}"})
+                    return
+                proc = subprocess.Popen(
+                    cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                    text=True, bufsize=1, stdin=stdin,
+                )
+                for line in proc.stdout:
+                    self._sse("log", line.rstrip("\n"))
+                proc.wait()
+                if proc.returncode == 0:
+                    self._sse("done", {"ok": True})
+                else:
+                    self._sse("error", {"ok": False, "code": proc.returncode})
+            except Exception as e:  # noqa: BLE001
+                try:
+                    self._sse("error", {"ok": False, "message": str(e)})
+                except Exception:
+                    pass
+            return
+
         return self._json(404, {"error": "not found"})
 
     def do_POST(self):
