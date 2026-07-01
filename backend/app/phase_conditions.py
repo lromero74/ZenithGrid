@@ -550,6 +550,12 @@ class PhaseConditionEvaluator:
 
         elif condition_type == "ema_cross":
             period = condition.get("period", 50)
+            # increasing/decreasing ask whether the average itself is trending,
+            # not where price sits relative to it — crossing_above/below already
+            # answers the position question, so direction needs a different one.
+            if condition.get("operator") in ("increasing", "decreasing"):
+                return indicators.get(f"{timeframe}_ema_{period}")
+
             price = indicators.get(f"{timeframe}_price")
             ema = indicators.get(f"{timeframe}_ema_{period}")
 
@@ -563,6 +569,9 @@ class PhaseConditionEvaluator:
 
         elif condition_type == "sma_cross":
             period = condition.get("period", 50)
+            if condition.get("operator") in ("increasing", "decreasing"):
+                return indicators.get(f"{timeframe}_sma_{period}")
+
             price = indicators.get(f"{timeframe}_price")
             sma = indicators.get(f"{timeframe}_sma_{period}")
 
@@ -650,6 +659,9 @@ class PhaseConditionEvaluator:
 
         elif condition_type == "ema_cross":
             period = condition.get("period", 50)
+            if condition.get("operator") in ("increasing", "decreasing"):
+                return indicators.get(f"prev_{timeframe}_ema_{period}")
+
             price = indicators.get(f"prev_{timeframe}_price")
             ema = indicators.get(f"prev_{timeframe}_ema_{period}")
 
@@ -660,6 +672,9 @@ class PhaseConditionEvaluator:
 
         elif condition_type == "sma_cross":
             period = condition.get("period", 50)
+            if condition.get("operator") in ("increasing", "decreasing"):
+                return indicators.get(f"prev_{timeframe}_sma_{period}")
+
             price = indicators.get(f"prev_{timeframe}_price")
             sma = indicators.get(f"prev_{timeframe}_sma_{period}")
 
