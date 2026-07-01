@@ -5,6 +5,14 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.18.16] - 2026-07-01
+
+### Fixed
+- **Stopping the frontend (via `bot.sh` or `uninstall.sh`) no longer leaves a stray Vite process holding its port.** `npm run dev` forks Vite as a child process, so only killing the tracked wrapper PID could leave the real server running. Both scripts now also stop the child process, with a fallback that frees the port directly if needed.
+- **`./uninstall.sh` now asks whether to keep your `.env` and database** (default: keep) instead of silently preserving them with no way to opt out, and always reports accurately which was chosen.
+- **Redis is now handled consistently and transparently across install/uninstall.** On macOS, Redis is always started via `brew services` when available (so it survives reboots) instead of sometimes falling back to an untracked background process without saying so. `./uninstall.sh` now detects whether Redis is managed by Homebrew, systemd, or a plain process on both macOS and Linux, and reports precisely which — including fixing a Linux bug where a manually-started Redis process was falsely reported as "not running" and left untouched.
+- **`setup.py --services-only` no longer generates a broken frontend LaunchAgent.** The launchd plist hardcoded `/usr/local/bin/npm` (Intel Homebrew's path), which doesn't exist on Apple Silicon or non-Homebrew Node installs; it now resolves the real `npm`/`node` location and sets `PATH` accordingly. This flow now also offers to set up Redis via `brew services`, so a single `--services-only` run covers the backend, frontend, and Redis auto-start together.
+
 ## [v3.18.15] - 2026-07-01
 
 ### Fixed
