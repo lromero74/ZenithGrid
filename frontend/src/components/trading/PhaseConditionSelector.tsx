@@ -561,13 +561,47 @@ function PhaseConditionSelector({
               <span className="text-sm text-slate-300">Price</span>
               <select
                 value={condition.operator}
-                onChange={(e) => updateCondition(condition.id, { operator: e.target.value as Operator })}
+                onChange={(e) => {
+                  const newOp = e.target.value as Operator
+                  const updates: Partial<PhaseCondition> = { operator: newOp }
+                  if ((newOp === 'increasing' || newOp === 'decreasing') &&
+                      condition.operator !== 'increasing' && condition.operator !== 'decreasing') {
+                    updates.value = 0
+                  }
+                  updateCondition(condition.id, updates)
+                }}
                 className="bg-slate-600 text-white px-3 py-1 rounded text-sm border border-slate-500"
               >
+                <option value="greater_than">&gt;</option>
+                <option value="greater_equal">≥</option>
+                <option value="less_than">&lt;</option>
+                <option value="less_equal">≤</option>
                 <option value="crossing_above">Crossing Above</option>
                 <option value="crossing_below">Crossing Below</option>
+                <option value="increasing">Increasing</option>
+                <option value="decreasing">Decreasing</option>
               </select>
               <span className="text-sm text-slate-300">{condition.type === 'ema_cross' ? 'EMA' : 'SMA'}</span>
+              {condition.operator === 'increasing' || condition.operator === 'decreasing' ? (
+                <select
+                  value={condition.value || 0}
+                  onChange={(e) => updateCondition(condition.id, { value: parseFloat(e.target.value) })}
+                  className="bg-slate-600 text-white px-2 py-1 rounded text-sm border border-slate-500"
+                  title="Minimum % change strength"
+                >
+                  {Object.entries(STRENGTH_LEVELS).map(([key, { label, value }]) => (
+                    <option key={key} value={value}>{label}</option>
+                  ))}
+                </select>
+              ) : (
+                <input
+                  type="number"
+                  value={condition.value}
+                  onChange={(e) => updateCondition(condition.id, { value: parseFloat(e.target.value) })}
+                  step="0.01"
+                  className="w-20 bg-slate-600 text-white px-2 py-1 rounded text-sm border border-slate-500"
+                />
+              )}
             </div>
           </>
         )
@@ -978,9 +1012,13 @@ function PhaseConditionSelector({
           ? `[${tf}] BB%(${condition.period},${condition.std_dev}) ${op}${strengthLabel}`
           : `[${tf}] BB%(${condition.period},${condition.std_dev}) ${op} ${condition.value}%`
       case 'ema_cross':
-        return `[${tf}] Price ${op} EMA(${condition.period})`
+        return isDirectional
+          ? `[${tf}] EMA(${condition.period}) ${op}${strengthLabel}`
+          : `[${tf}] Price ${op} EMA(${condition.period})`
       case 'sma_cross':
-        return `[${tf}] Price ${op} SMA(${condition.period})`
+        return isDirectional
+          ? `[${tf}] SMA(${condition.period}) ${op}${strengthLabel}`
+          : `[${tf}] Price ${op} SMA(${condition.period})`
       case 'vwap':
         return `[${tf}] Price ${op} VWAP`
       case 'stochastic':
