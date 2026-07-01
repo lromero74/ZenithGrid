@@ -15,6 +15,8 @@ Covers:
 - IndicatorBasedStrategy.should_sell (async)
 """
 
+import logging
+
 import pytest
 from app.utils.timeutil import utcnow
 from unittest.mock import MagicMock, patch
@@ -1467,6 +1469,19 @@ class TestBidirectionalSoftCeilingSizing:
             "long", 0.0, aggregate_usd_value=1000.0
         )
         assert pytest.approx(amount) == 5.0
+
+    def test_enable_dynamic_allocation_is_a_documented_no_op(self, caplog):
+        """enable_dynamic_allocation isn't implemented yet -- it must not silently
+        change sizing (that would be worse than not implementing it at all), and
+        must log a warning so an operator who turns it on notices nothing changed."""
+        strategy = self._bidir_strategy(soft_ceiling=True)
+        strategy.config["enable_dynamic_allocation"] = True
+        with caplog.at_level(logging.WARNING):
+            amount = strategy._calculate_bidirectional_order_amount(
+                "long", 0.0, aggregate_usd_value=1000.0, effective_max_deals=2
+            )
+        assert pytest.approx(amount) == 50.0  # same result as the flag being off
+        assert any("enable_dynamic_allocation" in r.message for r in caplog.records)
 
 
 # =====================================================================
