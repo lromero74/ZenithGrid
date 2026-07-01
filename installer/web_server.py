@@ -52,6 +52,11 @@ def _ensure_python_dependencies_installed():
         raise RuntimeError("Could not install required Python packages")
 
 
+def _require_setup_step(ok, message):
+    if not ok:
+        raise RuntimeError(message)
+
+
 def _create_admin_from_body(body):
     import setup
     _ensure_python_dependencies_installed()
@@ -67,16 +72,19 @@ def _create_admin_from_body(body):
     if not uid:
         return None
 
-    setup.seed_rbac_defaults(PROJECT_ROOT, uid)
-    setup.seed_coin_categorizations(PROJECT_ROOT, uid)
-    setup.create_paper_trading_account(PROJECT_ROOT, uid)
+    _require_setup_step(setup.seed_rbac_defaults(PROJECT_ROOT, uid), "Could not seed RBAC defaults")
+    _require_setup_step(setup.seed_coin_categorizations(PROJECT_ROOT, uid), "Could not seed coin categorizations")
+    _require_setup_step(setup.create_paper_trading_account(PROJECT_ROOT, uid), "Could not create paper account")
 
     if coinbase_key_name:
-        setup.create_coinbase_account(
-            PROJECT_ROOT,
-            uid,
-            coinbase_key_name,
-            coinbase_private_key.replace("\\n", "\n"),
+        _require_setup_step(
+            setup.create_coinbase_account(
+                PROJECT_ROOT,
+                uid,
+                coinbase_key_name,
+                coinbase_private_key.replace("\\n", "\n"),
+            ),
+            "Could not create Coinbase account",
         )
 
     return uid

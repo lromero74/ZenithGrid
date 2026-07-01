@@ -2130,10 +2130,12 @@ def seed_rbac_defaults(project_root, admin_user_id):
 
         conn.commit()
         print_success("RBAC defaults seeded (groups, roles, permissions)")
+        return True
 
     except Exception as e:
         conn.rollback()
         print_error(f"Failed to seed RBAC defaults: {e}")
+        return False
     finally:
         conn.close()
 
@@ -2715,9 +2717,18 @@ def get_existing_encryption_key(env_path):
     return env_vars.get('ENCRYPTION_KEY')
 
 
+def _env_config_value(config, existing_env, key, default=""):
+    """Return a new config value or preserve the existing .env value on reruns."""
+    value = config.get(key)
+    if value:
+        return value
+    return existing_env.get(key.upper(), default)
+
+
 def generate_env_file(project_root, config):
     """Generate the .env file with provided configuration"""
     env_path = project_root / 'backend' / '.env'
+    existing_env = parse_existing_env(env_path)
 
     # Preserve existing JWT secret if .env exists, otherwise generate new one
     jwt_secret = get_existing_jwt_secret(env_path)
@@ -2770,26 +2781,30 @@ CORS_ORIGINS=http://localhost:3000,http://localhost:5173
 """
 
     # Add system AI provider
-    provider = config.get('system_ai_provider', 'gemini')
+    provider = _env_config_value(config, existing_env, 'system_ai_provider', 'gemini')
     env_content += f"SYSTEM_AI_PROVIDER={provider}\n"
 
-    if config.get('anthropic_api_key'):
-        env_content += f"ANTHROPIC_API_KEY={config['anthropic_api_key']}\n"
+    anthropic_api_key = _env_config_value(config, existing_env, 'anthropic_api_key')
+    if anthropic_api_key:
+        env_content += f"ANTHROPIC_API_KEY={anthropic_api_key}\n"
     else:
         env_content += "# ANTHROPIC_API_KEY=\n"
 
-    if config.get('openai_api_key'):
-        env_content += f"OPENAI_API_KEY={config['openai_api_key']}\n"
+    openai_api_key = _env_config_value(config, existing_env, 'openai_api_key')
+    if openai_api_key:
+        env_content += f"OPENAI_API_KEY={openai_api_key}\n"
     else:
         env_content += "# OPENAI_API_KEY=\n"
 
-    if config.get('gemini_api_key'):
-        env_content += f"GEMINI_API_KEY={config['gemini_api_key']}\n"
+    gemini_api_key = _env_config_value(config, existing_env, 'gemini_api_key')
+    if gemini_api_key:
+        env_content += f"GEMINI_API_KEY={gemini_api_key}\n"
     else:
         env_content += "# GEMINI_API_KEY=\n"
 
-    if config.get('grok_api_key'):
-        env_content += f"GROK_API_KEY={config['grok_api_key']}\n"
+    grok_api_key = _env_config_value(config, existing_env, 'grok_api_key')
+    if grok_api_key:
+        env_content += f"GROK_API_KEY={grok_api_key}\n"
     else:
         env_content += "# GROK_API_KEY=\n"
 
