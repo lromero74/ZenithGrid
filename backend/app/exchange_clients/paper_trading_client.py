@@ -9,7 +9,9 @@ import asyncio
 from app.utils.timeutil import utcnow
 import json
 import logging
+import threading
 import uuid
+from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from typing import Any, Dict, List, Optional
 
@@ -24,12 +26,11 @@ from app.trading_engine.book_depth_guard import (
 
 logger = logging.getLogger(__name__)
 
-# Per-account-per-loop locks to serialize balance operations.
-# Keyed by (loop_id, account_id) so the main event loop and the secondary
-# event loop each get their own asyncio.Lock, eliminating cross-loop binding.
-# Without per-account locks, concurrent PaperTradingClient instances for the
-# same account read stale snapshots of paper_balances and the last writer wins.
-_account_balance_locks: Dict[tuple, asyncio.Lock] = {}
+# Process-wide per-account locks to serialize paper balance operations.
+# The app can run trading work on multiple event loops/threads. asyncio.Lock is
+# loop-bound, so it does not protect the shared SQLite account row across loops.
+_account_balance_locks: Dict[int, threading.Lock] = {}
+_account_balance_locks_guard = threading.Lock()
 
 # Per-task toggle for VWAP-based fill simulation.
 # Each asyncio.Task in multi_bot_monitor gets its own copy via ContextVar,
@@ -37,13 +38,24 @@ _account_balance_locks: Dict[tuple, asyncio.Lock] = {}
 simulate_slippage_ctx: ContextVar[bool] = ContextVar('simulate_slippage', default=False)
 
 
-def _get_account_lock(account_id: int) -> asyncio.Lock:
-    """Return (or create) the asyncio.Lock for (current_loop, account_id)."""
-    loop = asyncio.get_running_loop()
-    key = (id(loop), account_id)
-    if key not in _account_balance_locks:
-        _account_balance_locks[key] = asyncio.Lock()
-    return _account_balance_locks[key]
+def _get_account_lock(account_id: int) -> threading.Lock:
+    """Return (or create) the process-wide lock for a paper account."""
+    with _account_balance_locks_guard:
+        if account_id not in _account_balance_locks:
+            _account_balance_locks[account_id] = threading.Lock()
+        return _account_balance_locks[account_id]
+
+
+@asynccontextmanager
+async def _account_balance_lock(account_id: int):
+    """Acquire the process-wide account lock without blocking the event loop."""
+    lock = _get_account_lock(account_id)
+    while not lock.acquire(blocking=False):
+        await asyncio.sleep(0.01)
+    try:
+        yield
+    finally:
+        lock.release()
 
 
 class PaperTradingClient(ExchangeClient):
@@ -127,7 +139,7 @@ class PaperTradingClient(ExchangeClient):
         import random
         from app.database import async_session_maker as _default_sm
         sm = self._session_maker or _default_sm
-        max_attempts = 5
+        max_attempts = 10
         for attempt in range(max_attempts):
             try:
                 async with sm() as db:
@@ -142,7 +154,7 @@ class PaperTradingClient(ExchangeClient):
             except Exception as e:
                 err_str = str(e).lower()
                 if ("database is locked" in err_str or "not persistent" in err_str) and attempt < max_attempts - 1:
-                    delay = (0.15 * (2 ** attempt)) + random.uniform(0, 0.1)
+                    delay = min(3.0, 0.25 * (2 ** attempt)) + random.uniform(0, 0.25)
                     logger.warning(
                         f"Paper balance save failed (attempt {attempt + 1}/{max_attempts},"
                         f" retry in {delay:.2f}s): {e}"
@@ -235,8 +247,7 @@ class PaperTradingClient(ExchangeClient):
 
     async def get_all_balances(self) -> Dict[str, float]:
         """Get all virtual balances (re-reads from DB for consistency)."""
-        lock = _get_account_lock(self.account.id)
-        async with lock:
+        async with _account_balance_lock(self.account.id):
             await self._reload_balances()
         return self.balances.copy()
 
@@ -283,8 +294,7 @@ class PaperTradingClient(ExchangeClient):
 
         # Serialize all balance mutations for this account.
         # Inside the lock: re-read fresh balances → check → modify → save.
-        lock = _get_account_lock(self.account.id)
-        async with lock:
+        async with _account_balance_lock(self.account.id):
             await self._reload_balances()
 
             # Calculate order size
@@ -497,8 +507,7 @@ class PaperTradingClient(ExchangeClient):
     async def get_accounts(self, force_fresh: bool = False) -> List[Dict[str, Any]]:
         """Get virtual accounts (returns single paper trading account)."""
         if force_fresh:
-            lock = _get_account_lock(self.account.id)
-            async with lock:
+            async with _account_balance_lock(self.account.id):
                 await self._reload_balances()
         accounts = []
         for currency, balance in self.balances.items():
@@ -544,8 +553,7 @@ class PaperTradingClient(ExchangeClient):
 
     async def get_balance(self, currency: str) -> Dict[str, Any]:
         """Get balance for specific currency (reloads from DB for freshness)."""
-        lock = _get_account_lock(self.account.id)
-        async with lock:
+        async with _account_balance_lock(self.account.id):
             await self._reload_balances()
         balance = self.balances.get(currency.upper(), 0.0)
         return {
@@ -556,8 +564,7 @@ class PaperTradingClient(ExchangeClient):
 
     async def adjust_balance(self, currency: str, amount: float):
         """Add or subtract from a paper trading balance (for position reconciliation)."""
-        lock = _get_account_lock(self.account.id)
-        async with lock:
+        async with _account_balance_lock(self.account.id):
             await self._reload_balances()
             currency = currency.upper()
             self.balances[currency] = self.balances.get(currency, 0.0) + amount
@@ -927,8 +934,7 @@ class PaperTradingClient(ExchangeClient):
         self, from_currency: str, to_currency: str, amount: float
     ) -> Dict[str, Any]:
         """Simulate USD↔USDC 1:1 conversion for paper trading."""
-        lock = _get_account_lock(self.account.id)
-        async with lock:
+        async with _account_balance_lock(self.account.id):
             await self._reload_balances()
 
             available = self.balances.get(from_currency, 0.0)

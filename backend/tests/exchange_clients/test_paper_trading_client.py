@@ -6,7 +6,9 @@ without hitting real exchanges. Uses mock Account and db sessions.
 """
 
 import asyncio
+import concurrent.futures
 import json
+import threading
 from contextlib import asynccontextmanager
 
 import pytest
@@ -1069,6 +1071,38 @@ class TestConcurrentBalanceSafety:
         assert results[1]["success"] is True
 
         # Final DB state should reflect BOTH deductions
+        final = json.loads(db_state["balances"])
+        assert final["BTC"] == pytest.approx(0.7, abs=1e-8)
+
+    def test_concurrent_buys_across_event_loops_no_sqlite_race(self):
+        """Edge case: paper balance lock works across event loops/threads.
+
+        The app can run trading work on more than one event loop.  A plain
+        asyncio.Lock is loop-local and cannot serialize those writes, which
+        lets shared SQLite account balance updates collide.
+        """
+        ACCOUNT_ID = 4
+        initial = {"BTC": 1.0, "ETH": 0.0, "UNI": 0.0}
+        account = _make_mock_account(paper_balances=initial, account_id=ACCOUNT_ID)
+        db_state = {"balances": json.dumps(initial)}
+        shared_maker = _make_shared_session_maker(db_state)
+        real_client = _make_mock_real_client(price=0.001)
+        barrier = threading.Barrier(2)
+
+        async def place(product_id, funds):
+            client = PaperTradingClient(account, real_client=real_client)
+            await asyncio.to_thread(barrier.wait)
+            return await client.place_order(product_id, "buy", "market", funds=funds)
+
+        with patch("app.database.async_session_maker", shared_maker):
+            with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+                futures = [
+                    pool.submit(lambda: asyncio.run(place("ETH-BTC", 0.1))),
+                    pool.submit(lambda: asyncio.run(place("UNI-BTC", 0.2))),
+                ]
+                results = [future.result(timeout=5) for future in futures]
+
+        assert all(result["success"] is True for result in results)
         final = json.loads(db_state["balances"])
         assert final["BTC"] == pytest.approx(0.7, abs=1e-8)
 
