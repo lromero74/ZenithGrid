@@ -4004,6 +4004,11 @@ Examples:
         action='store_true',
         help='Remove venv, node_modules, and optionally db/.env for fresh setup'
     )
+    parser.add_argument(
+        '--gui',
+        action='store_true',
+        help='Launch the browser-based setup wizard instead of the CLI'
+    )
 
     args = parser.parse_args()
 
@@ -4013,8 +4018,17 @@ Examples:
         return run_uninstall_services()
     elif args.services_only:
         return run_services_only()
+    elif args.gui:
+        return run_gui()
     else:
         return run_setup()
+
+
+def run_gui():
+    """Launch the local browser-based setup wizard (installer/web_server.py)."""
+    from installer.web_server import serve
+    serve()
+    return True
 
 
 if __name__ == '__main__':
