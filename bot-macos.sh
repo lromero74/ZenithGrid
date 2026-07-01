@@ -18,6 +18,7 @@ BACKEND_PID="$SCRIPT_DIR/.backend.pid"
 FRONTEND_PID="$SCRIPT_DIR/.frontend.pid"
 BACKEND_LOG="$SCRIPT_DIR/backend.log"
 FRONTEND_LOG="$SCRIPT_DIR/frontend.log"
+REDIS_LOG="$SCRIPT_DIR/redis.log"
 
 # Check if process is running
 is_running() {
@@ -28,6 +29,58 @@ is_running() {
 port_listening() {
     local port=$1
     lsof -tiTCP:"$port" -sTCP:LISTEN >/dev/null 2>&1
+}
+
+redis_installed() {
+    [ -n "$(redis_server_path)" ]
+}
+
+redis_server_path() {
+    if command -v redis-server >/dev/null 2>&1; then
+        command -v redis-server
+        return
+    fi
+
+    if [ -x "/opt/homebrew/opt/redis/bin/redis-server" ]; then
+        echo "/opt/homebrew/opt/redis/bin/redis-server"
+        return
+    fi
+
+    if [ -x "/usr/local/opt/redis/bin/redis-server" ]; then
+        echo "/usr/local/opt/redis/bin/redis-server"
+    fi
+}
+
+start_redis() {
+    if port_listening 6379; then
+        echo -e "${GREEN}✅ Redis running on localhost:6379${NC}"
+        return 0
+    fi
+
+    if ! redis_installed; then
+        echo -e "${RED}❌ Redis is required but is not installed.${NC}"
+        echo "Install it with: brew install redis"
+        return 1
+    fi
+
+    echo -e "${BLUE}Starting Redis...${NC}"
+    if command -v brew >/dev/null 2>&1; then
+        brew services start redis >/dev/null 2>&1 || true
+    fi
+
+    if ! port_listening 6379; then
+        nohup "$(redis_server_path)" --port 6379 > "$REDIS_LOG" 2>&1 &
+        sleep 1
+    fi
+
+    if port_listening 6379; then
+        echo -e "${GREEN}✅ Redis started on localhost:6379${NC}"
+        return 0
+    fi
+
+    echo -e "${RED}❌ Redis did not start on localhost:6379${NC}"
+    show_log_tail "$REDIS_LOG"
+    return 1
 }
 
 show_log_tail() {
@@ -75,6 +128,8 @@ start_backend() {
         kill -9 $orphaned 2>/dev/null
         sleep 1
     fi
+
+    start_redis || return 1
 
     if is_running "$BACKEND_PID"; then
         echo -e "${YELLOW}Backend already running (PID: $(cat $BACKEND_PID))${NC}"
@@ -141,6 +196,15 @@ stop_frontend() {
 show_status() {
     echo -e "${BLUE}=== Trading Bot Status ===${NC}"
     echo ""
+    echo -n "Redis:    "
+    if port_listening 6379; then
+        echo -e "${GREEN}RUNNING${NC}"
+        echo "          redis://localhost:6379/0"
+    else
+        echo -e "${RED}STOPPED${NC}"
+        echo "          Install/start with: brew install redis"
+    fi
+
     echo -n "Backend:  "
     if is_running "$BACKEND_PID" && port_listening 8100; then
         echo -e "${GREEN}RUNNING${NC} (PID: $(cat $BACKEND_PID))"

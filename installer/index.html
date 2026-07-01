@@ -83,7 +83,7 @@ const views = {
     setHint(''); el('next').textContent='Continue';
     const r = await (await api('/api/check')).json();
     state.check = r;
-    const allGood = r.python_ok && r.npm;
+    const allGood = r.python_ok && r.npm && r.redis_running;
     return `<div class="step-enter">
       <h2 class="text-2xl font-bold text-white mb-1">Welcome 👋</h2>
       <p class="text-slate-400 mb-6 text-sm">Let's get ZenithGrid running on your machine. First, a quick check of what you have.</p>
@@ -94,8 +94,8 @@ const views = {
           <div class="text-xs text-slate-500 mt-1">${r.npm?'Ready':'Install Node.js to build the UI'}</div></div>
         <div class="bg-slate-800/50 rounded-xl p-4">${badge(r.git,'Git')}
           <div class="text-xs text-slate-500 mt-1">${r.git?'Ready':'Optional'}</div></div>
-        <div class="bg-slate-800/50 rounded-xl p-4">${badge(true,'Disk & permissions')}
-          <div class="text-xs text-slate-500 mt-1">Installing into this folder</div></div>
+        <div class="bg-slate-800/50 rounded-xl p-4">${badge(r.redis_running,'Redis')}
+          <div class="text-xs text-slate-500 mt-1">${r.redis_running?'Ready':(r.redis_installed?'Installed, not running':'Required runtime')}</div></div>
       </div>
       ${allGood?'':'<p class="text-amber-400/90 text-xs mt-4">Install the missing prerequisites above, then re-run the wizard.</p>'}</div>`;
   },
@@ -103,13 +103,16 @@ const views = {
     el('next').textContent='Continue';
     return `<div class="step-enter">
       <h2 class="text-2xl font-bold text-white mb-1">Dependencies</h2>
-      <p class="text-slate-400 mb-5 text-sm">Installing Python packages and the frontend. This can take a few minutes.</p>
+      <p class="text-slate-400 mb-5 text-sm">Installing Python packages, Redis, and the frontend. This can take a few minutes.</p>
       <div class="space-y-3 mb-4">
         <button id="pipBtn" onclick="runStream('/api/install-python','pip',this)" class="w-full text-left px-4 py-3 rounded-xl bg-slate-800/50 hover:bg-slate-800 transition flex items-center justify-between">
           <span class="text-sm font-medium">① Python packages <span class="text-slate-500">(backend)</span></span>
           <span id="pipState" class="text-xs text-slate-500">click to install</span></button>
+        <button id="redisBtn" onclick="runStream('/api/install-redis','redis',this)" class="w-full text-left px-4 py-3 rounded-xl bg-slate-800/50 hover:bg-slate-800 transition flex items-center justify-between">
+          <span class="text-sm font-medium">② Redis <span class="text-slate-500">(runtime)</span></span>
+          <span id="redisState" class="text-xs text-slate-500">click to install/start</span></button>
         <button id="npmBtn" onclick="runStream('/api/install-frontend','npm',this)" class="w-full text-left px-4 py-3 rounded-xl bg-slate-800/50 hover:bg-slate-800 transition flex items-center justify-between">
-          <span class="text-sm font-medium">② Frontend <span class="text-slate-500">(UI)</span></span>
+          <span class="text-sm font-medium">③ Frontend <span class="text-slate-500">(UI)</span></span>
           <span id="npmState" class="text-xs text-slate-500">click to install</span></button>
       </div>
       <pre id="log" class="log font-mono text-[11px] leading-relaxed text-emerald-300/80 bg-black/40 rounded-xl p-4 h-44 overflow-auto whitespace-pre-wrap"></pre></div>`;

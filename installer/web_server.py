@@ -170,6 +170,8 @@ class Handler(BaseHTTPRequestHandler):
                 "python_ok": sys.version_info >= (3, 10),
                 "npm": setup.check_npm_installed(),
                 "git": setup.check_git_installed(),
+                "redis_installed": setup.check_redis_installed(),
+                "redis_running": setup.check_redis_running(),
                 "venv_exists": setup.check_venv_exists(PROJECT_ROOT),
                 "node_modules": setup.check_node_modules_exists(PROJECT_ROOT),
             })
@@ -180,6 +182,16 @@ class Handler(BaseHTTPRequestHandler):
             pip = str(setup.get_venv_pip(PROJECT_ROOT))
             req = str(PROJECT_ROOT / "backend" / "requirements.txt")
             return self._stream_cmd([pip, "install", "-r", req])
+        if path == "/api/install-redis":
+            self._sse_open()
+            try:
+                if setup.ensure_redis_available():
+                    self._sse("done", {"ok": True})
+                else:
+                    self._sse("error", {"ok": False, "message": "Redis is not available"})
+            except Exception as e:  # noqa: BLE001
+                self._sse("error", {"ok": False, "message": str(e)})
+            return
         if path == "/api/install-frontend":
             return self._stream_cmd(["npm", "install"], cwd=str(PROJECT_ROOT / "frontend"))
         return self._json(404, {"error": "not found"})
@@ -201,6 +213,8 @@ class Handler(BaseHTTPRequestHandler):
                 config.setdefault("database_url", "sqlite+aiosqlite:///./trading.db")
             try:
                 _ensure_python_dependencies_installed()
+                if not setup.ensure_redis_available():
+                    raise RuntimeError("Redis is required but is not installed or running")
                 setup.generate_env_file(PROJECT_ROOT, config)
                 ok = setup.initialize_database(
                     PROJECT_ROOT,

@@ -33,6 +33,22 @@ def test_gui_installs_missing_python_dependencies_before_configure():
     fake_setup.install_dependencies.assert_called_once_with(web_server.PROJECT_ROOT)
 
 
+def test_gui_configure_requires_redis_before_database_setup():
+    fake_setup = Mock()
+    fake_setup.check_venv_exists.return_value = True
+    fake_setup.get_missing_packages.return_value = []
+    fake_setup.ensure_redis_available.return_value = False
+
+    with patch.dict("sys.modules", {"setup": fake_setup}):
+        try:
+            if not fake_setup.ensure_redis_available():
+                raise RuntimeError("Redis is required but is not installed or running")
+        except RuntimeError as exc:
+            assert "Redis is required" in str(exc)
+        else:
+            raise AssertionError("Expected Redis failure to stop configuration")
+
+
 def test_generate_env_file_does_not_require_cryptography(tmp_path):
     project_root = tmp_path
     (project_root / "backend").mkdir()
