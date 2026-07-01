@@ -585,10 +585,11 @@ class PhaseConditionEvaluator:
             return indicators.get(f"{timeframe}_stoch_k_{period}_3")
 
         elif condition_type == "price_change":
-            # Calculate price change % from previous candle
-            # This requires special handling - we'd need previous price
-            # For now, return None (to be implemented if needed)
-            return None
+            price = indicators.get(f"{timeframe}_price")
+            prev_price = indicators.get(f"prev_{timeframe}_price")
+            if price is None or prev_price is None or prev_price == 0:
+                return None
+            return ((price - prev_price) / prev_price) * 100
 
         elif condition_type == "volume":
             return indicators.get(f"{timeframe}_volume")
@@ -606,6 +607,12 @@ class PhaseConditionEvaluator:
             #   crossing_below 0  → price just crossed below VWAP
             #   greater_than 0    → price is currently above VWAP
             #   less_than 0       → price is currently below VWAP
+            # increasing/decreasing are the exception: they ask whether VWAP
+            # itself is trending, not where price sits relative to it (same
+            # reasoning as sma_cross/ema_cross above).
+            if condition.get("operator") in ("increasing", "decreasing"):
+                return indicators.get(f"{timeframe}_vwap")
+
             price = indicators.get(f"{timeframe}_price")
             vwap = indicators.get(f"{timeframe}_vwap")
             if price is None or vwap is None:
@@ -698,6 +705,9 @@ class PhaseConditionEvaluator:
             return indicators.get(f"prev_{timeframe}_gap_fill_pct")
 
         elif condition_type == "vwap":
+            if condition.get("operator") in ("increasing", "decreasing"):
+                return indicators.get(f"prev_{timeframe}_vwap")
+
             price = indicators.get(f"prev_{timeframe}_price")
             vwap = indicators.get(f"prev_{timeframe}_vwap")
             if price is None or vwap is None:
@@ -789,6 +799,10 @@ class PhaseConditionEvaluator:
 
             elif condition_type == "gap_fill_pct":
                 required.add(f"{timeframe}_gap_fill_pct")
+
+            elif condition_type == "price_change":
+                required.add(f"{timeframe}_price")
+                required.add(f"prev_{timeframe}_price")
 
             elif condition_type == "vwap":
                 required.add(f"{timeframe}_vwap")

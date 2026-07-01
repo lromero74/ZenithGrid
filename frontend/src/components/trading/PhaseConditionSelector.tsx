@@ -83,15 +83,15 @@ const CONDITION_TYPES: Record<ConditionType, { label: string; description: strin
   },
   ema_cross: {
     label: 'EMA',
-    description: 'Price vs. exponential moving average. Use crossing/above/below operators.',
+    description: 'Price vs. exponential moving average, or the average’s own trend (increasing/decreasing).',
   },
   sma_cross: {
     label: 'SMA',
-    description: 'Price vs. simple moving average. Use crossing/above/below operators.',
+    description: 'Price vs. simple moving average, or the average’s own trend (increasing/decreasing).',
   },
   vwap: {
     label: 'VWAP',
-    description: 'Price vs. Volume-Weighted Average Price. Use crossing/above/below operators.',
+    description: 'Price vs. Volume-Weighted Average Price, or VWAP’s own trend (increasing/decreasing).',
   },
   price_change: {
     label: 'Price Change %',
@@ -612,15 +612,37 @@ function PhaseConditionSelector({
             <span className="text-sm text-slate-300">Price</span>
             <select
               value={condition.operator}
-              onChange={(e) => updateCondition(condition.id, { operator: e.target.value as Operator })}
+              onChange={(e) => {
+                const newOp = e.target.value as Operator
+                const updates: Partial<PhaseCondition> = { operator: newOp }
+                if ((newOp === 'increasing' || newOp === 'decreasing') &&
+                    condition.operator !== 'increasing' && condition.operator !== 'decreasing') {
+                  updates.value = 0
+                }
+                updateCondition(condition.id, updates)
+              }}
               className="bg-slate-600 text-white px-3 py-1 rounded text-sm border border-slate-500"
             >
               <option value="greater_than">Above (&gt;)</option>
               <option value="less_than">Below (&lt;)</option>
               <option value="crossing_above">Crossing Above</option>
               <option value="crossing_below">Crossing Below</option>
+              <option value="increasing">Increasing</option>
+              <option value="decreasing">Decreasing</option>
             </select>
             <span className="text-sm text-slate-300">VWAP</span>
+            {condition.operator === 'increasing' || condition.operator === 'decreasing' ? (
+              <select
+                value={condition.value || 0}
+                onChange={(e) => updateCondition(condition.id, { value: parseFloat(e.target.value) })}
+                className="bg-slate-600 text-white px-2 py-1 rounded text-sm border border-slate-500"
+                title="Minimum % change strength"
+              >
+                {Object.entries(STRENGTH_LEVELS).map(([key, { label, value }]) => (
+                  <option key={key} value={value}>{label}</option>
+                ))}
+              </select>
+            ) : null}
           </div>
         )
 
@@ -1020,7 +1042,9 @@ function PhaseConditionSelector({
           ? `[${tf}] SMA(${condition.period}) ${op}${strengthLabel}`
           : `[${tf}] Price ${op} SMA(${condition.period})`
       case 'vwap':
-        return `[${tf}] Price ${op} VWAP`
+        return isDirectional
+          ? `[${tf}] VWAP ${op}${strengthLabel}`
+          : `[${tf}] Price ${op} VWAP`
       case 'stochastic':
         return isDirectional
           ? `[${tf}] Stochastic(${condition.period}) ${op}${strengthLabel}`
