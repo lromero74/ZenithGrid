@@ -387,6 +387,25 @@ is_process_running() {
     return 1
 }
 
+# Kill a tracked PID *and* its children — `npm run dev` (frontend) forks the
+# actual Vite server as a child process, so killing only the tracked PID can
+# leave Vite still holding its port. Falls back to killing whatever is still
+# bound to $port if the process tree kill didn't free it.
+kill_pid_tree() {
+    local pid="$1" port="$2"
+    pkill -P "$pid" 2>/dev/null || true
+    kill "$pid" 2>/dev/null || true
+    sleep 0.5
+    if [ -n "$port" ] && command -v lsof >/dev/null 2>&1; then
+        local leftover
+        leftover=$(lsof -tiTCP:"$port" -sTCP:LISTEN 2>/dev/null || true)
+        if [ -n "$leftover" ]; then
+            kill $leftover 2>/dev/null || true
+            echo -e "${YELLOW}Port $port was still held after killing PID $pid — force-killed leftover process(es): $leftover${NC}"
+        fi
+    fi
+}
+
 # Check if a port is listening — works on both macOS (lsof) and Linux (ss)
 port_listening() {
     if [ "$OS_TYPE" = "Darwin" ]; then
@@ -405,12 +424,32 @@ redis_server_path() {
     done
 }
 
-# Ensure Redis is running on macOS (Homebrew service or direct launch)
+# Ensure Redis is running on macOS. Deterministic preference order so it's
+# always clear (and consistent with ./uninstall.sh's detection) whether Redis
+# will survive a reboot:
+#   1. Already running — leave it exactly as it is.
+#   2. Homebrew has the redis formula installed — always use `brew services`,
+#      which registers Redis with launchd and auto-starts it on login/reboot.
+#   3. Otherwise — a plain background process. Explicitly flagged as NOT
+#      persistent so this doesn't turn into a "why isn't Redis running after
+#      I rebooted" mystery later.
 start_redis_mac() {
     if port_listening 6379; then
         echo -e "${GREEN}✅ Redis running on localhost:6379${NC}"
         return 0
     fi
+
+    if command -v brew >/dev/null 2>&1 && brew list --formula redis >/dev/null 2>&1; then
+        echo -e "${BLUE}Starting Redis via 'brew services' (auto-starts on login/reboot)...${NC}"
+        brew services start redis >/dev/null 2>&1 || true
+        sleep 1
+        if port_listening 6379; then
+            echo -e "${GREEN}✅ Redis started (brew services — persists across reboots)${NC}"
+            return 0
+        fi
+        echo -e "${YELLOW}⚠️  'brew services start redis' didn't bring Redis up — falling back to a plain process.${NC}"
+    fi
+
     local srv
     srv=$(redis_server_path)
     if [ -z "$srv" ]; then
@@ -418,14 +457,14 @@ start_redis_mac() {
         echo "   Install with: brew install redis"
         return 1
     fi
-    echo -e "${BLUE}Starting Redis...${NC}"
-    command -v brew >/dev/null 2>&1 && brew services start redis >/dev/null 2>&1 || true
-    if ! port_listening 6379; then
-        nohup "$srv" --port 6379 > "$REDIS_LOG" 2>&1 &
-        sleep 1
-    fi
+
+    echo -e "${BLUE}Starting Redis as a plain background process...${NC}"
+    nohup "$srv" --port 6379 > "$REDIS_LOG" 2>&1 &
+    sleep 1
     if port_listening 6379; then
         echo -e "${GREEN}✅ Redis started${NC}"
+        echo -e "${YELLOW}⚠️  Not managed by 'brew services' — this will NOT survive a reboot.${NC}"
+        echo -e "${YELLOW}   Run 'brew install redis' for persistent auto-start.${NC}"
         return 0
     fi
     echo -e "${RED}❌ Redis did not start — check $REDIS_LOG${NC}"
@@ -610,7 +649,7 @@ stop_backend() {
             return 0
         fi
         prepare_graceful_shutdown
-        kill "$(cat "$BACKEND_PID_FILE")" 2>/dev/null || true
+        kill_pid_tree "$(cat "$BACKEND_PID_FILE")" "$BACKEND_PORT"
         rm -f "$BACKEND_PID_FILE"
         echo -e "${GREEN}Backend stopped${NC}"
         return 0
@@ -639,7 +678,7 @@ stop_frontend() {
     if [ "$OS_TYPE" = "Darwin" ]; then
         if is_process_running "$FRONTEND_PID_FILE"; then
             echo -e "${BLUE}Stopping frontend...${NC}"
-            kill "$(cat "$FRONTEND_PID_FILE")" 2>/dev/null || true
+            kill_pid_tree "$(cat "$FRONTEND_PID_FILE")" "$FRONTEND_PORT"
             rm -f "$FRONTEND_PID_FILE"
             echo -e "${GREEN}Frontend stopped${NC}"
         else
