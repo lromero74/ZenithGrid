@@ -135,6 +135,7 @@ const STRENGTH_LEVELS: Record<string, { label: string; value: number }> = {
 // Indicators that support increasing/decreasing
 const DIRECTIONAL_INDICATORS: ConditionType[] = [
   'rsi', 'vwap', 'volume_rsi', 'macd', 'stochastic', 'bb_percent', 'price_change',
+  'ema_cross', 'sma_cross',
 ]
 
 const TIMEFRAMES: Record<Timeframe, string> = {
