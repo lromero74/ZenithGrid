@@ -878,6 +878,19 @@ def get_npm_path():
     return None
 
 
+def get_git_path():
+    """Find git for launchd's PATH — the backend shells out to it for version display."""
+    git_path = shutil.which('git')
+    if git_path:
+        return git_path
+
+    for candidate in ('/usr/bin/git', '/opt/homebrew/bin/git', '/usr/local/bin/git'):
+        if Path(candidate).exists():
+            return candidate
+
+    return None
+
+
 def get_redis_server_path():
     """Find redis-server even when Homebrew's opt bin is not on PATH."""
     redis_path = shutil.which('redis-server')
@@ -3186,6 +3199,19 @@ def create_launchd_plist(project_root, user):
     # does not contain `node` at all. launchd needs both on PATH.
     npm_dir = str(Path(npm_path).parent)
 
+    # git is optional here — app/routers/system_router.py's get_git_version()
+    # already falls back to "dev" if the bare `git` subprocess call fails, so a
+    # missing git shouldn't block creating the backend LaunchAgent. But when
+    # it IS present, launchd's default minimal PATH won't reliably include it
+    # (e.g. a Homebrew/asdf/mise-only git install), so surface its directory
+    # the same way we do for npm/node above.
+    git_path = get_git_path()
+    backend_path_entries = [p for p in (
+        str(Path(git_path).parent) if git_path else None,
+        "/usr/bin", "/bin", "/usr/sbin", "/sbin",
+    ) if p]
+    backend_path = ":".join(backend_path_entries)
+
     backend_plist = f"""<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -3203,6 +3229,11 @@ def create_launchd_plist(project_root, user):
     </array>
     <key>WorkingDirectory</key>
     <string>{project_root}/backend</string>
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>PATH</key>
+        <string>{backend_path}</string>
+    </dict>
     <key>RunAtLoad</key>
     <true/>
     <key>KeepAlive</key>
@@ -4026,7 +4057,11 @@ def run_services_only():
             "Redis is required for rate limits, WebSocket fan-out, and trading leadership."
         )
         if prompt_yes_no("Set up Redis via 'brew services' now (auto-starts on login)?", default='yes'):
-            ensure_redis_available()
+            if not ensure_redis_available():
+                print_warning(
+                    "Redis is not available; the backend LaunchAgent will not start "
+                    "until Redis is installed and running."
+                )
 
         print()
         if prompt_yes_no("Install LaunchAgents now?"):

@@ -5,6 +5,14 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.18.17] - 2026-07-01
+
+### Fixed
+- **Migration 098 (armed take-profit for minimum-TP bots) never actually ran.** It defined its logic but had no script entry point, so `update.py` executed it as a no-op — any install with positions predating the change was silently missing `positions.tp_condition_armed` and the retroactive arming. Rewritten using the standard migration helpers and verified against a real database (correctly armed existing open minimum-TP positions).
+- **`update.py` now runs every compatible migration on each update instead of guessing which ones "changed."** The prior optimization (only run migration files present in the current git pull's diff) is exactly what let migration 098 go undetected — any gap in that inference permanently strands an install behind. Migrations are already required to be idempotent, so the safe default is to always run the full set; the `--run-all-migrations` flag is removed since it's no longer meaningful.
+- **`setup.py --services-only` now reports it clearly if Redis setup fails** instead of silently continuing to install LaunchAgents that would then fail without explanation.
+- **The backend LaunchAgent now resolves `git`'s location instead of assuming it's on launchd's default PATH**, matching the same fix already applied to the frontend LaunchAgent's `npm`/`node` resolution — prevents the displayed version from silently falling back to "dev" on machines where `git` isn't in launchd's minimal environment.
+
 ## [v3.18.16] - 2026-07-01
 
 ### Fixed

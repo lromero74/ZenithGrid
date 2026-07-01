@@ -18,7 +18,6 @@ Usage:
   python3 update.py --yes          # Skip confirmation prompts
   python3 update.py --no-backup    # Skip database backup (not recommended)
   python3 update.py --skip-pull    # Skip git pull (useful if already pulled manually)
-  python3 update.py --run-all-migrations  # Explicitly replay compatible migrations
   python3 update.py --dry-run      # Show what would be done without executing
   python3 update.py --preview      # Preview incoming changes (commits) before pulling
   python3 update.py --preview -d   # Preview with file diffs
@@ -804,13 +803,13 @@ def git_pull(project_root, dry_run=False):
     """Pull latest changes from git.
 
     Returns:
-        tuple: (success, has_changes, services_to_restart, npm_changed, pip_changed, changed_files)
+        tuple: (success, has_changes, services_to_restart, npm_changed, pip_changed)
     """
     print_step(1, "Pulling latest changes from git...")
 
     if dry_run:
         print_info("DRY RUN: Would run 'git pull origin main'")
-        return True, True, {'backend', 'frontend'}, True, True, None  # Assume all in dry run
+        return True, True, {'backend', 'frontend'}, True, True  # Assume all in dry run
 
     try:
         # First fetch to see what's available
@@ -825,7 +824,7 @@ def git_pull(project_root, dry_run=False):
 
         if 'Already up to date' in result.stdout:
             print_success("Already up to date - no changes pulled")
-            return True, False, set(), False, False, []  # Success but no changes, no services to restart
+            return True, False, set(), False, False  # Success but no changes, no services to restart
 
         print_success("Successfully pulled latest changes")
         if result.stdout:
@@ -862,11 +861,11 @@ def git_pull(project_root, dry_run=False):
         if pip_changed:
             print_info("pip dependencies changed - will run pip install")
 
-        return True, True, services, npm_changed, pip_changed, changed_files
+        return True, True, services, npm_changed, pip_changed
 
     except subprocess.CalledProcessError as e:
         print_error(f"Git pull failed: {e.stderr if e.stderr else str(e)}")
-        return False, False, set(), False, False, []
+        return False, False, set(), False, False
 
 
 def stop_services(os_type, project_root, dry_run=False, services_to_stop=None):
@@ -977,20 +976,6 @@ def backup_database(project_root, dry_run=False):
         return False
 
 
-def changed_migration_names(changed_files):
-    """Return migration filenames included in the pulled change set."""
-    names = set()
-    for filepath in changed_files or []:
-        normalized = filepath.replace('\\', '/')
-        if not normalized.startswith('backend/migrations/') or not normalized.endswith('.py'):
-            continue
-        name = Path(normalized).name
-        if name in {'__init__.py', 'db_utils.py'}:
-            continue
-        names.add(name)
-    return names
-
-
 def migration_supports_database(migration_path, db_backend):
     """Best-effort migration compatibility gate.
 
@@ -1011,21 +996,20 @@ def migration_supports_database(migration_path, db_backend):
     return not (imports_sqlite_directly or imports_sqlite_from)
 
 
-def select_migration_files(migrations_dir, changed_files=None, run_all=False):
-    """Select migration files to execute."""
-    migration_files = sorted([
+def select_migration_files(migrations_dir):
+    """List all top-level migration files. Migrations must be idempotent (safe
+    to run every time — see CLAUDE.md), so every update always runs the full
+    compatible set rather than trying to infer which ones "changed": that
+    inference is only as good as the git diff it's based on, and any gap in it
+    permanently strands an install behind (a real one was found this way —
+    see migration 098's fix)."""
+    return sorted([
         f for f in migrations_dir.iterdir()
         if f.suffix == '.py' and f.name not in {'__init__.py', 'db_utils.py'}
     ])
 
-    if run_all or changed_files is None:
-        return migration_files
 
-    names = changed_migration_names(changed_files)
-    return [migration for migration in migration_files if migration.name in names]
-
-
-def run_migrations(project_root, dry_run=False, changed_files=None, run_all=False):
+def run_migrations(project_root, dry_run=False):
     """Run all pending migrations."""
     print_step(4, "Running migrations...")
 
@@ -1044,10 +1028,10 @@ def run_migrations(project_root, dry_run=False, changed_files=None, run_all=Fals
         print_error("Virtual environment not found. Run setup.py first.")
         return False
 
-    migration_files = select_migration_files(migrations_dir, changed_files, run_all)
+    migration_files = select_migration_files(migrations_dir)
 
     if not migration_files:
-        print_info("No changed migration files to run")
+        print_info("No migration files found")
         return True
 
     print_info(f"Found {len(migration_files)} migration file(s)")
@@ -1191,7 +1175,6 @@ Examples:
   python3 update.py --yes            # Auto-confirm all prompts
   python3 update.py --dry-run        # Preview changes without executing
   python3 update.py --no-backup      # Skip database backup
-  python3 update.py --run-all-migrations  # Explicitly replay compatible migrations
   python3 update.py --changelog      # Show last 5 versions' changes
   python3 update.py --changelog 10   # Show last 10 versions' changes
   python3 update.py --changelog v0.86.0  # Show what changed in v0.86.0
@@ -1205,8 +1188,6 @@ Examples:
                         help='Show what would be done without executing')
     parser.add_argument('--skip-pull', action='store_true',
                         help='Skip git pull (useful if already pulled manually)')
-    parser.add_argument('--run-all-migrations', action='store_true',
-                        help='Run every compatible migration; normally only changed migrations run')
     parser.add_argument('--preview', '-p', action='store_true',
                         help='Preview incoming commits before pulling (then exit)')
     parser.add_argument('--diff', '-d', action='store_true',
@@ -1314,15 +1295,7 @@ Examples:
 
     # Step 4: Run migrations (only if backend is being restarted)
     if 'backend' in services_to_restart:
-        if args.skip_pull and not args.run_all_migrations:
-            print_step(4, "Skipping migrations (--skip-pull cannot determine changed migration files)")
-            print_info("Use --run-all-migrations to explicitly run all compatible migrations")
-        elif not run_migrations(
-            project_root,
-            args.dry_run,
-            changed_files=changed_files,
-            run_all=args.run_all_migrations,
-        ):
+        if not run_migrations(project_root, args.dry_run):
             print_error("Update failed at migrations step")
             # Try to restart services before exiting
             start_services(os_type, project_root, args.dry_run, services_to_restart)
