@@ -5,6 +5,11 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.20.1] - 2026-07-01
+
+### Fixed
+- **The SMA/EMA "Increasing"/"Decreasing" operators added in v3.20.0 were actually unreachable in the bot editor's condition UI.** The main condition builder explicitly excluded SMA/EMA from the set of indicators offered those operators, and a second, more restrictive condition editor only offered SMA/EMA a hardcoded "Crossing Above"/"Crossing Below" pair (missing `>`, `<`, `=` too). Both now expose the full operator set, matching RSI/MACD/etc.
+
 ## [v3.20.0] - 2026-07-01
 
 ### Changed
