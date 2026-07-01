@@ -971,6 +971,14 @@ if _frontend_dist.exists():
         if full_path and file_path.exists() and file_path.is_file():
             return FileResponse(str(file_path), headers={"Cache-Control": HTML_CACHE_CONTROL})
         return FileResponse(str(_frontend_dist / "index.html"), headers={"Cache-Control": HTML_CACHE_CONTROL})
+else:
+    @app.get("/")
+    async def dev_root():
+        return {
+            "message": "ZenithGrid backend is running. Open the frontend app at http://localhost:5173.",
+            "app_url": "http://localhost:5173",
+            "api_health": "http://localhost:8100/api/health",
+        }
 
 
 if __name__ == "__main__":

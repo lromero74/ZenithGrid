@@ -196,6 +196,13 @@ stop_frontend() {
 show_status() {
     echo -e "${BLUE}=== Trading Bot Status ===${NC}"
     echo ""
+    echo -n "App:      "
+    if port_listening 5173; then
+        echo -e "${GREEN}http://localhost:5173${NC}"
+    else
+        echo -e "${RED}not reachable${NC}"
+    fi
+
     echo -n "Redis:    "
     if port_listening 6379; then
         echo -e "${GREEN}RUNNING${NC}"
@@ -208,7 +215,7 @@ show_status() {
     echo -n "Backend:  "
     if is_running "$BACKEND_PID" && port_listening 8100; then
         echo -e "${GREEN}RUNNING${NC} (PID: $(cat $BACKEND_PID))"
-        echo "          http://localhost:8100"
+        echo "          API: http://localhost:8100"
     elif is_running "$BACKEND_PID"; then
         echo -e "${YELLOW}PROCESS UP, PORT NOT LISTENING${NC} (PID: $(cat "$BACKEND_PID"))"
         echo "          Check $BACKEND_LOG"
@@ -219,7 +226,7 @@ show_status() {
     echo -n "Frontend: "
     if is_running "$FRONTEND_PID" && port_listening 5173; then
         echo -e "${GREEN}RUNNING${NC} (PID: $(cat $FRONTEND_PID))"
-        echo "          http://localhost:5173"
+        echo "          App: http://localhost:5173"
     elif is_running "$FRONTEND_PID"; then
         echo -e "${YELLOW}PROCESS UP, PORT NOT LISTENING${NC} (PID: $(cat "$FRONTEND_PID"))"
         echo "          Check $FRONTEND_LOG"

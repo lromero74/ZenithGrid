@@ -8,6 +8,7 @@ truth — no duplicated install logic). Streams pip/npm progress via Server-Sent
 Events. Binds to 127.0.0.1 with a one-time token and auto-shuts down when done.
 """
 import json
+import os
 import platform
 import secrets
 import socket
@@ -227,6 +228,35 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 uid = _create_admin_from_body(body)
                 return self._json(200 if uid else 500, {"ok": bool(uid), "user_id": uid})
+            except Exception as e:  # noqa: BLE001
+                return self._json(500, {"ok": False, "message": str(e)})
+        if path == "/api/install-services":
+            import setup
+            try:
+                system = platform.system().lower()
+                if system == "darwin":
+                    user = os.getenv("USER", "user")
+                    if not setup.create_launchd_plist(PROJECT_ROOT, user):
+                        raise RuntimeError("Could not create LaunchAgent plist files")
+                    ok = setup.install_launchd_services(PROJECT_ROOT, load_now=bool(body.get("load_now", True)))
+                    if not ok:
+                        raise RuntimeError("Could not install or load LaunchAgents")
+                    return self._json(200, {
+                        "ok": True,
+                        "message": "LaunchAgents installed. ZenithGrid will start automatically on login.",
+                    })
+                if system == "linux":
+                    user = body.get("service_user") or os.getenv("USER", "user")
+                    if not setup.create_systemd_service(PROJECT_ROOT, user):
+                        raise RuntimeError("Could not create systemd service files")
+                    return self._json(200, {
+                        "ok": True,
+                        "message": (
+                            "Systemd service files were created in deployment/. "
+                            "Run python3 setup.py --services-only to install and enable them with sudo."
+                        ),
+                    })
+                return self._json(400, {"ok": False, "message": "Startup services are not supported on this OS"})
             except Exception as e:  # noqa: BLE001
                 return self._json(500, {"ok": False, "message": str(e)})
         if path == "/api/finish":

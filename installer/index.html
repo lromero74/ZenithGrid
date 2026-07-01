@@ -154,6 +154,13 @@ const views = {
         <input id="pw" type="password" class="mt-1 w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm focus:border-brand-500 focus:ring-1 focus:ring-brand-500 outline-none"></div>
       <div><label class="text-xs text-slate-400">Display name <span class="text-slate-600">(optional)</span></label>
         <input id="name" value="${esc(state.display_name||'')}" class="mt-1 w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm focus:border-brand-500 focus:ring-1 focus:ring-brand-500 outline-none"></div>
+      <label class="flex gap-3 rounded-xl bg-slate-800/50 border border-slate-700 p-4 cursor-pointer">
+        <input id="installServices" type="checkbox" ${state.install_services?'checked':''} class="mt-0.5 accent-brand-500">
+        <span>
+          <span class="block text-sm font-medium text-white">Install startup services</span>
+          <span class="block text-xs text-slate-400 mt-1">macOS LaunchAgents can be installed and loaded now. Linux service files are created for systemd installation.</span>
+        </span>
+      </label>
     </div><p id="adminErr" class="text-red-400 text-xs mt-3"></p></div>`,
   5: async () => {
     el('back').style.visibility='hidden'; el('next').style.visibility='hidden';
@@ -203,6 +210,7 @@ el('next').onclick = async ()=>{
     const email=el('email').value.trim(), pw=el('pw').value, name=el('name').value.trim();
     if(!email||pw.length<8){ el('adminErr').textContent='Enter an email and a password of at least 8 characters.'; return; }
     state.email=email; state.display_name=name;
+    state.install_services=el('installServices').checked;
     el('next').disabled=true; setHint('Configuring…');
     // configure (env + db) then admin
     const cfg = { db_backend:state.db_backend };
@@ -216,8 +224,14 @@ el('next').onclick = async ()=>{
     if(state.coinbase_private_key) admin.coinbase_private_key=state.coinbase_private_key;
     r = await (await api('/api/admin',{method:'POST',body:JSON.stringify(admin)})).json();
     if(!r.ok){ el('adminErr').textContent='Admin creation failed: '+(r.message||''); el('next').disabled=false; setHint(''); return; }
+    if(state.install_services){
+      setHint('Installing startup services…');
+      r = await (await api('/api/install-services',{method:'POST',body:JSON.stringify({load_now:true})})).json();
+      if(!r.ok){ el('adminErr').textContent='Service install failed: '+(r.message||''); el('next').disabled=false; setHint(''); return; }
+      state.serviceHint = r.message || '';
+    }
     const f = await (await api('/api/finish',{method:'POST',body:'{}'})).json();
-    state.finishUrl=f.url; state.finishHint=f.hint||'';
+    state.finishUrl=f.url; state.finishHint=[state.serviceHint,f.hint].filter(Boolean).join(' ');
     i=5; el('next').disabled=false; setHint(''); return rerender();
   }
   i++; rerender();
