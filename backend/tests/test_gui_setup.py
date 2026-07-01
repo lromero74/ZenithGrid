@@ -175,6 +175,47 @@ def test_setup_creates_coinbase_account_without_reusing_paper_account(tmp_path):
     ]
 
 
+def test_setup_rerun_can_backfill_existing_admin_paper_account(tmp_path):
+    project_root = tmp_path
+    (project_root / "backend").mkdir()
+    db_path = _create_minimal_accounts_schema(project_root)
+    conn = sqlite3.connect(db_path)
+    conn.execute("""
+        CREATE TABLE users (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            email TEXT NOT NULL UNIQUE,
+            hashed_password TEXT NOT NULL,
+            is_active INTEGER NOT NULL,
+            is_superuser INTEGER NOT NULL,
+            display_name TEXT,
+            created_at TEXT,
+            updated_at TEXT
+        )
+    """)
+    conn.execute("""
+        INSERT INTO users (
+            email, hashed_password, is_active, is_superuser, display_name, created_at, updated_at
+        )
+        VALUES ('admin@example.com', 'hashed', 1, 1, 'Admin', '2026-01-01', '2026-01-01')
+    """)
+    conn.commit()
+    conn.close()
+
+    user_id = setup.get_existing_admin_user_id(project_root)
+
+    assert user_id == 1
+    assert setup.create_paper_trading_account(project_root, user_id)
+
+    conn = sqlite3.connect(db_path)
+    row = conn.execute("""
+        SELECT user_id, name, is_paper_trading, speculative_allocation_pct
+        FROM accounts
+    """).fetchone()
+    conn.close()
+
+    assert row == (1, "Paper Trading Account", 1, 0.0)
+
+
 def _create_minimal_users_schema(project_root):
     db_path = project_root / "backend" / "trading.db"
     conn = sqlite3.connect(db_path)

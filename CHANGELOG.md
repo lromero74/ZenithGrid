@@ -5,6 +5,11 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.18.8] - 2026-07-01
+
+### Fixed
+- **Rerunning setup now backfills the default paper trading account for an existing admin.** If an earlier setup attempt created the admin user but failed before account creation, setup now reuses that admin and creates the missing paper account instead of skipping account setup entirely.
+
 ## [v3.18.7] - 2026-06-30
 
 ### Added

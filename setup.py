@@ -2144,6 +2144,34 @@ def get_existing_admin_user(project_root):
     return None, None
 
 
+def get_existing_admin_user_id(project_root):
+    """Get the first existing admin user ID from the database."""
+    db_path = project_root / 'backend' / 'trading.db'
+
+    if not db_path.exists():
+        return None
+
+    try:
+        conn = sqlite3.connect(str(db_path))
+        cursor = conn.cursor()
+        cursor.execute("""
+            SELECT id
+            FROM users
+            WHERE is_superuser = 1
+            ORDER BY created_at
+            LIMIT 1
+        """)
+        result = cursor.fetchone()
+        conn.close()
+
+        if result:
+            return result[0]
+    except Exception:
+        pass
+
+    return None
+
+
 def create_admin_user(project_root, email, password, display_name=None):
     """Create the initial admin user and return the user_id"""
     db_path = project_root / 'backend' / 'trading.db'
@@ -3688,6 +3716,7 @@ def run_setup():
     existing_email, existing_display_name = get_existing_admin_user(project_root)
 
     create_user = False
+    user_id = None
     if user_count > 0:
         print_info(f"{user_count} user(s) already exist in database")
         if existing_email:
@@ -3700,11 +3729,11 @@ def run_setup():
             create_user = True
         else:
             print_info("Skipping user creation")
+            user_id = get_existing_admin_user_id(project_root)
     else:
         print_info("No users found. Creating initial admin user...")
         create_user = True
 
-    user_id = None
     if create_user:
         print()
         # Offer existing email as default
@@ -3739,23 +3768,17 @@ def run_setup():
         sys.path.insert(0, str(project_root / 'backend'))
         user_id = create_admin_user(project_root, email, password, display_name or None)
 
-        # Seed RBAC defaults and assign admin to System Owners
-        if user_id:
-            seed_rbac_defaults(project_root, user_id)
-
-        # Seed initial coin categorizations
-        if user_id:
-            seed_coin_categorizations(project_root, user_id)
-
-        # Create default paper trading account
-        if user_id:
-            create_paper_trading_account(project_root, user_id)
-
         # Prompt for Coinbase credentials if user was created
         if user_id:
             api_key_name, api_private_key = prompt_for_coinbase_credentials()
             if api_key_name and api_private_key:
                 create_coinbase_account(project_root, user_id, api_key_name, api_private_key)
+
+    # Seed or repair idempotent admin defaults for both fresh and rerun setup.
+    if user_id:
+        seed_rbac_defaults(project_root, user_id)
+        seed_coin_categorizations(project_root, user_id)
+        create_paper_trading_account(project_root, user_id)
 
     # Step 6: Service Installation
     print_step(6, "Service Installation (Optional)")
