@@ -2093,8 +2093,8 @@ def initialize_database(project_root, db_config=None):
             idempotent_insert(
                 cursor, "content_sources",
                 ["source_key", "name", "type", "url", "website",
-                 "description", "channel_id", "category"],
-                source,
+                 "description", "channel_id", "category", "is_system", "is_enabled"],
+                source + (True, True),
                 unique_columns=["source_key"],
             )
 

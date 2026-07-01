@@ -436,60 +436,60 @@ function AppContent() {
         {/* Navigation */}
         <nav className="bg-slate-800 border-b border-slate-700 overflow-x-auto">
         <div className="container mx-auto px-4 sm:px-6">
-          <div className="flex justify-around lg:justify-start lg:space-x-1 lg:min-w-0">
+          <div className="flex justify-around 2xl:justify-start 2xl:space-x-1 2xl:min-w-0">
             {/* Account-Specific Pages */}
             <Link
               to="/"
-              className={`px-0 lg:px-4 py-3 font-medium transition-colors text-sm lg:text-base ${
+              className={`px-0 2xl:px-3 py-3 font-medium transition-colors text-sm 2xl:text-base ${
                 location.pathname === '/'
                   ? 'text-blue-400 border-b-2 border-blue-400'
                   : 'text-slate-400 hover:text-white'
               }`}
             >
-              <div className="flex items-center space-x-1 lg:space-x-2">
+              <div className="flex items-center space-x-1">
                 <Activity className="w-4 h-4" />
-                <span className="hidden lg:inline">Dashboard</span>
+                <span className="hidden 2xl:inline">Dashboard</span>
               </div>
             </Link>
             <Link
               to="/bots"
-              className={`px-0 lg:px-4 py-3 font-medium transition-colors text-sm lg:text-base ${
+              className={`px-0 2xl:px-3 py-3 font-medium transition-colors text-sm 2xl:text-base ${
                 location.pathname === '/bots'
                   ? 'text-blue-400 border-b-2 border-blue-400'
                   : 'text-slate-400 hover:text-white'
               }`}
             >
-              <div className="flex items-center space-x-1 lg:space-x-2">
+              <div className="flex items-center space-x-1">
                 <Bot className="w-4 h-4" />
-                <span className="hidden lg:inline">Bots</span>
+                <span className="hidden 2xl:inline">Bots</span>
               </div>
             </Link>
             <Link
               to="/positions"
-              className={`px-0 lg:px-4 py-3 font-medium transition-colors text-sm lg:text-base ${
+              className={`px-0 2xl:px-3 py-3 font-medium transition-colors text-sm 2xl:text-base ${
                 location.pathname === '/positions'
                   ? 'text-blue-400 border-b-2 border-blue-400'
                   : 'text-slate-400 hover:text-white'
               }`}
             >
-              <div className="flex items-center space-x-1 lg:space-x-2">
+              <div className="flex items-center space-x-1">
                 <TrendingUp className="w-4 h-4" />
-                <span className="hidden lg:inline">Positions</span>
+                <span className="hidden 2xl:inline">Positions</span>
               </div>
             </Link>
             <Link
               to="/history"
-              className={`px-0 lg:px-4 py-3 font-medium transition-colors text-sm lg:text-base relative ${
+              className={`px-0 2xl:px-3 py-3 font-medium transition-colors text-sm 2xl:text-base relative ${
                 location.pathname === '/history'
                   ? 'text-blue-400 border-b-2 border-blue-400'
                   : 'text-slate-400 hover:text-white'
               }`}
             >
-              <div className="flex items-center space-x-1 lg:space-x-2">
+              <div className="flex items-center space-x-1">
                 <History className="w-4 h-4" />
-                <span className="hidden lg:inline">History</span>
+                <span className="hidden 2xl:inline">History</span>
                 {newHistoryItemsCount > 0 && (
-                  <span className="absolute -top-1 -right-1 lg:relative lg:top-0 lg:right-0 bg-red-500 text-white text-xs font-bold rounded-full w-5 h-5 flex items-center justify-center">
+                  <span className="absolute -top-1 -right-1 2xl:relative 2xl:top-0 2xl:right-0 bg-red-500 text-white text-xs font-bold rounded-full w-5 h-5 flex items-center justify-center">
                     {newHistoryItemsCount > 9 ? '9+' : newHistoryItemsCount}
                   </span>
                 )}
@@ -497,106 +497,106 @@ function AppContent() {
             </Link>
             <Link
               to="/portfolio"
-              className={`px-0 lg:px-4 py-3 font-medium transition-colors text-sm lg:text-base ${
+              className={`px-0 2xl:px-3 py-3 font-medium transition-colors text-sm 2xl:text-base ${
                 location.pathname === '/portfolio'
                   ? 'text-blue-400 border-b-2 border-blue-400'
                   : 'text-slate-400 hover:text-white'
               }`}
             >
-              <div className="flex items-center space-x-1 lg:space-x-2">
+              <div className="flex items-center space-x-1">
                 <Wallet className="w-4 h-4" />
-                <span className="hidden lg:inline">Portfolio</span>
+                <span className="hidden 2xl:inline">Portfolio</span>
               </div>
             </Link>
 
             {/* Separator */}
-            <div className="hidden lg:flex items-center px-1">
+            <div className="hidden 2xl:flex items-center px-1">
               <div className="h-6 w-px bg-slate-600" />
             </div>
 
             {/* General Pages */}
             <Link
               to="/news"
-              className={`px-0 lg:px-4 py-3 font-medium transition-colors text-sm lg:text-base ${
+              className={`px-0 2xl:px-3 py-3 font-medium transition-colors text-sm 2xl:text-base ${
                 location.pathname === '/news'
                   ? 'text-blue-400 border-b-2 border-blue-400'
                   : 'text-slate-400 hover:text-white'
               }`}
             >
-              <div className="flex items-center space-x-1 lg:space-x-2">
+              <div className="flex items-center space-x-1">
                 <Newspaper className="w-4 h-4" />
-                <span className="hidden lg:inline">News</span>
+                <span className="hidden 2xl:inline">News</span>
               </div>
             </Link>
             <Link
               to="/charts"
-              className={`px-0 lg:px-4 py-3 font-medium transition-colors text-sm lg:text-base ${
+              className={`px-0 2xl:px-3 py-3 font-medium transition-colors text-sm 2xl:text-base ${
                 location.pathname === '/charts'
                   ? 'text-blue-400 border-b-2 border-blue-400'
                   : 'text-slate-400 hover:text-white'
               }`}
             >
-              <div className="flex items-center space-x-1 lg:space-x-2">
+              <div className="flex items-center space-x-1">
                 <BarChart3 className="w-4 h-4" />
-                <span className="hidden lg:inline">Charts</span>
+                <span className="hidden 2xl:inline">Charts</span>
               </div>
             </Link>
             <Link
               to="/reports"
-              className={`px-0 lg:px-4 py-3 font-medium transition-colors text-sm lg:text-base ${
+              className={`px-0 2xl:px-3 py-3 font-medium transition-colors text-sm 2xl:text-base ${
                 location.pathname === '/reports'
                   ? 'text-blue-400 border-b-2 border-blue-400'
                   : 'text-slate-400 hover:text-white'
               }`}
             >
-              <div className="flex items-center space-x-1 lg:space-x-2">
+              <div className="flex items-center space-x-1">
                 <FileText className="w-4 h-4" />
-                <span className="hidden lg:inline">Reports</span>
+                <span className="hidden 2xl:inline">Reports</span>
               </div>
             </Link>
             <Link
               to="/perps-backtest"
-              className={`px-0 lg:px-4 py-3 font-medium transition-colors text-sm lg:text-base ${
+              className={`px-0 2xl:px-3 py-3 font-medium transition-colors text-sm 2xl:text-base ${
                 location.pathname === '/perps-backtest'
                   ? 'text-blue-400 border-b-2 border-blue-400'
                   : 'text-slate-400 hover:text-white'
               }`}
             >
-              <div className="flex items-center space-x-1 lg:space-x-2">
+              <div className="flex items-center space-x-1">
                 <FlaskConical className="w-4 h-4" />
-                <span className="hidden lg:inline">Backtest</span>
+                <span className="hidden 2xl:inline">Backtest</span>
               </div>
             </Link>
 
             {/* Separator */}
-            <div className="hidden lg:flex items-center px-1">
+            <div className="hidden 2xl:flex items-center px-1">
               <div className="h-6 w-px bg-slate-600" />
             </div>
 
             <Link
               to="/games"
-              className={`px-0 lg:px-4 py-3 font-medium transition-colors text-sm lg:text-base ${
+              className={`px-0 2xl:px-3 py-3 font-medium transition-colors text-sm 2xl:text-base ${
                 location.pathname.startsWith('/games')
                   ? 'text-blue-400 border-b-2 border-blue-400'
                   : 'text-slate-400 hover:text-white'
               }`}
             >
-              <div className="flex items-center space-x-1 lg:space-x-2">
+              <div className="flex items-center space-x-1">
                 <Gamepad2 className="w-4 h-4" />
-                <span className="hidden lg:inline">Games</span>
+                <span className="hidden 2xl:inline">Games</span>
               </div>
             </Link>
             <Link
               to="/chat"
-              className={`px-0 lg:px-4 py-3 font-medium transition-colors text-sm lg:text-base ${
+              className={`px-0 2xl:px-3 py-3 font-medium transition-colors text-sm 2xl:text-base ${
                 location.pathname === '/chat'
                   ? 'text-blue-400 border-b-2 border-blue-400'
                   : 'text-slate-400 hover:text-white'
               }`}
             >
-              <div className="flex items-center space-x-1 lg:space-x-2 relative">
+              <div className="flex items-center space-x-1 relative">
                 <MessageSquare className="w-4 h-4" />
-                <span className="hidden lg:inline">Chat</span>
+                <span className="hidden 2xl:inline">Chat</span>
                 {totalChatUnread > 0 && (
                   <span className="absolute -top-1.5 -right-2 bg-blue-500 text-white text-[9px] font-bold min-w-[16px] h-4 flex items-center justify-center rounded-full px-1">
                     {totalChatUnread > 99 ? '99+' : totalChatUnread}
@@ -606,48 +606,48 @@ function AppContent() {
             </Link>
             <Link
               to="/social"
-              className={`px-0 lg:px-4 py-3 font-medium transition-colors text-sm lg:text-base ${
+              className={`px-0 2xl:px-3 py-3 font-medium transition-colors text-sm 2xl:text-base ${
                 location.pathname === '/social'
                   ? 'text-blue-400 border-b-2 border-blue-400'
                   : 'text-slate-400 hover:text-white'
               }`}
             >
-              <div className="flex items-center space-x-1 lg:space-x-2">
+              <div className="flex items-center space-x-1">
                 <Users className="w-4 h-4" />
-                <span className="hidden lg:inline">Social</span>
+                <span className="hidden 2xl:inline">Social</span>
               </div>
             </Link>
 
             {/* Separator */}
-            <div className="hidden lg:flex items-center px-1">
+            <div className="hidden 2xl:flex items-center px-1">
               <div className="h-6 w-px bg-slate-600" />
             </div>
 
             <Link
               to="/settings"
-              className={`px-0 lg:px-4 py-3 font-medium transition-colors text-sm lg:text-base ${
+              className={`px-0 2xl:px-3 py-3 font-medium transition-colors text-sm 2xl:text-base ${
                 location.pathname === '/settings'
                   ? 'text-blue-400 border-b-2 border-blue-400'
                   : 'text-slate-400 hover:text-white'
               }`}
             >
-              <div className="flex items-center space-x-1 lg:space-x-2">
+              <div className="flex items-center space-x-1">
                 <SettingsIcon className="w-4 h-4" />
-                <span className="hidden lg:inline">Settings</span>
+                <span className="hidden 2xl:inline">Settings</span>
               </div>
             </Link>
             {isAdmin && (
               <Link
                 to="/admin"
-                className={`px-0 lg:px-4 py-3 font-medium transition-colors text-sm lg:text-base ${
+                className={`px-0 2xl:px-3 py-3 font-medium transition-colors text-sm 2xl:text-base ${
                   location.pathname === '/admin'
                     ? 'text-yellow-400 border-b-2 border-yellow-400'
                     : 'text-slate-400 hover:text-yellow-300'
                 }`}
               >
-                <div className="flex items-center space-x-1 lg:space-x-2">
+                <div className="flex items-center space-x-1">
                   <Shield className="w-4 h-4" />
-                  <span className="hidden lg:inline">Admin</span>
+                  <span className="hidden 2xl:inline">Admin</span>
                 </div>
               </Link>
             )}
