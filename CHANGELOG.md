@@ -5,6 +5,12 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.20.2] - 2026-07-01
+
+### Fixed
+- **"Price Change %" bot conditions always silently failed.** The condition type was never actually implemented — it unconditionally returned no value, so any bot using it could never trigger. It's now computed as the % change from the previous candle's price. No existing bots (dev or prod) used this condition, so nothing changes for running bots; the type is now usable going forward.
+- **VWAP's "Increasing"/"Decreasing" conditions had the same gap-vs-trend bug fixed for SMA/EMA in v3.20.0.** Those operators measured whether the price-to-VWAP gap was widening rather than whether VWAP itself was trending, and (like the earlier SMA/EMA case) were unreachable in one of the two condition-editor UIs. Both are now fixed and consistent with SMA/EMA. No existing bots used VWAP conditions, so this is a no-op for running bots.
+
 ## [v3.20.1] - 2026-07-01
 
 ### Fixed
