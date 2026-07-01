@@ -865,6 +865,19 @@ def check_git_installed():
         return False
 
 
+def get_npm_path():
+    """Find npm even when it's not the Homebrew-Intel default at /usr/local/bin/npm."""
+    npm_path = shutil.which('npm')
+    if npm_path:
+        return npm_path
+
+    for candidate in ('/opt/homebrew/bin/npm', '/usr/local/bin/npm'):
+        if Path(candidate).exists():
+            return candidate
+
+    return None
+
+
 def get_redis_server_path():
     """Find redis-server even when Homebrew's opt bin is not on PATH."""
     redis_path = shutil.which('redis-server')
@@ -945,7 +958,7 @@ def start_redis():
             subprocess.run([brew_path, 'services', 'start', 'redis'], capture_output=True, check=False)
             time.sleep(1)
             if check_redis_running():
-                print_success("Redis started")
+                print_success("Redis started (managed by 'brew services' — auto-starts on login/reboot)")
                 return True
 
     redis_server = get_redis_server_path()
@@ -955,7 +968,11 @@ def start_redis():
     subprocess.run([redis_server, '--daemonize', 'yes'], capture_output=True, check=False)
     time.sleep(1)
     if check_redis_running():
-        print_success("Redis started")
+        print_success("Redis started as a plain background process")
+        print_warning(
+            "This will NOT auto-start after a reboot — install Homebrew and rerun "
+            "setup so Redis can be managed by 'brew services' instead."
+        )
         return True
 
     print_error("Redis is installed but could not be started")
@@ -3159,6 +3176,16 @@ def create_launchd_plist(project_root, user):
     plist_dir = project_root / 'deployment'
     plist_dir.mkdir(exist_ok=True)
 
+    npm_path = get_npm_path()
+    if not npm_path:
+        print_error("npm not found — install Node.js before creating the frontend LaunchAgent")
+        return False
+    # Deliberately NOT .resolve()'d: `node`/version managers (nvm, hermes, etc.)
+    # commonly put a `node` shim in the same directory as the `npm` shim, but
+    # npm's own resolved symlink target (e.g. .../lib/node_modules/npm/bin/)
+    # does not contain `node` at all. launchd needs both on PATH.
+    npm_dir = str(Path(npm_path).parent)
+
     backend_plist = f"""<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -3196,7 +3223,7 @@ def create_launchd_plist(project_root, user):
     <string>com.zenithgrid.frontend</string>
     <key>ProgramArguments</key>
     <array>
-        <string>/usr/local/bin/npm</string>
+        <string>{npm_path}</string>
         <string>run</string>
         <string>dev</string>
         <string>--</string>
@@ -3205,6 +3232,11 @@ def create_launchd_plist(project_root, user):
     </array>
     <key>WorkingDirectory</key>
     <string>{project_root}/frontend</string>
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>PATH</key>
+        <string>{npm_dir}:/usr/bin:/bin:/usr/sbin:/sbin</string>
+    </dict>
     <key>RunAtLoad</key>
     <true/>
     <key>KeepAlive</key>
@@ -3988,6 +4020,13 @@ def run_services_only():
         install_db_cleanup = prompt_yes_no("Create database cleanup job (runs daily at 3 AM)?", default='yes')
         if install_db_cleanup:
             create_db_cleanup_launchd(project_root, current_user)
+
+        print()
+        print_info(
+            "Redis is required for rate limits, WebSocket fan-out, and trading leadership."
+        )
+        if prompt_yes_no("Set up Redis via 'brew services' now (auto-starts on login)?", default='yes'):
+            ensure_redis_available()
 
         print()
         if prompt_yes_no("Install LaunchAgents now?"):
