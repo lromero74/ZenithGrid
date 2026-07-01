@@ -842,6 +842,41 @@ class TestGetIndicatorValue:
         indicators = {"FIVE_MINUTE_price": 95.0, "FIVE_MINUTE_sma_20": 100.0}
         assert evaluator._get_indicator_value("sma_cross", condition, indicators) == pytest.approx(-5.0)
 
+    def test_ema_cross_increasing_operator_returns_raw_ema(self, evaluator):
+        """increasing/decreasing on ema_cross measure the EMA's own trend (is the
+        average itself rising?), not price's position relative to it — otherwise
+        "crossing above a rising EMA" is unbuildable (crossing already answers the
+        position question; increasing needs to answer a different one)."""
+        condition = {"timeframe": "FIVE_MINUTE", "period": 50, "operator": "increasing"}
+        indicators = {"FIVE_MINUTE_price": 105.0, "FIVE_MINUTE_ema_50": 100.0}
+        assert evaluator._get_indicator_value("ema_cross", condition, indicators) == pytest.approx(100.0)
+
+    def test_ema_cross_decreasing_operator_returns_raw_ema(self, evaluator):
+        condition = {"timeframe": "FIVE_MINUTE", "period": 50, "operator": "decreasing"}
+        indicators = {"FIVE_MINUTE_price": 105.0, "FIVE_MINUTE_ema_50": 100.0}
+        assert evaluator._get_indicator_value("ema_cross", condition, indicators) == pytest.approx(100.0)
+
+    def test_ema_cross_other_operators_unaffected(self, evaluator):
+        """Regression: greater_than / crossing_* / no-operator still get price - EMA."""
+        condition = {"timeframe": "FIVE_MINUTE", "period": 50, "operator": "greater_than"}
+        indicators = {"FIVE_MINUTE_price": 105.0, "FIVE_MINUTE_ema_50": 100.0}
+        assert evaluator._get_indicator_value("ema_cross", condition, indicators) == pytest.approx(5.0)
+
+    def test_sma_cross_increasing_operator_returns_raw_sma(self, evaluator):
+        condition = {"timeframe": "FIVE_MINUTE", "period": 20, "operator": "increasing"}
+        indicators = {"FIVE_MINUTE_price": 95.0, "FIVE_MINUTE_sma_20": 100.0}
+        assert evaluator._get_indicator_value("sma_cross", condition, indicators) == pytest.approx(100.0)
+
+    def test_sma_cross_decreasing_operator_returns_raw_sma(self, evaluator):
+        condition = {"timeframe": "FIVE_MINUTE", "period": 20, "operator": "decreasing"}
+        indicators = {"FIVE_MINUTE_price": 95.0, "FIVE_MINUTE_sma_20": 100.0}
+        assert evaluator._get_indicator_value("sma_cross", condition, indicators) == pytest.approx(100.0)
+
+    def test_sma_cross_other_operators_unaffected(self, evaluator):
+        condition = {"timeframe": "FIVE_MINUTE", "period": 20, "operator": "crossing_above"}
+        indicators = {"FIVE_MINUTE_price": 95.0, "FIVE_MINUTE_sma_20": 100.0}
+        assert evaluator._get_indicator_value("sma_cross", condition, indicators) == pytest.approx(-5.0)
+
     def test_stochastic(self, evaluator):
         condition = {"timeframe": "FIVE_MINUTE", "period": 14}
         indicators = {"FIVE_MINUTE_stoch_k_14_3": 75.0}
@@ -935,6 +970,16 @@ class TestGetPreviousIndicatorValue:
         condition = {"timeframe": "FIVE_MINUTE", "period": 20}
         indicators = {"prev_FIVE_MINUTE_price": 102.0, "prev_FIVE_MINUTE_sma_20": 100.0}
         assert evaluator._get_previous_indicator_value("sma_cross", condition, indicators) == pytest.approx(2.0)
+
+    def test_previous_ema_cross_increasing_operator_returns_raw_ema(self, evaluator):
+        condition = {"timeframe": "FIVE_MINUTE", "period": 50, "operator": "increasing"}
+        indicators = {"prev_FIVE_MINUTE_price": 98.0, "prev_FIVE_MINUTE_ema_50": 100.0}
+        assert evaluator._get_previous_indicator_value("ema_cross", condition, indicators) == pytest.approx(100.0)
+
+    def test_previous_sma_cross_decreasing_operator_returns_raw_sma(self, evaluator):
+        condition = {"timeframe": "FIVE_MINUTE", "period": 20, "operator": "decreasing"}
+        indicators = {"prev_FIVE_MINUTE_price": 102.0, "prev_FIVE_MINUTE_sma_20": 100.0}
+        assert evaluator._get_previous_indicator_value("sma_cross", condition, indicators) == pytest.approx(100.0)
 
     def test_previous_stochastic(self, evaluator):
         condition = {"timeframe": "FIVE_MINUTE", "period": 14}
