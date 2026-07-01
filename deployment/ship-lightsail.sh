@@ -43,12 +43,23 @@ git fetch origin --tags && git pull --ff-only origin main && \
 bash deployment/activate-frontend-release.sh '$VERSION'"
 
 if [ "$MODE" = "--backend" ]; then
+    echo "Stopping backend before migrating (never migrate against a running process)..."
     ssh "$SSH_TARGET" 'if systemctl is-enabled --quiet zenithgrid-web.service && \
         systemctl is-enabled --quiet zenithgrid-trader.service; then
-        sudo systemctl restart zenithgrid-trader.service
-        sudo systemctl restart zenithgrid-web.service
+        sudo systemctl stop zenithgrid-trader.service zenithgrid-web.service
     else
-        sudo systemctl restart zenithgrid.service
+        sudo systemctl stop zenithgrid.service
+    fi'
+
+    echo "Backing up database and running migrations..."
+    ssh "$SSH_TARGET" 'cd ~/ZenithGrid && backend/venv/bin/python3 update.py --migrate-only --yes'
+
+    echo "Starting backend..."
+    ssh "$SSH_TARGET" 'if systemctl is-enabled --quiet zenithgrid-web.service && \
+        systemctl is-enabled --quiet zenithgrid-trader.service; then
+        sudo systemctl start zenithgrid-trader.service zenithgrid-web.service
+    else
+        sudo systemctl start zenithgrid.service
     fi'
 fi
 

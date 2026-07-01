@@ -68,7 +68,12 @@ def test_postgres_backup_uses_pg_dump_not_sqlite_file(tmp_path, monkeypatch):
     assert "postgresql://zg:secret@127.0.0.1:5432/zenithgrid" in commands[0][0]
 
 
-def test_run_migrations_only_runs_changed_migration_files(tmp_path, monkeypatch):
+def test_run_migrations_runs_every_compatible_migration_file(tmp_path, monkeypatch):
+    """Migrations are idempotent (see CLAUDE.md), so every update runs the full
+    compatible set rather than trying to infer which ones "changed" from a git
+    diff — that inference is only as good as the diff it's based on, and any
+    gap in it permanently strands an install behind (a real one was found this
+    way: migration 098 silently never ran on an existing dev database)."""
     update = load_update_module()
     project = make_project(tmp_path)
     (project / "backend" / "trading.db").write_text("db", encoding="utf-8")
@@ -83,12 +88,13 @@ def test_run_migrations_only_runs_changed_migration_files(tmp_path, monkeypatch)
 
     monkeypatch.setattr(update, "run_command", fake_run_command)
 
-    assert update.run_migrations(
-        project,
-        changed_files=["backend/migrations/002_new.py", "backend/app/main.py"],
-    ) is True
+    assert update.run_migrations(project) is True
 
-    assert commands == [f"{project / 'backend' / 'venv' / 'bin' / 'python'} migrations/002_new.py"]
+    venv_python = project / 'backend' / 'venv' / 'bin' / 'python'
+    assert commands == [
+        f"{venv_python} migrations/001_old.py",
+        f"{venv_python} migrations/002_new.py",
+    ]
 
 
 def test_run_migrations_skips_sqlite_only_migrations_for_postgres(tmp_path, monkeypatch):
@@ -108,13 +114,7 @@ def test_run_migrations_skips_sqlite_only_migrations_for_postgres(tmp_path, monk
 
     monkeypatch.setattr(update, "run_command", fake_run_command)
 
-    assert update.run_migrations(
-        project,
-        changed_files=[
-            "backend/migrations/001_sqlite_only.py",
-            "backend/migrations/002_dual.py",
-        ],
-    ) is True
+    assert update.run_migrations(project) is True
 
     assert commands == [f"{project / 'backend' / 'venv' / 'bin' / 'python'} migrations/002_dual.py"]
 
@@ -130,4 +130,4 @@ def test_run_migrations_returns_false_when_any_migration_fails(tmp_path, monkeyp
 
     monkeypatch.setattr(update, "run_command", fake_run_command)
 
-    assert update.run_migrations(project, changed_files=["backend/migrations/001_new.py"]) is False
+    assert update.run_migrations(project) is False
