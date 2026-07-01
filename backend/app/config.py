@@ -117,6 +117,20 @@ class Settings(BaseSettings):
     # Giphy API (for chat GIF support)
     giphy_api_key: str = ""
 
+    # Email Configuration
+    # Options: none, ses, smtp. "ses" preserves the historical production default.
+    email_provider: str = "ses"
+    email_from_email: str = ""
+    email_from_name: str = "ZenithGrid"
+
+    # SMTP Configuration (useful for home installs with Gmail/Outlook/Fastmail/etc.)
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_username: str = ""
+    smtp_password: str = ""
+    smtp_use_tls: bool = True
+    smtp_use_ssl: bool = False
+
     # Email / SES Configuration
     ses_region: str = "us-east-1"
     ses_sender_email: str = ""  # Must be set in .env (e.g. noreply@yourdomain.com)

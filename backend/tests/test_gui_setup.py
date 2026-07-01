@@ -28,6 +28,16 @@ def test_gui_admin_offers_startup_service_installation():
     assert "state.install_services" in html
 
 
+def test_gui_settings_offer_email_delivery_options():
+    html = INDEX_HTML.read_text()
+
+    assert 'id="emailProvider"' in html
+    assert 'value="none"' in html
+    assert 'value="smtp"' in html
+    assert 'value="ses"' in html
+    assert "cfg.email_provider=state.email_provider" in html
+
+
 def test_gui_installs_missing_python_dependencies_before_configure():
     fake_setup = Mock()
     fake_setup.check_venv_exists.return_value = True
@@ -105,6 +115,41 @@ def test_generate_env_file_preserves_existing_ai_keys_on_rerun(tmp_path):
     assert "OPENAI_API_KEY=existing-openai" in env_content
     assert "GEMINI_API_KEY=existing-gemini" in env_content
     assert "GROK_API_KEY=existing-grok" in env_content
+
+
+def test_generate_env_file_defaults_email_to_local_only(tmp_path):
+    project_root = tmp_path
+    (project_root / "backend").mkdir()
+
+    assert setup.generate_env_file(project_root, {"database_url": "sqlite+aiosqlite:///./trading.db"})
+
+    env_content = (project_root / "backend" / ".env").read_text()
+    assert "EMAIL_PROVIDER=none" in env_content
+    assert "FRONTEND_URL=http://localhost:5173" in env_content
+    assert "SES_ENABLED=false" in env_content
+
+
+def test_generate_env_file_writes_smtp_settings(tmp_path):
+    project_root = tmp_path
+    (project_root / "backend").mkdir()
+
+    assert setup.generate_env_file(project_root, {
+        "database_url": "sqlite+aiosqlite:///./trading.db",
+        "email_provider": "smtp",
+        "frontend_url": "http://localhost:5173",
+        "email_from_email": "alerts@example.com",
+        "smtp_host": "smtp.example.com",
+        "smtp_port": "587",
+        "smtp_username": "alerts@example.com",
+        "smtp_password": "app-password",
+    })
+
+    env_content = (project_root / "backend" / ".env").read_text()
+    assert "EMAIL_PROVIDER=smtp" in env_content
+    assert "EMAIL_FROM_EMAIL=alerts@example.com" in env_content
+    assert "SMTP_HOST=smtp.example.com" in env_content
+    assert "SMTP_USERNAME=alerts@example.com" in env_content
+    assert "SMTP_PASSWORD=app-password" in env_content
 
 
 def _create_minimal_accounts_schema(project_root):

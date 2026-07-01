@@ -1,13 +1,17 @@
 """
-Email Service - Send transactional emails via Amazon SES
+Email Service - Send transactional emails via configured transport.
 
-Uses boto3 SDK (HTTPS API calls, no SMTP needed).
+Supports Amazon SES (HTTPS API calls, no SMTP needed), SMTP for home installs,
+and an explicit "none" provider for local-only setups.
 Auth via explicit IAM-user credentials from settings (.env) when set, else
 boto3's default credential chain (instance role). See _get_ses_client().
 Brand values (name, tagline, copyright) loaded from brand_service.
 """
 
 import logging
+import smtplib
+import ssl
+from email.utils import formataddr
 
 import boto3
 from botocore.exceptions import ClientError
@@ -35,6 +39,72 @@ def _get_ses_client():
             aws_secret_access_key=settings.aws_secret_access_key,
         )
     return boto3.client("ses", region_name=settings.ses_region)
+
+
+def _email_provider() -> str:
+    """Return normalized email provider, preserving SES_ENABLED compatibility."""
+    provider = (getattr(settings, "email_provider", "") or "").strip().lower()
+    if provider:
+        if provider == "disabled":
+            return "none"
+        return provider
+    return "ses" if getattr(settings, "ses_enabled", True) else "none"
+
+
+def _email_enabled() -> bool:
+    """Return whether outbound email should be attempted."""
+    provider = _email_provider()
+    if provider == "none":
+        return False
+    if provider == "ses" and not getattr(settings, "ses_enabled", True):
+        return False
+    return True
+
+
+def _sender_email() -> str:
+    """Return the configured sender email address."""
+    return (
+        getattr(settings, "email_from_email", "")
+        or getattr(settings, "ses_sender_email", "")
+    )
+
+
+def _sender_header() -> str:
+    """Return a display-name formatted sender header."""
+    sender = _sender_email()
+    name = getattr(settings, "email_from_name", "") or _brand()["shortName"]
+    return formataddr((name, sender)) if name and sender else sender
+
+
+def _smtp_send_message(message, recipients: list[str]) -> bool:
+    """Send a MIME message through an SMTP server."""
+    host = getattr(settings, "smtp_host", "")
+    port = int(getattr(settings, "smtp_port", 587) or 587)
+    username = getattr(settings, "smtp_username", "")
+    password = getattr(settings, "smtp_password", "")
+    use_ssl = bool(getattr(settings, "smtp_use_ssl", False))
+    use_tls = bool(getattr(settings, "smtp_use_tls", True))
+    sender = _sender_email()
+
+    if not host:
+        raise RuntimeError("SMTP_HOST is required when EMAIL_PROVIDER=smtp")
+    if not sender:
+        raise RuntimeError("EMAIL_FROM_EMAIL is required when EMAIL_PROVIDER=smtp")
+
+    context = ssl.create_default_context()
+    if use_ssl:
+        smtp = smtplib.SMTP_SSL(host, port, timeout=20, context=context)
+    else:
+        smtp = smtplib.SMTP(host, port, timeout=20)
+    with smtp:
+        smtp.ehlo()
+        if use_tls and not use_ssl:
+            smtp.starttls(context=context)
+            smtp.ehlo()
+        if username:
+            smtp.login(username, password)
+        smtp.send_message(message, from_addr=sender, to_addrs=recipients)
+    return True
 
 
 def _brand():
@@ -73,8 +143,8 @@ def send_verification_email(
     verification_code: str = ""
 ) -> bool:
     """Send email verification link + code to new user."""
-    if not settings.ses_enabled:
-        logger.warning("SES disabled, skipping verification email to %s", to)
+    if not _email_enabled():
+        logger.warning("Email disabled, skipping verification email to %s", to)
         return False
 
     b = _brand()
@@ -139,8 +209,8 @@ def send_verification_email(
 
 def send_password_reset_email(to: str, reset_url: str, display_name: str) -> bool:
     """Send password reset link."""
-    if not settings.ses_enabled:
-        logger.warning("SES disabled, skipping password reset email to %s", to)
+    if not _email_enabled():
+        logger.warning("Email disabled, skipping password reset email to %s", to)
         return False
 
     b = _brand()
@@ -189,8 +259,8 @@ def send_mfa_verification_email(
     to: str, code: str, link_url: str, display_name: str
 ) -> bool:
     """Send MFA verification email with 6-digit code and clickable link."""
-    if not settings.ses_enabled:
-        logger.warning("SES disabled, skipping MFA verification email to %s", to)
+    if not _email_enabled():
+        logger.warning("Email disabled, skipping MFA verification email to %s", to)
         return False
 
     b = _brand()
@@ -262,10 +332,10 @@ def send_report_email(
     Send a report email with optional PDF attachment, CC recipients,
     and CID-embedded inline images.
 
-    Uses SES send_raw_email for MIME multipart support.
+    Uses the configured transport's raw MIME support.
     """
-    if not settings.ses_enabled:
-        logger.warning("SES disabled, skipping report email to %s", to)
+    if not _email_enabled():
+        logger.warning("Email disabled, skipping report email to %s", to)
         return False
 
     from email.mime.application import MIMEApplication
@@ -276,7 +346,7 @@ def send_report_email(
     try:
         msg = MIMEMultipart("mixed")
         msg["Subject"] = subject
-        msg["From"] = settings.ses_sender_email
+        msg["From"] = _sender_header()
         msg["To"] = to
         if cc:
             msg["Cc"] = ", ".join(cc)
@@ -312,13 +382,17 @@ def send_report_email(
         # All recipients (To + Cc)
         all_recipients = [to] + (cc or [])
 
-        client = _get_ses_client()
-        response = client.send_raw_email(
-            Source=settings.ses_sender_email,
-            Destinations=all_recipients,
-            RawMessage={"Data": msg.as_string()},
-        )
-        message_id = response.get("MessageId", "unknown")
+        if _email_provider() == "smtp":
+            _smtp_send_message(msg, all_recipients)
+            message_id = "smtp"
+        else:
+            client = _get_ses_client()
+            response = client.send_raw_email(
+                Source=_sender_email(),
+                Destinations=all_recipients,
+                RawMessage={"Data": msg.as_string()},
+            )
+            message_id = response.get("MessageId", "unknown")
         logger.info(
             "Report email sent to %s (cc: %s, MessageId: %s)",
             to, cc, message_id,
@@ -352,8 +426,8 @@ def send_invitation_email(
     The link is one-time, expires in 7 days, and requires authentication
     as the invited email address before it can be accepted.
     """
-    if not settings.ses_enabled:
-        logger.warning("SES disabled, skipping invitation email to %s", to)
+    if not _email_enabled():
+        logger.warning("Email disabled, skipping invitation email to %s", to)
         return False
 
     b = _brand()
@@ -641,9 +715,9 @@ def send_speculative_calibration_email(
     `proposal is None` the email body is byte-identical to the
     Claude-only version — the proposal block renders as empty string.
     """
-    if not settings.ses_enabled:
+    if not _email_enabled():
         logger.warning(
-            "SES disabled, skipping speculative calibration email to %s", to,
+            "Email disabled, skipping speculative calibration email to %s", to,
         )
         return False
 
@@ -663,11 +737,29 @@ def send_speculative_calibration_email(
 
 
 def _send_email(to: str, subject: str, html_body: str, text_body: str) -> bool:
-    """Send an email via SES. Returns True on success."""
+    """Send a simple HTML/text email via the configured provider."""
+    from email.mime.multipart import MIMEMultipart
+    from email.mime.text import MIMEText
+
+    if not _email_enabled():
+        logger.warning("Email disabled, skipping email to %s", to)
+        return False
+
     try:
+        if _email_provider() == "smtp":
+            msg = MIMEMultipart("alternative")
+            msg["Subject"] = subject
+            msg["From"] = _sender_header()
+            msg["To"] = to
+            msg.attach(MIMEText(text_body, "plain", "utf-8"))
+            msg.attach(MIMEText(html_body, "html", "utf-8"))
+            _smtp_send_message(msg, [to])
+            logger.info("Email sent to %s via SMTP", to)
+            return True
+
         client = _get_ses_client()
         response = client.send_email(
-            Source=settings.ses_sender_email,
+            Source=_sender_email(),
             Destination={"ToAddresses": [to]},
             Message={
                 "Subject": {"Data": subject, "Charset": "UTF-8"},
