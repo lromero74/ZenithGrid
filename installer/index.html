@@ -81,46 +81,77 @@ function renderStepper(){
 const views = {
   0: async () => {
     setHint(''); el('next').textContent='Continue';
-    const r = await (await api('/api/check')).json();
+    const r = state.check || await (await api('/api/check')).json();
     state.check = r;
-    const allGood = r.python_ok && r.npm && r.redis_running;
+    const isMac = r.os === 'darwin';
+    const brewOk = !isMac || r.homebrew_installed;
+    const allGood = r.python_ok && brewOk && r.npm && r.redis_running;
     return `<div class="step-enter">
       <h2 class="text-2xl font-bold text-white mb-1">Welcome 👋</h2>
-      <p class="text-slate-400 mb-6 text-sm">Let's get ZenithGrid running on your machine. First, a quick check of what you have.</p>
+      <p class="text-slate-400 mb-6 text-sm">Let's get ZenithGrid running on your machine. Here's what was found — click Continue to install anything that's missing.</p>
       <div class="grid sm:grid-cols-2 gap-3">
         <div class="bg-slate-800/50 rounded-xl p-4">${badge(r.python_ok,`Python ${esc(r.python)}`)}
-          <div class="text-xs text-slate-500 mt-1">${r.python_ok?'Ready':'Need Python 3.10+'}</div></div>
+          <div class="text-xs text-slate-500 mt-1">${r.python_ok?'Ready':'Need Python 3.10+ — install via brew install python@3.12'}</div></div>
+        ${isMac?`<div class="bg-slate-800/50 rounded-xl p-4">${badge(brewOk,'Homebrew')}
+          <div class="text-xs text-slate-500 mt-1">${brewOk?'Ready':'Will install on the next step'}</div></div>`:''}
         <div class="bg-slate-800/50 rounded-xl p-4">${badge(r.npm,'Node / npm')}
-          <div class="text-xs text-slate-500 mt-1">${r.npm?'Ready':'Install Node.js to build the UI'}</div></div>
+          <div class="text-xs text-slate-500 mt-1">${r.npm?'Ready':'Will install on the next step'}</div></div>
         <div class="bg-slate-800/50 rounded-xl p-4">${badge(r.git,'Git')}
           <div class="text-xs text-slate-500 mt-1">${r.git?'Ready':'Optional'}</div></div>
         <div class="bg-slate-800/50 rounded-xl p-4">${badge(r.redis_running,'Redis')}
-          <div class="text-xs text-slate-500 mt-1">${r.redis_running?'Ready':(r.redis_installed?'Installed, not running':'Required runtime')}</div></div>
+          <div class="text-xs text-slate-500 mt-1">${r.redis_running?'Ready':(r.redis_installed?'Installed, not running':'Will install on the next step')}</div></div>
       </div>
-      ${allGood?'':'<p class="text-amber-400/90 text-xs mt-4">Install the missing prerequisites above, then re-run the wizard.</p>'}</div>`;
+      ${!r.python_ok?'<p class="text-red-400/90 text-xs mt-4">Python 3.10+ is required and cannot be auto-installed from here. Run <code class="bg-slate-800 px-1 rounded">brew install python@3.12</code> in your terminal, then re-run the wizard.</p>':
+        allGood?'<p class="text-emerald-400/90 text-xs mt-4">Everything looks good — click Continue.</p>':
+        '<p class="text-slate-500 text-xs mt-4">Missing tools will be installed on the next step.</p>'}</div>`;
   },
   1: async () => {
-    el('next').textContent='Continue';
+    el('next').textContent = 'Continue';
+    // Always refresh check so newly-installed tools are reflected
+    state.check = await (await api('/api/check')).json();
+    const sys = state.check;
     const ss = state.serverState || {};
+    const isMac = sys.os === 'darwin';
+
+    // System tools
+    const brewDone = !isMac || !!sys.homebrew_installed || !!state.did_brew;
+    const nodeDone = !!sys.npm || !!state.did_node;
+    const needsBrew = isMac && !brewDone;
+    const needsNode = !nodeDone;
+    const showSys = needsBrew || needsNode;
+
+    // Application deps — persist across rerenders
     if (ss.deps_installed) state.did_pip = true;
     if (ss.redis_running) state.did_redis = true;
     if (ss.node_modules) state.did_npm = true;
-    const pipDone = !!ss.deps_installed, redisDone = !!ss.redis_running, npmDone = !!ss.node_modules;
+    const pipDone = !!state.did_pip;
+    const redisDone = !!state.did_redis;
+    const npmDone = !!state.did_npm;
+
     return `<div class="step-enter">
       <h2 class="text-2xl font-bold text-white mb-1">Dependencies</h2>
-      <p class="text-slate-400 mb-5 text-sm">Installing Python packages, Redis, and the frontend. This can take a few minutes.</p>
-      <div class="space-y-3 mb-4">
-        <button id="pipBtn" onclick="runStream('/api/install-python','pip',this)" ${pipDone?'disabled':''} class="w-full text-left px-4 py-3 rounded-xl bg-slate-800/50 hover:bg-slate-800 transition flex items-center justify-between">
+      <p class="text-slate-400 mb-4 text-sm">Everything ZenithGrid needs to run. Click each button in order — on a fresh machine this takes a few minutes.</p>
+      ${showSys ? '<p class="text-amber-400/80 text-xs mb-4">⚠ Password prompts will appear in the <strong>terminal window</strong> where you started the wizard.</p>' : ''}
+      <div class="space-y-2 mb-4">
+        ${showSys ? `<p class="text-[10px] text-slate-500 uppercase tracking-wider font-semibold mb-1">System Tools</p>
+        ${needsBrew ? `<button id="brewBtn" onclick="runStreamAndRefresh('/api/install-homebrew','brew',this)" class="w-full text-left px-4 py-3 rounded-xl bg-slate-800/50 hover:bg-slate-800 transition flex items-center justify-between">
+          <span class="text-sm font-medium">🍺 Homebrew <span class="text-slate-500">(macOS package manager)</span></span>
+          <span id="brewState" class="text-xs text-slate-500">click to install</span></button>` : ''}
+        ${needsNode ? `<button id="nodeBtn" onclick="runStreamAndRefresh('/api/install-node','node',this)" ${!brewDone ? 'disabled' : ''} class="w-full text-left px-4 py-3 rounded-xl bg-slate-800/50 hover:bg-slate-800 transition flex items-center justify-between disabled:opacity-40 disabled:cursor-not-allowed">
+          <span class="text-sm font-medium">🟢 Node.js / npm <span class="text-slate-500">(frontend build tool)</span></span>
+          <span id="nodeState" class="text-xs ${!brewDone ? 'text-slate-600' : 'text-slate-500'}">${!brewDone ? '(install Homebrew first)' : 'click to install'}</span></button>` : ''}
+        <p class="text-[10px] text-slate-500 uppercase tracking-wider font-semibold mb-1 mt-3">Application Dependencies</p>` : ''}
+        <button id="pipBtn" onclick="runStream('/api/install-python','pip',this)" ${pipDone ? 'disabled' : ''} class="w-full text-left px-4 py-3 rounded-xl bg-slate-800/50 hover:bg-slate-800 transition flex items-center justify-between">
           <span class="text-sm font-medium">① Python packages <span class="text-slate-500">(backend)</span></span>
-          <span id="pipState" class="text-xs ${pipDone?'text-emerald-400':'text-slate-500'}">${pipDone?'✓ done':'click to install'}</span></button>
-        <button id="redisBtn" onclick="runStream('/api/install-redis','redis',this)" ${redisDone?'disabled':''} class="w-full text-left px-4 py-3 rounded-xl bg-slate-800/50 hover:bg-slate-800 transition flex items-center justify-between">
-          <span class="text-sm font-medium">② Redis <span class="text-slate-500">(runtime)</span></span>
-          <span id="redisState" class="text-xs ${redisDone?'text-emerald-400':'text-slate-500'}">${redisDone?'✓ done':'click to install/start'}</span></button>
-        <button id="npmBtn" onclick="runStream('/api/install-frontend','npm',this)" ${npmDone?'disabled':''} class="w-full text-left px-4 py-3 rounded-xl bg-slate-800/50 hover:bg-slate-800 transition flex items-center justify-between">
-          <span class="text-sm font-medium">③ Frontend <span class="text-slate-500">(UI)</span></span>
-          <span id="npmState" class="text-xs ${npmDone?'text-emerald-400':'text-slate-500'}">${npmDone?'✓ done':'click to install'}</span></button>
+          <span id="pipState" class="text-xs ${pipDone ? 'text-emerald-400' : 'text-slate-500'}">${pipDone ? '✓ done' : 'click to install'}</span></button>
+        <button id="redisBtn" onclick="runStream('/api/install-redis','redis',this)" ${redisDone ? 'disabled' : ''} class="w-full text-left px-4 py-3 rounded-xl bg-slate-800/50 hover:bg-slate-800 transition flex items-center justify-between">
+          <span class="text-sm font-medium">② Redis <span class="text-slate-500">(runtime cache)</span></span>
+          <span id="redisState" class="text-xs ${redisDone ? 'text-emerald-400' : 'text-slate-500'}">${redisDone ? '✓ done' : 'click to install/start'}</span></button>
+        <button id="npmBtn" onclick="runStream('/api/install-frontend','npm',this)" ${npmDone ? 'disabled' : ''} class="w-full text-left px-4 py-3 rounded-xl bg-slate-800/50 hover:bg-slate-800 transition flex items-center justify-between">
+          <span class="text-sm font-medium">③ Frontend packages <span class="text-slate-500">(UI)</span></span>
+          <span id="npmState" class="text-xs ${npmDone ? 'text-emerald-400' : 'text-slate-500'}">${npmDone ? '✓ done' : 'click to install'}</span></button>
       </div>
-      <pre id="log" class="log font-mono text-[11px] leading-relaxed text-emerald-300/80 bg-black/40 rounded-xl p-4 h-44 overflow-auto whitespace-pre-wrap"></pre></div>`;
+      <pre id="log" class="log font-mono text-[11px] leading-relaxed text-emerald-300/80 bg-black/40 rounded-xl p-4 h-40 overflow-auto whitespace-pre-wrap"></pre></div>`;
   },
   2: async () => `<div class="step-enter">
     <h2 class="text-2xl font-bold text-white mb-1">Database</h2>
@@ -212,25 +243,39 @@ async function rerender(){
   el('next').style.visibility = i===5?'hidden':'visible';
 }
 
-function runStream(url, key, btn){
+function runStream(url, key, btn, onDone){
   el(key+'State').textContent='installing…'; btn.disabled=true;
   const log = el('log'); const ev = new EventSource(url+'?token='+TOKEN);
   ev.addEventListener('log', e=>{ log.textContent += JSON.parse(e.data)+'\n'; log.scrollTop=log.scrollHeight; });
-  ev.addEventListener('done', ()=>{ el(key+'State').innerHTML='<span class="text-emerald-400">✓ done</span>'; ev.close(); state['did_'+key]=true; });
-  ev.addEventListener('error', e=>{ el(key+'State').innerHTML='<span class="text-red-400">failed</span>'; btn.disabled=false; ev.close(); });
+  ev.addEventListener('done', ()=>{
+    el(key+'State').innerHTML='<span class="text-emerald-400">✓ done</span>';
+    ev.close(); state['did_'+key]=true; if(onDone) onDone();
+  });
+  ev.addEventListener('error', ()=>{ el(key+'State').innerHTML='<span class="text-red-400">failed — check the log above</span>'; btn.disabled=false; ev.close(); });
+}
+// Re-fetches /api/check after install so the next button in the step reflects new tools
+function runStreamAndRefresh(url, key, btn){
+  runStream(url, key, btn, ()=>{ state.check=null; rerender(); });
 }
 
 async function loadInitialState() {
   try {
-    const r = await (await api('/api/state')).json();
-    state.serverState = r;
-    if (r.env_exists) {
-      i = 4;  // env + DB already configured; only admin creation remains
-    } else if (r.deps_installed && r.redis_running && r.node_modules) {
-      i = 2;  // all deps done; start at Database choice
-    } else if (r.venv_exists || r.redis_running || r.node_modules) {
-      i = 1;  // partial deps; Dependencies step with auto-marks
+    const [stateR, checkR] = await Promise.all([
+      api('/api/state').then(r => r.json()),
+      api('/api/check').then(r => r.json()),
+    ]);
+    state.serverState = stateR;
+    state.check = checkR;
+    const isMac = checkR.os === 'darwin';
+    const sysOk = (!isMac || checkR.homebrew_installed) && checkR.npm;
+    if (stateR.env_exists) {
+      i = 4;  // already configured — just create admin
+    } else if (sysOk && stateR.deps_installed && stateR.redis_running && stateR.node_modules) {
+      i = 2;  // all deps done
+    } else if (stateR.venv_exists || stateR.redis_running || stateR.node_modules) {
+      i = 1;  // partial deps — resume from Dependencies step
     }
+    // fresh machine (nothing done yet) → stay on Welcome (i=0)
   } catch (_) { /* network error — start from Welcome */ }
   rerender();
 }
@@ -239,6 +284,21 @@ el('back').onclick = ()=>{ if(i>0){ i--; rerender(); } };
 el('next').onclick = async ()=>{
   // per-step validation / actions
   if(i===0 && !(state.check?.python_ok)) return;
+  if(i===1){
+    const sys = state.check || {};
+    const ss = state.serverState || {};
+    const isMac = sys.os === 'darwin';
+    const brewOk = !isMac || !!sys.homebrew_installed || !!state.did_brew;
+    const nodeOk = !!sys.npm || !!state.did_node;
+    const pipOk = !!(ss.deps_installed || state.did_pip);
+    const redisOk = !!(ss.redis_running || state.did_redis);
+    const npmOk = !!(ss.node_modules || state.did_npm);
+    if(!brewOk||!nodeOk||!pipOk||!redisOk||!npmOk){
+      setHint('Complete all steps above before continuing.');
+      return;
+    }
+    setHint('');
+  }
   if(i===2 && state.db_backend==='postgres'){ const u=el('pgurl')?.value?.trim(); if(!u) return; state.database_url=u; }
   if(i===3){
     state.coinbase_key_name=el('cbkey').value.trim();
