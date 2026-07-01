@@ -5,6 +5,12 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.18.1] - 2026-06-30
+
+### Fixed
+- **The browser setup wizard now collects complete Coinbase credentials.** `setup.py --gui` asks for both the Coinbase API key name and private key, validates that they are provided together, and stores them on the initial account when the admin user is created.
+- **The browser setup wizard installs missing backend dependencies before database/admin setup.** If required packages such as `cryptography` are not installed yet, the wizard now installs backend requirements before generating `.env` or creating the admin user, avoiding the previous `No module named 'cryptography'` failure.
+
 ## [v3.18.0] - 2026-06-30
 
 ### Added

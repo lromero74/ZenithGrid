@@ -40,6 +40,47 @@ def _venv_python():
     return str(setup.get_venv_python(PROJECT_ROOT))
 
 
+def _ensure_python_dependencies_installed():
+    import setup
+    if not setup.check_venv_exists(PROJECT_ROOT):
+        if not setup.create_venv(PROJECT_ROOT):
+            raise RuntimeError("Could not create Python virtual environment")
+
+    missing = setup.get_missing_packages(PROJECT_ROOT)
+    if missing and not setup.install_dependencies(PROJECT_ROOT):
+        raise RuntimeError("Could not install required Python packages")
+
+
+def _create_admin_from_body(body):
+    import setup
+    _ensure_python_dependencies_installed()
+
+    coinbase_key_name = (body.get("coinbase_key_name") or "").strip()
+    coinbase_private_key = (body.get("coinbase_private_key") or "").strip()
+    if (coinbase_key_name and not coinbase_private_key) or (coinbase_private_key and not coinbase_key_name):
+        raise ValueError("Coinbase API key name and private key must both be provided")
+
+    uid = setup.create_admin_user(
+        PROJECT_ROOT, body["email"], body["password"], body.get("display_name"),
+    )
+    if not uid:
+        return None
+
+    setup.seed_rbac_defaults(PROJECT_ROOT, uid)
+    setup.seed_coin_categorizations(PROJECT_ROOT, uid)
+    setup.create_paper_trading_account(PROJECT_ROOT, uid)
+
+    if coinbase_key_name:
+        setup.create_coinbase_account(
+            PROJECT_ROOT,
+            uid,
+            coinbase_key_name,
+            coinbase_private_key.replace("\\n", "\n"),
+        )
+
+    return uid
+
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -150,6 +191,7 @@ class Handler(BaseHTTPRequestHandler):
             if backend == "sqlite":
                 config.setdefault("database_url", "sqlite+aiosqlite:///./trading.db")
             try:
+                _ensure_python_dependencies_installed()
                 setup.generate_env_file(PROJECT_ROOT, config)
                 ok = setup.initialize_database(
                     PROJECT_ROOT,
@@ -159,13 +201,8 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as e:  # noqa: BLE001
                 return self._json(500, {"ok": False, "message": str(e)})
         if path == "/api/admin":
-            import setup
             try:
-                uid = setup.create_admin_user(
-                    PROJECT_ROOT, body["email"], body["password"], body.get("display_name"),
-                )
-                if uid:
-                    setup.seed_rbac_defaults(PROJECT_ROOT, uid)
+                uid = _create_admin_from_body(body)
                 return self._json(200 if uid else 500, {"ok": bool(uid), "user_id": uid})
             except Exception as e:  # noqa: BLE001
                 return self._json(500, {"ok": False, "message": str(e)})
