@@ -29,13 +29,17 @@ def migrate(conn):
         else:
             logger.info("Migration 098: positions.tp_condition_armed already exists (SQLite), skipping")
 
-        # Retroactively arm open minimum-TP positions so they benefit immediately
+        # Retroactively arm open minimum-TP positions (new-style key OR legacy key)
         cursor.execute("""
             UPDATE positions
                SET tp_condition_armed = 1
              WHERE status = 'open'
                AND (tp_condition_armed IS NULL OR tp_condition_armed = 0)
-               AND json_extract(strategy_config_snapshot, '$.tp_mode') = 'minimum'
+               AND (
+                 json_extract(strategy_config_snapshot, '$.take_profit_mode') = 'minimum'
+                 OR (json_extract(strategy_config_snapshot, '$.take_profit_mode') IS NULL
+                     AND json_extract(strategy_config_snapshot, '$.min_profit_for_conditions') IS NOT NULL)
+               )
         """)
         armed_count = cursor.rowcount
         conn.commit()
@@ -50,13 +54,17 @@ def migrate(conn):
         conn.commit()
         logger.info("Migration 098: added trading.positions.tp_condition_armed (PostgreSQL)")
 
-        # Retroactively arm open minimum-TP positions
+        # Retroactively arm open minimum-TP positions (new-style key OR legacy key)
         cursor.execute("""
             UPDATE trading.positions
                SET tp_condition_armed = TRUE
              WHERE status = 'open'
                AND (tp_condition_armed IS NULL OR tp_condition_armed = FALSE)
-               AND strategy_config_snapshot->>'tp_mode' = 'minimum'
+               AND (
+                 strategy_config_snapshot->>'take_profit_mode' = 'minimum'
+                 OR (strategy_config_snapshot->>'take_profit_mode' IS NULL
+                     AND strategy_config_snapshot->>'min_profit_for_conditions' IS NOT NULL)
+               )
         """)
         armed_count = cursor.rowcount
         conn.commit()
