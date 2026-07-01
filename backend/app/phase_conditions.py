@@ -79,6 +79,44 @@ class PhaseConditionEvaluator:
         logger.warning(f"Unknown expression format: {type(expression)}")
         return (False, []) if capture_details else False
 
+    @staticmethod
+    def _substitute_crossing_operators(
+        expression: Union[Dict[str, Any], List[Dict[str, Any]]]
+    ) -> Union[Dict[str, Any], List[Dict[str, Any]]]:
+        """Return a deep copy of expression with crossing operators replaced by their
+        stateful equivalents: crossing_below → less_than, crossing_above → greater_than."""
+        import copy
+        expr = copy.deepcopy(expression)
+        op_map = {"crossing_below": "less_than", "crossing_above": "greater_than"}
+        if isinstance(expr, dict) and "groups" in expr:
+            for group in expr.get("groups", []):
+                for cond in group.get("conditions", []):
+                    cond["operator"] = op_map.get(cond.get("operator", ""), cond.get("operator"))
+        elif isinstance(expr, list):
+            for cond in expr:
+                cond["operator"] = op_map.get(cond.get("operator", ""), cond.get("operator"))
+        return expr
+
+    def evaluate_expression_as_state(
+        self,
+        expression: Union[Dict[str, Any], List[Dict[str, Any]]],
+        current_indicators: Dict[str, Any],
+        capture_details: bool = False,
+    ) -> Union[bool, tuple]:
+        """Evaluate an expression treating crossing conditions as stateful comparisons.
+
+        Used by the armed-TP path: once a crossing fired but profit was below the
+        minimum floor, subsequent cycles re-check whether the indicator is still on
+        the 'crossed' side without requiring a fresh crossing event.
+
+        crossing_below → less_than   (currently below threshold)
+        crossing_above → greater_than (currently above threshold)
+        """
+        stateful_expr = self._substitute_crossing_operators(expression)
+        return self.evaluate_expression(stateful_expr, current_indicators,
+                                        previous_indicators=None,
+                                        capture_details=capture_details)
+
     def _evaluate_grouped_expression(
         self,
         expression: Dict[str, Any],

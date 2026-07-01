@@ -1075,3 +1075,132 @@ class TestGetRequiredIndicators:
 
     def test_empty_conditions(self, evaluator):
         assert evaluator.get_required_indicators([]) == set()
+
+
+# ---------------------------------------------------------------------------
+# Tests for evaluate_expression_as_state (armed-TP path)
+# ---------------------------------------------------------------------------
+
+
+class TestEvaluateExpressionAsState:
+    """evaluate_expression_as_state replaces crossing operators with stateful checks.
+
+    crossing_below → less_than   (currently below threshold)
+    crossing_above → greater_than (currently above threshold)
+
+    No previous_indicators needed — this is purely a current-state check.
+    """
+
+    # ── Happy paths ───────────────────────────────────────────────────────────
+
+    def test_crossing_below_becomes_less_than(self, evaluator):
+        """crossing_below 70 fires when current RSI is below 70 (no prev needed)."""
+        conditions = [{"type": "rsi", "operator": "crossing_below", "value": 70, "timeframe": "FIVE_MINUTE"}]
+        indicators = {"FIVE_MINUTE_rsi_14": 65.0}
+        result = evaluator.evaluate_expression_as_state(conditions, indicators)
+        assert result is True
+
+    def test_crossing_above_becomes_greater_than(self, evaluator):
+        """crossing_above 30 fires when current RSI is above 30 (no prev needed)."""
+        conditions = [{"type": "rsi", "operator": "crossing_above", "value": 30, "timeframe": "FIVE_MINUTE"}]
+        indicators = {"FIVE_MINUTE_rsi_14": 35.0}
+        result = evaluator.evaluate_expression_as_state(conditions, indicators)
+        assert result is True
+
+    def test_crossing_below_false_when_above(self, evaluator):
+        """crossing_below 70 should be False when RSI is currently above 70."""
+        conditions = [{"type": "rsi", "operator": "crossing_below", "value": 70, "timeframe": "FIVE_MINUTE"}]
+        indicators = {"FIVE_MINUTE_rsi_14": 75.0}
+        result = evaluator.evaluate_expression_as_state(conditions, indicators)
+        assert result is False
+
+    def test_crossing_above_false_when_below(self, evaluator):
+        """crossing_above 30 should be False when RSI is currently below 30."""
+        conditions = [{"type": "rsi", "operator": "crossing_above", "value": 30, "timeframe": "FIVE_MINUTE"}]
+        indicators = {"FIVE_MINUTE_rsi_14": 25.0}
+        result = evaluator.evaluate_expression_as_state(conditions, indicators)
+        assert result is False
+
+    def test_bb_percent_crossing_below_stateful(self, evaluator):
+        """The actual armed-TP use case: BB% < 90 is True when BB% is 85."""
+        conditions = [{
+            "type": "bb_percent", "operator": "crossing_below",
+            "value": 90, "timeframe": "ONE_HOUR", "period": 20, "std_dev": 2,
+        }]
+        indicators = {
+            "ONE_HOUR_price": 85.0,
+            "ONE_HOUR_bb_upper_20_2": 100.0,
+            "ONE_HOUR_bb_lower_20_2": 0.0,
+        }
+        result = evaluator.evaluate_expression_as_state(conditions, indicators)
+        assert result is True
+
+    def test_bb_percent_crossing_below_stateful_false_when_overbought(self, evaluator):
+        """BB% currently above 90 → stateful check is False (no sell via armed path)."""
+        conditions = [{
+            "type": "bb_percent", "operator": "crossing_below",
+            "value": 90, "timeframe": "ONE_HOUR", "period": 20, "std_dev": 2,
+        }]
+        indicators = {
+            "ONE_HOUR_price": 95.0,
+            "ONE_HOUR_bb_upper_20_2": 100.0,
+            "ONE_HOUR_bb_lower_20_2": 0.0,
+        }
+        result = evaluator.evaluate_expression_as_state(conditions, indicators)
+        assert result is False
+
+    # ── capture_details ───────────────────────────────────────────────────────
+
+    def test_returns_details_when_requested(self, evaluator):
+        """capture_details=True returns (bool, list) tuple."""
+        conditions = [{"type": "rsi", "operator": "crossing_below", "value": 70, "timeframe": "FIVE_MINUTE"}]
+        indicators = {"FIVE_MINUTE_rsi_14": 65.0}
+        result, details = evaluator.evaluate_expression_as_state(conditions, indicators, capture_details=True)
+        assert result is True
+        assert isinstance(details, list)
+
+    # ── Does not mutate the original expression ────────────────────────────────
+
+    def test_original_expression_not_mutated(self, evaluator):
+        """_substitute_crossing_operators must not modify the original conditions in place."""
+        conditions = [{"type": "rsi", "operator": "crossing_below", "value": 70, "timeframe": "FIVE_MINUTE"}]
+        indicators = {"FIVE_MINUTE_rsi_14": 65.0}
+        evaluator.evaluate_expression_as_state(conditions, indicators)
+        assert conditions[0]["operator"] == "crossing_below"
+
+    # ── Non-crossing operators are passed through unchanged ───────────────────
+
+    def test_non_crossing_operators_unchanged(self, evaluator):
+        """Plain less_than operators still evaluate correctly in the state path."""
+        conditions = [{"type": "rsi", "operator": "less_than", "value": 70, "timeframe": "FIVE_MINUTE"}]
+        indicators = {"FIVE_MINUTE_rsi_14": 65.0}
+        result = evaluator.evaluate_expression_as_state(conditions, indicators)
+        assert result is True
+
+    # ── Grouped format ────────────────────────────────────────────────────────
+
+    def test_grouped_format_crossing_below(self, evaluator):
+        """Grouped expression format also gets operator substitution."""
+        expression = {
+            "groups": [{
+                "conditions": [{
+                    "type": "rsi", "operator": "crossing_below",
+                    "value": 70, "timeframe": "FIVE_MINUTE",
+                }],
+                "logic": "and",
+            }],
+            "groupLogic": "and",
+        }
+        indicators = {"FIVE_MINUTE_rsi_14": 65.0}
+        result = evaluator.evaluate_expression_as_state(expression, indicators)
+        assert result is True
+
+    # ── Edge cases ─────────────────────────────────────────────────────────────
+
+    def test_empty_expression(self, evaluator):
+        """Empty expression returns False without error."""
+        assert evaluator.evaluate_expression_as_state([], {}) is False
+
+    def test_none_expression(self, evaluator):
+        """None expression returns False without error."""
+        assert evaluator.evaluate_expression_as_state(None, {}) is False

@@ -5,6 +5,11 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.18.13] - 2026-07-01
+
+### Added
+- **Armed take-profit for BB% Recovery (minimum-TP) bots.** When a Bollinger-Band% crossing signal fires while the position's profit is below the fee-adjusted floor, the position is now flagged as "armed." On every subsequent cycle the bot checks whether BB% is still on the correct side of the threshold — without requiring a fresh crossing — and sells as soon as profit clears the floor. Previously a near-miss crossing (e.g. signal at +3.1% vs a 3.2% required floor) could be permanently lost if the market climbed back above the threshold before profit recovered. Retroactive: all currently open minimum-TP positions are armed automatically on migration so they benefit immediately without waiting for a new crossing.
+
 ## [v3.18.12] - 2026-07-01
 
 ### Fixed

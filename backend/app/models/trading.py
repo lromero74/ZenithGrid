@@ -510,6 +510,10 @@ class Position(Base):
     # Trailing Take Profit tracking
     highest_price_since_tp = Column(Float, nullable=True)  # Highest price after hitting TP target
     trailing_tp_active = Column(Boolean, default=False)  # Whether we've entered trailing TP zone
+    # Armed TP: set when a crossing signal fired but profit was below the floor.
+    # On subsequent cycles the signal is re-evaluated as a stateful "below/above"
+    # check so a near-miss crossing is not permanently lost.
+    tp_condition_armed = Column(Boolean, nullable=True, default=False)
 
     # Trailing Stop Loss tracking
     highest_price_since_entry = Column(Float, nullable=True)  # Highest price since position opened (for trailing SL)
