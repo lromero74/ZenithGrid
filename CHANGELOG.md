@@ -5,6 +5,11 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.18.5] - 2026-06-30
+
+### Fixed
+- **The macOS start script no longer reports false positives.** `bot-macos.sh` now waits for the backend and frontend ports to actually listen before reporting success, and shows recent log output when a process starts but the site is not reachable.
+
 ## [v3.18.4] - 2026-06-30
 
 ### Fixed
