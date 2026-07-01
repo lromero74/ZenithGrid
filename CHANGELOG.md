@@ -5,6 +5,12 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.18.14] - 2026-07-01
+
+### Fixed
+- **News categories with no content are now populated again.** Legacy news/video sources (CryptoCurrency, Finance, Business, AI, Technology, Science, Health, World) had silently stopped being fetched because their "enabled" flag was never set on some installs, excluding them from every background fetch cycle. The source seeder now self-heals this on startup, so affected installs recover automatically on their next restart.
+- **Desktop navigation bar no longer overflows on common screen widths.** The top nav's full-label view now only appears once there's enough width for every item; below that it shows a compact icon-only row. Previously, labels could show before there was room for all of them, pushing items like "Admin" past the edge of the screen.
+
 ## [v3.18.13] - 2026-07-01
 
 ### Added
