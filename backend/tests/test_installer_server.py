@@ -41,3 +41,30 @@ def test_api_requires_token():
         assert "python_ok" in data and "venv_exists" in data
     finally:
         httpd.shutdown()
+
+
+def test_api_state_requires_token():
+    httpd, port = _start()
+    try:
+        try:
+            urllib.request.urlopen(f"http://127.0.0.1:{port}/api/state", timeout=5)
+            assert False, "expected 403 without token"
+        except urllib.error.HTTPError as e:
+            assert e.code == 403
+    finally:
+        httpd.shutdown()
+
+
+def test_api_state_returns_fields():
+    httpd, port = _start()
+    try:
+        r = urllib.request.urlopen(
+            f"http://127.0.0.1:{port}/api/state?token={web_server.TOKEN}", timeout=10
+        )
+        data = json.loads(r.read())
+        for field in ("venv_exists", "deps_installed", "node_modules", "env_exists", "db_exists"):
+            assert field in data, f"missing field: {field}"
+        assert isinstance(data["deps_installed"], bool)
+        assert isinstance(data["env_exists"], bool)
+    finally:
+        httpd.shutdown()
