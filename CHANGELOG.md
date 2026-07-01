@@ -5,6 +5,12 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.18.3] - 2026-06-30
+
+### Fixed
+- **Fresh GUI setup now creates default accounts successfully.** Paper and Coinbase account inserts include the required speculative allocation field, and the Coinbase credential step no longer overwrites the paper trading account.
+- **The GUI setup completion instructions now match the host OS.** macOS installs are told to use `./bot-macos.sh restart` instead of the Linux/nginx-oriented `./bot.sh restart --dev` path.
+
 ## [v3.18.2] - 2026-06-30
 
 ### Fixed

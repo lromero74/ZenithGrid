@@ -8,6 +8,7 @@ truth — no duplicated install logic). Streams pip/npm progress via Server-Sent
 Events. Binds to 127.0.0.1 with a one-time token and auto-shuts down when done.
 """
 import json
+import platform
 import secrets
 import socket
 import subprocess
@@ -208,9 +209,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(500, {"ok": False, "message": str(e)})
         if path == "/api/finish":
             url = "http://localhost:5173"
+            if platform.system().lower() == "darwin":
+                hint = "Run ./bot-macos.sh restart to start ZenithGrid."
+            else:
+                hint = "Run ./bot.sh restart --dev --both to start ZenithGrid."
             threading.Timer(1.5, lambda: _shutdown.set()).start()
-            return self._json(200, {"ok": True, "url": url,
-                                    "hint": "Run ./bot.sh restart --dev (or your service) to start ZenithGrid."})
+            return self._json(200, {"ok": True, "url": url, "hint": hint})
         return self._json(404, {"error": "not found"})
 
 

@@ -2544,6 +2544,7 @@ def create_coinbase_account(project_root, user_id, api_key_name, api_private_key
         cursor.execute("""
             SELECT id FROM accounts
             WHERE user_id = ? AND type = 'cex' AND exchange = 'coinbase'
+              AND COALESCE(is_paper_trading, 0) = 0
         """, (user_id,))
         existing = cursor.fetchone()
 
@@ -2559,8 +2560,8 @@ def create_coinbase_account(project_root, user_id, api_key_name, api_private_key
             # Create new account
             cursor.execute("""
                 INSERT INTO accounts (user_id, name, type, exchange, api_key_name, api_private_key,
-                                     is_default, is_active, created_at, updated_at)
-                VALUES (?, 'Coinbase (Primary)', 'cex', 'coinbase', ?, ?, 1, 1, ?, ?)
+                                     is_default, is_active, speculative_allocation_pct, created_at, updated_at)
+                VALUES (?, 'Coinbase (Primary)', 'cex', 'coinbase', ?, ?, 1, 1, 0.0, ?, ?)
             """, (user_id, api_key_name, api_private_key, datetime.utcnow(), datetime.utcnow()))
             print_success("Coinbase account created")
 
@@ -2606,8 +2607,8 @@ def create_paper_trading_account(project_root, user_id):
 
         cursor.execute("""
             INSERT INTO accounts (user_id, name, type, exchange, is_default, is_active,
-                                 is_paper_trading, paper_balances, created_at, updated_at)
-            VALUES (?, 'Paper Trading Account', 'cex', 'coinbase', 1, 1, 1, ?, ?, ?)
+                                 is_paper_trading, paper_balances, speculative_allocation_pct, created_at, updated_at)
+            VALUES (?, 'Paper Trading Account', 'cex', 'coinbase', 1, 1, 1, ?, 0.0, ?, ?)
         """, (user_id, initial_balances, datetime.utcnow(), datetime.utcnow()))
 
         conn.commit()

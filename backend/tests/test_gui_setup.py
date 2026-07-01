@@ -1,4 +1,5 @@
 import json
+import sqlite3
 import sys
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -52,6 +53,74 @@ def test_generate_env_file_does_not_require_cryptography(tmp_path):
     env_content = (project_root / "backend" / ".env").read_text()
     encryption_line = next(line for line in env_content.splitlines() if line.startswith("ENCRYPTION_KEY="))
     assert len(encryption_line.removeprefix("ENCRYPTION_KEY=")) == 44
+
+
+def _create_minimal_accounts_schema(project_root):
+    db_path = project_root / "backend" / "trading.db"
+    conn = sqlite3.connect(db_path)
+    conn.execute("""
+        CREATE TABLE accounts (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL,
+            name TEXT NOT NULL,
+            type TEXT NOT NULL,
+            exchange TEXT,
+            api_key_name TEXT,
+            api_private_key TEXT,
+            is_default INTEGER NOT NULL,
+            is_active INTEGER NOT NULL,
+            is_paper_trading INTEGER NOT NULL DEFAULT 0,
+            paper_balances TEXT,
+            speculative_allocation_pct REAL NOT NULL,
+            created_at TEXT,
+            updated_at TEXT
+        )
+    """)
+    conn.commit()
+    conn.close()
+    return db_path
+
+
+def test_setup_creates_paper_account_with_required_speculative_allocation(tmp_path):
+    project_root = tmp_path
+    (project_root / "backend").mkdir()
+    db_path = _create_minimal_accounts_schema(project_root)
+
+    assert setup.create_paper_trading_account(project_root, user_id=7)
+
+    conn = sqlite3.connect(db_path)
+    row = conn.execute("""
+        SELECT is_paper_trading, speculative_allocation_pct
+        FROM accounts
+        WHERE user_id = 7
+    """).fetchone()
+    conn.close()
+    assert row == (1, 0.0)
+
+
+def test_setup_creates_coinbase_account_without_reusing_paper_account(tmp_path):
+    project_root = tmp_path
+    (project_root / "backend").mkdir()
+    db_path = _create_minimal_accounts_schema(project_root)
+
+    assert setup.create_paper_trading_account(project_root, user_id=7)
+    assert setup.create_coinbase_account(
+        project_root, user_id=7, api_key_name="live-key", api_private_key="live-secret"
+    )
+
+    conn = sqlite3.connect(db_path)
+    rows = conn.execute("""
+        SELECT name, is_paper_trading, api_key_name, api_private_key, speculative_allocation_pct
+        FROM accounts
+        WHERE user_id = 7
+        ORDER BY id
+    """).fetchall()
+    conn.close()
+
+    assert rows == [
+        ("Paper Trading Account", 1, None, None, 0.0),
+        ("Coinbase (Primary)", 0, "live-key", "live-secret", 0.0),
+    ]
 
 
 def test_gui_admin_stores_coinbase_credentials_after_user_creation():
