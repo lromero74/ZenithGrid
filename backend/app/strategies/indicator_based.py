@@ -472,14 +472,16 @@ class IndicatorBasedStrategy(IndicatorCalculationMixin, TradingStrategy):
             bot_budget_pct = self.config.get("budget_percentage", 10.0)
             bot_total_budget = aggregate_value * (bot_budget_pct / 100.0)
 
-            # Check for dynamic allocation
+            # Dynamic allocation (auto-shifting budget toward the better-performing
+            # direction) isn't implemented yet -- fall back to the static split and
+            # say so, rather than silently pretending the toggle does something.
             if self.config.get("enable_dynamic_allocation", False):
-                # TODO: Implement dynamic allocation based on performance
-                long_budget_pct = self.config.get("long_budget_percentage", 50.0)
-                short_budget_pct = self.config.get("short_budget_percentage", 50.0)
-            else:
-                long_budget_pct = self.config.get("long_budget_percentage", 50.0)
-                short_budget_pct = self.config.get("short_budget_percentage", 50.0)
+                logger.warning(
+                    "enable_dynamic_allocation is on but not yet implemented -- "
+                    "using static long/short_budget_percentage split"
+                )
+            long_budget_pct = self.config.get("long_budget_percentage", 50.0)
+            short_budget_pct = self.config.get("short_budget_percentage", 50.0)
 
             # Allocate budget based on direction
             if direction == "long":
