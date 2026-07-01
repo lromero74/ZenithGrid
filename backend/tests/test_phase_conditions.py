@@ -877,6 +877,29 @@ class TestGetIndicatorValue:
         indicators = {"FIVE_MINUTE_price": 95.0, "FIVE_MINUTE_sma_20": 100.0}
         assert evaluator._get_indicator_value("sma_cross", condition, indicators) == pytest.approx(-5.0)
 
+    def test_vwap(self, evaluator):
+        condition = {"timeframe": "FIVE_MINUTE"}
+        indicators = {"FIVE_MINUTE_price": 105.0, "FIVE_MINUTE_vwap": 100.0}
+        assert evaluator._get_indicator_value("vwap", condition, indicators) == pytest.approx(5.0)
+
+    def test_vwap_increasing_operator_returns_raw_vwap(self, evaluator):
+        """increasing/decreasing on vwap measure VWAP's own trend, same reasoning
+        as sma_cross/ema_cross: the gap widening isn't the same thing as VWAP
+        itself rising."""
+        condition = {"timeframe": "FIVE_MINUTE", "operator": "increasing"}
+        indicators = {"FIVE_MINUTE_price": 105.0, "FIVE_MINUTE_vwap": 100.0}
+        assert evaluator._get_indicator_value("vwap", condition, indicators) == pytest.approx(100.0)
+
+    def test_vwap_decreasing_operator_returns_raw_vwap(self, evaluator):
+        condition = {"timeframe": "FIVE_MINUTE", "operator": "decreasing"}
+        indicators = {"FIVE_MINUTE_price": 105.0, "FIVE_MINUTE_vwap": 100.0}
+        assert evaluator._get_indicator_value("vwap", condition, indicators) == pytest.approx(100.0)
+
+    def test_vwap_other_operators_unaffected(self, evaluator):
+        condition = {"timeframe": "FIVE_MINUTE", "operator": "crossing_above"}
+        indicators = {"FIVE_MINUTE_price": 105.0, "FIVE_MINUTE_vwap": 100.0}
+        assert evaluator._get_indicator_value("vwap", condition, indicators) == pytest.approx(5.0)
+
     def test_stochastic(self, evaluator):
         condition = {"timeframe": "FIVE_MINUTE", "period": 14}
         indicators = {"FIVE_MINUTE_stoch_k_14_3": 75.0}
@@ -913,10 +936,23 @@ class TestGetIndicatorValue:
         indicators = {"bull_flag": 1}
         assert evaluator._get_indicator_value("bull_flag", condition, indicators) == 1
 
-    def test_price_change_returns_none(self, evaluator):
-        """Edge case: price_change type always returns None (not implemented)."""
+    def test_price_change(self, evaluator):
+        """Happy path: price_change is % change from the previous candle's price."""
         condition = {"timeframe": "FIVE_MINUTE"}
-        assert evaluator._get_indicator_value("price_change", condition, {}) is None
+        indicators = {"FIVE_MINUTE_price": 105.0, "prev_FIVE_MINUTE_price": 100.0}
+        assert evaluator._get_indicator_value("price_change", condition, indicators) == pytest.approx(5.0)
+
+    def test_price_change_missing_data(self, evaluator):
+        """Failure: missing price or previous price returns None."""
+        condition = {"timeframe": "FIVE_MINUTE"}
+        indicators = {"FIVE_MINUTE_price": 105.0}
+        assert evaluator._get_indicator_value("price_change", condition, indicators) is None
+
+    def test_price_change_zero_previous_price(self, evaluator):
+        """Edge case: zero previous price would divide by zero — return None instead."""
+        condition = {"timeframe": "FIVE_MINUTE"}
+        indicators = {"FIVE_MINUTE_price": 105.0, "prev_FIVE_MINUTE_price": 0.0}
+        assert evaluator._get_indicator_value("price_change", condition, indicators) is None
 
     def test_unknown_type_returns_none(self, evaluator):
         """Failure: unknown indicator type returns None."""
@@ -980,6 +1016,11 @@ class TestGetPreviousIndicatorValue:
         condition = {"timeframe": "FIVE_MINUTE", "period": 20, "operator": "decreasing"}
         indicators = {"prev_FIVE_MINUTE_price": 102.0, "prev_FIVE_MINUTE_sma_20": 100.0}
         assert evaluator._get_previous_indicator_value("sma_cross", condition, indicators) == pytest.approx(100.0)
+
+    def test_previous_vwap_increasing_operator_returns_raw_vwap(self, evaluator):
+        condition = {"timeframe": "FIVE_MINUTE", "operator": "increasing"}
+        indicators = {"prev_FIVE_MINUTE_price": 98.0, "prev_FIVE_MINUTE_vwap": 100.0}
+        assert evaluator._get_previous_indicator_value("vwap", condition, indicators) == pytest.approx(100.0)
 
     def test_previous_stochastic(self, evaluator):
         condition = {"timeframe": "FIVE_MINUTE", "period": 14}
@@ -1112,6 +1153,12 @@ class TestGetRequiredIndicators:
     def test_gap_fill_pct(self, evaluator):
         conditions = [{"type": "gap_fill_pct", "timeframe": "FIVE_MINUTE"}]
         assert "FIVE_MINUTE_gap_fill_pct" in evaluator.get_required_indicators(conditions)
+
+    def test_price_change_requires_price_and_previous_price(self, evaluator):
+        conditions = [{"type": "price_change", "timeframe": "FIVE_MINUTE"}]
+        result = evaluator.get_required_indicators(conditions)
+        assert "FIVE_MINUTE_price" in result
+        assert "prev_FIVE_MINUTE_price" in result
 
     def test_uses_indicator_key_fallback(self, evaluator):
         """Edge case: condition with 'indicator' key instead of 'type'."""
