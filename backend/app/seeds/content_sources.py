@@ -941,6 +941,18 @@ async def seed_default_sources(async_session_maker):
                     if existing.crawl_delay_seconds != crawl_delay:
                         existing.crawl_delay_seconds = crawl_delay
                         changed = True
+                    # Backfill NULL is_enabled/is_system on rows seeded by
+                    # setup.py's raw SQL INSERT, which never wrote these columns
+                    # (no DB-level default exists, only the ORM's Python-side
+                    # default — so raw INSERTs left them NULL). A NULL is_enabled
+                    # is excluded by news_fetch_service's `.is_(True)` filter,
+                    # silently dropping the source from every fetch cycle.
+                    if existing.is_enabled is None:
+                        existing.is_enabled = True
+                        changed = True
+                    if existing.is_system is None:
+                        existing.is_system = True
+                        changed = True
                     if changed:
                         updated += 1
 
