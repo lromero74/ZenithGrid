@@ -32,3 +32,19 @@ def test_ship_script_restarts_both_services_after_cutover():
     assert "zenithgrid-web.service" in script
     assert "zenithgrid-trader.service" in script
     assert "process_role" in script
+
+
+def test_ship_script_migrates_between_stop_and_start_for_backend_mode():
+    """Prior to v3.18.17 this script never ran migrations at all — it only
+    pulled code and restarted the service. Migrations must run against a
+    stopped backend (never a running one, per CLAUDE.md), so the stop must
+    come first and the start must come last."""
+    script = (DEPLOYMENT / "ship-lightsail.sh").read_text()
+
+    assert "update.py --migrate-only" in script
+
+    backend_block = script.split('if [ "$MODE" = "--backend" ]; then', 1)[1]
+    stop_index = backend_block.index("systemctl stop")
+    migrate_index = backend_block.index("update.py --migrate-only")
+    start_index = backend_block.index("systemctl start")
+    assert stop_index < migrate_index < start_index
