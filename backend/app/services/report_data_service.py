@@ -665,6 +665,28 @@ async def _compute_income_goal_progress(
     }
 
 
+def _compute_pace_catchup_deposit(
+    progress_pct: float,
+    time_elapsed_pct: float,
+    total_expenses: float,
+    denominator: float,
+    precision: int,
+) -> Optional[float]:
+    """Deposit needed right now to bring coverage% in line with the ideal linear
+    pace (time_elapsed_pct) instead of the full 0->100% shortfall `deposit_needed`
+    targets. Same "Behind" comparison the trend chart badge uses (progress_pct <
+    time_elapsed_pct), expressed as a dollar amount via the same income-generation
+    formula (shortfall / denominator) `deposit_needed` already uses.
+    """
+    if denominator <= 0 or total_expenses <= 0:
+        return None
+    pace_gap_pct = time_elapsed_pct - progress_pct
+    if pace_gap_pct <= 0:
+        return None
+    pace_shortfall = (pace_gap_pct / 100.0) * total_expenses
+    return round(pace_shortfall / denominator, precision)
+
+
 async def _expense_trajectory_on_track(
     db: AsyncSession,
     goal: ReportGoal,
@@ -805,6 +827,7 @@ async def _compute_expenses_goal_progress(
     deposit_next = None
     deposit_partial_label = None   # name of the first item needing a deposit
     deposit_next_label = None      # name of the next item after that
+    denominator = 0.0               # carried past the block below for the pace-catchup calc
     if account_value > 0 and daily_income > 0:
         after_tax_factor = (1 - tax_pct / 100) if tax_pct < 100 else 0
         denominator = daily_return_rate * period_days * after_tax_factor
@@ -863,6 +886,17 @@ async def _compute_expenses_goal_progress(
         if total_duration > 0:
             time_elapsed_pct = min(max(elapsed / total_duration * 100, 0), 100)
 
+    # Deposit to catch up to the ideal linear pace right now (same "Behind"
+    # comparison the trend chart badge uses), distinct from deposit_needed's
+    # full 0->100% shortfall.
+    deposit_pace_catchup = _compute_pace_catchup_deposit(
+        progress_pct=progress_pct,
+        time_elapsed_pct=time_elapsed_pct,
+        total_expenses=coverage.get("total_expenses", 0),
+        denominator=denominator,
+        precision=precision,
+    )
+
     # On-track = TRAJECTORY to deadline: project coverage forward at the recent
     # run-rate and check whether it reaches 100% by the target date. This rewards a
     # rising income trend instead of penalising a long-horizon goal that is early
@@ -898,6 +932,7 @@ async def _compute_expenses_goal_progress(
         "deposit_partial_label": deposit_partial_label,
         "deposit_next": deposit_next,
         "deposit_next_label": deposit_next_label,
+        "deposit_pace_catchup": deposit_pace_catchup,
         "daily_return_rate": round(daily_return_rate, 6) if account_value > 0 else None,
         "lookback_days_used": lookback_days_actual,
         "sample_trades": sample_trades,
