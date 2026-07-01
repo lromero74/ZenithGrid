@@ -5,6 +5,11 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.19.0] - 2026-07-01
+
+### Added
+- **Must-pay-expenses reports now show a "catch up to ideal pace" deposit hint when behind schedule.** Alongside the existing "deposit to fully cover expenses" hints, reports now suggest a smaller deposit that would just bring current coverage back in line with the ideal linear trend line — the same "Behind" comparison already shown on the goal's trend chart.
+
 ## [v3.18.17] - 2026-07-01
 
 ### Fixed
