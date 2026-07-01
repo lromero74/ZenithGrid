@@ -5,6 +5,11 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.19.1] - 2026-07-01
+
+### Changed
+- **Renamed "SMA Cross"/"EMA Cross" conditions to "SMA"/"EMA"** in the bot condition builder, phase condition selector, and indicator logs. The "Cross" suffix implied these only supported crossing detection, but like RSI and MACD they support the full operator set (>, <, crossing above/below, increasing, decreasing) — the new names match how RSI/MACD are already labeled. Purely a display-label change; the underlying condition type and existing bots are unaffected.
+
 ## [v3.19.0] - 2026-07-01
 
 ### Added

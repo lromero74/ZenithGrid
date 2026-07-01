@@ -82,12 +82,12 @@ const CONDITION_TYPES: Record<ConditionType, { label: string; description: strin
     description: 'Position within bands. 0% = lower band, 100% = upper band',
   },
   ema_cross: {
-    label: 'EMA Cross',
-    description: 'Price crossing exponential moving average',
+    label: 'EMA',
+    description: 'Price vs. exponential moving average. Use crossing/above/below operators.',
   },
   sma_cross: {
-    label: 'SMA Cross',
-    description: 'Price crossing simple moving average',
+    label: 'SMA',
+    description: 'Price vs. simple moving average. Use crossing/above/below operators.',
   },
   vwap: {
     label: 'VWAP',
