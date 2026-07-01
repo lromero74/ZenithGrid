@@ -23,6 +23,7 @@ from app.services.report_data_service import (
     _get_account_value_at,
     _lookback_realized_income,
     _expense_trajectory_on_track,
+    _compute_pace_catchup_deposit,
 )
 
 
@@ -80,6 +81,47 @@ class TestExpenseTrajectoryOnTrack:
         on_track, projected = await _expense_trajectory_on_track(db_session, goal, 5.0, now, 70.0)
         assert on_track is False  # 5% < 70% elapsed
         assert projected is None
+
+
+class TestComputePaceCatchupDeposit:
+    """Deposit needed right now to bring coverage% in line with the ideal linear
+    pace (time_elapsed_pct) — the same "Behind" comparison the trend chart badge
+    uses, expressed as a dollar deposit via the same income-generation formula
+    `deposit_needed` already uses for the full (0->100%) shortfall."""
+
+    def test_behind_pace_returns_catchup_amount(self):
+        # 30% elapsed, only 10% covered -> 20% of total_expenses behind.
+        result = _compute_pace_catchup_deposit(
+            progress_pct=10.0, time_elapsed_pct=30.0,
+            total_expenses=100_000.0, denominator=0.02, precision=2,
+        )
+        # (30-10)/100 * 100_000 = 20_000; 20_000 / 0.02 = 1_000_000
+        assert result == 1_000_000.0
+
+    def test_on_pace_returns_none(self):
+        assert _compute_pace_catchup_deposit(
+            progress_pct=30.0, time_elapsed_pct=30.0,
+            total_expenses=100_000.0, denominator=0.02, precision=2,
+        ) is None
+
+    def test_ahead_of_pace_returns_none(self):
+        assert _compute_pace_catchup_deposit(
+            progress_pct=50.0, time_elapsed_pct=30.0,
+            total_expenses=100_000.0, denominator=0.02, precision=2,
+        ) is None
+
+    def test_zero_denominator_returns_none(self):
+        """No return rate to project from -- can't express a %-gap as a deposit."""
+        assert _compute_pace_catchup_deposit(
+            progress_pct=10.0, time_elapsed_pct=30.0,
+            total_expenses=100_000.0, denominator=0.0, precision=2,
+        ) is None
+
+    def test_zero_total_expenses_returns_none(self):
+        assert _compute_pace_catchup_deposit(
+            progress_pct=10.0, time_elapsed_pct=30.0,
+            total_expenses=0.0, denominator=0.02, precision=2,
+        ) is None
 
 
 # ---------------------------------------------------------------------------
