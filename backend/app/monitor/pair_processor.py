@@ -228,7 +228,7 @@ async def _fetch_legacy_candles(
 
 
 async def _analyze_signal(
-    monitor, bot: Bot, product_id: str, strategy: Any,
+    monitor, db: AsyncSession, bot: Bot, product_id: str, strategy: Any,
     candles: list, current_price: float, candles_by_timeframe: dict,
     existing_position: Optional[Position], strategy_config: dict,
     pre_analyzed_signal: Optional[dict], skip_ai_analysis: bool,
@@ -252,7 +252,7 @@ async def _analyze_signal(
                 candles, current_price, candles_by_timeframe,
                 position=existing_position,
                 previous_indicators_cache=previous_indicators_from_cache,
-                db=None, user_id=bot.user_id, product_id=product_id
+                db=db, user_id=bot.user_id, product_id=product_id
             )
         else:
             logger.info("  ⏭️  Technical check: Evaluating conditions with cached AI values")
@@ -260,7 +260,7 @@ async def _analyze_signal(
                 candles, current_price,
                 position=existing_position,
                 previous_indicators_cache=previous_indicators_from_cache,
-                db=None, user_id=bot.user_id, product_id=product_id,
+                db=db, user_id=bot.user_id, product_id=product_id,
                 use_cached_ai=True,
             )
     else:
@@ -270,14 +270,14 @@ async def _analyze_signal(
                 candles, current_price, candles_by_timeframe,
                 position=existing_position,
                 previous_indicators_cache=previous_indicators_from_cache,
-                db=None, user_id=bot.user_id, product_id=product_id
+                db=db, user_id=bot.user_id, product_id=product_id
             )
         else:
             return await strategy.analyze_signal(
                 candles, current_price,
                 position=existing_position,
                 previous_indicators_cache=previous_indicators_from_cache,
-                db=None, user_id=bot.user_id, product_id=product_id
+                db=db, user_id=bot.user_id, product_id=product_id
             )
 
 
@@ -583,7 +583,7 @@ async def process_bot_pair(
 
         # Phase 3: Analyze signal
         signal_data = await _analyze_signal(
-            monitor, bot, product_id, strategy,
+            monitor, db, bot, product_id, strategy,
             candles, current_price, candles_by_timeframe,
             existing_position, strategy_config,
             pre_analyzed_signal, skip_ai_analysis,
