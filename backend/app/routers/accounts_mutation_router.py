@@ -737,10 +737,7 @@ async def sweep_dust(
         raise HTTPException(status_code=400, detail="Dust sweep only available for CEX accounts")
 
     try:
-        if account.is_paper_trading:
-            client = await get_coinbase_for_account(account)
-        else:
-            client = await get_coinbase_for_account(account)
+        client = await get_coinbase_for_account(account)
 
         from app.services.rebalance_monitor import execute_dust_sweep
         results = await execute_dust_sweep(account, client, db)
