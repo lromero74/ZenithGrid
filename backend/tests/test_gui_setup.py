@@ -55,6 +55,34 @@ def test_generate_env_file_does_not_require_cryptography(tmp_path):
     assert len(encryption_line.removeprefix("ENCRYPTION_KEY=")) == 44
 
 
+def test_generate_env_file_preserves_existing_ai_keys_on_rerun(tmp_path):
+    project_root = tmp_path
+    backend_dir = project_root / "backend"
+    backend_dir.mkdir()
+    (backend_dir / ".env").write_text(
+        "\n".join([
+            "JWT_SECRET_KEY=existing-jwt",
+            "ENCRYPTION_KEY=existing-encryption",
+            "SYSTEM_AI_PROVIDER=anthropic",
+            "ANTHROPIC_API_KEY=existing-anthropic",
+            "OPENAI_API_KEY=existing-openai",
+            "GEMINI_API_KEY=existing-gemini",
+            "GROK_API_KEY=existing-grok",
+        ])
+    )
+
+    assert setup.generate_env_file(project_root, {"database_url": "sqlite+aiosqlite:///./trading.db"})
+
+    env_content = (backend_dir / ".env").read_text()
+    assert "JWT_SECRET_KEY=existing-jwt" in env_content
+    assert "ENCRYPTION_KEY=existing-encryption" in env_content
+    assert "SYSTEM_AI_PROVIDER=anthropic" in env_content
+    assert "ANTHROPIC_API_KEY=existing-anthropic" in env_content
+    assert "OPENAI_API_KEY=existing-openai" in env_content
+    assert "GEMINI_API_KEY=existing-gemini" in env_content
+    assert "GROK_API_KEY=existing-grok" in env_content
+
+
 def _create_minimal_accounts_schema(project_root):
     db_path = project_root / "backend" / "trading.db"
     conn = sqlite3.connect(db_path)
@@ -147,6 +175,31 @@ def test_gui_admin_stores_coinbase_credentials_after_user_creation():
         "organizations/org/apiKeys/key",
         "-----BEGIN EC PRIVATE KEY-----\nabc\n-----END EC PRIVATE KEY-----",
     )
+
+
+def test_gui_admin_reports_failed_required_setup_step():
+    fake_setup = Mock()
+    fake_setup.check_venv_exists.return_value = True
+    fake_setup.get_missing_packages.return_value = []
+    fake_setup.create_admin_user.return_value = 42
+    fake_setup.seed_rbac_defaults.return_value = True
+    fake_setup.seed_coin_categorizations.return_value = True
+    fake_setup.create_paper_trading_account.return_value = False
+
+    body = {
+        "email": "admin@example.com",
+        "password": "correct horse battery staple",
+    }
+
+    with patch.dict("sys.modules", {"setup": fake_setup}):
+        try:
+            web_server._create_admin_from_body(body)
+        except RuntimeError as exc:
+            assert "Could not create paper account" in str(exc)
+        else:
+            raise AssertionError("Expected failed paper account creation to fail setup")
+
+    fake_setup.create_coinbase_account.assert_not_called()
 
 
 def test_gui_admin_requires_coinbase_key_pair():

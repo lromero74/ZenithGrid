@@ -5,6 +5,11 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.18.4] - 2026-06-30
+
+### Fixed
+- **The browser setup wizard is safer to rerun after partial setup.** Reruns now preserve existing `.env` AI settings, reuse existing users/accounts/seeds, and fail clearly if a required setup substep does not complete instead of closing as if setup succeeded.
+
 ## [v3.18.3] - 2026-06-30
 
 ### Fixed
