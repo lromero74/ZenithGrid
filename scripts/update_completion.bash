@@ -8,7 +8,8 @@ _update_py_completions() {
     prev="${COMP_WORDS[COMP_CWORD-1]}"
 
     # All available options
-    opts="--yes -y --no-backup --dry-run --skip-pull --preview -p --diff -d --changelog -c --help -h"
+    opts="--yes -y --no-backup --dry-run --skip-pull --run-all-migrations"
+    opts="${opts} --preview -p --diff -d --changelog -c --help -h"
 
     # Handle --changelog argument (can take a number or version)
     if [[ "${prev}" == "--changelog" || "${prev}" == "-c" ]]; then
