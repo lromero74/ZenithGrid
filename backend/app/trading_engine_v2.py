@@ -6,6 +6,7 @@ Maintains backward compatibility with existing code.
 """
 
 import logging
+from contextlib import nullcontext
 from typing import Any, Dict, List, Optional, Tuple
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -197,16 +198,23 @@ class StrategyTradingEngine:
         position_override: Any = signal_processor._POSITION_NOT_SET,
     ) -> Dict[str, Any]:
         """Delegate to signal_processor module"""
-        return await signal_processor.process_signal(
-            self.db,
-            self.exchange,
-            self.trading_client,
-            self.bot,
-            self.strategy,
-            self.product_id,
-            candles,
-            current_price,
-            pre_analyzed_signal,
-            candles_by_timeframe,
-            position_override=position_override,
+        session_scope_factory = getattr(self.exchange, "use_db_session", None)
+        session_scope = (
+            session_scope_factory(self.db)
+            if callable(session_scope_factory)
+            else nullcontext()
         )
+        with session_scope:
+            return await signal_processor.process_signal(
+                self.db,
+                self.exchange,
+                self.trading_client,
+                self.bot,
+                self.strategy,
+                self.product_id,
+                candles,
+                current_price,
+                pre_analyzed_signal,
+                candles_by_timeframe,
+                position_override=position_override,
+            )

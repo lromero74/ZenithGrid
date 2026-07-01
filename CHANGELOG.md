@@ -5,6 +5,12 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.18.11] - 2026-07-01
+
+### Fixed
+- **Paper trading deals no longer self-deadlock during initial buys on SQLite.** The paper exchange client now writes simulated balance changes through the active trading session during order execution, so a new position, trade record, and paper balance update commit together instead of the balance update timing out behind the pending position write.
+- **AI paper bots now receive the active database session during pair analysis.** The multi-pair monitor passes the current DB session into strategy analysis instead of `None`, preventing AI strategies from rejecting scans with a missing database context.
+
 ## [v3.18.10] - 2026-07-01
 
 ### Fixed

@@ -1089,10 +1089,12 @@
         "place_order",
         "sell_eth_for_btc",
         "sell_for_usd",
-        "test_connection"
+        "test_connection",
+        "use_db_session"
       ]
     },
     "functions": [
+      "_account_balance_lock",
       "_get_account_lock"
     ]
   },
@@ -2899,11 +2901,16 @@
     "functions": [
       "_brand",
       "_build_speculative_calibration_html_body",
+      "_email_enabled",
       "_email_footer",
       "_email_header",
+      "_email_provider",
       "_get_ses_client",
       "_render_proposal_block",
       "_send_email",
+      "_sender_email",
+      "_sender_header",
+      "_smtp_send_message",
       "build_speculative_calibration_text_body",
       "send_invitation_email",
       "send_mfa_verification_email",

@@ -54,6 +54,7 @@ def _make_mock_db(account=None):
     db.commit = AsyncMock()
     db.refresh = AsyncMock()
     db.merge = AsyncMock(side_effect=lambda obj: obj)
+    db.flush = AsyncMock()
 
     # Always wire up execute → scalar_one_or_none properly
     result_mock = MagicMock()
@@ -218,6 +219,30 @@ class TestPlaceOrder:
         assert result["success"] is True
         assert result["status"] == "filled"
         assert result["paper_trading"] is True
+
+    @pytest.mark.asyncio
+    async def test_bound_session_flushes_balance_without_second_commit(self):
+        """Regression: paper order balance writes share the caller transaction."""
+        balances = {"BTC": 1.0, "ETH": 0.0, "USD": 0.0}
+        account = _make_mock_account(paper_balances=balances)
+        db = _make_mock_db(account=account)
+        real_client = _make_mock_real_client(price=0.05)
+        client = PaperTradingClient(account, real_client=real_client)
+
+        with client.use_db_session(db):
+            result = await client.place_order(
+                product_id="ETH-BTC",
+                side="buy",
+                order_type="market",
+                funds=0.1,
+            )
+
+        saved_balances = json.loads(account.paper_balances)
+        assert result["success"] is True
+        assert saved_balances["BTC"] == pytest.approx(0.9)
+        assert saved_balances["ETH"] == pytest.approx(2.0)
+        db.flush.assert_awaited_once()
+        db.commit.assert_not_awaited()
         assert result["order_id"].startswith("paper-")
         # 0.1 BTC / 0.05 price = 2.0 ETH
         assert float(result["filled_size"]) == pytest.approx(2.0)

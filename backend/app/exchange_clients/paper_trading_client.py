@@ -11,9 +11,9 @@ import json
 import logging
 import threading
 import uuid
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from contextvars import ContextVar
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Iterator, List, Optional
 
 from sqlalchemy import select
 
@@ -36,6 +36,7 @@ _account_balance_locks_guard = threading.Lock()
 # Each asyncio.Task in multi_bot_monitor gets its own copy via ContextVar,
 # so concurrent bots on the same paper account don't race.
 simulate_slippage_ctx: ContextVar[bool] = ContextVar('simulate_slippage', default=False)
+_bound_balance_session_ctx: ContextVar[Any] = ContextVar('paper_balance_session', default=None)
 
 
 def _get_account_lock(account_id: int) -> threading.Lock:
@@ -78,8 +79,9 @@ class PaperTradingClient(ExchangeClient):
 
         Args:
             account: Paper trading account
-            db: Deprecated — ignored. Fresh sessions are created per-operation
-                to avoid greenlet_spawn errors across async contexts.
+            db: Deprecated for implicit use. Order execution can bind the
+                current trading session via use_db_session() so paper balance
+                updates are committed atomically with the position/trade.
             real_client: Optional real exchange client for price data (uses Coinbase if not provided)
             session_maker: Async session maker for DB operations. When injected
                 (e.g., secondary loop's session_maker), DB calls use the correct
@@ -111,15 +113,34 @@ class PaperTradingClient(ExchangeClient):
 
         logger.info(f"Initialized paper trading client for account {account.id}")
 
+    @contextmanager
+    def use_db_session(self, db) -> Iterator[None]:
+        """Bind paper balance writes to the current trading task."""
+        token = _bound_balance_session_ctx.set(db)
+        try:
+            yield
+        finally:
+            _bound_balance_session_ctx.reset(token)
+
     async def _reload_balances(self):
         """Re-read paper_balances from the database for the current account.
 
         Must be called inside the per-account lock so we never operate on a
         stale in-memory snapshot.
 
-        Uses a fresh session each time to avoid greenlet_spawn errors when
-        the original session is used across different async contexts.
+        Uses the task-bound trading session during order execution; otherwise
+        uses a fresh session to avoid cross-context session reuse.
         """
+        bound_db = _bound_balance_session_ctx.get()
+        if bound_db is not None:
+            result = await bound_db.execute(
+                select(Account).where(Account.id == self.account_id)
+            )
+            fresh = result.scalar_one_or_none()
+            if fresh and fresh.paper_balances:
+                self.balances = json.loads(fresh.paper_balances)
+            return
+
         from app.database import async_session_maker as _default_sm
         sm = self._session_maker or _default_sm
         async with sm() as db:
@@ -133,9 +154,21 @@ class PaperTradingClient(ExchangeClient):
     async def _save_balances(self):
         """Save current balances to database with retry for SQLite lock contention.
 
-        Uses a fresh session each time to avoid greenlet_spawn errors.
-        Retries with exponential backoff + jitter to avoid thundering herd.
+        Uses the task-bound trading session during order execution so balance,
+        position, and trade changes share one SQLite writer. Standalone calls
+        use a fresh session with exponential backoff + jitter.
         """
+        bound_db = _bound_balance_session_ctx.get()
+        if bound_db is not None:
+            result = await bound_db.execute(
+                select(Account).where(Account.id == self.account_id)
+            )
+            account = result.scalar_one_or_none()
+            if account:
+                account.paper_balances = json.dumps(self.balances)
+                await bound_db.flush()
+            return
+
         import random
         from app.database import async_session_maker as _default_sm
         sm = self._session_maker or _default_sm
