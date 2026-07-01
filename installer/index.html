@@ -101,19 +101,24 @@ const views = {
   },
   1: async () => {
     el('next').textContent='Continue';
+    const ss = state.serverState || {};
+    if (ss.deps_installed) state.did_pip = true;
+    if (ss.redis_running) state.did_redis = true;
+    if (ss.node_modules) state.did_npm = true;
+    const pipDone = !!ss.deps_installed, redisDone = !!ss.redis_running, npmDone = !!ss.node_modules;
     return `<div class="step-enter">
       <h2 class="text-2xl font-bold text-white mb-1">Dependencies</h2>
       <p class="text-slate-400 mb-5 text-sm">Installing Python packages, Redis, and the frontend. This can take a few minutes.</p>
       <div class="space-y-3 mb-4">
-        <button id="pipBtn" onclick="runStream('/api/install-python','pip',this)" class="w-full text-left px-4 py-3 rounded-xl bg-slate-800/50 hover:bg-slate-800 transition flex items-center justify-between">
+        <button id="pipBtn" onclick="runStream('/api/install-python','pip',this)" ${pipDone?'disabled':''} class="w-full text-left px-4 py-3 rounded-xl bg-slate-800/50 hover:bg-slate-800 transition flex items-center justify-between">
           <span class="text-sm font-medium">① Python packages <span class="text-slate-500">(backend)</span></span>
-          <span id="pipState" class="text-xs text-slate-500">click to install</span></button>
-        <button id="redisBtn" onclick="runStream('/api/install-redis','redis',this)" class="w-full text-left px-4 py-3 rounded-xl bg-slate-800/50 hover:bg-slate-800 transition flex items-center justify-between">
+          <span id="pipState" class="text-xs ${pipDone?'text-emerald-400':'text-slate-500'}">${pipDone?'✓ done':'click to install'}</span></button>
+        <button id="redisBtn" onclick="runStream('/api/install-redis','redis',this)" ${redisDone?'disabled':''} class="w-full text-left px-4 py-3 rounded-xl bg-slate-800/50 hover:bg-slate-800 transition flex items-center justify-between">
           <span class="text-sm font-medium">② Redis <span class="text-slate-500">(runtime)</span></span>
-          <span id="redisState" class="text-xs text-slate-500">click to install/start</span></button>
-        <button id="npmBtn" onclick="runStream('/api/install-frontend','npm',this)" class="w-full text-left px-4 py-3 rounded-xl bg-slate-800/50 hover:bg-slate-800 transition flex items-center justify-between">
+          <span id="redisState" class="text-xs ${redisDone?'text-emerald-400':'text-slate-500'}">${redisDone?'✓ done':'click to install/start'}</span></button>
+        <button id="npmBtn" onclick="runStream('/api/install-frontend','npm',this)" ${npmDone?'disabled':''} class="w-full text-left px-4 py-3 rounded-xl bg-slate-800/50 hover:bg-slate-800 transition flex items-center justify-between">
           <span class="text-sm font-medium">③ Frontend <span class="text-slate-500">(UI)</span></span>
-          <span id="npmState" class="text-xs text-slate-500">click to install</span></button>
+          <span id="npmState" class="text-xs ${npmDone?'text-emerald-400':'text-slate-500'}">${npmDone?'✓ done':'click to install'}</span></button>
       </div>
       <pre id="log" class="log font-mono text-[11px] leading-relaxed text-emerald-300/80 bg-black/40 rounded-xl p-4 h-44 overflow-auto whitespace-pre-wrap"></pre></div>`;
   },
@@ -215,6 +220,21 @@ function runStream(url, key, btn){
   ev.addEventListener('error', e=>{ el(key+'State').innerHTML='<span class="text-red-400">failed</span>'; btn.disabled=false; ev.close(); });
 }
 
+async function loadInitialState() {
+  try {
+    const r = await (await api('/api/state')).json();
+    state.serverState = r;
+    if (r.env_exists) {
+      i = 4;  // env + DB already configured; only admin creation remains
+    } else if (r.deps_installed && r.redis_running && r.node_modules) {
+      i = 2;  // all deps done; start at Database choice
+    } else if (r.venv_exists || r.redis_running || r.node_modules) {
+      i = 1;  // partial deps; Dependencies step with auto-marks
+    }
+  } catch (_) { /* network error — start from Welcome */ }
+  rerender();
+}
+
 el('back').onclick = ()=>{ if(i>0){ i--; rerender(); } };
 el('next').onclick = async ()=>{
   // per-step validation / actions
@@ -281,7 +301,7 @@ el('next').onclick = async ()=>{
   }
   i++; rerender();
 };
-rerender();
+loadInitialState();
 </script>
 </body>
 </html>

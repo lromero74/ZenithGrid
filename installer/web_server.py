@@ -15,6 +15,7 @@ import socket
 import subprocess
 import sys
 import threading
+import time
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -25,6 +26,8 @@ sys.path.insert(0, str(PROJECT_ROOT))
 INSTALLER_DIR = Path(__file__).resolve().parent
 TOKEN = secrets.token_urlsafe(16)
 _shutdown = threading.Event()
+_last_activity = [0.0]
+_IDLE_TIMEOUT_S = 30 * 60  # 30 minutes
 
 
 def _free_port(preferred=8765):
@@ -150,6 +153,7 @@ class Handler(BaseHTTPRequestHandler):
 
     # ---- routing ---------------------------------------------------------
     def do_GET(self):
+        _last_activity[0] = time.monotonic()
         path = urlparse(self.path).path
         if path in ("/", "/index.html"):
             html = (INSTALLER_DIR / "index.html").read_text()
@@ -195,9 +199,35 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == "/api/install-frontend":
             return self._stream_cmd(["npm", "install"], cwd=str(PROJECT_ROOT / "frontend"))
+        if path == "/api/state":
+            import setup
+            venv_ok = setup.check_venv_exists(PROJECT_ROOT)
+            node_ok = setup.check_node_modules_exists(PROJECT_ROOT)
+            env_ok = (PROJECT_ROOT / "backend" / ".env").exists()
+            db_ok = (PROJECT_ROOT / "backend" / "trading.db").exists()
+            deps_ok = False
+            if venv_ok:
+                try:
+                    py = str(setup.get_venv_python(PROJECT_ROOT))
+                    result = subprocess.run(
+                        [py, "-c", "import fastapi"],
+                        capture_output=True, timeout=5,
+                    )
+                    deps_ok = result.returncode == 0
+                except Exception:
+                    pass
+            return self._json(200, {
+                "venv_exists": venv_ok,
+                "deps_installed": deps_ok,
+                "node_modules": node_ok,
+                "env_exists": env_ok,
+                "db_exists": db_ok,
+                "redis_running": setup.check_redis_running(),
+            })
         return self._json(404, {"error": "not found"})
 
     def do_POST(self):
+        _last_activity[0] = time.monotonic()
         path = urlparse(self.path).path
         if not self._authed():
             return self._json(403, {"error": "bad token"})
@@ -270,7 +300,20 @@ class Handler(BaseHTTPRequestHandler):
         return self._json(404, {"error": "not found"})
 
 
+def _idle_watchdog(httpd):
+    """Shut down the wizard if it has had no HTTP activity for _IDLE_TIMEOUT_S seconds."""
+    while not _shutdown.is_set():
+        _shutdown.wait(timeout=60)
+        if _shutdown.is_set():
+            break
+        if time.monotonic() - _last_activity[0] > _IDLE_TIMEOUT_S:
+            print("\n  Wizard idle for 30 minutes — shutting down.")
+            _shutdown.set()
+            httpd.shutdown()
+
+
 def serve(open_browser=True):
+    _last_activity[0] = time.monotonic()
     port = _free_port()
     httpd = ThreadingHTTPServer(("127.0.0.1", port), Handler)
     url = f"http://127.0.0.1:{port}/?token={TOKEN}"
@@ -282,8 +325,8 @@ def serve(open_browser=True):
             webbrowser.open(url)
         except Exception:
             pass
-    t = threading.Thread(target=httpd.serve_forever, daemon=True)
-    t.start()
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    threading.Thread(target=_idle_watchdog, args=(httpd,), daemon=True).start()
     try:
         _shutdown.wait()
     except KeyboardInterrupt:
