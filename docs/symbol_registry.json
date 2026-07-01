@@ -1663,7 +1663,9 @@
         "_evaluate_single_condition",
         "_get_indicator_value",
         "_get_previous_indicator_value",
+        "_substitute_crossing_operators",
         "evaluate_expression",
+        "evaluate_expression_as_state",
         "evaluate_phase_conditions",
         "get_required_indicators",
         "get_required_indicators_from_expression"

@@ -249,6 +249,21 @@ class IndicatorBasedStrategy(IndicatorCalculationMixin, TradingStrategy):
                 capture_details=True
             )
 
+        # Armed TP: if a previous crossing fired but profit was below the floor, the
+        # position is flagged tp_condition_armed=True.  On subsequent cycles the
+        # crossing requirement is dropped — we only need the indicator to still be
+        # on the same side of the threshold.  If profit has now cleared the floor,
+        # _compute_tp_exit will sell; if not, we continue holding.
+        if (not take_profit_signal and position is not None
+                and getattr(position, 'tp_condition_armed', False)
+                and self.take_profit_conditions):
+            armed_signal, armed_details = self.phase_evaluator.evaluate_expression_as_state(
+                self.take_profit_conditions, current_indicators, capture_details=True
+            )
+            if armed_signal:
+                take_profit_signal = True
+                take_profit_details = armed_details
+
         return (
             base_order_signal, base_order_details,
             safety_order_signal, safety_order_details,
@@ -1055,6 +1070,10 @@ class IndicatorBasedStrategy(IndicatorCalculationMixin, TradingStrategy):
                 min_profit = fee_adjusted_tp_floor(position, tp_pct if tp_pct is not None else 3.0)
                 if profit_pct >= min_profit:
                     return True, f"Take profit conditions met (profit: {profit_pct:.2f}%, net of fees)"
+                # Crossing fired but profit hasn't cleared the floor — arm the position
+                # so future cycles can sell without requiring a new crossing.
+                if position is not None:
+                    position.tp_condition_armed = True
                 return False, f"Conditions met but profit too low after fees ({profit_pct:.2f}% < {min_profit:.2f}%)"
             if not self.take_profit_conditions:
                 logger.warning("Minimum TP mode with no conditions configured - will never sell via TP")
