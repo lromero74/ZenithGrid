@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Bot, Position
 from app.services.indicator_log_service import log_indicator_evaluation
+from app.services.pnl_service import calculate_profit
 from app.strategies import StrategyRegistry
 from app.strategies.safety_order_calculator import (
     count_deployed_safety_orders,
@@ -580,6 +581,16 @@ async def process_bot_pair(
         # (pair_data may provide empty candles intentionally when using pre-analyzed signals)
         if not candles and not pair_data:
             return {"error": "No candles available"}
+
+        # Stamp unrealized P&L on the open position so it's visible without
+        # needing a live portfolio API call (paper trading included).
+        if existing_position and current_price > 0:
+            try:
+                existing_position.unrealized_pnl = calculate_profit(
+                    existing_position, current_price
+                )["profit_quote"]
+            except Exception:
+                pass
 
         # Phase 3: Analyze signal
         signal_data = await _analyze_signal(
