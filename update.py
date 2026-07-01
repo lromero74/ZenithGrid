@@ -18,6 +18,7 @@ Usage:
   python3 update.py --yes          # Skip confirmation prompts
   python3 update.py --no-backup    # Skip database backup (not recommended)
   python3 update.py --skip-pull    # Skip git pull (useful if already pulled manually)
+  python3 update.py --run-all-migrations  # Explicitly replay compatible migrations
   python3 update.py --dry-run      # Show what would be done without executing
   python3 update.py --preview      # Preview incoming changes (commits) before pulling
   python3 update.py --preview -d   # Preview with file diffs
@@ -32,8 +33,10 @@ import os
 import platform
 import re
 import shutil
+import shlex
 import subprocess
 import sys
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
@@ -112,6 +115,96 @@ def run_command(cmd, cwd=None, capture_output=False, check=True, env=None):
             if e.stderr:
                 print(f"  stderr: {e.stderr}")
         raise
+
+
+@dataclass(frozen=True)
+class DatabaseConfig:
+    """Database target discovered from backend/.env."""
+
+    backend: str
+    url: str
+    sqlite_path: Path | None = None
+
+
+def read_backend_env(project_root):
+    """Read backend/.env as simple KEY=VALUE pairs without requiring python-dotenv."""
+    env_path = project_root / 'backend' / '.env'
+    values = {}
+    if not env_path.exists():
+        return values
+
+    for raw_line in env_path.read_text(encoding='utf-8').splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith('#') or '=' not in line:
+            continue
+        key, value = line.split('=', 1)
+        value = value.strip().strip('"').strip("'")
+        values[key.strip()] = value
+    return values
+
+
+def resolve_sqlite_path(database_url, backend_dir):
+    """Resolve a SQLAlchemy SQLite URL relative to backend/."""
+    raw_path = database_url.split('://', 1)[1]
+    if raw_path.startswith('//'):
+        return Path(raw_path[1:]).expanduser()
+
+    if raw_path.startswith('/'):
+        raw_path = raw_path[1:]
+
+    path = Path(raw_path).expanduser()
+    if not path.is_absolute():
+        path = backend_dir / path
+    return path
+
+
+def get_database_config(project_root):
+    """Determine configured database backend and concrete target."""
+    backend_dir = project_root / 'backend'
+    env_values = read_backend_env(project_root)
+    database_url = env_values.get('DATABASE_URL') or os.environ.get(
+        'DATABASE_URL',
+        'sqlite+aiosqlite:///./trading.db',
+    )
+
+    url_lower = database_url.lower()
+    if url_lower.startswith('sqlite'):
+        return DatabaseConfig(
+            backend='sqlite',
+            url=database_url,
+            sqlite_path=resolve_sqlite_path(database_url, backend_dir),
+        )
+    if url_lower.startswith('postgresql') or url_lower.startswith('postgres'):
+        return DatabaseConfig(backend='postgres', url=database_url)
+
+    raise ValueError(f"Unsupported DATABASE_URL backend: {database_url}")
+
+
+def postgres_dump_url(database_url):
+    """Convert SQLAlchemy PostgreSQL driver URLs to pg_dump-compatible URLs."""
+    return (
+        database_url
+        .replace('postgresql+asyncpg://', 'postgresql://', 1)
+        .replace('postgresql+psycopg2://', 'postgresql://', 1)
+    )
+
+
+def validate_database_target(project_root):
+    """Fail fast if the configured DB target cannot be identified safely."""
+    try:
+        db_config = get_database_config(project_root)
+    except ValueError as exc:
+        print_error(str(exc))
+        return None
+
+    if db_config.backend == 'sqlite':
+        if not db_config.sqlite_path or not db_config.sqlite_path.exists():
+            print_error(
+                "Configured SQLite database not found: "
+                f"{db_config.sqlite_path or '(unknown)'}"
+            )
+            return None
+    return db_config
 
 
 def get_service_commands(os_type, project_root):
@@ -711,13 +804,13 @@ def git_pull(project_root, dry_run=False):
     """Pull latest changes from git.
 
     Returns:
-        tuple: (success: bool, has_changes: bool, services_to_restart: set, npm_changed: bool, pip_changed: bool)
+        tuple: (success, has_changes, services_to_restart, npm_changed, pip_changed, changed_files)
     """
     print_step(1, "Pulling latest changes from git...")
 
     if dry_run:
         print_info("DRY RUN: Would run 'git pull origin main'")
-        return True, True, {'backend', 'frontend'}, True, True  # Assume all in dry run
+        return True, True, {'backend', 'frontend'}, True, True, None  # Assume all in dry run
 
     try:
         # First fetch to see what's available
@@ -732,7 +825,7 @@ def git_pull(project_root, dry_run=False):
 
         if 'Already up to date' in result.stdout:
             print_success("Already up to date - no changes pulled")
-            return True, False, set(), False, False  # Success but no changes, no services to restart
+            return True, False, set(), False, False, []  # Success but no changes, no services to restart
 
         print_success("Successfully pulled latest changes")
         if result.stdout:
@@ -769,11 +862,11 @@ def git_pull(project_root, dry_run=False):
         if pip_changed:
             print_info("pip dependencies changed - will run pip install")
 
-        return True, True, services, npm_changed, pip_changed
+        return True, True, services, npm_changed, pip_changed, changed_files
 
     except subprocess.CalledProcessError as e:
         print_error(f"Git pull failed: {e.stderr if e.stderr else str(e)}")
-        return False, False, set(), False, False
+        return False, False, set(), False, False, []
 
 
 def stop_services(os_type, project_root, dry_run=False, services_to_stop=None):
@@ -831,28 +924,108 @@ def backup_database(project_root, dry_run=False):
     """Create a backup of the database."""
     print_step(3, "Backing up database...")
 
-    db_path = project_root / 'backend' / 'trading.db'
-    if not db_path.exists():
-        print_warning("Database not found - skipping backup")
-        return True
+    try:
+        db_config = get_database_config(project_root)
+    except ValueError as exc:
+        print_error(str(exc))
+        return False
 
     timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
-    backup_path = project_root / 'backend' / f'trading.db.bak.update_{timestamp}'
+    backup_dir = project_root / 'backend' / 'backups'
+
+    if db_config.backend == 'sqlite':
+        db_path = db_config.sqlite_path
+        if not db_path or not db_path.exists():
+            print_error(f"Configured SQLite database not found: {db_path or '(unknown)'}")
+            return False
+
+        backup_path = backup_dir / f'{db_path.name}.bak.update_{timestamp}'
+
+        if dry_run:
+            print_info(f"DRY RUN: Would backup SQLite database {db_path} to {backup_path}")
+            return True
+
+        try:
+            backup_dir.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(db_path, backup_path)
+            print_success(f"SQLite database backed up to: backups/{backup_path.name}")
+            return True
+        except Exception as e:
+            print_error(f"SQLite database backup failed: {e}")
+            return False
+
+    dump_url = postgres_dump_url(db_config.url)
+    backup_path = backup_dir / f'postgres.bak.update_{timestamp}.dump'
 
     if dry_run:
-        print_info(f"DRY RUN: Would backup {db_path} to {backup_path}")
+        print_info(f"DRY RUN: Would run pg_dump -Fc to {backup_path}")
         return True
 
     try:
-        shutil.copy2(db_path, backup_path)
-        print_success(f"Database backed up to: {backup_path.name}")
+        backup_dir.mkdir(parents=True, exist_ok=True)
+        env = {**os.environ, 'PGCONNECT_TIMEOUT': os.environ.get('PGCONNECT_TIMEOUT', '10')}
+        run_command(
+            f'pg_dump -Fc --dbname={shlex.quote(dump_url)} --file={shlex.quote(str(backup_path))}',
+            cwd=project_root,
+            capture_output=True,
+            env=env,
+        )
+        print_success(f"PostgreSQL database backed up to: backups/{backup_path.name}")
         return True
     except Exception as e:
-        print_error(f"Database backup failed: {e}")
+        print_error(f"PostgreSQL database backup failed: {e}")
         return False
 
 
-def run_migrations(project_root, dry_run=False):
+def changed_migration_names(changed_files):
+    """Return migration filenames included in the pulled change set."""
+    names = set()
+    for filepath in changed_files or []:
+        normalized = filepath.replace('\\', '/')
+        if not normalized.startswith('backend/migrations/') or not normalized.endswith('.py'):
+            continue
+        name = Path(normalized).name
+        if name in {'__init__.py', 'db_utils.py'}:
+            continue
+        names.add(name)
+    return names
+
+
+def migration_supports_database(migration_path, db_backend):
+    """Best-effort migration compatibility gate.
+
+    SQLite can run all top-level migrations. PostgreSQL must not run legacy
+    scripts that import sqlite3/aiosqlite directly; those can create or mutate
+    backend/trading.db and leave the real PostgreSQL schema untouched.
+    """
+    if db_backend == 'sqlite':
+        return True
+
+    text = migration_path.read_text(encoding='utf-8')
+    uses_db_utils = 'migrations.db_utils' in text or 'get_migration_connection' in text or 'is_postgres' in text
+    imports_sqlite_directly = re.search(r'^\s*import\s+(sqlite3|aiosqlite)\b', text, re.MULTILINE)
+    imports_sqlite_from = re.search(r'^\s*from\s+(sqlite3|aiosqlite)\b', text, re.MULTILINE)
+
+    if uses_db_utils:
+        return True
+    return not (imports_sqlite_directly or imports_sqlite_from)
+
+
+def select_migration_files(migrations_dir, changed_files=None, run_all=False):
+    """Select migration files to execute."""
+    migration_files = sorted([
+        f for f in migrations_dir.iterdir()
+        if f.suffix == '.py' and f.name not in {'__init__.py', 'db_utils.py'}
+    ])
+
+    if run_all or changed_files is None:
+        return migration_files
+
+    names = changed_migration_names(changed_files)
+    return [migration for migration in migration_files if migration.name in names]
+
+
+def run_migrations(project_root, dry_run=False, changed_files=None, run_all=False):
     """Run all pending migrations."""
     print_step(4, "Running migrations...")
 
@@ -861,20 +1034,20 @@ def run_migrations(project_root, dry_run=False):
         print_warning("Migrations directory not found")
         return True
 
+    db_config = validate_database_target(project_root)
+    if db_config is None:
+        return False
+
     # Find the Python interpreter in venv
     venv_python = project_root / 'backend' / 'venv' / 'bin' / 'python'
     if not venv_python.exists():
         print_error("Virtual environment not found. Run setup.py first.")
         return False
 
-    # Get all migration files
-    migration_files = sorted([
-        f for f in migrations_dir.iterdir()
-        if f.suffix == '.py' and f.name != '__init__.py'
-    ])
+    migration_files = select_migration_files(migrations_dir, changed_files, run_all)
 
     if not migration_files:
-        print_info("No migration files found")
+        print_info("No changed migration files to run")
         return True
 
     print_info(f"Found {len(migration_files)} migration file(s)")
@@ -889,10 +1062,19 @@ def run_migrations(project_root, dry_run=False):
     # `from migrations.db_utils import ...`). Running a migration as a script
     # puts the migrations/ dir on sys.path, not backend/, so that import fails
     # unless backend/ is on PYTHONPATH. Inject it here.
-    migration_env = {**os.environ, 'PYTHONPATH': str(backend_dir)}
+    migration_env = {
+        **os.environ,
+        'PYTHONPATH': str(backend_dir),
+        'DATABASE_URL': db_config.url,
+    }
 
     for migration in migration_files:
         migration_name = migration.name
+
+        if not migration_supports_database(migration, db_config.backend):
+            skip_count += 1
+            print_warning(f"  {migration_name}: Skipped (not safe for {db_config.backend})")
+            continue
 
         if dry_run:
             print_info(f"DRY RUN: Would run migration: {migration_name}")
@@ -928,7 +1110,7 @@ def run_migrations(project_root, dry_run=False):
             print_error(f"  {migration_name}: Failed")
             if e.stderr:
                 print_error(f"    {e.stderr}")
-            # Continue with other migrations
+            return False
 
     if not dry_run:
         print_success(f"Migrations complete: {success_count} applied, {skip_count} already done")
@@ -1009,6 +1191,7 @@ Examples:
   python3 update.py --yes            # Auto-confirm all prompts
   python3 update.py --dry-run        # Preview changes without executing
   python3 update.py --no-backup      # Skip database backup
+  python3 update.py --run-all-migrations  # Explicitly replay compatible migrations
   python3 update.py --changelog      # Show last 5 versions' changes
   python3 update.py --changelog 10   # Show last 10 versions' changes
   python3 update.py --changelog v0.86.0  # Show what changed in v0.86.0
@@ -1022,6 +1205,8 @@ Examples:
                         help='Show what would be done without executing')
     parser.add_argument('--skip-pull', action='store_true',
                         help='Skip git pull (useful if already pulled manually)')
+    parser.add_argument('--run-all-migrations', action='store_true',
+                        help='Run every compatible migration; normally only changed migrations run')
     parser.add_argument('--preview', '-p', action='store_true',
                         help='Preview incoming commits before pulling (then exit)')
     parser.add_argument('--diff', '-d', action='store_true',
@@ -1088,12 +1273,16 @@ Examples:
     services_to_restart = {'backend', 'frontend'}  # Default to both
     npm_changed = True  # Default to True if skipping pull
     pip_changed = True  # Default to True if skipping pull
+    changed_files = []
     if args.skip_pull:
         print_step(1, "Skipping git pull (--skip-pull)")
         print_info("Assuming changes were already pulled manually - will restart all services")
         has_changes = True  # Assume there are changes to process
     else:
-        success, has_changes, services_to_restart, npm_changed, pip_changed = git_pull(project_root, args.dry_run)
+        success, has_changes, services_to_restart, npm_changed, pip_changed, changed_files = git_pull(
+            project_root,
+            args.dry_run,
+        )
         if not success:
             print_error("Update failed at git pull step")
             sys.exit(1)
@@ -1125,7 +1314,15 @@ Examples:
 
     # Step 4: Run migrations (only if backend is being restarted)
     if 'backend' in services_to_restart:
-        if not run_migrations(project_root, args.dry_run):
+        if args.skip_pull and not args.run_all_migrations:
+            print_step(4, "Skipping migrations (--skip-pull cannot determine changed migration files)")
+            print_info("Use --run-all-migrations to explicitly run all compatible migrations")
+        elif not run_migrations(
+            project_root,
+            args.dry_run,
+            changed_files=changed_files,
+            run_all=args.run_all_migrations,
+        ):
             print_error("Update failed at migrations step")
             # Try to restart services before exiting
             start_services(os_type, project_root, args.dry_run, services_to_restart)

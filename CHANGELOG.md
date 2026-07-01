@@ -5,6 +5,18 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.18.15] - 2026-07-01
+
+### Fixed
+- **`update.py` now detects SQLite vs PostgreSQL before backing up or migrating.**
+  SQLite installs back up the configured database file, PostgreSQL installs use
+  `pg_dump -Fc`, and a missing configured database now stops the update instead
+  of continuing into migrations.
+- **`update.py` no longer replays every migration on each update.** Normal
+  updates now run only migration files changed by the git pull, skip helper
+  files, and avoid clearly SQLite-only migrations on PostgreSQL. The old replay
+  behavior is available only with the explicit `--run-all-migrations` flag.
+
 ## [v3.18.14] - 2026-07-01
 
 ### Fixed
