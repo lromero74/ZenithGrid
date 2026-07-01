@@ -1,7 +1,9 @@
 import json
+import sys
 from pathlib import Path
 from unittest.mock import Mock, patch
 
+import setup
 from installer import web_server
 
 
@@ -28,6 +30,28 @@ def test_gui_installs_missing_python_dependencies_before_configure():
 
     fake_setup.create_venv.assert_not_called()
     fake_setup.install_dependencies.assert_called_once_with(web_server.PROJECT_ROOT)
+
+
+def test_generate_env_file_does_not_require_cryptography(tmp_path):
+    project_root = tmp_path
+    (project_root / "backend").mkdir()
+
+    class MissingCryptography:
+        def find_spec(self, fullname, path=None, target=None):
+            if fullname == "cryptography" or fullname.startswith("cryptography."):
+                raise ModuleNotFoundError("No module named 'cryptography'")
+            return None
+
+    finder = MissingCryptography()
+    sys.meta_path.insert(0, finder)
+    try:
+        assert setup.generate_env_file(project_root, {"database_url": "sqlite+aiosqlite:///./trading.db"})
+    finally:
+        sys.meta_path.remove(finder)
+
+    env_content = (project_root / "backend" / ".env").read_text()
+    encryption_line = next(line for line in env_content.splitlines() if line.startswith("ENCRYPTION_KEY="))
+    assert len(encryption_line.removeprefix("ENCRYPTION_KEY=")) == 44
 
 
 def test_gui_admin_stores_coinbase_credentials_after_user_creation():

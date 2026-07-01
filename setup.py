@@ -23,6 +23,7 @@ Usage:
 """
 
 import argparse
+import base64
 import getpass
 import itertools
 import os
@@ -2730,8 +2731,7 @@ def generate_env_file(project_root, config):
     if encryption_key:
         print_info("Preserving existing encryption key")
     else:
-        from cryptography.fernet import Fernet
-        encryption_key = Fernet.generate_key().decode()
+        encryption_key = base64.urlsafe_b64encode(os.urandom(32)).decode()
         print_info("Generated new encryption key for API credential storage")
 
     env_content = f"""# Zenith Grid Configuration

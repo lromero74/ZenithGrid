@@ -5,6 +5,11 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.18.2] - 2026-06-30
+
+### Fixed
+- **The browser setup wizard no longer needs `cryptography` in the outer setup process.** `.env` encryption keys are now generated with Python's standard library in the same Fernet-compatible format, so `setup.py --gui` can complete database setup before backend dependencies are available to the launcher Python.
+
 ## [v3.18.1] - 2026-06-30
 
 ### Fixed
