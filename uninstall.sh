@@ -2,7 +2,9 @@
 # ZenithGrid Uninstaller
 #
 # Stops services, removes service registrations, and cleans up runtime files.
-# Does NOT delete application code, database, or .env unless --purge is given.
+# Never deletes application code. venv/node_modules/dist/log files are only
+# removed with --purge. Prompts interactively (default: keep) before touching
+# backend/.env or backend/trading.db, so settings survive by default either way.
 #
 # Usage:
 #   ./uninstall.sh            # Stop + deregister services, clean runtime files
@@ -26,11 +28,31 @@ FRONTEND_SERVICE="trading-bot-frontend"
 BACKEND_PID_FILE="$SCRIPT_DIR/.backend.pid"
 FRONTEND_PID_FILE="$SCRIPT_DIR/.frontend.pid"
 BACKEND_PORT=8100
+FRONTEND_PORT=5173
 
 say()  { echo -e "${BLUE}$*${NC}"; }
 ok()   { echo -e "${GREEN}✅ $*${NC}"; }
 warn() { echo -e "${YELLOW}⚠️  $*${NC}"; }
 err()  { echo -e "${RED}❌ $*${NC}"; }
+
+# Kill a tracked PID *and* its children — `npm run dev` (frontend) forks the
+# actual Vite server as a child process, so killing only the tracked PID can
+# leave Vite still holding its port. Falls back to killing whatever is still
+# bound to $port if the process tree kill didn't free it.
+kill_pid_tree() {
+    local pid="$1" port="$2"
+    pkill -P "$pid" 2>/dev/null || true
+    kill "$pid" 2>/dev/null || true
+    sleep 0.5
+    if [ -n "$port" ] && command -v lsof >/dev/null 2>&1; then
+        local leftover
+        leftover=$(lsof -tiTCP:"$port" -sTCP:LISTEN 2>/dev/null || true)
+        if [ -n "$leftover" ]; then
+            kill $leftover 2>/dev/null || true
+            warn "Port $port was still held after killing PID $pid — force-killed leftover process(es): $leftover"
+        fi
+    fi
+}
 
 echo -e "${RED}======================================${NC}"
 echo -e "${RED}  ZenithGrid Uninstaller${NC}"
@@ -43,11 +65,14 @@ echo ""
 say "Stopping ZenithGrid services..."
 
 if [ "$OS_TYPE" = "Darwin" ]; then
-    for pf in "$BACKEND_PID_FILE" "$FRONTEND_PID_FILE"; do
+    for entry in "$BACKEND_PID_FILE:$BACKEND_PORT" "$FRONTEND_PID_FILE:$FRONTEND_PORT"; do
+        pf="${entry%%:*}"
+        port="${entry##*:}"
         if [ -f "$pf" ]; then
             pid=$(cat "$pf")
             if ps -p "$pid" >/dev/null 2>&1; then
-                kill "$pid" 2>/dev/null && ok "Stopped PID $pid"
+                kill_pid_tree "$pid" "$port"
+                ok "Stopped PID $pid (port $port)"
             fi
             rm -f "$pf"
         fi
@@ -130,48 +155,79 @@ redis_stop_and_maybe_uninstall() {
             | grep connected_clients | grep -o '[0-9]*' || echo 99)
     fi
 
+    # Deterministically figure out HOW Redis is running before touching it, so
+    # the message is always accurate instead of guessing/trying every method:
+    #   - service-manager-managed (brew services / systemd) -> auto-starts on
+    #     login/reboot; stop it the same way it was started.
+    #   - a plain background process -> not persistent; a straight kill is
+    #     the correct (and only) way to stop it.
+    local managed_by=""
     if [ "$OS_TYPE" = "Darwin" ]; then
-        if command -v brew >/dev/null 2>&1; then
-            brew services stop redis 2>/dev/null || true
-        fi
-        # Kill any lingering redis-server process
-        pkill -f "redis-server.*6379" 2>/dev/null || true
-        ok "Redis stopped"
-
-        # Offer to uninstall only if it looks like we're the only user
-        if [ "${clients:-99}" -le 1 ]; then
-            echo ""
-            warn "Redis appears to have no other clients."
-            read -r -p "  Uninstall Redis via brew? [y/N] " ans
-            if [[ "$ans" =~ ^[Yy]$ ]]; then
-                brew uninstall redis 2>/dev/null && ok "Redis uninstalled" \
-                    || warn "brew uninstall redis failed — remove manually"
-            else
-                ok "Redis left installed (stopped)"
-            fi
-        else
-            warn "Redis still has active connections — leaving it running"
-            warn "  Stop manually when ready: brew services stop redis"
+        if command -v brew >/dev/null 2>&1 \
+            && brew services list 2>/dev/null | awk '$1=="redis"{print $2}' | grep -q '^started$'; then
+            managed_by="brew"
         fi
     else
-        # Linux: ZenithGrid is unlikely to own the system Redis install; just stop it
-        if systemctl is-active --quiet redis 2>/dev/null \
-            || systemctl is-active --quiet redis-server 2>/dev/null; then
-            if [ "${clients:-99}" -le 1 ]; then
-                echo ""
-                warn "Redis has no other clients."
-                read -r -p "  Stop Redis systemd service? [y/N] " ans
-                if [[ "$ans" =~ ^[Yy]$ ]]; then
-                    sudo systemctl stop redis 2>/dev/null \
-                        || sudo systemctl stop redis-server 2>/dev/null \
-                        || warn "Could not stop Redis — stop manually"
-                    ok "Redis stopped"
-                fi
-            else
-                warn "Redis has $clients active connection(s) — leaving it running"
+        if systemctl is-active --quiet redis 2>/dev/null; then
+            managed_by="systemd:redis"
+        elif systemctl is-active --quiet redis-server 2>/dev/null; then
+            managed_by="systemd:redis-server"
+        fi
+    fi
+
+    if [ "${clients:-99}" -gt 1 ]; then
+        warn "Redis has $clients active connection(s) — leaving it running"
+        [ -n "$managed_by" ] && warn "  (managed by $managed_by — stop manually when ready)"
+        return 0
+    fi
+
+    if [ "$OS_TYPE" = "Darwin" ]; then
+        if [ "$managed_by" = "brew" ]; then
+            brew services stop redis 2>/dev/null || true
+            sleep 1
+            # `brew services stop` deregisters the LaunchAgent (confirmed: it no
+            # longer auto-starts), but the already-running process doesn't
+            # always die with it — verify and force-kill any survivor so
+            # "stopped" is actually true, not just "won't come back next login".
+            if command -v lsof >/dev/null 2>&1 && lsof -tiTCP:6379 -sTCP:LISTEN >/dev/null 2>&1; then
+                pkill -f "redis-server.*6379" 2>/dev/null || true
+            fi
+            ok "Redis stopped (was managed by 'brew services' — auto-start on login is now off)"
+        else
+            pkill -f "redis-server.*6379" 2>/dev/null || true
+            ok "Redis stopped (was a plain background process — nothing persistent to undo)"
+        fi
+
+        echo ""
+        warn "Redis appears to have no other clients."
+        read -r -p "  Uninstall Redis via brew? [y/N] " ans
+        if [[ "$ans" =~ ^[Yy]$ ]]; then
+            command -v brew >/dev/null 2>&1 && brew uninstall redis 2>/dev/null && ok "Redis uninstalled" \
+                || warn "brew uninstall redis failed — remove manually"
+        else
+            ok "Redis left installed (stopped)"
+        fi
+    else
+        if [ -n "$managed_by" ]; then
+            echo ""
+            warn "Redis has no other clients (managed by $managed_by)."
+            read -r -p "  Stop Redis systemd service? [y/N] " ans
+            if [[ "$ans" =~ ^[Yy]$ ]]; then
+                sudo systemctl stop "${managed_by#systemd:}" 2>/dev/null \
+                    && ok "Redis stopped (systemd — auto-start on boot is still enabled unless you also disable it)" \
+                    || warn "Could not stop Redis — stop manually"
             fi
         else
-            ok "Redis is not running"
+            # Listening on 6379 but not owned by a systemd unit we recognize —
+            # must be a plain process someone started by hand.
+            echo ""
+            warn "Redis has no other clients (running as a plain process, not a systemd service)."
+            read -r -p "  Kill the Redis process? [y/N] " ans
+            if [[ "$ans" =~ ^[Yy]$ ]]; then
+                pkill -f "redis-server.*(:6379|--port 6379)" 2>/dev/null \
+                    && ok "Redis stopped (was a plain process — nothing persistent to undo)" \
+                    || warn "Could not find/kill the Redis process — stop manually"
+            fi
         fi
     fi
 }
@@ -210,6 +266,29 @@ if [ "$PURGE" = true ]; then
         && ok "Removed frontend/dist"
 fi
 
+# ── 6. Settings & database ───────────────────────────────────────────
+
+CONFIG_FILE="$SCRIPT_DIR/backend/.env"
+DB_FILE="$SCRIPT_DIR/backend/trading.db"
+SETTINGS_KEPT=true
+
+if [ -f "$CONFIG_FILE" ] || [ -f "$DB_FILE" ]; then
+    echo ""
+    say "Configuration & database found:"
+    [ -f "$CONFIG_FILE" ] && echo "  - $CONFIG_FILE"
+    [ -f "$DB_FILE" ] && echo "  - $DB_FILE"
+    read -r -p "  Keep your .env and database? [Y/n] " ans
+    if [[ "$ans" =~ ^[Nn]$ ]]; then
+        SETTINGS_KEPT=false
+        [ -f "$CONFIG_FILE" ] && rm -f "$CONFIG_FILE" && ok "Removed $CONFIG_FILE"
+        [ -f "$DB_FILE" ] && rm -f "$DB_FILE" && ok "Removed $DB_FILE"
+    else
+        ok "Keeping .env and database"
+    fi
+else
+    ok "No .env or database found — nothing to keep or remove"
+fi
+
 # ── Done ─────────────────────────────────────────────────────────────
 
 echo ""
@@ -217,7 +296,11 @@ echo -e "${GREEN}======================================${NC}"
 echo -e "${GREEN}  ZenithGrid uninstalled${NC}"
 echo -e "${GREEN}======================================${NC}"
 echo ""
-echo "  Application files, database, and .env have been left intact."
+if [ "$SETTINGS_KEPT" = true ]; then
+    echo "  Application files, database, and .env have been left intact."
+else
+    echo "  Application files have been left intact; .env and database were removed."
+fi
 echo "  To fully remove: delete the project directory."
 [ "$PURGE" = false ] && echo "  To also remove venv/node_modules: ./uninstall.sh --purge"
 echo ""

@@ -106,6 +106,17 @@ frontend/public/branding/
 .pids/
 *.pid
 
+# Locally-generated launchd/systemd service files (setup.py bakes in
+# machine-specific absolute paths — never portable, never committed)
+deployment/com.zenithgrid.*.plist
+deployment/zenith-backend.service
+deployment/zenith-frontend.service
+deployment/zenith-db-cleanup.service
+deployment/zenith-db-cleanup.timer
+
+# Redis on-disk dump (local dev only)
+dump.rdb
+
 # Database backups
 backend/trading.db.local.backup*
 backend/trading.db.prod
