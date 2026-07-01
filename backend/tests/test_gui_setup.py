@@ -20,6 +20,14 @@ def test_gui_settings_collects_coinbase_private_key():
     assert "admin.coinbase_private_key=state.coinbase_private_key" in html
 
 
+def test_gui_admin_offers_startup_service_installation():
+    html = INDEX_HTML.read_text()
+
+    assert 'id="installServices"' in html
+    assert "/api/install-services" in html
+    assert "state.install_services" in html
+
+
 def test_gui_installs_missing_python_dependencies_before_configure():
     fake_setup = Mock()
     fake_setup.check_venv_exists.return_value = True
@@ -165,6 +173,87 @@ def test_setup_creates_coinbase_account_without_reusing_paper_account(tmp_path):
         ("Paper Trading Account", 1, None, None, 0.0),
         ("Coinbase (Primary)", 0, "live-key", "live-secret", 0.0),
     ]
+
+
+def _create_minimal_users_schema(project_root):
+    db_path = project_root / "backend" / "trading.db"
+    conn = sqlite3.connect(db_path)
+    conn.execute("""
+        CREATE TABLE users (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            email TEXT NOT NULL UNIQUE,
+            hashed_password TEXT NOT NULL,
+            is_active INTEGER NOT NULL,
+            is_superuser INTEGER NOT NULL,
+            display_name TEXT,
+            email_verified INTEGER NOT NULL DEFAULT 0,
+            email_verified_at TEXT,
+            mfa_email_enabled INTEGER NOT NULL DEFAULT 1,
+            created_at TEXT,
+            updated_at TEXT
+        )
+    """)
+    conn.commit()
+    conn.close()
+    return db_path
+
+
+def _fake_hash_completed_process(*_args, **_kwargs):
+    return Mock(returncode=0, stdout="$2b$12$hashed\n", stderr="")
+
+
+def test_setup_admin_user_is_email_verified_for_local_login(tmp_path):
+    project_root = tmp_path
+    (project_root / "backend").mkdir()
+    db_path = _create_minimal_users_schema(project_root)
+
+    with patch("setup.subprocess.run", side_effect=_fake_hash_completed_process):
+        user_id = setup.create_admin_user(project_root, "Admin@Example.com", "correct horse battery staple", "Admin")
+
+    conn = sqlite3.connect(db_path)
+    row = conn.execute("""
+        SELECT email, email_verified, email_verified_at, mfa_email_enabled
+        FROM users
+        WHERE id = ?
+    """, (user_id,)).fetchone()
+    conn.close()
+
+    assert row[0] == "admin@example.com"
+    assert row[1] == 1
+    assert row[2]
+    assert row[3] == 0
+
+
+def test_setup_admin_user_rerun_repairs_unverified_local_admin(tmp_path):
+    project_root = tmp_path
+    (project_root / "backend").mkdir()
+    db_path = _create_minimal_users_schema(project_root)
+    conn = sqlite3.connect(db_path)
+    conn.execute("""
+        INSERT INTO users (
+            email, hashed_password, is_active, is_superuser, display_name,
+            email_verified, mfa_email_enabled, created_at, updated_at
+        )
+        VALUES ('admin@example.com', 'hashed', 1, 1, 'Admin', 0, 1, '2026-01-01', '2026-01-01')
+    """)
+    conn.commit()
+    conn.close()
+
+    with patch("setup.subprocess.run", side_effect=_fake_hash_completed_process):
+        user_id = setup.create_admin_user(project_root, "admin@example.com", "correct horse battery staple", "Admin")
+
+    conn = sqlite3.connect(db_path)
+    row = conn.execute("""
+        SELECT id, email_verified, email_verified_at, mfa_email_enabled
+        FROM users
+        WHERE email = 'admin@example.com'
+    """).fetchone()
+    conn.close()
+
+    assert user_id == row[0]
+    assert row[1] == 1
+    assert row[2]
+    assert row[3] == 0
 
 
 def test_gui_admin_stores_coinbase_credentials_after_user_creation():

@@ -975,6 +975,62 @@ def ensure_redis_available():
     return start_redis()
 
 
+def get_port_holder_pids(port):
+    """Return process IDs listening on a TCP port, if lsof is available."""
+    lsof_path = shutil.which('lsof')
+    if not lsof_path:
+        return []
+    result = subprocess.run(
+        [lsof_path, '-tiTCP:%s' % port, '-sTCP:LISTEN'],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if result.returncode != 0:
+        return []
+    return [pid.strip() for pid in result.stdout.splitlines() if pid.strip()]
+
+
+def port_is_listening(port):
+    """Check whether a TCP port is already listening."""
+    if get_port_holder_pids(port):
+        return True
+    try:
+        with socket.create_connection(('127.0.0.1', port), timeout=0.3):
+            return True
+    except OSError:
+        return False
+
+
+def ensure_runtime_ports_available(interactive=True):
+    """Warn about or optionally clear ports used by the dev backend/frontend."""
+    conflicts = []
+    for name, port in [('backend API', 8100), ('frontend app', 5173)]:
+        pids = get_port_holder_pids(port)
+        if pids or port_is_listening(port):
+            conflicts.append((name, port, pids))
+
+    if not conflicts:
+        return True
+
+    for name, port, pids in conflicts:
+        owner = ', '.join(pids) if pids else 'unknown process'
+        print_warning(f"Port {port} ({name}) is already in use by {owner}.")
+
+    if not interactive:
+        return False
+
+    if not prompt_yes_no("Stop conflicting processes so ZenithGrid can use ports 8100 and 5173?", default='yes'):
+        return False
+
+    for _, _, pids in conflicts:
+        for pid in pids:
+            subprocess.run(['kill', pid], capture_output=True, check=False)
+    time.sleep(1)
+
+    return not any(port_is_listening(port) for _, port, _ in conflicts)
+
+
 def check_node_modules_exists(project_root):
     """Check if frontend node_modules exists and has packages"""
     node_modules = project_root / 'frontend' / 'node_modules'
@@ -2118,17 +2174,34 @@ print(hashed.decode('utf-8'))
 
     try:
         # Check if user already exists
-        cursor.execute("SELECT id FROM users WHERE email = ?", (email.lower(),))
+        cursor.execute("SELECT id, email_verified FROM users WHERE email = ?", (email.lower(),))
         existing = cursor.fetchone()
 
         if existing:
             print_warning(f"User {email} already exists")
+            if not existing[1]:
+                now = datetime.utcnow()
+                cursor.execute("""
+                    UPDATE users
+                    SET email_verified = 1,
+                        email_verified_at = ?,
+                        mfa_email_enabled = 0,
+                        updated_at = ?
+                    WHERE id = ?
+                """, (now, now, existing[0]))
+                conn.commit()
+                print_success(f"Admin user '{email}' marked email-verified for local setup")
             return existing[0]  # Return existing user_id
 
+        now = datetime.utcnow()
         cursor.execute("""
-            INSERT INTO users (email, hashed_password, is_active, is_superuser, display_name, created_at, updated_at)
-            VALUES (?, ?, 1, 1, ?, ?, ?)
-        """, (email.lower(), hashed, display_name, datetime.utcnow(), datetime.utcnow()))
+            INSERT INTO users (
+                email, hashed_password, is_active, is_superuser, display_name,
+                email_verified, email_verified_at, mfa_email_enabled,
+                created_at, updated_at
+            )
+            VALUES (?, ?, 1, 1, ?, 1, ?, 0, ?, ?)
+        """, (email.lower(), hashed, display_name, now, now, now))
 
         user_id = cursor.lastrowid
         conn.commit()
@@ -3091,6 +3164,88 @@ def create_launchd_plist(project_root, user):
         return False
 
 
+def install_launchd_services(project_root, install_db_cleanup=False, load_now=True, check_ports=True):
+    """Install generated macOS LaunchAgents and optionally load them."""
+    if check_ports and load_now and not ensure_runtime_ports_available(interactive=False):
+        print_error("Ports 8100/5173 are in use. Stop the conflicting processes before loading LaunchAgents.")
+        return False
+
+    plist_dir = project_root / 'deployment'
+    launch_agents_dir = Path.home() / 'Library' / 'LaunchAgents'
+    backend_plist = plist_dir / 'com.zenithgrid.backend.plist'
+    frontend_plist = plist_dir / 'com.zenithgrid.frontend.plist'
+    cleanup_plist = plist_dir / 'com.zenithgrid.db-cleanup.plist'
+
+    try:
+        launch_agents_dir.mkdir(parents=True, exist_ok=True)
+        shutil.copy(backend_plist, launch_agents_dir / backend_plist.name)
+        shutil.copy(frontend_plist, launch_agents_dir / frontend_plist.name)
+        if install_db_cleanup and cleanup_plist.exists():
+            shutil.copy(cleanup_plist, launch_agents_dir / cleanup_plist.name)
+        print_success("Plist files copied to ~/Library/LaunchAgents/")
+
+        if load_now:
+            for plist_name in (backend_plist.name, frontend_plist.name):
+                plist_path = str(launch_agents_dir / plist_name)
+                subprocess.run(['launchctl', 'unload', plist_path], capture_output=True, check=False)
+                subprocess.run(['launchctl', 'load', plist_path], check=True)
+            if install_db_cleanup and cleanup_plist.exists():
+                cleanup_path = str(launch_agents_dir / cleanup_plist.name)
+                subprocess.run(['launchctl', 'unload', cleanup_path], capture_output=True, check=False)
+                subprocess.run(['launchctl', 'load', cleanup_path], check=True)
+            print_success("LaunchAgents loaded")
+        return True
+    except Exception as e:
+        print_error(f"Failed to install LaunchAgents: {e}")
+        return False
+
+
+def install_systemd_services(project_root, install_db_cleanup=False, enable_now=True, start_now=True, check_ports=True):
+    """Install generated Linux systemd services and optionally enable/start them."""
+    if check_ports and start_now and not ensure_runtime_ports_available(interactive=False):
+        print_error("Ports 8100/5173 are in use. Stop the conflicting processes before starting systemd services.")
+        return False
+
+    services_dir = project_root / 'deployment'
+    try:
+        subprocess.run(
+            ['sudo', 'cp', str(services_dir / 'zenith-backend.service'), '/etc/systemd/system/'],
+            check=True,
+        )
+        subprocess.run(
+            ['sudo', 'cp', str(services_dir / 'zenith-frontend.service'), '/etc/systemd/system/'],
+            check=True,
+        )
+        if install_db_cleanup:
+            subprocess.run(
+                ['sudo', 'cp', str(services_dir / 'zenith-db-cleanup.service'), '/etc/systemd/system/'],
+                check=True,
+            )
+            subprocess.run(
+                ['sudo', 'cp', str(services_dir / 'zenith-db-cleanup.timer'), '/etc/systemd/system/'],
+                check=True,
+            )
+
+        subprocess.run(['sudo', 'systemctl', 'daemon-reload'], check=True)
+        print_success("Systemd service files installed")
+
+        if enable_now:
+            subprocess.run(['sudo', 'systemctl', 'enable', 'zenith-backend', 'zenith-frontend'], check=True)
+            if install_db_cleanup:
+                subprocess.run(['sudo', 'systemctl', 'enable', 'zenith-db-cleanup.timer'], check=True)
+            print_success("Systemd services enabled")
+
+        if start_now:
+            subprocess.run(['sudo', 'systemctl', 'start', 'zenith-backend', 'zenith-frontend'], check=True)
+            if install_db_cleanup:
+                subprocess.run(['sudo', 'systemctl', 'start', 'zenith-db-cleanup.timer'], check=True)
+            print_success("Systemd services started")
+        return True
+    except subprocess.CalledProcessError as e:
+        print_error(f"Failed to install/start systemd services: {e}")
+        return False
+
+
 def create_db_cleanup_systemd(project_root, user):
     """Create systemd service and timer for daily database cleanup (Linux)"""
     services_dir = project_root / 'deployment'
@@ -3198,6 +3353,10 @@ def create_db_cleanup_launchd(project_root, user):
 
 def start_services_manually(project_root):
     """Start backend and frontend services manually"""
+    if not ensure_runtime_ports_available(interactive=True):
+        print_error("Cannot start services until ports 8100 and 5173 are available.")
+        return False
+
     print_info("Starting services...")
 
     # Start backend
@@ -3603,25 +3762,38 @@ def run_setup():
 
     if os_type == 'linux':
         print_info("Linux detected - can create systemd service files")
+        app_services_created = False
+        service_user = current_user
         if prompt_yes_no("Create systemd service files for auto-start?", default='no'):
             service_user = prompt_input("User to run services as", default=current_user)
-            create_systemd_service(project_root, service_user)
+            app_services_created = create_systemd_service(project_root, service_user)
 
         print()
         print_info("Database cleanup prevents log tables from bloating the database.")
+        install_db_cleanup = False
         if prompt_yes_no("Create database cleanup timer (runs daily at 3 AM)?", default='yes'):
             service_user = prompt_input("User to run cleanup as", default=current_user)
-            create_db_cleanup_systemd(project_root, service_user)
+            install_db_cleanup = create_db_cleanup_systemd(project_root, service_user)
+
+        if app_services_created:
+            if prompt_yes_no("Install, enable, and start systemd services now (requires sudo)?", default='no'):
+                install_systemd_services(project_root, install_db_cleanup=install_db_cleanup)
 
     elif os_type == 'mac':
         print_info("macOS detected - can create launchd plist files")
+        app_services_created = False
         if prompt_yes_no("Create launchd plist files for auto-start?", default='no'):
-            create_launchd_plist(project_root, current_user)
+            app_services_created = create_launchd_plist(project_root, current_user)
 
         print()
         print_info("Database cleanup prevents log tables from bloating the database.")
+        install_db_cleanup = False
         if prompt_yes_no("Create database cleanup job (runs daily at 3 AM)?", default='yes'):
-            create_db_cleanup_launchd(project_root, current_user)
+            install_db_cleanup = create_db_cleanup_launchd(project_root, current_user)
+
+        if app_services_created:
+            if prompt_yes_no("Install and load LaunchAgents now?", default='no'):
+                install_launchd_services(project_root, install_db_cleanup=install_db_cleanup)
 
     else:
         print_warning("Unknown OS - skipping service installation")

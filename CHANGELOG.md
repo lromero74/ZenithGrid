@@ -5,6 +5,16 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.18.7] - 2026-06-30
+
+### Added
+- **Setup can now offer local startup service installation.** CLI setup can install/enable/start generated systemd services or macOS LaunchAgents, and the browser setup wizard can create startup service files with macOS LaunchAgent loading.
+
+### Fixed
+- **Local setup admins no longer get stuck at email verification.** The setup-created admin is marked email-verified and email MFA is disabled until the user opts into it, matching the fact that setup does not configure outbound email.
+- **Rerunning setup repairs the previous unverified local admin state.** If a setup-created admin already exists with email verification still pending, setup now marks it verified so localhost login works without an email provider.
+- **Local start/status output points at the app, not the raw API.** The macOS helper now highlights `http://localhost:5173`, and the backend root explains that the frontend app runs there when no production frontend bundle is present.
+
 ## [v3.18.6] - 2026-06-30
 
 ### Fixed
