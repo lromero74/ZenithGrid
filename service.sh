@@ -23,6 +23,7 @@ BACKEND_PID_FILE="$SCRIPT_DIR/.backend.pid"
 FRONTEND_PID_FILE="$SCRIPT_DIR/.frontend.pid"
 BACKEND_LOG="$SCRIPT_DIR/backend.log"
 FRONTEND_LOG="$SCRIPT_DIR/frontend.log"
+REDIS_LOG="$SCRIPT_DIR/redis.log"
 
 # Service names (for systemd)
 BACKEND_SERVICE="trading-bot-backend"
@@ -377,6 +378,72 @@ is_process_running() {
     return 1
 }
 
+# Check if a port is listening — works on both macOS (lsof) and Linux (ss)
+port_listening() {
+    if [ "$OS_TYPE" = "Darwin" ]; then
+        lsof -tiTCP:"$1" -sTCP:LISTEN >/dev/null 2>&1
+    else
+        ss -tlnp 2>/dev/null | awk -v p=":$1" '$4 ~ p' | grep -q .
+    fi
+}
+
+# Resolve the redis-server binary on macOS (Homebrew arm64 or x86)
+redis_server_path() {
+    command -v redis-server 2>/dev/null && return
+    for p in /opt/homebrew/opt/redis/bin/redis-server \
+              /usr/local/opt/redis/bin/redis-server; do
+        [ -x "$p" ] && echo "$p" && return
+    done
+}
+
+# Ensure Redis is running on macOS (Homebrew service or direct launch)
+start_redis_mac() {
+    if port_listening 6379; then
+        echo -e "${GREEN}✅ Redis running on localhost:6379${NC}"
+        return 0
+    fi
+    local srv
+    srv=$(redis_server_path)
+    if [ -z "$srv" ]; then
+        echo -e "${RED}❌ Redis is required but not installed.${NC}"
+        echo "   Install with: brew install redis"
+        return 1
+    fi
+    echo -e "${BLUE}Starting Redis...${NC}"
+    command -v brew >/dev/null 2>&1 && brew services start redis >/dev/null 2>&1 || true
+    if ! port_listening 6379; then
+        nohup "$srv" --port 6379 > "$REDIS_LOG" 2>&1 &
+        sleep 1
+    fi
+    if port_listening 6379; then
+        echo -e "${GREEN}✅ Redis started${NC}"
+        return 0
+    fi
+    echo -e "${RED}❌ Redis did not start — check $REDIS_LOG${NC}"
+    return 1
+}
+
+# Wait up to 30 s for a port to open (macOS — Linux relies on systemd)
+wait_for_port_mac() {
+    local name=$1 pid_file=$2 port=$3 log_file=$4
+    local i
+    for i in $(seq 1 30); do
+        if port_listening "$port"; then
+            echo -e "${GREEN}✅ $name started (PID: $(cat "$pid_file"))${NC}"
+            return 0
+        fi
+        if ! is_process_running "$pid_file"; then
+            echo -e "${RED}❌ $name exited before port $port opened${NC}"
+            [ -f "$log_file" ] && tail -20 "$log_file"
+            return 1
+        fi
+        sleep 1
+    done
+    echo -e "${RED}❌ $name did not open port $port within 30s${NC}"
+    [ -f "$log_file" ] && tail -20 "$log_file"
+    return 1
+}
+
 # Check if a systemd service is running (Linux)
 is_service_running() {
     local service=$1
@@ -402,7 +469,17 @@ start_backend() {
     clear_python_cache
 
     if [ "$OS_TYPE" = "Darwin" ]; then
-        # macOS - use process management
+        # Kill any orphaned listener on the backend port
+        local orphaned
+        orphaned=$(lsof -ti:${BACKEND_PORT} -sTCP:LISTEN 2>/dev/null || true)
+        if [ -n "$orphaned" ]; then
+            echo -e "${YELLOW}Killing orphaned process on port ${BACKEND_PORT}...${NC}"
+            kill -9 $orphaned 2>/dev/null || true
+            sleep 1
+        fi
+
+        start_redis_mac || return 1
+
         if is_process_running "$BACKEND_PID_FILE"; then
             echo -e "${YELLOW}Backend is already running" \
                 "(PID: $(cat "$BACKEND_PID_FILE"))${NC}"
@@ -416,19 +493,10 @@ start_backend() {
         local backend_pid=$!
         echo $backend_pid > "$BACKEND_PID_FILE"
         cd "$SCRIPT_DIR"
-        sleep 3
-
-        if is_process_running "$BACKEND_PID_FILE"; then
-            echo -e "${GREEN}Backend started (PID: $backend_pid)${NC}"
-            echo -e "${GREEN}  API: http://localhost:$BACKEND_PORT${NC}"
-            echo -e "${GREEN}  Logs: tail -f $BACKEND_LOG${NC}"
-            return 0
-        else
-            echo -e "${RED}Backend failed to start${NC}"
-            echo -e "${YELLOW}Check logs:" \
-                "tail -n 50 $BACKEND_LOG${NC}"
-            return 1
-        fi
+        wait_for_port_mac "Backend" "$BACKEND_PID_FILE" "$BACKEND_PORT" "$BACKEND_LOG"
+        echo -e "${GREEN}  API: http://localhost:$BACKEND_PORT${NC}"
+        echo -e "${GREEN}  Logs: tail -f $BACKEND_LOG${NC}"
+        return $?
     else
         # Linux - use systemd
         if is_service_running "$BACKEND_SERVICE"; then
@@ -465,6 +533,30 @@ start_backend() {
 }
 
 start_frontend() {
+    if [ "$OS_TYPE" = "Darwin" ]; then
+        local orphaned
+        orphaned=$(lsof -ti:${FRONTEND_PORT} -sTCP:LISTEN 2>/dev/null || true)
+        if [ -n "$orphaned" ]; then
+            echo -e "${YELLOW}Killing orphaned process on port ${FRONTEND_PORT}...${NC}"
+            kill -9 $orphaned 2>/dev/null || true
+            sleep 1
+        fi
+        if is_process_running "$FRONTEND_PID_FILE"; then
+            echo -e "${YELLOW}Frontend already running" \
+                "(PID: $(cat "$FRONTEND_PID_FILE"))${NC}"
+            return 0
+        fi
+        echo -e "${BLUE}Starting frontend (dev mode)...${NC}"
+        cd "$FRONTEND_DIR"
+        nohup npm run dev > "$FRONTEND_LOG" 2>&1 &
+        echo $! > "$FRONTEND_PID_FILE"
+        cd "$SCRIPT_DIR"
+        wait_for_port_mac "Frontend" "$FRONTEND_PID_FILE" "$FRONTEND_PORT" "$FRONTEND_LOG"
+        echo -e "${GREEN}  URL: http://localhost:${FRONTEND_PORT}${NC}"
+        echo -e "${GREEN}  Logs: tail -f $FRONTEND_LOG${NC}"
+        return $?
+    fi
+
     local mode
     mode=$(get_current_mode)
     if [ "$mode" = "prod" ]; then
@@ -503,6 +595,18 @@ start_frontend() {
 stop_backend() {
     echo -e "${BLUE}Stopping backend...${NC}"
 
+    if [ "$OS_TYPE" = "Darwin" ]; then
+        if ! is_process_running "$BACKEND_PID_FILE"; then
+            echo -e "${YELLOW}Backend is not running${NC}"
+            return 0
+        fi
+        prepare_graceful_shutdown
+        kill "$(cat "$BACKEND_PID_FILE")" 2>/dev/null || true
+        rm -f "$BACKEND_PID_FILE"
+        echo -e "${GREEN}Backend stopped${NC}"
+        return 0
+    fi
+
     if ! is_service_running "$BACKEND_SERVICE"; then
         echo -e "${YELLOW}Backend is not running${NC}"
         return 0
@@ -523,6 +627,18 @@ stop_backend() {
 }
 
 stop_frontend() {
+    if [ "$OS_TYPE" = "Darwin" ]; then
+        if is_process_running "$FRONTEND_PID_FILE"; then
+            echo -e "${BLUE}Stopping frontend...${NC}"
+            kill "$(cat "$FRONTEND_PID_FILE")" 2>/dev/null || true
+            rm -f "$FRONTEND_PID_FILE"
+            echo -e "${GREEN}Frontend stopped${NC}"
+        else
+            echo -e "${YELLOW}Frontend is not running${NC}"
+        fi
+        return 0
+    fi
+
     local mode
     mode=$(get_current_mode)
     if [ "$mode" = "prod" ]; then
@@ -554,6 +670,34 @@ stop_frontend() {
 show_status() {
     echo -e "${BLUE}=== Trading Bot Status ===${NC}"
     echo ""
+
+    if [ "$OS_TYPE" = "Darwin" ]; then
+        echo -n "Redis:    "
+        if port_listening 6379; then
+            echo -e "${GREEN}RUNNING${NC} — redis://localhost:6379/0"
+        else
+            echo -e "${RED}STOPPED${NC} (brew install redis)"
+        fi
+
+        echo -n "Backend:  "
+        if is_process_running "$BACKEND_PID_FILE" && port_listening $BACKEND_PORT; then
+            echo -e "${GREEN}RUNNING${NC} (PID: $(cat "$BACKEND_PID_FILE")) — http://localhost:$BACKEND_PORT"
+        elif is_process_running "$BACKEND_PID_FILE"; then
+            echo -e "${YELLOW}PROCESS UP, PORT NOT LISTENING${NC} — check $BACKEND_LOG"
+        else
+            echo -e "${RED}STOPPED${NC}"
+        fi
+
+        echo -n "Frontend: "
+        if is_process_running "$FRONTEND_PID_FILE" && port_listening $FRONTEND_PORT; then
+            echo -e "${GREEN}RUNNING${NC} (PID: $(cat "$FRONTEND_PID_FILE")) — http://localhost:$FRONTEND_PORT"
+        elif is_process_running "$FRONTEND_PID_FILE"; then
+            echo -e "${YELLOW}PROCESS UP, PORT NOT LISTENING${NC} — check $FRONTEND_LOG"
+        else
+            echo -e "${RED}STOPPED${NC}"
+        fi
+        return 0
+    fi
 
     local mode
     mode=$(get_current_mode)
@@ -605,6 +749,19 @@ show_status() {
 show_logs() {
     echo -e "${BLUE}=== Recent Logs ===${NC}"
     echo ""
+
+    if [ "$OS_TYPE" = "Darwin" ]; then
+        echo -e "${YELLOW}Backend (last 20 lines):${NC}"
+        [ -f "$BACKEND_LOG" ] && tail -20 "$BACKEND_LOG" || echo "(no log yet)"
+        echo ""
+        echo -e "${YELLOW}Frontend (last 20 lines):${NC}"
+        [ -f "$FRONTEND_LOG" ] && tail -20 "$FRONTEND_LOG" || echo "(no log yet)"
+        echo ""
+        echo -e "${BLUE}To follow logs in real-time:${NC}"
+        echo "  Backend:  tail -f $BACKEND_LOG"
+        echo "  Frontend: tail -f $FRONTEND_LOG"
+        return 0
+    fi
 
     echo -e "${YELLOW}Backend (last 20 lines):${NC}"
     sudo journalctl -u "$BACKEND_SERVICE" -n 20 --no-pager
@@ -747,6 +904,36 @@ case "${1:-}" in
             SERVICE_TARGET="both"
         fi
 
+        # macOS: no nginx, no systemd — skip mode-switching and use direct process management
+        if [ "$OS_TYPE" = "Darwin" ]; then
+            local mac_label="$TARGET_MODE"
+            [ "$TARGET_MODE" = "dev" ] && mac_label="$TARGET_MODE / $SERVICE_TARGET"
+            echo -e "${YELLOW}========================================${NC}"
+            echo -e "${YELLOW}  Restarting Trading Bot (${mac_label})${NC}"
+            echo -e "${YELLOW}========================================${NC}"
+            echo ""
+            if [ "$SERVICE_TARGET" = "backend" ] || [ "$SERVICE_TARGET" = "both" ]; then
+                clear_python_cache; echo ""
+            fi
+            if [ "$TARGET_MODE" = "prod" ]; then
+                echo -e "${BLUE}Building frontend...${NC}"
+                (cd "$FRONTEND_DIR" && npm run build) || { echo -e "${RED}Build failed${NC}"; exit 1; }
+                echo ""
+            fi
+            if [ "$SERVICE_TARGET" = "backend" ] || [ "$SERVICE_TARGET" = "both" ]; then
+                stop_backend; echo ""; start_backend; echo ""
+            fi
+            if [ "$TARGET_MODE" = "dev" ]; then
+                if [ "$SERVICE_TARGET" = "frontend" ] || [ "$SERVICE_TARGET" = "both" ]; then
+                    stop_frontend; echo ""; start_frontend; echo ""
+                fi
+            fi
+            echo -e "${YELLOW}========================================${NC}"
+            echo -e "${GREEN}Trading Bot restarted (${mac_label})${NC}"
+            echo -e "${YELLOW}========================================${NC}"
+            exit 0
+        fi
+
         CURRENT_MODE=$(get_current_mode)
 
         # Guard: warn if switching deployment modes
@@ -877,7 +1064,11 @@ case "${1:-}" in
         echo -e "${YELLOW}========================================${NC}"
         echo ""
 
-        CURRENT_MODE=$(get_current_mode)
+        if [ "$OS_TYPE" = "Darwin" ]; then
+            CURRENT_MODE="dev"
+        else
+            CURRENT_MODE=$(get_current_mode)
+        fi
         if [ "$CURRENT_MODE" != "prod" ]; then
             echo -e "${YELLOW}Note: Currently in DEV mode." \
                 "HMR picks up changes automatically.${NC}"
