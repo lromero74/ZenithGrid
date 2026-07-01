@@ -5,6 +5,11 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.20.0] - 2026-07-01
+
+### Changed
+- **SMA/EMA "Increasing"/"Decreasing" conditions now check the average's own trend, not price's position relative to it.** Previously these operators measured whether the gap between price and the average was widening — a value that could increase even while price itself was flat or falling as the average moved instead. Now `increasing`/`decreasing` (with magnitude) on an SMA/EMA condition asks "is the average itself rising/falling," letting a rule like "price crosses above the SMA" + "SMA increasing" express "crossing above a genuinely rising average" — which existing `>`/`<`/crossing operators on these conditions can't distinguish on their own. `>`, `<`, `crossing_above`/`crossing_below` are unaffected and still compare price to the average as before.
+
 ## [v3.19.1] - 2026-07-01
 
 ### Changed
