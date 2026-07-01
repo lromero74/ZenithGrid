@@ -5,6 +5,11 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.18.12] - 2026-07-01
+
+### Fixed
+- **Live trading on SQLite no longer holds a write transaction open during exchange API calls.** New live spot positions on local SQLite now commit an auditable attempt row before calling the exchange, then record the trade or failure afterward, reducing `database is locked` risk for home/dev installs that choose SQLite.
+
 ## [v3.18.11] - 2026-07-01
 
 ### Fixed

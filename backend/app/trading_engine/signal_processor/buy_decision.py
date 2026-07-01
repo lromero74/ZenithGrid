@@ -14,6 +14,7 @@ from typing import Any, Dict, Optional, Tuple
 
 from sqlalchemy import select
 
+from app.config import settings
 from app.currency_utils import format_with_usd, get_quote_currency
 from app.models import BlacklistedCoin, Position
 from app.services.indicator_log_service import log_indicator_evaluation
@@ -43,6 +44,41 @@ logger = logging.getLogger(__name__)
 # references it — bounds memory without the race of manually pruning a lock
 # another task may already hold (which would break mutual exclusion).
 _bot_position_locks: "weakref.WeakValueDictionary[int, asyncio.Lock]" = weakref.WeakValueDictionary()
+
+
+def _is_paper_exchange(exchange) -> bool:
+    """Return True when the exchange client is the local paper-trading simulator."""
+    is_paper = getattr(exchange, "is_paper_trading", None)
+    if not callable(is_paper):
+        return False
+    try:
+        return bool(is_paper())
+    except Exception:
+        return False
+
+
+async def _commit_sqlite_live_position_before_order(
+    db,
+    exchange,
+    position: Position,
+) -> None:
+    """Release SQLite's write lane before a live external order call.
+
+    Creating a position flushes a SQLite write transaction. If we keep that
+    transaction open while waiting on a real exchange API, unrelated writes can
+    hit `database is locked`. Paper trading binds its balance mutation to this
+    same session, so keep paper atomic; live trading gets an auditable committed
+    attempt row before the external call and is later failed or booked.
+    """
+    if settings.is_postgres or _is_paper_exchange(exchange):
+        return
+
+    logger.info(
+        "  🧾 SQLite live-trade checkpoint: committing position %s before external order",
+        position.id,
+    )
+    await db.commit()
+    await db.refresh(position)
 
 
 async def _log_budget_blocker_if_applicable(
@@ -533,6 +569,7 @@ async def _execute_buy_trade(
                 direction=direction  # Pass direction to position
             )
             logger.info(f"  ✅ Position created: ID={position.id} direction={direction} (pending trade execution)")
+            await _commit_sqlite_live_position_before_order(db, exchange, position)
 
         # Route perps bots to perps executor
         if getattr(bot, 'market_type', 'spot') == 'perps':

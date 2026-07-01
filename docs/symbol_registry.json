@@ -4167,11 +4167,13 @@
   "backend/app/trading_engine/signal_processor/buy_decision.py": {
     "classes": {},
     "functions": [
+      "_commit_sqlite_live_position_before_order",
       "_decide_buy",
       "_decide_buy_bot_stopped",
       "_decide_buy_dca",
       "_evaluate_blacklist_category",
       "_execute_buy_trade",
+      "_is_paper_exchange",
       "_log_budget_blocker_if_applicable",
       "_run_new_position_preflight"
     ]
