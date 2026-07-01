@@ -5,6 +5,11 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.18.10] - 2026-07-01
+
+### Fixed
+- **Paper trading bots no longer collide on local SQLite balance updates.** Paper account balance writes are now serialized across event loops/threads and retry longer when SQLite is temporarily busy, so concurrent paper bots can open simulated deals instead of failing every initial buy with `database is locked`.
+
 ## [v3.18.9] - 2026-07-01
 
 ### Added
