@@ -25,9 +25,18 @@ BACKEND_LOG="$SCRIPT_DIR/backend.log"
 FRONTEND_LOG="$SCRIPT_DIR/frontend.log"
 REDIS_LOG="$SCRIPT_DIR/redis.log"
 
-# Service names (for systemd)
-BACKEND_SERVICE="trading-bot-backend"
-FRONTEND_SERVICE="trading-bot-frontend"
+# Service names (for systemd).
+# On Linux, prefer the 'zenithgrid' unit (the Lightsail production name) if it
+# exists — it is NOT the same as the local-dev 'trading-bot-backend' unit.
+# This prevents ./bot.sh stop/restart from silently targeting the wrong service
+# and leaving orphaned uvicorn processes running unmanaged.
+if [ "$OS_TYPE" = "Linux" ] && systemctl cat zenithgrid.service >/dev/null 2>&1; then
+    BACKEND_SERVICE="zenithgrid"
+    FRONTEND_SERVICE=""   # no separate frontend unit on Lightsail
+else
+    BACKEND_SERVICE="trading-bot-backend"
+    FRONTEND_SERVICE="trading-bot-frontend"
+fi
 
 # Ports
 BACKEND_PORT=8100
