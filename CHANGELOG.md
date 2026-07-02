@@ -5,6 +5,15 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.22.0] - 2026-07-02
+
+### Added
+- **Standalone binary installer (`deployment/build-installer-binary.sh`), second slice of binary distribution.** Compiles the existing GUI setup wizard into its own binary (`zenithgrid-installer`), shipped alongside the app binary. It detects when it's installing a compiled binary instead of a source checkout and routes database/admin-account bootstrap through the app binary's new one-shot CLI modes (`zenithgrid --init-db`, `zenithgrid --create-admin`) instead of a Python virtual environment that a binary distribution doesn't have. Redis setup is unchanged (the existing Homebrew-based install/start flow works as-is). Verified end-to-end against a genuinely empty install directory: Redis check, `.env` + database creation, admin account creation, and login all work correctly. The browser wizard's step-by-step UI isn't binary-mode-aware yet — see `deployment/README-binary-build.md` for what's left.
+
+### Changed
+- The compiled app binary (`zenithgrid`) now builds as a directory of files (`--standalone`) instead of a single compressed executable (`--onefile`), after finding that onefile silently dropped command-line arguments for this app's specific dependency set — breaking the new `--init-db`/`--create-admin` modes while normal serving looked unaffected. See `deployment/README-binary-build.md`.
+- Extracted admin-user creation into a single shared implementation (`backend/app/services/admin_bootstrap.py`), used by both the installer and the CLI mode. Incidentally fixes a latent bug where the previous implementation only worked against SQLite and would have silently created accounts in the wrong database on a PostgreSQL-configured install.
+
 ## [v3.21.0] - 2026-07-02
 
 ### Added

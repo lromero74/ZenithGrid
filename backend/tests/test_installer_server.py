@@ -6,6 +6,7 @@ import threading
 import urllib.error
 import urllib.request
 from http.server import ThreadingHTTPServer
+from unittest.mock import patch
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2]))  # repo root
 from installer import web_server  # noqa: E402
@@ -15,6 +16,20 @@ def _start():
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), web_server.Handler)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     return httpd, httpd.server_address[1]
+
+
+def _post(port, path, body):
+    req = urllib.request.Request(
+        f"http://127.0.0.1:{port}{path}?token={web_server.TOKEN}",
+        data=json.dumps(body).encode(),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        r = urllib.request.urlopen(req, timeout=5)
+        return r.status, json.loads(r.read())
+    except urllib.error.HTTPError as e:
+        return e.code, json.loads(e.read())
 
 
 def test_wizard_served_with_token_injected():
@@ -78,13 +93,108 @@ def test_api_state_returns_fields():
             f"http://127.0.0.1:{port}/api/state?token={web_server.TOKEN}", timeout=10
         )
         data = json.loads(r.read())
-        for field in ("venv_exists", "deps_installed", "node_modules", "env_exists", "db_exists", "homebrew_installed"):
+        for field in (
+            "venv_exists", "deps_installed", "node_modules", "env_exists", "db_exists",
+            "homebrew_installed", "binary_mode",
+        ):
             assert field in data, f"missing field: {field}"
         assert isinstance(data["deps_installed"], bool)
         assert isinstance(data["env_exists"], bool)
         assert isinstance(data["homebrew_installed"], bool)
+        assert data["binary_mode"] is False  # no zenithgrid binary in this test env
     finally:
         httpd.shutdown()
+
+
+class TestZenithgridBinaryDetection:
+    """Distinguishes a compiled binary distribution (installer +
+    zenithgrid shipped together) from a normal git-clone install, so the
+    installer knows to route database/admin bootstrap through the binary's
+    CLI modes instead of a venv Python that won't exist in a binary
+    distribution. In a binary distribution PROJECT_ROOT IS the directory
+    containing both binaries (see TestFrozenPathResolution) -- there's no
+    separate installer/ subdirectory like a git clone has.
+
+    zenithgrid itself is a --standalone build (a zenithgrid/ directory
+    containing the executable plus its .so dependencies), NOT --onefile --
+    onefile's bootstrap/payload re-exec was found to silently drop extra
+    CLI args for this app's specific dependency graph, breaking
+    --init-db/--create-admin (see deployment/README-binary-build.md).
+    zenithgrid-installer (this file, stdlib-only) is unaffected and stays
+    --onefile."""
+
+    def test_no_sibling_binary_returns_none(self, tmp_path):
+        with patch.object(web_server, "PROJECT_ROOT", tmp_path):
+            assert web_server._zenithgrid_binary_path() is None
+
+    def test_finds_nested_zenithgrid_binary(self, tmp_path):
+        (tmp_path / "zenithgrid").mkdir()
+        binary = tmp_path / "zenithgrid" / "zenithgrid"
+        binary.touch()
+        with patch.object(web_server, "PROJECT_ROOT", tmp_path):
+            assert web_server._zenithgrid_binary_path() == binary
+
+    def test_finds_nested_zenithgrid_exe_on_windows(self, tmp_path):
+        (tmp_path / "zenithgrid").mkdir()
+        binary = tmp_path / "zenithgrid" / "zenithgrid.exe"
+        binary.touch()
+        with patch.object(web_server, "PROJECT_ROOT", tmp_path):
+            assert web_server._zenithgrid_binary_path() == binary
+
+    def test_flat_zenithgrid_file_not_a_binary_distribution(self, tmp_path):
+        """A stray file named `zenithgrid` directly under PROJECT_ROOT (not
+        inside a zenithgrid/ directory) must NOT be mistaken for the app
+        binary -- only the standalone build's nested layout counts."""
+        (tmp_path / "zenithgrid").touch()
+        with patch.object(web_server, "PROJECT_ROOT", tmp_path):
+            assert web_server._zenithgrid_binary_path() is None
+
+
+class TestFrozenPathResolution:
+    """PROJECT_ROOT/INSTALLER_DIR previously used a bare
+    Path(__file__).resolve().parent[.parent] -- the exact same bug class
+    Slice 1 found and fixed in backend/app/utils/resource_paths.py, just
+    one level up. A git clone has PROJECT_ROOT (repo root) and
+    INSTALLER_DIR (installer/) one level apart; a binary distribution has
+    no such split -- both must resolve to the single flat directory
+    containing zenithgrid + zenithgrid-installer."""
+
+    def test_not_frozen_project_root_and_installer_dir_one_level_apart(self):
+        assert web_server.INSTALLER_DIR == web_server.PROJECT_ROOT / "installer"
+
+    def test_is_frozen_false_under_normal_test_run(self):
+        assert web_server._is_frozen() is False
+
+    def test_is_frozen_true_when_compiled_marker_present(self):
+        fake_compiled = type("C", (), {"containing_dir": "/x"})()
+        with patch.dict(web_server.__dict__, {"__compiled__": fake_compiled}):
+            assert web_server._is_frozen() is True
+
+    def test_frozen_stable_dir_returns_containing_dir(self):
+        fake_compiled = type("C", (), {"containing_dir": "/stable/binary/location"})()
+        with patch.dict(web_server.__dict__, {"__compiled__": fake_compiled}):
+            assert web_server._frozen_stable_dir() == pathlib.Path("/stable/binary/location")
+
+    def test_frozen_extraction_dir_returns_sys_executable_parent(self):
+        with patch.object(web_server.sys, "executable", "/tmp/onefile_extraction/python3"):
+            assert web_server._frozen_extraction_dir() == pathlib.Path("/tmp/onefile_extraction")
+
+
+class TestInstallerDataDir:
+    """index.html is bundled as Nuitka --include-data-file, which extracts
+    into the onefile runtime temp dir -- NOT PROJECT_ROOT's stable
+    containing_dir (that's for sibling files like the zenithgrid binary).
+    Conflating the two was the exact bug that broke the compiled zenithgrid
+    app binary's frontend serving in Slice 1."""
+
+    def test_not_frozen_is_installer_dir(self):
+        assert web_server._installer_data_dir() == web_server.INSTALLER_DIR
+
+    def test_frozen_uses_sys_executable_parent_not_containing_dir(self):
+        fake_compiled = type("C", (), {"containing_dir": "/stable/original/location"})()
+        with patch.dict(web_server.__dict__, {"__compiled__": fake_compiled}), \
+                patch.object(web_server.sys, "executable", "/tmp/onefile_extraction/python3"):
+            assert web_server._installer_data_dir() == pathlib.Path("/tmp/onefile_extraction")
 
 
 def test_api_install_homebrew_rejects_on_linux():
@@ -103,3 +213,109 @@ def test_api_install_homebrew_rejects_on_linux():
         assert "macOS-only" in body or "error" in body
     finally:
         httpd.shutdown()
+
+
+class TestBinaryModeRouting:
+    """When a zenithgrid binary is detected, database init and admin-user
+    creation route through its --init-db/--create-admin CLI modes instead
+    of setup.py's venv-Python-subprocess path (which won't exist in a
+    binary distribution)."""
+
+    def test_configure_routes_through_zenithgrid_cli(self, tmp_path):
+        fake_binary = tmp_path / "zenithgrid"
+        fake_binary.touch()
+        httpd, port = _start()
+        try:
+            with patch.object(web_server, "_zenithgrid_binary_path", return_value=fake_binary), \
+                    patch("setup.ensure_redis_available", return_value=True), \
+                    patch("setup.generate_env_file", return_value=None), \
+                    patch.object(web_server, "_run_zenithgrid_cli") as mock_cli:
+                mock_cli.return_value = type(
+                    "R", (), {"returncode": 0, "stdout": "Database initialized.", "stderr": ""}
+                )()
+                status, data = _post(port, "/api/configure", {"db_backend": "sqlite"})
+            assert status == 200
+            assert data["ok"] is True
+            mock_cli.assert_called_once_with(fake_binary, ["--init-db"])
+        finally:
+            httpd.shutdown()
+
+    def test_configure_uses_setup_initialize_database_when_not_binary_mode(self, tmp_path):
+        httpd, port = _start()
+        try:
+            with patch.object(web_server, "_zenithgrid_binary_path", return_value=None), \
+                    patch.object(web_server, "_ensure_python_dependencies_installed", return_value=None), \
+                    patch("setup.ensure_redis_available", return_value=True), \
+                    patch("setup.generate_env_file", return_value=None), \
+                    patch("setup.initialize_database", return_value=True) as mock_init, \
+                    patch.object(web_server, "_run_zenithgrid_cli") as mock_cli:
+                status, data = _post(port, "/api/configure", {"db_backend": "sqlite"})
+            assert status == 200
+            assert data["ok"] is True
+            mock_init.assert_called_once()
+            mock_cli.assert_not_called()
+        finally:
+            httpd.shutdown()
+
+    def test_admin_routes_through_zenithgrid_cli(self, tmp_path):
+        fake_binary = tmp_path / "zenithgrid"
+        fake_binary.touch()
+        httpd, port = _start()
+        try:
+            with patch.object(web_server, "_zenithgrid_binary_path", return_value=fake_binary), \
+                    patch.object(web_server, "_run_zenithgrid_cli") as mock_cli, \
+                    patch("setup.seed_rbac_defaults", return_value=True), \
+                    patch("setup.seed_coin_categorizations", return_value=True), \
+                    patch("setup.create_paper_trading_account", return_value=True):
+                mock_cli.return_value = type(
+                    "R", (), {"returncode": 0, "stdout": "Admin user 'a@b.com' ready (id=7).", "stderr": ""}
+                )()
+                status, data = _post(
+                    port, "/api/admin", {"email": "a@b.com", "password": "hunter2pass", "display_name": "Admin"}
+                )
+            assert status == 200
+            assert data["ok"] is True
+            assert data["user_id"] == 7
+            args, _ = mock_cli.call_args
+            assert args[0] == fake_binary
+            assert "--create-admin" in args[1]
+            assert "--email=a@b.com" in args[1]
+        finally:
+            httpd.shutdown()
+
+    def test_install_services_reports_skipped_in_binary_mode(self, tmp_path):
+        fake_binary = tmp_path / "zenithgrid"
+        fake_binary.touch()
+        httpd, port = _start()
+        try:
+            with patch.object(web_server, "_zenithgrid_binary_path", return_value=fake_binary), \
+                    patch("setup.create_launchd_plist") as mock_plist:
+                status, data = _post(port, "/api/install-services", {})
+            assert status == 200
+            assert data["ok"] is True
+            assert data["skipped"] is True
+            mock_plist.assert_not_called()
+        finally:
+            httpd.shutdown()
+
+    def test_finish_url_points_at_binary_port_in_binary_mode(self, tmp_path):
+        fake_binary = tmp_path / "zenithgrid"
+        fake_binary.touch()
+        httpd, port = _start()
+        try:
+            with patch.object(web_server, "_zenithgrid_binary_path", return_value=fake_binary):
+                status, data = _post(port, "/api/finish", {})
+            assert status == 200
+            assert data["url"] == "http://localhost:8100"
+        finally:
+            httpd.shutdown()
+
+    def test_finish_url_points_at_vite_dev_server_when_not_binary_mode(self):
+        httpd, port = _start()
+        try:
+            with patch.object(web_server, "_zenithgrid_binary_path", return_value=None):
+                status, data = _post(port, "/api/finish", {})
+            assert status == 200
+            assert data["url"] == "http://localhost:5173"
+        finally:
+            httpd.shutdown()

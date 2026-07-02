@@ -67,6 +67,21 @@ def test_gui_configure_requires_redis_before_database_setup():
             raise AssertionError("Expected Redis failure to stop configuration")
 
 
+def test_generate_env_file_creates_backend_dir_if_missing(tmp_path):
+    """A fresh binary distribution ships just the zenithgrid +
+    zenithgrid-installer binaries -- no backend/ subdirectory exists until
+    the installer creates one. Reproduces a real failure found running the
+    installer against a genuinely empty distribution directory:
+    FileNotFoundError writing backend/.env because the parent dir didn't
+    exist yet."""
+    project_root = tmp_path
+    assert not (project_root / "backend").exists()
+
+    assert setup.generate_env_file(project_root, {"database_url": "sqlite+aiosqlite:///./trading.db"})
+
+    assert (project_root / "backend" / ".env").exists()
+
+
 def test_generate_env_file_does_not_require_cryptography(tmp_path):
     project_root = tmp_path
     (project_root / "backend").mkdir()
@@ -261,85 +276,53 @@ def test_setup_rerun_can_backfill_existing_admin_paper_account(tmp_path):
     assert row == (1, "Paper Trading Account", 1, 0.0)
 
 
-def _create_minimal_users_schema(project_root):
-    db_path = project_root / "backend" / "trading.db"
-    conn = sqlite3.connect(db_path)
-    conn.execute("""
-        CREATE TABLE users (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            email TEXT NOT NULL UNIQUE,
-            hashed_password TEXT NOT NULL,
-            is_active INTEGER NOT NULL,
-            is_superuser INTEGER NOT NULL,
-            display_name TEXT,
-            email_verified INTEGER NOT NULL DEFAULT 0,
-            email_verified_at TEXT,
-            mfa_email_enabled INTEGER NOT NULL DEFAULT 1,
-            created_at TEXT,
-            updated_at TEXT
-        )
-    """)
-    conn.commit()
-    conn.close()
-    return db_path
+def _fake_ready_completed_process(user_id):
+    def _run(*_args, **_kwargs):
+        return Mock(returncode=0, stdout=f"READY:{user_id}\n", stderr="")
+    return _run
 
 
-def _fake_hash_completed_process(*_args, **_kwargs):
-    return Mock(returncode=0, stdout="$2b$12$hashed\n", stderr="")
-
-
-def test_setup_admin_user_is_email_verified_for_local_login(tmp_path):
+def test_setup_admin_user_creates_and_returns_id(tmp_path):
+    """create_admin_user() delegates to a venv-Python subprocess running
+    app.services.admin_bootstrap.create_admin_user (single source of truth,
+    shared with the compiled-binary --create-admin CLI path -- see
+    tests/services/test_admin_bootstrap.py for the actual hashing/DB-write/
+    idempotent-rerun behavior). This test covers setup.py's own wrapper: does
+    it invoke the subprocess and correctly parse a READY:<id> result."""
     project_root = tmp_path
     (project_root / "backend").mkdir()
-    db_path = _create_minimal_users_schema(project_root)
 
-    with patch("setup.subprocess.run", side_effect=_fake_hash_completed_process):
+    with patch("setup.subprocess.run", side_effect=_fake_ready_completed_process(5)):
         user_id = setup.create_admin_user(project_root, "Admin@Example.com", "correct horse battery staple", "Admin")
 
-    conn = sqlite3.connect(db_path)
-    row = conn.execute("""
-        SELECT email, email_verified, email_verified_at, mfa_email_enabled
-        FROM users
-        WHERE id = ?
-    """, (user_id,)).fetchone()
-    conn.close()
-
-    assert row[0] == "admin@example.com"
-    assert row[1] == 1
-    assert row[2]
-    assert row[3] == 0
+    assert user_id == 5
 
 
-def test_setup_admin_user_rerun_repairs_unverified_local_admin(tmp_path):
+def test_setup_admin_user_rerun_returns_existing_id(tmp_path):
+    """A rerun against an already-existing email surfaces the same
+    READY:<id> result -- the shared function (if_exists='return_existing')
+    handles marking the existing user email-verified; setup.py's wrapper
+    just parses the id, it doesn't need to distinguish created vs. existing."""
     project_root = tmp_path
     (project_root / "backend").mkdir()
-    db_path = _create_minimal_users_schema(project_root)
-    conn = sqlite3.connect(db_path)
-    conn.execute("""
-        INSERT INTO users (
-            email, hashed_password, is_active, is_superuser, display_name,
-            email_verified, mfa_email_enabled, created_at, updated_at
-        )
-        VALUES ('admin@example.com', 'hashed', 1, 1, 'Admin', 0, 1, '2026-01-01', '2026-01-01')
-    """)
-    conn.commit()
-    conn.close()
 
-    with patch("setup.subprocess.run", side_effect=_fake_hash_completed_process):
+    with patch("setup.subprocess.run", side_effect=_fake_ready_completed_process(3)):
         user_id = setup.create_admin_user(project_root, "admin@example.com", "correct horse battery staple", "Admin")
 
-    conn = sqlite3.connect(db_path)
-    row = conn.execute("""
-        SELECT id, email_verified, email_verified_at, mfa_email_enabled
-        FROM users
-        WHERE email = 'admin@example.com'
-    """).fetchone()
-    conn.close()
+    assert user_id == 3
 
-    assert user_id == row[0]
-    assert row[1] == 1
-    assert row[2]
-    assert row[3] == 0
+
+def test_setup_admin_user_subprocess_failure_returns_none(tmp_path):
+    project_root = tmp_path
+    (project_root / "backend").mkdir()
+
+    def _fail(*_args, **_kwargs):
+        return Mock(returncode=1, stdout="", stderr="boom")
+
+    with patch("setup.subprocess.run", side_effect=_fail):
+        user_id = setup.create_admin_user(project_root, "admin@example.com", "correct horse battery staple", "Admin")
+
+    assert user_id is None
 
 
 def test_gui_admin_stores_coinbase_credentials_after_user_creation():

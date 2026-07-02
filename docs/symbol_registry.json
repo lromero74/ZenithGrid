@@ -1433,6 +1433,7 @@
       "_wire_event_bus_subscribers",
       "app_error_handler",
       "override_get_price_monitor",
+      "parse_cli_args",
       "run_limit_order_monitor",
       "run_missing_order_detector",
       "run_order_reconciliation_monitor",
@@ -2581,6 +2582,12 @@
       "_schedule_paper_summary_refresh",
       "_summary_cache_key",
       "get_account_value_summary"
+    ]
+  },
+  "backend/app/services/admin_bootstrap.py": {
+    "classes": {},
+    "functions": [
+      "create_admin_user"
     ]
   },
   "backend/app/services/ai_credential_service.py": {
