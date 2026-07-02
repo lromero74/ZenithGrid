@@ -5,6 +5,11 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.22.1] - 2026-07-02
+
+### Fixed
+- The binary installer's browser setup wizard now correctly skips steps that don't apply to a standalone binary install (installing Python packages, building the frontend) instead of showing them as required. It automatically detects a compiled binary distribution and jumps straight to database setup. Verified end-to-end through an actual browser session, not just direct API calls.
+
 ## [v3.22.0] - 2026-07-02
 
 ### Added
