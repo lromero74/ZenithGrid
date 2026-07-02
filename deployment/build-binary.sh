@@ -1,8 +1,23 @@
 #!/usr/bin/env bash
-# Proof-of-concept: compile the backend + embedded frontend into a single
-# standalone Nuitka binary. Local macOS only for now -- no licensing, no
-# code signing, no cross-platform matrix. First slice of the
-# executable-licensing PRP (docs/PRPs/executable-licensing.md).
+# Compile the backend + embedded frontend into a standalone Nuitka build.
+# Local macOS only for now -- no licensing, no code signing, no
+# cross-platform matrix. First slice of the executable-licensing PRP
+# (docs/PRPs/executable-licensing.md).
+#
+# Uses --standalone (a directory of files), NOT --onefile. --onefile was
+# tried first and compiles/runs fine for normal serving, but its
+# bootstrap/payload re-exec silently drops extra argv for this specific
+# app's full dependency graph -- confirmed empirically: `zenithgrid.bin
+# --init-db` fell through to normal serve mode instead of running --init-db,
+# while the identical code under --standalone correctly received argv and
+# raised on an unrecognized flag. Isolated spikes (plain script, FastAPI+
+# uvicorn, the full heavy dependency set, matching --include-data-dir/
+# --output-filename flags) could NOT reproduce this with --onefile -- it
+# only showed up in the real ~5000-file compile, so the exact mechanism is
+# unconfirmed. --standalone sidesteps it entirely and the CLI modes
+# (--init-db/--create-admin) are load-bearing for the installer (Slice 2),
+# so correctness wins over a single-file executable here. See
+# deployment/README-binary-build.md.
 #
 # Requires python3.12 (Nuitka's Python 3.14 support is unverified; 3.12 was
 # confirmed working in scratch/nuitka-spike/). Uses a dedicated venv under
@@ -35,12 +50,12 @@ echo "Writing VERSION file (baked-in version string for the frozen binary)..."
 git -C "$REPO_ROOT" describe --tags --always > "$REPO_ROOT/VERSION"
 
 echo "Compiling with Nuitka (this takes a while -- large dependency set)..."
-rm -rf "$OUTPUT_DIR"
+rm -rf "$OUTPUT_DIR/zenithgrid" "$OUTPUT_DIR/main.dist" "$OUTPUT_DIR/main.build"
 mkdir -p "$OUTPUT_DIR"
 (
     cd "$REPO_ROOT/backend"
     "$BUILD_VENV/bin/python3" -m nuitka \
-        --onefile \
+        --standalone \
         --assume-yes-for-downloads \
         --enable-plugin=numpy \
         --include-data-dir="$REPO_ROOT/frontend/dist=frontend_dist" \
@@ -51,7 +66,18 @@ mkdir -p "$OUTPUT_DIR"
 )
 rm -f "$REPO_ROOT/VERSION"
 
-BINARY="$OUTPUT_DIR/zenithgrid"
+# Nuitka's --standalone mode always names the output dir "main.dist" (from
+# the entry script's basename, not --output-filename) but the executable
+# inside it correctly takes --output-filename verbatim (no .bin suffix --
+# that's a quirk specific to onefile's intermediate build stage, confirmed
+# empirically, not standalone-only builds). Normalize the dir name to a
+# clean deployment/dist-binary/zenithgrid/zenithgrid so the installer's
+# PROJECT_ROOT/zenithgrid/zenithgrid lookup convention doesn't have to know
+# Nuitka's naming quirks.
+mv "$OUTPUT_DIR/main.dist" "$OUTPUT_DIR/zenithgrid"
+rm -rf "$OUTPUT_DIR/main.build"
+
+BINARY="$OUTPUT_DIR/zenithgrid/zenithgrid"
 [ -x "$BINARY" ] || { echo "build did not produce an executable at $BINARY" >&2; exit 1; }
 
 # A dev/prod backend already listening on 8100 would make the checks below

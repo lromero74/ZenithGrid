@@ -2203,75 +2203,47 @@ def get_existing_admin_user_id(project_root):
 
 
 def create_admin_user(project_root, email, password, display_name=None):
-    """Create the initial admin user and return the user_id"""
-    db_path = project_root / 'backend' / 'trading.db'
+    """Create the initial admin user and return the user_id.
 
-    # Get venv Python path
+    Delegates to app.services.admin_bootstrap.create_admin_user (the single
+    shared implementation, also used by the compiled-binary CLI path
+    `zenithgrid --create-admin`) via a venv-Python subprocess, since setup.py's
+    own process doesn't have the app's dependencies (SQLAlchemy, bcrypt)
+    importable. Going through the ORM also fixes a latent bug in the previous
+    implementation here, which hardcoded a SQLite path and so silently created
+    the admin user in the wrong database on a Postgres-configured install.
+    """
     venv_python = get_venv_python(project_root)
-
-    # Hash password using bcrypt via venv Python (bcrypt is installed there)
-    hash_script = f'''
-import bcrypt
-hashed = bcrypt.hashpw({repr(password.encode('utf-8'))}, bcrypt.gensalt())
-print(hashed.decode('utf-8'))
-'''
+    script = (
+        "import asyncio, sys; sys.path.insert(0, 'backend'); "
+        "from app.database import async_session_maker; "
+        "from app.services.admin_bootstrap import create_admin_user\n"
+        "async def main():\n"
+        "    async with async_session_maker() as db:\n"
+        # return_existing: a rerun of setup.py with the same admin email
+        # (e.g. after a crash) shouldn't hard-fail -- marks an unverified
+        # existing user email-verified for local setup and returns them.
+        f"        user = await create_admin_user(db, {email!r}, {password!r}, {display_name!r}, "
+        "if_exists='return_existing')\n"
+        "        print(f'READY:{user.id}')\n"
+        "asyncio.run(main())\n"
+    )
     result = subprocess.run(
-        [str(venv_python), '-c', hash_script],
-        capture_output=True,
-        text=True
+        [str(venv_python), '-c', script],
+        capture_output=True, text=True, cwd=str(project_root)
     )
 
     if result.returncode != 0:
-        print_error(f"Failed to hash password: {result.stderr}")
+        print_error(f"Failed to create admin user: {result.stderr}")
         return None
 
-    hashed = result.stdout.strip()
+    output = result.stdout.strip()
+    if output.startswith('READY:'):
+        print_success(f"Admin user '{email}' ready")
+        return int(output.split(':', 1)[1])
 
-    conn = sqlite3.connect(str(db_path))
-    cursor = conn.cursor()
-
-    try:
-        # Check if user already exists
-        cursor.execute("SELECT id, email_verified FROM users WHERE email = ?", (email.lower(),))
-        existing = cursor.fetchone()
-
-        if existing:
-            print_warning(f"User {email} already exists")
-            if not existing[1]:
-                now = datetime.utcnow()
-                cursor.execute("""
-                    UPDATE users
-                    SET email_verified = 1,
-                        email_verified_at = ?,
-                        mfa_email_enabled = 0,
-                        updated_at = ?
-                    WHERE id = ?
-                """, (now, now, existing[0]))
-                conn.commit()
-                print_success(f"Admin user '{email}' marked email-verified for local setup")
-            return existing[0]  # Return existing user_id
-
-        now = datetime.utcnow()
-        cursor.execute("""
-            INSERT INTO users (
-                email, hashed_password, is_active, is_superuser, display_name,
-                email_verified, email_verified_at, mfa_email_enabled,
-                created_at, updated_at
-            )
-            VALUES (?, ?, 1, 1, ?, 1, ?, 0, ?, ?)
-        """, (email.lower(), hashed, display_name, now, now, now))
-
-        user_id = cursor.lastrowid
-        conn.commit()
-        print_success(f"Admin user '{email}' created")
-        return user_id
-
-    except Exception as e:
-        conn.rollback()
-        print_error(f"Failed to create admin user: {e}")
-        return None
-    finally:
-        conn.close()
+    print_error(f"Unexpected output creating admin user: {output}")
+    return None
 
 
 def seed_rbac_defaults(project_root, admin_user_id):
@@ -2970,6 +2942,9 @@ def _env_config_value(config, existing_env, key, default=""):
 def generate_env_file(project_root, config):
     """Generate the .env file with provided configuration"""
     env_path = project_root / 'backend' / '.env'
+    # A fresh binary distribution ships just the zenithgrid/zenithgrid-installer
+    # binaries with no backend/ subdirectory yet -- a git clone already has one.
+    env_path.parent.mkdir(parents=True, exist_ok=True)
     existing_env = parse_existing_env(env_path)
 
     # Preserve existing JWT secret if .env exists, otherwise generate new one
