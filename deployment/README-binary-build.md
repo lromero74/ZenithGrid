@@ -1,27 +1,70 @@
-# Standalone binary build — proof of concept
+# Standalone binary build
 
-First slice of `docs/PRPs/executable-licensing.md`: prove the backend can be
-compiled into a single Nuitka executable at all, with no licensing yet. This
-document records what was learned so the next slice (cross-platform CI,
-licensing, code signing) doesn't have to rediscover it.
+Two slices of `docs/PRPs/executable-licensing.md`, both local macOS only,
+no licensing yet. This document records what was learned so later slices
+(cross-platform CI, licensing, code signing) don't have to rediscover it.
+
+- **Slice 1**: prove the backend + embedded frontend compile into a working
+  Nuitka executable at all. Shipped v3.21.0.
+- **Slice 2**: make it actually installable end-to-end (Redis, database,
+  `.env` secrets, an admin user) by adapting the existing GUI installer
+  (`setup.py --gui` / `installer/web_server.py`) to work against a compiled
+  binary distribution instead of a git-clone checkout, and compiling the
+  installer itself into a second binary (`zenithgrid-installer`).
 
 ## What works
 
 - **Nuitka 4.1.3** compiles the full backend — FastAPI, SQLAlchemy, pandas,
   numpy, web3, eth_account, coinbase-advanced-py, anthropic/google-generativeai/openai
-  SDKs, APScheduler, trafilatura — into a working onefile binary, using just
-  `--onefile --enable-plugin=numpy`. No dependency required special-casing
-  beyond that.
+  SDKs, APScheduler, trafilatura — cleanly, using just `--enable-plugin=numpy`.
+  No dependency required special-casing beyond that.
 - **Python 3.12**, not the ambient 3.14. Nuitka's Python 3.14 support is
   unverified; 3.12 (already available via Homebrew) worked cleanly. Use a
   dedicated venv (`deployment/.nuitka-build-venv/`, gitignored) so the build
   toolchain never touches the app's normal `backend/venv`.
-- Output size: ~117MB compressed onefile binary (~550MB uncompressed before
-  onefile compression), compiling ~4950 C files. On this machine (Apple
-  Silicon, ccache-less first build) the full compile took roughly 15-20
-  minutes; expect subsequent builds to be faster once `ccache` is installed
-  (Nuitka warns it isn't in use and re-compiles identical code every time
-  without it).
+- `installer/web_server.py` (stdlib-only) also compiles cleanly and is much
+  faster (~7MB, seconds not minutes) since it has none of the app's heavy
+  dependencies.
+- Reusing the *existing* GUI installer instead of building new
+  Redis-bundling/setup-wizard infrastructure: `setup.py`'s
+  `ensure_redis_available()` (installs Redis via Homebrew, starts it) works
+  completely unchanged for a binary distribution. Deliberately **not**
+  bundling a `redis-server` binary — see the PRP's "Design Decision" section
+  for why.
+
+## `--standalone`, not `--onefile` — the zenithgrid app binary specifically
+
+Slice 1 shipped with `--onefile` (a single compressed executable) and it
+worked fine for normal serving. Slice 2 added one-shot CLI bootstrap modes
+(`zenithgrid --init-db`, `zenithgrid --create-admin ...`) that the installer
+needs to call — and under `--onefile`, **these silently never ran**: the
+compiled binary always fell through to normal serve mode regardless of the
+flags passed, as if `sys.argv` were empty.
+
+This was hard to isolate — smaller reproductions (a trivial script, a
+FastAPI+uvicorn app, even the exact same heavy dependency set as standalone
+imports, all under `--onefile`) all correctly received extra CLI args.
+The bug only showed up in the real ~5000-file compile of the actual
+`app/main.py`. The root cause (something about onefile's bootstrap→payload
+re-exec process specifically for this dependency graph) was never fully
+isolated, but the fix was conclusive: compiling with `--standalone` instead
+(confirmed via the same binary code, same flags otherwise) correctly
+receives argv and runs `--init-db`/`--create-admin` as expected.
+
+**Consequence**: `zenithgrid` is now a *directory*
+(`deployment/dist-binary/zenithgrid/`, containing the `zenithgrid`
+executable plus its `.so` dependencies and data files), not a single
+portable file. `zenithgrid-installer` stays `--onefile` (stdlib-only,
+unaffected by this bug, and a single file is nicer for something users
+download and double-click first). `build-binary.sh` normalizes Nuitka's
+default `main.dist/` naming to a clean `zenithgrid/zenithgrid` layout so
+the installer's binary-detection convention doesn't need to know Nuitka's
+internal naming.
+
+If a future slice wants a true single-file `zenithgrid` binary again (e.g.
+for a nicer download experience), this needs its own investigation —
+possibly filing a Nuitka issue with a minimal repro built from the real
+`app/main.py`, not another isolated guess.
 
 ## Frozen-detection: `sys.frozen` is wrong, `__compiled__` is right
 
@@ -29,64 +72,142 @@ Nuitka does **not** set `sys.frozen = True` (that's a PyInstaller convention).
 It injects a `__compiled__` name into the **globals of every module it
 compiles**, not just `__main__` — confirmed empirically, including from an
 imported (non-entry-point) module. `backend/app/utils/resource_paths.py`
-checks `"__compiled__" in globals()` for this reason.
+(app binary) and `installer/web_server.py` (installer binary) both check
+`"__compiled__" in globals()` for this reason. Each binary implements its
+own copy since they're compiled and distributed completely separately —
+not worth sharing a module across them for two small helpers.
 
-## Two different "frozen" root directories — this was a real bug
+## Two different "frozen" root directories — a real bug, found twice
 
-Nuitka onefile binaries have **two distinct locations**, and conflating them
-was the one real bug found in this slice:
+Nuitka binaries have **two distinct locations**, and conflating them was a
+real bug found independently in *both* binaries:
 
 1. **`__compiled__.containing_dir`** — the directory containing the *stable*
-   original binary file. Same across every launch. Use this for anything that
-   must persist across restarts (caches: coin icons, news images, blacklists,
-   debt-ceiling check state).
+   original binary file (or, for `--standalone`, the dist directory). Same
+   across every launch. Use this for anything that must persist across
+   restarts: caches (coin icons, news images, blacklists, debt-ceiling check
+   state) in the app binary; the sibling `zenithgrid` binary lookup and
+   `.env`/`trading.db` paths in the installer.
 2. **The onefile runtime extraction dir** (`Path(sys.executable).parent`) — a
    fresh temp directory (`/private/var/folders/.../onefile_<pid>_<n>_<hash>/`)
-   created on every process launch and gone once it exits. This is where
-   `--include-data-dir`/`--include-data-file` bundled assets actually land at
-   runtime — **not** `containing_dir`. Use this only for read-only assets
-   shipped inside the binary (e.g. the built frontend).
+   created on every process launch and gone once it exits. **Only relevant to
+   `--onefile` builds** (the app binary is `--standalone` now, so this only
+   applies to the installer). This is where `--include-data-dir`/
+   `--include-data-file` bundled assets actually land at runtime — **not**
+   `containing_dir`. Use this only for read-only assets shipped inside the
+   binary.
 
-Getting this backwards (pointing `get_frontend_dist_path()` at
-`containing_dir` instead of the extraction dir) made the compiled binary
-silently fall back to the dev-mode "open the frontend at localhost:5173" JSON
-response instead of serving the embedded SPA — health checks still passed, so
-this would have been easy to ship unnoticed without an explicit SPA-content
-check in the build script's verification step.
+Two independent instances of getting this backwards, both caught by tests
+before shipping, not by manual inspection:
+
+- App binary: `get_frontend_dist_path()` pointed at `containing_dir` instead
+  of the extraction dir, so the compiled binary silently fell back to the
+  dev-mode "open the frontend at localhost:5173" JSON response instead of
+  serving the embedded SPA. Health checks still passed — only caught because
+  the build script's verification step checks actual SPA *content*, not just
+  HTTP status.
+- Installer binary: `INSTALLER_DIR` (used to find bundled `index.html`)
+  used a bare `Path(__file__).resolve().parent`, not frozen-aware at all.
+  Caught by `TestInstallerDataDir` before ever compiling — write the test
+  for "does X resolve correctly when frozen" for every new bundled-asset
+  lookup, don't wait to discover it by running the binary.
+- Installer binary, second instance: `PROJECT_ROOT` itself (used for
+  `.env`/`trading.db` paths, `sys.path.insert` for `import setup`, and
+  everything else) had the *identical* bare `Path(__file__).resolve()`
+  bug, one level up from `INSTALLER_DIR`. This one *wasn't* caught by a
+  test first — it was caught by actually running the compiled installer
+  against a fresh distribution directory and asking "does `/api/state`'s
+  `env_exists`/`db_exists` report correctly," then proving it definitively
+  by dropping a marker file where the fix predicted it should look.
+  Lesson: for any "frozen root directory" constant, test it directly (as a
+  function, not a load-time constant) — don't rely on downstream behavior
+  to reveal it indirectly.
 
 ## Build script gotchas
 
-- `.env` is resolved by pydantic-settings relative to **CWD**, not the
-  binary's location. The build script's verification step runs the binary
-  from `backend/` (`cd backend && ../deployment/dist-binary/zenithgrid`) for
-  this reason — running it from anywhere else needs its own config-discovery
-  strategy (a later PRP phase: OS-native keyrings / a config directory next
-  to the binary).
-- **Always check port 8100 isn't already serving something before "verifying"
-  the binary.** The first pass of this script had no such check, and its
-  health/SPA checks silently passed against the *already-running dev backend*
-  instead of the binary it had just built — a false positive that would have
-  masked the `containing_dir` vs. extraction-dir bug above. The script now
-  refuses to proceed if port 8100 answers before it launches anything.
-- `--output-filename=zenithgrid` produces a binary named exactly `zenithgrid`
-  (no `.bin` suffix) — Nuitka only appends `.bin` when you don't override the
-  filename.
+- **`.env`/database paths are resolved relative to CWD**, not the binary's
+  location — pydantic-settings' `env_file=".env"` for the app, and the
+  installer's own `PROJECT_ROOT`-relative writes. The app binary must be run
+  from a `backend/` subdirectory next to it; `_run_zenithgrid_cli()` in the
+  installer always sets `cwd=PROJECT_ROOT/backend` for exactly this reason.
+- **Always check port 8100 isn't already serving something before
+  "verifying" a build.** Without this, health/SPA checks can silently pass
+  against an *already-running dev backend* instead of the binary just built
+  — a false positive that masked the frontend-serving bug above. Both build
+  scripts refuse to proceed if port 8100 answers before they launch anything.
+- **stdout is block-buffered once redirected to a file/pipe**, not
+  line-buffered like a TTY. `build-installer-binary.sh`'s verification step
+  greps the installer's stdout for its wizard URL — without
+  `PYTHONUNBUFFERED=1`, the log stayed empty for 10+ seconds despite the
+  server being up and answering requests correctly, because the print
+  hadn't flushed yet. `build-binary.sh` doesn't have this problem since it
+  polls via HTTP instead of grepping log output.
+- **`set -e` + `pipefail` + a `grep | head` in a retry loop is a trap.**
+  `URL=$(grep ... | head -1)` with no match yet (the expected case on early
+  polling iterations) makes the whole pipeline exit non-zero, which
+  immediately aborts the script under `pipefail` instead of retrying. Add
+  `|| true` to any such assignment inside a polling loop.
+- `--output-filename=X` behavior differs by mode: onefile names the
+  executable exactly `X` (no suffix); a pure `--standalone`-only build also
+  names it exactly `X` (also no suffix) — but onefile's own *intermediate*
+  standalone stage (visible if a build gets interrupted mid-pipeline) names
+  it `X.bin`. Don't assume the suffix without checking which final mode
+  you're actually shipping.
+- A `zenithgrid --create-admin` re-run against an already-registered email
+  must not hard-fail (the installer wizard could plausibly be re-run after a
+  crash) — `admin_bootstrap.create_admin_user(..., if_exists="return_existing")`
+  marks the existing user email-verified and returns them instead of raising,
+  shared by both the CLI path and setup.py's git-clone-install wrapper (one
+  implementation, not two copies of the same idempotent-rerun logic).
 
-## Explicitly not done in this slice
+## Explicitly not done yet
 
 License verification, hardware fingerprinting, the RTS-integrated license
 server, GitHub Actions cross-platform matrix builds (Windows/Linux untested —
 Nuitka requires building natively on each target OS), code signing /
-notarization, the system tray helper, and SaaS↔local data migration. See
-`docs/PRPs/executable-licensing.md` for the full scope.
+notarization, the system tray helper, SaaS↔local data migration, OS-native
+credential storage. Also specific to what Slice 2 covers:
+
+- **The installer's *browser wizard UI* (`installer/index.html`) still
+  assumes a git-clone install** — it doesn't know about `binary_mode` yet,
+  so it will still try to walk through "install Python packages"/"install
+  frontend npm deps" steps that don't apply (and would fail, since a binary
+  distribution has no `frontend/` directory to `npm install` into). The
+  *backend* API endpoints (`/api/configure`, `/api/admin`,
+  `/api/install-services`, `/api/finish`) are all binary-mode-aware and
+  were verified end-to-end via direct API calls (see below) — only the
+  step-by-step browser UI needs updating to skip the irrelevant steps and
+  route status polling to look at `binary_mode`.
+- Automatic startup-service installation (launchd/systemd) is not
+  implemented for binary mode — `/api/install-services` honestly reports
+  "not yet supported, run the binary manually" rather than generating a
+  plist that points at a nonexistent venv.
+
+## Verifying end-to-end
+
+Both scripts self-verify (compile → launch → real HTTP checks, not just
+"did the process start"). Beyond that, an actual fresh-environment
+end-to-end run (a genuinely empty directory, no `.env`, no `trading.db`,
+driving the installer's own API) confirmed the full chain works:
+installer detects `binary_mode` → `/api/configure` creates `.env` +
+initializes the schema (73 tables) via `zenithgrid --init-db` → `/api/admin`
+creates a real bcrypt-hashed superuser via `zenithgrid --create-admin` →
+`/api/finish` reports the right URL → the `zenithgrid` binary starts clean
+from that fresh `backend/` directory → `/api/auth/login` with the
+installer-created credentials succeeds (MFA challenge issued, the normal
+flow — not a bug).
 
 ## Running it yourself
 
 ```bash
-bash deployment/build-binary.sh
+bash deployment/build-binary.sh            # app binary -> deployment/dist-binary/zenithgrid/zenithgrid
+bash deployment/build-installer-binary.sh  # installer   -> deployment/dist-binary/zenithgrid-installer
 ```
 
 Requires `python3.12` on PATH and Xcode Command Line Tools (or another C
-toolchain) installed. Output: `deployment/dist-binary/zenithgrid`. The script
-builds the frontend, compiles, and self-verifies (health check + SPA content
-check) before reporting success.
+toolchain). To try a full fresh install: copy both
+`deployment/dist-binary/zenithgrid/` (the whole directory) and
+`deployment/dist-binary/zenithgrid-installer` into an empty directory, stop
+anything else on port 8100, run `./zenithgrid-installer`, and drive the
+wizard (currently via direct API calls — see "Explicitly not done yet"
+above for the browser-UI gap).

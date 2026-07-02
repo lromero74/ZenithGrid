@@ -22,13 +22,79 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse, parse_qs
 
-PROJECT_ROOT = Path(__file__).resolve().parent.parent
+
+def _is_frozen() -> bool:
+    """True when running inside a Nuitka-compiled binary. Nuitka injects
+    __compiled__ into the globals of every module it compiles (not just
+    __main__) -- it does NOT set sys.frozen, that's a PyInstaller
+    convention (confirmed empirically against a real onefile build; see
+    backend/app/utils/resource_paths.py, which this mirrors)."""
+    return "__compiled__" in globals()
+
+
+def _frozen_stable_dir() -> Path:
+    """Directory containing the compiled binary itself (Nuitka's
+    __compiled__.containing_dir) -- the SAME across every launch. Only
+    valid when _is_frozen() is True."""
+    return Path(globals()["__compiled__"].containing_dir)
+
+
+def _frozen_extraction_dir() -> Path:
+    """Directory this onefile binary extracted itself into at process
+    start -- a fresh temp dir every launch, gone once the process exits.
+    This is where --include-data-file bundled assets (like index.html)
+    actually land at runtime, NOT _frozen_stable_dir() -- conflating the
+    two silently broke the compiled zenithgrid app binary's frontend
+    serving in Slice 1 (see resource_paths.py and
+    deployment/README-binary-build.md). Only valid when _is_frozen()."""
+    return Path(sys.executable).parent
+
+
+# In a git-clone install, PROJECT_ROOT (repo root) and INSTALLER_DIR
+# (installer/) are one level apart. In a binary distribution there's no
+# separate installer/backend/frontend source-tree split -- zenithgrid,
+# zenithgrid-installer, and (once generated) backend/.env all live in one
+# flat directory, so both resolve to the same _frozen_stable_dir().
+if _is_frozen():
+    PROJECT_ROOT = _frozen_stable_dir()
+    INSTALLER_DIR = PROJECT_ROOT
+else:
+    PROJECT_ROOT = Path(__file__).resolve().parent.parent
+    INSTALLER_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(PROJECT_ROOT))
-INSTALLER_DIR = Path(__file__).resolve().parent
 TOKEN = secrets.token_urlsafe(16)
 _shutdown = threading.Event()
 _last_activity = [0.0]
 _IDLE_TIMEOUT_S = 30 * 60  # 30 minutes
+
+
+def _installer_data_dir() -> Path:
+    """Where bundled data files (like index.html) actually live at
+    runtime -- _frozen_extraction_dir() when frozen, else INSTALLER_DIR."""
+    if _is_frozen():
+        return _frozen_extraction_dir()
+    return INSTALLER_DIR
+
+
+def _zenithgrid_binary_path():
+    """Path to a sibling zenithgrid app binary, if this installer is running
+    as part of a compiled binary distribution (installer + app shipped
+    together in the same directory) -- None for a normal git-clone install,
+    which routes database/admin bootstrap through setup.py + a venv Python
+    instead.
+
+    zenithgrid is a Nuitka --standalone build (a zenithgrid/ directory
+    containing the executable plus its .so dependencies), NOT --onefile --
+    onefile's bootstrap/payload re-exec was found to silently drop extra
+    CLI args for this app's dependency graph, breaking
+    --init-db/--create-admin (see deployment/README-binary-build.md and
+    build-binary.sh). So the lookup is nested: PROJECT_ROOT/zenithgrid/zenithgrid,
+    not a flat PROJECT_ROOT/zenithgrid file."""
+    for name in ("zenithgrid", "zenithgrid.exe"):
+        candidate = PROJECT_ROOT / "zenithgrid" / name
+        if candidate.exists():
+            return candidate
+    return None
 
 
 def _free_port(preferred=8765):
@@ -62,18 +128,41 @@ def _require_setup_step(ok, message):
         raise RuntimeError(message)
 
 
+def _run_zenithgrid_cli(zenithgrid_bin, args):
+    """Run the compiled zenithgrid binary's one-shot CLI modes (--init-db,
+    --create-admin) -- these replace setup.py's venv-Python-subprocess
+    bootstrap calls in binary mode, since a binary distribution has no venv."""
+    return subprocess.run(
+        [str(zenithgrid_bin), *args],
+        capture_output=True, text=True, cwd=str(PROJECT_ROOT / "backend"),
+    )
+
+
 def _create_admin_from_body(body):
     import setup
-    _ensure_python_dependencies_installed()
+    zenithgrid_bin = _zenithgrid_binary_path()
+    if not zenithgrid_bin:
+        _ensure_python_dependencies_installed()
 
     coinbase_key_name = (body.get("coinbase_key_name") or "").strip()
     coinbase_private_key = (body.get("coinbase_private_key") or "").strip()
     if (coinbase_key_name and not coinbase_private_key) or (coinbase_private_key and not coinbase_key_name):
         raise ValueError("Coinbase API key name and private key must both be provided")
 
-    uid = setup.create_admin_user(
-        PROJECT_ROOT, body["email"], body["password"], body.get("display_name"),
-    )
+    if zenithgrid_bin:
+        cli_args = ["--create-admin", f"--email={body['email']}", f"--password={body['password']}"]
+        if body.get("display_name"):
+            cli_args.append(f"--display-name={body['display_name']}")
+        result = _run_zenithgrid_cli(zenithgrid_bin, cli_args)
+        if result.returncode != 0:
+            raise RuntimeError(result.stdout.strip() or result.stderr.strip() or "Admin creation failed")
+        import re
+        match = re.search(r"id=(\d+)", result.stdout)
+        uid = int(match.group(1)) if match else None
+    else:
+        uid = setup.create_admin_user(
+            PROJECT_ROOT, body["email"], body["password"], body.get("display_name"),
+        )
     if not uid:
         return None
 
@@ -157,7 +246,7 @@ class Handler(BaseHTTPRequestHandler):
         _last_activity[0] = time.monotonic()
         path = urlparse(self.path).path
         if path in ("/", "/index.html"):
-            html = (INSTALLER_DIR / "index.html").read_text()
+            html = (_installer_data_dir() / "index.html").read_text()
             html = html.replace("__SETUP_TOKEN__", TOKEN)
             body = html.encode()
             self.send_response(200)
@@ -173,6 +262,7 @@ class Handler(BaseHTTPRequestHandler):
             import setup
             sys_platform = platform.system().lower()
             homebrew_installed = bool(setup.get_brew_path()) if sys_platform == "darwin" else True
+            binary_mode = _zenithgrid_binary_path() is not None
             return self._json(200, {
                 "os": sys_platform,
                 "python": sys.version.split()[0],
@@ -181,9 +271,15 @@ class Handler(BaseHTTPRequestHandler):
                 "git": setup.check_git_installed(),
                 "redis_installed": setup.check_redis_installed(),
                 "redis_running": setup.check_redis_running(),
+                # Not applicable in binary mode (no pip/npm installs needed --
+                # the compiled binary embeds its own dependencies and the
+                # built frontend), but kept in the response so a wizard that
+                # doesn't yet know about binary_mode still gets a well-formed
+                # payload.
                 "venv_exists": setup.check_venv_exists(PROJECT_ROOT),
                 "node_modules": setup.check_node_modules_exists(PROJECT_ROOT),
                 "homebrew_installed": homebrew_installed,
+                "binary_mode": binary_mode,
             })
         if path == "/api/install-python":
             import setup
@@ -206,24 +302,33 @@ class Handler(BaseHTTPRequestHandler):
             return self._stream_cmd(["npm", "install"], cwd=str(PROJECT_ROOT / "frontend"))
         if path == "/api/state":
             import setup
+            binary_mode = _zenithgrid_binary_path() is not None
             venv_ok = setup.check_venv_exists(PROJECT_ROOT)
             node_ok = setup.check_node_modules_exists(PROJECT_ROOT)
             env_ok = (PROJECT_ROOT / "backend" / ".env").exists()
             db_ok = (PROJECT_ROOT / "backend" / "trading.db").exists()
-            deps_ok = False
-            if venv_ok:
-                try:
-                    py = str(setup.get_venv_python(PROJECT_ROOT))
-                    result = subprocess.run(
-                        [py, "-c", "import fastapi"],
-                        capture_output=True, timeout=5,
-                    )
-                    deps_ok = result.returncode == 0
-                except Exception:
-                    pass
+            # In binary mode the compiled zenithgrid binary embeds its own
+            # dependencies and the built frontend -- there's no venv/npm
+            # install step, so those checks are trivially "satisfied".
+            if binary_mode:
+                deps_ok = True
+                node_ok = True
+            else:
+                deps_ok = False
+                if venv_ok:
+                    try:
+                        py = str(setup.get_venv_python(PROJECT_ROOT))
+                        result = subprocess.run(
+                            [py, "-c", "import fastapi"],
+                            capture_output=True, timeout=5,
+                        )
+                        deps_ok = result.returncode == 0
+                    except Exception:
+                        pass
             sys_platform = platform.system().lower()
             homebrew_installed = bool(setup.get_brew_path()) if sys_platform == "darwin" else True
             return self._json(200, {
+                "binary_mode": binary_mode,
                 "venv_exists": venv_ok,
                 "deps_installed": deps_ok,
                 "node_modules": node_ok,
@@ -240,7 +345,10 @@ class Handler(BaseHTTPRequestHandler):
                     return
                 import setup
                 self._sse("log", "Starting Homebrew installation…")
-                self._sse("log", "⚠  If asked for your password, type it in the terminal window where the wizard is running.")
+                self._sse(
+                    "log",
+                    "⚠  If asked for your password, type it in the terminal window where the wizard is running.",
+                )
                 env = {**os.environ, "NONINTERACTIVE": "1"}
                 try:
                     tty = open("/dev/tty", "r")  # noqa: WPS515
@@ -287,8 +395,10 @@ class Handler(BaseHTTPRequestHandler):
                     elif shutil.which("pacman"):
                         cmd = ["sudo", "pacman", "-S", "--noconfirm", "nodejs", "npm"]
                     else:
-                        self._sse("error", {"ok": False,
-                                            "message": "No supported package manager found. Install Node.js from https://nodejs.org"})
+                        self._sse("error", {
+                            "ok": False,
+                            "message": "No supported package manager found. Install Node.js from https://nodejs.org",
+                        })
                         return
                     self._sse("log", "⚠  If asked for your password, type it in the terminal window.")
                     try:
@@ -335,14 +445,22 @@ class Handler(BaseHTTPRequestHandler):
             if backend == "sqlite":
                 config.setdefault("database_url", "sqlite+aiosqlite:///./trading.db")
             try:
-                _ensure_python_dependencies_installed()
+                zenithgrid_bin = _zenithgrid_binary_path()
+                if not zenithgrid_bin:
+                    _ensure_python_dependencies_installed()
                 if not setup.ensure_redis_available():
                     raise RuntimeError("Redis is required but is not installed or running")
                 setup.generate_env_file(PROJECT_ROOT, config)
-                ok = setup.initialize_database(
-                    PROJECT_ROOT,
-                    {"db_backend": backend, "database_url": config.get("database_url")},
-                )
+                if zenithgrid_bin:
+                    result = _run_zenithgrid_cli(zenithgrid_bin, ["--init-db"])
+                    ok = result.returncode == 0
+                    if not ok:
+                        raise RuntimeError(result.stderr.strip() or result.stdout.strip() or "Database init failed")
+                else:
+                    ok = setup.initialize_database(
+                        PROJECT_ROOT,
+                        {"db_backend": backend, "database_url": config.get("database_url")},
+                    )
                 return self._json(200 if ok else 500, {"ok": bool(ok)})
             except Exception as e:  # noqa: BLE001
                 return self._json(500, {"ok": False, "message": str(e)})
@@ -353,6 +471,22 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as e:  # noqa: BLE001
                 return self._json(500, {"ok": False, "message": str(e)})
         if path == "/api/install-services":
+            if _zenithgrid_binary_path() is not None:
+                # create_launchd_plist()/install_launchd_services() generate
+                # a venv+uvicorn backend plist AND a separate `npm run dev`
+                # frontend plist, and check that port 5173 is free -- none of
+                # which applies to a single self-contained binary. Rather
+                # than risk generating a plist that points at a venv that
+                # doesn't exist, report this honestly as not yet supported
+                # instead of silently producing something broken.
+                return self._json(200, {
+                    "ok": True,
+                    "skipped": True,
+                    "message": (
+                        "Automatic startup services aren't set up yet for the standalone binary -- "
+                        "start it manually by running the zenithgrid executable."
+                    ),
+                })
             import setup
             try:
                 system = platform.system().lower()
@@ -382,8 +516,12 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as e:  # noqa: BLE001
                 return self._json(500, {"ok": False, "message": str(e)})
         if path == "/api/finish":
-            url = "http://localhost:5173"
-            hint = "Run ./bot.sh restart --dev --both to start ZenithGrid."
+            if _zenithgrid_binary_path() is not None:
+                url = "http://localhost:8100"
+                hint = "Run the zenithgrid executable to start ZenithGrid."
+            else:
+                url = "http://localhost:5173"
+                hint = "Run ./bot.sh restart --dev --both to start ZenithGrid."
             threading.Timer(1.5, lambda: _shutdown.set()).start()
             return self._json(200, {"ok": True, "url": url, "hint": hint})
         return self._json(404, {"error": "not found"})

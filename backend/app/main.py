@@ -987,7 +987,73 @@ else:
         }
 
 
+def parse_cli_args(argv: list) -> dict:
+    """Parse one-shot bootstrap CLI modes for a compiled binary distribution
+    (no flags -> serve normally; --init-db / --create-admin -> run that
+    action and exit). The installer (installer/web_server.py) shells out to
+    these instead of a venv Python, which a binary distribution doesn't have.
+    """
+    if not argv:
+        return {"mode": "serve"}
+
+    flags = {}
+    positional = []
+    for arg in argv:
+        if arg.startswith("--") and "=" in arg:
+            key, _, value = arg.partition("=")
+            flags[key] = value
+        else:
+            positional.append(arg)
+
+    if "--init-db" in positional:
+        return {"mode": "init-db"}
+
+    if "--create-admin" in positional:
+        email = flags.get("--email")
+        password = flags.get("--password")
+        if not email:
+            raise ValueError("--create-admin requires --email=...")
+        if not password:
+            raise ValueError("--create-admin requires --password=...")
+        return {
+            "mode": "create-admin",
+            "email": email,
+            "password": password,
+            "display_name": flags.get("--display-name"),
+        }
+
+    unknown = positional[0] if positional else next(iter(flags))
+    raise ValueError(f"Unknown argument: {unknown}")
+
+
 if __name__ == "__main__":
+    import sys
+
     import uvicorn
+
+    args = parse_cli_args(sys.argv[1:])
+
+    if args["mode"] == "init-db":
+        asyncio.run(init_db())
+        print("Database initialized.")
+        sys.exit(0)
+
+    if args["mode"] == "create-admin":
+        from app.database import async_session_maker
+        from app.services.admin_bootstrap import create_admin_user
+
+        async def _create():
+            async with async_session_maker() as db:
+                # return_existing: a rerun of the installer wizard with the
+                # same admin email (e.g. after a crash) shouldn't hard-fail --
+                # mirrors setup.py's git-clone-install rerun behavior.
+                user = await create_admin_user(
+                    db, args["email"], args["password"], args["display_name"],
+                    if_exists="return_existing",
+                )
+                print(f"Admin user '{user.email}' ready (id={user.id}).")
+
+        asyncio.run(_create())
+        sys.exit(0)
 
     uvicorn.run(app, host="127.0.0.1", port=8100)
