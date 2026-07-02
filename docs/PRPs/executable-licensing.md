@@ -83,13 +83,17 @@ source checkout. Delivered:
   reproducible in any smaller isolated test, only in the real ~5000-file
   compile, so the exact mechanism is unconfirmed. `zenithgrid-installer`
   (stdlib-only) is unaffected and stays `--onefile`.
-- **Known gap, deliberately deferred**: `installer/index.html`'s browser
-  wizard UI doesn't know about `binary_mode` yet — the *backend* API is
-  fully binary-aware and verified, but the step-by-step UI would still try
-  (and fail) to run irrelevant pip/npm install steps if driven from a
-  browser today. Automatic startup-service installation (launchd/systemd)
-  also isn't implemented for binary mode yet — honestly reported as
-  unsupported rather than silently generating a broken plist.
+- **Browser wizard UI gap — closed in v3.22.1**: `installer/index.html` now
+  reads the `binary_mode` flag `/api/check` already returned and skips the
+  Python/npm/pip/frontend-build steps entirely in that mode (Welcome and
+  Dependencies auto-advance since only Homebrew+Redis matter). Verified
+  with an actual browser driving the full wizard end to end — not just API
+  calls — against a genuinely fresh distribution: Database → Settings →
+  Admin → Done, then confirmed the DB and admin user it created on disk.
+  Automatic startup-service installation (launchd/systemd) is still not
+  implemented for binary mode — honestly reported as unsupported (via the
+  "Install startup services" checkbox's message) rather than silently
+  generating a broken plist.
 
 ### Not yet started
 Licensing (hardware fingerprinting, the RTS-integrated license server),
@@ -341,12 +345,12 @@ Similar to the `rts-monitoring-agent`, local desktop installations of ZenithGrid
 Actual implementation: `backend/app/utils/resource_paths.py`, not the code
 sample in Section 3 above (which was wrong — see "Implementation Status").
 
-### Phase 1.5: Installable Binary — ✅ DONE (Slice 2, v3.22.0)
+### Phase 1.5: Installable Binary — ✅ DONE (Slice 2, v3.22.0 + v3.22.1)
 Not in the original blueprint — added because Phase 1 alone produces a
 binary that can't actually be installed by anyone (no Redis, no DB, no
-`.env`). See "Design Decision: Reuse the Existing Installer" above. The
-browser wizard UI's binary-mode awareness and automatic startup-service
-installation remain open — see Slice 2's "Known gap" note above.
+`.env`). See "Design Decision: Reuse the Existing Installer" above.
+Automatic startup-service installation (launchd/systemd) for binary mode
+remains open — everything else, including the browser wizard UI, is done.
 
 ### Phase 2: Hardware Fingerprinting & Licensing Client — NOT STARTED
 Create `backend/app/licensing.py`:
