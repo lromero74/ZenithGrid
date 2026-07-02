@@ -1323,6 +1323,11 @@
       "type": "infrastructure"
     },
     {
+      "file": "services/admin_bootstrap.py",
+      "purpose": "Single shared implementation for creating the initial superuser account (Slice 2 of docs/PRPs/executable-licensing.md). create_admin_user(db, email, password, display_name=None, *, if_exists=\"raise\") -> User reuses auth_routers.helpers.hash_password() so bootstrapped admins hash with the same bcrypt scheme as normal login/registration. if_exists=\"return_existing\" marks an already-registered, unverified user email-verified and returns them instead of raising, making installer reruns idempotent. Consumed by two callers: setup.py's git-clone install path (via a venv-Python subprocess) and main.py's --create-admin CLI mode on the compiled app binary.",
+      "type": "infrastructure"
+    },
+    {
       "file": "services/ai_credential_service.py",
       "purpose": "Per-user AI provider credential management and retrieval",
       "type": "infrastructure"
@@ -1909,7 +1914,7 @@
   "core_modules": [
     {
       "file": "main.py",
-      "purpose": "FastAPI application entry point, startup/shutdown events, background task orchestration. v2.165.0 wires start_speculative_calibration_monitor / stop_speculative_calibration_monitor into the startup/shutdown hooks for the daily speculative-bucket calibration loop. v2.168.0 adds check_all_pending_safety_orders (from safety_order_monitor) to the monitor loop, called alongside check_all_pending_limit_orders each cycle. v3.3.0 wires start_position_coin_audit_monitor / stop_position_coin_audit_monitor into startup/shutdown (called after the speculative calibration monitor) for the hourly coin-coverage safety audit. v3.13.20 calls the limit/safety order monitors through their session_maker-scoped path so exchange polling happens outside the parent monitor transaction. v3.17.0 includes alert_rules_router.router."
+      "purpose": "FastAPI application entry point, startup/shutdown events, background task orchestration. v2.165.0 wires start_speculative_calibration_monitor / stop_speculative_calibration_monitor into the startup/shutdown hooks for the daily speculative-bucket calibration loop. v2.168.0 adds check_all_pending_safety_orders (from safety_order_monitor) to the monitor loop, called alongside check_all_pending_limit_orders each cycle. v3.3.0 wires start_position_coin_audit_monitor / stop_position_coin_audit_monitor into startup/shutdown (called after the speculative calibration monitor) for the hourly coin-coverage safety audit. v3.13.20 calls the limit/safety order monitors through their session_maker-scoped path so exchange polling happens outside the parent monitor transaction. v3.17.0 includes alert_rules_router.router. Slice 2 of docs/PRPs/executable-licensing.md: the `if __name__ == \"__main__\":` entrypoint gained one-shot CLI bootstrap modes, dispatched by a small pure `parse_cli_args(argv)` function (no argparse framework, kept testable) rather than the normal uvicorn serve path — `--init-db` calls the existing init_db() and exits; `--create-admin --email=... --password=... [--display-name=...]` calls services.admin_bootstrap.create_admin_user(if_exists=\"return_existing\") and exits. No flags falls through to the unchanged normal uvicorn serve behavior. These modes exist so the compiled Nuitka binary (which has no venv/setup.py) can be bootstrapped by the installer via subprocess calls into the binary itself."
     },
     {
       "file": "ai_service.py",
@@ -2603,11 +2608,23 @@
     ]
   },
   "deployment_tooling": {
-    "note": "Not part of the running app; scripts under deployment/ that assist packaging/deploying the backend.",
+    "note": "Not part of the running app; scripts under deployment/ and installer/ that assist packaging/deploying the backend.",
     "files": [
       {
         "file": "deployment/build-binary.sh",
         "purpose": "Proof-of-concept: compiles the backend + embedded frontend into a standalone Nuitka executable. First slice of docs/PRPs/executable-licensing.md (binary distribution + licensing, still in draft). Local macOS only for now — no licensing enforcement, no cross-platform CI."
+      },
+      {
+        "file": "deployment/build-installer-binary.sh",
+        "purpose": "Slice 2 of docs/PRPs/executable-licensing.md: compiles installer/web_server.py (the GUI setup wizard's local server) into its own standalone Nuitka binary, zenithgrid-installer, so the wizard itself does not require a Python environment on the target machine."
+      },
+      {
+        "file": "installer/web_server.py",
+        "purpose": "Local HTTP server backing the GUI installation wizard. Slice 2 adds binary-mode detection: on startup it looks for a sibling zenithgrid/zenithgrid binary distribution next to the installer; when found, POST /api/configure and POST /api/admin route through the app binary's --init-db and --create-admin CLI modes (subprocess) instead of setup.py's venv-Python-subprocess path used for git-clone installs. /api/install-services and /api/finish also branch on binary_mode (service/env setup differs when there is no venv or backend/ source checkout to point systemd at)."
+      },
+      {
+        "file": "setup.py",
+        "purpose": "Git-clone install path (interactive terminal installer). Slice 2 refactors create_admin_user() to delegate to services.admin_bootstrap.create_admin_user via a venv-Python subprocess, replacing its previous raw-sqlite3 implementation which only worked against SQLite and broke on the Postgres-backed installs this PRP targets. generate_env_file() now also creates the backend/ directory if it does not already exist, which is required when running against a binary distribution that does not ship a backend/ source tree."
       }
     ]
   }
