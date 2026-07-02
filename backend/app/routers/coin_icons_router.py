@@ -7,18 +7,19 @@ Icons are cached locally on disk for fast subsequent requests.
 
 import logging
 import re
-from pathlib import Path
 
 import httpx
 from fastapi import APIRouter, HTTPException, Response
 from fastapi.responses import FileResponse
+
+from app.utils.resource_paths import get_backend_root
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/coin-icons", tags=["coin-icons"])
 
 # Cache directory for coin icons
-CACHE_DIR = Path(__file__).parent.parent.parent / "coin_icons_cache"
+CACHE_DIR = get_backend_root() / "coin_icons_cache"
 CACHE_DIR.mkdir(exist_ok=True)
 
 # CoinCap API endpoint for coin images

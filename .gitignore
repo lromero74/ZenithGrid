@@ -117,6 +117,12 @@ deployment/zenith-db-cleanup.timer
 # Redis on-disk dump (local dev only)
 dump.rdb
 
+# Nuitka standalone-binary build artifacts (deployment/build-binary.sh) —
+# large, machine-specific, never committed
+deployment/.nuitka-build-venv/
+deployment/dist-binary/
+VERSION
+
 # Database backups
 backend/trading.db.local.backup*
 backend/trading.db.prod

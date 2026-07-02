@@ -44,6 +44,7 @@ from app.schemas import (
 )
 from app.services.account_access import accessible_account_ids as _acc_ids
 from app.services.shutdown_manager import shutdown_manager
+from app.utils.resource_paths import get_repo_root
 
 logger = logging.getLogger(__name__)
 
@@ -65,13 +66,6 @@ _version_cache_at: float = 0.0
 _VERSION_TTL = 30.0
 _latest_tag_cache: Optional[str] = None
 _latest_tag_cache_at: float = 0.0
-
-
-def get_repo_root():
-    """Get the repository root path"""
-    from pathlib import Path
-    current_file = Path(__file__).resolve()
-    return current_file.parent.parent.parent.parent  # routers -> app -> backend -> repo root
 
 
 def get_git_version() -> str:

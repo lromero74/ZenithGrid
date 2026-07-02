@@ -2187,6 +2187,10 @@
     {
       "file": "utils/ai_credentials.py",
       "purpose": "Single source of truth for AI provider to credential-name mapping. credential_name_for(provider) returns the standardized credential name string for a given AI provider; consolidated from duplicate copies in the four ai_team agents and ai_spot_opinion."
+    },
+    {
+      "file": "utils/resource_paths.py",
+      "purpose": "Frozen-aware filesystem path resolution. is_frozen() detects whether the app is running from source vs. compiled into a Nuitka standalone binary (checks \"__compiled__\" in globals(), not sys.frozen, since Nuitka does not set sys.frozen); get_backend_root(), get_repo_root(), and get_frontend_dist_path() resolve stable source-tree paths when running from source or runtime-extraction-dir paths when frozen. Consolidated 9 previously-duplicated Path(__file__).parent... resolutions across main.py, routers/system_router.py, routers/coin_icons_router.py, news_data/news_cache.py, services/domain_blacklist_service.py, services/news_image_cache.py, services/debt_ceiling_monitor.py, and services/brand_service.py."
     }
   ],
   "auth_modules": [
@@ -2596,6 +2600,15 @@
       "add_perf_indexes_tier3.py",
       "set_fk_delete_policies.py",
       "097_add_alert_rules.py"
+    ]
+  },
+  "deployment_tooling": {
+    "note": "Not part of the running app; scripts under deployment/ that assist packaging/deploying the backend.",
+    "files": [
+      {
+        "file": "deployment/build-binary.sh",
+        "purpose": "Proof-of-concept: compiles the backend + embedded frontend into a standalone Nuitka executable. First slice of docs/PRPs/executable-licensing.md (binary distribution + licensing, still in draft). Local macOS only for now — no licensing enforcement, no cross-platform CI."
+      }
     ]
   }
 }
