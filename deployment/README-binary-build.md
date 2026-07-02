@@ -168,16 +168,6 @@ Nuitka requires building natively on each target OS), code signing /
 notarization, the system tray helper, SaaS↔local data migration, OS-native
 credential storage. Also specific to what Slice 2 covers:
 
-- **The installer's *browser wizard UI* (`installer/index.html`) still
-  assumes a git-clone install** — it doesn't know about `binary_mode` yet,
-  so it will still try to walk through "install Python packages"/"install
-  frontend npm deps" steps that don't apply (and would fail, since a binary
-  distribution has no `frontend/` directory to `npm install` into). The
-  *backend* API endpoints (`/api/configure`, `/api/admin`,
-  `/api/install-services`, `/api/finish`) are all binary-mode-aware and
-  were verified end-to-end via direct API calls (see below) — only the
-  step-by-step browser UI needs updating to skip the irrelevant steps and
-  route status polling to look at `binary_mode`.
 - Automatic startup-service installation (launchd/systemd) is not
   implemented for binary mode — `/api/install-services` honestly reports
   "not yet supported, run the binary manually" rather than generating a
@@ -186,16 +176,23 @@ credential storage. Also specific to what Slice 2 covers:
 ## Verifying end-to-end
 
 Both scripts self-verify (compile → launch → real HTTP checks, not just
-"did the process start"). Beyond that, an actual fresh-environment
-end-to-end run (a genuinely empty directory, no `.env`, no `trading.db`,
-driving the installer's own API) confirmed the full chain works:
-installer detects `binary_mode` → `/api/configure` creates `.env` +
-initializes the schema (73 tables) via `zenithgrid --init-db` → `/api/admin`
-creates a real bcrypt-hashed superuser via `zenithgrid --create-admin` →
-`/api/finish` reports the right URL → the `zenithgrid` binary starts clean
-from that fresh `backend/` directory → `/api/auth/login` with the
-installer-created credentials succeeds (MFA challenge issued, the normal
-flow — not a bug).
+"did the process start"). Beyond that, two full fresh-environment
+end-to-end runs (a genuinely empty directory, no `.env`, no `trading.db`)
+confirmed the whole chain works:
+
+- **Via the installer's own API directly**: installer detects
+  `binary_mode` → `/api/configure` creates `.env` + initializes the schema
+  (73 tables) via `zenithgrid --init-db` → `/api/admin` creates a real
+  bcrypt-hashed superuser via `zenithgrid --create-admin` → `/api/finish`
+  reports the right URL → the `zenithgrid` binary starts clean from that
+  fresh `backend/` directory → `/api/auth/login` with the installer-created
+  credentials succeeds (MFA challenge issued, the normal flow — not a bug).
+- **Via an actual browser driving `installer/index.html`** (v3.22.1):
+  `binary_mode` correctly auto-advances past the Welcome/Dependencies steps
+  (only Homebrew+Redis are checked, Python/npm/pip/frontend-build steps are
+  skipped entirely) straight to Database, then Settings → Admin → Done
+  completed normally, with the DB and admin user confirmed created on disk
+  afterward.
 
 ## Running it yourself
 
@@ -208,6 +205,5 @@ Requires `python3.12` on PATH and Xcode Command Line Tools (or another C
 toolchain). To try a full fresh install: copy both
 `deployment/dist-binary/zenithgrid/` (the whole directory) and
 `deployment/dist-binary/zenithgrid-installer` into an empty directory, stop
-anything else on port 8100, run `./zenithgrid-installer`, and drive the
-wizard (currently via direct API calls — see "Explicitly not done yet"
-above for the browser-UI gap).
+anything else on port 8100, run `./zenithgrid-installer`, and open the
+wizard URL it prints in a browser.
