@@ -9,6 +9,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from app.utils.resource_paths import get_repo_root
+
 logger = logging.getLogger(__name__)
 
 
@@ -26,7 +28,7 @@ def _parse_naive_utc(iso_str: str) -> datetime:
 
 
 # Cache file paths
-CACHE_DIR = Path(__file__).parent.parent.parent.parent
+CACHE_DIR = get_repo_root()
 CACHE_FILE = CACHE_DIR / "news_cache.json"
 VIDEO_CACHE_FILE = CACHE_DIR / "video_cache.json"
 FEAR_GREED_CACHE_FILE = CACHE_DIR / "fear_greed_cache.json"

@@ -4,7 +4,6 @@ import concurrent.futures
 import logging
 import time
 from contextlib import asynccontextmanager
-from pathlib import Path
 from typing import Optional
 
 from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
@@ -18,6 +17,7 @@ from starlette.responses import Response
 from app.middleware.public_rate_limit import PublicEndpointRateLimiter
 from app.middleware.intrusion_detect import IntrusionDetector
 from app.config import settings
+from app.utils.resource_paths import get_backend_root, get_frontend_dist_path
 from app.database import init_db
 from app.multi_bot_monitor import MultiBotMonitor
 from app.performance_metrics import record_server_timing
@@ -246,7 +246,7 @@ app.include_router(alert_rules_router.router)  # Configurable risk-alert rules
 
 # Mount static files for cached news images
 # Images are stored in backend/static/news_images/ and served at /static/news_images/
-static_dir = Path(__file__).parent.parent / "static"
+static_dir = get_backend_root() / "static"
 static_dir.mkdir(exist_ok=True)
 app.mount("/static", StaticFiles(directory=str(static_dir)), name="static")
 
@@ -962,7 +962,7 @@ async def websocket_endpoint(websocket: WebSocket, token: str = None):
 # Serve production frontend (built with `vite build` → frontend/dist/)
 # Must be AFTER all API routes so /api/* and /ws are matched first.
 # ---------------------------------------------------------------------------
-_frontend_dist = Path(__file__).parent.parent.parent / "frontend" / "dist"
+_frontend_dist = get_frontend_dist_path()
 if _frontend_dist.exists():
     # Serve JS/CSS/image assets — content-hashed, so cached as immutable
     app.mount("/assets", CachedStaticFiles(directory=str(_frontend_dist / "assets")), name="frontend-assets")

@@ -10,10 +10,12 @@ import logging
 from pathlib import Path
 from typing import Optional
 
+from app.utils.resource_paths import get_repo_root
+
 logger = logging.getLogger(__name__)
 
 # Resolve paths relative to project root (backend/../branding/)
-_PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent.parent
+_PROJECT_ROOT = get_repo_root()
 _CUSTOM_DIR = _PROJECT_ROOT / "branding" / "custom"
 _TEMPLATE_DIR = _PROJECT_ROOT / "branding" / "template"
 
