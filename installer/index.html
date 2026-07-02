@@ -84,24 +84,28 @@ const views = {
     const r = state.check || await (await api('/api/check')).json();
     state.check = r;
     const isMac = r.os === 'darwin';
+    const binaryMode = !!r.binary_mode;
     const brewOk = !isMac || r.homebrew_installed;
-    const allGood = r.python_ok && brewOk && r.npm && r.redis_running;
+    // Standalone binary embeds its own Python deps and the built frontend --
+    // Python/npm on the host machine are irrelevant, only Homebrew (still
+    // needed for `brew install redis`) and Redis matter.
+    const allGood = binaryMode ? (brewOk && r.redis_running) : (r.python_ok && brewOk && r.npm && r.redis_running);
     return `<div class="step-enter">
       <h2 class="text-2xl font-bold text-white mb-1">Welcome 👋</h2>
-      <p class="text-slate-400 mb-6 text-sm">Let's get ZenithGrid running on your machine. Here's what was found — click Continue to install anything that's missing.</p>
+      <p class="text-slate-400 mb-6 text-sm">Let's get ZenithGrid running on your machine. ${binaryMode?'Standalone install — no Python or Node.js needed on this machine. ':''}Here's what was found — click Continue to install anything that's missing.</p>
       <div class="grid sm:grid-cols-2 gap-3">
-        <div class="bg-slate-800/50 rounded-xl p-4">${badge(r.python_ok,`Python ${esc(r.python)}`)}
-          <div class="text-xs text-slate-500 mt-1">${r.python_ok?'Ready':'Need Python 3.10+ — install via brew install python@3.12'}</div></div>
+        ${binaryMode?'':`<div class="bg-slate-800/50 rounded-xl p-4">${badge(r.python_ok,`Python ${esc(r.python)}`)}
+          <div class="text-xs text-slate-500 mt-1">${r.python_ok?'Ready':'Need Python 3.10+ — install via brew install python@3.12'}</div></div>`}
         ${isMac?`<div class="bg-slate-800/50 rounded-xl p-4">${badge(brewOk,'Homebrew')}
           <div class="text-xs text-slate-500 mt-1">${brewOk?'Ready':'Will install on the next step'}</div></div>`:''}
-        <div class="bg-slate-800/50 rounded-xl p-4">${badge(r.npm,'Node / npm')}
-          <div class="text-xs text-slate-500 mt-1">${r.npm?'Ready':'Will install on the next step'}</div></div>
+        ${binaryMode?'':`<div class="bg-slate-800/50 rounded-xl p-4">${badge(r.npm,'Node / npm')}
+          <div class="text-xs text-slate-500 mt-1">${r.npm?'Ready':'Will install on the next step'}</div></div>`}
         <div class="bg-slate-800/50 rounded-xl p-4">${badge(r.git,'Git')}
           <div class="text-xs text-slate-500 mt-1">${r.git?'Ready':'Optional'}</div></div>
         <div class="bg-slate-800/50 rounded-xl p-4">${badge(r.redis_running,'Redis')}
           <div class="text-xs text-slate-500 mt-1">${r.redis_running?'Ready':(r.redis_installed?'Installed, not running':'Will install on the next step')}</div></div>
       </div>
-      ${!r.python_ok?'<p class="text-red-400/90 text-xs mt-4">Python 3.10+ is required and cannot be auto-installed from here. Run <code class="bg-slate-800 px-1 rounded">brew install python@3.12</code> in your terminal, then re-run the wizard.</p>':
+      ${(!binaryMode && !r.python_ok)?'<p class="text-red-400/90 text-xs mt-4">Python 3.10+ is required and cannot be auto-installed from here. Run <code class="bg-slate-800 px-1 rounded">brew install python@3.12</code> in your terminal, then re-run the wizard.</p>':
         allGood?'<p class="text-emerald-400/90 text-xs mt-4">Everything looks good — click Continue.</p>':
         '<p class="text-slate-500 text-xs mt-4">Missing tools will be installed on the next step.</p>'}</div>`;
   },
@@ -112,25 +116,28 @@ const views = {
     const sys = state.check;
     const ss = state.serverState || {};
     const isMac = sys.os === 'darwin';
+    const binaryMode = !!sys.binary_mode;
 
     // System tools
     const brewDone = !isMac || !!sys.homebrew_installed || !!state.did_brew;
-    const nodeDone = !!sys.npm || !!state.did_node;
+    const nodeDone = binaryMode || !!sys.npm || !!state.did_node;
     const needsBrew = isMac && !brewDone;
-    const needsNode = !nodeDone;
+    // Standalone binary embeds Node/npm's only purpose (building the
+    // frontend) -- never needed on the host machine.
+    const needsNode = !binaryMode && !nodeDone;
     const showSys = needsBrew || needsNode;
 
     // Application deps — persist across rerenders
     if (ss.deps_installed) state.did_pip = true;
     if (ss.redis_running) state.did_redis = true;
     if (ss.node_modules) state.did_npm = true;
-    const pipDone = !!state.did_pip;
+    const pipDone = binaryMode || !!state.did_pip;
     const redisDone = !!state.did_redis;
-    const npmDone = !!state.did_npm;
+    const npmDone = binaryMode || !!state.did_npm;
 
     return `<div class="step-enter">
       <h2 class="text-2xl font-bold text-white mb-1">Dependencies</h2>
-      <p class="text-slate-400 mb-4 text-sm">Everything ZenithGrid needs to run. Click each button in order — on a fresh machine this takes a few minutes.</p>
+      <p class="text-slate-400 mb-4 text-sm">${binaryMode?'Redis is the only thing this standalone install needs from your system.':'Everything ZenithGrid needs to run. Click each button in order — on a fresh machine this takes a few minutes.'}</p>
       ${showSys ? '<p class="text-amber-400/80 text-xs mb-4">⚠ Password prompts will appear in the <strong>terminal window</strong> where you started the wizard.</p>' : ''}
       <div class="space-y-2 mb-4">
         ${showSys ? `<p class="text-[10px] text-slate-500 uppercase tracking-wider font-semibold mb-1">System Tools</p>
@@ -141,15 +148,15 @@ const views = {
           <span class="text-sm font-medium">🟢 Node.js / npm <span class="text-slate-500">(frontend build tool)</span></span>
           <span id="nodeState" class="text-xs ${!brewDone ? 'text-slate-600' : 'text-slate-500'}">${!brewDone ? '(install Homebrew first)' : 'click to install'}</span></button>` : ''}
         <p class="text-[10px] text-slate-500 uppercase tracking-wider font-semibold mb-1 mt-3">Application Dependencies</p>` : ''}
-        <button id="pipBtn" onclick="runStream('/api/install-python','pip',this)" ${pipDone ? 'disabled' : ''} class="w-full text-left px-4 py-3 rounded-xl bg-slate-800/50 hover:bg-slate-800 transition flex items-center justify-between">
+        ${binaryMode ? '' : `<button id="pipBtn" onclick="runStream('/api/install-python','pip',this)" ${pipDone ? 'disabled' : ''} class="w-full text-left px-4 py-3 rounded-xl bg-slate-800/50 hover:bg-slate-800 transition flex items-center justify-between">
           <span class="text-sm font-medium">① Python packages <span class="text-slate-500">(backend)</span></span>
-          <span id="pipState" class="text-xs ${pipDone ? 'text-emerald-400' : 'text-slate-500'}">${pipDone ? '✓ done' : 'click to install'}</span></button>
+          <span id="pipState" class="text-xs ${pipDone ? 'text-emerald-400' : 'text-slate-500'}">${pipDone ? '✓ done' : 'click to install'}</span></button>`}
         <button id="redisBtn" onclick="runStream('/api/install-redis','redis',this)" ${redisDone ? 'disabled' : ''} class="w-full text-left px-4 py-3 rounded-xl bg-slate-800/50 hover:bg-slate-800 transition flex items-center justify-between">
-          <span class="text-sm font-medium">② Redis <span class="text-slate-500">(runtime cache)</span></span>
+          <span class="text-sm font-medium">${binaryMode?'':'②'} Redis <span class="text-slate-500">(runtime cache)</span></span>
           <span id="redisState" class="text-xs ${redisDone ? 'text-emerald-400' : 'text-slate-500'}">${redisDone ? '✓ done' : 'click to install/start'}</span></button>
-        <button id="npmBtn" onclick="runStream('/api/install-frontend','npm',this)" ${npmDone ? 'disabled' : ''} class="w-full text-left px-4 py-3 rounded-xl bg-slate-800/50 hover:bg-slate-800 transition flex items-center justify-between">
+        ${binaryMode ? '' : `<button id="npmBtn" onclick="runStream('/api/install-frontend','npm',this)" ${npmDone ? 'disabled' : ''} class="w-full text-left px-4 py-3 rounded-xl bg-slate-800/50 hover:bg-slate-800 transition flex items-center justify-between">
           <span class="text-sm font-medium">③ Frontend packages <span class="text-slate-500">(UI)</span></span>
-          <span id="npmState" class="text-xs ${npmDone ? 'text-emerald-400' : 'text-slate-500'}">${npmDone ? '✓ done' : 'click to install'}</span></button>
+          <span id="npmState" class="text-xs ${npmDone ? 'text-emerald-400' : 'text-slate-500'}">${npmDone ? '✓ done' : 'click to install'}</span></button>`}
       </div>
       <pre id="log" class="log font-mono text-[11px] leading-relaxed text-emerald-300/80 bg-black/40 rounded-xl p-4 h-40 overflow-auto whitespace-pre-wrap"></pre></div>`;
   },
@@ -267,7 +274,9 @@ async function loadInitialState() {
     state.serverState = stateR;
     state.check = checkR;
     const isMac = checkR.os === 'darwin';
-    const sysOk = (!isMac || checkR.homebrew_installed) && checkR.npm;
+    const binaryMode = !!checkR.binary_mode;
+    // Standalone binary needs neither npm nor a venv/pip install on the host.
+    const sysOk = (!isMac || checkR.homebrew_installed) && (binaryMode || checkR.npm);
     if (stateR.env_exists) {
       i = 4;  // already configured — just create admin
     } else if (sysOk && stateR.deps_installed && stateR.redis_running && stateR.node_modules) {
@@ -283,16 +292,17 @@ async function loadInitialState() {
 el('back').onclick = ()=>{ if(i>0){ i--; rerender(); } };
 el('next').onclick = async ()=>{
   // per-step validation / actions
-  if(i===0 && !(state.check?.python_ok)) return;
+  if(i===0 && !(state.check?.binary_mode) && !(state.check?.python_ok)) return;
   if(i===1){
     const sys = state.check || {};
     const ss = state.serverState || {};
     const isMac = sys.os === 'darwin';
+    const binaryMode = !!sys.binary_mode;
     const brewOk = !isMac || !!sys.homebrew_installed || !!state.did_brew;
-    const nodeOk = !!sys.npm || !!state.did_node;
-    const pipOk = !!(ss.deps_installed || state.did_pip);
+    const nodeOk = binaryMode || !!sys.npm || !!state.did_node;
+    const pipOk = binaryMode || !!(ss.deps_installed || state.did_pip);
     const redisOk = !!(ss.redis_running || state.did_redis);
-    const npmOk = !!(ss.node_modules || state.did_npm);
+    const npmOk = binaryMode || !!(ss.node_modules || state.did_npm);
     if(!brewOk||!nodeOk||!pipOk||!redisOk||!npmOk){
       setHint('Complete all steps above before continuing.');
       return;
