@@ -12,12 +12,13 @@ import asyncio
 import base64
 import io
 import logging
-from pathlib import Path
 from typing import Optional
 from urllib.parse import urlparse
 
 import aiohttp
 from PIL import Image
+
+from app.utils.resource_paths import get_backend_root
 
 logger = logging.getLogger(__name__)
 
@@ -26,7 +27,7 @@ IMAGE_DOWNLOAD_TIMEOUT = 10  # seconds
 MAX_IMAGE_SIZE = 2 * 1024 * 1024  # 2MB max
 
 # Filesystem storage directory (relative to backend/)
-NEWS_IMAGES_DIR = Path(__file__).parent.parent.parent / "news_images"
+NEWS_IMAGES_DIR = get_backend_root() / "news_images"
 
 # Image compression settings
 THUMBNAIL_MAX_WIDTH = 600  # Resize thumbnails to max 600px width (50% increase from 400px)

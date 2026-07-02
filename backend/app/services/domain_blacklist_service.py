@@ -14,11 +14,12 @@ import gzip
 import json
 import logging
 from datetime import datetime, timezone
-from pathlib import Path
 from typing import Dict, Optional, Set, Tuple
 from urllib.parse import urlparse
 
 import httpx
+
+from app.utils.resource_paths import get_backend_root
 
 logger = logging.getLogger(__name__)
 
@@ -30,7 +31,7 @@ REFRESH_INTERVAL = 7 * 24 * 60 * 60  # 7 days in seconds
 MAX_BLACKLIST_DOMAINS = 2_000_000  # memory safety cap
 DOWNLOAD_TIMEOUT = 120  # seconds per HTTP request
 
-BLACKLIST_DIR = Path(__file__).parent.parent.parent / "blacklists"
+BLACKLIST_DIR = get_backend_root() / "blacklists"
 METADATA_FILE = BLACKLIST_DIR / "metadata.json"
 
 # Two-part country-code TLDs that should not be treated as registrable

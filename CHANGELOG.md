@@ -5,6 +5,14 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.21.0] - 2026-07-02
+
+### Added
+- **Proof-of-concept standalone binary build (`deployment/build-binary.sh`).** Compiles the backend and embedded frontend into a single self-contained executable with Nuitka — first step toward distributing ZenithGrid as a licensed self-hosted binary (see `docs/PRPs/executable-licensing.md`). Local macOS only for now; no licensing, code signing, or cross-platform builds yet. See `deployment/README-binary-build.md` for what was learned building it.
+
+### Changed
+- Centralized 9 places across the backend that resolved filesystem paths relative to their own source file into a single shared helper (`backend/app/utils/resource_paths.py`) so the app can correctly locate its frontend assets, caches, and repo root whether running from source or compiled into a binary. No behavior change in normal dev/prod use.
+
 ## [v3.20.3] - 2026-07-01
 
 ### Fixed

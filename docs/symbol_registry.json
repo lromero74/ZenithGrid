@@ -2377,7 +2377,6 @@
       "get_performance_capacity",
       "get_performance_summary",
       "get_price_monitor",
-      "get_repo_root",
       "get_shutdown_status",
       "get_signals",
       "get_sorted_tags",
@@ -4249,6 +4248,17 @@
     "classes": {},
     "functions": [
       "is_db_corruption_error"
+    ]
+  },
+  "backend/app/utils/resource_paths.py": {
+    "classes": {},
+    "functions": [
+      "_frozen_containing_dir",
+      "_frozen_extraction_dir",
+      "get_backend_root",
+      "get_frontend_dist_path",
+      "get_repo_root",
+      "is_frozen"
     ]
   },
   "backend/app/utils/robots_checker.py": {
