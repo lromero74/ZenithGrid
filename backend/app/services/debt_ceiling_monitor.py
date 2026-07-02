@@ -11,7 +11,6 @@ import json
 from app.utils.timeutil import utcnow
 import logging
 from datetime import datetime
-from pathlib import Path
 from typing import Any, Dict, Optional
 
 from app.news_data import DEBT_CEILING_HISTORY
@@ -22,6 +21,7 @@ from app.services.coin_review_service import (
     _call_openai,
     get_ai_review_provider_from_db,
 )
+from app.utils.resource_paths import get_backend_root
 
 logger = logging.getLogger(__name__)
 
@@ -29,7 +29,7 @@ logger = logging.getLogger(__name__)
 CHECK_INTERVAL = 7 * 24 * 60 * 60  # 7 days
 
 # Cache file for tracking last check
-CACHE_DIR = Path(__file__).parent.parent.parent
+CACHE_DIR = get_backend_root()
 DEBT_CEILING_CHECK_CACHE = CACHE_DIR / "debt_ceiling_check_cache.json"
 
 
