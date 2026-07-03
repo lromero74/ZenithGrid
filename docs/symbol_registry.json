@@ -1423,8 +1423,12 @@
     "functions": [
       "_linux_machine_id",
       "_macos_hardware_uuid",
+      "_post_to_rts",
+      "_verify_token",
       "_windows_hardware_uuid",
-      "get_hardware_fingerprint"
+      "activate_license",
+      "get_hardware_fingerprint",
+      "verify_license_locally"
     ]
   },
   "backend/app/main.py": {

@@ -124,13 +124,94 @@ below remain design only. `--fingerprint` right now is a standalone
 diagnostic a user could read off and send in support/activation requests
 manually; it isn't wired into any enforcement yet.
 
+### Slice 4 — license activation core (Phase 3 first slice), code-complete but not yet deployed
+Both sides of a real activate/verify flow, hybrid billing model (Stripe
+subscriptions + manually-issued keys), one device per license. Crypto:
+ES256 (ECDSA P-256) — zero new dependencies on either side (RTS already
+had `jsonwebtoken`, ZenithGrid already had `python-jose[cryptography]` for
+its own app JWTs). Cross-language interop verified directly: a token
+signed by Node's `jsonwebtoken` was decoded and signature-verified by
+`python-jose` with a real generated test keypair, including confirming a
+tampered token is correctly rejected.
+
+**RTS side** (`romero-tech-solutions` repo — code written, reviewed, and
+source-lint tested; **migrations not yet run, nothing deployed**, because
+RTS's production stack runs in a distrobox container on `fedora.local`,
+which wasn't reachable from the network this work was done on):
+- `backend/migrations/20260703_zenithgrid_licensing.sql` — `zenithgrid_licenses`
+  + `zenithgrid_license_activations` tables. A partial unique index
+  (`WHERE deactivated_at IS NULL`) enforces one-device-per-license at the
+  DB level, not just in application code.
+- `backend/migrations/20260703_zenithgrid_licensing_permissions.js` — seeds
+  `manage.zenithgrid_licenses.enable`, granted to admin + executive.
+- `backend/routes/zenithgridLicensing.js` — public `/activate` and
+  `/heartbeat`, modeled directly on the existing `routes/agents.js`
+  `/trial/heartbeat` pattern (structured `code` fields on every error:
+  `LICENSE_NOT_FOUND`, `LICENSE_EXPIRED`, `LICENSE_REVOKED`,
+  `LICENSE_SUSPENDED`, `FINGERPRINT_MISMATCH`, `NOT_ACTIVATED`,
+  `MISSING_FIELDS`). Deactivating a previous device and activating the new
+  one happens inside `transaction()` to satisfy the partial unique index
+  atomically. Mounted at `/api/public/zenithgrid`.
+- `backend/routes/admin/zenithgridLicenses.js` — list/issue-manual/
+  revoke-or-suspend, gated by `requirePermission('manage.zenithgrid_licenses.enable')`.
+  Mounted at `/api/admin/zenithgrid-licenses`. Issues manual keys only
+  (`ZG-XXXX-XXXX-XXXX-XXXX` format) — Stripe-sourced licenses are created
+  by webhook sync, a later slice.
+- No admin frontend page yet — deliberately deferred until the Stripe path
+  exists too, so it can reflect both source types at once.
+- Source-lint tests (`zenithgridLicensing.test.js`,
+  `admin/zenithgridLicenses.test.js`) matching this repo's established
+  regex-over-source-text convention (see `securityActions.test.js`) — pins
+  the structured error codes, the transaction-based activation swap, and
+  the permission gate. Full RTS suite (191 tests) passes with these added.
+
+**ZenithGrid side** (this repo — shipped):
+- `backend/app/licensing.py` gained `activate_license()`,
+  `verify_license_locally()`, `_post_to_rts()`, `_verify_token()`, and
+  typed errors (`LicenseActivationError`, `LicenseNotActivatedError`,
+  `LicenseInvalidError`). The activated token is cached at
+  `backend/license_cache.json` (gitignored, host-local — mirrors `.env`,
+  no DB migration needed for something inherently tied to one machine).
+  `activate_license()` verifies the returned token's signature *before*
+  persisting it — defense in depth against a compromised or misconfigured
+  server response.
+- `ZENITHGRID_LICENSE_PUBLIC_KEY` is a **placeholder constant** in
+  `licensing.py` — mirrors the `DEFAULT_JWT_SECRET` hardcoded-module-
+  constant pattern in `app/config.py`. It must be replaced with RTS's real
+  generated public key before this can work against production; until
+  then every real activation attempt will fail token verification (safe
+  failure mode, not silent acceptance).
+- New CLI mode `zenithgrid --activate-license=<key>`, mirroring
+  `--fingerprint`/`--create-admin`'s pattern.
+- **Real bug found and fixed during manual verification**: calling
+  `--activate-license` against a domain that resolved but didn't answer
+  with valid JSON (expected right now, since the real endpoint isn't
+  deployed) crashed with an unhandled `JSONDecodeError` instead of a clean
+  error — `httpx`'s `HTTPError` doesn't cover a non-JSON response body.
+  Fixed with a dedicated `try`/`except ValueError` around
+  `response.json()`; a regression test (`test_raises_activation_error_on_non_json_response`)
+  pins it. This was caught by actually running the CLI against a real
+  network call, not by mocks alone.
+
+**Explicitly deferred**: Stripe subscription checkout + webhook sync
+(RTS's current Stripe webhook handler only handles one-time
+`payment_intent.*` events, not recurring `customer.subscription.*` —
+that's new work, not an extra `case`), the ZenithGrid-side background
+enforcement loop (periodic re-verify, 7-day offline grace period, safety
+shutdown of trading loops — needs research into how `prop_guard_router`/
+PropGuard's existing safety-shutdown mechanism works, to hook into it
+correctly), the RTS admin frontend page, rate limiting on the public
+endpoints (should mirror whatever `agents.js`'s public endpoints use once
+this becomes real internet-facing enforcement).
+
 ### Not yet started
-The license validator + background polling loop (Phase 2, items 2-3), the
-RTS-integrated license server (Phase 3), cross-platform CI matrix
-(Windows/Linux untested — Nuitka requires compiling natively on each
-target OS), code signing/notarization, the system tray helper,
+The license validator's remaining pieces (Phase 2 items 2-3: background
+polling loop, 7-day offline grace period, safety shutdown), Stripe
+billing integration, the RTS admin frontend page, cross-platform CI
+matrix (Windows/Linux untested — Nuitka requires compiling natively on
+each target OS), code signing/notarization, the system tray helper,
 SaaS↔local data migration, OS-native credential storage, automated binary
-updates, telemetry. All still just the design below.
+updates, telemetry.
 
 ---
 
@@ -428,32 +509,26 @@ Installer" above. Fully closed as of v3.22.2 — the whole install path
 and startup-service installation) works end to end for a compiled binary
 distribution.
 
-### Phase 2: Hardware Fingerprinting & Licensing Client — PARTIALLY DONE (Slice 3, v3.24.0)
+### Phase 2: Hardware Fingerprinting & Licensing Client — MOSTLY DONE (Slice 3 v3.24.0, Slice 4 pending version)
 `backend/app/licensing.py`:
 1. **Hardware Fingerprint Generator** — ✅ DONE. `get_hardware_fingerprint()`, exposed as `zenithgrid --fingerprint`. See "Implementation Status" above.
-2. **License Validator** — NOT STARTED, needs Phase 3's public key/server first.
-   - Parse license key (e.g., base64 string).
-   - Extract payload and cryptographically verify the signature using the embedded public key.
-   - Check payload parameters: `plan_name` (matches Base, Pro, Premium), `expires_at` (future date), `fingerprint` (matches current hardware).
-3. **Background Validation Loop:**
-   - Check local validity on startup.
-   - Spawn a background thread/task that polls the centralized license server (`https://licensing.zenithgrid.com/api/v1/verify`) every 12 hours.
-   - If the verification fails or returns a revoked status, trigger a safety shutdown of the trading loops.
+2. **License Validator** — ✅ DONE (Slice 4): `activate_license()` / `verify_license_locally()`, ES256 signature verification via `python-jose`, `--activate-license=<key>` CLI mode. Requires the real `ZENITHGRID_LICENSE_PUBLIC_KEY` to be generated and swapped in for the placeholder before it works against production — see "Implementation Status" above.
+3. **Background Validation Loop** — NOT STARTED. Periodic re-verify, 7-day offline grace period, safety-shutdown-on-revocation trigger for the trading loops. Needs research into `prop_guard_router`/PropGuard's existing safety-shutdown mechanism before implementation, so this doesn't invent a second kill-switch.
 
-### Phase 3: Centralized License Verification (Integrated into Romero Tech Solutions) — NOT STARTED
-Instead of building a separate licensing server, the verification logic, database records, and management dashboard will be integrated directly into the **`romero-tech-solutions` (RTS)** portal (Node.js/Express + PostgreSQL).
-
-1. **RTS Database Migrations:**
-   Create a new migration `NNN_software_licensing.sql` in the RTS project adding:
-   * `rts.software_products` (catalog: e.g., product name "ZenithGrid").
-   * `rts.licenses` (fields: `id`, `product_id`, `license_key`, `plan_name`, `expires_at`, `status`, `created_at`).
-   * `rts.license_activations` (fields: `id`, `license_id`, `hardware_fingerprint`, `activated_at`, `last_checked_at`).
-2. **RTS Backend Endpoints (Express):**
-   * **Public Endpoint (`/api/public/licenses/activate`):** Accepts a license key + hardware fingerprint. Validates the signature, binds the hardware ID, and returns a cryptographically signed license token (signed using a private RSA/ECDSA key defined in RTS's `.env`).
-   * **Public Endpoint (`/api/public/licenses/verify`):** Accepts the signed license token. Returns its current validation status (active, expired, or revoked).
-   * **Admin Endpoint (`/api/admin/licenses`):** Mounts sub-routes under the RTS admin router, gated with the `manage.licenses.enable` permission key. Enables staff to generate new license keys, view active node-locked machines, and revoke/suspend licenses.
-3. **RTS Frontend Admin Page (`src/components/admin/AdminLicenses.tsx`):**
-   Add a React admin panel inside RTS, mounted in the `AdminViewRouter.tsx` under a new "Software Licenses" tab. Allows executives/admins to manage ZenithGrid customers' licenses.
+### Phase 3: Centralized License Verification (Integrated into Romero Tech Solutions) — FIRST SLICE DONE, NOT YET DEPLOYED (Slice 4)
+Integrated into the existing `romero-tech-solutions` (RTS) portal (Node.js/Express + PostgreSQL) rather than a separate licensing server, as originally planned. See "Implementation Status" above for what's actually built — the design below is superseded in a few ways worth calling out:
+- **Schema is simpler than originally sketched**: two tables
+  (`zenithgrid_licenses`, `zenithgrid_license_activations`), not a
+  generalized `rts.software_products` catalog — YAGNI, there's only one
+  product today. `zenithgrid_licenses.source` (`'stripe'` | `'manual'`)
+  captures the hybrid billing model instead.
+- **Endpoints match what was built**: `POST /api/public/zenithgrid/activate`
+  and `POST /api/public/zenithgrid/heartbeat` (not `/verify` — heartbeat
+  doubles as re-verification, refreshing the short-lived token on every
+  check-in), `GET`/`POST`/`PATCH /api/admin/zenithgrid-licenses`.
+- **Admin frontend page** (`AdminViewRouter.tsx`-mounted) is still
+  correct direction but deliberately deferred until the Stripe-driven
+  path exists too.
 
 ### Phase 4: Cross-Platform Build Automation & CI/CD Pipeline — NOT STARTED
 1. Create `deployment/build-binary.sh` (shell script for Linux/macOS) and `deployment/build-binary.ps1` (PowerShell script for Windows).
