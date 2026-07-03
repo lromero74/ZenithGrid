@@ -1418,6 +1418,15 @@
       "_calculate_vwap"
     ]
   },
+  "backend/app/licensing.py": {
+    "classes": {},
+    "functions": [
+      "_linux_machine_id",
+      "_macos_hardware_uuid",
+      "_windows_hardware_uuid",
+      "get_hardware_fingerprint"
+    ]
+  },
   "backend/app/main.py": {
     "classes": {
       "SecurityHeadersMiddleware": [
