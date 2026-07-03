@@ -471,23 +471,49 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as e:  # noqa: BLE001
                 return self._json(500, {"ok": False, "message": str(e)})
         if path == "/api/install-services":
-            if _zenithgrid_binary_path() is not None:
-                # create_launchd_plist()/install_launchd_services() generate
-                # a venv+uvicorn backend plist AND a separate `npm run dev`
-                # frontend plist, and check that port 5173 is free -- none of
-                # which applies to a single self-contained binary. Rather
-                # than risk generating a plist that points at a venv that
-                # doesn't exist, report this honestly as not yet supported
-                # instead of silently producing something broken.
-                return self._json(200, {
-                    "ok": True,
-                    "skipped": True,
-                    "message": (
-                        "Automatic startup services aren't set up yet for the standalone binary -- "
-                        "start it manually by running the zenithgrid executable."
-                    ),
-                })
+            zenithgrid_bin = _zenithgrid_binary_path()
             import setup
+            if zenithgrid_bin is not None:
+                # Binary mode: one process (the zenithgrid executable) serves
+                # both API and embedded frontend, unlike a git-clone install's
+                # separate venv+uvicorn backend / npm frontend services --
+                # use the _binary variants (setup.py) which point ExecStart/
+                # ProgramArguments at the executable directly.
+                try:
+                    system = platform.system().lower()
+                    if system == "darwin":
+                        user = os.getenv("USER", "user")
+                        if not setup.create_launchd_plist_binary(PROJECT_ROOT, zenithgrid_bin, user):
+                            raise RuntimeError("Could not create LaunchAgent plist file")
+                        ok = setup.install_launchd_services_binary(
+                            PROJECT_ROOT, load_now=bool(body.get("load_now", True)),
+                        )
+                        if not ok:
+                            raise RuntimeError("Could not install or load the LaunchAgent")
+                        return self._json(200, {
+                            "ok": True,
+                            "message": "LaunchAgent installed. ZenithGrid will start automatically on login.",
+                        })
+                    if system == "linux":
+                        user = body.get("service_user") or os.getenv("USER", "user")
+                        if not setup.create_systemd_service_binary(PROJECT_ROOT, zenithgrid_bin, user):
+                            raise RuntimeError("Could not create systemd service file")
+                        return self._json(200, {
+                            "ok": True,
+                            "message": (
+                                "A systemd unit was created at deployment/zenithgrid-app.service. "
+                                "Install it with: sudo cp deployment/zenithgrid-app.service "
+                                "/etc/systemd/system/ && sudo systemctl daemon-reload && "
+                                "sudo systemctl enable --now zenithgrid-app"
+                            ),
+                        })
+                    return self._json(200, {
+                        "ok": True,
+                        "skipped": True,
+                        "message": "Automatic startup services aren't supported on this OS.",
+                    })
+                except Exception as e:  # noqa: BLE001
+                    return self._json(500, {"ok": False, "message": str(e)})
             try:
                 system = platform.system().lower()
                 if system == "darwin":
