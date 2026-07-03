@@ -192,6 +192,23 @@ class TestPostToRts:
                 _post_to_rts("/activate", {}, "https://example.com")
 
 
+class TestProductionPublicKey:
+    def test_embedded_public_key_is_valid_es256_key(self):
+        """The hardcoded ZENITHGRID_LICENSE_PUBLIC_KEY (RTS's real signing
+        key) must be a well-formed EC public key -- a copy-paste typo would
+        otherwise silently break every real activation with an opaque
+        error at runtime instead of failing loudly here."""
+        from cryptography.hazmat.primitives.serialization import load_pem_public_key
+        from cryptography.hazmat.primitives.asymmetric import ec
+
+        from app.licensing import ZENITHGRID_LICENSE_PUBLIC_KEY
+
+        assert "PLACEHOLDER" not in ZENITHGRID_LICENSE_PUBLIC_KEY
+        key = load_pem_public_key(ZENITHGRID_LICENSE_PUBLIC_KEY.encode())
+        assert isinstance(key, ec.EllipticCurvePublicKey)
+        assert isinstance(key.curve, ec.SECP256R1)  # ES256 uses P-256
+
+
 class TestActivateLicense:
     def test_happy_path_persists_cache_file(self, tmp_path):
         cache_path = tmp_path / "license_cache.json"

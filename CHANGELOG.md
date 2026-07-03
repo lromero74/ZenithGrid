@@ -5,6 +5,11 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.25.1] - 2026-07-03
+
+### Fixed
+- Set the real license-signing public key now that the licensing server side is deployed, replacing the placeholder that shipped in v3.25.0. License activation tokens are now verified against the correct key. A safeguard test now rejects an invalid or placeholder key so this can't regress silently.
+
 ## [v3.25.0] - 2026-07-03
 
 ### Added

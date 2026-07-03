@@ -22,14 +22,14 @@ from app.utils.resource_paths import get_backend_root
 _MACHINE_ID_PATH = Path("/etc/machine-id")
 _DMI_PRODUCT_UUID_PATH = Path("/sys/class/dmi/id/product_uuid")
 
-# TODO(Phase 3): placeholder -- replace with the real ES256 public key once
-# RTS generates its production signing keypair. Every token verifies
-# against THIS constant, so activate_license()/verify_license_locally()
-# cannot work correctly in production until it's updated. Mirrors the
-# DEFAULT_JWT_SECRET pattern in app/config.py (a hardcoded module constant
-# for a security-relevant value, not user-configurable via .env).
+# RTS's real ES256 signing public key (generated directly on the RTS host,
+# private key never left that machine). Every token verifies against THIS
+# constant. Mirrors the DEFAULT_JWT_SECRET pattern in app/config.py (a
+# hardcoded module constant for a security-relevant value, not
+# user-configurable via .env).
 ZENITHGRID_LICENSE_PUBLIC_KEY = """-----BEGIN PUBLIC KEY-----
-PLACEHOLDER-NOT-YET-GENERATED
+MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEUBOG5umrNHC86xI+bh4M75crnRln
+7tqBOW8OFtmciD7ZaY/9/LALPgH4TuNtAukFujj3nITjYcjssOBczCFcRA==
 -----END PUBLIC KEY-----"""
 
 DEFAULT_RTS_LICENSE_API_URL = "https://romerotechsolutions.com/api/public/zenithgrid"
