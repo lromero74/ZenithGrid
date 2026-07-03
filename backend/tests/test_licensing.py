@@ -1,23 +1,33 @@
-"""Tests for backend/app/licensing.py -- hardware fingerprint generation.
+"""Tests for backend/app/licensing.py -- hardware fingerprinting and
+license activation/verification.
 
-First slice of Phase 2 (docs/PRPs/executable-licensing.md) -- just the
-fingerprint generator, not the full license validator or the RTS-integrated
-license server (Phase 3), which don't exist yet. Cross-platform system
-calls are mocked; only the macOS path is exercised against the real OS
-call in test_gui_setup.py-style "real" integration, since dev/CI run on
-macOS.
+First slice of Phase 2 (fingerprinting) and Phase 3 (activation against
+RTS as the integrated license server) of
+docs/PRPs/executable-licensing.md. The background enforcement loop (7-day
+offline grace period, safety shutdown) is a later slice, not here.
+Cross-platform system calls are mocked; only the macOS path is exercised
+against the real OS call in test_gui_setup.py-style "real" integration,
+since dev/CI run on macOS.
 """
 
+import json
+import time
 from unittest.mock import patch
 
 import pytest
+from jose import jwt as jose_jwt
 
 from app.licensing import (
     HardwareFingerprintError,
+    LicenseActivationError,
+    LicenseInvalidError,
+    LicenseNotActivatedError,
     _linux_machine_id,
     _macos_hardware_uuid,
     _windows_hardware_uuid,
+    activate_license,
     get_hardware_fingerprint,
+    verify_license_locally,
 )
 
 
@@ -134,3 +144,153 @@ class TestGetHardwareFingerprint:
         with patch("app.licensing.platform.system", return_value="Darwin"), \
                 patch("app.licensing._macos_hardware_uuid", return_value="stable-uuid"):
             assert get_hardware_fingerprint() == get_hardware_fingerprint()
+
+
+# A throwaway ES256 test keypair -- NOT the real production key (that's
+# generated fresh on the RTS side and never appears in source). Used to
+# construct real, cryptographically valid test tokens so verification is
+# exercised against a genuine signature, not just mocked.
+_TEST_PRIVATE_KEY = """-----BEGIN PRIVATE KEY-----
+MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgt7E7WEGoQPK7wWoz
+tmDE9rmikS4s68A63H6DZ5y2EbqhRANCAATWVY1rudT0jzvHCDp56XXTnhkpRewO
+Zpi9AU6jzTwtUkiHAr6vD1TJAj1dMTMHsZfHLH2qjTHZFStNAz3Tc/tw
+-----END PRIVATE KEY-----"""
+
+_TEST_PUBLIC_KEY = """-----BEGIN PUBLIC KEY-----
+MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE1lWNa7nU9I87xwg6eel1054ZKUXs
+DmaYvQFOo808LVJIhwK+rw9UyQI9XTEzB7GXxyx9qo0x2RUrTQM903P7cA==
+-----END PUBLIC KEY-----"""
+
+
+def _make_test_token(**overrides):
+    payload = {
+        "license_id": "license-123",
+        "plan_name": "standard",
+        "expires_at": None,
+        "hardware_fingerprint": "stable-uuid",
+        "issued_at": "2026-07-03T00:00:00Z",
+    }
+    payload.update(overrides)
+    return jose_jwt.encode(payload, _TEST_PRIVATE_KEY, algorithm="ES256")
+
+
+class TestPostToRts:
+    def test_raises_activation_error_on_non_json_response(self):
+        """REGRESSION: a reachable server that returns a non-JSON body
+        (an HTML error/maintenance page, a misconfigured endpoint) must
+        not crash with an unhandled JSONDecodeError -- found by actually
+        running --activate-license against a real (if unreachable-as-
+        expected) network call."""
+        from app.licensing import LicenseActivationError, _post_to_rts
+
+        class FakeResponse:
+            def json(self):
+                raise ValueError("Expecting value: line 1 column 1 (char 0)")
+
+        with patch("httpx.post", return_value=FakeResponse()):
+            with pytest.raises(LicenseActivationError):
+                _post_to_rts("/activate", {}, "https://example.com")
+
+
+class TestActivateLicense:
+    def test_happy_path_persists_cache_file(self, tmp_path):
+        cache_path = tmp_path / "license_cache.json"
+        token = _make_test_token()
+        fake_response = {
+            "success": True,
+            "data": {"token": token, "plan_name": "standard", "expires_at": None},
+        }
+        with patch("app.licensing.get_hardware_fingerprint", return_value="stable-uuid"), \
+                patch("app.licensing._post_to_rts", return_value=fake_response), \
+                patch("app.licensing.ZENITHGRID_LICENSE_PUBLIC_KEY", _TEST_PUBLIC_KEY):
+            result = activate_license("ZG-TEST-KEY", cache_path=cache_path)
+
+        assert result["plan_name"] == "standard"
+        assert cache_path.exists()
+        cached = json.loads(cache_path.read_text())
+        assert cached["token"] == token
+        assert cached["plan_name"] == "standard"
+        assert "activated_at" in cached
+
+    def test_rejects_a_token_that_does_not_verify_before_persisting(self, tmp_path):
+        """Defense in depth -- never persist a token whose signature we
+        can't verify, even if RTS claims success."""
+        cache_path = tmp_path / "license_cache.json"
+        bad_token = jose_jwt.encode(
+            {"license_id": "x", "plan_name": "standard", "expires_at": None, "hardware_fingerprint": "stable-uuid"},
+            "not-the-real-key-just-a-string-long-enough-for-hs256",
+            algorithm="HS256",
+        )
+        fake_response = {"success": True, "data": {"token": bad_token, "plan_name": "standard", "expires_at": None}}
+        with patch("app.licensing.get_hardware_fingerprint", return_value="stable-uuid"), \
+                patch("app.licensing._post_to_rts", return_value=fake_response), \
+                patch("app.licensing.ZENITHGRID_LICENSE_PUBLIC_KEY", _TEST_PUBLIC_KEY):
+            with pytest.raises(LicenseInvalidError):
+                activate_license("ZG-TEST-KEY", cache_path=cache_path)
+        assert not cache_path.exists()
+
+    def test_raises_on_rts_error_response(self, tmp_path):
+        cache_path = tmp_path / "license_cache.json"
+        fake_response = {"success": False, "message": "License key not found", "code": "LICENSE_NOT_FOUND"}
+        with patch("app.licensing.get_hardware_fingerprint", return_value="stable-uuid"), \
+                patch("app.licensing._post_to_rts", return_value=fake_response):
+            with pytest.raises(LicenseActivationError, match="LICENSE_NOT_FOUND"):
+                activate_license("ZG-BOGUS", cache_path=cache_path)
+        assert not cache_path.exists()
+
+
+class TestVerifyLicenseLocally:
+    def test_raises_when_no_cache_file_exists(self, tmp_path):
+        cache_path = tmp_path / "does-not-exist.json"
+        with pytest.raises(LicenseNotActivatedError):
+            verify_license_locally(cache_path=cache_path)
+
+    def test_happy_path_returns_payload(self, tmp_path):
+        cache_path = tmp_path / "license_cache.json"
+        token = _make_test_token()
+        cache_path.write_text(json.dumps({
+            "token": token, "license_id": "license-123", "plan_name": "standard",
+            "expires_at": None, "activated_at": "2026-07-03T00:00:00Z",
+        }))
+        with patch("app.licensing.get_hardware_fingerprint", return_value="stable-uuid"), \
+                patch("app.licensing.ZENITHGRID_LICENSE_PUBLIC_KEY", _TEST_PUBLIC_KEY):
+            result = verify_license_locally(cache_path=cache_path)
+        assert result["license_id"] == "license-123"
+        assert result["plan_name"] == "standard"
+
+    def test_raises_on_expired_token(self, tmp_path):
+        cache_path = tmp_path / "license_cache.json"
+        token = jose_jwt.encode(
+            {
+                "license_id": "license-123", "plan_name": "standard", "expires_at": None,
+                "hardware_fingerprint": "stable-uuid", "iat": int(time.time()) - 100000,
+                "exp": int(time.time()) - 50000,
+            },
+            _TEST_PRIVATE_KEY, algorithm="ES256",
+        )
+        cache_path.write_text(json.dumps({"token": token}))
+        with patch("app.licensing.get_hardware_fingerprint", return_value="stable-uuid"), \
+                patch("app.licensing.ZENITHGRID_LICENSE_PUBLIC_KEY", _TEST_PUBLIC_KEY):
+            with pytest.raises(LicenseInvalidError, match="expired"):
+                verify_license_locally(cache_path=cache_path)
+
+    def test_raises_when_fingerprint_does_not_match_current_machine(self, tmp_path):
+        """The cached token was issued for a different machine (e.g. the
+        cache file was copied over) -- must not be trusted here."""
+        cache_path = tmp_path / "license_cache.json"
+        token = _make_test_token(hardware_fingerprint="a-different-machine")
+        cache_path.write_text(json.dumps({"token": token}))
+        with patch("app.licensing.get_hardware_fingerprint", return_value="stable-uuid"), \
+                patch("app.licensing.ZENITHGRID_LICENSE_PUBLIC_KEY", _TEST_PUBLIC_KEY):
+            with pytest.raises(LicenseInvalidError, match="fingerprint"):
+                verify_license_locally(cache_path=cache_path)
+
+    def test_raises_on_tampered_token(self, tmp_path):
+        cache_path = tmp_path / "license_cache.json"
+        token = _make_test_token()
+        tampered = token[:-2] + "xx"
+        cache_path.write_text(json.dumps({"token": tampered}))
+        with patch("app.licensing.get_hardware_fingerprint", return_value="stable-uuid"), \
+                patch("app.licensing.ZENITHGRID_LICENSE_PUBLIC_KEY", _TEST_PUBLIC_KEY):
+            with pytest.raises(LicenseInvalidError):
+                verify_license_locally(cache_path=cache_path)
