@@ -22,6 +22,14 @@ class TestParseCliArgs:
     def test_fingerprint(self):
         assert parse_cli_args(["--fingerprint"]) == {"mode": "fingerprint"}
 
+    def test_activate_license(self):
+        result = parse_cli_args(["--activate-license=ZG-ABCD-1234-EFGH-5678"])
+        assert result == {"mode": "activate-license", "license_key": "ZG-ABCD-1234-EFGH-5678"}
+
+    def test_activate_license_requires_a_value(self):
+        with pytest.raises(ValueError, match="--activate-license"):
+            parse_cli_args(["--activate-license"])
+
     def test_create_admin_all_fields(self):
         result = parse_cli_args([
             "--create-admin", "--email=admin@example.com", "--password=hunter2",

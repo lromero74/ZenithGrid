@@ -5,6 +5,11 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.25.0] - 2026-07-03
+
+### Added
+- A `zenithgrid --activate-license=<key>` command that activates a license against the ZenithGrid licensing service and stores a signed, cryptographically verified token locally. This is the client half of a license activation system whose server half (issuing and managing licenses) isn't deployed yet, so this command won't work against production until that's live — it fails cleanly with a clear error in the meantime rather than crashing.
+
 ## [v3.24.0] - 2026-07-03
 
 ### Added
