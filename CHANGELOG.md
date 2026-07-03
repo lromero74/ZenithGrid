@@ -5,6 +5,11 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.24.0] - 2026-07-03
+
+### Added
+- A `zenithgrid --fingerprint` command that prints a stable, cross-platform hardware identifier for the machine it runs on. This is the first building block toward node-locked licensing for the binary distribution — it doesn't enforce anything yet, but gives a real identifier that can be used for future license activation.
+
 ## [v3.23.0] - 2026-07-03
 
 ### Added

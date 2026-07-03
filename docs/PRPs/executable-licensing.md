@@ -103,13 +103,34 @@ source checkout. Delivered:
   existing "don't auto-run `sudo`" behavior. See
   `deployment/README-binary-build.md`.
 
+### Slice 3 — hardware fingerprinting only, shipped as v3.24.0
+First piece of Phase 2 (see below): `backend/app/licensing.py`'s
+`get_hardware_fingerprint()` — a stable, cross-platform per-machine
+identifier (macOS: `system_profiler`'s Hardware UUID; Linux:
+`/etc/machine-id` falling back to `/sys/class/dmi/id/product_uuid`;
+Windows: `wmic csproduct get uuid`). Raises `HardwareFingerprintError`
+rather than returning an empty value on failure — fail fast, since a
+license bound to an empty fingerprint would silently accept any machine.
+Exposed as `zenithgrid --fingerprint` (prints and exits), mirroring the
+existing `--init-db`/`--create-admin` one-shot CLI modes. Verified for
+real against the dev machine (not just mocked): returns a real, stable
+UUID.
+
+**Deliberately not built in this slice** (needs the license server first,
+Phase 3, which doesn't exist): signature verification, the license
+validator, the 7-day offline grace period, the background polling loop,
+and the safety-shutdown-on-revocation trigger — all of Phase 2 items 2-3
+below remain design only. `--fingerprint` right now is a standalone
+diagnostic a user could read off and send in support/activation requests
+manually; it isn't wired into any enforcement yet.
+
 ### Not yet started
-Licensing (hardware fingerprinting, the RTS-integrated license server),
-cross-platform CI matrix (Windows/Linux untested — Nuitka requires
-compiling natively on each target OS), code signing/notarization, the
-system tray helper, SaaS↔local data migration, OS-native credential
-storage, automated binary updates, telemetry. All still just the design
-below — none of it has been touched by implementation yet.
+The license validator + background polling loop (Phase 2, items 2-3), the
+RTS-integrated license server (Phase 3), cross-platform CI matrix
+(Windows/Linux untested — Nuitka requires compiling natively on each
+target OS), code signing/notarization, the system tray helper,
+SaaS↔local data migration, OS-native credential storage, automated binary
+updates, telemetry. All still just the design below.
 
 ---
 
@@ -407,10 +428,10 @@ Installer" above. Fully closed as of v3.22.2 — the whole install path
 and startup-service installation) works end to end for a compiled binary
 distribution.
 
-### Phase 2: Hardware Fingerprinting & Licensing Client — NOT STARTED
-Create `backend/app/licensing.py`:
-1. **Hardware Fingerprint Generator:** Implement cross-platform system calls using Python's `platform` and `subprocess` modules to grab the motherboard UUID or system ID safely on Windows, macOS, and Linux.
-2. **License Validator:**
+### Phase 2: Hardware Fingerprinting & Licensing Client — PARTIALLY DONE (Slice 3, v3.24.0)
+`backend/app/licensing.py`:
+1. **Hardware Fingerprint Generator** — ✅ DONE. `get_hardware_fingerprint()`, exposed as `zenithgrid --fingerprint`. See "Implementation Status" above.
+2. **License Validator** — NOT STARTED, needs Phase 3's public key/server first.
    - Parse license key (e.g., base64 string).
    - Extract payload and cryptographically verify the signature using the embedded public key.
    - Check payload parameters: `plan_name` (matches Base, Pro, Premium), `expires_at` (future date), `fingerprint` (matches current hardware).
