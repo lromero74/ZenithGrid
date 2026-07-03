@@ -1434,6 +1434,7 @@
       "app_error_handler",
       "override_get_price_monitor",
       "parse_cli_args",
+      "register_multi_user_only_routers",
       "run_limit_order_monitor",
       "run_missing_order_detector",
       "run_order_reconciliation_monitor",

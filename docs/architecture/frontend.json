@@ -767,6 +767,20 @@
         "stopArticleReader"
       ],
       "purpose": "Coordinate media playback (pause video when reading, vice versa)"
+    },
+    {
+      "file": "contexts/SystemConfigContext.tsx",
+      "exports": [
+        "useSystemConfig"
+      ],
+      "purpose": "Deployment-mode config (currently just single_user_mode) for the single-person binary distribution vs. standard multi-user deployment — hook + createContext only, mirrors the BrandContext/BrandProvider split pattern. Added in v3.23.0 (docs/PRPs/executable-licensing.md \"Product Scope Decision\")."
+    },
+    {
+      "file": "contexts/SystemConfigProvider.tsx",
+      "exports": [
+        "SystemConfigProvider"
+      ],
+      "purpose": "Provider component for SystemConfigContext; fetches GET /api/health once on mount and exposes singleUserMode (from the response's single_user_mode field, defaulting false until loaded or on fetch failure) and systemConfigLoaded. Wrapped around the app tree in App.tsx alongside BrandProvider; App.tsx reads singleUserMode to conditionally render the Games/Chat/Social nav links and their /games/*, /social, /chat <Route> entries — the underlying page components (pages/Games.tsx, pages/Chat.tsx, pages/Social.tsx, pages/games/) are not removed from the build, only made unreachable via nav + routing when single-user mode is on."
     }
   ],
   "hooks": {
@@ -995,6 +1009,7 @@
       "AuthContext + AuthProvider",
       "AccountContext + AccountProvider",
       "BrandContext + BrandProvider",
+      "SystemConfigContext + SystemConfigProvider",
       "ThemeContext + ThemeProvider",
       "NotificationContext + NotificationProvider",
       "VideoPlayerContext + VideoPlayerProvider",

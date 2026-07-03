@@ -144,6 +144,28 @@ def test_generate_env_file_defaults_email_to_local_only(tmp_path):
     assert "SES_ENABLED=false" in env_content
 
 
+def test_generate_env_file_defaults_single_user_mode_to_false(tmp_path):
+    project_root = tmp_path
+    (project_root / "backend").mkdir()
+
+    assert setup.generate_env_file(project_root, {"database_url": "sqlite+aiosqlite:///./trading.db"})
+
+    env_content = (project_root / "backend" / ".env").read_text()
+    assert "SINGLE_USER_MODE=false" in env_content
+
+
+def test_generate_env_file_writes_single_user_mode_true_for_binary_installs(tmp_path):
+    project_root = tmp_path
+    (project_root / "backend").mkdir()
+
+    assert setup.generate_env_file(
+        project_root, {"database_url": "sqlite+aiosqlite:///./trading.db", "single_user_mode": True}
+    )
+
+    env_content = (project_root / "backend" / ".env").read_text()
+    assert "SINGLE_USER_MODE=true" in env_content
+
+
 def test_generate_env_file_writes_smtp_settings(tmp_path):
     project_root = tmp_path
     (project_root / "backend").mkdir()

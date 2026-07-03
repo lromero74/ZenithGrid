@@ -5,6 +5,11 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.23.0] - 2026-07-03
+
+### Added
+- A `single_user_mode` setting that hides multi-user-only features (account sharing, friends, chat, and multiplayer games) — automatically enabled for the compiled binary distribution, since it's a single-person local trading tool, not a multi-tenant service. The standard multi-user deployment is unaffected. When enabled, the corresponding API endpoints are not mounted and the corresponding navigation is hidden in the UI.
+
 ## [v3.22.2] - 2026-07-02
 
 ### Added

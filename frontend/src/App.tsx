@@ -23,6 +23,8 @@ import { useAccount, useAccountOptional } from './contexts/AccountContext'
 import { AuthProvider } from './contexts/AuthProvider'
 import { useAuth } from './contexts/AuthContext'
 import { BrandProvider } from './contexts/BrandProvider'
+import { SystemConfigProvider } from './contexts/SystemConfigProvider'
+import { useSystemConfig } from './contexts/SystemConfigContext'
 import { useBrand } from './contexts/BrandContext'
 import { ThemeProvider } from './contexts/ThemeProvider'
 import { MiniPlayer } from './components/news/MiniPlayer'
@@ -122,8 +124,13 @@ function AppContent() {
   // Get market season for header display
   const { seasonInfo, headerGradient } = useMarketSeason()
 
+  // Games/Chat/Social are multi-user features, not meaningful for the
+  // compiled binary distribution's single-person local trading tool. See
+  // docs/PRPs/executable-licensing.md's "Product Scope Decision" section.
+  const { singleUserMode } = useSystemConfig()
+
   // Chat unread badge for Social nav — only for users with chat access (demo accounts lack it)
-  const canChat = useHasPermission('social:chat')
+  const canChat = useHasPermission('social:chat') && !singleUserMode
   const { data: chatUnreadCounts } = useUnreadCounts(canChat)
   const totalChatUnread = chatUnreadCounts
     ? Object.values(chatUnreadCounts).reduce((sum, n) => sum + n, 0)
@@ -573,50 +580,54 @@ function AppContent() {
               <div className="h-6 w-px bg-slate-600" />
             </div>
 
-            <Link
-              to="/games"
-              className={`px-0 2xl:px-3 py-3 font-medium transition-colors text-sm 2xl:text-base ${
-                location.pathname.startsWith('/games')
-                  ? 'text-blue-400 border-b-2 border-blue-400'
-                  : 'text-slate-400 hover:text-white'
-              }`}
-            >
-              <div className="flex items-center space-x-1">
-                <Gamepad2 className="w-4 h-4" />
-                <span className="hidden 2xl:inline">Games</span>
-              </div>
-            </Link>
-            <Link
-              to="/chat"
-              className={`px-0 2xl:px-3 py-3 font-medium transition-colors text-sm 2xl:text-base ${
-                location.pathname === '/chat'
-                  ? 'text-blue-400 border-b-2 border-blue-400'
-                  : 'text-slate-400 hover:text-white'
-              }`}
-            >
-              <div className="flex items-center space-x-1 relative">
-                <MessageSquare className="w-4 h-4" />
-                <span className="hidden 2xl:inline">Chat</span>
-                {totalChatUnread > 0 && (
-                  <span className="absolute -top-1.5 -right-2 bg-blue-500 text-white text-[9px] font-bold min-w-[16px] h-4 flex items-center justify-center rounded-full px-1">
-                    {totalChatUnread > 99 ? '99+' : totalChatUnread}
-                  </span>
-                )}
-              </div>
-            </Link>
-            <Link
-              to="/social"
-              className={`px-0 2xl:px-3 py-3 font-medium transition-colors text-sm 2xl:text-base ${
-                location.pathname === '/social'
-                  ? 'text-blue-400 border-b-2 border-blue-400'
-                  : 'text-slate-400 hover:text-white'
-              }`}
-            >
-              <div className="flex items-center space-x-1">
-                <Users className="w-4 h-4" />
-                <span className="hidden 2xl:inline">Social</span>
-              </div>
-            </Link>
+            {!singleUserMode && (
+              <>
+                <Link
+                  to="/games"
+                  className={`px-0 2xl:px-3 py-3 font-medium transition-colors text-sm 2xl:text-base ${
+                    location.pathname.startsWith('/games')
+                      ? 'text-blue-400 border-b-2 border-blue-400'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  <div className="flex items-center space-x-1">
+                    <Gamepad2 className="w-4 h-4" />
+                    <span className="hidden 2xl:inline">Games</span>
+                  </div>
+                </Link>
+                <Link
+                  to="/chat"
+                  className={`px-0 2xl:px-3 py-3 font-medium transition-colors text-sm 2xl:text-base ${
+                    location.pathname === '/chat'
+                      ? 'text-blue-400 border-b-2 border-blue-400'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  <div className="flex items-center space-x-1 relative">
+                    <MessageSquare className="w-4 h-4" />
+                    <span className="hidden 2xl:inline">Chat</span>
+                    {totalChatUnread > 0 && (
+                      <span className="absolute -top-1.5 -right-2 bg-blue-500 text-white text-[9px] font-bold min-w-[16px] h-4 flex items-center justify-center rounded-full px-1">
+                        {totalChatUnread > 99 ? '99+' : totalChatUnread}
+                      </span>
+                    )}
+                  </div>
+                </Link>
+                <Link
+                  to="/social"
+                  className={`px-0 2xl:px-3 py-3 font-medium transition-colors text-sm 2xl:text-base ${
+                    location.pathname === '/social'
+                      ? 'text-blue-400 border-b-2 border-blue-400'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  <div className="flex items-center space-x-1">
+                    <Users className="w-4 h-4" />
+                    <span className="hidden 2xl:inline">Social</span>
+                  </div>
+                </Link>
+              </>
+            )}
 
             {/* Separator */}
             <div className="hidden 2xl:flex items-center px-1">
@@ -674,9 +685,13 @@ function AppContent() {
             <Route path="/perps-backtest" element={<PerpsBacktest />} />
             <Route path="/reports" element={<Reports />} />
             <Route path="/settings" element={<Settings />} />
-            <Route path="/games/*" element={<Games />} />
-            <Route path="/social" element={<Social />} />
-            <Route path="/chat" element={<Chat />} />
+            {!singleUserMode && (
+              <>
+                <Route path="/games/*" element={<Games />} />
+                <Route path="/social" element={<Social />} />
+                <Route path="/chat" element={<Chat />} />
+              </>
+            )}
             <Route path="/admin" element={<Admin />} />
             {/* Redirect unknown routes to dashboard */}
             <Route path="*" element={<Navigate to="/" replace />} />
@@ -968,11 +983,13 @@ export function PaperNotificationBridge() {
 function AppWithAuth() {
   return (
     <BrandProvider>
-      <ThemeProvider>
-        <AuthProvider>
-          <App />
-        </AuthProvider>
-      </ThemeProvider>
+      <SystemConfigProvider>
+        <ThemeProvider>
+          <AuthProvider>
+            <App />
+          </AuthProvider>
+        </ThemeProvider>
+      </SystemConfigProvider>
     </BrandProvider>
   )
 }
