@@ -2985,6 +2985,13 @@ ENCRYPTION_KEY={encryption_key}
 DATABASE_URL={config.get('database_url', 'sqlite+aiosqlite:///./trading.db')}
 
 # =============================================================================
+# Single-user mode (set automatically for the compiled binary distribution --
+# a single-person local trading tool, not a multi-tenant service. Gates out
+# friends/chat/games/account-sharing routers.)
+# =============================================================================
+SINGLE_USER_MODE={str(config.get('single_user_mode', False)).lower()}
+
+# =============================================================================
 # CORS Origins (comma-separated)
 # =============================================================================
 CORS_ORIGINS=http://localhost:3000,http://localhost:5173

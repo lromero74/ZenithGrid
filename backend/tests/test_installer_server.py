@@ -240,6 +240,42 @@ class TestBinaryModeRouting:
         finally:
             httpd.shutdown()
 
+    def test_configure_sets_single_user_mode_true_in_binary_mode(self, tmp_path):
+        """The binary distribution is a single-person local trading tool, not
+        a multi-tenant service -- installer/configure should set this
+        automatically rather than requiring a manual flag (see
+        docs/PRPs/executable-licensing.md's "Product Scope Decision")."""
+        fake_binary = tmp_path / "zenithgrid"
+        fake_binary.touch()
+        httpd, port = _start()
+        try:
+            with patch.object(web_server, "_zenithgrid_binary_path", return_value=fake_binary), \
+                    patch("setup.ensure_redis_available", return_value=True), \
+                    patch("setup.generate_env_file", return_value=None) as mock_gen, \
+                    patch.object(web_server, "_run_zenithgrid_cli") as mock_cli:
+                mock_cli.return_value = type(
+                    "R", (), {"returncode": 0, "stdout": "Database initialized.", "stderr": ""}
+                )()
+                _post(port, "/api/configure", {"db_backend": "sqlite"})
+            args, _ = mock_gen.call_args
+            assert args[1]["single_user_mode"] is True
+        finally:
+            httpd.shutdown()
+
+    def test_configure_does_not_set_single_user_mode_when_not_binary_mode(self, tmp_path):
+        httpd, port = _start()
+        try:
+            with patch.object(web_server, "_zenithgrid_binary_path", return_value=None), \
+                    patch.object(web_server, "_ensure_python_dependencies_installed", return_value=None), \
+                    patch("setup.ensure_redis_available", return_value=True), \
+                    patch("setup.generate_env_file", return_value=None) as mock_gen, \
+                    patch("setup.initialize_database", return_value=True):
+                _post(port, "/api/configure", {"db_backend": "sqlite"})
+            args, _ = mock_gen.call_args
+            assert "single_user_mode" not in args[1]
+        finally:
+            httpd.shutdown()
+
     def test_configure_uses_setup_initialize_database_when_not_binary_mode(self, tmp_path):
         httpd, port = _start()
         try:
