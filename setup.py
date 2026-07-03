@@ -3360,6 +3360,142 @@ def install_systemd_services(project_root, install_db_cleanup=False, enable_now=
         return False
 
 
+def create_launchd_plist_binary(project_root, zenithgrid_bin, user):
+    """Create a launchd plist for a compiled binary distribution.
+
+    Unlike create_launchd_plist() (separate venv+uvicorn backend / npm
+    frontend plists for a git-clone install), a binary distribution has one
+    process -- the zenithgrid executable itself -- serving both the API and
+    the embedded frontend, so there's nothing to point at except the binary.
+    """
+    plist_dir = project_root / 'deployment'
+    plist_dir.mkdir(exist_ok=True)
+
+    backend_plist = f"""<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.zenithgrid.backend</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>{zenithgrid_bin}</string>
+    </array>
+    <key>WorkingDirectory</key>
+    <string>{project_root}/backend</string>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <true/>
+    <key>StandardOutPath</key>
+    <string>/tmp/zenith-backend.log</string>
+    <key>StandardErrorPath</key>
+    <string>/tmp/zenith-backend.error.log</string>
+</dict>
+</plist>
+"""
+    try:
+        backend_path = plist_dir / 'com.zenithgrid.backend.plist'
+        with open(backend_path, 'w') as f:
+            f.write(backend_plist)
+        print_success("LaunchAgent plist file created in deployment/")
+        return True
+    except Exception as e:
+        print_error(f"Failed to create launchd plist file: {e}")
+        return False
+
+
+def install_launchd_services_binary(project_root, load_now=True, check_ports=True):
+    """Install the generated binary-mode LaunchAgent and optionally load it.
+
+    Only port 8100 matters here -- a binary distribution has no separate
+    frontend dev server on 5173."""
+    if check_ports and load_now and port_is_listening(8100):
+        print_error("Port 8100 is in use. Stop the conflicting process before loading the LaunchAgent.")
+        return False
+
+    plist_dir = project_root / 'deployment'
+    launch_agents_dir = Path.home() / 'Library' / 'LaunchAgents'
+    backend_plist = plist_dir / 'com.zenithgrid.backend.plist'
+
+    try:
+        launch_agents_dir.mkdir(parents=True, exist_ok=True)
+        shutil.copy(backend_plist, launch_agents_dir / backend_plist.name)
+        print_success("Plist file copied to ~/Library/LaunchAgents/")
+
+        if load_now:
+            plist_path = str(launch_agents_dir / backend_plist.name)
+            subprocess.run(['launchctl', 'unload', plist_path], capture_output=True, check=False)
+            subprocess.run(['launchctl', 'load', plist_path], check=True)
+            print_success("LaunchAgent loaded")
+        return True
+    except Exception as e:
+        print_error(f"Failed to install LaunchAgent: {e}")
+        return False
+
+
+def create_systemd_service_binary(project_root, zenithgrid_bin, user):
+    """Create a systemd unit for a compiled binary distribution -- one
+    process (the zenithgrid executable) instead of separate venv/uvicorn
+    backend and npm frontend services."""
+    services_dir = project_root / 'deployment'
+    services_dir.mkdir(exist_ok=True)
+
+    backend_service = f"""[Unit]
+Description=ZenithGrid
+After=network.target
+
+[Service]
+Type=simple
+User={user}
+WorkingDirectory={project_root}/backend
+ExecStart={zenithgrid_bin}
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
+"""
+    try:
+        backend_path = services_dir / 'zenithgrid-app.service'
+        with open(backend_path, 'w') as f:
+            f.write(backend_service)
+        print_success("Systemd service file created in deployment/")
+        return True
+    except Exception as e:
+        print_error(f"Failed to create systemd service file: {e}")
+        return False
+
+
+def install_systemd_services_binary(project_root, enable_now=True, start_now=True, check_ports=True):
+    """Install/enable/start the generated binary-mode systemd unit. Only
+    port 8100 matters -- no separate frontend dev server in binary mode."""
+    if check_ports and start_now and port_is_listening(8100):
+        print_error("Port 8100 is in use. Stop the conflicting process before starting the systemd service.")
+        return False
+
+    services_dir = project_root / 'deployment'
+    try:
+        subprocess.run(
+            ['sudo', 'cp', str(services_dir / 'zenithgrid-app.service'), '/etc/systemd/system/'],
+            check=True,
+        )
+        subprocess.run(['sudo', 'systemctl', 'daemon-reload'], check=True)
+        print_success("Systemd service file installed")
+
+        if enable_now:
+            subprocess.run(['sudo', 'systemctl', 'enable', 'zenithgrid-app'], check=True)
+            print_success("Systemd service enabled")
+
+        if start_now:
+            subprocess.run(['sudo', 'systemctl', 'start', 'zenithgrid-app'], check=True)
+            print_success("Systemd service started")
+        return True
+    except subprocess.CalledProcessError as e:
+        print_error(f"Failed to install/start systemd service: {e}")
+        return False
+
+
 def create_db_cleanup_systemd(project_root, user):
     """Create systemd service and timer for daily database cleanup (Linux)"""
     services_dir = project_root / 'deployment'

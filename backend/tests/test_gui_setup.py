@@ -402,3 +402,129 @@ def test_gui_admin_requires_coinbase_key_pair():
 
 def test_admin_response_body_remains_json_serializable():
     assert json.dumps({"ok": True, "user_id": 42})
+
+
+class TestCreateLaunchdPlistBinary:
+    """Binary distributions have no venv/npm -- one process (the zenithgrid
+    executable itself) serves both backend and embedded frontend, unlike
+    create_launchd_plist()'s separate venv+uvicorn backend / npm frontend
+    plists for a git-clone install."""
+
+    def test_writes_plist_pointing_at_the_binary(self, tmp_path):
+        zenithgrid_bin = tmp_path / "zenithgrid" / "zenithgrid"
+        zenithgrid_bin.parent.mkdir()
+        zenithgrid_bin.touch()
+
+        ok = setup.create_launchd_plist_binary(tmp_path, zenithgrid_bin, "testuser")
+
+        assert ok is True
+        plist_path = tmp_path / "deployment" / "com.zenithgrid.backend.plist"
+        assert plist_path.exists()
+        content = plist_path.read_text()
+        assert str(zenithgrid_bin) in content
+        assert str(tmp_path / "backend") in content
+        assert "<key>RunAtLoad</key>" in content
+        assert "<true/>" in content
+
+    def test_does_not_reference_venv_or_npm(self, tmp_path):
+        zenithgrid_bin = tmp_path / "zenithgrid" / "zenithgrid"
+        zenithgrid_bin.parent.mkdir()
+        zenithgrid_bin.touch()
+
+        setup.create_launchd_plist_binary(tmp_path, zenithgrid_bin, "testuser")
+
+        content = (tmp_path / "deployment" / "com.zenithgrid.backend.plist").read_text()
+        assert "venv/bin" not in content
+        assert "npm" not in content
+        assert "uvicorn" not in content
+
+
+class TestInstallLaunchdServicesBinary:
+    def test_copies_plist_and_loads_when_port_free(self, tmp_path, monkeypatch):
+        zenithgrid_bin = tmp_path / "zenithgrid" / "zenithgrid"
+        zenithgrid_bin.parent.mkdir()
+        zenithgrid_bin.touch()
+        setup.create_launchd_plist_binary(tmp_path, zenithgrid_bin, "testuser")
+
+        fake_home = tmp_path / "fake_home"
+        monkeypatch.setattr(setup.Path, "home", lambda: fake_home)
+        monkeypatch.setattr(setup, "port_is_listening", lambda port: False)
+        with patch("subprocess.run") as mock_run:
+            mock_run.return_value = Mock(returncode=0)
+            ok = setup.install_launchd_services_binary(tmp_path, load_now=True)
+
+        assert ok is True
+        assert (fake_home / "Library" / "LaunchAgents" / "com.zenithgrid.backend.plist").exists()
+        loaded = [c for c in mock_run.call_args_list if c.args[0][:2] == ["launchctl", "load"]]
+        assert len(loaded) == 1
+
+    def test_refuses_to_load_when_port_8100_occupied(self, tmp_path, monkeypatch):
+        zenithgrid_bin = tmp_path / "zenithgrid" / "zenithgrid"
+        zenithgrid_bin.parent.mkdir()
+        zenithgrid_bin.touch()
+        setup.create_launchd_plist_binary(tmp_path, zenithgrid_bin, "testuser")
+
+        monkeypatch.setattr(setup, "port_is_listening", lambda port: True)
+
+        ok = setup.install_launchd_services_binary(tmp_path, load_now=True)
+
+        assert ok is False
+
+
+class TestCreateSystemdServiceBinary:
+    def test_writes_unit_file_pointing_at_the_binary(self, tmp_path):
+        zenithgrid_bin = tmp_path / "zenithgrid" / "zenithgrid"
+        zenithgrid_bin.parent.mkdir()
+        zenithgrid_bin.touch()
+
+        ok = setup.create_systemd_service_binary(tmp_path, zenithgrid_bin, "testuser")
+
+        assert ok is True
+        unit_path = tmp_path / "deployment" / "zenithgrid-app.service"
+        assert unit_path.exists()
+        content = unit_path.read_text()
+        assert f"ExecStart={zenithgrid_bin}" in content
+        assert f"WorkingDirectory={tmp_path}/backend" in content
+        assert "User=testuser" in content
+
+    def test_does_not_reference_venv_or_npm(self, tmp_path):
+        zenithgrid_bin = tmp_path / "zenithgrid" / "zenithgrid"
+        zenithgrid_bin.parent.mkdir()
+        zenithgrid_bin.touch()
+
+        setup.create_systemd_service_binary(tmp_path, zenithgrid_bin, "testuser")
+
+        content = (tmp_path / "deployment" / "zenithgrid-app.service").read_text()
+        assert "venv/bin" not in content
+        assert "npm" not in content
+        assert "uvicorn" not in content
+
+
+class TestInstallSystemdServicesBinary:
+    def test_installs_enables_and_starts_when_port_free(self, tmp_path, monkeypatch):
+        zenithgrid_bin = tmp_path / "zenithgrid" / "zenithgrid"
+        zenithgrid_bin.parent.mkdir()
+        zenithgrid_bin.touch()
+        setup.create_systemd_service_binary(tmp_path, zenithgrid_bin, "testuser")
+
+        monkeypatch.setattr(setup, "port_is_listening", lambda port: False)
+        with patch("subprocess.run") as mock_run:
+            mock_run.return_value = Mock(returncode=0)
+            ok = setup.install_systemd_services_binary(tmp_path, enable_now=True, start_now=True)
+
+        assert ok is True
+        commands = [c.args[0] for c in mock_run.call_args_list]
+        assert any(cmd[:3] == ["sudo", "systemctl", "enable"] for cmd in commands)
+        assert any(cmd[:3] == ["sudo", "systemctl", "start"] for cmd in commands)
+
+    def test_refuses_to_start_when_port_8100_occupied(self, tmp_path, monkeypatch):
+        zenithgrid_bin = tmp_path / "zenithgrid" / "zenithgrid"
+        zenithgrid_bin.parent.mkdir()
+        zenithgrid_bin.touch()
+        setup.create_systemd_service_binary(tmp_path, zenithgrid_bin, "testuser")
+
+        monkeypatch.setattr(setup, "port_is_listening", lambda port: True)
+
+        ok = setup.install_systemd_services_binary(tmp_path, enable_now=True, start_now=True)
+
+        assert ok is False
