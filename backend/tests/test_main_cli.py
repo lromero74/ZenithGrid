@@ -19,6 +19,9 @@ class TestParseCliArgs:
     def test_init_db(self):
         assert parse_cli_args(["--init-db"]) == {"mode": "init-db"}
 
+    def test_fingerprint(self):
+        assert parse_cli_args(["--fingerprint"]) == {"mode": "fingerprint"}
+
     def test_create_admin_all_fields(self):
         result = parse_cli_args([
             "--create-admin", "--email=admin@example.com", "--password=hunter2",

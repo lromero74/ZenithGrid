@@ -1025,6 +1025,9 @@ def parse_cli_args(argv: list) -> dict:
     if "--init-db" in positional:
         return {"mode": "init-db"}
 
+    if "--fingerprint" in positional:
+        return {"mode": "fingerprint"}
+
     if "--create-admin" in positional:
         email = flags.get("--email")
         password = flags.get("--password")
@@ -1053,6 +1056,16 @@ if __name__ == "__main__":
     if args["mode"] == "init-db":
         asyncio.run(init_db())
         print("Database initialized.")
+        sys.exit(0)
+
+    if args["mode"] == "fingerprint":
+        from app.licensing import HardwareFingerprintError, get_hardware_fingerprint
+
+        try:
+            print(get_hardware_fingerprint())
+        except HardwareFingerprintError as e:
+            print(f"Error: {e}", file=sys.stderr)
+            sys.exit(1)
         sys.exit(0)
 
     if args["mode"] == "create-admin":
