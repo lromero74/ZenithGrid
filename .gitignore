@@ -53,6 +53,10 @@ backend/blacklists/
 .env.*
 !.env.example
 
+# Local license activation cache (backend/app/licensing.py) — host-local,
+# not tracked, same reasoning as .env above.
+backend/license_cache.json
+
 # Scratch space: throwaway / one-off scripts & experiments. Drop them here (or
 # in backend/scripts/) instead of leaving them loose in the tree. Contents are
 # ignored; the README is tracked so the directory and its purpose persist.

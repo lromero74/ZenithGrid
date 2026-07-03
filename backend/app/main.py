@@ -1028,6 +1028,9 @@ def parse_cli_args(argv: list) -> dict:
     if "--fingerprint" in positional:
         return {"mode": "fingerprint"}
 
+    if "--activate-license" in flags:
+        return {"mode": "activate-license", "license_key": flags["--activate-license"]}
+
     if "--create-admin" in positional:
         email = flags.get("--email")
         password = flags.get("--password")
@@ -1066,6 +1069,21 @@ if __name__ == "__main__":
         except HardwareFingerprintError as e:
             print(f"Error: {e}", file=sys.stderr)
             sys.exit(1)
+        sys.exit(0)
+
+    if args["mode"] == "activate-license":
+        from app.licensing import (
+            LicenseActivationError,
+            LicenseInvalidError,
+            activate_license,
+        )
+
+        try:
+            result = activate_license(args["license_key"])
+        except (LicenseActivationError, LicenseInvalidError) as e:
+            print(f"Error: {e}", file=sys.stderr)
+            sys.exit(1)
+        print(f"License activated: plan={result['plan_name']}, expires_at={result['expires_at']}")
         sys.exit(0)
 
     if args["mode"] == "create-admin":
