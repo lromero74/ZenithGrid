@@ -155,6 +155,21 @@ class TestVersionEndpoint:
         assert response.headers["content-type"].startswith("application/json")
         assert response.json()["version"] == "v-test"
 
+    def test_health_exposes_single_user_mode(self):
+        """The frontend needs this to hide friends/chat/games nav in the
+        compiled binary distribution. See
+        docs/PRPs/executable-licensing.md's "Product Scope Decision"."""
+        from app.routers import system_router
+
+        app = FastAPI()
+        app.include_router(system_router.router)
+
+        with patch("app.routers.system_router.get_git_version_cached", return_value="v-test"), \
+                patch.object(system_router.settings, "single_user_mode", True):
+            response = TestClient(app).get("/api/health")
+
+        assert response.json()["single_user_mode"] is True
+
 
 class TestBrandEndpoint:
     """Tests for GET /api/brand"""

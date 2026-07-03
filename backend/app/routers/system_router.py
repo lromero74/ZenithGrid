@@ -199,6 +199,7 @@ async def health_check():
         "status": "ok",
         "version": get_git_version_cached(),
         "process_role": settings.process_role,
+        "single_user_mode": settings.single_user_mode,
         "started_at": _STARTUP_TIME,
     }
 
