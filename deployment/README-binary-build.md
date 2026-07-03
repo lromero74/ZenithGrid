@@ -160,18 +160,39 @@ before shipping, not by manual inspection:
   shared by both the CLI path and setup.py's git-clone-install wrapper (one
   implementation, not two copies of the same idempotent-rerun logic).
 
+## Startup-service installation (launchd/systemd) — binary mode
+
+`/api/install-services` now generates and installs a service for the binary
+distribution itself instead of reporting "not yet supported": one process
+(the `zenithgrid` executable) serves both API and embedded frontend, so
+there's a single plist/unit pointing straight at the binary — no venv,
+uvicorn, or npm references at all, unlike the git-clone install's separate
+backend/frontend services.
+
+- **macOS**: `setup.create_launchd_plist_binary()` writes
+  `deployment/com.zenithgrid.backend.plist` (`ProgramArguments` = the
+  binary path directly), then `install_launchd_services_binary()` copies it
+  to `~/Library/LaunchAgents/` and `launchctl load`s it — matches the
+  git-clone macOS path, which also installs+loads directly since per-user
+  LaunchAgents don't need `sudo`.
+- **Linux**: `setup.create_systemd_service_binary()` writes
+  `deployment/zenithgrid-app.service` (`ExecStart` = the binary path), but
+  — matching the git-clone Linux path's existing behavior — does **not**
+  auto-install it, since `/etc/systemd/system/` needs `sudo` and the
+  installer shouldn't run unattended `sudo` commands. The response message
+  gives the exact `sudo cp .../ && systemctl enable --now` commands to run
+  manually.
+- Both variants check port 8100 only (not 8100+5173 like the git-clone
+  path's `ensure_runtime_ports_available()`) — binary mode has no separate
+  frontend dev server.
+
 ## Explicitly not done yet
 
 License verification, hardware fingerprinting, the RTS-integrated license
 server, GitHub Actions cross-platform matrix builds (Windows/Linux untested —
 Nuitka requires building natively on each target OS), code signing /
 notarization, the system tray helper, SaaS↔local data migration, OS-native
-credential storage. Also specific to what Slice 2 covers:
-
-- Automatic startup-service installation (launchd/systemd) is not
-  implemented for binary mode — `/api/install-services` honestly reports
-  "not yet supported, run the binary manually" rather than generating a
-  plist that points at a nonexistent venv.
+credential storage.
 
 ## Verifying end-to-end
 

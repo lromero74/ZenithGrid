@@ -90,10 +90,18 @@ source checkout. Delivered:
   with an actual browser driving the full wizard end to end — not just API
   calls — against a genuinely fresh distribution: Database → Settings →
   Admin → Done, then confirmed the DB and admin user it created on disk.
-  Automatic startup-service installation (launchd/systemd) is still not
-  implemented for binary mode — honestly reported as unsupported (via the
-  "Install startup services" checkbox's message) rather than silently
-  generating a broken plist.
+- **Startup-service installation gap — closed in v3.22.2**:
+  `setup.create_launchd_plist_binary()`/`install_launchd_services_binary()`
+  (macOS) and `create_systemd_service_binary()`/
+  `install_systemd_services_binary()` (Linux) generate a service that
+  points directly at the `zenithgrid` executable — no venv/uvicorn/npm
+  references, since one process serves both API and embedded frontend in
+  binary mode. `/api/install-services` now installs+loads the LaunchAgent
+  automatically on macOS (matches the git-clone path, since per-user
+  LaunchAgents don't need `sudo`); on Linux it creates the unit file and
+  gives exact manual install commands, also matching the git-clone path's
+  existing "don't auto-run `sudo`" behavior. See
+  `deployment/README-binary-build.md`.
 
 ### Not yet started
 Licensing (hardware fingerprinting, the RTS-integrated license server),
@@ -140,6 +148,33 @@ portability questions of vendoring a third-party server binary. Revisit if
 distributing to environments without Homebrew (e.g. a bare Windows install)
 becomes a requirement — that's explicitly out of scope for Slice 2 (macOS
 only, matching Slice 1).
+
+## Product Scope Decision: Single-User, No Social/Multiplayer Features (2026-07-03)
+
+The binary distribution is explicitly **single-user** — one person running
+their own local trading bot. This is a different product from the standard
+multi-user SaaS/self-hosted deployment (testbot/Lightsail), which has
+account sharing, friends, chat, and multiplayer games as real features for
+that multi-tenant use case. The binary is **not** meant to let a user stand
+up their own multi-user service — it's meant to let one person trade.
+
+**Concretely, the binary distribution must not include**: the games
+subsystem (`game_history_router`, `tournament_router`, `game_ws_handler`,
+`game_room_manager`, the frontend `pages/games/` tree) or chat
+(`chat_router`, `chat_ws_handler`, the frontend `pages/Chat.tsx`). Likely
+also in scope for exclusion, to be confirmed when this is implemented:
+`friends_router` (friend requests only matter if there's someone else to
+add), `sessions_router` (multiplayer session tracking), and
+`account_sharing_router` (co-managing an account only matters with more
+than one real user).
+
+**Not yet implemented.** As of v3.22.2 the binary ships with the exact
+same `main.py`/router set as the multi-user deployment — every router
+above is still compiled in and mounted. This is a real gap, not a
+documentation-only note: closing it needs a design decision on mechanism
+(a runtime config flag gating `app.include_router(...)` calls + frontend
+nav, vs. actually excluding the code from the Nuitka build) before
+implementation. Track as a future slice.
 
 ---
 
@@ -345,12 +380,14 @@ Similar to the `rts-monitoring-agent`, local desktop installations of ZenithGrid
 Actual implementation: `backend/app/utils/resource_paths.py`, not the code
 sample in Section 3 above (which was wrong — see "Implementation Status").
 
-### Phase 1.5: Installable Binary — ✅ DONE (Slice 2, v3.22.0 + v3.22.1)
+### Phase 1.5: Installable Binary — ✅ DONE (Slice 2, v3.22.0 – v3.22.2)
 Not in the original blueprint — added because Phase 1 alone produces a
 binary that can't actually be installed by anyone (no Redis, no DB, no
-`.env`). See "Design Decision: Reuse the Existing Installer" above.
-Automatic startup-service installation (launchd/systemd) for binary mode
-remains open — everything else, including the browser wizard UI, is done.
+`.env`, no startup service). See "Design Decision: Reuse the Existing
+Installer" above. Fully closed as of v3.22.2 — the whole install path
+(Redis, DB bootstrap, `.env` secrets, admin account, browser wizard UI,
+and startup-service installation) works end to end for a compiled binary
+distribution.
 
 ### Phase 2: Hardware Fingerprinting & Licensing Client — NOT STARTED
 Create `backend/app/licensing.py`:

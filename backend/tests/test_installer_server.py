@@ -283,18 +283,66 @@ class TestBinaryModeRouting:
         finally:
             httpd.shutdown()
 
-    def test_install_services_reports_skipped_in_binary_mode(self, tmp_path):
-        fake_binary = tmp_path / "zenithgrid"
+    def test_install_services_routes_to_launchd_binary_variant_on_macos(self, tmp_path):
+        fake_binary = tmp_path / "zenithgrid" / "zenithgrid"
+        fake_binary.parent.mkdir()
         fake_binary.touch()
         httpd, port = _start()
         try:
             with patch.object(web_server, "_zenithgrid_binary_path", return_value=fake_binary), \
-                    patch("setup.create_launchd_plist") as mock_plist:
+                    patch.object(web_server.platform, "system", return_value="Darwin"), \
+                    patch("setup.create_launchd_plist_binary", return_value=True) as mock_create, \
+                    patch("setup.install_launchd_services_binary", return_value=True) as mock_install, \
+                    patch("setup.create_launchd_plist") as mock_source_create:
+                status, data = _post(port, "/api/install-services", {"load_now": True})
+            assert status == 200
+            assert data["ok"] is True
+            mock_create.assert_called_once()
+            args, _ = mock_create.call_args
+            assert args[1] == fake_binary
+            mock_install.assert_called_once()
+            mock_source_create.assert_not_called()
+        finally:
+            httpd.shutdown()
+
+    def test_install_services_routes_to_systemd_binary_variant_on_linux(self, tmp_path):
+        """Linux needs sudo for /etc/systemd/system -- matches the existing
+        git-clone behavior of creating the unit file only and instructing
+        the user to install it themselves, rather than the installer
+        running sudo commands unattended."""
+        fake_binary = tmp_path / "zenithgrid" / "zenithgrid"
+        fake_binary.parent.mkdir()
+        fake_binary.touch()
+        httpd, port = _start()
+        try:
+            with patch.object(web_server, "_zenithgrid_binary_path", return_value=fake_binary), \
+                    patch.object(web_server.platform, "system", return_value="Linux"), \
+                    patch("setup.create_systemd_service_binary", return_value=True) as mock_create, \
+                    patch("setup.install_systemd_services_binary") as mock_install, \
+                    patch("setup.create_systemd_service") as mock_source_create:
                 status, data = _post(port, "/api/install-services", {})
             assert status == 200
             assert data["ok"] is True
-            assert data["skipped"] is True
-            mock_plist.assert_not_called()
+            mock_create.assert_called_once()
+            args, _ = mock_create.call_args
+            assert args[1] == fake_binary
+            mock_install.assert_not_called()
+            mock_source_create.assert_not_called()
+        finally:
+            httpd.shutdown()
+
+    def test_install_services_reports_creation_failure_in_binary_mode(self, tmp_path):
+        fake_binary = tmp_path / "zenithgrid" / "zenithgrid"
+        fake_binary.parent.mkdir()
+        fake_binary.touch()
+        httpd, port = _start()
+        try:
+            with patch.object(web_server, "_zenithgrid_binary_path", return_value=fake_binary), \
+                    patch.object(web_server.platform, "system", return_value="Darwin"), \
+                    patch("setup.create_launchd_plist_binary", return_value=False):
+                status, data = _post(port, "/api/install-services", {})
+            assert status == 500
+            assert data["ok"] is False
         finally:
             httpd.shutdown()
 

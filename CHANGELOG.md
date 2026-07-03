@@ -5,6 +5,11 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.22.2] - 2026-07-02
+
+### Added
+- The binary installer can now set up ZenithGrid to start automatically on login/boot. On macOS it installs and loads a LaunchAgent pointing directly at the standalone executable; on Linux it creates a systemd unit and gives the exact commands to install it (installing system-wide services requires `sudo`, which the installer doesn't run unattended). This closes the last remaining gap in binary-mode installation.
+
 ## [v3.22.1] - 2026-07-02
 
 ### Fixed
