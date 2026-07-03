@@ -149,7 +149,7 @@ distributing to environments without Homebrew (e.g. a bare Windows install)
 becomes a requirement — that's explicitly out of scope for Slice 2 (macOS
 only, matching Slice 1).
 
-## Product Scope Decision: Single-User, No Social/Multiplayer Features (2026-07-03)
+## Product Scope Decision: Single-User, No Social/Multiplayer Features (2026-07-03, implemented v3.23.0)
 
 The binary distribution is explicitly **single-user** — one person running
 their own local trading bot. This is a different product from the standard
@@ -158,23 +158,41 @@ account sharing, friends, chat, and multiplayer games as real features for
 that multi-tenant use case. The binary is **not** meant to let a user stand
 up their own multi-user service — it's meant to let one person trade.
 
-**Concretely, the binary distribution must not include**: the games
-subsystem (`game_history_router`, `tournament_router`, `game_ws_handler`,
-`game_room_manager`, the frontend `pages/games/` tree) or chat
-(`chat_router`, `chat_ws_handler`, the frontend `pages/Chat.tsx`). Likely
-also in scope for exclusion, to be confirmed when this is implemented:
-`friends_router` (friend requests only matter if there's someone else to
-add), `sessions_router` (multiplayer session tracking), and
-`account_sharing_router` (co-managing an account only matters with more
-than one real user).
+**Mechanism: a runtime config flag, not a build-time exclusion.** A single
+`settings.single_user_mode` boolean (`app/config.py`), false by default.
+`app/main.py` declares `MULTI_USER_ONLY_ROUTERS` — a manifest of
+`(router, name)` pairs — and `register_multi_user_only_routers(app,
+single_user_mode)` skips mounting every router in it when the flag is
+true, instead of scattering `if not settings.single_user_mode:` checks
+across the file. Excluded: `account_sharing_router`, `friends_router` (+
+its `search_router`), `game_history_router`, `tournament_router`,
+`sessions_router`, `chat_router`. A snapshot test
+(`test_main_single_user_mode.py::test_module_level_include_router_calls_match_snapshot`)
+pins every *other* module-level `app.include_router()` call in `main.py` —
+adding a new router (multi-user-only or not) fails this test until it's
+consciously categorized, which is what makes this "automatic for a build
+script" instead of a manual checklist that silently drifts.
 
-**Not yet implemented.** As of v3.22.2 the binary ships with the exact
-same `main.py`/router set as the multi-user deployment — every router
-above is still compiled in and mounted. This is a real gap, not a
-documentation-only note: closing it needs a design decision on mechanism
-(a runtime config flag gating `app.include_router(...)` calls + frontend
-nav, vs. actually excluding the code from the Nuitka build) before
-implementation. Track as a future slice.
+**The installer sets the flag, not the user.** `installer/web_server.py`'s
+`/api/configure` adds `single_user_mode: True` to the config passed to
+`setup.generate_env_file()` whenever it detects a binary distribution
+(`_zenithgrid_binary_path() is not None`) — no manual tagging step at
+package time, no separate binary-mode build. The standard multi-user
+deployment (git-clone install, testbot/Lightsail) never sets it, so
+`SINGLE_USER_MODE=false` there by default.
+
+**Frontend**: `/api/health` now also returns `single_user_mode` (already a
+public, unauthenticated endpoint returning deployment facts like
+`process_role`). A new `SystemConfigContext`/`SystemConfigProvider`
+(mirroring the existing `BrandContext` pattern — fetch once on mount,
+default to the safe value until loaded) exposes `singleUserMode` via
+`useSystemConfig()`. `App.tsx` conditionally renders the Games/Chat/Social
+nav links and their `<Route>` entries based on it — game/chat/friends
+frontend code itself (`pages/games/`, `pages/Chat.tsx`, `pages/Social.tsx`)
+was **not** deleted or excluded from the build, only made unreachable via
+nav + routing, since the corresponding backend routers already 404 in
+single-user mode and a build-time frontend split wasn't judged worth the
+complexity for this slice.
 
 ---
 

@@ -74,6 +74,15 @@ class Settings(BaseSettings):
     # trading loops; "trader" runs them behind the Redis leader lease.
     process_role: str = "combined"
 
+    # True for the compiled binary distribution (a single-person local
+    # trading tool) -- gates out routers that only make sense with more than
+    # one real user on the instance (friends, chat, games, account sharing).
+    # Set automatically by the installer's /api/configure when it detects a
+    # binary distribution; false (the default) for the standard multi-user
+    # deployment. See docs/PRPs/executable-licensing.md's "Product Scope
+    # Decision" section.
+    single_user_mode: bool = False
+
     @field_validator("process_role")
     @classmethod
     def validate_process_role(cls, value: str) -> str:

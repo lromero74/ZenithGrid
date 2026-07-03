@@ -196,6 +196,29 @@ def override_get_price_monitor():
     return price_monitor
 
 
+# Routers that only make sense with more than one real user on the instance
+# (friends, chat, games, account sharing) -- excluded from the compiled
+# binary distribution's single-person local trading tool via
+# single_user_mode. See docs/PRPs/executable-licensing.md's "Product Scope
+# Decision" section.
+MULTI_USER_ONLY_ROUTERS = [
+    (account_sharing_router.router, "account_sharing_router"),
+    (friends_router.router, "friends_router"),
+    (friends_router.search_router, "friends_router.search_router"),
+    (game_history_router.router, "game_history_router"),
+    (tournament_router.router, "tournament_router"),
+    (sessions_router.router, "sessions_router"),
+    (chat_router.router, "chat_router"),
+]
+
+
+def register_multi_user_only_routers(fastapi_app: FastAPI, single_user_mode: bool) -> None:
+    if single_user_mode:
+        return
+    for router, _name in MULTI_USER_ONLY_ROUTERS:
+        fastapi_app.include_router(router)
+
+
 # Include all routers
 app.include_router(auth_router.router)  # Authentication (login, register, etc.)
 app.include_router(bots_router)  # Existing routers
@@ -205,7 +228,6 @@ app.include_router(positions_router.router)  # New routers
 app.include_router(account_router.router)
 app.include_router(accounts_query_router.router)  # Multi-account queries (GET)
 app.include_router(accounts_mutation_router.router)  # Multi-account mutations (POST/PUT/DELETE)
-app.include_router(account_sharing_router.router)  # Account co-management & invitations
 app.include_router(market_data_router.router)
 app.include_router(settings_router.router)
 app.include_router(system_router.router)
@@ -230,14 +252,9 @@ app.include_router(prop_guard_router.router)  # PropGuard safety monitoring
 app.include_router(reports_generation_router.router)  # Reporting & goals (generation)
 app.include_router(reports_crud_router.router)  # Reporting & goals (CRUD)
 app.include_router(transfers_router.router)  # Deposit/withdrawal tracking
-app.include_router(friends_router.router)  # Friends & social
-app.include_router(friends_router.search_router)  # User search
-app.include_router(game_history_router.router)  # Game history & privacy
-app.include_router(tournament_router.router)  # Multiplayer tournaments
 app.include_router(display_name_router.router)  # Display name management
 app.include_router(donations_router.router)  # Donation tracking and goals
-app.include_router(sessions_router.router)  # Session management for multiplayer
-app.include_router(chat_router.router)  # Chat (DMs, groups, channels)
+register_multi_user_only_routers(app, settings.single_user_mode)
 app.include_router(webhook_router.router)  # TradingView webhooks (no JWT auth)
 app.include_router(telegram_router.router)  # Telegram notifications & commands
 app.include_router(backtesting_router.router)  # Strategy backtesting

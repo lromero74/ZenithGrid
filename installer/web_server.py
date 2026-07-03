@@ -446,6 +446,13 @@ class Handler(BaseHTTPRequestHandler):
                 config.setdefault("database_url", "sqlite+aiosqlite:///./trading.db")
             try:
                 zenithgrid_bin = _zenithgrid_binary_path()
+                if zenithgrid_bin:
+                    # The binary distribution is a single-person local trading
+                    # tool, not a multi-tenant service -- set automatically
+                    # rather than requiring a manual flag. See
+                    # docs/PRPs/executable-licensing.md's "Product Scope
+                    # Decision" section.
+                    config["single_user_mode"] = True
                 if not zenithgrid_bin:
                     _ensure_python_dependencies_installed()
                 if not setup.ensure_redis_available():
