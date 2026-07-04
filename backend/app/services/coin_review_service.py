@@ -106,16 +106,27 @@ async def get_coinbase_client_from_db(session_maker=None) -> CoinbaseClient:
     """Get Coinbase client from the first active CEX account in the database."""
     sm = session_maker or _default_session_maker
     async with sm() as session:
+        # Only consider accounts that actually carry credentials -- this is a
+        # global product-list fetch, so any credentialed CEX account works,
+        # but an account row without a key can't build a client. Filtering
+        # here (rather than just ordering by is_default) prevents picking a
+        # default-but-credential-less account and failing, when a non-default
+        # account with real credentials exists (prod regression: "AI Review"
+        # 500'd with many default keyless accounts + one real non-default one).
         result = await session.execute(
             select(Account).where(
                 Account.type == "cex",
-                Account.is_active.is_(True)
+                Account.is_active.is_(True),
+                Account.api_key_name.isnot(None),
+                Account.api_key_name != "",
+                Account.api_private_key.isnot(None),
+                Account.api_private_key != "",
             ).order_by(Account.is_default.desc(), Account.created_at)
             .limit(1)
         )
         account = result.scalar_one_or_none()
 
-        if not account or not account.api_key_name or not account.api_private_key:
+        if not account:
             raise RuntimeError("No Coinbase account configured with valid credentials")
 
         private_key = account.api_private_key

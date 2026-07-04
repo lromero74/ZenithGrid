@@ -16,11 +16,60 @@ from unittest.mock import AsyncMock, patch
 from app.services.coin_review_service import (
     _parse_ai_response,
     call_ai_for_review,
+    get_coinbase_client_from_db,
     update_coin_statuses,
     run_weekly_review,
     COIN_REVIEW_PROMPT,
 )
+from app.models import Account
 from app.services.settings_service import VALID_AI_PROVIDERS, DEFAULT_AI_PROVIDER
+
+
+class TestGetCoinbaseClientFromDbSelectsCredentialedAccount:
+    """REGRESSION: the AI-review coin fetch built its Coinbase client from
+    'the first active cex account ordered by is_default', which on prod
+    picked one of many default-but-credential-less accounts and raised
+    'No Coinbase account configured with valid credentials' (500 on the
+    'AI Review' button). It must select an account that actually HAS
+    credentials, even when that account is not the default."""
+
+    @pytest.mark.asyncio
+    async def test_picks_credentialed_account_over_default_without_credentials(
+        self, db_session
+    ):
+        # Mirrors prod: several active default cex accounts with no creds...
+        for i in range(3):
+            db_session.add(Account(
+                id=1000 + i, user_id=10, name=f"no-creds-default-{i}",
+                type="cex", is_active=True, is_default=True,
+                api_key_name=None, api_private_key=None,
+            ))
+        # ...and the ONE real account with creds, NOT default (sorts last).
+        db_session.add(Account(
+            id=2000, user_id=10, name="real-coinbase",
+            type="cex", is_active=True, is_default=False,
+            api_key_name="real-key", api_private_key="real-secret",
+        ))
+        await db_session.flush()
+
+        class SM:
+            def __call__(self):
+                class Ctx:
+                    async def __aenter__(self_):
+                        return db_session
+
+                    async def __aexit__(self_, *a):
+                        return False
+                return Ctx()
+
+        captured = {}
+        with patch("app.services.coin_review_service.is_encrypted", return_value=False), \
+             patch("app.services.coin_review_service.create_exchange_client") as mock_create:
+            mock_create.side_effect = lambda cfg: captured.setdefault("cfg", cfg)
+            await get_coinbase_client_from_db(session_maker=SM())
+
+        assert captured["cfg"].coinbase.key_name == "real-key"
+        assert captured["cfg"].coinbase.private_key == "real-secret"
 
 
 # ---------------------------------------------------------------------------
