@@ -209,6 +209,9 @@ export const positionsApi = {
     api.get<Position[]>('/positions/', {
       params: { status, limit, ...(accountId != null ? { account_id: accountId } : {}) }
     }).then((res) => res.data),
+  // Per-deal execution mode: "market" | "post_only_limit" | null (clears override)
+  setExecutionMode: (id: number, mode: string | null) =>
+    api.post(`/positions/${id}/execution-mode`, { mode }).then((res) => res.data),
   getById: (id: number) =>
     api.get<Position>(`/positions/${id}`).then((res) => res.data),
   getTrades: (id: number) =>

@@ -12,6 +12,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.currency_utils import get_quote_currency
 from app.exchange_clients.base import ExchangeClient
+from app.trading_engine.execution_mode import (
+    LIMIT,
+    POST_ONLY_LIMIT,
+    passive_limit_price,
+    resolve_execution_type,
+)
 from app.models import Bot, PendingOrder, Position, Trade
 from app.order_validation import validate_order_size
 from app.services.shutdown_manager import shutdown_manager
@@ -512,45 +518,45 @@ async def execute_buy(
 
     config: Dict = position.strategy_config_snapshot or {}
 
-    # Check if this is a base order that should use limit orders
+    # Resolve the entry/safety execution mode (per-deal override wins over the
+    # frozen snapshot). "limit" posts at current price; "post_only_limit" joins
+    # the bid (maker-guaranteed); "market" falls through to immediate execution.
     is_base_order = trade_type == "initial"
-    if is_base_order and config.get("base_execution_type") == "limit":
-        limit_price = current_price
-        logger.info(f"  Placing limit base buy: {quote_amount:.8f} {quote_currency} @ {limit_price:.8f}")
-        await execute_limit_buy(
-            db=db,
-            exchange=exchange,
-            trading_client=trading_client,
-            bot=bot,
-            product_id=product_id,
-            position=position,
-            quote_amount=quote_amount,
-            limit_price=limit_price,
-            trade_type=trade_type,
-            signal_data=signal_data,
-        )
-        return None
-
-    # Check if this is a safety order that should use limit orders
     is_safety_order = trade_type.startswith("safety_order")
-    dca_execution_type = config.get("dca_execution_type", "market")
-
-    if is_safety_order and dca_execution_type == "limit":
-        limit_price = current_price
-        logger.info(f"  Placing limit DCA buy: {quote_amount:.8f} {quote_currency} @ {limit_price:.8f}")
-        await execute_limit_buy(
-            db=db,
-            exchange=exchange,
-            trading_client=trading_client,
-            bot=bot,
-            product_id=product_id,
-            position=position,
-            quote_amount=quote_amount,
-            limit_price=limit_price,
-            trade_type=trade_type,
-            signal_data=signal_data,
-        )
-        return None
+    if is_base_order or is_safety_order:
+        leg = "base_execution_type" if is_base_order else "dca_execution_type"
+        exec_type = resolve_execution_type(position, config, leg)
+        if exec_type in (LIMIT, POST_ONLY_LIMIT):
+            post_only = exec_type == POST_ONLY_LIMIT
+            if post_only:
+                ticker = await exchange.get_ticker(product_id)
+                limit_price = passive_limit_price("BUY", ticker)
+                if limit_price is None:
+                    logger.warning(
+                        f"  post_only_limit: no bid available for {product_id}; skipping buy this cycle"
+                    )
+                    return None
+            else:
+                limit_price = current_price
+            label = "base" if is_base_order else "DCA"
+            logger.info(
+                f"  Placing {'post-only ' if post_only else ''}limit {label} buy: "
+                f"{quote_amount:.8f} {quote_currency} @ {limit_price:.8f}"
+            )
+            await execute_limit_buy(
+                db=db,
+                exchange=exchange,
+                trading_client=trading_client,
+                bot=bot,
+                product_id=product_id,
+                position=position,
+                quote_amount=quote_amount,
+                limit_price=limit_price,
+                trade_type=trade_type,
+                signal_data=signal_data,
+                post_only=post_only,
+            )
+            return None
 
     # Execute market order (immediate execution)
     # Validate order meets minimum size requirements
@@ -638,6 +644,7 @@ async def execute_limit_buy(
     limit_price: float,
     trade_type: str,
     signal_data: Optional[Dict[str, Any]] = None,
+    post_only: bool = False,
 ) -> PendingOrder:
     """
     Place a limit buy order and track it in pending_orders table
@@ -666,7 +673,8 @@ async def execute_limit_buy(
     order_id = None
     try:
         order_response = await trading_client.buy_limit(
-            product_id=product_id, limit_price=limit_price, quote_amount=quote_amount
+            product_id=product_id, limit_price=limit_price, quote_amount=quote_amount,
+            post_only=post_only,
         )
 
         # Check for PropGuard safety block
@@ -699,6 +707,7 @@ async def execute_limit_buy(
         trade_type=trade_type,
         status="pending",
         created_at=utcnow(),
+        is_post_only=post_only,
     )
 
     db.add(pending_order)

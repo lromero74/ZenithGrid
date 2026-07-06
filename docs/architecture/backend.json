@@ -256,7 +256,7 @@
     "position_routers": [
       {
         "file": "position_routers/position_query_router.py",
-        "purpose": "Position listing (with offset/limit pagination, default limit 500), details, trades, AI logs, P&L timeseries; populates coin_category on each position from BlacklistedCoin reason prefix (e.g. [APPROVED], [MEME], [BLACKLISTED]); GET /api/positions/{position_id}/ai-opinion returns the most recent AIOpinionLog row (including tool_calls[]) for the position, scoped to accessible_account_ids. v2.164.5: returns 200 with null body when no opinion is logged yet instead of 404 (the Positions page prefetches per row; 404s produced browser-console spam for the common empty case). 404 is now reserved for actually-inaccessible or nonexistent positions. v2.164.10: the list endpoint no longer hydrates full trades/pending-order collections for every row; it now uses aggregate queries for trade counts, buy-price bounds, pending counts, targeted limit-close order lookups, page-scoped blacklist fetches, and narrower bot preloads for resize-budget calculation. v2.164.11: the hot list route now also reuses aggregated first-buy quote amounts for resize-budget hints and omits fill-by-fill limit-close history from the list payload, keeping only the summary fields the Positions cards render. v2.164.12: the list route also trims strategy_config_snapshot down to the subset of frozen config keys the open-positions UI actually reads, while the single-position detail route continues to return the full snapshot. v2.164.13: the open-position list now also clears several optional fields that the active-deals UI never reads (account_id, user_attempt_number, close/profit-at-close values, limit_close_order_id), while detail and closed-position paths keep them. v3.4.7: list metrics now ride on the account-scoped position SELECT as correlated, indexed aggregates, removing four extra database round-trips while retaining deterministic first/last-buy ordering. v3.11.0: grace_safety_orders added to the per-position config field whitelist exposed to the frontend."
+        "purpose": "Position listing (with offset/limit pagination, default limit 500), details, trades, AI logs, P&L timeseries; populates coin_category on each position from BlacklistedCoin reason prefix (e.g. [APPROVED], [MEME], [BLACKLISTED]); GET /api/positions/{position_id}/ai-opinion returns the most recent AIOpinionLog row (including tool_calls[]) for the position, scoped to accessible_account_ids. v2.164.5: returns 200 with null body when no opinion is logged yet instead of 404 (the Positions page prefetches per row; 404s produced browser-console spam for the common empty case). 404 is now reserved for actually-inaccessible or nonexistent positions. v2.164.10: the list endpoint no longer hydrates full trades/pending-order collections for every row; it now uses aggregate queries for trade counts, buy-price bounds, pending counts, targeted limit-close order lookups, page-scoped blacklist fetches, and narrower bot preloads for resize-budget calculation. v2.164.11: the hot list route now also reuses aggregated first-buy quote amounts for resize-budget hints and omits fill-by-fill limit-close history from the list payload, keeping only the summary fields the Positions cards render. v2.164.12: the list route also trims strategy_config_snapshot down to the subset of frozen config keys the open-positions UI actually reads, while the single-position detail route continues to return the full snapshot. v2.164.13: the open-position list now also clears several optional fields that the active-deals UI never reads (account_id, user_attempt_number, close/profit-at-close values, limit_close_order_id), while detail and closed-position paths keep them. v3.4.7: list metrics now ride on the account-scoped position SELECT as correlated, indexed aggregates, removing four extra database round-trips while retaining deterministic first/last-buy ordering. v3.11.0: grace_safety_orders added to the per-position config field whitelist exposed to the frontend. v3.27.0: the list and detail routes populate PositionResponse.live_orders from a single pending-orders query per page (order_kind/side/resting_side/status/is_post_only/fill_pct via schemas.position.PendingOrderSummary.from_pending) so the frontend can render live limit-order status without a per-position round trip; PositionResponse also exposes execution_override."
       },
       {
         "file": "position_routers/position_actions_router.py",
@@ -264,7 +264,7 @@
       },
       {
         "file": "position_routers/position_limit_orders_router.py",
-        "purpose": "Limit order operations (create, cancel, slippage check)"
+        "purpose": "Limit order operations (create, cancel, slippage check). v3.27.0 adds POST /api/positions/{id}/execution-mode: auth + account-scoped (accessible_accounts_filter), accepts ExecutionModeRequest (market | post_only_limit), sets Position.execution_override, and cancels any currently resting order for the position so the new mode takes effect on the next order placement."
       },
       {
         "file": "position_routers/position_manual_ops_router.py",
@@ -529,11 +529,13 @@
         "exit_trigger_reason",
         "exit_process_role",
         "exit_hostname",
-        "exit_order_id"
+        "exit_order_id",
+        "execution_override"
       ],
       "indexes": [
         "ix_positions_account_status_closed \u2014 compound on (account_id, status, closed_at); declared in __table_args__ and backfilled by migration 087; supports range-scan in _query_closed_pnl"
-      ]
+      ],
+      "purpose": "v3.27.0: execution_override (String(32), nullable; VARCHAR32 in migration 099) is the per-deal execution-mode override (market | post_only_limit) resolved by trading_engine.execution_mode.resolve_execution_type with the highest precedence \u2014 set via POST /api/positions/{id}/execution-mode."
     },
     {
       "name": "Trade",
@@ -707,8 +709,11 @@
         "side",
         "price",
         "size",
-        "status"
-      ]
+        "status",
+        "is_post_only",
+        "reprice_count"
+      ],
+      "purpose": "v3.27.0 adds is_post_only (Boolean, default False) marking an order placed with the exchange's post-only maker flag, and reprice_count (Integer, default 0) tracking how many times services.limit_order_monitor._check_post_only_reprice has cancelled and re-placed the order at a fresh touch price, capped at the bot's post_only_max_reprices config."
     },
     {
       "name": "OrderHistory",
@@ -1514,7 +1519,7 @@
     },
     {
       "file": "services/limit_order_monitor.py",
-      "purpose": "Monitors pending limit-close orders and updates positions on fill. v3.13.20: production check_all_pending_limit_orders() uses a session_maker-scoped read-poll-write path: snapshot pending position/order IDs in a short read session, close it, poll exchange order status outside any DB transaction, then reopen a short write session to apply fill/cancel updates. Legacy check_all_pending_limit_orders(db) remains for direct callers/tests. Groups positions by account so the exchange client is resolved once per account; bot display names for fill notifications are cached per monitor instance.",
+      "purpose": "Monitors pending limit-close orders and updates positions on fill. v3.13.20: production check_all_pending_limit_orders() uses a session_maker-scoped read-poll-write path: snapshot pending position/order IDs in a short read session, close it, poll exchange order status outside any DB transaction, then reopen a short write session to apply fill/cancel updates. Legacy check_all_pending_limit_orders(db) remains for direct callers/tests. Groups positions by account so the exchange client is resolved once per account; bot display names for fill notifications are cached per monitor instance. v3.27.0 adds _check_post_only_reprice(pending_order, ticker): when a resting post-only limit order has not filled within the bot-config post_only_timeout_seconds window, cancels and reprices it at the current best bid/ask (execution_mode.passive_limit_price), incrementing PendingOrder.reprice_count up to post_only_max_reprices — the reprice never crosses the spread to become a taker order; once the cap is reached the order is left resting (or, for closes, may fall back per bot config).",
       "type": "background"
     },
     {
@@ -1713,15 +1718,15 @@
     "modules": [
       {
         "file": "trading_engine/signal_processor/",
-        "purpose": "Signal processing and trading decision orchestration (Phase 5 package, split from a 1308-LOC monolith). __init__.py exports process_signal() orchestrator; _shared.py holds context/budget/indicator/signal-log helpers; buy_decision.py holds _decide_buy + _execute_buy_trade (Phase 5.2 helpers: _log_budget_blocker_if_applicable, _run_new_position_preflight, _evaluate_blacklist_category, new/DCA/stopped path handlers) and v2.165.0 adds a speculative-bucket preflight check via speculative_bucket_service.validate_speculative_entry so new speculative-preset entries cannot exceed the per-account speculative cap; sell_decision.py holds _decide_and_execute_sell (Phase 5.2 helpers: _build_market_context, _resolve_take_profit_mode, _verify_mark_profit_allows_sell, _execute_position_close). v2.167.11: _decide_buy (new-position path) passes effective_max_deals=bot.soft_ceiling_effective_max into strategy.should_buy when soft ceiling is enabled, so IndicatorBasedStrategy._calculate_bidirectional_order_amount divides by the effective ceiling rather than the raw configured max_concurrent_deals. v3.11.0: _shared.py DCA budget path calls position_manager.compute_grace_expanded_budget and expands max_quote_allowed just-in-time when a deal enters grace safety order territory."
+        "purpose": "Signal processing and trading decision orchestration (Phase 5 package, split from a 1308-LOC monolith). __init__.py exports process_signal() orchestrator; _shared.py holds context/budget/indicator/signal-log helpers; buy_decision.py holds _decide_buy + _execute_buy_trade (Phase 5.2 helpers: _log_budget_blocker_if_applicable, _run_new_position_preflight, _evaluate_blacklist_category, new/DCA/stopped path handlers) and v2.165.0 adds a speculative-bucket preflight check via speculative_bucket_service.validate_speculative_entry so new speculative-preset entries cannot exceed the per-account speculative cap; sell_decision.py holds _decide_and_execute_sell (Phase 5.2 helpers: _build_market_context, _resolve_take_profit_mode, _verify_mark_profit_allows_sell, _execute_position_close); v3.27.0: sell_decision.py's take-profit gates call execution_mode.resolve_execution_type to honor a position's per-deal execution_override (market vs. post-only limit) instead of only reading the bot-config snapshot. v2.167.11: _decide_buy (new-position path) passes effective_max_deals=bot.soft_ceiling_effective_max into strategy.should_buy when soft ceiling is enabled, so IndicatorBasedStrategy._calculate_bidirectional_order_amount divides by the effective ceiling rather than the raw configured max_concurrent_deals. v3.11.0: _shared.py DCA budget path calls position_manager.compute_grace_expanded_budget and expands max_quote_allowed just-in-time when a deal enters grace safety order territory."
       },
       {
         "file": "trading_engine/buy_executor.py",
-        "purpose": "Market and limit buy order execution; pipeline decomposed into discrete stages"
+        "purpose": "Market and limit buy order execution; pipeline decomposed into discrete stages. v3.27.0: when execution_mode.resolve_execution_type resolves to POST_ONLY_LIMIT for the buy leg, computes a passive join-the-touch price via execution_mode.passive_limit_price and places the order with post_only=True through trading_client.buy_limit."
       },
       {
         "file": "trading_engine/sell_executor.py",
-        "purpose": "Market and limit sell order execution; pipeline decomposed into discrete stages. v2.168.0 adds execute_limit_sell_safety(...): places a limit SELL order tagged as a safety order and records a SELL PendingOrder without using the limit-close path (closing_via_limit is not set). execute_sell_short now routes dca_execution_type==\"limit\" safety orders to execute_limit_sell_safety instead of the former market fallback."
+        "purpose": "Market and limit sell order execution; pipeline decomposed into discrete stages. v2.168.0 adds execute_limit_sell_safety(...): places a limit SELL order tagged as a safety order and records a SELL PendingOrder without using the limit-close path (closing_via_limit is not set). execute_sell_short now routes dca_execution_type==\"limit\" safety orders to execute_limit_sell_safety instead of the former market fallback. v3.27.0: honors POST_ONLY_LIMIT resolved via execution_mode.resolve_execution_type — prices the close/safety sell at the passive touch (execution_mode.passive_limit_price) and sets post_only=True on the resulting limit order."
       },
       {
         "file": "trading_engine/perps_executor.py",
@@ -1750,6 +1755,10 @@
       {
         "file": "trading_engine/sell_executor_short.py",
         "purpose": "Short-position sell execution extracted from sell_executor.py. Handles open/add fills for short entries, fill reconciliation with terminal-status gate, short trade record creation, the short-only limit safety path, and unconfirmed order handling. Extracted to keep sell_executor.py under the 1200-LOC cap; consumed by trading_engine_v2 via the same call surface as the long-side executor."
+      },
+      {
+        "file": "trading_engine/execution_mode.py",
+        "purpose": "v3.27.0: authoritative resolver for post-only limit execution mode. Constants MARKET, LIMIT, and POST_ONLY_LIMIT enumerate the supported per-leg execution types. resolve_execution_type(position, config, leg) picks the effective execution type with precedence per-deal override (Position.execution_override) > bot-config snapshot (strategy_config_snapshot execution type for the given leg) > market default — the single source of truth consumed by buy_executor, sell_executor, and sell_decision so no call site re-derives the precedence order. passive_limit_price(side, ticker) computes join-the-touch maker pricing (best bid for buys, best ask for sells) used when placing a post-only limit order."
       }
     ],
     "monitor_modules": [
@@ -1772,19 +1781,19 @@
     ]
   },
   "exchange_clients": {
-    "base": "exchange_clients/base.py (ExchangeClient ABC)",
+    "base": "exchange_clients/base.py (ExchangeClient ABC). v3.27.0: abstract limit-order buy/sell method signatures gain post_only: bool = False so every implementation shares one signature for the post-only execution mode.",
     "implementations": [
       {
         "file": "exchange_clients/coinbase_adapter.py",
-        "purpose": "Wraps CoinbaseClient to implement ExchangeClient interface. v3.26.0 adds get_transaction_summary() passthrough to the underlying CoinbaseClient for the fee-tier badge."
+        "purpose": "Wraps CoinbaseClient to implement ExchangeClient interface. v3.26.0 adds get_transaction_summary() passthrough to the underlying CoinbaseClient for the fee-tier badge. v3.27.0: create_limit_order (buy/sell) accepts and forwards post_only: bool = False so post-only limit orders can be placed for the new execution mode."
       },
       {
         "file": "exchange_clients/paper_trading_client.py",
-        "purpose": "Simulated exchange client for paper trading; _is_known_unresolvable() consults delisted_pair_monitor._unresolvable_paper_coins to skip get_price() calls for delisted coins, suppressing repeated 404 requests and downgrading those log lines to DEBUG"
+        "purpose": "Simulated exchange client for paper trading; _is_known_unresolvable() consults delisted_pair_monitor._unresolvable_paper_coins to skip get_price() calls for delisted coins, suppressing repeated 404 requests and downgrading those log lines to DEBUG. v3.27.0: limit order methods accept post_only: bool = False (no-op for the simulator beyond bookkeeping — fills are still simulated against the requested limit price)."
       },
       {
         "file": "exchange_clients/bybit_adapter.py",
-        "purpose": "Wraps ByBitClient to implement ExchangeClient for ByBit V5 linear perps"
+        "purpose": "Wraps ByBitClient to implement ExchangeClient for ByBit V5 linear perps. v3.27.0: limit order methods accept post_only: bool = False and forward it as ByBit's PostOnly time-in-force."
       },
       {
         "file": "exchange_clients/bybit_client.py",
@@ -1796,11 +1805,11 @@
       },
       {
         "file": "exchange_clients/mt5_bridge_client.py",
-        "purpose": "ExchangeClient for FTMO MT5 EA bridge via HTTP JSON"
+        "purpose": "ExchangeClient for FTMO MT5 EA bridge via HTTP JSON. v3.27.0: limit order methods accept post_only: bool = False for interface parity with other clients (MT5 has no native post-only flag; parameter is accepted but not yet forwarded to the EA bridge)."
       },
       {
         "file": "exchange_clients/prop_guard.py",
-        "purpose": "PropGuard safety decorator wrapping any ExchangeClient with drawdown checks"
+        "purpose": "PropGuard safety decorator wrapping any ExchangeClient with drawdown checks. v3.27.0: passes through the new post_only: bool = False parameter on wrapped limit order calls unchanged."
       },
       {
         "file": "exchange_clients/prop_guard_state.py",
@@ -1808,7 +1817,7 @@
       },
       {
         "file": "exchange_clients/dex_client.py",
-        "purpose": "DEX trading client for on-chain swaps"
+        "purpose": "DEX trading client for on-chain swaps. v3.27.0: limit order methods accept post_only: bool = False for interface parity (on-chain swaps have no maker/taker distinction; parameter is accepted but unused)."
       },
       {
         "file": "exchange_clients/dex_constants.py",
@@ -1831,7 +1840,7 @@
       },
       {
         "file": "coinbase_api/order_api.py",
-        "purpose": "Order placement, cancellation, and status; market buy quote_size is formatted through product_precision so USD products submit cent precision instead of padded 8-decimal values."
+        "purpose": "Order placement, cancellation, and status; market buy quote_size is formatted through product_precision so USD products submit cent precision instead of padded 8-decimal values. v3.27.0: create_limit_order accepts post_only: bool = False and sets Coinbase's post_only order-config flag so the order is rejected instead of filling as taker if it would cross the spread."
       },
       {
         "file": "coinbase_api/perpetuals_api.py",
@@ -1842,7 +1851,7 @@
         "purpose": "Public (no-auth) market data endpoints for paper trading and fallback; includes PublicMarketDataClient"
       }
     ],
-    "unified_client": "coinbase_unified_client.py (CoinbaseClient wrapper coordinating all API modules with CircuitBreaker). v3.26.0 adds get_transaction_summary() calling Coinbase Advanced Trade GET /api/v3/brokerage/transaction_summary for the account fee-tier badge."
+    "unified_client": "coinbase_unified_client.py (CoinbaseClient wrapper coordinating all API modules with CircuitBreaker). v3.26.0 adds get_transaction_summary() calling Coinbase Advanced Trade GET /api/v3/brokerage/transaction_summary for the account fee-tier badge. v3.27.0: limit order methods accept and forward post_only: bool = False to coinbase_api/order_api.py."
   },
   "strategies": [
     {
@@ -1903,7 +1912,7 @@
     {
       "file": "strategies/indicator_params.py",
       "class": "N/A (config schema)",
-      "purpose": "Strategy parameter schema for indicator-based bots. v3.11.0: adds grace_safety_orders (int, default 0) — the number of additional safety orders permitted beyond max_safety_orders when a deal crosses into grace territory."
+      "purpose": "Strategy parameter schema for indicator-based bots. v3.11.0: adds grace_safety_orders (int, default 0) — the number of additional safety orders permitted beyond max_safety_orders when a deal crosses into grace territory. v3.27.0 adds post_only_timeout_seconds and post_only_max_reprices — govern how long a resting post-only limit order waits before services.limit_order_monitor._check_post_only_reprice cancels and reprices it at the fresh touch, and the cap on reprice attempts before the order is left resting."
     }
   ],
   "backtesting": [
@@ -2011,7 +2020,7 @@
     },
     {
       "file": "trading_client.py",
-      "purpose": "Quote-currency agnostic buy/sell wrapper that auto-detects quote currency and calls appropriate ExchangeClient methods"
+      "purpose": "Quote-currency agnostic buy/sell wrapper that auto-detects quote currency and calls appropriate ExchangeClient methods. v3.27.0: buy_limit/sell_limit accept post_only: bool = False and forward it to the resolved ExchangeClient's limit-order methods."
     },
     {
       "file": "trading_engine_v2.py",
@@ -2049,7 +2058,7 @@
     },
     {
       "file": "schemas/position.py",
-      "purpose": "Position Pydantic response schemas; includes AIOpinionLogResponse (single ai_opinion_log row with tool_calls[]) served by GET /api/positions/{id}/ai-opinion; uses ConfigDict(from_attributes=True)"
+      "purpose": "Position Pydantic response schemas; includes AIOpinionLogResponse (single ai_opinion_log row with tool_calls[]) served by GET /api/positions/{id}/ai-opinion; uses ConfigDict(from_attributes=True). v3.27.0 adds PendingOrderSummary (order_kind, side, resting_side, status, is_post_only, fill_pct) with a from_pending(pending_order) classmethod that derives fill_pct from filled/size; PositionResponse gains execution_override and live_orders: list[PendingOrderSummary]."
     },
     {
       "file": "schemas/settings.py",
@@ -2500,7 +2509,7 @@
     }
   ],
   "migrations": {
-    "count": 108,
+    "count": 109,
     "naming_pattern": "snake_case descriptive names (e.g., add_account_value_snapshots.py)",
     "directory": "backend/migrations/",
     "discovery": "Auto-discovered by update.py",
@@ -2613,7 +2622,8 @@
       "094_report_generation_status.py",
       "add_perf_indexes_tier3.py",
       "set_fk_delete_policies.py",
-      "097_add_alert_rules.py"
+      "097_add_alert_rules.py",
+      "099_add_position_execution_override.py"
     ]
   },
   "deployment_tooling": {

@@ -28,3 +28,8 @@ class UpdateLimitCloseRequest(BaseModel):
     new_limit_price: float
     time_in_force: Optional[str] = None  # If provided, update time_in_force
     end_time: Optional[datetime] = None  # If GTD, new end_time
+
+
+class ExecutionModeRequest(BaseModel):
+    # "market" | "post_only_limit" | None (None clears the override -> use bot config)
+    mode: Optional[str] = None

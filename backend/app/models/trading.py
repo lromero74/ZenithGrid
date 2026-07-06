@@ -476,6 +476,11 @@ class Position(Base):
     # Strategy config snapshot (frozen at position creation)
     strategy_config_snapshot = Column(JSON, nullable=True)  # Bot's strategy_config at time of position creation
 
+    # Per-deal execution override. NULL = use the frozen snapshot's execution
+    # types. "market" or "post_only_limit" overrides ALL legs of this one deal
+    # (entry/safety/exit) — set via the per-deal toggle. See execution_mode.py.
+    execution_override = Column(String(32), nullable=True, default=None)
+
     # Initial balance tracking (quote currency = BTC for BTC pairs, USD for USD pairs)
     initial_quote_balance = Column(Float)
     max_quote_allowed = Column(Float)  # 25% of initial balance (configurable)
@@ -717,6 +722,13 @@ class PendingOrder(Base):
     # Partial fill tracking
     fills = Column(JSON, nullable=True)  # Array of fill records: [{price, base_amount, quote_amount, timestamp}, ...]
     remaining_base_amount = Column(Float, nullable=True)  # Unfilled base amount for partial fills
+
+    # Post-only limit tracking. is_post_only marks orders placed in
+    # post_only_limit mode (maker-guaranteed); the monitor reprices these at the
+    # new touch instead of crossing to the bid/taker. reprice_count caps the
+    # passive chase (post_only_max_reprices) before the order is left resting.
+    is_post_only = Column(Boolean, nullable=False, default=False)
+    reprice_count = Column(Integer, nullable=False, default=0)
 
     # Capital Reservation (for grid trading bots)
     # These fields track capital locked in pending orders (not yet filled)

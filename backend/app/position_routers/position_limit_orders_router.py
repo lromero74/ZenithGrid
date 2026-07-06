@@ -18,8 +18,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
 from app.models import PendingOrder, Position, User
-from app.position_routers.schemas import LimitCloseRequest, UpdateLimitCloseRequest
+from app.position_routers.schemas import (
+    ExecutionModeRequest,
+    LimitCloseRequest,
+    UpdateLimitCloseRequest,
+)
 from app.auth.dependencies import get_current_user, require_permission, Perm
+from app.trading_engine.execution_mode import MARKET, POST_ONLY_LIMIT
 from app.services.account_access import manager_account_ids
 from app.services.exchange_service import get_exchange_client_for_account
 
@@ -318,6 +323,61 @@ async def cancel_limit_close(
         await db.commit()
 
         return {"message": "Limit close order canceled successfully"}
+
+    except HTTPException:
+        raise
+    except Exception:
+        logger.exception("Unhandled error — returning 500")
+        raise HTTPException(status_code=500, detail="An internal error occurred")
+
+
+@router.post("/{position_id}/execution-mode")
+async def set_execution_mode(
+    position_id: int,
+    request: ExecutionModeRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_permission(Perm.POSITIONS_WRITE)),
+):
+    """Toggle this ONE deal between market and post-only-limit execution.
+
+    NULL clears the override (deal falls back to its bot's configured mode). If a
+    live limit close order is resting, it's canceled so the next monitor cycle
+    re-places it in the new mode. Scoped to the caller's accessible accounts.
+    """
+    try:
+        mode = request.mode
+        if mode not in (None, MARKET, POST_ONLY_LIMIT):
+            raise HTTPException(
+                status_code=400,
+                detail=f"Invalid mode '{mode}'. Use 'market', 'post_only_limit', or null.",
+            )
+
+        position = await _get_user_position(db, position_id, current_user.id)
+        position.execution_override = mode
+
+        canceled = False
+        # If a limit close is resting, cancel it so the new mode re-places it.
+        if position.closing_via_limit and position.limit_close_order_id:
+            try:
+                exchange = await _exchange_for_position(db, position)
+                await exchange.cancel_order(position.limit_close_order_id)
+            except Exception:
+                logger.warning(
+                    "Position %s: could not cancel resting order during mode switch; "
+                    "the monitor will reconcile it", position_id
+                )
+            po = (await db.execute(
+                select(PendingOrder).where(PendingOrder.order_id == position.limit_close_order_id)
+            )).scalars().first()
+            if po and po.status in ("pending", "partially_filled"):
+                po.status = "canceled"
+                po.canceled_at = utcnow()
+            position.closing_via_limit = False
+            position.limit_close_order_id = None
+            canceled = True
+
+        await db.commit()
+        return {"position_id": position_id, "execution_override": mode, "canceled_resting_order": canceled}
 
     except HTTPException:
         raise
