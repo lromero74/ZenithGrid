@@ -48,6 +48,8 @@ class PositionResponse(BaseModel):
     closing_via_limit: bool = False  # Whether position is closing via limit order
     limit_close_order_id: Optional[str] = None  # Coinbase order ID for limit close
     limit_order_details: Optional["LimitOrderDetails"] = None  # Details of limit close order
+    execution_override: Optional[str] = None  # Per-deal execution mode (None = bot default)
+    live_orders: List["PendingOrderSummary"] = []  # Live limit orders (entry/safety/exit) w/ partial fills
     is_blacklisted: bool = False  # Whether the coin is in the blacklist
     blacklist_reason: Optional[str] = None  # Reason the coin is blacklisted (if applicable)
     # Coin category from blacklist (APPROVED/BORDERLINE/QUESTIONABLE/MEME/BLACKLISTED)
@@ -71,6 +73,55 @@ class LimitOrderDetails(BaseModel):
     fill_percentage: float
     fills: List[LimitOrderFill]
     status: str  # "pending", "partially_filled", "filled", "canceled"
+
+
+class PendingOrderSummary(BaseModel):
+    """UI-facing summary of a live limit order on a deal — how Coinbase shows a
+    partial fill: which order, which side it rests on, and how much has filled."""
+    order_kind: str          # "Entry", "Safety #N", or "Exit"
+    side: str                # "BUY" / "SELL"
+    resting_side: str        # "bid" (BUY) / "ask" (SELL)
+    status: str              # "pending" / "partially_filled"
+    is_post_only: bool
+    limit_price: float
+    filled_base: float
+    remaining_base: float
+    fill_pct: float          # 0..100
+
+    @classmethod
+    def from_pending(cls, po) -> "PendingOrderSummary":
+        """Single source of truth for the label/side/fill mapping."""
+        tt = (po.trade_type or "").lower()
+        if tt in ("limit_close", "sell"):
+            order_kind = "Exit"
+        elif tt == "initial":
+            order_kind = "Entry"
+        elif tt.startswith("safety_order_"):
+            order_kind = f"Safety #{tt.split('_')[-1]}"
+        elif tt in ("dca", "safety"):
+            order_kind = "Safety"
+        else:
+            order_kind = (po.trade_type or "order").replace("_", " ").title()
+
+        side = (po.side or "").upper()
+        filled = float(po.filled_base_amount or 0.0)
+        remaining = po.remaining_base_amount
+        if remaining is None:
+            remaining = float(po.base_amount or 0.0) - filled
+        remaining = max(float(remaining), 0.0)
+        total = filled + remaining
+        fill_pct = (filled / total * 100) if total > 0 else 0.0
+        return cls(
+            order_kind=order_kind,
+            side=side,
+            resting_side="bid" if side == "BUY" else "ask",
+            status=po.status or "pending",
+            is_post_only=bool(getattr(po, "is_post_only", False)),
+            limit_price=float(po.limit_price or 0.0),
+            filled_base=filled,
+            remaining_base=remaining,
+            fill_pct=round(fill_pct, 2),
+        )
 
 
 class TradeResponse(BaseModel):

@@ -10,6 +10,12 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from app.models import Position
 from app.services.pnl_service import fee_adjusted_tp_floor
+from app.trading_engine.execution_mode import (
+    LIMIT,
+    MARKET,
+    POST_ONLY_LIMIT,
+    resolve_execution_type,
+)
 from app.trading_engine.book_depth_guard import check_sell_slippage
 from app.trading_engine.buy_executor import execute_buy_close_short
 from app.trading_engine.order_logger import save_ai_log
@@ -95,7 +101,7 @@ async def _verify_mark_profit_allows_sell(
 
     Returns (allowed, block_reason). block_reason populated only when blocked.
     """
-    if config.get("take_profit_order_type", "market") != "limit":
+    if resolve_execution_type(position, config, "take_profit_order_type") not in (LIMIT, POST_ONLY_LIMIT):
         return True, ""
 
     exchange = ctx.exchange
@@ -255,8 +261,9 @@ async def _decide_and_execute_sell(
             "position": position,
         }
 
-    # Slippage guard for market sell orders
-    if config.get("take_profit_order_type", "market") == "market" and config.get("slippage_guard", False):
+    # Slippage guard for market sell orders (limit/post-only orders don't market-cross)
+    if resolve_execution_type(position, config, "take_profit_order_type") == MARKET \
+            and config.get("slippage_guard", False):
         proceed, guard_reason = await check_sell_slippage(exchange, product_id, position, config)
         if not proceed:
             logger.info(f"  🛡️ Slippage guard blocked sell: {guard_reason}")

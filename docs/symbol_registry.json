@@ -1747,6 +1747,7 @@
       "check_market_close_slippage",
       "get_position_ticker",
       "limit_close_position",
+      "set_execution_mode",
       "update_limit_close"
     ]
   },
@@ -2487,6 +2488,9 @@
   },
   "backend/app/schemas/position.py": {
     "classes": {
+      "PendingOrderSummary": [
+        "from_pending"
+      ],
       "TradeResponse": [
         "trade_type_display"
       ]
@@ -3110,6 +3114,7 @@
         "__init__",
         "_cancel_and_replace_order",
         "_check_bid_fallback",
+        "_check_post_only_reprice",
         "_get_bot_name",
         "_process_order_completion",
         "_process_partial_fills",
@@ -4106,6 +4111,13 @@
       "execute_buy",
       "execute_buy_close_short",
       "execute_limit_buy"
+    ]
+  },
+  "backend/app/trading_engine/execution_mode.py": {
+    "classes": {},
+    "functions": [
+      "passive_limit_price",
+      "resolve_execution_type"
     ]
   },
   "backend/app/trading_engine/fill_reconciler.py": {

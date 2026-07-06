@@ -369,6 +369,7 @@ class ByBitAdapter(ExchangeClient):
         limit_price: float,
         size: Optional[str] = None,
         funds: Optional[str] = None,
+        post_only: bool = False,  # accepted for interface parity; maker-only only meaningful on Coinbase
     ) -> Dict[str, Any]:
         symbol = to_bybit_symbol(product_id)
 
