@@ -22,6 +22,7 @@ import {
   CheckCircle,
   Shield,
   Percent,
+  ExternalLink,
 } from 'lucide-react'
 import { useAccount, Account, getChainName } from '../../contexts/AccountContext'
 import { accountApi, api, type FeeSummary } from '../../services/api'
@@ -638,6 +639,15 @@ function AccountRow({
               {!feeLoading && feeSummary && !feeSummary.available && (
                 <div className="text-xs text-slate-500">{feeSummary.reason || 'Fee tier unavailable'}</div>
               )}
+              <a
+                href="https://www.coinbase.com/advanced-fees"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 mt-1.5 text-xs text-blue-400 hover:text-blue-300"
+              >
+                Check fee tier on Coinbase
+                <ExternalLink className="w-3 h-3" />
+              </a>
             </div>
             )}
 
