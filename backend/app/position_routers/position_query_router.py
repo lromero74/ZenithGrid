@@ -21,7 +21,7 @@ from app.auth.dependencies import get_current_user
 from app.services.account_access import accessible_account_ids
 from app.services.portfolio_service import get_account_balances
 from app.schemas import AIBotLogResponse, AIOpinionLogResponse, PositionResponse, TradeResponse
-from app.schemas.position import LimitOrderDetails
+from app.schemas.position import LimitOrderDetails, PendingOrderSummary
 from app.constants import VALID_CATEGORIES
 from app.services.pnl_service import resolve_btc_usd_price
 
@@ -217,6 +217,19 @@ async def get_positions(
         for row in position_rows
     }
 
+    # Live limit orders (entry/safety/exit) per position, for the partial-fill UI.
+    pending_orders_map = {}
+    position_ids = [pos.id for pos in positions]
+    if position_ids:
+        pending_rows = await db.execute(
+            select(PendingOrder).where(
+                PendingOrder.position_id.in_(position_ids),
+                PendingOrder.status.in_(("pending", "partially_filled")),
+            )
+        )
+        for po in pending_rows.scalars().all():
+            pending_orders_map.setdefault(po.position_id, []).append(po)
+
     limit_order_ids = [
         pos.limit_close_order_id
         for pos in positions
@@ -255,6 +268,9 @@ async def get_positions(
         pos_response.trade_count = trade_count_map.get(pos.id, 0)
         pos_response.safety_orders_deployed = so_deployed_map.get(pos.id, 0)
         pos_response.pending_orders_count = pending_count_map.get(pos.id, 0)
+        pos_response.live_orders = [
+            PendingOrderSummary.from_pending(po) for po in pending_orders_map.get(pos.id, [])
+        ]
 
         # Set first/last buy prices for DCA reference
         first_buy_price, last_buy_price, first_buy_quote_amount = buy_price_map.get(pos.id, (None, None, None))

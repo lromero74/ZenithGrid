@@ -96,7 +96,8 @@ class TradingClient:
         else:
             raise ValueError(f"Unsupported quote currency: {quote_currency}")
 
-    async def buy_limit(self, product_id: str, limit_price: float, quote_amount: float) -> Dict[str, Any]:
+    async def buy_limit(self, product_id: str, limit_price: float, quote_amount: float,
+                        post_only: bool = False) -> Dict[str, Any]:
         """
         Buy base currency with quote currency using a limit order
 
@@ -104,15 +105,18 @@ class TradingClient:
             product_id: Trading pair (e.g., "ETH-BTC", "ADA-USD")
             limit_price: Limit price for the order
             quote_amount: Amount of quote currency to spend
+            post_only: True = maker-only (Coinbase rejects if it would cross)
 
         Returns:
             Order response from exchange
         """
         return await self.exchange.create_limit_order(
-            product_id=product_id, side="BUY", limit_price=limit_price, funds=str(quote_amount)
+            product_id=product_id, side="BUY", limit_price=limit_price, funds=str(quote_amount),
+            post_only=post_only,
         )
 
-    async def sell_limit(self, product_id: str, limit_price: float, base_amount: float) -> Dict[str, Any]:
+    async def sell_limit(self, product_id: str, limit_price: float, base_amount: float,
+                         post_only: bool = False) -> Dict[str, Any]:
         """
         Sell base currency for quote currency using a limit order
 
@@ -120,12 +124,14 @@ class TradingClient:
             product_id: Trading pair (e.g., "ETH-BTC", "ADA-USD")
             limit_price: Limit price for the order
             base_amount: Amount of base currency to sell
+            post_only: True = maker-only (Coinbase rejects if it would cross)
 
         Returns:
             Order response from exchange
         """
         return await self.exchange.create_limit_order(
-            product_id=product_id, side="SELL", limit_price=limit_price, size=str(base_amount)
+            product_id=product_id, side="SELL", limit_price=limit_price, size=str(base_amount),
+            post_only=post_only,
         )
 
     async def sell(self, product_id: str, base_amount: float) -> Dict[str, Any]:

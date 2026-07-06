@@ -5,6 +5,12 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.27.0] - 2026-07-06
+
+### Added
+- Post-only limit execution mode with a per-deal switch (Deals view): flip an individual deal between **Market** (immediate fill, taker) and **Post-Only limit** (maker-only, ~0.60% fee guaranteed, passive fills that never cross to the taker side). Switching a deal cancels any resting order so it re-places in the new mode. Nothing is changed automatically — every deal stays on Market until you toggle it, with a confirmation prompt.
+- Deals now show live limit-order status: which order it is (Entry / Safety #N / Exit), whether it rests on the **bid** or **ask**, whether it's post-only (maker), and its **partial-fill progress** (e.g. "42% filled") — matching how Coinbase surfaces partial fills.
+
 ## [v3.26.1] - 2026-07-06
 
 ### Added

@@ -599,7 +599,7 @@ class TestOrderDelegation:
 
         assert result["order_id"] == "lmt-1"
         mock.assert_called_once_with(
-            client._request, "BTC-USD", "BUY", 50000.0, "0.01", None, "gtd", end,
+            client._request, "BTC-USD", "BUY", 50000.0, "0.01", None, "gtd", end, post_only=False,
         )
 
     @pytest.mark.asyncio
@@ -612,7 +612,7 @@ class TestOrderDelegation:
             await client.create_limit_order("ETH-BTC", "SELL", limit_price=0.05)
 
         mock.assert_called_once_with(
-            client._request, "ETH-BTC", "SELL", 0.05, None, None, "gtc", None,
+            client._request, "ETH-BTC", "SELL", 0.05, None, None, "gtc", None, post_only=False,
         )
 
     @pytest.mark.asyncio

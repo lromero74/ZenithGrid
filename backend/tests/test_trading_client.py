@@ -209,7 +209,7 @@ class TestBuyLimit:
         result = await client.buy_limit("ETH-BTC", limit_price=0.035, quote_amount=0.01)
         assert result["order_id"] == "limit-345"
         exchange.create_limit_order.assert_awaited_once_with(
-            product_id="ETH-BTC", side="BUY", limit_price=0.035, funds="0.01"
+            product_id="ETH-BTC", side="BUY", limit_price=0.035, funds="0.01", post_only=False
         )
 
     @pytest.mark.asyncio
@@ -242,7 +242,7 @@ class TestSellLimit:
         result = await client.sell_limit("ETH-BTC", limit_price=0.04, base_amount=2.0)
         assert result["order_id"] == "limit-345"
         exchange.create_limit_order.assert_awaited_once_with(
-            product_id="ETH-BTC", side="SELL", limit_price=0.04, size="2.0"
+            product_id="ETH-BTC", side="SELL", limit_price=0.04, size="2.0", post_only=False
         )
 
     @pytest.mark.asyncio
@@ -459,7 +459,7 @@ class TestAdditionalEdgeCases:
         """Edge case: zero quote amount is still forwarded (exchange should reject)."""
         await client.buy_limit("ETH-BTC", limit_price=0.05, quote_amount=0.0)
         exchange.create_limit_order.assert_awaited_once_with(
-            product_id="ETH-BTC", side="BUY", limit_price=0.05, funds="0.0"
+            product_id="ETH-BTC", side="BUY", limit_price=0.05, funds="0.0", post_only=False
         )
 
     @pytest.mark.asyncio
@@ -467,7 +467,7 @@ class TestAdditionalEdgeCases:
         """Edge case: zero base amount is still forwarded (exchange should reject)."""
         await client.sell_limit("ETH-BTC", limit_price=0.05, base_amount=0.0)
         exchange.create_limit_order.assert_awaited_once_with(
-            product_id="ETH-BTC", side="SELL", limit_price=0.05, size="0.0"
+            product_id="ETH-BTC", side="SELL", limit_price=0.05, size="0.0", post_only=False
         )
 
     @pytest.mark.asyncio

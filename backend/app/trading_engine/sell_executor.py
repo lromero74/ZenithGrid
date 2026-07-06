@@ -12,6 +12,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.currency_utils import get_quote_currency
 from app.exchange_clients.base import ExchangeClient
+from app.trading_engine.execution_mode import (
+    LIMIT,
+    POST_ONLY_LIMIT,
+    passive_limit_price,
+    resolve_execution_type,
+)
 from app.models import Bot, PendingOrder, Position, Trade
 from app.product_precision import ensure_product_precision, get_base_precision
 from app.services.shutdown_manager import shutdown_manager
@@ -120,9 +126,15 @@ async def _try_limit_sell(
     position: Position,
     current_price: float,
     signal_data: Optional[Dict[str, Any]],
+    post_only: bool = False,
 ) -> Tuple[bool, Optional[Tuple[None, float, float]]]:
     """
-    Attempt to place a limit sell order at mark price.
+    Attempt to place a limit sell order.
+
+    Plain limit posts at the mark (mid); post_only_limit joins the best ask so
+    the order is maker-only (Coinbase rejects a cross), guaranteeing the maker
+    fee. On post_only with no ask available the position is left open to retry —
+    it never falls back to a taker/market cross.
 
     Gets the ticker to calculate the mark price (mid between bid/ask) and
     places a limit sell order. If successful, returns early result. If the
@@ -154,8 +166,15 @@ async def _try_limit_sell(
             ticker.get("best_ask", 0) or ticker.get("ask", 0)
         )
 
-        # Use mark price (mid-point) as limit price
-        if best_bid > 0 and best_ask > 0:
+        # Post-only joins the ask (maker-only); plain limit uses the mark (mid).
+        if post_only:
+            limit_price = passive_limit_price("SELL", ticker)
+            if limit_price is None:
+                logger.warning(
+                    f"  post_only_limit: no ask available for {product_id}; holding, will retry next cycle"
+                )
+                return True, (None, 0.0, 0.0)
+        elif best_bid > 0 and best_ask > 0:
             limit_price = (best_bid + best_ask) / 2
         else:
             # Fallback to current price if bid/ask not available
@@ -164,7 +183,10 @@ async def _try_limit_sell(
         # Use full position amount (execute_limit_sell will handle precision rounding)
         base_amount = position.total_base_acquired
 
-        logger.info(f"  Placing LIMIT close order @ {limit_price:.8f} (mark price)")
+        logger.info(
+            f"  Placing {'POST-ONLY ' if post_only else ''}LIMIT close order @ {limit_price:.8f} "
+            f"({'ask' if post_only else 'mark price'})"
+        )
 
         # Place limit order and return - position stays open until filled
         # Limit order placed; fill tracking handled by limit_order_monitor service
@@ -178,6 +200,7 @@ async def _try_limit_sell(
             base_amount=base_amount,
             limit_price=limit_price,
             signal_data=signal_data,
+            post_only=post_only,
         )
 
         # Return None trade since order is pending
@@ -388,6 +411,7 @@ async def execute_limit_sell(
     base_amount: float,
     limit_price: float,
     signal_data: Optional[Dict[str, Any]] = None,
+    post_only: bool = False,
 ) -> PendingOrder:
     """
     Place a limit sell order to close position and track it in pending_orders table
@@ -425,7 +449,8 @@ async def execute_limit_sell(
     order_id = None
     try:
         order_response = await trading_client.sell_limit(
-            product_id=product_id, limit_price=limit_price, base_amount=base_amount_rounded
+            product_id=product_id, limit_price=limit_price, base_amount=base_amount_rounded,
+            post_only=post_only,
         )
 
         # Check for PropGuard safety block
@@ -458,6 +483,7 @@ async def execute_limit_sell(
         trade_type="limit_close",
         status="pending",
         created_at=utcnow(),
+        is_post_only=post_only,
     )
 
     db.add(pending_order)
@@ -911,7 +937,8 @@ async def execute_sell(
     # Check if we should use a limit order for closing
     # Stop loss and trailing stop loss always use market orders (force_market=True)
     config: Dict = position.strategy_config_snapshot or {}
-    take_profit_order_type = config.get("take_profit_order_type", "market")
+    # Per-deal override wins over the frozen snapshot's take_profit_order_type.
+    take_profit_order_type = resolve_execution_type(position, config, "take_profit_order_type")
 
     # Paper trading cannot simulate pending limit orders -- always use market
     is_paper = (
@@ -920,8 +947,8 @@ async def execute_sell(
         and exchange.is_paper_trading()
     )
 
-    if take_profit_order_type == "limit" and not force_market and not is_paper:
-        # Try placing a limit sell order
+    if take_profit_order_type in (LIMIT, POST_ONLY_LIMIT) and not force_market and not is_paper:
+        # Try placing a limit sell order (post_only_limit joins the ask, maker-only)
         handled, result = await _try_limit_sell(
             db=db,
             exchange=exchange,
@@ -931,6 +958,7 @@ async def execute_sell(
             position=position,
             current_price=current_price,
             signal_data=signal_data,
+            post_only=(take_profit_order_type == POST_ONLY_LIMIT),
         )
 
         if handled:

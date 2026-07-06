@@ -147,6 +147,8 @@ export interface Position {
   closing_via_limit?: boolean;  // Whether position is closing via limit order
   limit_close_order_id?: string | null;  // Coinbase order ID for limit close
   limit_order_details?: LimitOrderDetails | null;  // Details of the limit close order
+  execution_override?: string | null;  // Per-deal execution mode ("market" | "post_only_limit" | null=bot default)
+  live_orders?: PendingOrderSummary[];  // Live limit orders (entry/safety/exit) with partial-fill info
   is_blacklisted?: boolean;  // Whether the coin is on the blacklist
   blacklist_reason?: string | null;  // Reason the coin is blacklisted
   coin_category?: string | null;  // Coin category (APPROVED/BORDERLINE/QUESTIONABLE/MEME/BLACKLISTED/null)
@@ -170,6 +172,18 @@ export interface LimitOrderDetails {
   fill_percentage: number;
   fills: LimitOrderFill[];
   status: string;  // "pending", "partially_filled", "filled", "canceled"
+}
+
+export interface PendingOrderSummary {
+  order_kind: string;      // "Entry" | "Safety #N" | "Exit"
+  side: string;            // "BUY" | "SELL"
+  resting_side: string;    // "bid" | "ask"
+  status: string;          // "pending" | "partially_filled"
+  is_post_only: boolean;
+  limit_price: number;
+  filled_base: number;
+  remaining_base: number;
+  fill_pct: number;        // 0..100
 }
 
 export interface LimitOrderFill {

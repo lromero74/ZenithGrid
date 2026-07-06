@@ -451,10 +451,13 @@ class TestGetPositions:
         finally:
             event.remove(sync_engine, "before_cursor_execute", _record)
 
+        # The trade/order COUNT aggregates must ride on a single position SELECT
+        # (no N+1). Identify that query by "trades" — the live-order DETAIL load
+        # (partial-fill UI) is a separate but still O(1) query on "pending_orders",
+        # which is intentional and must not be miscounted as an aggregate N+1.
         aggregate_statements = [
             statement for statement in statements
-            if statement.lstrip().startswith("select")
-            and ("trades" in statement or "pending_orders" in statement)
+            if statement.lstrip().startswith("select") and "trades" in statement
         ]
         assert len(aggregate_statements) == 1, "\n---\n".join(aggregate_statements)
 
