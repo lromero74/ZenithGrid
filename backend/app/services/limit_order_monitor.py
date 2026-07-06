@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.exchange_clients.base import ExchangeClient
 from app.models import PendingOrder, Position, Trade
+from app.trading_engine.execution_mode import passive_limit_price
 from app.services.pnl_service import calculate_realized_spot_profit
 from app.services.exit_provenance import record_exit_provenance
 from app.services.exchange_service import get_exchange_client_for_account
@@ -387,6 +388,93 @@ class LimitOrderMonitor:
             # creating a duplicate trade record.
             raise
 
+    async def _check_post_only_reprice(self, position: Position, pending_order: PendingOrder, order_data: dict):
+        """Reprice a stale post-only close order at the NEW touch (best ask).
+
+        Post-only orders are maker-guaranteed and never cross to the taker side.
+        When one sits unfilled past ``post_only_timeout_seconds`` we cancel-and-
+        replace it at the current best ask (still maker), up to
+        ``post_only_max_reprices`` chases — after that it's left resting rather
+        than crossing. Repricing is skipped if the new ask no longer clears the
+        profit floor (so we never chase profit away) or if partially filled.
+        """
+        try:
+            from app.models import Bot
+            from sqlalchemy import select
+
+            bot = (await self.db.execute(select(Bot).where(Bot.id == position.bot_id))).scalars().first()
+            bot_config = (bot.strategy_config if bot else {}) or {}
+            position_config = position.strategy_config_snapshot or {}
+
+            if not bot_config.get("limit_order_fallback_enabled", True):
+                return
+
+            timeout_seconds = bot_config.get("post_only_timeout_seconds", 45)
+            max_reprices = bot_config.get("post_only_max_reprices", 5)
+
+            # Never disturb a partially-filled order.
+            if float(order_data.get("filled_size") or 0) > 0:
+                return
+
+            time_elapsed = (utcnow() - pending_order.created_at).total_seconds()
+            if time_elapsed < timeout_seconds:
+                return
+
+            if (pending_order.reprice_count or 0) >= max_reprices:
+                logger.info(
+                    f"Position {position.id}: post-only reprice cap ({max_reprices}) reached "
+                    f"- leaving order resting (never crossing to taker)"
+                )
+                return
+
+            # New touch: a close (SELL) rests at the best ask.
+            ticker = await self.exchange.get_ticker(position.product_id)
+            new_price = passive_limit_price("SELL", ticker)
+            if new_price is None:
+                logger.warning(f"Position {position.id}: no ask for post-only reprice; will retry")
+                return
+
+            # Don't churn if the touch hasn't moved.
+            if abs(new_price - (pending_order.limit_price or 0)) < 1e-12:
+                return
+
+            # Don't chase profit away: only reprice if the new ask still clears the floor.
+            min_profit_pct = position_config.get("min_profit_for_conditions")
+            if min_profit_pct is None:
+                min_profit_pct = position_config.get(
+                    "take_profit_percentage", bot_config.get("min_profit_threshold_pct", 0.5)
+                )
+            spent = position.total_quote_spent or 0
+            profit_pct = ((position.total_base_acquired * new_price - spent) / spent * 100) if spent > 0 else 0
+            if profit_pct < min_profit_pct:
+                logger.info(
+                    f"Position {position.id}: new ask {new_price:.8f} profit {profit_pct:.2f}% "
+                    f"< floor {min_profit_pct}% - leaving post-only order resting"
+                )
+                return
+
+            from app.product_precision import format_quote_amount_for_product
+            formatted = format_quote_amount_for_product(new_price, position.product_id)
+            try:
+                edit_result = await self.exchange.edit_order(order_id=pending_order.order_id, price=formatted)
+                if edit_result.get("error_response"):
+                    raise Exception(edit_result["error_response"].get("message", "edit failed"))
+            except Exception as edit_err:
+                # edit_order can't be used (e.g. would cross); log and retry next cycle.
+                logger.warning(f"Position {position.id}: post-only reprice edit failed: {edit_err}")
+                return
+
+            pending_order.limit_price = new_price
+            pending_order.reprice_count = (pending_order.reprice_count or 0) + 1
+            pending_order.created_at = utcnow()  # restart the timeout window
+            await self.db.commit()
+            logger.info(
+                f"🔁 Position {position.id}: post-only close repriced to ask {new_price:.8f} "
+                f"(chase {pending_order.reprice_count}/{max_reprices}, still maker)"
+            )
+        except Exception as e:
+            logger.error(f"Position {position.id}: post-only reprice error: {e}")
+
     async def _check_bid_fallback(self, position: Position, pending_order: PendingOrder, order_data: dict):
         """
         Check if limit order has been pending too long and should fall back to bid price
@@ -405,6 +493,11 @@ class LimitOrderMonitor:
                     f"Position {position.id}: Skipping bid fallback for manual order "
                     f"(time_in_force={pending_order.time_in_force})"
                 )
+                return
+            # Post-only orders MUST NOT fall back to the bid (that crosses ->
+            # taker, defeating the maker guarantee). Reprice at the new touch.
+            if pending_order.is_post_only:
+                await self._check_post_only_reprice(position, pending_order, order_data)
                 return
             # Get bot configuration for timeout and profit threshold
             from app.models import Bot

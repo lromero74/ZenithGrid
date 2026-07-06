@@ -551,6 +551,7 @@ class PropGuardClient(ExchangeClient):
         limit_price: float,
         size: Optional[str] = None,
         funds: Optional[str] = None,
+        post_only: bool = False,
     ) -> Dict[str, Any]:
         async with _get_account_lock(self._account_id):
             block_reason = await self._preflight_check(product_id)
@@ -574,6 +575,7 @@ class PropGuardClient(ExchangeClient):
                 limit_price=limit_price,
                 size=size,
                 funds=funds,
+                post_only=post_only,
             )
 
     # ==========================================================

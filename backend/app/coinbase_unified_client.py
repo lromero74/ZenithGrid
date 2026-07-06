@@ -351,10 +351,15 @@ class CoinbaseClient:
         funds: Optional[str] = None,
         time_in_force: str = "gtc",
         end_time: Optional[datetime] = None,
+        post_only: bool = False,
     ) -> Dict[str, Any]:
-        """Create a limit order with configurable time-in-force (GTC or GTD)"""
+        """Create a limit order with configurable time-in-force (GTC or GTD).
+
+        post_only=True makes it maker-only (Coinbase rejects if it would cross).
+        """
         result = await order_api.create_limit_order(
-            self._request, product_id, side, limit_price, size, funds, time_in_force, end_time
+            self._request, product_id, side, limit_price, size, funds, time_in_force, end_time,
+            post_only=post_only,
         )
         return self._audit_order(result, side=side, product_id=product_id,
                                  order_type="limit", size=size, funds=funds,

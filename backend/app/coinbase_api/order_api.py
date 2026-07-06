@@ -68,6 +68,7 @@ async def create_limit_order(
     funds: Optional[str] = None,  # Amount of quote currency (e.g., BTC) to spend
     time_in_force: str = "gtc",  # "gtc" (Good 'til Cancelled) or "gtd" (Good 'til Date)
     end_time: Optional[datetime] = None,  # Required for GTD orders
+    post_only: bool = False,  # True = maker-only (Coinbase rejects if it would cross)
 ) -> Dict[str, Any]:
     """
     Create a limit order with configurable time-in-force
@@ -98,7 +99,7 @@ async def create_limit_order(
             "limit_limit_gtd": {
                 "limit_price": formatted_limit_price,
                 "end_time": end_time_str,
-                "post_only": False  # Allow immediate partial fills
+                "post_only": post_only
             }
         }
         config_key = "limit_limit_gtd"
@@ -107,7 +108,7 @@ async def create_limit_order(
         order_config = {
             "limit_limit_gtc": {
                 "limit_price": formatted_limit_price,
-                "post_only": False  # Allow immediate partial fills
+                "post_only": post_only
             }
         }
         config_key = "limit_limit_gtc"

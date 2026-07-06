@@ -204,8 +204,9 @@ class CoinbaseAdapter(ExchangeClient):
         funds: Optional[str] = None,
         time_in_force: str = "gtc",
         end_time: Optional[datetime] = None,
+        post_only: bool = False,
     ) -> Dict[str, Any]:
-        """Create a limit order."""
+        """Create a limit order. post_only=True is maker-only (Coinbase rejects a cross)."""
         return await self._client.create_limit_order(
             product_id=product_id,
             side=side,
@@ -214,6 +215,7 @@ class CoinbaseAdapter(ExchangeClient):
             funds=funds,
             time_in_force=time_in_force,
             end_time=end_time,
+            post_only=post_only,
         )
 
     async def get_order(self, order_id: str) -> Dict[str, Any]:

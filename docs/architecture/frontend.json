@@ -159,7 +159,11 @@
       },
       {
         "file": "pages/positions/components/PositionCard.tsx",
-        "purpose": "Individual position display with P&L and actions; closed deals expose durable exit provenance (manual/automatic source, trigger, process role, hostname, and exchange order ID). Renders AIReasoningExpander and accepts optional forceCardLayout?: boolean for tiled grid view."
+        "purpose": "Individual position display with P&L and actions; closed deals expose durable exit provenance (manual/automatic source, trigger, process role, hostname, and exchange order ID). Renders AIReasoningExpander and accepts optional forceCardLayout?: boolean for tiled grid view. v3.27.0: renders ExecutionModeToggle for open positions and a live limit-order status block (order kind, resting bid/ask side, post-only badge, partial-fill %) sourced from Position.live_orders."
+      },
+      {
+        "file": "pages/positions/components/ExecutionModeToggle.tsx",
+        "purpose": "v3.27.0: per-deal Market / Post-Only execution mode switch rendered on PositionCard. Uses useConfirm to confirm the mode change (switching away from a resting post-only order cancels it), calls POST /positions/{id}/execution-mode via positionsApi, and invalidates the ['positions'] query on success."
       },
       {
         "file": "pages/positions/components/AIReasoningExpander.tsx",
@@ -915,7 +919,7 @@
       },
       {
         "name": "positionsApi",
-        "purpose": "Position CRUD, trades, AI logs, settings, budget resize; getAll default limit raised to 500; panicSellSendMfa(), panicSell(), panicSellStatus() added for emergency liquidation flow; getAIOpinion(id) fetches the most recent AIOpinionLog row (with tool_calls[]) for a position"
+        "purpose": "Position CRUD, trades, AI logs, settings, budget resize; getAll default limit raised to 500; panicSellSendMfa(), panicSell(), panicSellStatus() added for emergency liquidation flow; getAIOpinion(id) fetches the most recent AIOpinionLog row (with tool_calls[]) for a position. v3.27.0 adds setExecutionMode(id, mode: 'market' | 'post_only_limit') -> Position (POST /positions/{id}/execution-mode), backing ExecutionModeToggle."
       },
       {
         "name": "tradesApi",
@@ -1053,9 +1057,10 @@
     "file": "types/index.ts",
     "categories": {
       "position": [
-        "Position (includes coin_category?: string | null populated from blacklist reason prefix)",
+        "Position (includes coin_category?: string | null populated from blacklist reason prefix; v3.27.0 gains execution_override?: 'market' | 'post_only_limit' | null and live_orders?: PendingOrderSummary[])",
         "LimitOrderDetails",
         "LimitOrderFill",
+        "PendingOrderSummary (order_kind, side, resting_side, status, is_post_only, fill_pct) — added v3.27.0, mirrors backend schemas/position.py PendingOrderSummary",
         "Trade",
         "Signal",
         "AIBotLog",

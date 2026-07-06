@@ -13,6 +13,7 @@ import {
 } from '../../../components/positions'
 import { GridVisualizer } from '../../../components/trading/GridVisualizer'
 import { AIReasoningExpander } from './AIReasoningExpander'
+import { ExecutionModeToggle } from './ExecutionModeToggle'
 import { api, botsApi } from '../../../services/api'
 import { useConfirm } from '../../../contexts/ConfirmContext'
 import { useNotifications } from '../../../contexts/NotificationContext'
@@ -327,10 +328,26 @@ export const PositionCard = memo(function PositionCard({
                   );
                 })()}
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 flex-wrap">
                 <div className="text-[10px] text-slate-400">{bot?.account_name || 'Exchange Account'}</div>
-                {/* Limit Close Status Badge */}
-                {position.closing_via_limit && position.limit_order_details && (
+                <ExecutionModeToggle position={position} />
+                {/* Live limit orders with partial-fill status (entry / safety / exit) */}
+                {(position.live_orders ?? []).map((po, i) => (
+                  <div
+                    key={i}
+                    title={`${po.order_kind} limit @ ${po.limit_price} resting on ${po.resting_side}`
+                      + `${po.is_post_only ? ' (post-only, maker)' : ''}`}
+                    className={`px-2 py-0.5 rounded text-[10px] font-medium ${po.status === 'partially_filled'
+                      ? 'bg-amber-500/20 text-amber-400' : 'bg-blue-500/20 text-blue-400'}`}
+                  >
+                    {po.order_kind}{' '}
+                    {po.status === 'partially_filled' ? `${po.fill_pct.toFixed(0)}% filled` : 'resting'}
+                    {' · '}{po.resting_side}{po.is_post_only ? ' · maker' : ''}
+                  </div>
+                ))}
+                {/* Legacy fallback badge when pending-order detail isn't present */}
+                {(!position.live_orders || position.live_orders.length === 0)
+                  && position.closing_via_limit && position.limit_order_details && (
                   <div className="bg-blue-500/20 text-blue-400 px-2 py-0.5 rounded text-[10px] font-medium">
                     Limit Close {position.limit_order_details.fill_percentage > 0 ? `${position.limit_order_details.fill_percentage.toFixed(0)}%` : 'Pending'}
                   </div>
