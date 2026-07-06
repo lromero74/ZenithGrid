@@ -375,6 +375,14 @@ class CoinbaseClient:
         data = {"order_ids": order_ids}
         return await self._request("POST", "/api/v3/brokerage/orders/batch_cancel", data=data)
 
+    async def get_transaction_summary(self) -> Dict[str, Any]:
+        """Fetch the account's fee summary: trailing 30-day volume and current
+        maker/taker fee tier (Coinbase Advanced Trade `transaction_summary`).
+
+        The tier recalculates hourly on Coinbase's side, so callers should cache.
+        """
+        return await self._request("GET", "/api/v3/brokerage/transaction_summary")
+
     async def edit_order(
         self, order_id: str, price: Optional[str] = None, size: Optional[str] = None
     ) -> Dict[str, Any]:
