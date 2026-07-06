@@ -13,7 +13,7 @@
     {
       "file": "routers/accounts_query_router.py",
       "prefix": "/api/accounts",
-      "purpose": "Read-only endpoints for trading accounts: listings, individual retrieval, portfolio/balance/bot queries, settings reads (auto-buy, rebalance, dust sweep, perps). v2.164.6 adds GET /{account_id}/account-value-summary (fast totals for the dashboard/header, backed by account_value_summary_service) and an include_details query flag on GET /{account_id}/portfolio that returns totals only when false. v2.165.0 adds GET /{account_id}/speculative-bucket returning the speculative bucket snapshot (bucket_usd, used_usd, remaining_usd, utilization_pct, open_speculative_positions, speculative_allocation_pct) via speculative_bucket_service.get_speculative_bucket_info for the dashboard bucket card. v2.166.0 adds GET /{account_id}/speculative-weights/proposals (owner-only) which returns the user's SpeculativeWeightsProposal history in reverse-chronological order, capped at 200 rows, powering the Settings weights-history table. Request/response schemas come from app.schemas.accounts; TTL caches for live Coinbase API calls come from app.services.account_cache (both extracted from this file in v2.164.2 to break the cross-router import)."
+      "purpose": "Read-only endpoints for trading accounts: listings, individual retrieval, portfolio/balance/bot queries, settings reads (auto-buy, rebalance, dust sweep, perps). v2.164.6 adds GET /{account_id}/account-value-summary (fast totals for the dashboard/header, backed by account_value_summary_service) and an include_details query flag on GET /{account_id}/portfolio that returns totals only when false. v2.165.0 adds GET /{account_id}/speculative-bucket returning the speculative bucket snapshot (bucket_usd, used_usd, remaining_usd, utilization_pct, open_speculative_positions, speculative_allocation_pct) via speculative_bucket_service.get_speculative_bucket_info for the dashboard bucket card. v2.166.0 adds GET /{account_id}/speculative-weights/proposals (owner-only) which returns the user's SpeculativeWeightsProposal history in reverse-chronological order, capped at 200 rows, powering the Settings weights-history table. Request/response schemas come from app.schemas.accounts; TTL caches for live Coinbase API calls come from app.services.account_cache (both extracted from this file in v2.164.2 to break the cross-router import). v3.26.0 adds GET /{account_id}/fee-summary (auth via get_current_user, scoped via accessible_accounts_filter) returning {available, volume_30d, fees_30d, tier, maker_rate, taker_rate} from fee_summary_service.get_fee_summary_for_account, backing the Coinbase account exchange-fees badge."
     },
     {
       "file": "routers/accounts_mutation_router.py",
@@ -1473,6 +1473,11 @@
       "type": "analysis"
     },
     {
+      "file": "services/fee_summary_service.py",
+      "purpose": "get_fee_summary_for_account(account) returns the trailing 30-day trade volume and Coinbase maker/taker fee tier for an account, calling CoinbaseClient.get_transaction_summary() and caching the result in-memory per account_id for 1 hour. clear_fee_summary_cache() resets the cache (used by tests). Backs the accounts_query_router fee-summary endpoint and the AccountRow exchange-fees badge. Added in v3.26.0.",
+      "type": "analysis"
+    },
+    {
       "file": "services/friend_notifications.py",
       "purpose": "Real-time WebSocket notifications for friend events",
       "type": "infrastructure"
@@ -1771,7 +1776,7 @@
     "implementations": [
       {
         "file": "exchange_clients/coinbase_adapter.py",
-        "purpose": "Wraps CoinbaseClient to implement ExchangeClient interface"
+        "purpose": "Wraps CoinbaseClient to implement ExchangeClient interface. v3.26.0 adds get_transaction_summary() passthrough to the underlying CoinbaseClient for the fee-tier badge."
       },
       {
         "file": "exchange_clients/paper_trading_client.py",
@@ -1837,7 +1842,7 @@
         "purpose": "Public (no-auth) market data endpoints for paper trading and fallback; includes PublicMarketDataClient"
       }
     ],
-    "unified_client": "coinbase_unified_client.py (CoinbaseClient wrapper coordinating all API modules with CircuitBreaker)"
+    "unified_client": "coinbase_unified_client.py (CoinbaseClient wrapper coordinating all API modules with CircuitBreaker). v3.26.0 adds get_transaction_summary() calling Coinbase Advanced Trade GET /api/v3/brokerage/transaction_summary for the account fee-tier badge."
   },
   "strategies": [
     {

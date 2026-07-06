@@ -5,6 +5,11 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.26.0] - 2026-07-06
+
+### Added
+- Exchange fee tier is now shown on each live Coinbase account (expand the account under Accounts): current pricing tier, maker/taker rates, and trailing 30-day trading volume — pulled live from Coinbase and cached hourly. This is the figure that drives the fee-adjusted take-profit floor, so it's now visible right where you manage accounts.
+
 ## [v3.25.2] - 2026-07-03
 
 ### Fixed

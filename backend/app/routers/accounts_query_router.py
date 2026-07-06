@@ -36,6 +36,7 @@ from app.services.account_responses import RebalanceSettingsResponse, build_reba
 from app.services.account_service import get_portfolio_for_account
 from app.services.account_value_summary_service import get_account_value_summary
 from app.services.exchange_service import get_coinbase_for_account
+from app.services.fee_summary_service import get_fee_summary_for_account
 
 logger = logging.getLogger(__name__)
 
@@ -264,6 +265,31 @@ async def get_default_account(
     except Exception as e:
         logger.error(f"Error getting default account: {e}")
         raise HTTPException(status_code=500, detail="An internal error occurred")
+
+
+@router.get("/{account_id}/fee-summary")
+async def get_account_fee_summary(
+    account_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Trailing 30-day volume + current maker/taker fee tier for a live Coinbase
+    account. Drives the fee-adjusted take-profit floor, so the UI surfaces it."""
+    account = (await db.execute(
+        select(Account).where(
+            Account.id == account_id,
+            accessible_accounts_filter(current_user.id),
+        )
+    )).scalar_one_or_none()
+    if not account:
+        raise HTTPException(status_code=404, detail=f"Account {account_id} not found")
+    try:
+        return await get_fee_summary_for_account(account)
+    except AppError:
+        raise
+    except Exception as e:
+        logger.warning(f"Fee summary fetch failed for account {account_id}: {e}")
+        return {"available": False, "reason": "Fee summary temporarily unavailable"}
 
 
 @router.get("/{account_id}", response_model=AccountResponse)
