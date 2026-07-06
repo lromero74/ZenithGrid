@@ -392,7 +392,19 @@ export const monitorApi = {
   stop: () => api.post<{ message: string }>('/monitor/stop').then((res) => res.data),
 };
 
+export interface FeeSummary {
+  available: boolean
+  reason?: string
+  volume_30d?: number
+  fees_30d?: number
+  tier?: string | null
+  maker_rate?: number
+  taker_rate?: number
+}
+
 export const accountApi = {
+  getFeeSummary: (accountId: number) =>
+    api.get<FeeSummary>(`/accounts/${accountId}/fee-summary`).then((res) => res.data),
   getBalances: (accountId?: number) => {
     const params = accountId ? { account_id: accountId } : {}
     return api.get<Balances>('/account/balances', { params }).then((res) => res.data)

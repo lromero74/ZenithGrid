@@ -627,6 +627,7 @@
         "get_product_book",
         "get_product_stats",
         "get_ticker",
+        "get_transaction_summary",
         "get_usd_balance",
         "get_usdc_balance",
         "get_usdt_balance",
@@ -929,6 +930,7 @@
         "get_product_book",
         "get_product_stats",
         "get_ticker",
+        "get_transaction_summary",
         "get_usd_balance",
         "get_usdc_balance",
         "get_usdt_balance",
@@ -1946,6 +1948,7 @@
       "_compute_allocation",
       "get_account",
       "get_account_bots",
+      "get_account_fee_summary",
       "get_account_portfolio",
       "get_account_value_summary_route",
       "get_auto_buy_settings",
@@ -2973,6 +2976,14 @@
       "normalize_monthly_to_period",
       "normalize_to_monthly",
       "recalculate_goal_target"
+    ]
+  },
+  "backend/app/services/fee_summary_service.py": {
+    "classes": {},
+    "functions": [
+      "_normalize",
+      "clear_fee_summary_cache",
+      "get_fee_summary_for_account"
     ]
   },
   "backend/app/services/friend_notifications.py": {
