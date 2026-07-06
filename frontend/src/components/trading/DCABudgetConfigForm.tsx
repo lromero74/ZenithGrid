@@ -522,6 +522,7 @@ function DCABudgetConfigForm({
             >
               <option value="market">Market (instant fill)</option>
               <option value="limit">Limit (at current price)</option>
+              <option value="post_only_limit">Post-Only Limit (maker ~0.60%, joins the bid)</option>
             </select>
           </div>
         </div>
@@ -762,6 +763,7 @@ function DCABudgetConfigForm({
             >
               <option value="market">Market (instant fill)</option>
               <option value="limit">Limit (at current price)</option>
+              <option value="post_only_limit">Post-Only Limit (maker ~0.60%, joins the bid)</option>
             </select>
           </div>
         </div>
@@ -882,6 +884,7 @@ function DCABudgetConfigForm({
             >
               <option value="market">Market (instant fill)</option>
               <option value="limit">Limit (at mark price)</option>
+              <option value="post_only_limit">Post-Only Limit (maker ~0.60%, joins the ask)</option>
             </select>
           </div>
 
