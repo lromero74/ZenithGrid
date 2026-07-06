@@ -228,6 +228,10 @@ class CoinbaseAdapter(ExchangeClient):
         """Cancel multiple orders in a single batch API call."""
         return await self._client.cancel_orders(order_ids)
 
+    async def get_transaction_summary(self) -> Dict[str, Any]:
+        """Fetch the account's 30-day volume + maker/taker fee tier."""
+        return await self._client.get_transaction_summary()
+
     async def edit_order(
         self, order_id: str, price: Optional[str] = None, size: Optional[str] = None
     ) -> Dict[str, Any]:

@@ -450,8 +450,8 @@
         "purpose": "Header dropdown for switching accounts"
       },
       {
-        "file": "components/AccountsManagement.tsx",
-        "purpose": "Account CRUD (CEX/DEX/Prop Firm)"
+        "file": "components/account/AccountsManagement.tsx",
+        "purpose": "Account CRUD (CEX/DEX/Prop Firm). v3.26.0: the AccountRow subcomponent shows an 'Exchange Fees' badge (tier, maker/taker %, trailing 30-day volume) for live Coinbase accounts when the row is expanded, lazily fetching via accountApi.getFeeSummary() on first expand."
       },
       {
         "file": "components/AddAccountModal.tsx",
@@ -939,7 +939,7 @@
       },
       {
         "name": "accountApi",
-        "purpose": "Balances, aggregate value, portfolio conversion. v2.167.9: getAggregateValue(accountId?) accepts an optional account id and forwards it as the account_id query param so callers can scope the aggregate/market-budget response to a specific account."
+        "purpose": "Balances, aggregate value, portfolio conversion. v2.167.9: getAggregateValue(accountId?) accepts an optional account id and forwards it as the account_id query param so callers can scope the aggregate/market-budget response to a specific account. v3.26.0 adds getFeeSummary(accountId) -> FeeSummary (GET /accounts/{id}/fee-summary), returning {available, volume_30d, fees_30d, tier, maker_rate, taker_rate} for the Coinbase exchange-fees badge; FeeSummary type is exported from api.ts."
       },
       {
         "name": "statusApi",

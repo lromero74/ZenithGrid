@@ -21,9 +21,10 @@ import {
   Link2,
   CheckCircle,
   Shield,
+  Percent,
 } from 'lucide-react'
 import { useAccount, Account, getChainName } from '../../contexts/AccountContext'
-import { accountApi, api } from '../../services/api'
+import { accountApi, api, type FeeSummary } from '../../services/api'
 import { useConfirm } from '../../contexts/ConfirmContext'
 import { useNotifications } from '../../contexts/NotificationContext'
 import { useAuth } from '../../contexts/AuthContext'
@@ -437,9 +438,25 @@ function AccountRow({
 }: AccountRowProps) {
   const [linking, setLinking] = useState(false)
   const [perpsError, setPerpsError] = useState<string | null>(null)
+  const [feeSummary, setFeeSummary] = useState<FeeSummary | null>(null)
+  const [feeLoading, setFeeLoading] = useState(false)
 
   const isCex = account.type === 'cex'
   const hasPerps = Boolean(account.perps_portfolio_uuid)
+  const isLiveCoinbase = isCex && (!account.exchange || account.exchange === 'coinbase') && !account.is_paper_trading
+
+  // Lazily fetch the exchange fee tier when the row is expanded (backend caches
+  // it for an hour, so this is at most one Coinbase call per account per hour).
+  useEffect(() => {
+    if (!isExpanded || !isLiveCoinbase || feeSummary) return
+    let cancelled = false
+    setFeeLoading(true)
+    accountApi.getFeeSummary(account.id)
+      .then((s) => { if (!cancelled) setFeeSummary(s) })
+      .catch(() => { if (!cancelled) setFeeSummary({ available: false, reason: 'Fee tier unavailable' }) })
+      .finally(() => { if (!cancelled) setFeeLoading(false) })
+    return () => { cancelled = true }
+  }, [isExpanded, isLiveCoinbase, account.id, feeSummary])
 
   const handleLinkPerps = async () => {
     setLinking(true)
@@ -597,6 +614,33 @@ function AccountRow({
       {isCex && isExpanded && (
         <div className="px-4 pb-3">
           <div className="ml-10 space-y-3">
+            {/* Exchange fee tier — drives the fee-adjusted take-profit floor */}
+            {isLiveCoinbase && (
+            <div className="p-3 bg-slate-900/50 rounded-lg border border-slate-700/50">
+              <div className="flex items-center gap-2 mb-1">
+                <Percent className="w-4 h-4 text-blue-400" />
+                <span className="text-sm font-medium text-white">Exchange Fees</span>
+              </div>
+              {feeLoading && <div className="text-xs text-slate-400">Loading fee tier…</div>}
+              {!feeLoading && feeSummary?.available && (
+                <div className="space-y-0.5 text-xs">
+                  <div className="text-slate-300">
+                    Tier <span className="font-medium text-white">{feeSummary.tier}</span>
+                    {' · '}Maker <span className="text-green-400">{((feeSummary.maker_rate ?? 0) * 100).toFixed(2)}%</span>
+                    {' / '}Taker <span className="text-amber-400">{((feeSummary.taker_rate ?? 0) * 100).toFixed(2)}%</span>
+                  </div>
+                  <div className="text-slate-400">
+                    30-day volume ${(feeSummary.volume_30d ?? 0).toLocaleString(undefined, { maximumFractionDigits: 0 })}
+                    {' · '}fees ${(feeSummary.fees_30d ?? 0).toFixed(2)}
+                  </div>
+                </div>
+              )}
+              {!feeLoading && feeSummary && !feeSummary.available && (
+                <div className="text-xs text-slate-500">{feeSummary.reason || 'Fee tier unavailable'}</div>
+              )}
+            </div>
+            )}
+
             {/* Perpetual Futures (Coinbase INTX only) */}
             {(!account.exchange || account.exchange === 'coinbase') && (
             <div className="p-3 bg-slate-900/50 rounded-lg border border-slate-700/50">
