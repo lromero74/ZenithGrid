@@ -532,10 +532,14 @@ async def execute_buy(
                 ticker = await exchange.get_ticker(product_id)
                 limit_price = passive_limit_price("BUY", ticker)
                 if limit_price is None:
-                    logger.warning(
-                        f"  post_only_limit: no bid available for {product_id}; skipping buy this cycle"
+                    # No bid to rest a maker buy on. We must NOT return None here:
+                    # the caller treats None as "limit order placed (pending fill)"
+                    # and would leave a brand-new position open+empty forever (and
+                    # blocking future entries via the concurrent-deal cap). Raise so
+                    # the caller marks a new position failed / a DCA skip continues.
+                    raise ValueError(
+                        f"post_only_limit: no bid available for {product_id} to place a maker buy"
                     )
-                    return None
             else:
                 limit_price = current_price
             label = "base" if is_base_order else "DCA"

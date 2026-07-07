@@ -14,6 +14,7 @@ from typing import Optional
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from jose import JWTError, jwt
+from jose.exceptions import ExpiredSignatureError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -39,7 +40,13 @@ def decode_token(token: str) -> dict:
         )
         return payload
     except JWTError as e:
-        logger.warning(f"JWT decode error: {e}")
+        if isinstance(e, ExpiredSignatureError):
+            # Routine: access tokens expire by design and the client silently
+            # refreshes. Debug-level so it doesn't masquerade as a real error.
+            logger.debug("JWT expired (client will refresh)")
+        else:
+            # Malformed / bad-signature token — unexpected, possibly malicious.
+            logger.warning(f"JWT decode error: {e}")
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid or expired token",
