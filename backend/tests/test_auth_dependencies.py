@@ -80,6 +80,28 @@ class TestDecodeToken:
             decode_token("not.a.valid.jwt")
         assert exc_info.value.status_code == 401
 
+    def test_expired_token_logged_at_debug_not_warning(self, mock_settings, caplog):
+        """Routine token expiry must NOT log at warning (it's expected — client refreshes)."""
+        import logging
+        token = _make_token({"sub": "1", "type": "access", "exp": utcnow() - timedelta(hours=1)})
+        with caplog.at_level(logging.DEBUG, logger="app.auth.dependencies"):
+            with pytest.raises(HTTPException):
+                decode_token(token)
+        warnings = [r for r in caplog.records if r.levelno >= logging.WARNING]
+        assert not warnings, f"expired token should not warn, got: {[r.message for r in warnings]}"
+        assert any("expired" in r.message.lower() for r in caplog.records)
+
+    def test_invalid_signature_logged_at_warning(self, mock_settings, caplog):
+        """A bad-signature (non-expiry) token IS suspicious — keep it at warning."""
+        import logging
+        token = _make_token({"sub": "1", "type": "access", "exp": utcnow() + timedelta(hours=1)},
+                            secret="wrong-secret")
+        with caplog.at_level(logging.DEBUG, logger="app.auth.dependencies"):
+            with pytest.raises(HTTPException):
+                decode_token(token)
+        assert any(r.levelno >= logging.WARNING and "JWT decode error" in r.message
+                   for r in caplog.records)
+
 
 # ---------------------------------------------------------------------------
 # check_token_revocation

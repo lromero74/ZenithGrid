@@ -5,6 +5,12 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.27.2] - 2026-07-06
+
+### Fixed
+- Post-Only Limit base orders no longer risk leaving an empty, stuck deal open when there's momentarily no bid to rest a maker buy on. The order is now cleanly aborted (a new deal is marked failed and retried on the next signal; a safety-order skip just continues) instead of silently creating a zero-fill open position that would also block future entries.
+- Routine login-token expiry is no longer logged as an error. The app transparently refreshes expired access tokens, so that's now debug-level instead of cluttering the logs with benign "Signature has expired" messages. Genuinely malformed or bad-signature tokens are still logged as warnings.
+
 ## [v3.27.1] - 2026-07-06
 
 ### Added
