@@ -153,6 +153,27 @@ async def force_close_position(
     except HTTPException:
         raise
     except Exception as e:
+        # Coinbase puts a market into "limit only mode" ahead of a delisting/
+        # suspension, where MARKET orders are rejected with a 400. Surface a
+        # clear, actionable message instead of a generic 500 so the user knows
+        # to use a limit close rather than thinking the app is broken.
+        body = ""
+        resp = getattr(e, "response", None)
+        if resp is not None:
+            try:
+                body = resp.text or ""
+            except Exception:
+                body = ""
+        if "limit only" in (str(e) + body).lower():
+            logger.warning(
+                f"Position {position_id}: market close rejected — orderbook is limit-only "
+                f"(common before a delisting)"
+            )
+            raise HTTPException(
+                status_code=409,
+                detail="This market is in limit-only mode (common before a delisting) — "
+                       "market orders aren't accepted. Use 'Limit Close' to sell this position.",
+            )
         logger.error(f"Error force-closing position {position_id}: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail="An internal error occurred")
 
