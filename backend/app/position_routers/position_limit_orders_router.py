@@ -27,6 +27,7 @@ from app.auth.dependencies import get_current_user, require_permission, Perm
 from app.trading_engine.execution_mode import MARKET, POST_ONLY_LIMIT
 from app.services.account_access import manager_account_ids
 from app.services.exchange_service import get_exchange_client_for_account
+from app.services.limit_close_service import place_limit_close
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -90,85 +91,19 @@ async def limit_close_position(
         # _exchange_for_position docstring.
         exchange = await _exchange_for_position(db, position)
 
-        # Round size to proper precision using product precision data
-        from decimal import Decimal
-
-        from app.order_validation import get_product_minimums
-
-        minimums = await get_product_minimums(exchange, position.product_id)
-        base_increment = Decimal(minimums.get('base_increment', '0.00000001'))
-        total_base = Decimal(str(position.total_base_acquired))
-
-        # Floor division to round down to nearest increment (avoid INSUFFICIENT_FUND)
-        rounded_size = (total_base // base_increment) * base_increment
-        size_to_sell = str(float(rounded_size))
-
-        logger.info(
-            f"Position {position_id} limit close: "
-            f"raw size={position.total_base_acquired}, "
-            f"base_increment={base_increment}, "
-            f"rounded size={size_to_sell}"
-        )
-
         # Validate GTD orders have end_time
         if request.time_in_force == "gtd" and not request.end_time:
             raise HTTPException(status_code=400, detail="end_time is required for GTD orders")
 
-        # Create limit sell order via the POSITION's exchange client.
-        order_result = await exchange.create_limit_order(
-            product_id=position.product_id,
-            side="SELL",
-            limit_price=request.limit_price,
-            size=size_to_sell,  # Sell entire position (rounded to valid precision)
-            time_in_force=request.time_in_force,
-            end_time=request.end_time,
-        )
-
-        # Log the full response for debugging
-        logger.info(f"Coinbase create_limit_order response: {order_result}")
-
-        # Extract order ID from response
-        order_id = order_result.get("order_id") or order_result.get("success_response", {}).get("order_id")
-
-        if not order_id:
-            # Log the full error for debugging
-            error_response = order_result.get("error_response", {})
-            error_msg = error_response.get("message", "Unknown error")
-            error_details = error_response.get("error_details", "")
-            logger.error(
-                f"Failed to create limit order for position {position_id}: "
-                f"error={error_response.get('error')}, message={error_msg}, details={error_details}"
+        try:
+            # Manual close: honor the user's price (is_manual=True → not auto-repriced).
+            order_id = await place_limit_close(
+                db, exchange, position, request.limit_price,
+                time_in_force=request.time_in_force, end_time=request.end_time, is_manual=True,
             )
-            raise HTTPException(
-                status_code=500,
-                detail=f"Failed to create limit order: {error_msg}"
-            )
-
-        # Create PendingOrder record to track this limit sell
-        # Manual limit close orders should not be auto-adjusted by the system
-        pending_order = PendingOrder(
-            position_id=position.id,
-            bot_id=position.bot_id,
-            order_id=order_id,
-            product_id=position.product_id,
-            side="SELL",
-            order_type="LIMIT",
-            limit_price=request.limit_price,
-            quote_amount=0.0,  # Will be filled when order completes
-            base_amount=position.total_base_acquired,
-            trade_type="limit_close",
-            status="pending",
-            remaining_base_amount=position.total_base_acquired,
-            fills=[],
-            time_in_force=request.time_in_force,
-            end_time=request.end_time,
-            is_manual=True,  # Manual orders are NOT auto-adjusted to bid
-        )
-        db.add(pending_order)
-
-        # Update position to indicate it's closing via limit
-        position.closing_via_limit = True
-        position.limit_close_order_id = order_id
+        except ValueError as e:
+            logger.error(f"Failed to create limit order for position {position_id}: {e}")
+            raise HTTPException(status_code=500, detail=f"Failed to create limit order: {e}")
 
         await db.commit()
 
