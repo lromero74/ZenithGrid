@@ -3108,6 +3108,12 @@
       "log_indicator_evaluation"
     ]
   },
+  "backend/app/services/limit_close_service.py": {
+    "classes": {},
+    "functions": [
+      "place_limit_close"
+    ]
+  },
   "backend/app/services/limit_order_monitor.py": {
     "classes": {
       "LimitOrderMonitor": [

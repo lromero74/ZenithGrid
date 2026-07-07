@@ -19,6 +19,7 @@ from app.auth.dependencies import require_permission, Perm
 from app.schemas.position import UpdatePositionSettingsRequest
 from app.services.account_access import manager_account_ids
 from app.services.exchange_service import get_exchange_client_for_account
+from app.services.limit_close_service import place_limit_close
 
 from app.trading_engine_v2 import StrategyTradingEngine
 
@@ -165,15 +166,38 @@ async def force_close_position(
             except Exception:
                 body = ""
         if "limit only" in (str(e) + body).lower():
+            # Market is limit-only (pre-delisting) — auto-fall back to a
+            # marketable limit close at the best bid so the close still works.
+            # The market sell was rejected at the *exchange* (before any trade was
+            # recorded), so `position`/`exchange` are intact and there's no
+            # partial DB state to discard.
             logger.warning(
-                f"Position {position_id}: market close rejected — orderbook is limit-only "
-                f"(common before a delisting)"
+                f"Position {position_id}: market close rejected (limit-only) — "
+                f"attempting marketable-limit-close fallback"
             )
-            raise HTTPException(
-                status_code=409,
-                detail="This market is in limit-only mode (common before a delisting) — "
-                       "market orders aren't accepted. Use 'Limit Close' to sell this position.",
-            )
+            try:
+                ticker = await exchange.get_ticker(position.product_id)
+                best_bid = float(ticker.get("best_bid") or ticker.get("bid") or 0)
+                if best_bid <= 0:
+                    raise ValueError("no bid available for a limit fallback")
+                position.exit_reason = "manual"
+                # is_manual=False so the monitor may chase the bid to ensure it fills.
+                order_id = await place_limit_close(db, exchange, position, best_bid, is_manual=False)
+                await db.commit()
+                return {
+                    "message": "Market is in limit-only mode (pre-delisting) — placed a limit close "
+                               "at the bid; it should fill shortly.",
+                    "order_id": order_id,
+                    "limit_price": best_bid,
+                    "fallback": "limit_only_limit_close",
+                }
+            except Exception as fb:
+                logger.warning(f"Position {position_id}: limit-only auto-fallback failed: {fb}")
+                raise HTTPException(
+                    status_code=409,
+                    detail="This market is in limit-only mode (common before a delisting) and an "
+                           "automatic limit fallback couldn't be placed — try 'Limit Close' manually.",
+                )
         logger.error(f"Error force-closing position {position_id}: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail="An internal error occurred")
 
