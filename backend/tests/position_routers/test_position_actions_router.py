@@ -227,39 +227,76 @@ class TestForceClosePosition:
         assert result["profit_percentage"] == 2.5
         mock_exchange.get_current_price.assert_awaited_once_with("ETH-BTC")
 
+    class _LimitOnlyError(Exception):
+        """Mimics the httpx.HTTPStatusError Coinbase raises for a limit-only book."""
+        def __init__(self):
+            super().__init__("Client error '400 Bad Request'")
+            import types as _t
+            self.response = _t.SimpleNamespace(
+                text='{"error":"INVALID_ARGUMENT","error_details":'
+                     '"Orderbook is in limit only mode - please use limit order type"}'
+            )
+
+    @pytest.mark.asyncio
+    @patch("app.order_validation.get_product_minimums", new_callable=AsyncMock)
+    @patch("app.position_routers.position_actions_router.StrategyTradingEngine")
+    @patch("app.strategies.StrategyRegistry")
+    @patch("app.position_routers.position_actions_router.get_exchange_client_for_account")
+    async def test_force_close_limit_only_auto_falls_back_to_limit(
+        self, mock_get_client, mock_registry, mock_engine_cls, mock_minimums, db_session
+    ):
+        """A market close rejected for limit-only auto-places a marketable limit
+        close at the best bid — instead of failing."""
+        from app.position_routers.position_actions_router import force_close_position
+
+        user, account = await _create_user_with_account(db_session, email="fc_fb@example.com")
+        bot = await _create_bot(db_session, user, account)
+        pos = await _create_position(db_session, account, bot=bot, status="open", total_base_acquired=6.82)
+        await db_session.commit()  # commit so the fallback's rollback doesn't wipe it
+
+        mock_minimums.return_value = {"base_increment": "0.01"}
+        mock_exchange = AsyncMock()
+        mock_exchange.get_current_price = AsyncMock(return_value=0.03)
+        mock_exchange.get_ticker = AsyncMock(return_value={"best_bid": "0.028", "best_ask": "0.029"})
+        mock_exchange.create_limit_order = AsyncMock(return_value={"order_id": "lim-fb-1"})
+        mock_get_client.return_value = mock_exchange
+        mock_registry.get_strategy.return_value = MagicMock()
+
+        mock_engine = AsyncMock()
+        mock_engine.execute_sell = AsyncMock(side_effect=self._LimitOnlyError())
+        mock_engine_cls.return_value = mock_engine
+
+        result = await force_close_position(position_id=pos.id, db=db_session, current_user=user)
+        assert result["fallback"] == "limit_only_limit_close"
+        assert result["order_id"] == "lim-fb-1"
+        assert result["limit_price"] == pytest.approx(0.028)  # placed at the bid
+        mock_exchange.create_limit_order.assert_awaited_once()
+
     @pytest.mark.asyncio
     @patch("app.position_routers.position_actions_router.StrategyTradingEngine")
     @patch("app.strategies.StrategyRegistry")
     @patch("app.position_routers.position_actions_router.get_exchange_client_for_account")
-    async def test_force_close_limit_only_market_returns_clear_409(
+    async def test_force_close_limit_only_no_bid_returns_clear_409(
         self, mock_get_client, mock_registry, mock_engine_cls, db_session
     ):
-        """Regression: a market close rejected because the Coinbase orderbook is
-        'limit only' (pre-delisting) must return a clear 409 telling the user to
-        use a limit close — NOT a generic 500 'internal error'."""
-        import types
+        """When limit-only AND no bid is available to fall back to, return a
+        clear 409 (not a generic 500)."""
         from fastapi import HTTPException
         from app.position_routers.position_actions_router import force_close_position
 
-        user, account = await _create_user_with_account(db_session, email="fc_limit@example.com")
+        user, account = await _create_user_with_account(db_session, email="fc_nobid@example.com")
         bot = await _create_bot(db_session, user, account)
         pos = await _create_position(db_session, account, bot=bot, status="open")
+        await db_session.commit()
 
         mock_exchange = AsyncMock()
         mock_exchange.get_current_price = AsyncMock(return_value=0.03)
+        mock_exchange.get_ticker = AsyncMock(return_value={"best_bid": "0", "best_ask": "0"})
         mock_get_client.return_value = mock_exchange
         mock_registry.get_strategy.return_value = MagicMock()
 
-        class _LimitOnlyError(Exception):
-            def __init__(self):
-                super().__init__("Client error '400 Bad Request'")
-                self.response = types.SimpleNamespace(
-                    text='{"error":"INVALID_ARGUMENT","error_details":'
-                         '"Orderbook is in limit only mode - please use limit order type"}'
-                )
-
         mock_engine = AsyncMock()
-        mock_engine.execute_sell = AsyncMock(side_effect=_LimitOnlyError())
+        mock_engine.execute_sell = AsyncMock(side_effect=self._LimitOnlyError())
         mock_engine_cls.return_value = mock_engine
 
         with pytest.raises(HTTPException) as exc:
