@@ -5,6 +5,14 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.28.0] - 2026-07-07
+
+### Added
+- The coin's category badge (Approved / Borderline / Questionable / Meme / Blacklisted, with the reason on hover) now also appears in the **Closed Position history** next to the pair — matching the open-deals view, so you can see at a glance what category each closed deal's coin was in.
+
+### Fixed
+- Automatic OS security-update restarts (Ubuntu's unattended-upgrades bouncing the backend after a Python/library patch) no longer leave a spurious error traceback in the logs — the scheduled account-snapshot job now handles the shutdown cancellation cleanly.
+
 ## [v3.27.2] - 2026-07-06
 
 ### Fixed

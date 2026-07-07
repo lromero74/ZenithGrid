@@ -579,6 +579,10 @@
           "purpose": "AI sentiment indicator with tooltip"
         },
         {
+          "file": "components/positions/CoinCategoryBadge.tsx",
+          "purpose": "v3.28.0: shared coin-category badge (Approved/Borderline/Questionable/Meme/Blacklisted) with a hover tooltip of the blacklist reason. Extracted from PositionCard's inline block so the same badge renders on both the open-deals cards and the Closed Position history (ClosedPositions.tsx). Renders null when the coin has no category."
+        },
+        {
           "file": "components/positions/DealChart.tsx",
           "purpose": "Buy/sell history visualization within position; safety order price lines rendered via createPriceLine O(d) instead of addLineSeries+setData O(d\u00d7n); tracks active lines in soPriceLinesRef; imports LineStyle from lightweight-charts. v3.11.0: draws grace SO trigger lines and markers in amber to distinguish them from standard safety order levels."
         },

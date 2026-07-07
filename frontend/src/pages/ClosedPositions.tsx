@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { positionsApi, botsApi, orderHistoryApi, authFetch } from '../services/api'
+import { CoinCategoryBadge } from '../components/positions/CoinCategoryBadge'
 import { TrendingUp, TrendingDown, AlertTriangle, ChevronDown, ChevronUp, Building2, Wallet, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Filter } from 'lucide-react'
 import { useState, useEffect, useMemo } from 'react'
 import type { Trade, AIBotLog, Position, Bot, OrderHistory } from '../types'
@@ -538,6 +539,7 @@ function ClosedPositions() {
                         <span className="bg-purple-500/20 text-purple-400 px-1.5 py-0.5 rounded text-xs font-medium">
                           {position.product_id || 'ETH-BTC'}
                         </span>
+                        <CoinCategoryBadge position={position} />
                       </div>
                     </div>
                     <div>

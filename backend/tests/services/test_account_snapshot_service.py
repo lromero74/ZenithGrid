@@ -583,3 +583,29 @@ class TestPortionFieldsInHistory:
         assert len(result) == 1
         assert result[0]["usd_portion_usd"] == pytest.approx(45000.0)
         assert result[0]["btc_portion_btc"] == pytest.approx(0.3)
+
+
+@pytest.mark.asyncio
+async def test_snapshot_job_swallows_cancellederror_on_shutdown():
+    """Regression: a CancelledError (app shutdown mid retry-backoff) must NOT
+    surface as a job failure/traceback — the scheduled job returns quietly."""
+    import asyncio
+    import types
+    from app.services import account_snapshot_service as svc
+
+    user = types.SimpleNamespace(id=1, is_active=True)
+    mock_db = AsyncMock()
+    mock_db.execute = AsyncMock(return_value=types.SimpleNamespace(
+        scalars=lambda: types.SimpleNamespace(all=lambda: [user])))
+
+    class _SM:
+        async def __aenter__(self):
+            return mock_db
+
+        async def __aexit__(self, *a):
+            return False
+
+    with patch.object(svc, "capture_all_account_snapshots",
+                      AsyncMock(side_effect=asyncio.CancelledError())):
+        # Must complete without propagating the CancelledError.
+        await svc.run_account_snapshot_once(session_maker=lambda: _SM())
