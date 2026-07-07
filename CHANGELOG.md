@@ -5,6 +5,11 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.28.1] - 2026-07-07
+
+### Fixed
+- Closing a position at market on a coin whose Coinbase order book is in "limit-only mode" (which Coinbase does ahead of a delisting/suspension) now returns a clear, actionable message — "this market is in limit-only mode, use Limit Close" — instead of a confusing generic "An internal error occurred." Use a limit close to exit such positions.
+
 ## [v3.28.0] - 2026-07-07
 
 ### Added
