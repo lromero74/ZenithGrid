@@ -174,6 +174,33 @@ class TestExecuteBuy:
         db.commit.assert_awaited()
 
     @pytest.mark.asyncio
+    async def test_post_only_entry_with_no_bid_raises_not_returns_none(self):
+        """Regression: a post_only_limit base order with no bid must RAISE, not
+        return None. The caller treats None as 'limit order placed' and would
+        otherwise leave a brand-new position open+empty forever."""
+        db = _make_db()
+        exchange = _make_exchange()
+        exchange.get_ticker = AsyncMock(return_value={"best_ask": "3001", "best_bid": "0"})
+        tc = _make_trading_client()
+        bot = _make_bot()
+        position = _make_position(strategy_config_snapshot={"base_execution_type": "post_only_limit"})
+
+        with pytest.raises(ValueError, match="no bid"):
+            await execute_buy(
+                db=db,
+                exchange=exchange,
+                trading_client=tc,
+                bot=bot,
+                product_id="ETH-USD",
+                position=position,
+                quote_amount=100.0,
+                current_price=3000.0,
+                trade_type="initial",
+            )
+        # And it must NOT have placed any order.
+        tc.buy_limit.assert_not_awaited()
+
+    @pytest.mark.asyncio
     async def test_buy_records_trigger_reason_from_signal_data(self):
         """The executed trade captures the trigger_reason carried in signal_data."""
         db = _make_db()
