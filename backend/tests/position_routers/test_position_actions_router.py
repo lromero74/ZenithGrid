@@ -228,6 +228,46 @@ class TestForceClosePosition:
         mock_exchange.get_current_price.assert_awaited_once_with("ETH-BTC")
 
     @pytest.mark.asyncio
+    @patch("app.position_routers.position_actions_router.StrategyTradingEngine")
+    @patch("app.strategies.StrategyRegistry")
+    @patch("app.position_routers.position_actions_router.get_exchange_client_for_account")
+    async def test_force_close_limit_only_market_returns_clear_409(
+        self, mock_get_client, mock_registry, mock_engine_cls, db_session
+    ):
+        """Regression: a market close rejected because the Coinbase orderbook is
+        'limit only' (pre-delisting) must return a clear 409 telling the user to
+        use a limit close — NOT a generic 500 'internal error'."""
+        import types
+        from fastapi import HTTPException
+        from app.position_routers.position_actions_router import force_close_position
+
+        user, account = await _create_user_with_account(db_session, email="fc_limit@example.com")
+        bot = await _create_bot(db_session, user, account)
+        pos = await _create_position(db_session, account, bot=bot, status="open")
+
+        mock_exchange = AsyncMock()
+        mock_exchange.get_current_price = AsyncMock(return_value=0.03)
+        mock_get_client.return_value = mock_exchange
+        mock_registry.get_strategy.return_value = MagicMock()
+
+        class _LimitOnlyError(Exception):
+            def __init__(self):
+                super().__init__("Client error '400 Bad Request'")
+                self.response = types.SimpleNamespace(
+                    text='{"error":"INVALID_ARGUMENT","error_details":'
+                         '"Orderbook is in limit only mode - please use limit order type"}'
+                )
+
+        mock_engine = AsyncMock()
+        mock_engine.execute_sell = AsyncMock(side_effect=_LimitOnlyError())
+        mock_engine_cls.return_value = mock_engine
+
+        with pytest.raises(HTTPException) as exc:
+            await force_close_position(position_id=pos.id, db=db_session, current_user=user)
+        assert exc.value.status_code == 409
+        assert "limit" in exc.value.detail.lower()
+
+    @pytest.mark.asyncio
     async def test_force_close_position_not_found(self, db_session):
         """Failure: force closing non-existent position returns 404."""
         from app.position_routers.position_actions_router import force_close_position
