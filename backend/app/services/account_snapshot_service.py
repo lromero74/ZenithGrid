@@ -568,7 +568,14 @@ async def run_account_snapshot_once(session_maker=None):
                     if res['errors']:
                         for error in res['errors']:
                             logger.warning(f"Snapshot error: {error}")
+                except asyncio.CancelledError:
+                    raise  # propagate immediately (shutdown) — outer handler logs it quietly
                 except Exception as e:
                     logger.error(f"Failed to capture snapshots for user {user.id}: {e}")
+    except asyncio.CancelledError:
+        # Job cancelled mid-run (typically app shutdown interrupting a retry
+        # backoff). Not a failure — return quietly instead of surfacing a
+        # scary traceback through APScheduler's executor.
+        logger.debug("Account snapshot job cancelled (shutdown)")
     except Exception as e:
         logger.error(f"Error in account snapshot capture: {e}")
