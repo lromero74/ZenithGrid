@@ -636,6 +636,24 @@ class TestShouldBuy:
         assert "disabled" in reason.lower()
 
     @pytest.mark.asyncio
+    async def test_grace_safety_orders_fire_when_max_safety_zero(self):
+        """max_safety_orders=0 with grace_safety_orders>0 should allow grace
+        SOs to fire, not short-circuit with 'Safety orders disabled'."""
+        strategy = _make_strategy({
+            "max_safety_orders": 0,
+            "grace_safety_orders": 2,  # effective ceiling = 2
+            "price_deviation": 2.0,
+            "safety_order_step_scale": 1.0,
+        })
+        position = _make_mock_position(avg_price=100.0)
+        signal = {"price": 90.0, "base_order_signal": False, "safety_order_signal": False}
+
+        should, amount, reason = await strategy.should_buy(signal, position=position, balance=10.0)
+
+        assert should is True
+        assert "Safety order" in reason
+
+    @pytest.mark.asyncio
     async def test_safety_order_price_not_low_enough(self):
         """Price hasn't dropped enough for safety order."""
         strategy = _make_strategy({

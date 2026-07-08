@@ -175,7 +175,7 @@ def register_jobs(startup_time: datetime, scheduler: AsyncIOScheduler = schedule
         max_instances=1,
         coalesce=True,
         replace_existing=True,
-        next_run_time=startup_time + timedelta(minutes=30),
+        next_run_time=startup_time + timedelta(minutes=60),
     )
 
     from app.services.delisted_pair_monitor import trading_pair_monitor
