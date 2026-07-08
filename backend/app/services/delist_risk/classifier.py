@@ -75,8 +75,17 @@ async def run_delist_risk_classifier_once(session_maker=None) -> Dict[str, int]:
         candidates: Dict[str, List[str]] = {}
         for sym in sorted(universe):
             # Skip human blacklist — final, never re-evaluated.
-            if category_of(existing_by_sym.get(sym)) == "BLACKLISTED" \
-                    and not existing_by_sym.get(sym, "").startswith(f"[{DELIST_RISK_CATEGORY}]"):
+            # A human blacklist has either a NULL reason or a reason without
+            # any [CATEGORY] prefix (category_of returns None for both).
+            # We must NOT skip [DELIST_RISK] coins — those need re-evaluation.
+            sym_reason = existing_by_sym.get(sym, "")
+            if sym_reason and not sym_reason.startswith(f"[{DELIST_RISK_CATEGORY}]"):
+                if not any(sym_reason.startswith(f"[{c}]") for c in
+                           ["APPROVED", "BORDERLINE", "QUESTIONABLE", "MEME"]):
+                    # No known category prefix → human blacklist (null or raw text)
+                    continue
+            elif not sym_reason:
+                # NULL reason → human blacklist with no reason text
                 continue
             try:
                 m = await compute_coin_metrics(f"{sym}-USD")
@@ -103,8 +112,10 @@ async def run_delist_risk_classifier_once(session_maker=None) -> Dict[str, int]:
             for sym, reasons in confirmed.items():
                 cur = rows.get(sym)
                 cur_reason = (cur.reason if cur else "") or ""
-                if category_of(cur_reason) == "BLACKLISTED":
-                    continue  # human blacklist wins
+                if not cur_reason or not any(cur_reason.startswith(f"[{c}]") for c in
+                                             ["APPROVED", "BORDERLINE", "QUESTIONABLE", "MEME",
+                                              DELIST_RISK_CATEGORY]):
+                    continue  # human blacklist (null or no prefix) wins
                 if cur_reason.startswith(f"[{DELIST_RISK_CATEGORY}]"):
                     continue  # already flagged (idempotent)
                 prior = category_of(cur_reason) if cur else None

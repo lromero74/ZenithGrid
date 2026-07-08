@@ -413,6 +413,14 @@ async def update_coin_statuses(analysis: Dict[str, Dict[str, str]], session_make
                 stats["unchanged"] += 1
                 continue
 
+            # A NULL reason is also a human blacklist — the UI stores null when
+            # a user blacklists a coin with no reason text (BlacklistManager
+            # changeCoinCategory: newCategory === 'BLACKLISTED' && !reason
+            # → null). The AI review must not overwrite these either.
+            if existing and not existing.reason:
+                stats["unchanged"] += 1
+                continue
+
             if existing:
                 if existing.reason != full_reason:
                     existing.reason = full_reason
