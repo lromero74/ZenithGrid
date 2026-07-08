@@ -5,6 +5,11 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.31.0] - 2026-07-08
+
+### Added
+- **Spread % condition** for DCA bot entry and DCA safety-order triggers. Users can now add a "Spread %" condition to any phase (base order, safety order, or take profit) in the condition builder, comparing the live bid-ask spread (as a percentage of mid price) against a threshold. Supports all operators (`>`, `<`, `≥`, `≤`) and the NOT modifier, so you can block buys when the spread is too wide (e.g. `NOT spread > 0.5%` to require a tight book) or only buy when the spread is wide (e.g. `spread > 1.0%` for a wide-spread strategy). The spread value is fetched live from the Coinbase ticker on each signal check and shows up in the signal conditions log alongside RSI, MACD, etc.
+
 ## [v3.30.1] - 2026-07-08
 
 ### Fixed
