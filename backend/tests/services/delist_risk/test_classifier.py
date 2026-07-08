@@ -107,3 +107,20 @@ async def test_no_candidates_skips_ai_call(db_session):
         stats = await cl.run_delist_risk_classifier_once(session_maker=_sm(db_session))
     assert stats["candidates"] == 0
     ai.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_skips_null_reason_blacklist(db_session):
+    """REGRESSION: a coin blacklisted via the UI with no reason text stores
+    reason=NULL. The classifier must skip it (never reach metrics or AI)."""
+    db_session.add(BlacklistedCoin(symbol="DEADCOIN", user_id=None, reason=None))
+    await db_session.flush()
+    with patch.object(cl, "get_tracked_coins", AsyncMock(return_value=["DEADCOIN"])), \
+         patch.object(cl, "compute_coin_metrics", AsyncMock(return_value=_low())), \
+         patch.object(cl, "ai_review_delist_candidates", AsyncMock()) as ai:
+        await cl.run_delist_risk_classifier_once(session_maker=_sm(db_session))
+    row = (await db_session.execute(
+        select(BlacklistedCoin).where(BlacklistedCoin.symbol == "DEADCOIN")
+    )).scalars().first()
+    assert row.reason is None  # untouched
+    ai.assert_not_awaited()  # never reached AI
