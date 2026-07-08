@@ -400,7 +400,16 @@ async def update_coin_statuses(analysis: Dict[str, Dict[str, str]], session_make
             # Precedence: DELIST_RISK is auto-managed by the delist classifier
             # (liquidity risk). The general fundamentals review must not clobber
             # it — leave it for the classifier to clear when the coin recovers.
+            # BLACKLISTED is also protected — a human manually blacklisted a coin
+            # (rugpull, scam, delisting announced, etc.) and the AI review must
+            # never downgrade it to a lesser category. (Regression: OMNI was
+            # manually blacklisted, then the weekly AI review re-categorized it
+            # as APPROVED, overwriting the blacklist.)
             if existing and (existing.reason or "").startswith("[DELIST_RISK]"):
+                stats["unchanged"] += 1
+                continue
+
+            if existing and (existing.reason or "").startswith("[BLACKLISTED]"):
                 stats["unchanged"] += 1
                 continue
 

@@ -20,6 +20,8 @@ export type ConditionType =
   | 'vwap_bounce_up'
   | 'vwap_bounce_down'
   | 'qfl_crack'
+  // Live market conditions (real-time, not candle-based)
+  | 'spread_pct'
 
 export type Operator = 'greater_than' | 'less_than' | 'greater_equal' | 'less_equal' | 'crossing_above' | 'crossing_below' | 'increasing' | 'decreasing'
 
@@ -142,6 +144,11 @@ const CONDITION_TYPES: Record<ConditionType, { label: string; description: strin
   qfl_crack: {
     label: 'QFL Crack (Quick Fingers Luke)',
     description: 'Fires when price cracks below a historically validated support base. Classic panic-buy entry.',
+    isAggregate: true,
+  },
+  spread_pct: {
+    label: 'Spread %',
+    description: 'Live bid-ask spread as % of mid price (e.g. 0.5 = 0.5%). Use > to block buys when spread is wide, or NOT > to require tight spread.',
     isAggregate: true,
   },
 }
@@ -1119,7 +1126,7 @@ function PhaseConditionSelector({
                         }
                         className="flex-1 bg-slate-600 text-white px-3 py-2 rounded text-sm border border-slate-500 font-medium"
                       >
-                        {Object.entries(CONDITION_TYPES).map(([value, { label }]) => (
+                        {Object.entries(CONDITION_TYPES).sort(([, a], [, b]) => a.label.localeCompare(b.label)).map(([value, { label }]) => (
                           <option key={value} value={value}>
                             {label}
                           </option>
