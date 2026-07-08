@@ -133,7 +133,7 @@ async def run_delist_risk_classifier_once(session_maker=None) -> Dict[str, int]:
                     if prior in (None, "NONE"):
                         await db.delete(cur)  # classifier created it; nothing to restore
                     else:
-                        cur.reason = f"[{prior}] auto-restored from delist-risk watch"
+                        cur.reason = f"[{prior}] (restored from delist-risk watch)"
                     stats["restored"] += 1
 
             await db.commit()
