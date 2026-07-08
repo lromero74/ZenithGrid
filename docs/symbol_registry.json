@@ -2809,6 +2809,8 @@
       "_call_openai",
       "_get_last_review_timestamp",
       "_parse_ai_response",
+      "_resolve_ai_call_func",
+      "ai_review_delist_candidates",
       "call_ai_for_review",
       "get_ai_review_provider_from_db",
       "get_coinbase_client_from_db",
@@ -2858,6 +2860,22 @@
       ]
     },
     "functions": []
+  },
+  "backend/app/services/delist_risk/classifier.py": {
+    "classes": {},
+    "functions": [
+      "build_delist_reason",
+      "category_of",
+      "parse_prior_category",
+      "run_delist_risk_classifier_once"
+    ]
+  },
+  "backend/app/services/delist_risk/metrics.py": {
+    "classes": {},
+    "functions": [
+      "compute_coin_metrics",
+      "is_metric_candidate"
+    ]
   },
   "backend/app/services/delisted_pair_monitor.py": {
     "classes": {
