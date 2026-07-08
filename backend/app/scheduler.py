@@ -95,6 +95,17 @@ def register_jobs(startup_time: datetime, scheduler: AsyncIOScheduler = schedule
         next_run_time=startup_time + timedelta(minutes=5),
     )
 
+    from app.services.delist_risk.classifier import run_delist_risk_classifier_once
+    scheduler.add_job(
+        run_delist_risk_classifier_once,
+        IntervalTrigger(hours=24),
+        id="delist_risk_classifier",
+        max_instances=1,
+        coalesce=True,
+        replace_existing=True,
+        next_run_time=startup_time + timedelta(minutes=30),
+    )
+
     from app.services.ban_monitor import run_ban_monitor_once
     scheduler.add_job(
         run_ban_monitor_once,
