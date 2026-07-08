@@ -119,7 +119,7 @@ const INDICATORS: Record<IndicatorType, { label: string; params: string[]; isAgg
   spread_pct: {
     label: 'Spread %',
     params: [],
-    isAggregate: true,
+    isAggregate: false,
     description: 'Live bid-ask spread as a percentage of mid price (e.g. 0.5 = 0.5%). Use > to block buys when spread is too wide, or NOT > to require tight spread.'
   },
 }
