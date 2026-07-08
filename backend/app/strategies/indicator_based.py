@@ -507,7 +507,7 @@ class IndicatorBasedStrategy(IndicatorCalculationMixin, TradingStrategy):
                     and effective_max_deals > 0):
                 deal_divisor = effective_max_deals
             else:
-                deal_divisor = self.config.get("max_concurrent_deals", 1)
+                deal_divisor = max(self.config.get("max_concurrent_deals", 1), 1)
             if deal_divisor > 1:
                 per_position_budget /= deal_divisor
 
@@ -621,13 +621,13 @@ class IndicatorBasedStrategy(IndicatorCalculationMixin, TradingStrategy):
             return False, 0.0, "Pattern position - DCA disabled (using TSL/TTP)"
 
         max_safety = self.config.get("max_safety_orders", 5)
-        if max_safety == 0:
-            return False, 0.0, "Safety orders disabled"
 
         # Placement ceiling includes grace (bonus) SOs that fire after the configured
         # ones are spent. Grace is excluded from budget/sizing (see safety_order_calculator
         # / _shared.py); only the limit grows here.
         effective_max = effective_max_safety_orders(self.config)
+        if effective_max == 0:
+            return False, 0.0, "Safety orders disabled"
 
         # Count entry trades (buys for long, sells for short) = safety orders completed
         entry_trades = entry_trades_for_position(position)
