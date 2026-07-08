@@ -18,6 +18,7 @@ const COIN_CATEGORY_LABELS: Record<string, string> = {
   QUESTIONABLE: 'Questionable',
   MEME: 'Meme',
   BLACKLISTED: 'Blacklisted',
+  DELIST_RISK: 'Delist Risk',
 }
 
 export function getCategoryLabel(category: string | null | undefined): string {

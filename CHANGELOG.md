@@ -5,6 +5,11 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.30.0] - 2026-07-07
+
+### Added
+- New **"Delist Risk"** coin category with an automatic classifier that flags coins at risk of a Coinbase delisting. A daily job screens coins by measurable Coinbase liquidity signals (low/declining 24-hour & 30-day volume, deep price decline, wide spread), then runs an AI fundamentals re-review on the flagged candidates before tagging confirmed ones — with the reason shown on hover. It's a first-class category you can allow/disallow **per bot** (bots exclude it by default, so they stop opening *new* positions in at-risk coins; existing positions are still managed/sold normally). It never overrides a coin you've manually blacklisted, and it restores a coin's prior category if its metrics recover. Motivation: the existing categories score project fundamentals, not Coinbase liquidity — so a solid-looking coin (OMNI) could be "Approved" yet still get delisted.
+
 ## [v3.29.0] - 2026-07-07
 
 ### Changed

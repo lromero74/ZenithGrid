@@ -97,7 +97,7 @@
       },
       {
         "file": "pages/bots/components/CoinCategorySelector.tsx",
-        "purpose": "Coin category badge display and category-based pair selection for bot forms"
+        "purpose": "Coin category badge display and category-based pair selection for bot forms. v3.30.0: DELIST_RISK is a selectable allowed-category option (amber styling) for bots that explicitly want to include delist-risk-flagged coins; it is NOT part of the default allowed_categories."
       },
       {
         "file": "pages/bots/components/StrategyConfigSection.tsx",
@@ -491,7 +491,7 @@
       },
       {
         "file": "components/settings/BlacklistManager.tsx",
-        "purpose": "Coin blacklist with AI review"
+        "purpose": "Coin blacklist with AI review. v3.30.0: CATEGORY_CONFIG and CATEGORIES gain DELIST_RISK (amber, label 'Delist Risk', description notes it is auto-managed by the delist-risk classifier)."
       },
       {
         "file": "components/PaperTradingManager.tsx",
@@ -580,7 +580,7 @@
         },
         {
           "file": "components/positions/CoinCategoryBadge.tsx",
-          "purpose": "v3.28.0: shared coin-category badge (Approved/Borderline/Questionable/Meme/Blacklisted) with a hover tooltip of the blacklist reason. Extracted from PositionCard's inline block so the same badge renders on both the open-deals cards and the Closed Position history (ClosedPositions.tsx). Renders null when the coin has no category."
+          "purpose": "v3.28.0: shared coin-category badge (Approved/Borderline/Questionable/Meme/Blacklisted) with a hover tooltip of the blacklist reason. Extracted from PositionCard's inline block so the same badge renders on both the open-deals cards and the Closed Position history (ClosedPositions.tsx). Renders null when the coin has no category. v3.30.0 adds a DELIST_RISK branch (amber, label 'DELIST RISK') for coins auto-flagged by services.delist_risk.classifier."
         },
         {
           "file": "components/positions/DealChart.tsx",
@@ -862,7 +862,7 @@
       "positions": [
         {
           "file": "pages/positions/hooks/usePositionFilters.ts",
-          "purpose": "Filter and search positions; manages category filter, groupBy state, client-side pagination (pageSize 10/100, currentPage), and uniqueCategories computed dynamically from position data. Also manages viewMode ('table' | 'list' | 'grid') + setViewMode, persisted to localStorage key zenith-positions-view-mode; exports the DealsViewMode type."
+          "purpose": "Filter and search positions; manages category filter, groupBy state, client-side pagination (pageSize 10/100, currentPage), and uniqueCategories computed dynamically from position data. Also manages viewMode ('table' | 'list' | 'grid') + setViewMode, persisted to localStorage key zenith-positions-view-mode; exports the DealsViewMode type. v3.30.0: category label map gains DELIST_RISK: 'Delist Risk'."
         },
         {
           "file": "pages/positions/hooks/usePositionMutations.ts",

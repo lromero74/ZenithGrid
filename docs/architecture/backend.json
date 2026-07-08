@@ -1394,7 +1394,17 @@
     },
     {
       "file": "services/coin_review_service.py",
-      "purpose": "Weekly AI-powered coin status review and categorization",
+      "purpose": "Weekly AI-powered coin status review and categorization. v3.30.0: extracts _resolve_ai_call_func() as the single provider-dispatch helper (shared by the weekly review and the new delist-risk AI pass), adds DELIST_REVIEW_PROMPT and ai_review_delist_candidates(candidates: Dict[symbol, List[reasons]]) -> Dict[symbol, {risk, reason}] which re-reviews only the metric-screen candidates passed from services.delist_risk.classifier for fundamentals-based delisting risk (gated to keep AI calls cheap). update_coin_statuses() now skips (never clobbers) any coin whose current reason already starts with '[DELIST_RISK]' — the classifier owns that category exclusively.",
+      "type": "analysis"
+    },
+    {
+      "file": "services/delist_risk/metrics.py",
+      "purpose": "v3.30.0: Coinbase-liquidity metrics for the delist-risk screen. DELIST_RISK_THRESHOLDS is the single source of truth for tunable thresholds (min_volume_24h_usd, min_volume_30d_avg_usd, volume_decline_pct_90d, price_decline_pct_90d, max_spread_pct). compute_coin_metrics(product_id) is a best-effort async fetch of CoinMetrics (24h volume, 30d avg volume, 90d volume/price change, spread) from app.coinbase_api.public_market_data — has_data stays False (never flags) when even the primary 24h-volume signal is unavailable. is_metric_candidate(m, thresholds=DELIST_RISK_THRESHOLDS) is a pure screen returning (is_candidate, reasons): flags on the primary low-volume signal alone, or when ≥2 secondary signals trip together.",
+      "type": "analysis"
+    },
+    {
+      "file": "services/delist_risk/classifier.py",
+      "purpose": "v3.30.0: run_delist_risk_classifier_once(session_maker=None) — scheduled job (metrics screen → AI fundamentals pass via coin_review_service.ai_review_delist_candidates) that tags confirmed coins '[DELIST_RISK]' on GLOBAL (user_id IS NULL) blacklisted_coins rows only. Precedence: never overrides a human '[BLACKLISTED]' row; stores the coin's prior category in the reason as '(was X)' so a later recovery pass can restore it (or delete the row if the classifier created it from nothing); idempotent (re-running does not re-flag an already-flagged coin); asyncio.CancelledError-safe for graceful shutdown. Pure helpers: category_of(reason) (extracts the '[CATEGORY]' prefix), parse_prior_category(reason) (extracts the '(was X)' marker), build_delist_reason(metric_reasons, ai_reason, prior) (composes the stored reason string, truncated to 500 chars).",
       "type": "analysis"
     },
     {
@@ -1952,7 +1962,7 @@
     },
     {
       "file": "constants.py",
-      "purpose": "Trading pairs, timeframes, cache TTLs, and other application constants. Includes PAIR_CONCURRENCY = 5 (semaphore limit for concurrent per-pair sessions in multi_bot_monitor), VALID_CATEGORIES (coin blacklist classification values: APPROVED, BORDERLINE, QUESTIONABLE, MEME, BLACKLISTED), and compute_dynamic_concurrency() for RAM-scaled bot/pair concurrency."
+      "purpose": "Trading pairs, timeframes, cache TTLs, and other application constants. Includes PAIR_CONCURRENCY = 5 (semaphore limit for concurrent per-pair sessions in multi_bot_monitor), VALID_CATEGORIES (coin blacklist classification values: APPROVED, BORDERLINE, QUESTIONABLE, MEME, BLACKLISTED, and as of v3.30.0 DELIST_RISK), DELIST_RISK_CATEGORY = \"DELIST_RISK\" (v3.30.0: the category auto-managed by services.delist_risk.classifier; a DELIST_RISK coin simply drops out of the default [\"APPROVED\"] allowed-category filter, so buy_decision.py needed no change), and compute_dynamic_concurrency() for RAM-scaled bot/pair concurrency."
     },
     {
       "file": "currency_utils.py",
@@ -2028,7 +2038,7 @@
     },
     {
       "file": "scheduler.py",
-      "purpose": "APScheduler AsyncIOScheduler managing all non-realtime background jobs (replaced hand-rolled loops at v2.126.0). v3.17.0 adds job id 'alert_rules_evaluator' (10-minute IntervalTrigger) calling alert_rules_service.evaluate_alert_rules."
+      "purpose": "APScheduler AsyncIOScheduler managing all non-realtime background jobs (replaced hand-rolled loops at v2.126.0). v3.17.0 adds job id 'alert_rules_evaluator' (10-minute IntervalTrigger) calling alert_rules_service.evaluate_alert_rules. v3.30.0 adds job id 'delist_risk_classifier' (24-hour IntervalTrigger) calling services.delist_risk.classifier.run_delist_risk_classifier_once."
     },
     {
       "file": "event_bus.py",

@@ -14,14 +14,20 @@ export function CoinCategoryBadge({ position }: { position: Position }) {
   const isBorderline = reason.startsWith('[BORDERLINE]')
   const isQuestionable = reason.startsWith('[QUESTIONABLE]')
   const isMeme = reason.startsWith('[MEME]')
-  const displayReason = reason.replace(/^\[(APPROVED|BORDERLINE|QUESTIONABLE|MEME)\]\s*/, '')
+  const isDelistRisk = reason.startsWith('[DELIST_RISK]')
+  const displayReason = reason.replace(/^\[(APPROVED|BORDERLINE|QUESTIONABLE|MEME|DELIST_RISK)\]\s*/, '')
 
   let badgeClass = 'bg-red-600/20 border-red-600/50 text-red-400'
   let label = 'BLACKLISTED'
   let fallback = 'Blacklisted coin'
   let tooltipReason = reason
 
-  if (isApproved) {
+  if (isDelistRisk) {
+    badgeClass = 'bg-amber-600/20 border-amber-600/50 text-amber-400'
+    label = 'DELIST RISK'
+    fallback = 'At risk of Coinbase delisting (thin liquidity/volume)'
+    tooltipReason = displayReason
+  } else if (isApproved) {
     badgeClass = 'bg-green-600/20 border-green-600/50 text-green-400'
     label = 'APPROVED'
     fallback = 'Approved coin'
