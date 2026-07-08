@@ -47,11 +47,20 @@ body {
   margin: 0;
   display: flex;
   min-width: 320px;
-  min-height: 100vh;
+  /* Use dynamic viewport height so mobile browser chrome (address bar,
+     toolbars) doesn't eat into the layout. On desktop, dvh == vh. */
+  min-height: 100dvh;
 }
 
 #root {
   width: 100%;
+}
+
+/* Override Tailwind's min-h-screen (100vh) with dynamic viewport height
+   so mobile browsers don't cut off the bottom of the page behind the
+   address bar / toolbars. On desktop, dvh == vh. */
+.min-h-screen {
+  min-height: 100dvh;
 }
 
 @layer components {
