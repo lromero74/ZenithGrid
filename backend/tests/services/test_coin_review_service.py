@@ -441,6 +441,41 @@ class TestUpdateCoinStatuses:
         assert stats["unchanged"] == 1
         assert stats["updated"] == 0
 
+    @pytest.mark.asyncio
+    async def test_does_not_overwrite_null_reason_blacklist(self, db_session):
+        """REGRESSION: a coin blacklisted via the UI with no reason text
+        stores reason=NULL. The guard must protect these too — not just
+        coins with a '[BLACKLISTED]' prefix."""
+        from app.models import BlacklistedCoin
+        from sqlalchemy import select
+
+        existing = BlacklistedCoin(symbol="SCAMCOIN", reason=None, user_id=None)
+        db_session.add(existing)
+        await db_session.flush()
+
+        analysis = {
+            "SCAMCOIN": {"category": "APPROVED", "reason": "Great project, strong fundamentals"},
+        }
+
+        def make_session():
+            from contextlib import asynccontextmanager
+
+            @asynccontextmanager
+            async def _ctx():
+                yield db_session
+            return _ctx()
+
+        stats = await update_coin_statuses(analysis, session_maker=make_session)
+
+        assert stats["unchanged"] == 1
+        assert stats["updated"] == 0
+
+        result = await db_session.execute(
+            select(BlacklistedCoin).where(BlacklistedCoin.symbol == "SCAMCOIN")
+        )
+        coin = result.scalars().first()
+        assert coin.reason is None
+
 
 # ---------------------------------------------------------------------------
 # run_weekly_review
