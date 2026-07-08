@@ -94,7 +94,7 @@ async def test_restores_recovered_coin(db_session):
         stats = await cl.run_delist_risk_classifier_once(session_maker=_sm(db_session))
     assert stats["restored"] == 1
     row = (await db_session.execute(select(BlacklistedCoin).where(BlacklistedCoin.symbol == "OMNI"))).scalars().first()
-    assert row.reason.startswith("[APPROVED]")
+    assert row.reason == "[APPROVED] (restored from delist-risk watch)"
 
 
 @pytest.mark.asyncio
