@@ -149,7 +149,6 @@ const CONDITION_TYPES: Record<ConditionType, { label: string; description: strin
   spread_pct: {
     label: 'Spread %',
     description: 'Live bid-ask spread as % of mid price (e.g. 0.5 = 0.5%). Use > to block buys when spread is wide, or NOT > to require tight spread.',
-    isAggregate: true,
   },
 }
 
