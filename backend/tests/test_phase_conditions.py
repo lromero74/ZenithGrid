@@ -960,6 +960,105 @@ class TestGetIndicatorValue:
         assert evaluator._get_indicator_value("unknown_indicator", condition, {}) is None
 
 
+# ---------------------------------------------------------------------------  # spread_pct — bid-ask spread condition
+# ---------------------------------------------------------------------------
+
+
+class TestSpreadPctCondition:
+    """Tests for the spread_pct condition type (bid-ask spread as percentage).
+
+    spread_pct is a real-time market condition, not a candle-based indicator.
+    It's injected into current_indicators by the strategy before phase
+    evaluation, so it uses a plain key (no timeframe prefix).
+    """
+
+    def test_get_indicator_value_spread_pct(self, evaluator):
+        """Happy path: spread_pct returns the value from indicators dict."""
+        condition = {"timeframe": "FIVE_MINUTE"}
+        indicators = {"spread_pct": 0.35}
+        assert evaluator._get_indicator_value("spread_pct", condition, indicators) == 0.35
+
+    def test_get_indicator_value_spread_pct_missing(self, evaluator):
+        """Failure: missing spread_pct returns None."""
+        condition = {"timeframe": "FIVE_MINUTE"}
+        assert evaluator._get_indicator_value("spread_pct", condition, {}) is None
+
+    def test_spread_pct_greater_than(self, evaluator):
+        """Condition: spread_pct > 0.5% should block when spread is 0.3%."""
+        conditions = [{"type": "spread_pct", "operator": "greater_than", "value": 0.5}]
+        indicators = {"spread_pct": 0.3}
+        assert evaluator.evaluate_phase_conditions(conditions, "and", indicators) is False
+
+    def test_spread_pct_greater_than_passes(self, evaluator):
+        """Condition: spread_pct > 0.5% should pass when spread is 0.8%."""
+        conditions = [{"type": "spread_pct", "operator": "greater_than", "value": 0.5}]
+        indicators = {"spread_pct": 0.8}
+        assert evaluator.evaluate_phase_conditions(conditions, "and", indicators) is True
+
+    def test_spread_pct_less_than(self, evaluator):
+        """Condition: spread_pct < 0.5% should pass when spread is 0.3%."""
+        conditions = [{"type": "spread_pct", "operator": "less_than", "value": 0.5}]
+        indicators = {"spread_pct": 0.3}
+        assert evaluator.evaluate_phase_conditions(conditions, "and", indicators) is True
+
+    def test_spread_pct_negated_greater_than(self, evaluator):
+        """NOT spread_pct > 0.5% should pass when spread is 0.3% (negate flips)."""
+        conditions = [{"type": "spread_pct", "operator": "greater_than", "value": 0.5, "negate": True}]
+        indicators = {"spread_pct": 0.3}
+        assert evaluator.evaluate_phase_conditions(conditions, "and", indicators) is True
+
+    def test_spread_pct_capture_details(self, evaluator):
+        """capture_details returns (bool, list) with actual_value populated."""
+        conditions = [{"type": "spread_pct", "operator": "greater_than", "value": 0.5}]
+        indicators = {"spread_pct": 0.8}
+        result, details = evaluator.evaluate_phase_conditions(
+            conditions, "and", indicators, capture_details=True
+        )
+        assert result is True
+        assert len(details) == 1
+        assert details[0]["actual_value"] == 0.8
+        assert details[0]["result"] is True
+
+    def test_get_required_indicators_spread_pct(self, evaluator):
+        """get_required_indicators returns empty set (spread is not candle-derived)."""
+        conditions = [{"type": "spread_pct", "timeframe": "FIVE_MINUTE"}]
+        result = evaluator.get_required_indicators(conditions)
+        # spread_pct doesn't need any traditional indicators — it's fetched live
+        assert "FIVE_MINUTE_spread_pct" not in result
+
+    def test_spread_pct_grouped_format(self, evaluator):
+        """spread_pct works in grouped expression format with negate."""
+        expression = {
+            "groups": [{
+                "id": "g1",
+                "conditions": [
+                    {"type": "rsi", "operator": "less_than", "value": 30, "timeframe": "FIVE_MINUTE"},
+                    {"type": "spread_pct", "operator": "less_than", "value": 1.0},
+                ],
+                "logic": "and",
+            }],
+            "groupLogic": "and",
+        }
+        indicators = {"FIVE_MINUTE_rsi_14": 25.0, "spread_pct": 0.3}
+        assert evaluator.evaluate_expression(expression, indicators) is True
+
+    def test_spread_pct_grouped_format_blocked_by_wide_spread(self, evaluator):
+        """Grouped: RSI < 30 AND spread < 1% — wide spread blocks the buy."""
+        expression = {
+            "groups": [{
+                "id": "g1",
+                "conditions": [
+                    {"type": "rsi", "operator": "less_than", "value": 30, "timeframe": "FIVE_MINUTE"},
+                    {"type": "spread_pct", "operator": "less_than", "value": 1.0},
+                ],
+                "logic": "and",
+            }],
+            "groupLogic": "and",
+        }
+        indicators = {"FIVE_MINUTE_rsi_14": 25.0, "spread_pct": 1.5}
+        assert evaluator.evaluate_expression(expression, indicators) is False
+
+
 # ---------------------------------------------------------------------------
 # _get_previous_indicator_value
 # ---------------------------------------------------------------------------

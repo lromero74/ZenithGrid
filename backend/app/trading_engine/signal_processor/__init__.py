@@ -123,10 +123,24 @@ async def process_signal(
         signal_data = pre_analyzed_signal
         logger.info(f"  Using pre-analyzed signal from batch mode (confidence: {signal_data.get('confidence')}%)")
     else:
+        # Fetch live spread for spread_pct condition evaluation
+        spread_pct = None
+        try:
+            ticker = await exchange.get_ticker(product_id)
+            best_bid = float(ticker.get("best_bid", 0))
+            best_ask = float(ticker.get("best_ask", 0))
+            if best_bid > 0 and best_ask > 0:
+                mid = (best_bid + best_ask) / 2
+                if mid > 0:
+                    spread_pct = (best_ask - best_bid) / mid * 100
+        except Exception:
+            pass
+
         signal_data = await strategy.analyze_signal(
             candles, current_price, position=position, action_context=action_context,
             db=db, user_id=bot.user_id,
             bot=bot, account_id=bot.account_id,
+            spread_pct=spread_pct,
         )
 
     # 2. AI failsafe — handle case where signal analysis returned None
