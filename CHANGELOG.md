@@ -5,6 +5,13 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.31.1] - 2026-07-08
+
+### Fixed
+- **Manually-blacklisted coins are now protected from the weekly AI review.** Previously, the AI coin review could re-categorize a coin you'd manually blacklisted (e.g. OMNI was blacklisted after a delisting announcement, then the weekly review re-categorized it as APPROVED, overwriting the blacklist). The `update_coin_statuses` function now skips any coin already tagged `[BLACKLISTED]`, matching the existing `[DELIST_RISK]` guard.
+- **Spread % condition now appears in all condition builders.** The v3.31.0 release only added it to the basic ConditionBuilder, but the AdvancedConditionBuilder (used by DCA bots like "MACD (USD)") and the PhaseConditionSelector have separate indicator registries. All three now include Spread %.
+- **Indicator dropdowns are now sorted alphabetically** in all three condition builders (ConditionBuilder, AdvancedConditionBuilder, PhaseConditionSelector).
+
 ## [v3.31.0] - 2026-07-08
 
 ### Added
