@@ -1131,20 +1131,22 @@ function PhaseConditionSelector({
                           </option>
                         ))}
                       </select>
-                      <select
-                        value={condition.timeframe || 'FIVE_MINUTE'}
-                        onChange={(e) =>
-                          updateCondition(condition.id, { timeframe: e.target.value as Timeframe })
-                        }
-                        className="bg-slate-600 text-white px-3 py-2 rounded text-sm border border-slate-500 font-medium"
-                        title="Timeframe"
-                      >
-                        {Object.entries(TIMEFRAMES).map(([value, label]) => (
-                          <option key={value} value={value}>
-                            {label}
-                          </option>
-                        ))}
-                      </select>
+                      {condition.type !== 'spread_pct' && (
+                        <select
+                          value={condition.timeframe || 'FIVE_MINUTE'}
+                          onChange={(e) =>
+                            updateCondition(condition.id, { timeframe: e.target.value as Timeframe })
+                          }
+                          className="bg-slate-600 text-white px-3 py-2 rounded text-sm border border-slate-500 font-medium"
+                          title="Timeframe"
+                        >
+                          {Object.entries(TIMEFRAMES).map(([value, label]) => (
+                            <option key={value} value={value}>
+                              {label}
+                            </option>
+                          ))}
+                        </select>
+                      )}
                     </div>
                     <p className="text-xs text-slate-400">
                       {CONDITION_TYPES[condition.type].description}

@@ -29,7 +29,7 @@ export type ConditionType =
   // Live market conditions (real-time, not candle-based)
   | 'spread_pct'
 
-export type Operator = 'greater_than' | 'less_than' | 'crossing_above' | 'crossing_below' | 'equal' | 'increasing' | 'decreasing'
+export type Operator = 'greater_than' | 'less_than' | 'greater_equal' | 'less_equal' | 'crossing_above' | 'crossing_below' | 'equal' | 'increasing' | 'decreasing'
 
 export type Timeframe =
   | 'ONE_MINUTE'
@@ -119,6 +119,8 @@ const CONDITION_TYPES: Record<ConditionType, { label: string; description: strin
 const OPERATORS: Record<Operator, string> = {
   greater_than: '>',
   less_than: '<',
+  greater_equal: '≥',
+  less_equal: '≤',
   crossing_above: 'X Above',
   crossing_below: 'X Below',
   equal: '=',
@@ -401,16 +403,18 @@ function AdvancedConditionBuilder({
             ))}
           </select>
 
-          {/* Timeframe */}
-          <select
-            value={condition.timeframe}
-            onChange={(e) => updateCondition(group.id, condition.id, { timeframe: e.target.value as Timeframe })}
-            className="bg-slate-600 text-white px-2 py-1 rounded text-sm border border-slate-500 w-16"
-          >
-            {Object.entries(TIMEFRAMES).map(([value, label]) => (
-              <option key={value} value={value}>{label}</option>
-            ))}
-          </select>
+          {/* Timeframe (not for live indicators like spread_pct) */}
+          {condition.type !== 'spread_pct' && (
+            <select
+              value={condition.timeframe}
+              onChange={(e) => updateCondition(group.id, condition.id, { timeframe: e.target.value as Timeframe })}
+              className="bg-slate-600 text-white px-2 py-1 rounded text-sm border border-slate-500 w-16"
+            >
+              {Object.entries(TIMEFRAMES).map(([value, label]) => (
+                <option key={value} value={value}>{label}</option>
+              ))}
+            </select>
+          )}
 
           {/* Operator (not for aggregates) */}
           {!isAggregate && (
