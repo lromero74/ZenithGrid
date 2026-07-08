@@ -620,7 +620,8 @@ class PhaseConditionEvaluator:
             return price - vwap
 
         elif condition_type in ["ai_buy", "ai_sell", "bull_flag",
-                                "vwap_bounce_up", "vwap_bounce_down", "qfl_crack"]:
+                                "vwap_bounce_up", "vwap_bounce_down", "qfl_crack",
+                                "spread_pct"]:
             # Aggregate indicators don't use timeframe prefix
             return indicators.get(condition_type)
 
@@ -715,7 +716,8 @@ class PhaseConditionEvaluator:
             return price - vwap
 
         elif condition_type in ["ai_buy", "ai_sell", "bull_flag",
-                                "vwap_bounce_up", "vwap_bounce_down", "qfl_crack"]:
+                                "vwap_bounce_up", "vwap_bounce_down", "qfl_crack",
+                                "spread_pct"]:
             # Aggregate indicators - prev values not typically needed for crossing
             return indicators.get(f"prev_{condition_type}")
 

@@ -33,6 +33,8 @@ export type IndicatorType =
   | 'vwap_bounce_up'
   | 'vwap_bounce_down'
   | 'qfl_crack'
+  // Live market conditions (real-time, not candle-based)
+  | 'spread_pct'
 
 export type LogicOperator = 'and' | 'or'
 
@@ -113,6 +115,12 @@ const INDICATORS: Record<IndicatorType, { label: string; params: string[]; isAgg
     params: [],
     isAggregate: true,
     description: 'Quick Fingers Luke: price cracks below support base (returns 0 or 1)'
+  },
+  spread_pct: {
+    label: 'Spread %',
+    params: [],
+    isAggregate: true,
+    description: 'Live bid-ask spread as a percentage of mid price (e.g. 0.5 = 0.5%). Use > to block buys when spread is too wide, or NOT > to require tight spread.'
   },
 }
 

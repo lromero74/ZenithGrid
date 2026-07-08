@@ -246,6 +246,19 @@ async def _analyze_signal(
     cache_key = (bot.id, product_id)
     previous_indicators_from_cache = monitor._previous_indicators_cache.get(cache_key)
 
+    # Fetch live spread for spread_pct condition evaluation
+    spread_pct = None
+    try:
+        ticker = await monitor.exchange.get_ticker(product_id)
+        best_bid = float(ticker.get("best_bid", 0))
+        best_ask = float(ticker.get("best_ask", 0))
+        if best_bid > 0 and best_ask > 0:
+            mid = (best_bid + best_ask) / 2
+            if mid > 0:
+                spread_pct = (best_ask - best_bid) / mid * 100
+    except Exception:
+        pass
+
     if skip_ai_analysis:
         if bot.strategy_type in ("conditional_dca", "indicator_based"):
             logger.debug("  Technical check: Analyzing indicator-based signals")
@@ -253,7 +266,8 @@ async def _analyze_signal(
                 candles, current_price, candles_by_timeframe,
                 position=existing_position,
                 previous_indicators_cache=previous_indicators_from_cache,
-                db=db, user_id=bot.user_id, product_id=product_id
+                db=db, user_id=bot.user_id, product_id=product_id,
+                spread_pct=spread_pct,
             )
         else:
             logger.info("  ⏭️  Technical check: Evaluating conditions with cached AI values")
@@ -263,6 +277,7 @@ async def _analyze_signal(
                 previous_indicators_cache=previous_indicators_from_cache,
                 db=db, user_id=bot.user_id, product_id=product_id,
                 use_cached_ai=True,
+                spread_pct=spread_pct,
             )
     else:
         if bot.strategy_type in ("conditional_dca", "indicator_based"):
@@ -271,14 +286,16 @@ async def _analyze_signal(
                 candles, current_price, candles_by_timeframe,
                 position=existing_position,
                 previous_indicators_cache=previous_indicators_from_cache,
-                db=db, user_id=bot.user_id, product_id=product_id
+                db=db, user_id=bot.user_id, product_id=product_id,
+                spread_pct=spread_pct,
             )
         else:
             return await strategy.analyze_signal(
                 candles, current_price,
                 position=existing_position,
                 previous_indicators_cache=previous_indicators_from_cache,
-                db=db, user_id=bot.user_id, product_id=product_id
+                db=db, user_id=bot.user_id, product_id=product_id,
+                spread_pct=spread_pct,
             )
 
 
