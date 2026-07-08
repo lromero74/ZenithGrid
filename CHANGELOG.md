@@ -5,6 +5,11 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.30.1] - 2026-07-08
+
+### Fixed
+- The Settings page now correctly shows the count of coins in the "Delist Risk" category instead of always displaying "Delist Risk (0)". Three bugs in the BlacklistManager component caused `[DELIST_RISK]`-tagged coins to be miscategorized as "Blacklisted": `getCategoryFromReason` did not check for the `[DELIST_RISK]` prefix, `categoryCounts` did not initialize `DELIST_RISK` in its counts object, and `getReasonText` did not strip the `[DELIST_RISK]` prefix when displaying the reason text.
+
 ## [v3.30.0] - 2026-07-07
 
 ### Added
