@@ -95,6 +95,11 @@ export function BudgetSection({
             Recommended: 33% for 3 bots, 50% for 2 bots,
             100% for 1 bot. Max 150% (over-allocated).
           </p>
+          {(formData.budget_percentage ?? 0) === 0 && !rebalancerLocked && (
+            <p className="text-xs text-yellow-400 mt-1">
+              ⚠ Budget is 0% — bot will not trade unless wallet balance is available.
+            </p>
+          )}
         </div>
 
         {/* Legacy Reserved Balances */}
