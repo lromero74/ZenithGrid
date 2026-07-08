@@ -122,6 +122,15 @@ function IndicatorLogs({ botId, isOpen, onClose }: IndicatorLogsProps) {
       bull_flag: 'Bull Flag',
       price_drop: 'Price Drop',
       budget: 'Budget',
+      spread_pct: 'Spread %',
+      vwap: 'VWAP',
+      price_change: 'Price Change %',
+      volume_rsi: 'Volume RSI',
+      gap_fill_pct: 'Gap Fill %',
+      vwap_bounce_up: 'VWAP Bounce Up',
+      vwap_bounce_down: 'VWAP Bounce Down',
+      qfl_crack: 'QFL Crack',
+      order_size: 'Order Size',
     }
     return labels[type] || type
   }
@@ -145,6 +154,7 @@ function IndicatorLogs({ botId, isOpen, onClose }: IndicatorLogsProps) {
   const formatValue = (value: number | null, type: string) => {
     if (value === null || value === undefined) return 'N/A'
     if (type === 'bb_percent') return `${value.toFixed(1)}%`
+    if (type === 'spread_pct') return `${value.toFixed(3)}%`
     if (type === 'volume') return value.toLocaleString()
     // MACD values can be very small (e.g., 0.00000123), use scientific notation for tiny values
     if (type === 'macd') {
