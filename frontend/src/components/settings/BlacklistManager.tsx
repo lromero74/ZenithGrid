@@ -125,6 +125,7 @@ export function BlacklistManager() {
   // Helper to get category from reason
   const getCategoryFromReason = (reason: string | null): string => {
     if (!reason) return 'BLACKLISTED'
+    if (reason.startsWith('[DELIST_RISK]')) return 'DELIST_RISK'
     if (reason.startsWith('[APPROVED]')) return 'APPROVED'
     if (reason.startsWith('[BORDERLINE]')) return 'BORDERLINE'
     if (reason.startsWith('[QUESTIONABLE]')) return 'QUESTIONABLE'
@@ -135,7 +136,7 @@ export function BlacklistManager() {
   // Helper to get reason text without category prefix
   const getReasonText = (reason: string | null): string => {
     if (!reason) return ''
-    return reason.replace(/^\[(APPROVED|BORDERLINE|QUESTIONABLE|MEME|BLACKLISTED)\]\s*/, '')
+    return reason.replace(/^\[(APPROVED|BORDERLINE|QUESTIONABLE|MEME|BLACKLISTED|DELIST_RISK)\]\s*/, '')
   }
 
   // Build coin list with categories
@@ -187,6 +188,7 @@ export function BlacklistManager() {
       QUESTIONABLE: 0,
       MEME: 0,
       BLACKLISTED: 0,
+      DELIST_RISK: 0,
     }
     for (const coin of coinList) {
       counts[coin.category] = (counts[coin.category] || 0) + 1
