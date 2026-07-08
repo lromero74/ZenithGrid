@@ -88,8 +88,14 @@ TRADING_PAIR_INFO: Dict[str, Dict[str, str]] = {
     "USDC-USD": {"name": "USDC/USD", "base": "USDC", "quote": "USD"},
 }
 
-# Valid coin categories for blacklist classification
-VALID_CATEGORIES = ["APPROVED", "BORDERLINE", "QUESTIONABLE", "MEME", "BLACKLISTED"]
+# Valid coin categories for blacklist classification.
+# DELIST_RISK is auto-managed by the delist-risk classifier (metrics + AI): coins
+# whose Coinbase liquidity/volume signals suggest they're at risk of being
+# delisted. It's a first-class category (selectable per bot in allowed_categories);
+# a coin tagged DELIST_RISK drops out of the default ["APPROVED"] so bots stop
+# opening new positions in it unless a bot explicitly opts in.
+DELIST_RISK_CATEGORY = "DELIST_RISK"
+VALID_CATEGORIES = ["APPROVED", "BORDERLINE", "QUESTIONABLE", "MEME", "BLACKLISTED", DELIST_RISK_CATEGORY]
 
 # Candle intervals
 # Coinbase natively supports: ONE_MINUTE, FIVE_MINUTE, FIFTEEN_MINUTE, THIRTY_MINUTE,

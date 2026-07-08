@@ -36,9 +36,10 @@ const CATEGORY_CONFIG: Record<string, { color: string; bgColor: string; borderCo
   QUESTIONABLE: { color: 'text-orange-400', bgColor: 'bg-orange-600/20', borderColor: 'border-orange-600/50', label: 'Questionable', description: 'Higher risk project' },
   MEME: { color: 'text-purple-400', bgColor: 'bg-purple-600/20', borderColor: 'border-purple-600/50', label: 'Meme', description: 'Community-driven, speculative' },
   BLACKLISTED: { color: 'text-red-400', bgColor: 'bg-red-600/20', borderColor: 'border-red-600/50', label: 'Blacklisted', description: 'Rugpull / scam / dead' },
+  DELIST_RISK: { color: 'text-amber-400', bgColor: 'bg-amber-600/20', borderColor: 'border-amber-600/50', label: 'Delist Risk', description: 'At risk of Coinbase delisting (thin liquidity/volume) — auto-managed' },
 }
 
-const CATEGORIES = ['APPROVED', 'BORDERLINE', 'QUESTIONABLE', 'MEME', 'BLACKLISTED']
+const CATEGORIES = ['APPROVED', 'BORDERLINE', 'QUESTIONABLE', 'MEME', 'BLACKLISTED', 'DELIST_RISK']
 
 // Coin with market info
 interface CoinInfo {

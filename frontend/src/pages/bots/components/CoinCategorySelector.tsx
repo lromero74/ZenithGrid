@@ -51,6 +51,11 @@ export function CategoryBadge({
       text: 'text-red-400',
       label: 'X',
     },
+    DELIST_RISK: {
+      bg: 'bg-amber-600/20',
+      text: 'text-amber-400',
+      label: 'D',
+    },
   }
 
   const style = badgeStyles[category]
@@ -127,6 +132,12 @@ export function CoinCategorySelector({
       description: 'Scams, abandoned projects',
       color: 'red' as const,
     },
+    {
+      value: 'DELIST_RISK',
+      label: 'Delist Risk',
+      description: 'At risk of Coinbase delisting (thin liquidity) — auto-flagged',
+      color: 'amber' as const,
+    },
   ]
 
   const colorClasses = {
@@ -135,6 +146,7 @@ export function CoinCategorySelector({
     orange: 'border-orange-600 bg-orange-950/30',
     purple: 'border-purple-600 bg-purple-950/30',
     red: 'border-red-600 bg-red-950/30',
+    amber: 'border-amber-600 bg-amber-950/30',
   }
 
   const handleCategoryToggle = (

@@ -274,11 +274,10 @@ async def _call_grok(prompt: str) -> str:
     return response.choices[0].message.content or ""
 
 
-async def call_ai_for_review(coins: List[str], batch_size: int = 50) -> Dict[str, Dict[str, str]]:
-    """Call configured AI provider to analyze coins in batches."""
+async def _resolve_ai_call_func():
+    """Resolve (provider_name, call_func) for the configured AI provider.
+    Single source of truth for the provider dispatch."""
     provider = await get_ai_review_provider_from_db()
-
-    # Map provider to call function
     provider_funcs = {
         "claude": _call_claude,
         "openai": _call_openai,
@@ -286,11 +285,54 @@ async def call_ai_for_review(coins: List[str], batch_size: int = 50) -> Dict[str
         "gemini": _call_gemini,
         "grok": _call_grok,
     }
-
     call_func = provider_funcs.get(provider)
     if not call_func:
         raise ValueError(f"Unknown AI provider: {provider}. Valid options: claude, openai, gemini, grok")
+    return provider, call_func
 
+
+DELIST_REVIEW_PROMPT = """You are assessing whether cryptocurrencies are at risk of being DELISTED from \
+Coinbase. Each coin below already shows WEAK Coinbase liquidity/volume metrics (the trigger). Re-check \
+each coin's FUNDAMENTALS — development activity, roadmap progress, team, known problems, whether it looks \
+abandoned/dying — and decide whether it is genuinely at risk of a Coinbase delisting.
+
+Coins (with the liquidity concern that flagged them):
+{candidates_block}
+
+Respond with ONLY valid JSON in this exact format:
+{{
+  "SYM": {{"risk": "yes", "reason": "abandoned repo, no updates 12mo, thin volume"}},
+  "SYM2": {{"risk": "no", "reason": "healthy L2, active dev; volume dip looks temporary"}}
+}}
+- "risk": "yes" if genuinely at delist risk (weak fundamentals confirming the liquidity concern);
+  "no" if fundamentally healthy despite thin recent volume.
+- reason: max 70 chars. Include ALL coins from the list."""
+
+
+async def ai_review_delist_candidates(candidates: Dict[str, List[str]]) -> Dict[str, Dict[str, object]]:
+    """AI fundamentals re-review of metric-flagged delist candidates.
+
+    candidates: {SYM: [metric reason strings]}. Only call with metric-flagged
+    coins (AI cost). Returns {SYM: {"risk": bool, "reason": str}}. Empty in →
+    empty out (no AI call).
+    """
+    if not candidates:
+        return {}
+    _, call_func = await _resolve_ai_call_func()
+    block = "\n".join(f"- {sym}: {'; '.join(reasons)}" for sym, reasons in candidates.items())
+    prompt = DELIST_REVIEW_PROMPT.format(candidates_block=block)
+    response_text = await call_func(prompt)
+    raw = _parse_ai_response(response_text)
+    out: Dict[str, Dict[str, object]] = {}
+    for sym, v in raw.items():
+        risk = str(v.get("risk", "")).strip().lower() in ("yes", "true", "1")
+        out[sym.upper()] = {"risk": risk, "reason": str(v.get("reason", ""))[:70]}
+    return out
+
+
+async def call_ai_for_review(coins: List[str], batch_size: int = 50) -> Dict[str, Dict[str, str]]:
+    """Call configured AI provider to analyze coins in batches."""
+    provider, call_func = await _resolve_ai_call_func()
     logger.info(f"Using AI provider: {provider}")
     all_analysis = {}
 
@@ -354,6 +396,13 @@ async def update_coin_statuses(analysis: Dict[str, Dict[str, str]], session_make
             full_reason = f"{prefix} {reason}".strip() if prefix else reason
 
             existing = existing_by_symbol.get(symbol.upper())
+
+            # Precedence: DELIST_RISK is auto-managed by the delist classifier
+            # (liquidity risk). The general fundamentals review must not clobber
+            # it — leave it for the classifier to clear when the coin recovers.
+            if existing and (existing.reason or "").startswith("[DELIST_RISK]"):
+                stats["unchanged"] += 1
+                continue
 
             if existing:
                 if existing.reason != full_reason:
