@@ -374,6 +374,73 @@ class TestUpdateCoinStatuses:
         coin = result.scalars().first()
         assert coin.reason == "Collapsed"  # No prefix
 
+    @pytest.mark.asyncio
+    async def test_does_not_overwrite_blacklisted_coin(self, db_session):
+        """REGRESSION: a manually-blacklisted coin must not be re-categorized
+        by the AI review. OMNI was blacklisted, then the weekly review
+        re-categorized it as APPROVED, overwriting the blacklist."""
+        from app.models import BlacklistedCoin
+        from sqlalchemy import select
+
+        existing = BlacklistedCoin(
+            symbol="OMNI", reason="[BLACKLISTED] Delisting announced", user_id=None
+        )
+        db_session.add(existing)
+        await db_session.flush()
+
+        # AI says OMNI is APPROVED — must not overwrite the blacklist
+        analysis = {
+            "OMNI": {"category": "APPROVED", "reason": "Omni Network, Ethereum scaling, active dev"},
+        }
+
+        def make_session():
+            from contextlib import asynccontextmanager
+
+            @asynccontextmanager
+            async def _ctx():
+                yield db_session
+            return _ctx()
+
+        stats = await update_coin_statuses(analysis, session_maker=make_session)
+
+        assert stats["unchanged"] == 1
+        assert stats["updated"] == 0
+
+        result = await db_session.execute(
+            select(BlacklistedCoin).where(BlacklistedCoin.symbol == "OMNI")
+        )
+        coin = result.scalars().first()
+        assert coin.reason == "[BLACKLISTED] Delisting announced"
+
+    @pytest.mark.asyncio
+    async def test_does_not_overwrite_delist_risk_coin(self, db_session):
+        """DELIST_RISK-tagged coins are protected from the weekly review."""
+        from app.models import BlacklistedCoin
+        from sqlalchemy import select
+
+        existing = BlacklistedCoin(
+            symbol="PIRATE", reason="[DELIST_RISK] thin book (was QUESTIONABLE)", user_id=None
+        )
+        db_session.add(existing)
+        await db_session.flush()
+
+        analysis = {
+            "PIRATE": {"category": "QUESTIONABLE", "reason": "Privacy coin, low adoption"},
+        }
+
+        def make_session():
+            from contextlib import asynccontextmanager
+
+            @asynccontextmanager
+            async def _ctx():
+                yield db_session
+            return _ctx()
+
+        stats = await update_coin_statuses(analysis, session_maker=make_session)
+
+        assert stats["unchanged"] == 1
+        assert stats["updated"] == 0
+
 
 # ---------------------------------------------------------------------------
 # run_weekly_review

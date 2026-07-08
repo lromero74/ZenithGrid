@@ -26,6 +26,8 @@ export type ConditionType =
   | 'vwap_bounce_down'
   | 'qfl_crack'
   | 'gap_fill_pct'
+  // Live market conditions (real-time, not candle-based)
+  | 'spread_pct'
 
 export type Operator = 'greater_than' | 'less_than' | 'crossing_above' | 'crossing_below' | 'equal' | 'increasing' | 'decreasing'
 
@@ -111,6 +113,7 @@ const CONDITION_TYPES: Record<ConditionType, { label: string; description: strin
   vwap_bounce_down: { label: 'VWAP Bounce Down', description: 'Bearish: retest VWAP from below + bounce', isAggregate: true },
   qfl_crack: { label: 'QFL Crack', description: 'Quick Fingers Luke: price cracks below a support base', isAggregate: true },
   gap_fill_pct: { label: 'Gap Fill %', description: 'Percentage of synthetic/filler candles (0-100). High values = unreliable data' },
+  spread_pct: { label: 'Spread %', description: 'Live bid-ask spread as % of mid price (e.g. 0.5 = 0.5%). Use > to block buys when spread is wide, or NOT > to require tight spread.', isAggregate: true },
 }
 
 const OPERATORS: Record<Operator, string> = {
@@ -393,7 +396,7 @@ function AdvancedConditionBuilder({
             onChange={(e) => updateCondition(group.id, condition.id, { type: e.target.value as ConditionType })}
             className="bg-slate-600 text-white px-2 py-1 rounded text-sm border border-slate-500"
           >
-            {Object.entries(CONDITION_TYPES).map(([value, { label }]) => (
+            {Object.entries(CONDITION_TYPES).sort(([, a], [, b]) => a.label.localeCompare(b.label)).map(([value, { label }]) => (
               <option key={value} value={value}>{label}</option>
             ))}
           </select>

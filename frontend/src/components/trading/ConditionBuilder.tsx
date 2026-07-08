@@ -323,7 +323,7 @@ function ConditionBuilder({ group, onChange, level = 0 }: ConditionBuilderProps)
                   }
                   className="bg-slate-600 text-white px-3 py-1.5 rounded text-sm border border-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500"
                 >
-                  {Object.entries(INDICATORS).map(([value, { label }]) => (
+                  {Object.entries(INDICATORS).sort(([, a], [, b]) => a.label.localeCompare(b.label)).map(([value, { label }]) => (
                     <option key={value} value={value}>
                       {label}
                     </option>
@@ -407,7 +407,7 @@ function ConditionBuilder({ group, onChange, level = 0 }: ConditionBuilderProps)
                     }
                     className="bg-slate-600 text-white px-3 py-1.5 rounded text-sm border border-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500"
                   >
-                    {Object.entries(INDICATORS).map(([value, { label }]) => (
+                    {Object.entries(INDICATORS).sort(([, a], [, b]) => a.label.localeCompare(b.label)).map(([value, { label }]) => (
                       <option key={value} value={value}>
                         {label}
                       </option>
