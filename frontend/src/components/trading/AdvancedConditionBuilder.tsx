@@ -113,7 +113,7 @@ const CONDITION_TYPES: Record<ConditionType, { label: string; description: strin
   vwap_bounce_down: { label: 'VWAP Bounce Down', description: 'Bearish: retest VWAP from below + bounce', isAggregate: true },
   qfl_crack: { label: 'QFL Crack', description: 'Quick Fingers Luke: price cracks below a support base', isAggregate: true },
   gap_fill_pct: { label: 'Gap Fill %', description: 'Percentage of synthetic/filler candles (0-100). High values = unreliable data' },
-  spread_pct: { label: 'Spread %', description: 'Live bid-ask spread as % of mid price (e.g. 0.5 = 0.5%). Use > to block buys when spread is wide, or NOT > to require tight spread.', isAggregate: true },
+  spread_pct: { label: 'Spread %', description: 'Live bid-ask spread as % of mid price (e.g. 0.5 = 0.5%). Use > to block buys when spread is wide, or NOT > to require tight spread.' },
 }
 
 const OPERATORS: Record<Operator, string> = {
