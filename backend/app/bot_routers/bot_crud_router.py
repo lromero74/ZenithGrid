@@ -139,6 +139,18 @@ async def create_bot(
     # Range/type-check declared strategy params (raises ValidationError → 400).
     validate_strategy_config_bounds(bot_data.strategy_type, bot_data.strategy_config)
 
+    # Validate per-bot allowed_categories against VALID_CATEGORIES (prevents
+    # typos like "APROVED" that silently block all trading).
+    from app.constants import VALID_CATEGORIES
+    allowed = bot_data.strategy_config.get("allowed_categories", [])
+    if allowed:
+        invalid_cats = [c for c in allowed if c.upper() not in VALID_CATEGORIES]
+        if invalid_cats:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Invalid allowed_categories: {invalid_cats}. Valid: {VALID_CATEGORIES}",
+            )
+
     # Auto-correct market_focus for AI autonomous bots based on quote currency
     auto_correct_market_focus(
         bot_data.strategy_type, bot_data.strategy_config, quote_currency,
@@ -445,6 +457,17 @@ async def update_bot(
         # Range/type-check declared params (raises ValidationError → 400 on violation).
         from app.services.bot_validation_service import validate_strategy_config_bounds
         validate_strategy_config_bounds(bot.strategy_type, merged_config)
+
+        # Validate per-bot allowed_categories against VALID_CATEGORIES.
+        from app.constants import VALID_CATEGORIES
+        allowed = merged_config.get("allowed_categories", [])
+        if allowed:
+            invalid_cats = [c for c in allowed if c.upper() not in VALID_CATEGORIES]
+            if invalid_cats:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Invalid allowed_categories: {invalid_cats}. Valid: {VALID_CATEGORIES}",
+                )
         bot.strategy_config = merged_config
 
     if bot_update.product_id is not None:
