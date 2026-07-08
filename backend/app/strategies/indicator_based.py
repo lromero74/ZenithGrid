@@ -368,6 +368,11 @@ class IndicatorBasedStrategy(IndicatorCalculationMixin, TradingStrategy):
         # Add current price
         current_indicators["price"] = current_price
 
+        # Inject live spread_pct from kwargs (fetched by the caller from the ticker)
+        spread_pct = kwargs.get("spread_pct")
+        if spread_pct is not None:
+            current_indicators["spread_pct"] = spread_pct
+
         # Evaluate conditions for each phase
         (
             base_order_signal, base_order_details,
