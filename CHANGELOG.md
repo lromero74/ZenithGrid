@@ -5,6 +5,14 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.33.28] - 2026-07-10
+
+### Fixed
+- **Timeout-hardening for live order booking** — trade finalization now runs cancellation-safe when a pair watchdog fires, reducing the risk of a live exchange order being left without a matching database record.
+- **Bot monitor timeouts for wide bots** — per-bot watchdogs now scale from the bot's slice-bounded pair workload and pair concurrency instead of using one flat timeout, so legitimate wide-bot cycles are less likely to be cancelled while still preventing hangs.
+- **Timeout budgets account for existing positions** — bots with more open-position pairs than their current max-deals setting still receive enough monitoring budget to check every open position plus the new-pair slice.
+- **Paper-account detection consistency** — trading execution paths now use the shared paper-exchange detector for sync and async clients.
+
 ## [v3.33.27] - 2026-07-09
 
 ### Fixed

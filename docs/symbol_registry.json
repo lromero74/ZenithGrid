@@ -671,6 +671,7 @@
     "classes": {},
     "functions": [
       "_resource_headroom_t",
+      "compute_bot_task_timeout",
       "compute_dynamic_concurrency",
       "compute_pair_processing_delay",
       "get_usd_equivalent_pair_price"
@@ -4197,6 +4198,14 @@
       "execute_limit_buy"
     ]
   },
+  "backend/app/trading_engine/cancel_safe.py": {
+    "classes": {},
+    "functions": [
+      "buy_budget_exhausted",
+      "remaining_pair_budget",
+      "run_order_finalize"
+    ]
+  },
   "backend/app/trading_engine/execution_mode.py": {
     "classes": {},
     "functions": [
@@ -4304,7 +4313,6 @@
       "_decide_buy_dca",
       "_evaluate_blacklist_category",
       "_execute_buy_trade",
-      "_is_paper_exchange",
       "_log_budget_blocker_if_applicable",
       "_run_new_position_preflight"
     ]

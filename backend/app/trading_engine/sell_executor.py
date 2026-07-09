@@ -20,7 +20,9 @@ from app.trading_engine.execution_mode import (
 )
 from app.models import Bot, PendingOrder, Position, Trade
 from app.product_precision import ensure_product_precision, get_base_precision
+from app.services.exchange_paper import exchange_is_paper
 from app.services.shutdown_manager import shutdown_manager
+from app.trading_engine.cancel_safe import run_order_finalize
 from app.services.websocket_manager import OrderFillEvent
 from app.services.broadcast_backend import broadcast_backend
 from app.trading_client import TradingClient
@@ -501,63 +503,68 @@ async def execute_limit_sell(
     # Calculate expected quote amount at limit price
     expected_quote_amount = base_amount_rounded * limit_price
 
-    # Place limit order via TradingClient
-    order_id = None
-    try:
-        order_response = await trading_client.sell_limit(
-            product_id=product_id, limit_price=limit_price, base_amount=base_amount_rounded,
-            post_only=post_only,
-        )
-
-        # Check for PropGuard safety block
-        if order_response.get("blocked_by") == "propguard":
-            raise ValueError(
-                f"PropGuard blocked: {order_response.get('error', 'Safety check failed')}"
+    async def _finalize_limit_sell() -> PendingOrder:
+        """Place → record PendingOrder + closing flags → commit. Cancel-safe:
+        a watchdog cancellation between placement and commit must not leave a
+        live close order with no DB tracking."""
+        try:
+            order_response = await trading_client.sell_limit(
+                product_id=product_id, limit_price=limit_price, base_amount=base_amount_rounded,
+                post_only=post_only,
             )
 
-        success_response = order_response.get("success_response", {})
-        order_id = success_response.get("order_id", "")
+            # Check for PropGuard safety block
+            if order_response.get("blocked_by") == "propguard":
+                raise ValueError(
+                    f"PropGuard blocked: {order_response.get('error', 'Safety check failed')}"
+                )
 
-        if not order_id:
-            raise ValueError("No order_id returned from exchange")
+            success_response = order_response.get("success_response", {})
+            order_id = success_response.get("order_id", "")
 
-    except Exception as e:
-        logger.error(f"Error placing limit sell order: {e}")
-        raise
+            if not order_id:
+                raise ValueError("No order_id returned from exchange")
 
-    # Create PendingOrder record
-    pending_order = PendingOrder(
-        position_id=position.id,
-        bot_id=bot.id,
-        order_id=order_id,
-        product_id=product_id,
-        side="SELL",
-        order_type="LIMIT",
-        limit_price=limit_price,
-        quote_amount=expected_quote_amount,
-        base_amount=base_amount,
-        trade_type="limit_close",
-        status="pending",
-        created_at=utcnow(),
-        is_post_only=post_only,
+        except Exception as e:
+            logger.error(f"Error placing limit sell order: {e}")
+            raise
+
+        # Create PendingOrder record
+        record = PendingOrder(
+            position_id=position.id,
+            bot_id=bot.id,
+            order_id=order_id,
+            product_id=product_id,
+            side="SELL",
+            order_type="LIMIT",
+            limit_price=limit_price,
+            quote_amount=expected_quote_amount,
+            base_amount=base_amount,
+            trade_type="limit_close",
+            status="pending",
+            created_at=utcnow(),
+            is_post_only=post_only,
+        )
+
+        db.add(record)
+
+        # Mark position as closing via limit
+        position.closing_via_limit = True
+        position.limit_close_order_id = order_id
+
+        await db.commit()
+        await db.refresh(record)
+
+        # Get base currency name from product_id
+        base_currency = product_id.split("-")[0]
+        logger.info(
+            f"Placed limit sell order: {base_amount:.8f} {base_currency} @ {limit_price:.8f} (Order ID: {order_id})"
+        )
+        return record
+
+    return await run_order_finalize(
+        _finalize_limit_sell(), label=f"limit sell {product_id} (position {position.id})",
     )
-
-    db.add(pending_order)
-
-    # Mark position as closing via limit
-    position.closing_via_limit = True
-    position.limit_close_order_id = order_id
-
-    await db.commit()
-    await db.refresh(pending_order)
-
-    # Get base currency name from product_id
-    base_currency = product_id.split("-")[0]
-    logger.info(
-        f"Placed limit sell order: {base_amount:.8f} {base_currency} @ {limit_price:.8f} (Order ID: {order_id})"
-    )
-
-    return pending_order
 
 
 async def _post_sell_operations(
@@ -610,9 +617,7 @@ async def _post_sell_operations(
 
     # Broadcast sell order fill notification via WebSocket (best-effort)
     try:
-        is_paper = (hasattr(exchange, 'is_paper_trading')
-                    and callable(exchange.is_paper_trading)
-                    and exchange.is_paper_trading())
+        is_paper = await exchange_is_paper(exchange)
         await broadcast_backend.broadcast_order_fill(OrderFillEvent(
             fill_type="sell_order",
             product_id=product_id,
@@ -1017,11 +1022,7 @@ async def execute_sell(
     take_profit_order_type = resolve_execution_type(position, config, "take_profit_order_type")
 
     # Paper trading cannot simulate pending limit orders -- always use market
-    is_paper = (
-        hasattr(exchange, 'is_paper_trading')
-        and callable(exchange.is_paper_trading)
-        and exchange.is_paper_trading()
-    )
+    is_paper = await exchange_is_paper(exchange)
 
     if take_profit_order_type in (LIMIT, POST_ONLY_LIMIT) and not force_market and not is_paper:
         # Try placing a limit sell order (post_only_limit joins the ask, maker-only)
@@ -1058,48 +1059,65 @@ async def execute_sell(
     if dust_result is not None:
         return dust_result
 
-    order_id, actual_base_sold, quote_received, actual_price, fee_quote, reconciled = await _submit_sell_market_order(
-        db=db,
-        exchange=exchange,
-        trading_client=trading_client,
-        bot=bot,
-        product_id=product_id,
-        position=position,
-        base_amount=base_amount,
-        current_price=current_price,
-    )
-
-    # A close may ONLY be booked from a confirmed, (substantially) complete fill.
-    # If the exchange did not confirm the sale, the coins are still in the wallet
-    # — marking the position closed here would fabricate proceeds and orphan the
-    # coins (the v3.9.x stranded-balance bug). Leave the position open to retry.
-    if not sell_fill_is_complete(reconciled, actual_base_sold, quote_received, base_amount):
-        return await _handle_unconfirmed_close(
-            db=db,
-            exchange=exchange,
-            bot=bot,
-            product_id=product_id,
-            position=position,
-            order_id=order_id,
-            requested_base=base_amount,
-            actual_base_sold=actual_base_sold,
-            quote_received=quote_received,
-            reconciled=reconciled,
+    async def _finalize_market_sell():
+        """Submit → reconcile → record/close (or unconfirmed handling) → commit.
+        Cancel-safe: a watchdog cancellation mid-span must not sell the coins
+        without closing the position in the DB."""
+        order_id, actual_base_sold, quote_received, actual_price, fee_quote, reconciled = (
+            await _submit_sell_market_order(
+                db=db,
+                exchange=exchange,
+                trading_client=trading_client,
+                bot=bot,
+                product_id=product_id,
+                position=position,
+                base_amount=base_amount,
+                current_price=current_price,
+            )
         )
 
-    # Create trade record, compute profit, and close position
-    trade, profit_quote, profit_percentage = await _create_sell_trade_record(
-        db=db,
-        exchange=exchange,
-        position=position,
-        order_id=order_id,
-        product_id=product_id,
-        actual_base_sold=actual_base_sold,
-        quote_received=quote_received,
-        actual_price=actual_price,
-        fee_quote=fee_quote,
-        signal_data=signal_data,
+        # A close may ONLY be booked from a confirmed, (substantially) complete fill.
+        # If the exchange did not confirm the sale, the coins are still in the wallet
+        # — marking the position closed here would fabricate proceeds and orphan the
+        # coins (the v3.9.x stranded-balance bug). Leave the position open to retry.
+        if not sell_fill_is_complete(reconciled, actual_base_sold, quote_received, base_amount):
+            unconfirmed = await _handle_unconfirmed_close(
+                db=db,
+                exchange=exchange,
+                bot=bot,
+                product_id=product_id,
+                position=position,
+                order_id=order_id,
+                requested_base=base_amount,
+                actual_base_sold=actual_base_sold,
+                quote_received=quote_received,
+                reconciled=reconciled,
+            )
+            return unconfirmed, None
+
+        # Create trade record, compute profit, and close position
+        booked = await _create_sell_trade_record(
+            db=db,
+            exchange=exchange,
+            position=position,
+            order_id=order_id,
+            product_id=product_id,
+            actual_base_sold=actual_base_sold,
+            quote_received=quote_received,
+            actual_price=actual_price,
+            fee_quote=fee_quote,
+            signal_data=signal_data,
+        )
+        return booked, (order_id, actual_base_sold, quote_received, actual_price)
+
+    result, fill_meta = await run_order_finalize(
+        _finalize_market_sell(), label=f"market sell {product_id} (position {position.id})",
     )
+    if fill_meta is None:
+        return result  # unconfirmed-close path already handled everything
+
+    trade, profit_quote, profit_percentage = result
+    order_id, actual_base_sold, quote_received, actual_price = fill_meta
 
     # === NON-CRITICAL OPERATIONS BELOW ===
     # These can fail without losing the trade record
