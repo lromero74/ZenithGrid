@@ -1,0 +1,104 @@
+"""Tests for pending_order_cancel service."""
+from datetime import datetime
+from unittest.mock import AsyncMock, MagicMock
+
+import pytest
+from sqlalchemy import select
+
+from app.models import Account, Bot, PendingOrder, Position
+from app.services.pending_order_cancel import (
+    cancel_exchange_order_id,
+    cancel_pending_orders_on_exchange,
+    cancel_position_limit_close,
+)
+
+
+async def _seed(db, account_id=1, user_id=1):
+    db.add(Account(
+        id=account_id, user_id=user_id, name="A", type="cex", is_paper_trading=False,
+    ))
+    db.add(Bot(
+        id=10, account_id=account_id, user_id=user_id, name="B",
+        strategy_type="rsi", is_active=True,
+    ))
+    db.add(Position(
+        id=100, account_id=account_id, bot_id=10, user_id=user_id,
+        product_id="ETH-USD", status="open", total_base_acquired=1.0,
+        total_quote_spent=1.0, average_buy_price=1.0, direction="long",
+    ))
+    db.add(PendingOrder(
+        position_id=100, bot_id=10, order_id="exch-order-1",
+        product_id="ETH-USD", side="BUY", order_type="LIMIT",
+        limit_price=1.0, quote_amount=1.0, base_amount=1.0,
+        trade_type="safety_order_1", status="pending",
+        created_at=datetime(2026, 1, 1),
+    ))
+    await db.flush()
+
+
+@pytest.mark.asyncio
+async def test_cancel_pending_orders_calls_exchange_and_marks_cancelled(db_session):
+    await _seed(db_session)
+    exchange = MagicMock()
+    exchange.cancel_order = AsyncMock(return_value={"success": True})
+
+    result = await cancel_pending_orders_on_exchange(
+        db_session, exchange, account_id=1,
+    )
+
+    assert result["attempted"] == 1
+    assert result["cancelled"] == 1
+    exchange.cancel_order.assert_awaited_once_with("exch-order-1")
+
+    po = (await db_session.execute(
+        select(PendingOrder).where(PendingOrder.order_id == "exch-order-1")
+    )).scalars().first()
+    assert po.status == "canceled"
+    assert po.canceled_at is not None
+
+
+@pytest.mark.asyncio
+async def test_cancel_pending_orders_by_position_ids(db_session):
+    await _seed(db_session)
+    exchange = MagicMock()
+    exchange.cancel_order = AsyncMock(return_value={})
+
+    result = await cancel_pending_orders_on_exchange(
+        db_session, exchange, position_ids=[100],
+    )
+    assert result["attempted"] == 1
+    exchange.cancel_order.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_cancel_pending_orders_empty_position_ids(db_session):
+    await _seed(db_session)
+    exchange = MagicMock()
+    exchange.cancel_order = AsyncMock()
+    result = await cancel_pending_orders_on_exchange(
+        db_session, exchange, position_ids=[],
+    )
+    assert result == {"attempted": 0, "cancelled": 0, "failed": 0}
+    exchange.cancel_order.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_cancel_position_limit_close_clears_flags():
+    exchange = MagicMock()
+    exchange.cancel_order = AsyncMock(return_value={})
+    position = MagicMock()
+    position.closing_via_limit = True
+    position.limit_close_order_id = "lim-99"
+
+    ok = await cancel_position_limit_close(exchange, position)
+
+    assert ok is True
+    exchange.cancel_order.assert_awaited_once_with("lim-99")
+    assert position.closing_via_limit is False
+    assert position.limit_close_order_id is None
+
+
+@pytest.mark.asyncio
+async def test_cancel_exchange_order_id_no_exchange():
+    assert await cancel_exchange_order_id(None, "x") is False
+    assert await cancel_exchange_order_id(MagicMock(spec=[]), "x") is False

@@ -204,6 +204,7 @@ class TestToggleSeasonality:
         request = SeasonalityToggleRequest(enabled=True)
         result = await toggle_seasonality(
             request=request, db=db_session, current_user=seasonality_user,
+            scope="own",
         )
         assert result.enabled is True
 
@@ -230,10 +231,38 @@ class TestToggleSeasonality:
         request = SeasonalityToggleRequest(enabled=False)
         result = await toggle_seasonality(
             request=request, db=db_session, current_user=seasonality_user,
+            scope="own",
         )
         assert result.enabled is False
         assert result.btc_bots_allowed is True
         assert result.usd_bots_allowed is True
+
+    @pytest.mark.asyncio
+    async def test_scope_all_forbidden_for_non_superuser(self, db_session):
+        """Non-superusers cannot enable seasonality for all users."""
+        from fastapi import HTTPException
+        from app.routers.seasonality_router import (
+            toggle_seasonality, SeasonalityToggleRequest,
+        )
+
+        user = User(
+            email="normal@example.com",
+            hashed_password="hashed",
+            display_name="Normal",
+            is_active=True,
+            is_superuser=False,
+        )
+        db_session.add(user)
+        await db_session.flush()
+
+        with pytest.raises(HTTPException) as exc_info:
+            await toggle_seasonality(
+                request=SeasonalityToggleRequest(enabled=True),
+                db=db_session,
+                current_user=user,
+                scope="all",
+            )
+        assert exc_info.value.status_code == 403
 
 
 # =============================================================================

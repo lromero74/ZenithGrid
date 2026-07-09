@@ -76,6 +76,7 @@ class TestMarketSell:
 
         # Mock exchange client
         mock_exchange = MagicMock()
+        mock_exchange.get_balance = AsyncMock(return_value={"available": 1.0})
         mock_exchange.create_market_order = AsyncMock(return_value={
             "success_response": {
                 "order_id": "order-abc-123",
@@ -96,6 +97,9 @@ class TestMarketSell:
         assert result["product_id"] == "BTC-USD"
         assert result["side"] == "SELL"
         assert result["size"] == 0.001
+        assert result["requested_size"] == 0.001
+        assert result["clamped"] is False
+        mock_exchange.get_balance.assert_awaited()
 
     @pytest.mark.asyncio
     async def test_market_sell_no_account(self, db_session):
@@ -327,6 +331,7 @@ class TestMarketSell:
         await db_session.flush()
 
         mock_exchange = MagicMock()
+        mock_exchange.get_balance = AsyncMock(return_value={"available": 10.0})
         mock_exchange.create_market_order = AsyncMock(return_value={
             "success_response": {
                 "order_id": "order-specific-123",
@@ -342,6 +347,59 @@ class TestMarketSell:
         result = await market_sell(request=request, current_user=user, db=db_session)
         assert result["success"] is True
         assert result["order_id"] == "order-specific-123"
+
+    @pytest.mark.asyncio
+    @patch("app.routers.trading_router.get_exchange_client_for_account")
+    async def test_market_sell_clamps_to_available_and_reports_size(
+        self, mock_get_client, db_session,
+    ):
+        """When available < requested, sell the clamped size and report it."""
+        from app.routers.trading_router import market_sell
+
+        user = User(
+            email="clamp@example.com",
+            hashed_password="hashed",
+            is_active=True,
+            created_at=utcnow(),
+        )
+        db_session.add(user)
+        await db_session.flush()
+        account = Account(
+            user_id=user.id, name="A", type="cex", exchange="coinbase",
+            is_default=True, is_active=True,
+        )
+        db_session.add(account)
+        await db_session.flush()
+
+        mock_exchange = MagicMock()
+        mock_exchange.get_balance = AsyncMock(return_value={"available": 0.5})
+        mock_exchange.create_market_order = AsyncMock(return_value={
+            "success_response": {
+                "order_id": "order-clamp",
+                "filled_size": "0.499",
+                "status": "FILLED",
+            },
+            "error_response": {},
+        })
+        mock_get_client.return_value = mock_exchange
+
+        request = MarketSellRequest(product_id="ETH-USD", size=10.0)
+        result = await market_sell(request=request, current_user=user, db=db_session)
+
+        assert result["success"] is True
+        assert result["requested_size"] == 10.0
+        assert result["clamped"] is True
+        assert result["size"] < 10.0
+        assert result["size"] <= 0.5
+        # Order was placed with the clamped size, not the requested size
+        call_kwargs = mock_exchange.create_market_order.await_args.kwargs
+        assert float(call_kwargs["size"]) == result["size"]
+        mock_exchange.get_balance.assert_awaited()
+        # Prefer force_fresh when supported
+        call_args = mock_exchange.get_balance.await_args
+        assert call_args.kwargs.get("force_fresh") is True or (
+            len(call_args.args) >= 2
+        )
 
     @pytest.mark.asyncio
     @patch("app.routers.trading_router.get_exchange_client_for_account")

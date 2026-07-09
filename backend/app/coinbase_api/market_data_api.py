@@ -108,6 +108,10 @@ async def get_current_price(request_func: Callable, auth_type: str, product_id: 
             if price == 0.0:
                 logger.warning(f"Price is 0.0 for {product_id}. Ticker response: {ticker}")
 
+        if price <= 0:
+            raise ValueError(
+                f"Invalid/missing price for {product_id} (got {price}); refusing to return 0.0"
+            )
         return price
 
     return await api_cache.get_or_fetch(cache_key, _fetch_price, PRICE_CACHE_TTL)

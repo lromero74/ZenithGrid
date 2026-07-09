@@ -639,7 +639,7 @@ class TestCalculateAggregateUsdValue:
         mock_request = AsyncMock(return_value={
             "accounts": [
                 {"currency": "USD", "available_balance": {"value": "100"}},
-                # 0.000001 BTC * 50000 = $0.05 -- below $1 threshold
+                # 0.000001 BTC * 50000 = $0.05 -- below DUST_THRESHOLD_USD ($0.10)
                 {"currency": "BTC", "available_balance": {"value": "0.000001"}},
             ],
             "cursor": "",

@@ -232,10 +232,9 @@ INDICATOR_PARAMS = [
      "description": "% of bot budget allocated to short positions (selling)",
      "type": "float", "default": 50.0, "min_value": 10.0, "max_value": 90.0,
      "group": "Bidirectional"},
-    {"name": "enable_dynamic_allocation", "display_name": "Enable Dynamic Allocation",
-     "description": "Automatically shift capital to better-performing direction (70/30 max)",
-     "type": "bool", "default": False,
-     "group": "Bidirectional"},
+    # Hidden until implemented — leaving it in the UI would be a no-op control.
+    # Advanced JSON configs may still set the key; indicator_based logs a warning.
+    # {"name": "enable_dynamic_allocation", ...}  # not yet implemented
     {"name": "enable_neutral_zone", "display_name": "Enforce Neutral Zone",
      "description": "Require minimum price distance between long and short entries",
      "type": "bool", "default": True,

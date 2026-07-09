@@ -76,6 +76,24 @@ class TestValidateStrategyConfigBounds:
         )
         validate_strategy_config_bounds("nonexistent", {"scale": 999})
 
+    def test_bidirectional_limit_tp_rejected(self):
+        """Short/bidirectional + limit TP is not implemented — reject at validation."""
+        from app.exceptions import ValidationError
+        with pytest.raises(ValidationError, match="limit or post-only"):
+            validate_strategy_config_bounds(
+                "indicator_based",
+                {
+                    "enable_bidirectional": True,
+                    "take_profit_order_type": "limit",
+                },
+            )
+
+    def test_long_only_limit_tp_allowed(self):
+        validate_strategy_config_bounds(
+            "indicator_based",
+            {"take_profit_order_type": "limit"},
+        )
+
 
 # ---------------------------------------------------------------------------
 # validate_quote_currency

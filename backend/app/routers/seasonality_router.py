@@ -14,7 +14,7 @@ import logging
 from app.utils.timeutil import utcnow
 from typing import Optional
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -140,7 +140,10 @@ async def toggle_seasonality(
     request: SeasonalityToggleRequest,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(require_permission(Perm.SETTINGS_WRITE)),
-    scope: str = Query("all", description="Scope: 'all' (all users' bots) or 'own' (current user only)"),
+    scope: str = Query(
+        "own",
+        description="Scope: 'own' (current user only, default) or 'all' (all users' bots; superuser only)",
+    ),
 ):
     """
     Toggle seasonality tracking on or off.
@@ -150,8 +153,16 @@ async def toggle_seasonality(
     - Risk-Off (Summer 80% through Winter 80%): USD bots allowed, BTC bots blocked
 
     Enabling will immediately disable restricted bot types based on current mode.
-    Use scope='own' to only affect the current user's bots instead of all users.
+    Defaults to the current user's bots only. ``scope=all`` requires superuser.
     """
+    if scope not in ("own", "all"):
+        raise HTTPException(status_code=400, detail="scope must be 'own' or 'all'")
+    if scope == "all" and not getattr(current_user, "is_superuser", False):
+        raise HTTPException(
+            status_code=403,
+            detail="scope=all requires superuser privileges",
+        )
+
     # Update the enabled setting
     await set_setting(
         db,

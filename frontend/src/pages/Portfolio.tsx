@@ -186,6 +186,7 @@ function Portfolio() {
       : <ArrowDown size={14} className="text-blue-400" />
   }
 
+  // Keep in sync with backend constants.DUST_THRESHOLD_USD / MIN_USD_BALANCE_FOR_AGGREGATE
   const DUST_THRESHOLD_USD = 0.10
 
   const sortedHoldings = useMemo(() => {

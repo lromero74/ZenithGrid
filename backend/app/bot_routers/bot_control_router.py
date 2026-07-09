@@ -128,6 +128,21 @@ async def stop_bot(
     bot.is_active = False
     bot.updated_at = now
 
+    # Cancel resting limit/post-only orders so they do not keep filling while
+    # the bot is stopped (DB alone would leave live exchange orders orphaned).
+    try:
+        from app.services.exchange_service import get_exchange_client_for_account
+        from app.services.pending_order_cancel import cancel_pending_orders_on_exchange
+        exchange = await get_exchange_client_for_account(db, bot.account_id)
+        if exchange is not None:
+            await cancel_pending_orders_on_exchange(
+                db, exchange, bot_id=bot.id, mark_cancelled=True,
+            )
+    except Exception as e:
+        logger.warning(
+            "stop_bot: failed to cancel pending orders for bot %s: %s", bot_id, e,
+        )
+
     await db.commit()
 
     # Publish domain event (best-effort)
@@ -209,7 +224,28 @@ async def cancel_all_positions(
     if not positions:
         raise HTTPException(status_code=400, detail="No open positions to cancel")
 
-    # Cancel each position
+    # Cancel resting exchange orders for these positions first (best-effort).
+    try:
+        from app.services.exchange_service import get_exchange_client_for_account
+        from app.services.pending_order_cancel import (
+            cancel_pending_orders_on_exchange,
+            cancel_position_limit_close,
+        )
+        exchange = await get_exchange_client_for_account(db, bot.account_id)
+        if exchange is not None:
+            await cancel_pending_orders_on_exchange(
+                db, exchange,
+                position_ids=[p.id for p in positions],
+                mark_cancelled=True,
+            )
+            for position in positions:
+                await cancel_position_limit_close(exchange, position)
+    except Exception as e:
+        logger.warning(
+            "cancel_all_positions: exchange cancel failed for bot %s: %s", bot_id, e,
+        )
+
+    # Cancel each position in the DB (does not sell holdings)
     cancelled_count = 0
     failed_count = 0
     errors = []

@@ -11,6 +11,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from redis.exceptions import RedisError
+from starlette.datastructures import MutableHeaders
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import Response
 
@@ -129,17 +130,39 @@ app.add_middleware(
 
 
 # Security headers middleware
-class SecurityHeadersMiddleware(BaseHTTPMiddleware):
-    async def dispatch(self, request: Request, call_next):
-        response: Response = await call_next(request)
-        # Note: CSP and HSTS are owned by nginx (tradebot.conf) — do NOT set them here.
-        # nginx adds headers downstream of FastAPI, so any app-level CSP would stack
-        # with nginx's, causing the browser to apply the most restrictive intersection.
-        # Setting these here broke TradingView charts (s3.tradingview.com blocked).
-        response.headers["X-Content-Type-Options"] = "nosniff"
-        response.headers["X-Frame-Options"] = "DENY"
-        response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
-        return response
+# Shared with the unhandled-exception handler so 500s get the same headers.
+# Note: CSP and HSTS are owned by nginx (tradebot.conf) — do NOT set them here.
+SECURITY_HEADERS = {
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "strict-origin-when-cross-origin",
+}
+
+
+class SecurityHeadersMiddleware:
+    """Pure ASGI middleware that attaches security headers on every response.
+
+    Paired with ``unhandled_exception_handler`` so 500s also get headers
+    (Starlette's ServerErrorMiddleware sits outside user middleware and would
+    otherwise emit a bare 500).
+    """
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        async def send_with_headers(message):
+            if message["type"] == "http.response.start":
+                headers = MutableHeaders(scope=message)
+                for key, value in SECURITY_HEADERS.items():
+                    headers[key] = value
+            await send(message)
+
+        await self.app(scope, receive, send_with_headers)
 
 
 class ServerTimingMiddleware(BaseHTTPMiddleware):
@@ -168,10 +191,23 @@ from app.exceptions import AppError  # noqa: E402
 
 @app.exception_handler(AppError)
 async def app_error_handler(request: Request, exc: AppError):
-    headers = {}
+    headers = dict(SECURITY_HEADERS)
     if hasattr(exc, "retry_after") and exc.retry_after is not None:
         headers["Retry-After"] = str(exc.retry_after)
-    return JSONResponse(status_code=exc.status_code, content={"detail": exc.message}, headers=headers or None)
+    return JSONResponse(status_code=exc.status_code, content={"detail": exc.message}, headers=headers)
+
+
+@app.exception_handler(Exception)
+async def unhandled_exception_handler(request: Request, exc: Exception):
+    """Ensure unhandled 500s still carry security headers and a safe body."""
+    logging.getLogger(__name__).exception(
+        "Unhandled exception on %s %s", request.method, request.url.path,
+    )
+    return JSONResponse(
+        status_code=500,
+        content={"detail": "An internal error occurred"},
+        headers=dict(SECURITY_HEADERS),
+    )
 
 
 # Multi-bot monitor - monitors all active bots with their strategies
