@@ -496,20 +496,18 @@ class TradingPairMonitor(SessionMakerMixin):
                             results["pairs_removed"] += 1
                             results["affected_bots"].append(bot_change)
                             bot.product_id = None
-                            bot.is_active = False
-                            # Cancel resting orders so a delisted-pair stop does not
-                            # leave live maker orders on the exchange.
+                            # Runtime + cancel pending/limit-close via shared helper
                             try:
-                                from app.services.pending_order_cancel import (
-                                    cancel_pending_for_bots,
+                                from app.services.bot_lifecycle import deactivate_bot
+                                await deactivate_bot(
+                                    db, bot, cancel_orders=True, resolve_exchange=True,
                                 )
-                                await cancel_pending_for_bots(db, [bot])
-                            except Exception as cancel_err:
+                            except Exception as deact_err:
                                 logger.warning(
-                                    "Bot '%s' (id=%d): cancel pending after delist "
-                                    "deactivate failed: %s",
-                                    bot.name, bot.id, cancel_err,
+                                    "Bot '%s' (id=%d): deactivate after delist failed: %s",
+                                    bot.name, bot.id, deact_err,
                                 )
+                                bot.is_active = False
                         else:
                             all_bot_pairs.add(bot.product_id)
                         continue  # single-pair bot: nothing more to do
@@ -612,7 +610,12 @@ class TradingPairMonitor(SessionMakerMixin):
                         remaining_pairs = current_pairs - delisted_pairs
                         if not remaining_pairs:
                             was_active = bool(bot.is_active)
-                            bot.is_active = False
+                            try:
+                                from app.services.bot_lifecycle import deactivate_bot
+                                # Pending already cancelled above; runtime only
+                                await deactivate_bot(db, bot, cancel_orders=False)
+                            except Exception:
+                                bot.is_active = False
                             bot_change["deactivated"] = True
                             logger.warning(
                                 "Bot '%s' (id=%d): no trading pairs left after delist "
