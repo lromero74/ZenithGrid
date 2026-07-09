@@ -60,42 +60,88 @@ export function formatDebt(value: number): string {
   })
 }
 
-// Calculate next debt milestone and countdown
-export function calculateDebtMilestone(currentDebt: number, debtPerSecond: number, milestoneSize: number): {
+const TRILLION = 1_000_000_000_000
+
+export type DebtMilestone = {
   milestone: number
   secondsUntil: number
   estimatedDate: Date
   isIncreasing: boolean
-} {
-  const TRILLION = 1_000_000_000_000
-  const milestone = milestoneSize * TRILLION
+}
+
+function projectToMilestone(
+  currentDebt: number,
+  debtPerSecond: number,
+  targetMilestone: number,
+  isIncreasing: boolean,
+): DebtMilestone {
+  const debtDifference = isIncreasing
+    ? targetMilestone - currentDebt
+    : currentDebt - targetMilestone
+  const secondsUntil = debtPerSecond === 0
+    ? Infinity
+    : Math.abs(debtDifference / debtPerSecond)
+  const estimatedDate = new Date(
+    Date.now() + (Number.isFinite(secondsUntil) ? secondsUntil * 1000 : 0),
+  )
+  return {
+    milestone: targetMilestone,
+    secondsUntil,
+    estimatedDate,
+    isIncreasing,
+  }
+}
+
+// Calculate next debt milestone and countdown
+export function calculateDebtMilestone(
+  currentDebt: number,
+  debtPerSecond: number,
+  milestoneSize: number,
+): DebtMilestone {
+  const step = milestoneSize * TRILLION
   const isIncreasing = debtPerSecond > 0
 
   // Find the next milestone based on direction
   let nextMilestone: number
   if (isIncreasing) {
-    nextMilestone = Math.ceil(currentDebt / milestone) * milestone
+    nextMilestone = Math.ceil(currentDebt / step) * step
   } else {
-    nextMilestone = Math.floor(currentDebt / milestone) * milestone
+    nextMilestone = Math.floor(currentDebt / step) * step
   }
 
   // If we're exactly on a milestone, go to the next one
   if (nextMilestone === currentDebt) {
-    nextMilestone = isIncreasing ? nextMilestone + milestone : nextMilestone - milestone
+    nextMilestone = isIncreasing ? nextMilestone + step : nextMilestone - step
   }
 
-  const debtDifference = isIncreasing
-    ? nextMilestone - currentDebt
-    : currentDebt - nextMilestone
-  const secondsUntil = Math.abs(debtDifference / debtPerSecond)
-  const estimatedDate = new Date(Date.now() + secondsUntil * 1000)
+  return projectToMilestone(currentDebt, debtPerSecond, nextMilestone, isIncreasing)
+}
 
-  return {
-    milestone: nextMilestone,
-    secondsUntil,
-    estimatedDate,
-    isIncreasing
+/**
+ * Pair of projected milestones for the US Debt card:
+ * - 1T-step: next round trillion
+ * - 5T-step: next round 5-trillion
+ *
+ * When those land on the same dollar amount (e.g. both $40T near $39.4T),
+ * advance the 5T row to the *next* 5T step ($45T) so the card always shows
+ * two distinct projections. Countdown stays relative to current debt.
+ */
+export function resolveDistinctDebtMilestones(
+  currentDebt: number,
+  debtPerSecond: number,
+): { m1T: DebtMilestone; m5T: DebtMilestone } {
+  const m1T = calculateDebtMilestone(currentDebt, debtPerSecond, 1)
+  let m5T = calculateDebtMilestone(currentDebt, debtPerSecond, 5)
+
+  if (m5T.milestone === m1T.milestone) {
+    const step5 = 5 * TRILLION
+    const advanced = m5T.isIncreasing
+      ? m5T.milestone + step5
+      : m5T.milestone - step5
+    m5T = projectToMilestone(currentDebt, debtPerSecond, advanced, m5T.isIncreasing)
   }
+
+  return { m1T, m5T }
 }
 
 // Format time in days/hours/mins format (compact)

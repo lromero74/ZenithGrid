@@ -5,6 +5,11 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.33.2] - 2026-07-09
+
+### Fixed
+- **US National Debt card no longer shows the same milestone twice.** When the next $1T and $5T round numbers coincide (e.g. both $40T near $39.4T), the second row advances to the next $5T step ($45T) with a countdown from current debt.
+
 ## [v3.33.1] - 2026-07-08
 
 ### Fixed
