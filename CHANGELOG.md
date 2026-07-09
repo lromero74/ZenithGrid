@@ -5,6 +5,16 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.33.3] - 2026-07-09
+
+### Fixed
+- **Bot “Sell All Positions” now market-sells like Panic Sell.** Resting entry/exit limits are cancelled on the exchange first, and sells always use `force_market` so mid limit-close deals are not skipped.
+- **Automation “cancel open orders” works again.** It no longer queries a non-existent `PendingOrder.account_id` or `exchange_order_id`; it uses the shared cancel helper and real `order_id`s.
+- **Automation stop trading/strategies cancel resting limits** when an exchange client is available (same idea as the bot Stop button).
+- **Public market price lookups refuse to return 0.0** (same fail-closed behavior as authenticated price).
+- **Pending-order cancel status spelling unified to `canceled`** (matches the model).
+- **US Debt milestones hide when debt rate is 0** and non-finite countdowns show “—” instead of `Infinityy…`.
+
 ## [v3.33.2] - 2026-07-09
 
 ### Fixed

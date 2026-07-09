@@ -743,7 +743,7 @@ class LimitOrderMonitor:
             )
             position.closing_via_limit = False
             position.limit_close_order_id = None
-            pending_order.status = "cancelled"
+            pending_order.status = "canceled"
             pending_order.canceled_at = utcnow()
             await self.db.commit()
             raise
@@ -759,7 +759,7 @@ class LimitOrderMonitor:
             # No order_id — same recovery as replacement failure
             position.closing_via_limit = False
             position.limit_close_order_id = None
-            pending_order.status = "cancelled"
+            pending_order.status = "canceled"
             pending_order.canceled_at = utcnow()
             await self.db.commit()
             raise Exception("No order_id in replacement order response")
@@ -948,7 +948,10 @@ class LimitOrderMonitor:
                 # Order cancelled/expired - reset position flags
                 logger.info(f"Position {position.id} limit order {order_status}")
 
-                pending_order.status = order_status.lower()
+                # Canonical PendingOrder spelling is American "canceled" (model comment).
+                pending_order.status = (
+                    "canceled" if order_status == "CANCELLED" else order_status.lower()
+                )
                 if order_status == "CANCELLED":
                     pending_order.canceled_at = utcnow()
 
