@@ -210,43 +210,43 @@ class MultiBotMonitor:
         Returns:
             ExchangeClient or None if no account/credentials configured
         """
-        from app.services.exchange_service import get_exchange_client_for_account, get_exchange_client_for_user
+        from app.services.exchange_service import get_exchange_client_for_account
 
-        # If bot has an account_id, use that account's credentials
-        if bot.account_id:
-            # Check cache first (lock-free fast path)
+        # Fail closed: bots without account_id must not borrow the user's default
+        # or a global fallback exchange (wrong wallet / budget contamination).
+        if not bot.account_id:
+            logger.warning(
+                "No exchange client for bot %s (id=%s): account_id is required",
+                bot.name, bot.id,
+            )
+            return None
+
+        # Check cache first (lock-free fast path)
+        if bot.account_id in self._exchange_cache:
+            return self._exchange_cache[bot.account_id]
+
+        async with self._exchange_cache_lock:
+            # Double-check after acquiring lock
             if bot.account_id in self._exchange_cache:
                 return self._exchange_cache[bot.account_id]
 
-            async with self._exchange_cache_lock:
-                # Double-check after acquiring lock
-                if bot.account_id in self._exchange_cache:
-                    return self._exchange_cache[bot.account_id]
-
-                client = await get_exchange_client_for_account(db, bot.account_id)
-                if client:
-                    # Don't cache paper trading clients — they hold a reference
-                    # to the caller's DB session, which becomes stale after the
-                    # processing cycle ends. A fresh client is created each cycle.
-                    is_paper = (hasattr(client, 'is_paper_trading')
-                                and callable(client.is_paper_trading)
-                                and client.is_paper_trading())
-                    if is_paper:
-                        return client
-                    self._exchange_cache[bot.account_id] = client
-                    return client
-
-        # If bot has a user_id but no account_id, get user's default account
-        if bot.user_id:
-            client = await get_exchange_client_for_user(db, bot.user_id, "cex")
+            client = await get_exchange_client_for_account(db, bot.account_id)
             if client:
+                # Don't cache paper trading clients — they hold a reference
+                # to the caller's DB session, which becomes stale after the
+                # processing cycle ends. A fresh client is created each cycle.
+                is_paper = (hasattr(client, 'is_paper_trading')
+                            and callable(client.is_paper_trading)
+                            and client.is_paper_trading())
+                if is_paper:
+                    return client
+                self._exchange_cache[bot.account_id] = client
                 return client
 
-        # Fallback to global exchange client (for backwards compatibility)
-        if self._fallback_exchange:
-            return self._fallback_exchange
-
-        logger.warning(f"No exchange client available for bot {bot.name} (id={bot.id})")
+        logger.warning(
+            "No exchange client available for bot %s (id=%s account_id=%s)",
+            bot.name, bot.id, bot.account_id,
+        )
         return None
 
     @property

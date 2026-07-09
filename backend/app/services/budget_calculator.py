@@ -45,8 +45,10 @@ async def calculate_available_usd(
         Available USD for other bots on this account
     """
     if account_id is None:
-        logger.warning("calculate_available_usd called without account_id - cannot separate live/paper trading!")
-        return raw_usd_balance
+        raise ValueError(
+            "calculate_available_usd requires account_id — refusing unscoped "
+            "reservation sum (cross-account contamination guard)"
+        )
 
     # Get all active bidirectional bots FOR THIS ACCOUNT ONLY
     from app.models import Account
@@ -118,8 +120,10 @@ async def calculate_available_btc(
         Available BTC for other bots on this account
     """
     if account_id is None:
-        logger.warning("calculate_available_btc called without account_id - cannot separate live/paper trading!")
-        return raw_btc_balance
+        raise ValueError(
+            "calculate_available_btc requires account_id — refusing unscoped "
+            "reservation sum (cross-account contamination guard)"
+        )
 
     # Get all active bidirectional bots FOR THIS ACCOUNT ONLY
     from app.models import Account

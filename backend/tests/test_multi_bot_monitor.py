@@ -217,41 +217,25 @@ class TestGetExchangeForBot:
         assert 99 not in monitor._exchange_cache
 
     @pytest.mark.asyncio
-    async def test_falls_back_to_user_default(self, db_session):
-        """If bot has no account_id but has user_id, fall back to user's default."""
-        user_exchange = _make_exchange()
+    async def test_orphan_bot_without_account_id_returns_none(self, db_session):
+        """Bots without account_id must not borrow user-default or global exchange."""
         bot = _make_bot(account_id=None, user_id=5)
+        global_exchange = _make_exchange()
+        monitor = MultiBotMonitor(exchange=global_exchange)
 
         with patch(
             "app.services.exchange_service.get_exchange_client_for_user",
             new_callable=AsyncMock,
-            return_value=user_exchange,
-        ):
-            monitor = MultiBotMonitor()
+        ) as mock_user:
             result = await monitor.get_exchange_for_bot(db_session, bot)
-            assert result is user_exchange
-
-    @pytest.mark.asyncio
-    async def test_falls_back_to_global_exchange(self, db_session):
-        """If no account and no user, fall back to global."""
-        global_exchange = _make_exchange()
-        bot = _make_bot(account_id=None, user_id=None)
-
-        monitor = MultiBotMonitor(exchange=global_exchange)
-        result = await monitor.get_exchange_for_bot(db_session, bot)
-        assert result is global_exchange
+        assert result is None
+        mock_user.assert_not_awaited()
 
     @pytest.mark.asyncio
     async def test_returns_none_when_no_exchange_available(self, db_session):
         bot = _make_bot(account_id=None, user_id=None)
         monitor = MultiBotMonitor(exchange=None)
-
-        with patch(
-            "app.services.exchange_service.get_exchange_client_for_user",
-            new_callable=AsyncMock,
-            return_value=None,
-        ):
-            result = await monitor.get_exchange_for_bot(db_session, bot)
+        result = await monitor.get_exchange_for_bot(db_session, bot)
         assert result is None
 
 
