@@ -66,6 +66,20 @@ def validate_strategy_config_bounds(strategy_type: str, config: Optional[dict]) 
     if errors:
         raise ValidationError("Invalid strategy configuration: " + "; ".join(errors))
 
+    # Short/bidirectional exits cannot use limit/post-only yet (buy_executor
+    # short-close always markets). Reject configs that would silently fall back.
+    if config:
+        enable_bi = bool(config.get("enable_bidirectional", False))
+        direction = (config.get("direction") or config.get("trade_direction") or "").lower()
+        is_shortish = enable_bi or direction in ("short", "sell")
+        tp_type = (config.get("take_profit_order_type") or "").lower()
+        if is_shortish and tp_type in ("limit", "post_only_limit"):
+            raise ValidationError(
+                "Short/bidirectional bots do not support limit or post-only "
+                "take-profit closes yet; use market take_profit_order_type "
+                "or disable bidirectional/short mode."
+            )
+
 
 def validate_quote_currency(pairs: List[str]) -> Optional[str]:
     """

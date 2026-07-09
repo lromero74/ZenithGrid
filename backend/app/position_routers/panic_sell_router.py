@@ -360,6 +360,26 @@ async def _execute_panic_sell(
     positions_failed = 0
 
     if action == "cancel":
+        from app.services.pending_order_cancel import (
+            cancel_pending_orders_on_exchange,
+            cancel_position_limit_close,
+        )
+
+        exchange = await get_exchange_client_for_account(db, account_id)
+        pos_ids = [p.id for p in positions]
+        if exchange is not None and pos_ids:
+            try:
+                await cancel_pending_orders_on_exchange(
+                    db, exchange, position_ids=pos_ids, mark_cancelled=True,
+                )
+            except Exception as e:
+                errors.append(f"Cancel open orders failed: {e}")
+            for position in positions:
+                try:
+                    await cancel_position_limit_close(exchange, position)
+                except Exception as e:
+                    errors.append(f"Cancel limit close #{position.id}: {e}")
+
         now = utcnow()
         for idx, position in enumerate(positions, 1):
             try:
@@ -381,6 +401,10 @@ async def _execute_panic_sell(
     elif action == "sell":
         from app.strategies import StrategyRegistry
         from app.trading_engine_v2 import StrategyTradingEngine
+        from app.services.pending_order_cancel import (
+            cancel_pending_orders_on_exchange,
+            cancel_position_limit_close,
+        )
 
         exchange = await get_exchange_client_for_account(db, account_id)
         if not exchange:
@@ -389,6 +413,17 @@ async def _execute_panic_sell(
 
         bots_result = await db.execute(select(Bot).where(Bot.account_id == account_id))
         bots_map = {b.id: b for b in bots_result.scalars().all()}
+
+        # Cancel resting entry/exit limits before market-selling so they cannot
+        # race the market order (double-fill / insufficient funds).
+        pos_ids = [p.id for p in positions]
+        if pos_ids:
+            try:
+                await cancel_pending_orders_on_exchange(
+                    db, exchange, position_ids=pos_ids, mark_cancelled=True,
+                )
+            except Exception as e:
+                errors.append(f"Cancel open orders failed: {e}")
 
         unique_products = list({p.product_id for p in positions if p.product_id})
 
@@ -411,11 +446,10 @@ async def _execute_panic_sell(
                     raise ValueError(f"No price for {position.product_id}")
 
                 strategy = StrategyRegistry.get_strategy(bot.strategy_type, bot.strategy_config)
-                # Reset any pending limit close — panic sell always uses market orders
-                # so we don't want the sell_executor's early-return guard to block it.
-                if position.closing_via_limit:
-                    position.closing_via_limit = False
-                    position.limit_close_order_id = None
+                # Cancel the exchange limit-close first, then clear DB flags so
+                # sell_executor will not early-return and the resting maker order
+                # cannot race the market sell.
+                await cancel_position_limit_close(exchange, position)
                 # Set exit_reason BEFORE execute_sell so panic-sold positions are
                 # excluded from win rate denominator (bot_stats_service.py line 147)
                 position.exit_reason = "manual"
