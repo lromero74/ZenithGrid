@@ -9,7 +9,7 @@ import { memo, useState, useEffect, useRef } from 'react'
 import { DollarSign, Info } from 'lucide-react'
 import { InfoTooltip } from './InfoTooltip'
 import { CardLoading, CardError } from './CardStates'
-import { formatDebt, calculateDebtMilestone, formatDebtCountdown } from '../../utils/marketSentiment'
+import { formatDebt, resolveDistinctDebtMilestones, formatDebtCountdown } from '../../utils/marketSentiment'
 import type { USDebtResponse } from '../../types'
 
 interface USDebtCardProps {
@@ -109,13 +109,11 @@ function USDebtCardInner({ usDebtData, isError, onShowHistory }: USDebtCardProps
             </div>
           </div>
 
-          {/* Projected Milestones */}
+          {/* Projected Milestones — 1T step + next distinct 5T step */}
           {(() => {
-            const m1T = calculateDebtMilestone(liveDebt, usDebtData.debt_per_second, 1)
-            const m5TRaw = calculateDebtMilestone(liveDebt, usDebtData.debt_per_second, 5)
-            const m5T = m5TRaw.milestone === m1T.milestone
-              ? calculateDebtMilestone(liveDebt, usDebtData.debt_per_second, 10)
-              : m5TRaw
+            const { m1T, m5T } = resolveDistinctDebtMilestones(
+              liveDebt, usDebtData.debt_per_second,
+            )
             return (
               <div className="w-full bg-slate-900/50 rounded-lg p-2 mt-2">
                 <div className="text-[10px] text-slate-500 mb-1.5 font-medium">Projected Milestones</div>
