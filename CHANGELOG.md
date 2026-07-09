@@ -5,6 +5,16 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.33.16] - 2026-07-09
+
+### Fixed
+- **Unpinned wealth defaults are owned-only:** completed trade stats, realized P&L, and positions list no longer include membership-shared accounts when `account_id` is omitted. Pinning a shared account still works (spouse viewing that account).
+- **Default balances** (no `account_id`) pick the user’s **owned** primary CEX, never a shared membership account.
+- **Unpinned risk alerts** evaluate **owned** accounts only (not accounts shared with the user).
+
+### Added
+- `wealth_account_ids()` helper: unpinned → owned; pinned → accessible.
+
 ## [v3.33.15] - 2026-07-09
 
 ### Fixed

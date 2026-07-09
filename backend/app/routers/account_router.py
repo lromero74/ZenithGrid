@@ -128,13 +128,12 @@ async def get_aggregate_value(
     """Get portfolio aggregate values and quote-market budget buckets.
 
     When ``account_id`` is supplied, values are scoped to THAT account (after
-    verifying the caller owns it). This prevents a multi-account user — or a bot
-    on a non-default/paper account — from seeing the wrong account's budget.
-    Without it, the legacy default applies: paper-only users get their paper
-    account, everyone else gets their first active CEX account.
+    verifying the caller can access it — owner or member). Without it, defaults
+    to the caller's **owned** paper or primary CEX (never a membership-shared
+    account).
     """
     try:
-        # Explicit account: authorize ownership, then scope strictly to it.
+        # Explicit account: authorize access, then scope strictly to it.
         if account_id is not None:
             result = await db.execute(
                 select(Account).where(
@@ -149,7 +148,7 @@ async def get_aggregate_value(
                 return _empty_aggregate_response()
             return await _build_aggregate_response(client)
 
-        # Legacy default: paper-only user → paper account.
+        # Default: owned paper-only path, else owned primary CEX.
         paper_account = await get_user_paper_account(db, current_user.id)
         if paper_account:
             client = await get_exchange_client_for_account(db, paper_account.id)
@@ -157,7 +156,7 @@ async def get_aggregate_value(
                 return _empty_aggregate_response()
             return await _build_aggregate_response(client)
 
-        # Otherwise the user's first active CEX account.
+        # get_coinbase_from_db = owned primary/default CEX only
         coinbase = await get_coinbase_from_db(db, current_user.id)
         return await _build_aggregate_response(coinbase)
     except (HTTPException, AppError):

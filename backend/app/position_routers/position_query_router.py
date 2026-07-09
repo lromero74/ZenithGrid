@@ -18,7 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.database import get_db
 from app.models import AIBotLog, AIOpinionLog, BlacklistedCoin, Bot, PendingOrder, Position, Trade, User
 from app.auth.dependencies import get_current_user
-from app.services.account_access import accessible_account_ids
+from app.services.account_access import accessible_account_ids, wealth_account_ids
 from app.services.portfolio_service import get_account_balances
 from app.schemas import AIBotLogResponse, AIOpinionLogResponse, PositionResponse, TradeResponse
 from app.schemas.position import LimitOrderDetails, PendingOrderSummary
@@ -156,18 +156,15 @@ async def get_positions(
         pending_order_count.label("pending_order_count"),
     )
 
-    # Get user's account IDs (owned + shared)
-    user_account_ids = await accessible_account_ids(db, current_user.id)
-    if not user_account_ids:
+    # Unpinned list = owned accounts only (shared membership is not "my deals").
+    # Pinned account_id may be a shared account the user is viewing.
+    try:
+        scope_ids = await wealth_account_ids(db, current_user.id, account_id)
+    except PermissionError:
+        raise HTTPException(status_code=403, detail="Access to this account is not permitted")
+    if not scope_ids:
         return []
-
-    if account_id is not None:
-        # Caller requested a specific account — verify access first
-        if account_id not in user_account_ids:
-            raise HTTPException(status_code=403, detail="Access to this account is not permitted")
-        query = query.where(Position.account_id == account_id)
-    else:
-        query = query.where(Position.account_id.in_(user_account_ids))
+    query = query.where(Position.account_id.in_(scope_ids))
 
     if status:
         query = query.where(Position.status == status)
@@ -531,18 +528,20 @@ async def get_completed_trades_stats(
         "average_profit_usd": 0.0,
     }
 
-    user_account_ids = await accessible_account_ids(db, current_user.id)
-    if not user_account_ids:
+    # Unpinned P&L stats = owned only; pin may be shared account being viewed.
+    try:
+        scope_ids = await wealth_account_ids(db, current_user.id, account_id)
+    except PermissionError:
+        raise HTTPException(status_code=403, detail="Access to this account is not permitted")
+    if not scope_ids:
         return empty_stats
 
     # Build conditions for closed positions — exclude manual closes from win rate stats
     conditions = [
         Position.status == "closed",
-        Position.account_id.in_(user_account_ids),
+        Position.account_id.in_(scope_ids),
         or_(Position.exit_reason.is_(None), Position.exit_reason != "manual"),
     ]
-    if account_id is not None:
-        conditions.append(Position.account_id == account_id)
 
     # Use SQL aggregation instead of materializing all rows
     # BTC profit: profit_quote for BTC pairs, profit_usd/btc_usd_price_at_close for others
@@ -638,8 +637,11 @@ async def get_realized_pnl(
         'daily', 'yesterday', 'last_week', 'last_month', 'last_quarter',
         'last_year', 'wtd', 'mtd', 'qtd', 'ytd', 'alltime']
 
-    user_account_ids = await accessible_account_ids(db, current_user.id)
-    if not user_account_ids:
+    try:
+        scope_ids = await wealth_account_ids(db, current_user.id, account_id)
+    except PermissionError:
+        raise HTTPException(status_code=403, detail="Access to this account is not permitted")
+    if not scope_ids:
         empty = {}
         for p in periods:
             empty[f"{p}_profit_btc"] = 0.0
@@ -650,10 +652,8 @@ async def get_realized_pnl(
     base_where = [
         Position.status == "closed",
         Position.closed_at.isnot(None),
-        Position.account_id.in_(user_account_ids),
+        Position.account_id.in_(scope_ids),
     ]
-    if account_id is not None:
-        base_where.append(Position.account_id == account_id)
 
     period_bounds = {
         "daily": (start_of_today, None),
