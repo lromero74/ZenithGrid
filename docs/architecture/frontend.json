@@ -113,7 +113,7 @@
       },
       {
         "file": "pages/bots/data/sampleBots.ts",
-        "purpose": "Sample bot template data definitions"
+        "purpose": "Sample bot template data definitions. v3.33.20: adds ai-consistent-profit-dca-usd — recommended default USD DCA (HTF EMA200 trend, RSI pullback, dual AI moderate entry, gated geometric DCA, trailing TP 2.5%, stop -12%, soft ceiling, APPROVED-only)."
       },
       {
         "file": "pages/bots/helpers.ts",

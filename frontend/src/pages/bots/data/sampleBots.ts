@@ -425,6 +425,209 @@ export const SAMPLE_BOTS: SampleBot[] = [
 
   // ─── USD Market ────────────────────────────────────────────────
   {
+    // Default "best practice" sample for paper: trend filter + pullback entry +
+    // gated geometric DCA + trailing TP + hard stop. Designed for consistent
+    // risk-adjusted results, not max trade frequency. See sampleBots.test.ts.
+    id: 'ai-consistent-profit-dca-usd',
+    name: 'AI Consistent Profit DCA (USD)',
+    description:
+      'RECOMMENDED DEFAULT — institutional-style USD DCA: only buy in a higher-timeframe uptrend, '
+      + 'enter on pullback + AI moderate confluence, average down only while still oversold, '
+      + 'trail profits after +2.5%, hard stop at −12%. Quality filter: APPROVED coins only. '
+      + 'Best starting template for paper trading consistent profit (not a guarantee).',
+    market: 'USD',
+    strategy_type: 'indicator_based',
+    pairCount: 'all',
+    selectAllMarket: 'USD',
+    formData: {
+      name: 'AI Consistent Profit DCA (USD)',
+      description:
+        'HTF trend (price > EMA200 4h) + RSI pullback recovery + AI moderate buy (15m/1h). '
+        + 'DCA only while RSI remains soft. Trailing TP after 2.5% with 0.9% trail; stop −12%.',
+      market_type: 'spot',
+      strategy_type: 'indicator_based',
+      product_id: 'BTC-USD',
+      product_ids: [], // Resolved at copy time via selectAllMarket
+      split_budget_across_pairs: true,
+      reserved_btc_balance: 0,
+      reserved_usd_balance: 0,
+      // Modest bot budget — soft ceiling still caps concurrent deals to exchange mins.
+      budget_percentage: 25,
+      check_interval_seconds: 900,
+      exchange_type: 'cex',
+      strategy_config: {
+        // ── Risk / deal structure (fund-style capital discipline) ──
+        max_concurrent_deals: 3,
+        enable_soft_ceiling: true,
+        max_simultaneous_same_pair: 1,
+        deal_cooldown_seconds: 1800, // 30m: avoid re-entry churn after a close
+        // ── Base / DCA sizing (gentle geometric martingale, not 3Commas-style blow-up) ──
+        base_order_type: 'percentage',
+        base_order_percentage: 8,
+        base_execution_type: 'market',
+        max_safety_orders: 5,
+        grace_safety_orders: 1, // one bonus SO after exhaustion (accepted over-allocate)
+        safety_order_type: 'percentage_of_base',
+        safety_order_percentage: 100, // each SO ≈ base size, then volume scale grows
+        price_deviation: 2.5,
+        safety_order_step_scale: 1.5, // widening steps
+        safety_order_volume_scale: 1.4, // mild size growth
+        dca_target_reference: 'average_price',
+        dca_execution_type: 'market',
+        auto_calculate_order_sizes: true,
+        // ── Exit: protect profit (trailing after floor) + hard tail stop ──
+        take_profit_percentage: 2.5,
+        take_profit_mode: 'trailing',
+        trailing_deviation: 0.9,
+        take_profit_order_type: 'market',
+        stop_loss_enabled: true,
+        stop_loss_percentage: -12,
+        trailing_stop_loss: false,
+        trailing_stop_deviation: 5,
+        // ── AI / quality ──
+        ai_risk_preset: 'moderate',
+        ai_model: 'claude',
+        ai_timeframe: '15m',
+        ai_min_confidence: 70,
+        enable_buy_prefilter: true,
+        allowed_categories: ['APPROVED'], // market-quality filter (avoid microcap noise)
+        auto_add_new_pairs: true,
+        // ── Paper realism + execution hygiene ──
+        slippage_guard: true,
+        max_buy_slippage_pct: 0.4,
+        max_sell_slippage_pct: 0.4,
+        simulate_slippage: true,
+
+        // ENTRY: all must hold — HTF uptrend + pullback + dual-timeframe AI
+        base_order_conditions: {
+          groups: [{
+            id: 'cp_entry_quality',
+            logic: 'and',
+            conditions: [
+              // Trend filter: price above EMA200 on 4h (don't fight the trend)
+              {
+                id: 'cp_ema200_4h',
+                type: 'ema_cross',
+                operator: 'greater_than',
+                value: 0,
+                period: 200,
+                timeframe: 'FOUR_HOUR',
+                negate: false,
+              },
+              // Pullback: RSI 15m recovering from soft zone (not chasing strength)
+              {
+                id: 'cp_rsi_pullback',
+                type: 'rsi',
+                operator: 'crossing_above',
+                value: 35,
+                period: 14,
+                timeframe: 'FIFTEEN_MINUTE',
+                negate: false,
+              },
+              // Momentum not dead: MACD hist positive on 15m
+              {
+                id: 'cp_macd_hist',
+                type: 'macd',
+                operator: 'greater_than',
+                value: 0,
+                timeframe: 'FIFTEEN_MINUTE',
+                negate: false,
+                fast_period: 12,
+                slow_period: 26,
+                signal_period: 9,
+              },
+              // AI moderate confluence (15m)
+              {
+                id: 'cp_ai_15m',
+                type: 'ai_buy',
+                operator: 'equal',
+                value: 1,
+                timeframe: 'FIFTEEN_MINUTE',
+                negate: false,
+                risk_preset: 'moderate',
+                ai_provider: 'claude',
+              },
+              // AI confirmation on slower frame (reduces false positives)
+              {
+                id: 'cp_ai_1h',
+                type: 'ai_buy',
+                operator: 'equal',
+                value: 1,
+                timeframe: 'ONE_HOUR',
+                negate: false,
+                risk_preset: 'moderate',
+                ai_provider: 'claude',
+              },
+            ],
+          }],
+          groupLogic: 'and',
+        },
+
+        // DCA: only average down while still a pullback (RSI soft) — not blind adds
+        safety_order_conditions: {
+          groups: [{
+            id: 'cp_dca_gate',
+            logic: 'and',
+            conditions: [
+              {
+                id: 'cp_dca_rsi',
+                type: 'rsi',
+                operator: 'less_than',
+                value: 42,
+                period: 14,
+                timeframe: 'FIFTEEN_MINUTE',
+                negate: false,
+              },
+              // Stay on the right side of HTF trend even while averaging
+              {
+                id: 'cp_dca_ema',
+                type: 'ema_cross',
+                operator: 'greater_than',
+                value: 0,
+                period: 200,
+                timeframe: 'FOUR_HOUR',
+                negate: false,
+              },
+            ],
+          }],
+          groupLogic: 'and',
+        },
+
+        // Extra exit signal when trailing is not yet armed: overbought dump
+        // (works with trailing mode once profit floor is reached; also useful
+        // if user switches take_profit_mode to minimum later)
+        take_profit_conditions: {
+          groups: [{
+            id: 'cp_tp_overbought',
+            logic: 'or',
+            conditions: [
+              {
+                id: 'cp_tp_bb',
+                type: 'bb_percent',
+                operator: 'crossing_below',
+                value: 85,
+                timeframe: 'FIFTEEN_MINUTE',
+                period: 20,
+                std_dev: 2,
+                negate: false,
+              },
+              {
+                id: 'cp_tp_rsi',
+                type: 'rsi',
+                operator: 'crossing_below',
+                value: 70,
+                period: 14,
+                timeframe: 'FIFTEEN_MINUTE',
+                negate: false,
+              },
+            ],
+          }],
+          groupLogic: 'and',
+        },
+      },
+    },
+  },
+  {
     id: 'bb-recovery-usd',
     name: 'BB% Recovery (USD)',
     description: 'Same BB% mean-reversion strategy for USD pairs. Broader market selection with auto-add for new listings.',
