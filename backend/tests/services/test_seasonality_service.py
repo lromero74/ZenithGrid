@@ -259,6 +259,102 @@ class TestRunSeasonalityModeCheck:
         assert result["mode"] == "risk_off"
         assert result["disabled_btc"] == 1
         assert btc_bot.is_active is False
+        assert btc_bot.seasonality_paused is True
         mock_cancel.assert_awaited()
         assert mock_set.await_count >= 2
         db.commit.assert_awaited()
+
+    @pytest.mark.asyncio
+    async def test_mode_flip_reenables_paused_bots(self):
+        """USD bot seasonality_paused under risk_on is re-enabled on risk_off."""
+        db = AsyncMock()
+        usd_bot = MagicMock()
+        usd_bot.id = 2
+        usd_bot.name = "USD"
+        usd_bot.is_active = False
+        usd_bot.strategy_type = "dca"
+        usd_bot.seasonality_paused = True
+        usd_bot.get_quote_currency.return_value = "USD"
+        usd_bot.updated_at = None
+        usd_bot.last_started_at = None
+        usd_bot.total_running_seconds = 0.0
+
+        status = MagicMock()
+        status.mode = "risk_off"
+        status.btc_bots_allowed = False
+        status.usd_bots_allowed = True
+        status.season_info = MagicMock()
+        status.season_info.name = "Winter"
+
+        # First execute: active bots (none). Second: seasonality_paused candidates.
+        active_scalars = MagicMock()
+        active_scalars.all.return_value = []
+        active_result = MagicMock()
+        active_result.scalars.return_value = active_scalars
+
+        paused_scalars = MagicMock()
+        paused_scalars.all.return_value = [usd_bot]
+        paused_result = MagicMock()
+        paused_result.scalars.return_value = paused_scalars
+
+        db.execute = AsyncMock(side_effect=[active_result, paused_result])
+        db.commit = AsyncMock()
+
+        async def _get(db, key):
+            return {
+                "seasonality_enabled": "true",
+                "seasonality_mode": "risk_on",
+            }.get(key)
+
+        with (
+            patch(
+                "app.services.seasonality_service._get_setting_value",
+                new_callable=AsyncMock,
+                side_effect=_get,
+            ),
+            patch(
+                "app.services.seasonality_service._set_setting_value",
+                new_callable=AsyncMock,
+            ),
+            patch(
+                "app.services.season_detector.get_seasonality_status",
+                new_callable=AsyncMock,
+                return_value=status,
+            ),
+            patch(
+                "app.services.bot_lifecycle.check_seasonality_allows_bot",
+                new_callable=AsyncMock,
+                return_value=(True, None),
+            ),
+        ):
+            result = await run_seasonality_mode_check(db)
+
+        assert result["changed"] is True
+        assert result["enabled_usd"] == 1
+        assert usd_bot.is_active is True
+        assert usd_bot.seasonality_paused is False
+
+
+class TestAutoManageSetsSeasonalityPaused:
+    def _make_bot(self, quote="BTC", strategy="dca", bot_id=1):
+        bot = MagicMock()
+        bot.id = bot_id
+        bot.name = f"{quote}Bot"
+        bot.is_active = True
+        bot.strategy_type = strategy
+        bot.seasonality_paused = False
+        bot.get_quote_currency.return_value = quote
+        bot.updated_at = None
+        bot.last_started_at = None
+        bot.total_running_seconds = 0.0
+        return bot
+
+    @pytest.mark.asyncio
+    async def test_disable_sets_seasonality_paused(self):
+        bot = self._make_bot(quote="BTC")
+        status = MagicMock()
+        status.mode = "risk_off"
+        result = await auto_manage_bots(bots=[bot], status=status)
+        assert result["disabled_btc"] == 1
+        assert bot.is_active is False
+        assert bot.seasonality_paused is True

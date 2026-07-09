@@ -688,7 +688,16 @@ async def clone_bot(
             counter += 1
         new_name = f"{base_new_name} {counter}"
 
-    # Create cloned bot
+    # Create cloned bot — full config twin (stopped, zero reserved capital).
+    # Do not copy runtime state (soft_ceiling_effective_max, last_* checks,
+    # seasonality_paused, webhook_token secret). If the original used webhooks,
+    # mint a fresh token so the clone can enable TradingView without sharing secrets.
+    import secrets as _secrets
+
+    cloned_webhook = None
+    if getattr(original_bot, "webhook_token", None):
+        cloned_webhook = _secrets.token_urlsafe(32)
+
     cloned_bot = Bot(
         name=new_name,
         description=original_bot.description,
@@ -701,6 +710,11 @@ async def clone_bot(
         budget_percentage=original_bot.budget_percentage,
         exchange_type=original_bot.exchange_type,
         market_type=getattr(original_bot, "market_type", None) or "spot",
+        chain_id=getattr(original_bot, "chain_id", None),
+        dex_router=getattr(original_bot, "dex_router", None),
+        rpc_url=getattr(original_bot, "rpc_url", None),
+        wallet_address=getattr(original_bot, "wallet_address", None),
+        # wallet_private_key intentionally NOT copied
         check_interval_seconds=original_bot.check_interval_seconds,
         bot_rebalancer_enabled=bool(
             getattr(original_bot, "bot_rebalancer_enabled", False)
@@ -708,11 +722,13 @@ async def clone_bot(
         bot_rebalancer_target_pct=float(
             getattr(original_bot, "bot_rebalancer_target_pct", 0.0) or 0.0
         ),
+        webhook_token=cloned_webhook,
         reserved_btc_balance=0.0,  # Don't copy reserved balances - user must allocate fresh
         reserved_usd_balance=0.0,
         reserved_usd_for_longs=0.0,
         reserved_btc_for_shorts=0.0,
         is_active=False,  # Start stopped
+        seasonality_paused=False,
         created_at=utcnow(),
         updated_at=utcnow(),
         user_id=current_user.id,

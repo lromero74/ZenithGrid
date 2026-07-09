@@ -255,6 +255,51 @@ async def process_bull_flag_bot(monitor, db: AsyncSession, bot: Bot) -> Dict[str
             await db.commit()
             return results
 
+        # Bot rebalancer gate (parity with other strategies): when known overweight,
+        # skip new entries; unknown util soft fail-opens with a warning.
+        if getattr(bot, "bot_rebalancer_enabled", False) and bot.account_id is not None:
+            try:
+                from app.services.rebalancer_gates import get_bot_rebalancer_group
+                from app.trading_engine.position_quote import deployed_quote
+
+                _group = await get_bot_rebalancer_group(
+                    db, bot.account_id, bot.get_quote_currency(),
+                )
+                _tolerance = _group.overweight_tolerance_pct if _group else 5.0
+                quote = bot.get_quote_currency() if hasattr(bot, "get_quote_currency") else "USD"
+                reserved = None
+                try:
+                    if hasattr(monitor.exchange, "calculate_market_budget"):
+                        aggregate = await monitor.exchange.calculate_market_budget(quote)
+                        if hasattr(bot, "get_reserved_balance"):
+                            reserved = bot.get_reserved_balance(aggregate)
+                except Exception as e:
+                    logger.warning("bull_flag rebalancer: reserved calc failed: %s", e)
+                if reserved is not None and float(reserved) > 0:
+                    total_spent = sum(deployed_quote(p) for p in open_positions)
+                    util_pct = (total_spent / float(reserved)) * 100.0
+                    actual_pct = (
+                        util_pct * (float(bot.budget_percentage or 0) / 100.0)
+                        if bot.budget_percentage and bot.budget_percentage > 0
+                        else util_pct
+                    )
+                    target = float(getattr(bot, "bot_rebalancer_target_pct", 0) or 0)
+                    if target > 0 and actual_pct > target + _tolerance:
+                        logger.info(
+                            "  ⏸ Bull flag rebalancer: %s overweight "
+                            "(%.1f%% > target %.1f%% + tol %.1f%%) — skip entries",
+                            bot.name, actual_pct, target, _tolerance,
+                        )
+                        await db.commit()
+                        return results
+                else:
+                    logger.warning(
+                        "  ⚠ Bull flag rebalancer: %s util unknown — soft fail-open",
+                        bot.name,
+                    )
+            except Exception as e:
+                logger.warning("bull_flag rebalancer gate error: %s", e)
+
         # Step 4: Scan for new opportunities
         max_scan_coins = (bot.strategy_config or {}).get("max_scan_coins", 200)
         opportunities = await scan_for_bull_flag_opportunities(

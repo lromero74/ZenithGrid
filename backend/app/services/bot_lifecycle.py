@@ -75,6 +75,9 @@ async def activate_bot(db: AsyncSession, bot: Bot) -> None:
     bot.is_active = True
     bot.last_started_at = now
     bot.updated_at = now
+    # Manual or auto start clears seasonality pause so we don't double-apply.
+    if hasattr(bot, "seasonality_paused"):
+        bot.seasonality_paused = False
 
 
 async def deactivate_bot(
@@ -84,11 +87,16 @@ async def deactivate_bot(
     exchange: Any = None,
     cancel_orders: bool = True,
     resolve_exchange: bool = True,
+    seasonality_pause: bool = False,
 ) -> None:
     """Deactivate bot, accumulate running time, optionally cancel resting orders.
 
     Does not commit — caller owns the transaction.
     ``db`` may be None when ``cancel_orders=False`` (runtime-only deactivate).
+
+    When ``seasonality_pause=True``, sets ``bot.seasonality_paused`` so a later
+    mode flip can re-enable this bot. Manual stops clear the flag so user intent
+    is not overridden by seasonality re-enable.
     """
     now = utcnow()
     if bot.last_started_at is not None:
@@ -98,6 +106,8 @@ async def deactivate_bot(
 
     bot.is_active = False
     bot.updated_at = now
+    if hasattr(bot, "seasonality_paused"):
+        bot.seasonality_paused = bool(seasonality_pause)
 
     if not cancel_orders:
         return
