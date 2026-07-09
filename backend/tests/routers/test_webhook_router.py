@@ -103,6 +103,18 @@ class TestAlertSideValidation:
         with pytest.raises(ValidationError):
             TradingViewAlert(token="t", side=bad)
 
+    def test_quantity_positive_ok(self):
+        from app.routers.webhook_router import TradingViewAlert
+        alert = TradingViewAlert(token="t", side="buy", quantity=0.01)
+        assert alert.quantity == 0.01
+
+    @pytest.mark.parametrize("bad", [0, -1, float("nan")])
+    def test_quantity_rejects_non_positive(self, bad):
+        from pydantic import ValidationError
+        from app.routers.webhook_router import TradingViewAlert
+        with pytest.raises(ValidationError):
+            TradingViewAlert(token="t", side="buy", quantity=bad)
+
 
 # =============================================================================
 # Rate limiter tests

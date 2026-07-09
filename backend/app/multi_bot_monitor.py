@@ -572,20 +572,15 @@ class MultiBotMonitor:
             )
             _tolerance = _group.overweight_tolerance_pct if _group else 5.0
             # Utilization is set by process_bot from open positions / reserved.
-            # None = unknown → fail closed (block new base orders for this cycle).
+            # None = unknown (API blip / no reserved) → soft fail-open for this
+            # cycle: do not mark overweight permanently; leave pairs unscanned
+            # for new-base gate only when util is known and overweight.
             _budget_util = getattr(bot, "_monitor_budget_utilization", None)
             if _budget_util is None:
-                mark_overweight(bot.id)
-                trading_pairs = [p for p in trading_pairs if p in pairs_with_positions]
-                logger.info(
-                    f"  ⏸ Bot rebalancer: {bot.name} — utilization unknown, "
-                    f"fail-closed blocking new base orders"
+                logger.warning(
+                    f"  ⚠ Bot rebalancer: {bot.name} — utilization unknown, "
+                    f"soft fail-open (not blocking new base orders this cycle)"
                 )
-                if not trading_pairs:
-                    return trading_pairs, {
-                        "action": "skip",
-                        "reason": "Bot rebalancer: utilization unknown — fail closed",
-                    }
             else:
                 _actual_pct = (
                     float(_budget_util) * (bot.budget_percentage / 100.0)
@@ -677,7 +672,7 @@ class MultiBotMonitor:
                     total_spent = sum(deployed_quote(p) for p in open_positions)
                     bot._monitor_budget_utilization = (total_spent / float(reserved)) * 100.0
                 else:
-                    # Truly unknown → fail closed in the overweight gate
+                    # Truly unknown → soft fail-open in the overweight gate
                     bot._monitor_budget_utilization = None
 
             trading_pairs, _early = await self._resolve_scannable_pairs(

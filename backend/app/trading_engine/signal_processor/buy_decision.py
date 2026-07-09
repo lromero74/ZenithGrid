@@ -376,6 +376,11 @@ async def _decide_buy(
         f" amount: {quote_amount or 0:.8f}, reason: {buy_reason}"
     )
 
+    if should_buy:
+        quote_amount = _apply_quote_amount_override(
+            signal_data, quote_amount, quote_balance,
+        )
+
     if not should_buy:
         await _log_budget_blocker_if_applicable(
             ctx, signal_data, None, quote_amount, quote_balance,
@@ -383,6 +388,41 @@ async def _decide_buy(
         )
 
     return should_buy, quote_amount, buy_reason
+
+
+def _apply_quote_amount_override(
+    signal_data: Dict[str, Any],
+    quote_amount: Optional[float],
+    quote_balance: float,
+) -> Optional[float]:
+    """Apply optional webhook/pre-analyzed quote size override (never oversizes).
+
+    Cap order: min(override, engine_quote_amount if set, quote_balance if > 0).
+    """
+    raw = signal_data.get("_quote_amount_override") if signal_data else None
+    if raw is None:
+        return quote_amount
+    try:
+        override = float(raw)
+    except (TypeError, ValueError):
+        return quote_amount
+    if override <= 0 or override != override:
+        return quote_amount
+
+    capped = override
+    if quote_amount is not None and float(quote_amount) > 0:
+        capped = min(capped, float(quote_amount))
+    if quote_balance is not None and float(quote_balance) > 0:
+        capped = min(capped, float(quote_balance))
+    if capped <= 0:
+        return quote_amount
+    if abs(capped - override) > 1e-12:
+        logger.info(
+            "  Quote override capped: requested=%.8f applied=%.8f "
+            "(engine=%.8f balance=%.8f)",
+            override, capped, float(quote_amount or 0), float(quote_balance or 0),
+        )
+    return capped
 
 
 async def _decide_buy_dca(

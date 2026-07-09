@@ -116,10 +116,11 @@ async def get_seasonality(
 
 async def auto_manage_bots(db: AsyncSession, status: SeasonalityStatus, user_id: int = None) -> dict:
     """
-    Auto-enable/disable bots based on seasonality mode.
+    Auto-disable bots that are not allowed under the current seasonality mode.
 
-    Queries active bots from DB, delegates business logic to seasonality_service,
-    then commits if any bots were disabled.
+    Disabled bots are marked seasonality_paused so the hourly mode-check can
+    re-enable them when the cycle flips back. Queries active bots, delegates to
+    seasonality_service, cancels resting orders, then commits if any were disabled.
     """
     query = select(Bot).where(Bot.is_active.is_(True))
     if user_id is not None:

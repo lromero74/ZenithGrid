@@ -177,6 +177,9 @@ class Bot(Base):
 
     # Status
     is_active = Column(Boolean, default=False)  # Whether bot is currently running
+    # True when seasonality auto-disabled this bot; mode flips may re-enable it.
+    # Cleared on manual start/stop so user intent is not overridden.
+    seasonality_paused = Column(Boolean, default=False, nullable=False)
 
     # Check interval (seconds between signal checks)
     # Default varies by AI provider: Gemini=10800s (3h), Claude=300s (5min)

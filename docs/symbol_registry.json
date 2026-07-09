@@ -2475,6 +2475,7 @@
   "backend/app/routers/webhook_router.py": {
     "classes": {
       "TradingViewAlert": [
+        "_valid_quantity",
         "_valid_side"
       ]
     },
@@ -3266,6 +3267,7 @@
     "functions": [
       "_load_open_pending_orders",
       "_order_confirmed_terminal",
+      "_order_terminal_state",
       "cancel_exchange_order_id",
       "cancel_pending_for_bots",
       "cancel_pending_orders_on_exchange",
@@ -3682,9 +3684,12 @@
     "classes": {},
     "functions": [
       "_get_setting_value",
+      "_quote_is_btc",
+      "_quote_is_usd_like",
       "_set_setting_value",
       "auto_manage_bots",
       "build_seasonality_response",
+      "reenable_seasonality_paused_bots",
       "run_seasonality_mode_check",
       "run_seasonality_mode_check_job"
     ]
@@ -4271,6 +4276,7 @@
   "backend/app/trading_engine/signal_processor/buy_decision.py": {
     "classes": {},
     "functions": [
+      "_apply_quote_amount_override",
       "_commit_sqlite_live_position_before_order",
       "_decide_buy",
       "_decide_buy_bot_stopped",
