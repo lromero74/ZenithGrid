@@ -208,3 +208,107 @@ class TestFeeAdjustedTakeProfit:
     def test_degenerate_fee_rate_returns_target_unchanged(self):
         absurd = SimpleNamespace(total_quote_spent=1.0, entry_fees_quote=5.0)  # 500% rate
         assert fee_adjusted_tp_floor(absurd, 3.0) == 3.0
+
+    def test_zero_fee_rate_returns_target_unchanged(self):
+        """A position with zero entry fee (rate=0) must return the target unchanged —
+        no fee drag to inflate past."""
+        # total_quote_spent=100, entry_fees_quote=0 → rate=0.0 → fallback path
+        # Wait: entry_fee=0 means the `entry_fee > 0` guard fails, so it uses the
+        # DEFAULT_TAKER_FEE_RATE fallback. To get a true 0.0 rate we must pass
+        # a custom fallback_fee_rate of 0.0 AND have no entry fee calibration.
+        # Actually position_exit_fee_rate returns fallback when entry_fee=0,
+        # so with fallback=0.0 the rate is 0.0 and the floor equals the target.
+        pos = SimpleNamespace(total_quote_spent=100.0, entry_fees_quote=0.0,
+                              short_total_sold_quote=0.0)
+        assert fee_adjusted_tp_floor(pos, 5.0, fallback_fee_rate=0.0) == pytest.approx(5.0)
+
+    def test_zero_fee_rate_with_explicit_zero_calibration(self):
+        """When the position's calibrated rate is exactly 0 (spent>0, entry_fee=0)
+        the fallback is used; passing fallback=0.0 yields target unchanged."""
+        pos = SimpleNamespace(total_quote_spent=100.0, entry_fees_quote=0.0)
+        # position_exit_fee_rate returns fallback (0.0) since entry_fee is 0
+        assert position_exit_fee_rate(pos, fallback=0.0) == 0.0
+        assert fee_adjusted_tp_floor(pos, 5.0, fallback_fee_rate=0.0) == pytest.approx(5.0)
+
+
+class TestPositionExitFeeRateShortEdgeCases:
+    """Edge cases for position_exit_fee_rate with short positions."""
+
+    def test_short_with_both_zero_uses_fallback(self):
+        """Short position with both total_quote_spent=0 and short_total_sold_quote=0
+        must fall back to the default taker rate (not crash or return 0)."""
+        short = SimpleNamespace(
+            total_quote_spent=0.0,
+            short_total_sold_quote=0.0,
+            entry_fees_quote=0.0,
+        )
+        assert position_exit_fee_rate(short) == pytest.approx(DEFAULT_TAKER_FEE_RATE)
+
+    def test_short_with_both_zero_custom_fallback(self):
+        """Same degenerate short but with a custom fallback rate."""
+        short = SimpleNamespace(
+            total_quote_spent=0.0,
+            short_total_sold_quote=0.0,
+            entry_fees_quote=0.0,
+        )
+        assert position_exit_fee_rate(short, fallback=0.01) == pytest.approx(0.01)
+
+    def test_short_with_both_none_uses_fallback(self):
+        """Short position with None fields (not just 0) also falls back gracefully."""
+        short = SimpleNamespace(
+            total_quote_spent=None,
+            short_total_sold_quote=None,
+            entry_fees_quote=None,
+        )
+        assert position_exit_fee_rate(short) == pytest.approx(DEFAULT_TAKER_FEE_RATE)
+
+
+class TestCalculateProfitZeroPrice:
+    """Edge cases for calculate_profit with zero/negative current_price."""
+
+    def _make_position(self, direction="long", **kwargs):
+        """Create a mock position with given attributes."""
+        pos = MagicMock()
+        pos.direction = direction
+        pos.total_base_acquired = kwargs.get("total_base_acquired", 0.0)
+        pos.total_quote_spent = kwargs.get("total_quote_spent", 0.0)
+        pos.short_total_sold_base = kwargs.get("short_total_sold_base", None)
+        pos.short_total_sold_quote = kwargs.get("short_total_sold_quote", None)
+        return pos
+
+    def test_long_zero_current_price_returns_zero_profit(self):
+        """Long position with current_price=0 should return 0 unrealized_value and
+        negative profit (equal to -total_quote_spent), not crash."""
+        pos = self._make_position(
+            direction="long",
+            total_base_acquired=1.0,
+            total_quote_spent=100.0,
+        )
+        result = calculate_profit(pos, current_price=0.0)
+        assert result["unrealized_value"] == pytest.approx(0.0)
+        assert result["profit_quote"] == pytest.approx(-100.0)
+        assert result["profit_pct"] == pytest.approx(-100.0)
+
+    def test_short_zero_current_price_does_not_crash(self):
+        """Short position with current_price=0 should not crash — cost_to_cover
+        is 0, so profit equals the full sold_quote."""
+        pos = self._make_position(
+            direction="short",
+            short_total_sold_base=1.0,
+            short_total_sold_quote=100.0,
+        )
+        result = calculate_profit(pos, current_price=0.0)
+        assert result["profit_quote"] == pytest.approx(100.0)
+        assert result["profit_pct"] == pytest.approx(100.0)
+        assert result["unrealized_value"] == pytest.approx(0.0)
+
+    def test_short_zero_current_price_with_zero_sold_quote(self):
+        """Degenerate short (no sold quote) with current_price=0 should not crash
+        and return 0 profit_pct."""
+        pos = self._make_position(
+            direction="short",
+            short_total_sold_base=1.0,
+            short_total_sold_quote=0.0,
+        )
+        result = calculate_profit(pos, current_price=0.0)
+        assert result["profit_pct"] == pytest.approx(0.0)
