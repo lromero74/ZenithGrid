@@ -1343,6 +1343,70 @@ class TestMonitorLoop:
         assert bad_bot.id not in process_calls
 
     @pytest.mark.asyncio
+    async def test_bot_timeout_starts_after_semaphore_slot_acquired(self, db_session):
+        """Queued bots must not spend their processing timeout while waiting
+        behind the bot semaphore."""
+        from app.models import Bot as BotModel
+
+        monitor = MultiBotMonitor()
+        monitor.running = True
+        monitor._bot_concurrency = 1
+        monitor._pair_concurrency = 1
+        monitor._bot_semaphore = asyncio.Semaphore(1)
+
+        first = _make_bot(bot_id=1, name="Slow")
+        second = _make_bot(bot_id=2, name="Queued")
+
+        db_session.add_all([
+            BotModel(
+                id=first.id, name=first.name, user_id=first.user_id,
+                strategy_type=first.strategy_type, is_active=True,
+                account_id=first.account_id, strategy_config={},
+                check_interval_seconds=300, budget_percentage=10.0,
+                product_ids=["ETH-BTC"],
+            ),
+            BotModel(
+                id=second.id, name=second.name, user_id=second.user_id,
+                strategy_type=second.strategy_type, is_active=True,
+                account_id=second.account_id, strategy_config={},
+                check_interval_seconds=300, budget_percentage=10.0,
+                product_ids=["ADA-BTC"],
+            ),
+        ])
+        await db_session.flush()
+
+        process_calls = []
+
+        async def _process_bot(_db, bot, *_args, **_kwargs):
+            process_calls.append(bot.id)
+            if bot.id == first.id:
+                await asyncio.sleep(0.04)
+            return {"action": "hold"}
+
+        async def _get_bots_then_stop(*_args, **_kwargs):
+            monitor.running = False
+            return [first, second]
+
+        real_sleep = asyncio.sleep
+
+        async def _sleep(delay, *_args, **_kwargs):
+            if delay < 1:
+                await real_sleep(delay)
+
+        with patch("app.multi_bot_monitor.async_session_maker") as mock_sm, \
+             patch("app.multi_bot_monitor.compute_dynamic_concurrency", return_value=(1, 1)), \
+             patch("app.multi_bot_monitor.BOT_TASK_TIMEOUT_SECONDS", 0.02), \
+             patch.object(monitor, "get_active_bots", side_effect=_get_bots_then_stop), \
+             patch.object(monitor, "get_exchange_for_bot", new_callable=AsyncMock, return_value=_make_exchange()), \
+             patch.object(monitor, "process_bot", side_effect=_process_bot), \
+             patch("app.multi_bot_monitor.asyncio.sleep", side_effect=_sleep):
+            self._mock_session_maker(mock_sm, db_session)
+            await monitor.monitor_loop()
+
+        assert first.id in process_calls
+        assert second.id in process_calls
+
+    @pytest.mark.asyncio
     async def test_prunes_caches_for_inactive_bots(self, db_session):
         """Cache hygiene: stale entries for bots/pairs no longer active
         are removed from _previous_indicators_cache, _bot_next_check,
