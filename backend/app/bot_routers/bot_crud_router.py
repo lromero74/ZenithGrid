@@ -353,7 +353,9 @@ async def list_bots(
         ]
 
         pnl = calculate_bot_pnl(bot, closed_positions, open_positions, projection_timeframe)
-        bot_btc_value, bot_usd_value = aggregates_by_account.get(bot.account_id, default_aggregates)
+        bot_btc_value, bot_usd_value = aggregates_by_account.get(
+            bot.account_id, (None, None),
+        )
         budget = calculate_budget_utilization(
             bot, open_positions, position_prices, bot_btc_value, bot_usd_value,
         )
@@ -375,6 +377,7 @@ async def list_bots(
         bot_response.calendar_days = pnl["calendar_days"]
         bot_response.insufficient_funds = budget["insufficient_funds"]
         bot_response.budget_utilization_percentage = budget["budget_utilization_percentage"]
+        bot_response.budget_data_available = budget.get("budget_data_available", True)
         bot_response.win_rate = pnl["win_rate"]
         bot_response.quote_currency = bot.get_quote_currency()
         bot_response.rebalancer_gated = is_rebalancer_gated(bot.id)

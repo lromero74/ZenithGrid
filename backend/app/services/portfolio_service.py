@@ -90,10 +90,19 @@ async def get_user_paper_account(db: AsyncSession, user_id: int) -> Optional[Acc
 
 
 async def get_coinbase_from_db(db: AsyncSession, user_id: int) -> CoinbaseClient:
+    """Primary/default live CEX client for a user (legacy helper).
+
+    **Do not use for account-specific work.** Prefer
+    ``get_exchange_client_for_account(db, account.id)`` or
+    ``get_coinbase_for_account(account)`` whenever an Account is already known.
+    This returns only the user's default (or first) live CEX account and will
+    silently wrong-foot multi-account flows if misused.
     """
-    Get Coinbase client from the first active CEX account in the database.
-    Excludes paper trading accounts. Filters by user_id if provided.
-    """
+    logger.debug(
+        "get_coinbase_from_db: primary CEX only for user_id=%s "
+        "(prefer get_exchange_client_for_account when account is known)",
+        user_id,
+    )
     query = select(Account).where(
         Account.type == "cex",
         Account.is_active.is_(True),
@@ -771,31 +780,100 @@ async def _get_paper_portfolio(client, btc_usd_price: float) -> dict:
     }
 
 
+def _merge_account_portfolios(parts: list) -> dict:
+    """Merge per-account portfolio dicts into one user-level view.
+
+    Holdings are summed by asset; totals and PnL are summed. Each part must
+    already be account-scoped (from ``get_cex_portfolio`` / paper helpers).
+    """
+    by_asset: dict = {}
+    total_usd = 0.0
+    total_btc = 0.0
+    btc_usd_price = 0.0
+    pnl_today = {"usd": 0.0, "btc": 0.0, "usdc": 0.0}
+    pnl_all = {"usd": 0.0, "btc": 0.0, "usdc": 0.0}
+    account_ids: list = []
+
+    for part in parts:
+        aid = part.get("account_id")
+        if aid is not None:
+            account_ids.append(aid)
+        total_usd += float(part.get("total_usd_value") or 0.0)
+        total_btc += float(part.get("total_btc_value") or 0.0)
+        if part.get("btc_usd_price"):
+            btc_usd_price = float(part["btc_usd_price"])
+        for side, dest in (
+            ("today", pnl_today),
+            ("all_time", pnl_all),
+        ):
+            src = (part.get("pnl") or {}).get(side) or {}
+            for k in dest:
+                dest[k] += float(src.get(k) or 0.0)
+        for h in part.get("holdings") or []:
+            asset = h.get("asset") or ""
+            if not asset:
+                continue
+            if asset not in by_asset:
+                by_asset[asset] = {
+                    "asset": asset,
+                    "total_balance": 0.0,
+                    "available": 0.0,
+                    "in_positions": 0.0,
+                    "hold": 0.0,
+                    "usd_value": 0.0,
+                    "btc_value": 0.0,
+                    "current_price_usd": float(h.get("current_price_usd") or 0.0),
+                    "unrealized_pnl_usd": 0.0,
+                    "unrealized_pnl_percentage": 0.0,
+                    "percentage": 0.0,
+                }
+            row = by_asset[asset]
+            for key in (
+                "total_balance", "available", "in_positions", "hold",
+                "usd_value", "btc_value", "unrealized_pnl_usd",
+            ):
+                # accept legacy "total" alias from partial fixtures
+                src = h.get(key)
+                if src is None and key == "total_balance":
+                    src = h.get("total")
+                row[key] = float(row.get(key) or 0.0) + float(src or 0.0)
+            if h.get("current_price_usd"):
+                row["current_price_usd"] = float(h["current_price_usd"])
+
+    holdings = list(by_asset.values())
+    for h in holdings:
+        h["percentage"] = (h["usd_value"] / total_usd * 100.0) if total_usd > 0 else 0.0
+        cost = float(h.get("usd_value") or 0.0) - float(h.get("unrealized_pnl_usd") or 0.0)
+        if cost > 0 and h.get("unrealized_pnl_usd"):
+            h["unrealized_pnl_percentage"] = (
+                float(h["unrealized_pnl_usd"]) / cost * 100.0
+            )
+    holdings.sort(key=lambda x: x["usd_value"], reverse=True)
+
+    return {
+        "total_usd_value": total_usd,
+        "total_btc_value": total_btc,
+        "btc_usd_price": btc_usd_price,
+        "holdings": holdings,
+        "holdings_count": len(holdings),
+        "pnl": {"today": pnl_today, "all_time": pnl_all},
+        "scope": "all_accessible_accounts",
+        "account_ids": account_ids,
+        "is_paper_trading": False,
+    }
+
+
 async def get_account_portfolio_data(
     db: AsyncSession, current_user: User, force_fresh: bool = False,
 ) -> dict:
-    """Get full portfolio breakdown for the current user."""
-    # Paper-only users get a simulated portfolio
-    paper_account = await get_user_paper_account(db, current_user.id)
-    if paper_account:
-        client = await get_exchange_client_for_account(db, paper_account.id)
-        if client and hasattr(client, 'balances'):
-            btc_usd_price = 0.0
-            try:
-                btc_usd_price = await client.get_btc_usd_price()
-            except Exception:
-                logger.warning("Paper portfolio: BTC/USD price lookup failed", exc_info=True)
-            return await _get_paper_portfolio(client, btc_usd_price)
-        return {
-            "holdings": [], "holdings_count": 0,
-            "total_usd_value": 0, "total_btc_value": 0,
-            "btc_usd_price": 0, "is_paper_trading": True,
-        }
+    """User-level portfolio: merge all accessible live CEX (+ paper-only path).
 
-    # Cache keyed by user_id — this endpoint aggregates across ALL accessible
-    # accounts (owned + shared), so user-level scoping is correct here.
-    # (Per-account portfolio caching is handled by get_cex_portfolio() which
-    # keys by account.id.)
+    Each account's holdings come from that account's own exchange client —
+    never from a single default CEX while positions come from every account.
+    """
+    from app.services.exchange_service import get_coinbase_for_account
+
+    # Cache keyed by user_id — multi-account merge is still user-scoped.
     cache_key = f"portfolio_user_{current_user.id}"
 
     if not force_fresh:
@@ -810,73 +888,119 @@ async def get_account_portfolio_data(
             logger.info("Serving persistent portfolio cache while fresh data loads")
             return persistent
 
-    coinbase = await get_coinbase_from_db(db, current_user.id)
-
-    breakdown = await coinbase.get_portfolio_breakdown()
-    spot_positions = breakdown.get("spot_positions", [])
-    btc_usd_price = await coinbase.get_btc_usd_price()
-
-    # Phase 1: Fetch open positions for all accessible accounts (owned + shared).
-    # Must happen before building holdings so the "in_positions" amount per asset
-    # correctly reduces the per-holding `available` figure.
+    # Accessible accounts (owned + shared) — live CEX first, then paper if any
     user_account_ids = await accessible_account_ids(db, current_user.id)
+    live_accounts: list = []
+    paper_accounts: list = []
+    if user_account_ids:
+        acc_result = await db.execute(
+            select(Account).where(
+                Account.id.in_(user_account_ids),
+                Account.is_active.is_(True),
+            )
+        )
+        for acc in acc_result.scalars().all():
+            if acc.is_paper_trading:
+                paper_accounts.append(acc)
+            elif acc.type == "cex":
+                live_accounts.append(acc)
 
-    positions_query = select(Position).where(
-        Position.status == "open",
-        Position.account_id.in_(user_account_ids) if user_account_ids else Position.id < 0,
+    # Paper-only users (no live CEX)
+    if not live_accounts:
+        paper_account = paper_accounts[0] if paper_accounts else await get_user_paper_account(
+            db, current_user.id,
+        )
+        if paper_account:
+            client = await get_exchange_client_for_account(db, paper_account.id)
+            if client and hasattr(client, "balances"):
+                btc_usd_price = 0.0
+                try:
+                    btc_usd_price = await client.get_btc_usd_price()
+                except Exception:
+                    logger.warning(
+                        "Paper portfolio: BTC/USD price lookup failed", exc_info=True,
+                    )
+                result = await _get_paper_portfolio(client, btc_usd_price)
+                result["scope"] = "paper_only"
+                result["account_ids"] = [paper_account.id]
+                await api_cache.set(cache_key, result, 60)
+                await portfolio_cache.save(f"user_{current_user.id}", result)
+                return result
+        empty = {
+            "holdings": [], "holdings_count": 0,
+            "total_usd_value": 0, "total_btc_value": 0,
+            "btc_usd_price": 0, "is_paper_trading": True,
+            "scope": "empty", "account_ids": [],
+        }
+        return empty
+
+    # Merge each live CEX account's own portfolio (client + positions per account)
+    parts: list = []
+    for acc in live_accounts:
+        try:
+            part = await get_cex_portfolio(
+                acc, db, get_coinbase_for_account, force_fresh=force_fresh,
+            )
+            parts.append(part)
+        except Exception:
+            logger.warning(
+                "User portfolio: skip account %s (%s)", acc.id, acc.name, exc_info=True,
+            )
+
+    if not parts:
+        raise ExchangeUnavailableError(
+            "No Coinbase portfolio data available for accessible accounts."
+        )
+
+    result = _merge_account_portfolios(parts)
+    # Balance breakdown still uses all bots/positions across accounts with
+    # wallet actuals summed from merged holdings.
+    open_pos = (
+        await db.execute(
+            select(Position).where(
+                Position.status == "open",
+                Position.account_id.in_(user_account_ids),
+            )
+        )
+    ).scalars().all()
+    all_bots = (
+        await db.execute(
+            select(Bot).where(Bot.account_id.in_(user_account_ids))
+        )
+    ).scalars().all()
+    actual_btc = sum(
+        float(h.get("total_balance") or 0.0)
+        for h in result["holdings"] if h.get("asset") == "BTC"
     )
-    positions_result = await db.execute(positions_query)
-    open_positions = positions_result.scalars().all()
-
-    # Phase 2: Build portfolio holdings
-    (
-        holdings, total_usd_value, total_btc_value,
-        actual_usd_balance, actual_usdc_balance, actual_btc_balance,
-        breakdown_prices,
-    ) = _build_portfolio_holdings(spot_positions, btc_usd_price, open_positions)
-
-    # Phase 3: Apply unrealized PnL to holdings
-    asset_pnl = _compute_position_pnl(open_positions, breakdown_prices, btc_usd_price)
-    _apply_asset_pnl_to_holdings(holdings, asset_pnl)
-    holdings.sort(key=lambda x: x["usd_value"], reverse=True)
-
-    # Phase 4: Balance breakdown (reserved, in-positions, free)
-    bots_query = select(Bot).where(
-        Bot.account_id.in_(user_account_ids) if user_account_ids else Bot.id < 0,
+    actual_usd = sum(
+        float(h.get("total_balance") or 0.0)
+        for h in result["holdings"] if h.get("asset") == "USD"
     )
-    bots_result = await db.execute(bots_query)
-    all_bots = bots_result.scalars().all()
-
-    total_reserved_btc = sum(bot.reserved_btc_balance for bot in all_bots)
-    total_reserved_usd = sum(bot.reserved_usd_balance for bot in all_bots)
-
-    balance_breakdown = _compute_balance_breakdown(BalanceBreakdownParams(
-        account_bots=all_bots, open_positions=open_positions,
-        actual_btc=actual_btc_balance, actual_usd=actual_usd_balance,
-        actual_usdc=actual_usdc_balance,
-        total_reserved_btc=total_reserved_btc,
-        total_reserved_usd=total_reserved_usd,
-        breakdown_prices=breakdown_prices, btc_usd_price=btc_usd_price,
+    actual_usdc = sum(
+        float(h.get("total_balance") or 0.0)
+        for h in result["holdings"] if h.get("asset") == "USDC"
+    )
+    breakdown_prices = {
+        h["asset"]: float(h.get("current_price_usd") or 0.0)
+        for h in result["holdings"]
+        if h.get("asset")
+    }
+    result["balance_breakdown"] = _compute_balance_breakdown(BalanceBreakdownParams(
+        account_bots=list(all_bots),
+        open_positions=list(open_pos),
+        actual_btc=actual_btc,
+        actual_usd=actual_usd,
+        actual_usdc=actual_usdc,
+        total_reserved_btc=sum(b.reserved_btc_balance or 0.0 for b in all_bots),
+        total_reserved_usd=sum(b.reserved_usd_balance or 0.0 for b in all_bots),
+        breakdown_prices=breakdown_prices,
+        btc_usd_price=result["btc_usd_price"],
     ))
 
-    # Phase 5: Realized PnL (scoped to the user's accounts; aggregated in SQL)
-    pnl_all_time, pnl_today = await _query_closed_pnl(db, user_account_ids)
-    pnl = {"all_time": pnl_all_time, "today": pnl_today}
-
     logger.info(
-        f"Portfolio summary: {len(spot_positions)} raw positions -> "
-        f"{len(holdings)} after filtering (${total_usd_value:.2f} total)"
+        "Portfolio summary (merged): %s account(s) -> %s holdings ($%.2f total)",
+        len(parts), result["holdings_count"], result["total_usd_value"],
     )
-
-    result = {
-        "total_usd_value": total_usd_value,
-        "total_btc_value": total_btc_value,
-        "btc_usd_price": btc_usd_price,
-        "holdings": holdings,
-        "holdings_count": len(holdings),
-        "balance_breakdown": balance_breakdown,
-        "pnl": pnl,
-    }
 
     await api_cache.set(cache_key, result, 60)
     await portfolio_cache.save(f"user_{current_user.id}", result)

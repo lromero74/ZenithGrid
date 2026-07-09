@@ -3329,6 +3329,7 @@
     "classes": {},
     "functions": [
       "_get_paper_portfolio",
+      "_merge_account_portfolios",
       "_query_closed_pnl",
       "available_from_wallet",
       "get_account_balances",
