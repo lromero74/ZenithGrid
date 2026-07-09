@@ -582,6 +582,7 @@ class TestIsProtectiveExit:
     def test_exit_kind_override(self):
         assert _is_protective_exit("whatever", {"exit_kind": "stop_loss"}) is True
         assert _is_protective_exit("Stop loss hit", {"exit_kind": "take_profit"}) is False
+        assert _is_protective_exit("tv sell", {"exit_kind": "webhook"}) is True
 
 
 class TestProtectiveExitGates:

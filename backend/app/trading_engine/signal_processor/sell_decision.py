@@ -108,6 +108,8 @@ def _is_protective_exit(sell_reason: str, signal_data: Optional[Dict[str, Any]] 
         if kind_l in (
             "stop_loss", "trailing_stop", "trailing_stop_loss", "tsl",
             "trailing_tp", "trailing_take_profit", "ttp",
+            # Explicit external sells (TradingView webhook) must market-fill
+            "webhook", "force_market", "force",
         ):
             return True
         if kind_l in ("take_profit", "tp", "signal", "conditions"):
@@ -269,7 +271,23 @@ async def _decide_and_execute_sell(
     while len(_previous_market_context) > _MARKET_CONTEXT_MAX:
         _previous_market_context.pop(next(iter(_previous_market_context)))
 
-    should_sell, sell_reason = await strategy.should_sell(signal_data, position, current_price, market_context)
+    # TradingView / explicit force sells: do not wait for strategy TP rules.
+    force_webhook = bool(
+        signal_data.get("_webhook_force_sell") or signal_data.get("_force_sell")
+    )
+    if force_webhook:
+        should_sell = True
+        sell_reason = (
+            signal_data.get("exit_trigger_reason")
+            or "TradingView webhook sell"
+        )
+        signal_data.setdefault("exit_kind", "webhook")
+        signal_data["exit_trigger_reason"] = sell_reason
+        logger.info("  📡 Force sell (webhook/external): %s", sell_reason)
+    else:
+        should_sell, sell_reason = await strategy.should_sell(
+            signal_data, position, current_price, market_context,
+        )
 
     if not should_sell:
         await _record_signal(
@@ -282,12 +300,12 @@ async def _decide_and_execute_sell(
     # Resolve/record tp mode for clarity (used implicitly by downstream gates)
     _resolve_take_profit_mode(config)
 
-    # Protective exits (SL / TSL / TTP) always market-fill; detect BEFORE mark-profit
-    # / limit-close gates so limit TP configs cannot block stop-loss.
-    is_protective = _is_protective_exit(sell_reason, signal_data)
+    # Protective exits (SL / TSL / TTP) and webhook force sells always market-fill;
+    # detect BEFORE mark-profit / limit-close gates so limit TP configs cannot block.
+    is_protective = _is_protective_exit(sell_reason, signal_data) or force_webhook
     signal_data["exit_trigger_reason"] = sell_reason
-    if is_protective:
-        signal_data.setdefault("exit_kind", "protective")
+    if is_protective and not signal_data.get("exit_kind"):
+        signal_data["exit_kind"] = "protective" if not force_webhook else "webhook"
 
     # Mark-price gate for limit TP orders (non-protective only — SL is underwater)
     if not is_protective:
