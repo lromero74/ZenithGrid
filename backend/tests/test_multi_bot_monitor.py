@@ -312,6 +312,23 @@ class TestGetCandlesCached:
         assert result == new_candles
 
     @pytest.mark.asyncio
+    async def test_empty_candle_response_is_not_cached_as_fresh(self):
+        """A transient empty candle response must not suppress later monitor checks."""
+        exchange = _make_exchange()
+        monitor = MultiBotMonitor(exchange=exchange)
+        new_candles = [{"open": 1, "high": 2, "low": 0.5, "close": 2, "volume": 50}]
+        exchange.get_candles = AsyncMock(side_effect=[[], new_candles])
+
+        with patch("app.multi_bot_monitor.fill_candle_gaps", return_value=new_candles), \
+             patch("app.multi_bot_monitor.timeframe_to_seconds", return_value=300):
+            first = await monitor.get_candles_cached("ETH-BTC", "FIVE_MINUTE", 100)
+            second = await monitor.get_candles_cached("ETH-BTC", "FIVE_MINUTE", 100)
+
+        assert first == []
+        assert second == new_candles
+        assert exchange.get_candles.await_count == 2
+
+    @pytest.mark.asyncio
     async def test_synthetic_timeframe_aggregates(self):
         """Synthetic timeframes (e.g., THREE_MINUTE) aggregate from base candles."""
         exchange = _make_exchange()
