@@ -231,6 +231,47 @@ class TestOwnedAccountIds:
         assert spouse_own.id in accessible
 
 
+class TestWealthAccountIds:
+    """Unpinned wealth = owned; pin may be shared if accessible."""
+
+    @pytest.mark.asyncio
+    async def test_unpinned_excludes_membership(self, db_session):
+        from app.services.account_access import wealth_account_ids
+
+        owner = await _make_user(db_session, "owner-w@example.com")
+        spouse = await _make_user(db_session, "spouse-w@example.com")
+        shared = await _make_account(db_session, owner)
+        spouse_own = await _make_account(db_session, spouse)
+        await _make_membership(db_session, shared, spouse, role="observer")
+
+        ids = await wealth_account_ids(db_session, spouse.id, None)
+        assert spouse_own.id in ids
+        assert shared.id not in ids
+
+    @pytest.mark.asyncio
+    async def test_pinned_shared_allowed(self, db_session):
+        from app.services.account_access import wealth_account_ids
+
+        owner = await _make_user(db_session, "owner-w2@example.com")
+        spouse = await _make_user(db_session, "spouse-w2@example.com")
+        shared = await _make_account(db_session, owner)
+        await _make_membership(db_session, shared, spouse, role="observer")
+
+        ids = await wealth_account_ids(db_session, spouse.id, shared.id)
+        assert ids == [shared.id]
+
+    @pytest.mark.asyncio
+    async def test_pinned_inaccessible_raises(self, db_session):
+        from app.services.account_access import wealth_account_ids
+
+        owner = await _make_user(db_session, "owner-w3@example.com")
+        stranger = await _make_user(db_session, "stranger-w3@example.com")
+        shared = await _make_account(db_session, owner)
+
+        with pytest.raises(PermissionError):
+            await wealth_account_ids(db_session, stranger.id, shared.id)
+
+
 class TestManagerAccountIds:
     """Tests for manager_account_ids()"""
 

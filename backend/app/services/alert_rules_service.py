@@ -16,7 +16,7 @@ from sqlalchemy.orm import selectinload
 from app.database import async_session_maker as _default_session_maker
 from app.models import AlertRule, Position, Trade
 from app.models.reporting import AccountValueSnapshot
-from app.services.account_access import accessible_account_ids
+from app.services.account_access import owned_account_ids
 from app.services.websocket_manager import ws_manager
 from app.strategies.safety_order_calculator import (
     count_deployed_safety_orders,
@@ -41,10 +41,14 @@ _TITLES = {
 
 
 async def _scope_account_ids(db, rule: AlertRule) -> List[int]:
-    """The accounts this rule covers — one if pinned, else all the user can access."""
+    """Accounts this rule covers — pin if set, else **owned only**.
+
+    Unpinned alerts must not fire on membership-shared accounts (spouse
+    watching your account is not their risk surface).
+    """
     if rule.account_id is not None:
         return [rule.account_id]
-    return await accessible_account_ids(db, rule.user_id)
+    return await owned_account_ids(db, rule.user_id)
 
 
 async def _check_bot_inactivity(db, rule: AlertRule, account_ids: List[int]) -> Optional[str]:
