@@ -255,6 +255,38 @@ async def process_bull_flag_bot(monitor, db: AsyncSession, bot: Bot) -> Dict[str
             await db.commit()
             return results
 
+        # Account-level portfolio rebalancer gate (quote overweight) — same idea
+        # as MultiBotMonitor._resolve_scannable_pairs for other strategies.
+        if bot.account_id is not None:
+            try:
+                from app.services.rebalance_monitor import (
+                    get_account_gate_data,
+                    quote_is_overweight,
+                )
+                from app.services.rebalancer_gates import clear_gated, mark_gated
+
+                quote = bot.get_quote_currency() if hasattr(bot, "get_quote_currency") else None
+                if quote and get_account_gate_data(bot.account_id) is not None:
+                    # Account rebalancer keys usd_pct for USD-side; USDC/USDT map to USD
+                    check_quotes = [quote]
+                    if quote.upper() in ("USDC", "USDT", "DAI"):
+                        check_quotes.append("USD")
+                    overweight = any(
+                        quote_is_overweight(bot.account_id, q) for q in check_quotes
+                    )
+                    if overweight:
+                        mark_gated(bot.id)
+                        logger.info(
+                            "  ⏸ Bull flag account rebalancer: %s — %s overweight, "
+                            "skipping new entries",
+                            bot.name, quote,
+                        )
+                        await db.commit()
+                        return results
+                    clear_gated(bot.id)
+            except Exception as e:
+                logger.warning("bull_flag account rebalancer gate error: %s", e)
+
         # Bot rebalancer gate (parity with other strategies): when known overweight,
         # skip new entries; unknown util soft fail-opens with a warning.
         if getattr(bot, "bot_rebalancer_enabled", False) and bot.account_id is not None:

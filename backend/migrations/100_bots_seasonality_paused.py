@@ -8,17 +8,19 @@ def run():
     try:
         prefix = "trading." if is_postgres() else ""
         if is_postgres():
-            safe_add_column(
+            added = safe_add_column(
                 conn,
                 f"{prefix}bots",
                 "seasonality_paused BOOLEAN NOT NULL DEFAULT FALSE",
             )
         else:
-            safe_add_column(
+            added = safe_add_column(
                 conn,
                 f"{prefix}bots",
                 "seasonality_paused BOOLEAN NOT NULL DEFAULT 0",
             )
+        if not added:
+            print("Already applied: seasonality_paused")
     finally:
         conn.close()
 

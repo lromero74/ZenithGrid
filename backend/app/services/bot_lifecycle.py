@@ -46,13 +46,18 @@ async def check_seasonality_allows_bot(
     status = await get_seasonality_status()
     quote_currency = bot.get_quote_currency()
 
-    if quote_currency == "BTC" and not status.btc_bots_allowed:
+    from app.services.seasonality_service import _quote_is_btc, _quote_is_usd_like
+
+    if _quote_is_btc(quote_currency) and not status.btc_bots_allowed:
         mode_str = status.mode.replace("_", "-")
         return False, f"BTC bots blocked during {mode_str} mode ({status.season_info.name})"
 
-    if quote_currency == "USD" and not status.usd_bots_allowed:
+    if _quote_is_usd_like(quote_currency) and not status.usd_bots_allowed:
         mode_str = status.mode.replace("_", "-")
-        return False, f"USD bots blocked during {mode_str} mode ({status.season_info.name})"
+        return False, (
+            f"USD-side bots blocked during {mode_str} mode "
+            f"({status.season_info.name})"
+        )
 
     return True, None
 
