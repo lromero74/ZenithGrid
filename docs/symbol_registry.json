@@ -370,7 +370,6 @@
     "classes": {},
     "functions": [
       "cancel_all_positions",
-      "check_seasonality_allows_bot",
       "force_run_bot",
       "sell_all_positions",
       "start_bot",
@@ -1562,6 +1561,9 @@
   "backend/app/monitor/bull_flag_processor.py": {
     "classes": {},
     "functions": [
+      "_execute_bull_flag_exit",
+      "_order_succeeded",
+      "_resolve_entry_usd_amount",
       "process_bull_flag_bot"
     ]
   },
@@ -2681,6 +2683,18 @@
       "run_ban_monitor_once"
     ]
   },
+  "backend/app/services/bot_lifecycle.py": {
+    "classes": {
+      "BotStartBlocked": [
+        "__init__"
+      ]
+    },
+    "functions": [
+      "activate_bot",
+      "check_seasonality_allows_bot",
+      "deactivate_bot"
+    ]
+  },
   "backend/app/services/bot_stats_service.py": {
     "classes": {},
     "functions": [
@@ -3665,8 +3679,12 @@
   "backend/app/services/seasonality_service.py": {
     "classes": {},
     "functions": [
+      "_get_setting_value",
+      "_set_setting_value",
       "auto_manage_bots",
-      "build_seasonality_response"
+      "build_seasonality_response",
+      "run_seasonality_mode_check",
+      "run_seasonality_mode_check_job"
     ]
   },
   "backend/app/services/session_maker_mixin.py": {
@@ -4268,6 +4286,7 @@
       "_build_market_context",
       "_decide_and_execute_sell",
       "_execute_position_close",
+      "_is_protective_exit",
       "_resolve_take_profit_mode",
       "_verify_mark_profit_allows_sell"
     ]

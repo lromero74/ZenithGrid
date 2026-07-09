@@ -154,6 +154,7 @@ class TestCheckBracketFill:
         """Happy path: TP order filled, long position closed with profit."""
         monitor = PerpsMonitor()
         db = AsyncMock()
+        db.add = MagicMock()
         coinbase_client = AsyncMock()
         coinbase_client.get_order = AsyncMock(return_value={
             "status": "FILLED",
@@ -182,6 +183,11 @@ class TestCheckBracketFill:
         assert position.tp_order_id is None
         assert position.sl_order_id is None
         assert position.unrealized_pnl is None
+        # Closing Trade booked for history parity with perps_executor
+        assert db.add.called
+        trade_arg = db.add.call_args[0][0]
+        assert getattr(trade_arg, "order_id", None) == "tp-order-1"
+        assert getattr(trade_arg, "trade_type", None) == "sell"
 
     @pytest.mark.asyncio
     @patch('app.services.perps_monitor.ws_manager', create=True)
@@ -189,6 +195,7 @@ class TestCheckBracketFill:
         """Happy path: SL order filled on short position."""
         monitor = PerpsMonitor()
         db = AsyncMock()
+        db.add = MagicMock()
         coinbase_client = AsyncMock()
 
         # TP not filled, SL is filled

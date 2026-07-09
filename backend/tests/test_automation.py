@@ -360,6 +360,29 @@ async def test_start_bot_action(db_session):
     assert updated.is_active is True
 
 
+async def test_start_bot_blocked_by_seasonality(db_session):
+    """start_bot respects seasonality (same as HTTP/Telegram)."""
+    from app.automation import execute_start_bot
+    from app.services.bot_lifecycle import BotStartBlocked
+    from unittest.mock import AsyncMock, patch
+
+    user = await _make_user(db_session)
+    account = await _make_account(db_session, user)
+    bot = await _make_bot(db_session, user, account, name="BlockedBot", is_active=False)
+    rule = await _make_rule(
+        db_session, user, account,
+        action_type="start_bot",
+        action_config={"bot_id": bot.id},
+    )
+    with patch(
+        "app.services.bot_lifecycle.activate_bot",
+        new_callable=AsyncMock,
+        side_effect=BotStartBlocked("USD bots blocked during risk-on mode"),
+    ):
+        result = await execute_start_bot(rule, db_session)
+    assert "Cannot start" in result
+
+
 async def test_start_bot_already_active(db_session):
     """start_bot on an already-active bot returns appropriate message."""
     from app.automation import execute_start_bot
