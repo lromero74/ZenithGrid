@@ -74,80 +74,101 @@ class TestCheckAllPendingLimitOrders:
 
     @pytest.mark.asyncio
     async def test_one_client_lookup_per_account(self):
-        """Happy path: 3 positions on 2 accounts → 2 client lookups, 3 checks."""
+        """Happy path: 3 orders on 2 accounts → 2 client lookups, 3 applies."""
+        from app.services import limit_order_monitor as lom
         from app.services.limit_order_monitor import check_all_pending_limit_orders
 
-        db = MagicMock()
-        positions = [
-            _make_position(id=1, account_id=10),
-            _make_position(id=2, account_id=10),
-            _make_position(id=3, account_id=20),
-        ]
-        db.execute = AsyncMock(return_value=self._exec_result(positions))
+        class SessionCtx:
+            def __init__(self, session):
+                self.session = session
 
-        with patch(
-            "app.services.limit_order_monitor.get_exchange_client_for_account",
-            new_callable=AsyncMock, return_value=MagicMock(),
-        ) as get_client, patch.object(
-            LimitOrderMonitor, "check_single_position_limit_order",
-            new_callable=AsyncMock,
-        ) as check_one:
+            async def __aenter__(self):
+                return self.session
+
+            async def __aexit__(self, *_a):
+                return False
+
+        # snapshot rows: position_id, account_id, order_id, base, limit_price
+        rows = [
+            (1, 10, "o1", 1.0, 0.01),
+            (2, 10, "o2", 1.0, 0.01),
+            (3, 20, "o3", 1.0, 0.01),
+        ]
+        snapshot_result = MagicMock()
+        snapshot_result.all.return_value = rows
+        read_session = MagicMock()
+        read_session.execute = AsyncMock(return_value=snapshot_result)
+        # client session per account (2) + read (1) — BoundSessionMaker reuses one
+        # session when called via check_all_pending_limit_orders(db=...)
+        db = MagicMock()
+        db.execute = AsyncMock(return_value=snapshot_result)
+
+        exchanges = {10: AsyncMock(), 20: AsyncMock()}
+        for ex in exchanges.values():
+            ex.get_order = AsyncMock(
+                return_value={"status": "OPEN", "filled_size": "0", "filled_value": "0"}
+            )
+
+        async def client_for(_db, account_id):
+            return exchanges[account_id]
+
+        with patch.object(lom, "get_exchange_client_for_account", side_effect=client_for) as get_client, \
+             patch.object(lom, "_apply_polled_limit_order", new_callable=AsyncMock) as apply_polled:
             await check_all_pending_limit_orders(db)
 
         assert get_client.await_count == 2
         assert {c.args[1] for c in get_client.await_args_list} == {10, 20}
-        assert check_one.await_count == 3
+        assert apply_polled.await_count == 3
 
     @pytest.mark.asyncio
     async def test_positions_without_account_are_skipped(self):
-        """Edge case: positions with no account_id get no client lookup or check."""
+        """Edge case: snapshot rows with no account_id never enter the poll map."""
+        from app.services import limit_order_monitor as lom
         from app.services.limit_order_monitor import check_all_pending_limit_orders
 
+        # account_id falsy → filtered out in _snapshot_pending_limit_orders
+        snapshot_result = MagicMock()
+        snapshot_result.all.return_value = [(1, None, "o1", 1.0, 0.01)]
         db = MagicMock()
-        db.execute = AsyncMock(return_value=self._exec_result(
-            [_make_position(id=1, account_id=None)]
-        ))
+        db.execute = AsyncMock(return_value=snapshot_result)
 
-        with patch(
-            "app.services.limit_order_monitor.get_exchange_client_for_account",
-            new_callable=AsyncMock,
-        ) as get_client, patch.object(
-            LimitOrderMonitor, "check_single_position_limit_order",
-            new_callable=AsyncMock,
-        ) as check_one:
+        with patch.object(lom, "get_exchange_client_for_account", new_callable=AsyncMock) as get_client, \
+             patch.object(lom, "_apply_polled_limit_order", new_callable=AsyncMock) as apply_polled:
             await check_all_pending_limit_orders(db)
 
         get_client.assert_not_awaited()
-        check_one.assert_not_awaited()
+        apply_polled.assert_not_awaited()
 
     @pytest.mark.asyncio
     async def test_account_without_client_skips_its_positions(self):
-        """Failure case: no exchange client for an account → its positions are
-        skipped, other accounts still processed."""
+        """Failure case: no exchange client for an account → its orders skipped."""
+        from app.services import limit_order_monitor as lom
         from app.services.limit_order_monitor import check_all_pending_limit_orders
 
-        db = MagicMock()
-        positions = [
-            _make_position(id=1, account_id=10),
-            _make_position(id=2, account_id=20),
+        rows = [
+            (1, 10, "o1", 1.0, 0.01),
+            (2, 20, "o2", 1.0, 0.01),
         ]
-        db.execute = AsyncMock(return_value=self._exec_result(positions))
+        snapshot_result = MagicMock()
+        snapshot_result.all.return_value = rows
+        db = MagicMock()
+        db.execute = AsyncMock(return_value=snapshot_result)
 
-        async def client_for(db_arg, account_id):
-            return MagicMock() if account_id == 20 else None
+        async def client_for(_db, account_id):
+            if account_id == 20:
+                ex = AsyncMock()
+                ex.get_order = AsyncMock(
+                    return_value={"status": "OPEN", "filled_size": "0", "filled_value": "0"}
+                )
+                return ex
+            return None
 
-        with patch(
-            "app.services.limit_order_monitor.get_exchange_client_for_account",
-            new_callable=AsyncMock, side_effect=client_for,
-        ), patch.object(
-            LimitOrderMonitor, "check_single_position_limit_order",
-            new_callable=AsyncMock,
-        ) as check_one:
+        with patch.object(lom, "get_exchange_client_for_account", side_effect=client_for), \
+             patch.object(lom, "_apply_polled_limit_order", new_callable=AsyncMock) as apply_polled:
             await check_all_pending_limit_orders(db)
 
-        assert check_one.await_count == 1
-        checked = check_one.await_args_list[0].args[0]
-        assert checked.id == 2
+        assert apply_polled.await_count == 1
+        assert apply_polled.await_args.args[1].order_id == "o2"
 
     @pytest.mark.asyncio
     async def test_scoped_path_polls_exchange_after_read_session_exits(self):

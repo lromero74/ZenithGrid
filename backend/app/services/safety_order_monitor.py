@@ -17,7 +17,7 @@ correctly and re-runs never double-apply.
 import asyncio
 import logging
 from dataclasses import dataclass
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -110,9 +110,13 @@ async def _apply_polled_safety_order(session_maker, snapshot: PendingSafetyOrder
             return
         pending_order, position = row
         apply_exchange = exchange
+        # Mirror limit_order_monitor: support sync or async is_paper_trading()
         is_paper = False
         if hasattr(exchange, "is_paper_trading") and callable(exchange.is_paper_trading):
-            is_paper = exchange.is_paper_trading() is True
+            maybe = exchange.is_paper_trading()
+            if asyncio.iscoroutine(maybe) or asyncio.isfuture(maybe):
+                maybe = await maybe
+            is_paper = maybe is True
         if is_paper:
             refreshed = await get_exchange_client_for_account(db, snapshot.account_id)
             if refreshed:
@@ -173,54 +177,20 @@ async def _check_all_pending_safety_orders_scoped(session_maker) -> None:
 
 async def check_all_pending_safety_orders(db: AsyncSession = None, *, session_maker=None) -> None:
     """Find open positions with pending/partially-filled safety limit orders and
-    reconcile any new fills into the position. Resolves the exchange client once
-    per account (mirrors ``check_all_pending_limit_orders``)."""
-    if session_maker is not None:
-        await _check_all_pending_safety_orders_scoped(session_maker)
-        return
-    if db is None:
-        from app.database import async_session_maker
-        await _check_all_pending_safety_orders_scoped(async_session_maker)
-        return
+    reconcile any new fills into the position.
 
-    result = await db.execute(
-        select(PendingOrder, Position)
-        .join(Position, PendingOrder.position_id == Position.id)
-        .where(
-            PendingOrder.status.in_(["pending", "partially_filled"]),
-            PendingOrder.trade_type.like(f"{SAFETY_TRADE_TYPE_PREFIX}%"),
-            Position.status == "open",
-        )
-    )
-    rows = result.all()
-
-    by_account: Dict[int, List[Tuple[PendingOrder, Position]]] = {}
-    for pending_order, position in rows:
-        if position.account_id:
-            by_account.setdefault(position.account_id, []).append((pending_order, position))
-
-    for account_id, items in by_account.items():
-        # Isolate per-account failures so one account's client-resolution error
-        # can't abort the others (or skip the caller's later orphan sweep).
-        try:
-            exchange = await get_exchange_client_for_account(db, account_id)
-            if not exchange:
-                logger.warning(
-                    f"No exchange client for account {account_id}; "
-                    f"skipping {len(items)} pending safety order(s) this cycle"
-                )
-                continue
-            monitor = SafetyOrderMonitor(db, exchange)
-            for pending_order, position in items:
-                try:
-                    await monitor.process_pending_safety_order(pending_order, position)
-                except Exception as e:
-                    logger.error(
-                        f"Error reconciling safety order {pending_order.order_id} "
-                        f"for account {account_id}: {e}"
-                    )
-        except Exception as e:
-            logger.error(f"Error reconciling safety orders for account {account_id}: {e}")
+    Always uses the session-scoped read → parallel poll → sequential apply
+    path (mirrors ``check_all_pending_limit_orders``). Bare ``db`` is wrapped
+    with BoundSessionMaker — no serial legacy fork.
+    """
+    if session_maker is None:
+        if db is not None:
+            from app.services.session_maker_mixin import BoundSessionMaker
+            session_maker = BoundSessionMaker(db)
+        else:
+            from app.database import async_session_maker
+            session_maker = async_session_maker
+    await _check_all_pending_safety_orders_scoped(session_maker)
 
 
 class SafetyOrderMonitor:
