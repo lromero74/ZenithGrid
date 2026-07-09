@@ -104,12 +104,36 @@ async def market_sell(
             f"{request.size} {base_asset} on {request.product_id}"
         )
 
+        # Fetch the actual tradeable balance from Coinbase — the frontend sends
+        # the portfolio-reported available amount, which may not match Coinbase's
+        # internal hold/available tracking (rounding, pending holds, etc).
+        # Use the lesser of the requested size and the actual available balance.
+        try:
+            balance_info = await exchange.get_balance(base_asset)
+            coinbase_available = float(balance_info.get("available", 0))
+            if coinbase_available <= 0:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"No available {base_asset} balance to sell "
+                           f"(Coinbase reports {coinbase_available} available)"
+                )
+            sell_size = min(request.size, coinbase_available)
+            logger.info(
+                f"  Sell size: requested={request.size}, "
+                f"coinbase_available={coinbase_available}, using={sell_size}"
+            )
+        except HTTPException:
+            raise
+        except Exception as e:
+            logger.warning(f"Could not fetch {base_asset} balance from Coinbase: {e}")
+            sell_size = request.size  # fall back to requested amount
+
         # Execute market sell order
         # side must be uppercase per Coinbase API, size must be string
         order = await exchange.create_market_order(
             product_id=request.product_id,
             side="SELL",
-            size=str(request.size),
+            size=str(sell_size),
         )
 
         # Coinbase nests order details inside success_response
