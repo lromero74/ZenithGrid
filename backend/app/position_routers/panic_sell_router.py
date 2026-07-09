@@ -261,7 +261,7 @@ async def _execute_panic_sell(
         bots_result = await db.execute(
             select(Bot).where(Bot.account_id == account_id, Bot.is_active.is_(True))
         )
-        active_bots = bots_result.scalars().all()
+        active_bots = list(bots_result.scalars().all())
         now = utcnow()
         for bot in active_bots:
             try:
@@ -274,6 +274,15 @@ async def _execute_panic_sell(
                 bots_stopped += 1
             except Exception as e:
                 errors.append(f"Failed to stop bot {bot.id}: {str(e)}")
+        # Cancel resting orders immediately when bots stop — do not wait for
+        # the position sell/cancel phase (which may fail or skip bots with no
+        # open positions).
+        if active_bots:
+            try:
+                from app.services.pending_order_cancel import cancel_pending_for_bots
+                await cancel_pending_for_bots(db, active_bots)
+            except Exception as e:
+                errors.append(f"Failed to cancel pending orders for stopped bots: {e}")
         await db.commit()
         _update_task(task_id, bots_stopped=bots_stopped)
 

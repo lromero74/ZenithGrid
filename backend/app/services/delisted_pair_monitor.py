@@ -497,6 +497,19 @@ class TradingPairMonitor(SessionMakerMixin):
                             results["affected_bots"].append(bot_change)
                             bot.product_id = None
                             bot.is_active = False
+                            # Cancel resting orders so a delisted-pair stop does not
+                            # leave live maker orders on the exchange.
+                            try:
+                                from app.services.pending_order_cancel import (
+                                    cancel_pending_for_bots,
+                                )
+                                await cancel_pending_for_bots(db, [bot])
+                            except Exception as cancel_err:
+                                logger.warning(
+                                    "Bot '%s' (id=%d): cancel pending after delist "
+                                    "deactivate failed: %s",
+                                    bot.name, bot.id, cancel_err,
+                                )
                         else:
                             all_bot_pairs.add(bot.product_id)
                         continue  # single-pair bot: nothing more to do

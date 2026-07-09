@@ -129,6 +129,16 @@ async def auto_manage_bots(db: AsyncSession, status: SeasonalityStatus, user_id:
 
     counts = await _auto_manage_bots_logic(bots=active_bots, status=status)
 
+    disabled_bots = counts.pop("disabled_bots", []) or []
+    if disabled_bots:
+        # Leaving bots "off" with live limit/post-only orders is a capital leak —
+        # cancel resting orders best-effort (same as HTTP/Telegram stop).
+        from app.services.pending_order_cancel import cancel_pending_for_bots
+        try:
+            await cancel_pending_for_bots(db, disabled_bots)
+        except Exception as e:
+            logger.warning("Seasonality: cancel pending for disabled bots failed: %s", e)
+
     if counts["disabled_btc"] > 0 or counts["disabled_usd"] > 0:
         await db.commit()
 
