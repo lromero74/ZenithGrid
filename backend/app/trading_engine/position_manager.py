@@ -231,7 +231,12 @@ async def get_open_positions_count(db: AsyncSession, bot: Bot) -> int:
 
 
 async def get_next_user_attempt_number(db: AsyncSession, user_id: int) -> int:
-    """Get the next attempt number for a user (max + 1, or 1 if no positions exist)"""
+    """Next attempt number for a user (max + 1, or 1 if none).
+
+    Intentionally **user-scoped** (not account-scoped): one odometer across
+    all of the user's accounts for UI continuity. This is not a balance or
+    risk calculation — do not use for capital isolation.
+    """
     query = select(func.max(Position.user_attempt_number)).where(Position.user_id == user_id)
     result = await db.execute(query)
     max_attempt_number = result.scalar()
@@ -239,10 +244,12 @@ async def get_next_user_attempt_number(db: AsyncSession, user_id: int) -> int:
 
 
 async def get_next_user_deal_number(db: AsyncSession, user_id: int) -> int:
-    """Get the next deal number for a user (max + 1, or 1 if no positions exist)
+    """Next deal number for a user (max + 1, or 1 if none).
 
-    Note: Deal numbers are only for SUCCESSFUL deals (where base order executed).
-    Failed position attempts get an attempt_number but not a deal_number.
+    Intentionally **user-scoped** (not account-scoped): one odometer across
+    all of the user's accounts for UI continuity. Deal numbers are only for
+    SUCCESSFUL deals (base order executed). Failed attempts get attempt_number
+    only. Not used for capital isolation.
     """
     query = select(func.max(Position.user_deal_number)).where(Position.user_id == user_id)
     result = await db.execute(query)
