@@ -5,6 +5,15 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.33.26] - 2026-07-09
+
+### Fixed
+- **Test suite restored to zero failures and zero warnings** — nine tests left stale by recent behavior changes (account-scoped trade history and balances, seasonality wording, grid-order cancel status spelling) were brought up to date, and a new test locks in the trade-history tool's fail-closed behavior when no account scope is present.
+- **Test runs no longer touch the real development database** — the update-script migration tests could record fake migration entries in the live dev `trading.db` ledger, making the next full test run fail; they now run fully isolated.
+- **Signal-processor tests exercised the wrong path** — a mock made the live-exchange path silently behave as paper trading during tests; live-path behavior is now genuinely tested.
+- **Test suite runs from any directory** — collection previously broke unless started from a specific folder.
+- **Installer deprecation warnings** — the setup wizard no longer uses Python-deprecated timestamp APIs when writing accounts and blacklist seeds.
+
 ## [v3.33.25] - 2026-07-09
 
 ### Fixed

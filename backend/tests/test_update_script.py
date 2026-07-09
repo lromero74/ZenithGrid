@@ -30,6 +30,21 @@ def make_project(tmp_path, database_url="sqlite+aiosqlite:///./trading.db"):
     return project
 
 
+def stub_migration_ledger(update, monkeypatch):
+    """Force the no-ledger fallback path (run every compatible migration).
+
+    These tests cover run_migrations' selection/ordering semantics, not the
+    ledger. Letting _open_migration_ledger run is also a pollution hazard:
+    when migrations.db_utils is already in sys.modules (imported from the REAL
+    backend by an earlier test), it wins over the fake project's stub, its
+    sqlite path is anchored to the real backend dir, and the fake migrations
+    get recorded in the dev trading.db — failing the next full-suite run.
+    """
+    monkeypatch.setattr(
+        update, "_open_migration_ledger", lambda *a, **kw: (None, None, None, None)
+    )
+
+
 def test_sqlite_backup_fails_when_configured_database_is_missing(tmp_path):
     update = load_update_module()
     project = make_project(tmp_path)
@@ -75,6 +90,7 @@ def test_run_migrations_runs_every_compatible_migration_file(tmp_path, monkeypat
     gap in it permanently strands an install behind (a real one was found this
     way: migration 098 silently never ran on an existing dev database)."""
     update = load_update_module()
+    stub_migration_ledger(update, monkeypatch)
     project = make_project(tmp_path)
     (project / "backend" / "trading.db").write_text("db", encoding="utf-8")
     (project / "backend" / "migrations" / "001_old.py").write_text("print('old')\n", encoding="utf-8")
@@ -99,6 +115,7 @@ def test_run_migrations_runs_every_compatible_migration_file(tmp_path, monkeypat
 
 def test_run_migrations_skips_sqlite_only_migrations_for_postgres(tmp_path, monkeypatch):
     update = load_update_module()
+    stub_migration_ledger(update, monkeypatch)
     project = make_project(tmp_path, "postgresql+asyncpg://zg:secret@127.0.0.1:5432/zenithgrid")
     migrations_dir = project / "backend" / "migrations"
     (migrations_dir / "001_sqlite_only.py").write_text("import sqlite3\n", encoding="utf-8")
@@ -121,6 +138,7 @@ def test_run_migrations_skips_sqlite_only_migrations_for_postgres(tmp_path, monk
 
 def test_run_migrations_returns_false_when_any_migration_fails(tmp_path, monkeypatch):
     update = load_update_module()
+    stub_migration_ledger(update, monkeypatch)
     project = make_project(tmp_path)
     (project / "backend" / "trading.db").write_text("db", encoding="utf-8")
     (project / "backend" / "migrations" / "001_new.py").write_text("raise SystemExit(1)\n", encoding="utf-8")

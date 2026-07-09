@@ -815,4 +815,4 @@ class TestCheckSeasonalityAllowsBot:
 
         allowed, reason = await check_seasonality_allows_bot(db_session, bot)
         assert allowed is False
-        assert "USD bots blocked" in reason
+        assert "USD-side bots blocked" in reason
