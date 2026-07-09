@@ -133,3 +133,56 @@ async def cancel_position_limit_close(
     position.closing_via_limit = False
     position.limit_close_order_id = None
     return cancelled
+
+
+async def cancel_pending_for_bots(
+    db: AsyncSession,
+    bots: Sequence[Any],
+) -> Dict[str, int]:
+    """Best-effort cancel resting orders for a list of bots (one client per account).
+
+    Used when bots are deactivated by seasonality, delist monitor, panic stop,
+    etc. so ``is_active=False`` does not leave live maker orders on the exchange.
+    """
+    from app.services.exchange_service import get_exchange_client_for_account
+
+    totals = {"attempted": 0, "cancelled": 0, "failed": 0, "bots": 0}
+    by_account: Dict[Any, List[Any]] = {}
+    for bot in bots:
+        account_id = getattr(bot, "account_id", None)
+        if account_id is None:
+            continue
+        by_account.setdefault(account_id, []).append(bot)
+
+    for account_id, account_bots in by_account.items():
+        try:
+            exchange = await get_exchange_client_for_account(db, account_id)
+        except Exception as e:
+            logger.warning(
+                "cancel_pending_for_bots: no exchange for account %s: %s",
+                account_id, e,
+            )
+            continue
+        if exchange is None:
+            logger.warning(
+                "cancel_pending_for_bots: exchange client missing for account %s",
+                account_id,
+            )
+            continue
+        for bot in account_bots:
+            bot_id = getattr(bot, "id", None)
+            if bot_id is None:
+                continue
+            try:
+                result = await cancel_pending_orders_on_exchange(
+                    db, exchange, bot_id=bot_id, mark_cancelled=True,
+                )
+                totals["attempted"] += result.get("attempted", 0)
+                totals["cancelled"] += result.get("cancelled", 0)
+                totals["failed"] += result.get("failed", 0)
+                totals["bots"] += 1
+            except Exception as e:
+                logger.warning(
+                    "cancel_pending_for_bots: bot %s failed: %s", bot_id, e,
+                )
+    return totals
