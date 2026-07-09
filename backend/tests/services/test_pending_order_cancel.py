@@ -97,6 +97,43 @@ async def test_cancel_pending_marks_canceled_when_already_terminal(db_session):
 
 
 @pytest.mark.asyncio
+async def test_cancel_success_still_open_leaves_pending(db_session):
+    """Cancel API ok but get_order still OPEN → leave DB pending for monitors."""
+    await _seed(db_session)
+    exchange = MagicMock()
+    exchange.cancel_order = AsyncMock(return_value={"success": True})
+    exchange.get_order = AsyncMock(return_value={"status": "OPEN"})
+
+    result = await cancel_pending_orders_on_exchange(
+        db_session, exchange, account_id=1,
+    )
+    assert result["cancelled"] == 0
+    assert result["failed"] == 1
+    po = (await db_session.execute(
+        select(PendingOrder).where(PendingOrder.order_id == "exch-order-1")
+    )).scalars().first()
+    assert po.status == "pending"
+
+
+@pytest.mark.asyncio
+async def test_cancel_success_confirmed_terminal_marks_canceled(db_session):
+    """Cancel ok + get_order CANCELLED → mark canceled."""
+    await _seed(db_session)
+    exchange = MagicMock()
+    exchange.cancel_order = AsyncMock(return_value={"success": True})
+    exchange.get_order = AsyncMock(return_value={"status": "CANCELLED"})
+
+    result = await cancel_pending_orders_on_exchange(
+        db_session, exchange, account_id=1,
+    )
+    assert result["cancelled"] == 1
+    po = (await db_session.execute(
+        select(PendingOrder).where(PendingOrder.order_id == "exch-order-1")
+    )).scalars().first()
+    assert po.status == "canceled"
+
+
+@pytest.mark.asyncio
 async def test_cancel_pending_orders_by_position_ids(db_session):
     await _seed(db_session)
     exchange = MagicMock()

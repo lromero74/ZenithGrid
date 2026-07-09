@@ -497,7 +497,11 @@
         "status",
         "trading_pairs",
         "budget_percentage",
-        "max_concurrent_deals"
+        "max_concurrent_deals",
+        "seasonality_paused",
+        "bot_rebalancer_enabled",
+        "market_type",
+        "webhook_token"
       ]
     },
     {
@@ -1654,7 +1658,7 @@
     },
     {
       "file": "services/seasonality_service.py",
-      "purpose": "Seasonality-based bot management: auto_manage_bots() enables/disables bots based on Risk-Off/Risk-On cycle mode (grid bots exempt), build_seasonality_response() assembles response dict, run_seasonality_mode_check() re-applies on mode transitions (hourly scheduler job); extracted from seasonality_router.py",
+      "purpose": "Seasonality-based bot management: auto_manage_bots disables restricted bots with seasonality_paused; reenable_seasonality_paused_bots restarts them when mode allows; build_seasonality_response; run_seasonality_mode_check (hourly).",
       "type": "trading"
     },
     {

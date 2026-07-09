@@ -1590,7 +1590,7 @@ class TestBotRebalancerUtil:
 
     @pytest.mark.asyncio
     async def test_util_unknown_when_budget_fetch_fails(self, db_session):
-        """When aggregate cannot be computed, util is None (fail closed)."""
+        """When aggregate cannot be computed, util is None (soft fail-open)."""
         exchange = _make_exchange()
         exchange.calculate_market_budget = AsyncMock(side_effect=RuntimeError("api down"))
         monitor = MultiBotMonitor(exchange=exchange)
