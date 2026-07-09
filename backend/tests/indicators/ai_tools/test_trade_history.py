@@ -1,13 +1,14 @@
 """Tests for the get_trade_history tool.
 
-Returns recent closed positions for the current product + user, plus a
+Returns recent closed positions for the current product + account, plus a
 summary stat block (count, win rate, avg PnL%, avg hold minutes).
 
 Covers:
 - Happy path — closed positions returned newest-first with summary stats
-- Filter — only closed positions for this user + product
+- Filter — only closed positions for this account + product
 - Filter — lookback_days filters by closed_at
 - Edge — no closed positions returns empty list + zeroed summary
+- Edge — missing account_id fails closed (empty result + note)
 - Validation — n clamped to 1..20
 """
 
@@ -94,7 +95,8 @@ class TestGetTradeHistory:
         )
 
         ctx = ToolContext(
-            db=db_session, user_id=user.id, product_id="ETH-USD", current_price=100.0,
+            db=db_session, user_id=user.id, product_id="ETH-USD",
+            current_price=100.0, account_id=account.id,
         )
         result = await execute(
             "get_trade_history", {"lookback_days": 7, "n": 10}, ctx,
@@ -122,7 +124,8 @@ class TestGetTradeHistory:
         )
 
         ctx = ToolContext(
-            db=db_session, user_id=user.id, product_id="ETH-USD", current_price=100.0,
+            db=db_session, user_id=user.id, product_id="ETH-USD",
+            current_price=100.0, account_id=account.id,
         )
         result = await execute(
             "get_trade_history", {"lookback_days": 7, "n": 10}, ctx,
@@ -142,7 +145,8 @@ class TestGetTradeHistory:
         await _make_closed_position(db_session, other_bot, other_account, other)
 
         ctx = ToolContext(
-            db=db_session, user_id=owner.id, product_id="ETH-USD", current_price=100.0,
+            db=db_session, user_id=owner.id, product_id="ETH-USD",
+            current_price=100.0, account_id=account.id,
         )
         result = await execute(
             "get_trade_history", {"lookback_days": 7, "n": 10}, ctx,
@@ -165,7 +169,8 @@ class TestGetTradeHistory:
         await db_session.commit()
 
         ctx = ToolContext(
-            db=db_session, user_id=user.id, product_id="ETH-USD", current_price=100.0,
+            db=db_session, user_id=user.id, product_id="ETH-USD",
+            current_price=100.0, account_id=account.id,
         )
         result = await execute(
             "get_trade_history", {"lookback_days": 7, "n": 10}, ctx,
@@ -184,7 +189,8 @@ class TestGetTradeHistory:
         )
 
         ctx = ToolContext(
-            db=db_session, user_id=user.id, product_id="ETH-USD", current_price=100.0,
+            db=db_session, user_id=user.id, product_id="ETH-USD",
+            current_price=100.0, account_id=account.id,
         )
         result = await execute(
             "get_trade_history", {"lookback_days": 7, "n": 10}, ctx,
@@ -193,8 +199,10 @@ class TestGetTradeHistory:
 
     async def test_empty_history_returns_zeroed_summary(self, db_session):
         user = await _make_user(db_session)
+        account = await _make_account(db_session, user)
         ctx = ToolContext(
-            db=db_session, user_id=user.id, product_id="ETH-USD", current_price=100.0,
+            db=db_session, user_id=user.id, product_id="ETH-USD",
+            current_price=100.0, account_id=account.id,
         )
         result = await execute(
             "get_trade_history", {"lookback_days": 7, "n": 10}, ctx,
@@ -204,6 +212,23 @@ class TestGetTradeHistory:
             "count": 0, "win_count": 0, "loss_count": 0,
             "win_rate_pct": 0.0, "avg_pnl_pct": 0.0, "avg_hold_minutes": 0.0,
         }
+
+    async def test_missing_account_id_fails_closed(self, db_session):
+        """No account_id in context → empty result + note, never cross-account data."""
+        user = await _make_user(db_session)
+        account = await _make_account(db_session, user)
+        bot = await _make_bot(db_session, account, user)
+        await _make_closed_position(db_session, bot, account, user)
+
+        ctx = ToolContext(
+            db=db_session, user_id=user.id, product_id="ETH-USD", current_price=100.0,
+        )
+        result = await execute(
+            "get_trade_history", {"lookback_days": 7, "n": 10}, ctx,
+        )
+        assert result["trades"] == []
+        assert result["summary"]["count"] == 0
+        assert "account_id" in result["note"]
 
     async def test_n_clamped_to_max(self, db_session):
         user = await _make_user(db_session)
@@ -215,7 +240,8 @@ class TestGetTradeHistory:
             )
 
         ctx = ToolContext(
-            db=db_session, user_id=user.id, product_id="ETH-USD", current_price=100.0,
+            db=db_session, user_id=user.id, product_id="ETH-USD",
+            current_price=100.0, account_id=account.id,
         )
         result = await execute(
             "get_trade_history", {"lookback_days": 30, "n": 100}, ctx,
