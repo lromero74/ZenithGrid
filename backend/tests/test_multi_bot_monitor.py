@@ -143,21 +143,21 @@ class TestPairSlicing:
             bot_id=47,
             trading_pairs=pairs,
             pairs_with_positions=set(),
-            max_new_pairs=24,
+            max_new_pairs=6,
         )
         second, second_meta = monitor._slice_new_entry_pairs(
             bot_id=47,
             trading_pairs=pairs,
             pairs_with_positions=set(),
-            max_new_pairs=24,
+            max_new_pairs=6,
         )
 
-        assert first == pairs[:24]
-        assert first_meta["pairs_deferred"] == 76
-        assert first_meta["cursor_next"] == 24
-        assert second == pairs[24:48]
-        assert second_meta["pairs_deferred"] == 76
-        assert second_meta["cursor_next"] == 48
+        assert first == pairs[:6]
+        assert first_meta["pairs_deferred"] == 94
+        assert first_meta["cursor_next"] == 6
+        assert second == pairs[6:12]
+        assert second_meta["pairs_deferred"] == 94
+        assert second_meta["cursor_next"] == 12
 
     def test_slice_new_entry_pairs_wraps_cursor(self):
         monitor = MultiBotMonitor()
@@ -606,9 +606,9 @@ class TestProcessBot:
 
             result = await monitor.process_bot(db_session, bot)
 
-        assert processed_pairs == product_ids[:24]
-        assert set(result) == set(product_ids[:24])
-        assert monitor._bot_pair_scan_cursor[bot.id] == 24
+        assert processed_pairs == product_ids[:6]
+        assert set(result) == set(product_ids[:6])
+        assert monitor._bot_pair_scan_cursor[bot.id] == 6
 
     @pytest.mark.asyncio
     async def test_stopped_bot_only_monitors_open_positions(self, db_session):

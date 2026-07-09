@@ -170,7 +170,7 @@ API_YIELD_INTERVAL = 0.1  # Yield to event loop every N seconds during heavy pro
 
 # Fairness cap for wide scanner bots. Open-position pairs are always included
 # outside this cap; the cap applies only to new-entry scan pairs.
-BOT_PAIR_SLICE_MAX = 24
+BOT_PAIR_SLICE_MAX = 6
 
 # Concurrent exchange get_order polls for limit-close / safety-order monitors.
 # Caps fan-out per account so rate limits stay safe; set to 1 for serial fallback.
