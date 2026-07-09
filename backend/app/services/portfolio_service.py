@@ -580,6 +580,7 @@ async def get_account_balances(
     import json
 
     if account_id:
+        # Pinned: any accessible account (spouse viewing shared account OK)
         account_result = await db.execute(
             select(Account).where(Account.id == account_id, accessible_accounts_filter(current_user.id))
         )
@@ -587,11 +588,12 @@ async def get_account_balances(
         if not account:
             raise NotFoundError("Account not found")
     else:
+        # Default = owned CEX only (never a membership-shared account)
         account_result = await db.execute(
             select(Account).where(
+                Account.user_id == current_user.id,
                 Account.type == "cex",
                 Account.is_active.is_(True),
-                accessible_accounts_filter(current_user.id),
             ).order_by(Account.is_default.desc(), Account.created_at)
             .limit(1)
         )
