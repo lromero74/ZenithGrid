@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { positionsApi } from '../../services/api'
+import { positionsApi, accountApi } from '../../services/api'
 
 type Step = 'configure' | 'confirm' | 'mfa' | 'progress' | 'done'
 type Action = 'cancel' | 'sell'
@@ -42,6 +42,8 @@ export function PanicSellModal({ isOpen, onClose, accountId }: PanicSellModalPro
   const [taskId, setTaskId] = useState<string | null>(null)
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [submitError, setSubmitError] = useState<string | null>(null)
+  const [resetAfterPanic, setResetAfterPanic] = useState(false)
+  const [resettingAfterPanic, setResettingAfterPanic] = useState(false)
   const confirmInputRef = useRef<HTMLInputElement>(null)
   const mfaInputRef = useRef<HTMLInputElement>(null)
 
@@ -68,6 +70,24 @@ export function PanicSellModal({ isOpen, onClose, accountId }: PanicSellModalPro
   }, [step])
 
   if (!isOpen) return null
+
+  const handleResetAfterPanic = async () => {
+    setResettingAfterPanic(true)
+    try {
+      // Reuse MFA if already verified (no new MFA needed)
+      await accountApi.resetTradeHistory(accountId, mfaCode || undefined)
+      // Update progress display to show reset
+      setStep('done')
+      setResettingAfterPanic(false)
+      setResetAfterPanic(false)
+      // Force a refresh of portfolio data
+      window.dispatchEvent(new Event('portfolio:trade-completed'))
+    } catch (err: unknown) {
+      setResettingAfterPanic(false)
+      const e = err as { response?: { data?: { detail?: string } }; message?: string }
+      setSubmitError(e.response?.data?.detail || e.message || 'Reset failed')
+    }
+  }
 
   const handleGoToMfa = async () => {
     setMfaSending(true)
@@ -479,6 +499,37 @@ export function PanicSellModal({ isOpen, onClose, accountId }: PanicSellModalPro
                       ✓ Portfolio conversion started
                       <span className="text-slate-500 text-xs ml-1">(task {progress.conversion_task_id.slice(0, 8)})</span>
                     </p>
+                  )}
+                </div>
+              )}
+
+              {/* Offer reset trade history after a successful sell (not default) */}
+              {progress.status !== 'failed' && action === 'sell' && (
+                <div className="mt-3 bg-amber-500/10 border border-amber-500/30 rounded-lg p-3">
+                  <label className="flex items-start gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={resetAfterPanic}
+                      onChange={(e) => setResetAfterPanic(e.target.checked)}
+                      className="mt-0.5 accent-amber-500"
+                    />
+                    <span className="text-xs text-amber-300">
+                      <span className="font-medium">Also reset trade history</span>
+                      <span className="block text-amber-400/70 mt-0.5">
+                        Wipes all trade history, positions, P&L, and account value charts
+                        for this account — as if you just deposited fresh funds.
+                        Bots and settings are preserved. Requires MFA.
+                      </span>
+                    </span>
+                  </label>
+                  {resetAfterPanic && (
+                    <button
+                      onClick={handleResetAfterPanic}
+                      disabled={resettingAfterPanic}
+                      className="w-full mt-2 bg-amber-600 hover:bg-amber-700 text-white py-2 rounded-lg font-semibold text-sm transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                    >
+                      {resettingAfterPanic ? 'Resetting...' : 'Reset Trade History Now'}
+                    </button>
                   )}
                 </div>
               )}

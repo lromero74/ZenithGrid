@@ -442,6 +442,27 @@ export const accountApi = {
       started_at: string;
       completed_at?: string;
     }>(`/account/conversion-status/${taskId}`).then((res) => res.data),
+
+  // Reset trade history — flushes all positions, trades, signals, order
+  // history, AI opinion logs, and account value snapshots for one account.
+  // Bots, blacklisted coins, and account settings are preserved.
+  resetTradeHistory: (accountId: number, mfaCode?: string) =>
+    api.post<{
+      message: string;
+      deleted: {
+        positions: number;
+        trades: number;
+        signals: number;
+        pending_orders: number;
+        order_history: number;
+        ai_opinion_log: number;
+        account_value_snapshots: number;
+      };
+      bots_preserved: number;
+    }>(`/accounts/${accountId}/reset-trade-history`, {
+      mfa_code: mfaCode,
+      confirm: true,
+    }).then((res) => res.data),
 };
 
 export const statusApi = {

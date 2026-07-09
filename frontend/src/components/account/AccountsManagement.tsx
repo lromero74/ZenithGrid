@@ -23,6 +23,7 @@ import {
   Shield,
   Percent,
   ExternalLink,
+  RotateCcw,
 } from 'lucide-react'
 import { useAccount, Account, getChainName } from '../../contexts/AccountContext'
 import { accountApi, api, type FeeSummary } from '../../services/api'
@@ -32,6 +33,7 @@ import { useAuth } from '../../contexts/AuthContext'
 import { usePermission } from '../../hooks/usePermission'
 import { PropGuardStatus } from '../shared/PropGuardStatus'
 import { AccountSharingPanel } from '../sharing/AccountSharingPanel'
+import { ResetTradeHistoryModal } from './ResetTradeHistoryModal'
 
 interface AccountsManagementProps {
   onAddAccount: () => void
@@ -62,6 +64,7 @@ export function AccountsManagement({ onAddAccount }: AccountsManagementProps) {
   const [actionError, setActionError] = useState<string | null>(null)
   const [sellingToBTC, setSellingToBTC] = useState(false)
   const [sellingToUSD, setSellingToUSD] = useState(false)
+  const [resetModalAccount, setResetModalAccount] = useState<Account | null>(null)
 
   const toggleExpanded = (id: number) => {
     setExpandedIds(prev => {
@@ -240,6 +243,16 @@ export function AccountsManagement({ onAddAccount }: AccountsManagementProps) {
     }
   }
 
+  const handleResetTradeHistory = (account: Account) => {
+    setResetModalAccount(account)
+    setOpenMenuId(null)
+  }
+
+  const handleResetTradeHistorySuccess = () => {
+    addToast({ type: 'success', title: 'Trade History Reset', message: 'All trade history has been permanently deleted.' })
+    refreshAccounts()
+  }
+
   const cexAccounts = accounts.filter((a) => a.type === 'cex')
   const dexAccounts = accounts.filter((a) => a.type === 'dex')
 
@@ -365,6 +378,7 @@ export function AccountsManagement({ onAddAccount }: AccountsManagementProps) {
                 onSetDefault={() => handleSetDefault(account)}
                 onConvertToBTC={() => handleSellPortfolioToBase(account, 'BTC')}
                 onConvertToUSD={() => handleSellPortfolioToBase(account, 'USD')}
+                onResetTradeHistory={() => handleResetTradeHistory(account)}
                 isConverting={sellingToBTC || sellingToUSD}
                 onRefreshAccounts={refreshAccounts}
                 readOnly={!canWriteAccounts}
@@ -400,6 +414,17 @@ export function AccountsManagement({ onAddAccount }: AccountsManagementProps) {
           </div>
         </div>
       )}
+
+      {/* Reset Trade History Modal */}
+      {resetModalAccount && (
+        <ResetTradeHistoryModal
+          isOpen={true}
+          onClose={() => setResetModalAccount(null)}
+          accountId={resetModalAccount.id}
+          accountName={resetModalAccount.name}
+          onSuccess={handleResetTradeHistorySuccess}
+        />
+      )}
     </div>
   )
 }
@@ -415,6 +440,7 @@ interface AccountRowProps {
   onSetDefault: () => void
   onConvertToBTC?: () => void
   onConvertToUSD?: () => void
+  onResetTradeHistory?: () => void
   isConverting?: boolean
   onRefreshAccounts?: () => Promise<void>
   readOnly?: boolean
@@ -432,6 +458,7 @@ function AccountRow({
   onSetDefault,
   onConvertToBTC,
   onConvertToUSD,
+  onResetTradeHistory,
   isConverting,
   onRefreshAccounts,
   readOnly,
@@ -594,6 +621,23 @@ function AccountRow({
                       <span>Convert to USD</span>
                     </button>
                   </>
+                )}
+
+                <div className="border-t border-slate-700 my-1" />
+
+                {/* Reset Trade History — CEX accounts only */}
+                {onResetTradeHistory && (
+                  <button
+                    onClick={() => {
+                      onMenuToggle()
+                      onResetTradeHistory()
+                    }}
+                    disabled={readOnly}
+                    className="w-full flex items-center gap-2 px-4 py-2 text-sm text-left text-amber-400 hover:bg-slate-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                  >
+                    <RotateCcw className="w-4 h-4" />
+                    <span>Reset Trade History</span>
+                  </button>
                 )}
 
                 <div className="border-t border-slate-700 my-1" />
