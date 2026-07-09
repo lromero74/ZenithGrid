@@ -20,7 +20,10 @@ from app.coinbase_unified_client import CoinbaseClient
 from app.encryption import decrypt_value, is_encrypted
 from app.exchange_clients.factory import create_exchange_client, ExchangeClientConfig, CoinbaseCredentials
 from app.models import Account, Bot, PendingOrder, Position, User
-from app.services.account_access import accessible_account_ids, accessible_accounts_filter
+from app.services.account_access import (
+    accessible_accounts_filter,
+    owned_account_ids,
+)
 from app.services.dex_wallet_service import dex_wallet_service
 from app.services.exchange_service import get_exchange_client_for_account
 from app.services.portfolio_calculations import (
@@ -857,7 +860,7 @@ def _merge_account_portfolios(parts: list) -> dict:
         "holdings": holdings,
         "holdings_count": len(holdings),
         "pnl": {"today": pnl_today, "all_time": pnl_all},
-        "scope": "all_accessible_accounts",
+        "scope": "owned_accounts",
         "account_ids": account_ids,
         "is_paper_trading": False,
     }
@@ -866,14 +869,15 @@ def _merge_account_portfolios(parts: list) -> dict:
 async def get_account_portfolio_data(
     db: AsyncSession, current_user: User, force_fresh: bool = False,
 ) -> dict:
-    """User-level portfolio: merge all accessible live CEX (+ paper-only path).
+    """User-level portfolio: merge **owned** live CEX accounts only.
 
-    Each account's holdings come from that account's own exchange client —
-    never from a single default CEX while positions come from every account.
+    Shared memberships (spouse observe/manage) are access grants — they must
+    not be summed into “my wealth.” Shared accounts are viewed on their own
+    account page. Multi-account ownership under one user still merges.
     """
     from app.services.exchange_service import get_coinbase_for_account
 
-    # Cache keyed by user_id — multi-account merge is still user-scoped.
+    # Cache keyed by user_id — owned-only merge is personal wealth.
     cache_key = f"portfolio_user_{current_user.id}"
 
     if not force_fresh:
@@ -888,14 +892,14 @@ async def get_account_portfolio_data(
             logger.info("Serving persistent portfolio cache while fresh data loads")
             return persistent
 
-    # Accessible accounts (owned + shared) — live CEX first, then paper if any
-    user_account_ids = await accessible_account_ids(db, current_user.id)
+    # Owned accounts only — never membership-shared accounts
+    owner_account_ids = await owned_account_ids(db, current_user.id)
     live_accounts: list = []
     paper_accounts: list = []
-    if user_account_ids:
+    if owner_account_ids:
         acc_result = await db.execute(
             select(Account).where(
-                Account.id.in_(user_account_ids),
+                Account.id.in_(owner_account_ids),
                 Account.is_active.is_(True),
             )
         )
@@ -905,12 +909,12 @@ async def get_account_portfolio_data(
             elif acc.type == "cex":
                 live_accounts.append(acc)
 
-    # Paper-only users (no live CEX)
+    # Paper-only users (no live CEX of their own)
     if not live_accounts:
         paper_account = paper_accounts[0] if paper_accounts else await get_user_paper_account(
             db, current_user.id,
         )
-        if paper_account:
+        if paper_account and paper_account.user_id == current_user.id:
             client = await get_exchange_client_for_account(db, paper_account.id)
             if client and hasattr(client, "balances"):
                 btc_usd_price = 0.0
@@ -934,7 +938,7 @@ async def get_account_portfolio_data(
         }
         return empty
 
-    # Merge each live CEX account's own portfolio (client + positions per account)
+    # Merge each owned live CEX account's own portfolio
     parts: list = []
     for acc in live_accounts:
         try:
@@ -949,23 +953,22 @@ async def get_account_portfolio_data(
 
     if not parts:
         raise ExchangeUnavailableError(
-            "No Coinbase portfolio data available for accessible accounts."
+            "No Coinbase portfolio data available for owned accounts."
         )
 
     result = _merge_account_portfolios(parts)
-    # Balance breakdown still uses all bots/positions across accounts with
-    # wallet actuals summed from merged holdings.
+    # Balance breakdown: owned accounts only
     open_pos = (
         await db.execute(
             select(Position).where(
                 Position.status == "open",
-                Position.account_id.in_(user_account_ids),
+                Position.account_id.in_(owner_account_ids),
             )
         )
     ).scalars().all()
     all_bots = (
         await db.execute(
-            select(Bot).where(Bot.account_id.in_(user_account_ids))
+            select(Bot).where(Bot.account_id.in_(owner_account_ids))
         )
     ).scalars().all()
     actual_btc = sum(
@@ -998,7 +1001,7 @@ async def get_account_portfolio_data(
     ))
 
     logger.info(
-        "Portfolio summary (merged): %s account(s) -> %s holdings ($%.2f total)",
+        "Portfolio summary (owned merge): %s account(s) -> %s holdings ($%.2f total)",
         len(parts), result["holdings_count"], result["total_usd_value"],
     )
 
