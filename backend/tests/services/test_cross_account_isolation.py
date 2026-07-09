@@ -131,6 +131,81 @@ async def test_ai_trade_history_scopes_to_account(db_session: AsyncSession):
     assert out["summary"]["count"] == 1
     assert out["trades"][0]["profit_percentage"] == pytest.approx(5.0)
 
+    # Without account context: unavailable (no user-wide mix)
+    no_acct = ToolContext(
+        db=db_session,
+        user_id=user.id,
+        product_id="ETH-USD",
+        current_price=100.0,
+        account_id=None,
+    )
+    out2 = await _run({"lookback_days": 30, "n": 10}, no_acct)
+    assert out2["summary"]["count"] == 0
+    assert "note" in out2
+
+
+def test_merge_account_portfolios_sums_holdings():
+    from app.services.portfolio_service import _merge_account_portfolios
+
+    a = {
+        "account_id": 1,
+        "total_usd_value": 100.0,
+        "total_btc_value": 0.001,
+        "btc_usd_price": 100000.0,
+        "holdings": [
+            {"asset": "BTC", "total_balance": 0.001, "available": 0.001, "in_positions": 0.0,
+             "hold": 0.0, "usd_value": 100.0, "btc_value": 0.001, "current_price_usd": 100000.0},
+        ],
+        "pnl": {"today": {"usd": 1.0, "btc": 0.0, "usdc": 0.0},
+                "all_time": {"usd": 10.0, "btc": 0.0, "usdc": 0.0}},
+    }
+    b = {
+        "account_id": 2,
+        "total_usd_value": 50.0,
+        "total_btc_value": 0.0,
+        "btc_usd_price": 100000.0,
+        "holdings": [
+            {"asset": "USD", "total_balance": 50.0, "available": 50.0, "in_positions": 0.0,
+             "hold": 0.0, "usd_value": 50.0, "btc_value": 0.0, "current_price_usd": 1.0},
+            {"asset": "BTC", "total_balance": 0.0005, "available": 0.0005, "in_positions": 0.0,
+             "hold": 0.0, "usd_value": 50.0, "btc_value": 0.0005, "current_price_usd": 100000.0},
+        ],
+        "pnl": {"today": {"usd": 2.0, "btc": 0.0, "usdc": 0.0},
+                "all_time": {"usd": 5.0, "btc": 0.0, "usdc": 0.0}},
+    }
+    m = _merge_account_portfolios([a, b])
+    assert m["total_usd_value"] == pytest.approx(150.0)
+    assert m["scope"] == "all_accessible_accounts"
+    assert set(m["account_ids"]) == {1, 2}
+    btc = next(h for h in m["holdings"] if h["asset"] == "BTC")
+    assert btc["total_balance"] == pytest.approx(0.0015)
+    assert m["pnl"]["today"]["usd"] == pytest.approx(3.0)
+
+
+def test_budget_util_unavailable_when_aggregate_missing():
+    from app.services.bot_stats_service import calculate_budget_utilization
+
+    bot = MagicMock()
+    bot.id = 1
+    bot.strategy_config = {"max_concurrent_deals": 1}
+    bot.get_quote_currency = MagicMock(return_value="USD")
+    bot.get_reserved_balance = MagicMock(return_value=100.0)
+
+    out = calculate_budget_utilization(bot, [], {}, None, None)
+    assert out["budget_data_available"] is False
+    assert out["budget_utilization_percentage"] == 0.0
+    assert out["insufficient_funds"] is False
+
+
+@pytest.mark.asyncio
+async def test_calculate_aggregate_usd_requires_account_id():
+    from app.coinbase_api.account_balance_api import calculate_aggregate_usd_value
+
+    with pytest.raises(ValueError, match="account_id"):
+        await calculate_aggregate_usd_value(
+            AsyncMock(), AsyncMock(), AsyncMock(), account_id=None,
+        )
+
 
 @pytest.mark.asyncio
 async def test_calculate_available_usd_requires_account_id(db_session):

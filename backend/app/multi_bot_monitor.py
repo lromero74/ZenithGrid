@@ -215,8 +215,10 @@ class MultiBotMonitor:
         # Fail closed: bots without account_id must not borrow the user's default
         # or a global fallback exchange (wrong wallet / budget contamination).
         if not bot.account_id:
-            logger.warning(
-                "No exchange client for bot %s (id=%s): account_id is required",
+            logger.error(
+                "ORPHAN BOT skipped: bot %s (id=%s) has no account_id — "
+                "cannot trade without an explicit exchange account "
+                "(fix legacy row or re-create the bot on an account)",
                 bot.name, bot.id,
             )
             return None

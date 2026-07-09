@@ -54,21 +54,27 @@ async def _run(input: Dict[str, Any], ctx: ToolContext) -> Dict[str, Any]:
     lookback_days = max(_MIN_DAYS, min(_MAX_DAYS, lookback_days))
     n = max(_MIN_N, min(_MAX_N, n))
 
+    # Require account scope (parity with portfolio_context) — never mix paper/live.
+    if ctx.account_id is None:
+        return {
+            "note": "No account_id in context — trade history unavailable.",
+            "product_id": ctx.product_id,
+            "lookback_days": lookback_days,
+            "trades": [],
+            "summary": _zero_summary(),
+        }
+
     cutoff = utcnow() - timedelta(days=lookback_days)
     stmt = (
         select(Position)
+        .where(Position.account_id == ctx.account_id)
         .where(Position.product_id == ctx.product_id)
         .where(Position.status == "closed")
         .where(Position.closed_at.isnot(None))
         .where(Position.closed_at >= cutoff)
+        .order_by(Position.closed_at.desc())
+        .limit(n)
     )
-    # Prefer account scope (parity with portfolio_context); never mix accounts
-    # when the bot/account context is known.
-    if ctx.account_id is not None:
-        stmt = stmt.where(Position.account_id == ctx.account_id)
-    else:
-        stmt = stmt.where(Position.user_id == ctx.user_id)
-    stmt = stmt.order_by(Position.closed_at.desc()).limit(n)
     rows = (await ctx.db.execute(stmt)).scalars().all()
 
     trades: List[Dict[str, Any]] = []
