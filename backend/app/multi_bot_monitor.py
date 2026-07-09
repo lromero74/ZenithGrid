@@ -571,29 +571,41 @@ class MultiBotMonitor:
                 db, bot.account_id, bot.get_quote_currency()
             )
             _tolerance = _group.overweight_tolerance_pct if _group else 5.0
-            # Without live portfolio values in the monitor, we approximate actual_pct
-            # from budget_utilization_percentage (set by the bot list endpoint).
-            # If not yet available, default to 0 (no gating until data is fresh).
-            _budget_util = getattr(bot, '_monitor_budget_utilization', 0.0) or 0.0
-            _actual_pct = (
-                _budget_util * (bot.budget_percentage / 100.0)
-                if bot.budget_percentage > 0 else 0.0
-            )
-            if _actual_pct > bot.bot_rebalancer_target_pct + _tolerance:
+            # Utilization is set by process_bot from open positions / reserved.
+            # None = unknown → fail closed (block new base orders for this cycle).
+            _budget_util = getattr(bot, "_monitor_budget_utilization", None)
+            if _budget_util is None:
                 mark_overweight(bot.id)
                 trading_pairs = [p for p in trading_pairs if p in pairs_with_positions]
                 logger.info(
-                    f"  ⏸ Bot rebalancer: {bot.name} is overweight "
-                    f"({_actual_pct:.1f}% > target {bot.bot_rebalancer_target_pct:.1f}%"
-                    f" + tolerance {_tolerance:.1f}%), blocking new base orders"
+                    f"  ⏸ Bot rebalancer: {bot.name} — utilization unknown, "
+                    f"fail-closed blocking new base orders"
                 )
                 if not trading_pairs:
                     return trading_pairs, {
                         "action": "skip",
-                        "reason": "Bot rebalancer: overweight — awaiting position wind-down",
+                        "reason": "Bot rebalancer: utilization unknown — fail closed",
                     }
             else:
-                clear_overweight(bot.id)
+                _actual_pct = (
+                    float(_budget_util) * (bot.budget_percentage / 100.0)
+                    if bot.budget_percentage > 0 else 0.0
+                )
+                if _actual_pct > bot.bot_rebalancer_target_pct + _tolerance:
+                    mark_overweight(bot.id)
+                    trading_pairs = [p for p in trading_pairs if p in pairs_with_positions]
+                    logger.info(
+                        f"  ⏸ Bot rebalancer: {bot.name} is overweight "
+                        f"({_actual_pct:.1f}% > target {bot.bot_rebalancer_target_pct:.1f}%"
+                        f" + tolerance {_tolerance:.1f}%), blocking new base orders"
+                    )
+                    if not trading_pairs:
+                        return trading_pairs, {
+                            "action": "skip",
+                            "reason": "Bot rebalancer: overweight — awaiting position wind-down",
+                        }
+                else:
+                    clear_overweight(bot.id)
 
         return trading_pairs, None
 
@@ -626,6 +638,23 @@ class MultiBotMonitor:
             open_pos_result = await db.execute(open_pos_query)
             open_positions = list(open_pos_result.scalars().all())
             pairs_with_positions = {p.product_id for p in open_positions if p.product_id}
+
+            # Feed bot-rebalancer gate: util of reserved capital from open positions
+            if getattr(bot, "bot_rebalancer_enabled", False):
+                quote = bot.get_quote_currency() if hasattr(bot, "get_quote_currency") else "USD"
+                reserved = (
+                    (bot.reserved_btc_balance or 0.0)
+                    if quote == "BTC"
+                    else (bot.reserved_usd_balance or 0.0)
+                )
+                total_spent = sum(
+                    float(getattr(p, "total_quote_spent", 0) or 0) for p in open_positions
+                )
+                if reserved and reserved > 0:
+                    bot._monitor_budget_utilization = (total_spent / reserved) * 100.0
+                else:
+                    # Unknown reserved → fail closed in the overweight gate
+                    bot._monitor_budget_utilization = None
 
             trading_pairs, _early = await self._resolve_scannable_pairs(
                 db, bot, trading_pairs, pairs_with_positions

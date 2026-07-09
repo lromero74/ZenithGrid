@@ -14,6 +14,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 from app.trading_engine.signal_processor.sell_decision import (
     _decide_and_execute_sell,
+    _is_protective_exit,
     _resolve_take_profit_mode,
     _verify_mark_profit_allows_sell,
 )
@@ -554,5 +555,189 @@ class TestDecideAndExecuteSell:
             result = await _decide_and_execute_sell(ctx, pos, {}, _make_candles(), None)
 
         assert result["action"] == "sell"
-        # is_stop_loss should be True for "Stop loss hit"
+        # is_stop_loss / protective should be True for "Stop loss hit"
         assert mock_execute.await_args.args[3] is True
+
+
+# ===========================================================================
+# Protective exit detection + gate bypass (pass D)
+# ===========================================================================
+
+
+class TestIsProtectiveExit:
+    def test_stop_loss_strings(self):
+        assert _is_protective_exit("Stop loss triggered at -8%") is True
+        assert _is_protective_exit("Trailing stop loss triggered at 1.2") is True
+
+    def test_trailing_tp_strings(self):
+        assert _is_protective_exit("Trailing TP triggered (profit: 5.0%)") is True
+        assert _is_protective_exit(
+            "Trailing take profit triggered: $1.0 <= trigger $1.1"
+        ) is True
+
+    def test_normal_tp_not_protective(self):
+        assert _is_protective_exit("Take profit target reached (net of fees): 3.0%") is False
+        assert _is_protective_exit("TP reached") is False
+
+    def test_exit_kind_override(self):
+        assert _is_protective_exit("whatever", {"exit_kind": "stop_loss"}) is True
+        assert _is_protective_exit("Stop loss hit", {"exit_kind": "take_profit"}) is False
+
+
+class TestProtectiveExitGates:
+    @pytest.mark.asyncio
+    async def test_stop_loss_skips_mark_profit_gate_when_underwater(self):
+        """Limit-TP config + underwater stop must NOT hold on mark-profit gate."""
+        strategy = _make_strategy()
+        strategy.should_sell = AsyncMock(
+            return_value=(True, "Stop loss triggered at -8.00%"),
+        )
+        ctx = _make_ctx(strategy=strategy)
+        pos = _make_position(
+            strategy_config_snapshot={"take_profit_order_type": "limit", "take_profit_percentage": 3.0},
+            total_quote_spent=1000.0,
+            total_base_acquired=0.4,  # underwater at price 3000
+        )
+        mock_trade = MagicMock()
+        mock_trade.id = 99
+
+        with (
+            patch(
+                "app.trading_engine.signal_processor.sell_decision._verify_mark_profit_allows_sell",
+                new_callable=AsyncMock,
+                return_value=(False, "mark profit negative"),
+            ) as mock_mark,
+            patch(
+                "app.trading_engine.signal_processor.sell_decision._execute_position_close",
+                new_callable=AsyncMock,
+                return_value=(mock_trade, -80.0, -8.0),
+            ) as mock_execute,
+            patch(
+                "app.trading_engine.signal_processor.sell_decision._record_signal",
+                new_callable=AsyncMock,
+            ),
+            patch(
+                "app.trading_engine.signal_processor.sell_decision.save_ai_log",
+                new_callable=AsyncMock,
+            ),
+        ):
+            result = await _decide_and_execute_sell(ctx, pos, {}, _make_candles(), None)
+
+        assert result["action"] == "sell"
+        mock_mark.assert_not_awaited()
+        assert mock_execute.await_args.args[3] is True  # force_market / protective
+
+    @pytest.mark.asyncio
+    async def test_trailing_tp_uses_force_market(self):
+        strategy = _make_strategy()
+        strategy.should_sell = AsyncMock(
+            return_value=(True, "Trailing TP triggered (profit: 5.20%)"),
+        )
+        ctx = _make_ctx(strategy=strategy)
+        pos = _make_position()
+        mock_trade = MagicMock()
+        mock_trade.id = 7
+
+        with (
+            patch(
+                "app.trading_engine.signal_processor.sell_decision._verify_mark_profit_allows_sell",
+                new_callable=AsyncMock,
+                return_value=(True, ""),
+            ),
+            patch(
+                "app.trading_engine.signal_processor.sell_decision._execute_position_close",
+                new_callable=AsyncMock,
+                return_value=(mock_trade, 50.0, 5.2),
+            ) as mock_execute,
+            patch(
+                "app.trading_engine.signal_processor.sell_decision._record_signal",
+                new_callable=AsyncMock,
+            ),
+            patch(
+                "app.trading_engine.signal_processor.sell_decision.save_ai_log",
+                new_callable=AsyncMock,
+            ),
+        ):
+            result = await _decide_and_execute_sell(ctx, pos, {}, _make_candles(), None)
+
+        assert result["action"] == "sell"
+        assert mock_execute.await_args.args[3] is True
+
+    @pytest.mark.asyncio
+    async def test_protective_cancels_resting_limit_close(self):
+        """closing_via_limit + stop-loss cancels then force-markets (not hold)."""
+        strategy = _make_strategy()
+        strategy.should_sell = AsyncMock(
+            return_value=(True, "Stop loss triggered at -5.00%"),
+        )
+        ctx = _make_ctx(strategy=strategy)
+        pos = _make_position(
+            closing_via_limit=True,
+            limit_close_order_id="lim-close-1",
+            strategy_config_snapshot={"take_profit_order_type": "limit"},
+        )
+        mock_trade = MagicMock()
+        mock_trade.id = 3
+
+        with (
+            patch(
+                "app.services.pending_order_cancel.cancel_pending_orders_on_exchange",
+                new_callable=AsyncMock,
+            ) as mock_cancel_pending,
+            patch(
+                "app.services.pending_order_cancel.cancel_position_limit_close",
+                new_callable=AsyncMock,
+            ) as mock_cancel_limit,
+            patch(
+                "app.trading_engine.signal_processor.sell_decision._execute_position_close",
+                new_callable=AsyncMock,
+                return_value=(mock_trade, -50.0, -5.0),
+            ) as mock_execute,
+            patch(
+                "app.trading_engine.signal_processor.sell_decision._record_signal",
+                new_callable=AsyncMock,
+            ),
+            patch(
+                "app.trading_engine.signal_processor.sell_decision.save_ai_log",
+                new_callable=AsyncMock,
+            ),
+        ):
+            result = await _decide_and_execute_sell(ctx, pos, {}, _make_candles(), None)
+
+        assert result["action"] == "sell"
+        mock_cancel_pending.assert_awaited()
+        mock_cancel_limit.assert_awaited()
+        assert mock_execute.await_args.args[3] is True
+
+    @pytest.mark.asyncio
+    async def test_non_protective_limit_close_still_deduped(self):
+        """Normal TP with closing_via_limit still holds (no double limit)."""
+        strategy = _make_strategy()
+        strategy.should_sell = AsyncMock(return_value=(True, "Take profit target reached"))
+        ctx = _make_ctx(strategy=strategy)
+        pos = _make_position(
+            closing_via_limit=True,
+            limit_close_order_id="lim-1",
+            strategy_config_snapshot={"take_profit_order_type": "market"},
+        )
+
+        with (
+            patch(
+                "app.trading_engine.signal_processor.sell_decision._verify_mark_profit_allows_sell",
+                new_callable=AsyncMock,
+                return_value=(True, ""),
+            ),
+            patch(
+                "app.trading_engine.signal_processor.sell_decision._execute_position_close",
+                new_callable=AsyncMock,
+            ) as mock_execute,
+            patch(
+                "app.trading_engine.signal_processor.sell_decision._record_signal",
+                new_callable=AsyncMock,
+            ),
+        ):
+            result = await _decide_and_execute_sell(ctx, pos, {}, _make_candles(), None)
+
+        assert result["action"] == "hold"
+        assert "Limit close order already pending" in result["reason"]
+        mock_execute.assert_not_awaited()
