@@ -14,7 +14,7 @@ Membership roles:
 """
 
 from app.utils.timeutil import utcnow
-from typing import List
+from typing import List, Optional
 
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -98,6 +98,28 @@ async def owned_account_ids(db: AsyncSession, current_user_id: int) -> List[int]
         select(Account.id).where(Account.user_id == current_user_id)
     )
     return [row[0] for row in result.fetchall()]
+
+
+async def wealth_account_ids(
+    db: AsyncSession,
+    current_user_id: int,
+    account_id: Optional[int] = None,
+) -> List[int]:
+    """Account IDs for personal wealth / P&L / unpinned list defaults.
+
+    - **Pinned** ``account_id``: must be *accessible* (owner or member) so a
+      spouse can view stats for the shared account they are looking at.
+    - **Unpinned** (None): **owned only** — never membership accounts, so
+      shared resources do not roll into “my” totals.
+
+    Raises ``PermissionError`` if a pinned id is not accessible.
+    """
+    if account_id is not None:
+        accessible = await accessible_account_ids(db, current_user_id)
+        if account_id not in accessible:
+            raise PermissionError(f"Account {account_id} is not accessible")
+        return [account_id]
+    return await owned_account_ids(db, current_user_id)
 
 
 async def manager_account_ids(db: AsyncSession, current_user_id: int) -> List[int]:
