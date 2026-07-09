@@ -102,12 +102,6 @@ async def create_bot(
     # fills missing keys. See PRPs/high-risk-doubling-preset.md §Task C2.
     bot_data.strategy_config = _apply_risk_preset_defaults(bot_data.strategy_config)
 
-    # Validate strategy config (create temporary instance to validate)
-    try:
-        StrategyRegistry.get_strategy(bot_data.strategy_type, bot_data.strategy_config)
-    except ValueError:
-        raise HTTPException(status_code=400, detail="Invalid strategy configuration")
-
     # If creating a bot on a shared account, verify the user has manager access to it
     if bot_data.account_id is not None:
         acct_check = await db.execute(
@@ -127,6 +121,7 @@ async def create_bot(
 
     # Validate all pairs use the same quote currency (BTC or USD, not mixed)
     from app.services.bot_validation_service import (
+        apply_quote_currency_to_strategy_config,
         auto_correct_market_focus,
         validate_bidirectional_budget_config,
         validate_quote_currency,
@@ -135,6 +130,15 @@ async def create_bot(
 
     all_pairs = bot_data.product_ids if bot_data.product_ids else ([bot_data.product_id] if bot_data.product_id else [])
     quote_currency = validate_quote_currency(all_pairs)
+    bot_data.strategy_config = apply_quote_currency_to_strategy_config(
+        bot_data.strategy_config, quote_currency,
+    )
+
+    # Validate strategy config (create temporary instance to validate)
+    try:
+        StrategyRegistry.get_strategy(bot_data.strategy_type, bot_data.strategy_config)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid strategy configuration")
 
     # Range/type-check declared strategy params (raises ValidationError → 400).
     validate_strategy_config_bounds(bot_data.strategy_type, bot_data.strategy_config)
@@ -212,6 +216,7 @@ async def create_bot(
     response = BotResponse.model_validate(bot)
     response.open_positions_count = 0
     response.total_positions_count = 0
+    response.quote_currency = bot.get_quote_currency()
 
     return response
 
@@ -501,6 +506,7 @@ async def update_bot(
 
     # Validate all pairs use the same quote currency after update
     from app.services.bot_validation_service import (
+        apply_quote_currency_to_strategy_config,
         auto_correct_market_focus,
         validate_bidirectional_budget_config,
         validate_quote_currency,
@@ -508,6 +514,9 @@ async def update_bot(
 
     final_pairs = bot.product_ids if bot.product_ids else ([bot.product_id] if bot.product_id else [])
     quote_currency = validate_quote_currency(final_pairs)
+    bot.strategy_config = apply_quote_currency_to_strategy_config(
+        bot.strategy_config, quote_currency,
+    )
 
     auto_correct_market_focus(
         bot.strategy_type, bot.strategy_config, quote_currency, entity_name=bot.name,
@@ -540,6 +549,7 @@ async def update_bot(
     await db.refresh(bot)
 
     bot_response = BotResponse.model_validate(bot)
+    bot_response.quote_currency = bot.get_quote_currency()
     return bot_response
 
 

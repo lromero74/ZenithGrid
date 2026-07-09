@@ -186,6 +186,58 @@ class TestCreateBot:
         assert exc_info.value.status_code == 400
         assert "already exists" in exc_info.value.detail
 
+    @pytest.mark.asyncio
+    @patch("app.strategies.StrategyRegistry.get_strategy")
+    @patch("app.services.bot_validation_service.validate_bidirectional_budget_config", new_callable=AsyncMock)
+    async def test_create_bot_derives_quote_currency_from_selected_pairs(
+        self, mock_bidir, mock_get_strategy, db_session
+    ):
+        """Regression: USD-selected bots must not persist stale USDC quote config."""
+        from app.bot_routers.bot_crud_router import create_bot
+        from app.bot_routers.schemas import BotCreate
+
+        user = _make_user(db_session, email="usd_quote_create@example.com")
+        db_session.add(user)
+        await db_session.flush()
+
+        bot_data = BotCreate(
+            name="USD Scanner",
+            strategy_type="indicator_based",
+            strategy_config={"quote_currency": "USDC", "max_concurrent_deals": 10},
+            product_id="BTC-USD",
+            product_ids=["BTC-USD", "ETH-USD", "SOL-USD"],
+        )
+
+        result = await create_bot(bot_data=bot_data, db=db_session, current_user=user)
+
+        assert result.quote_currency == "USD"
+        assert result.strategy_config["quote_currency"] == "USD"
+
+    @pytest.mark.asyncio
+    @patch("app.strategies.StrategyRegistry.get_strategy")
+    async def test_create_bot_rejects_mixed_quote_pairs(self, mock_get_strategy, db_session):
+        """Failure: one bot cannot mix USD, BTC, USDC, etc. quoted products."""
+        from app.bot_routers.bot_crud_router import create_bot
+        from app.bot_routers.schemas import BotCreate
+        from app.exceptions import ValidationError
+
+        user = _make_user(db_session, email="mixed_quote_create@example.com")
+        db_session.add(user)
+        await db_session.flush()
+
+        bot_data = BotCreate(
+            name="Mixed Scanner",
+            strategy_type="indicator_based",
+            strategy_config={"quote_currency": "USD"},
+            product_id="BTC-USD",
+            product_ids=["BTC-USD", "ETH-USDC"],
+        )
+
+        with pytest.raises(ValidationError) as exc_info:
+            await create_bot(bot_data=bot_data, db=db_session, current_user=user)
+        assert exc_info.value.status_code == 400
+        assert "same quote currency" in exc_info.value.message
+
 
 # =============================================================================
 # GET /bots/{bot_id}
@@ -553,6 +605,68 @@ class TestUpdateBot:
                     db=db_session, current_user=user,
                 )
             assert exc_info.value.status_code == 400
+
+    @pytest.mark.asyncio
+    @patch("app.strategies.StrategyRegistry.get_strategy")
+    @patch("app.services.bot_validation_service.validate_bidirectional_budget_config", new_callable=AsyncMock)
+    async def test_update_bot_derives_quote_currency_from_final_pairs(
+        self, mock_bidir, mock_get_strategy, db_session
+    ):
+        """Regression: updating to USD pairs overwrites stale strategy quote."""
+        from app.bot_routers.bot_crud_router import update_bot
+        from app.bot_routers.schemas import BotUpdate
+
+        user = _make_user(db_session, email="usd_quote_update@example.com")
+        db_session.add(user)
+        await db_session.flush()
+        bot = await _make_bot(
+            db_session,
+            user,
+            name="Quote Update Bot",
+            product_id="ETH-USDC",
+            strategy_type="indicator_based",
+            strategy_config={"quote_currency": "USDC", "max_concurrent_deals": 10},
+        )
+
+        result = await update_bot(
+            bot_id=bot.id,
+            bot_update=BotUpdate(product_ids=["BTC-USD", "ETH-USD"]),
+            db=db_session,
+            current_user=user,
+        )
+
+        assert result.quote_currency == "USD"
+        assert result.strategy_config["quote_currency"] == "USD"
+
+    @pytest.mark.asyncio
+    @patch("app.strategies.StrategyRegistry.get_strategy")
+    async def test_update_bot_rejects_mixed_quote_pairs(self, mock_get_strategy, db_session):
+        """Failure: product updates cannot mix quote currencies."""
+        from app.bot_routers.bot_crud_router import update_bot
+        from app.bot_routers.schemas import BotUpdate
+        from app.exceptions import ValidationError
+
+        user = _make_user(db_session, email="mixed_quote_update@example.com")
+        db_session.add(user)
+        await db_session.flush()
+        bot = await _make_bot(
+            db_session,
+            user,
+            name="Mixed Update Bot",
+            product_id="BTC-USD",
+            strategy_type="indicator_based",
+            strategy_config={"quote_currency": "USD", "max_concurrent_deals": 10},
+        )
+
+        with pytest.raises(ValidationError) as exc_info:
+            await update_bot(
+                bot_id=bot.id,
+                bot_update=BotUpdate(product_ids=["BTC-USD", "ETH-USDC"]),
+                db=db_session,
+                current_user=user,
+            )
+        assert exc_info.value.status_code == 400
+        assert "same quote currency" in exc_info.value.message
 
 
 # =============================================================================
@@ -936,7 +1050,7 @@ class TestBuildAccountBudgetAggregates:
         assert result[2] == (0.1, 10000.0)
 
     @pytest.mark.asyncio
-    async def test_falls_back_to_default_when_client_unavailable(self):
+    async def test_marks_account_unavailable_when_client_unavailable(self):
         from types import SimpleNamespace
         from app.bot_routers.bot_crud_router import build_account_budget_aggregates
         from app.exceptions import ExchangeUnavailableError
@@ -954,7 +1068,7 @@ class TestBuildAccountBudgetAggregates:
                 db=None, bots=[bot_a], default_aggregates=(9.0, 9.0)
             )
 
-        assert result[1] == (9.0, 9.0)
+        assert result[1] == (None, None)
 
     @pytest.mark.asyncio
     async def test_ignores_bots_without_account(self):

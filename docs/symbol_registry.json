@@ -1601,6 +1601,7 @@
         "_fetch_candles",
         "_process_single_bot",
         "_resolve_scannable_pairs",
+        "_slice_new_entry_pairs",
         "cleanup_caches",
         "exchange",
         "execute_trading_logic",
@@ -2713,6 +2714,7 @@
   "backend/app/services/bot_validation_service.py": {
     "classes": {},
     "functions": [
+      "apply_quote_currency_to_strategy_config",
       "auto_correct_market_focus",
       "validate_bidirectional_budget_config",
       "validate_quote_currency",

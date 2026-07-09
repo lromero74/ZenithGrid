@@ -5,6 +5,12 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.33.24] - 2026-07-09
+
+### Fixed
+- **Wide scanner bots monopolizing monitor slots** — the trading monitor now slices large new-entry pair scans per cycle while always prioritizing pairs with open positions, so 392+ pair bots yield promptly and other users' bots can be serviced sooner.
+- **Bot quote currency drift** — bot create/update now derives `strategy_config.quote_currency` from the configured trading pairs and rejects mixed quote-currency pair sets, so selecting USD pairs cannot persist a stale USDC quote.
+
 ## [v3.33.23] - 2026-07-09
 
 ### Fixed

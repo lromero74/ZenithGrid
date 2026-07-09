@@ -23,6 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.utils.db_corruption import is_db_corruption_error
 
 from app.constants import (
+    BOT_PAIR_SLICE_MAX,
     CANDLE_CACHE_DEFAULT_TTL,
     CANDLE_CACHE_TTL,
     compute_dynamic_concurrency,
@@ -157,6 +158,10 @@ class MultiBotMonitor:
         # Bots check only when their fastest indicator timeframe closes
         self._bot_next_check: Dict[int, int] = {}
 
+        # Per-bot cursor for wide scanner fairness. Wide bots only scan a slice
+        # of new-entry pairs per monitor cycle so they yield slots promptly.
+        self._bot_pair_scan_cursor: Dict[int, int] = {}
+
     def cleanup_caches(self) -> dict:
         """Evict expired/stale entries from all in-memory caches. Returns counts."""
         now = utcnow().timestamp()
@@ -183,6 +188,12 @@ class MultiBotMonitor:
         ] if active_bot_ids else []
         for k in stale_indicators:
             del self._previous_indicators_cache[k]
+        stale_pair_cursors = [
+            bot_id for bot_id in self._bot_pair_scan_cursor
+            if bot_id not in active_bot_ids
+        ] if active_bot_ids else []
+        for bot_id in stale_pair_cursors:
+            del self._bot_pair_scan_cursor[bot_id]
 
         # Exchange cache — remove clients for accounts with no active bots
         stale_exchange = []
@@ -207,9 +218,60 @@ class MultiBotMonitor:
             "candles_remaining": len(self._candle_cache),
             "indicators_evicted": len(stale_indicators),
             "indicators_remaining": len(self._previous_indicators_cache),
+            "pair_cursors_evicted": len(stale_pair_cursors),
+            "pair_cursors_remaining": len(self._bot_pair_scan_cursor),
             "exchange_evicted": len(stale_exchange),
             "exchange_remaining": len(self._exchange_cache),
             "bot_next_check": len(self._bot_next_check),
+        }
+
+    def _slice_new_entry_pairs(
+        self,
+        bot_id: int,
+        trading_pairs: List[str],
+        pairs_with_positions: set,
+        max_new_pairs: int = BOT_PAIR_SLICE_MAX,
+    ) -> Tuple[List[str], Dict[str, Any]]:
+        """Return open-position pairs plus a rotating slice of new-entry pairs.
+
+        Wide scanner bots can have hundreds of configured products. This keeps
+        each monitor pass bounded while preserving risk-management checks for
+        pairs that already have open positions.
+        """
+        if max_new_pairs <= 0:
+            max_new_pairs = 1
+
+        open_pairs = [p for p in trading_pairs if p in pairs_with_positions]
+        new_pairs = [p for p in trading_pairs if p not in pairs_with_positions]
+
+        if len(new_pairs) <= max_new_pairs:
+            self._bot_pair_scan_cursor[bot_id] = 0
+            result = open_pairs + list(new_pairs)
+            return result, {
+                "pairs_total": len(trading_pairs),
+                "open_position_pairs": len(open_pairs),
+                "new_pairs_total": len(new_pairs),
+                "new_pairs_processed": len(new_pairs),
+                "pairs_processed": len(result),
+                "pairs_deferred": 0,
+                "cursor_next": 0,
+            }
+
+        start = self._bot_pair_scan_cursor.get(bot_id, 0) % len(new_pairs)
+        end = min(start + max_new_pairs, len(new_pairs))
+        new_slice = new_pairs[start:end]
+        cursor_next = 0 if end >= len(new_pairs) else end
+        self._bot_pair_scan_cursor[bot_id] = cursor_next
+
+        result = open_pairs + list(new_slice)
+        return result, {
+            "pairs_total": len(trading_pairs),
+            "open_position_pairs": len(open_pairs),
+            "new_pairs_total": len(new_pairs),
+            "new_pairs_processed": len(new_slice),
+            "pairs_processed": len(result),
+            "pairs_deferred": len(new_pairs) - len(new_slice),
+            "cursor_next": cursor_next,
         }
 
     async def get_exchange_for_bot(self, db: AsyncSession, bot: Bot) -> Optional[ExchangeClient]:
@@ -701,6 +763,28 @@ class MultiBotMonitor:
             if _early is not None:
                 return _early
 
+            if len(trading_pairs) > BOT_PAIR_SLICE_MAX:
+                original_pair_count = len(trading_pairs)
+                trading_pairs, slice_meta = self._slice_new_entry_pairs(
+                    bot_id=bot.id,
+                    trading_pairs=trading_pairs,
+                    pairs_with_positions=pairs_with_positions,
+                    max_new_pairs=BOT_PAIR_SLICE_MAX,
+                )
+                if slice_meta["pairs_deferred"] > 0:
+                    logger.info(
+                        "  Fair pair slice: bot=%s account=%s processed=%s/%s "
+                        "(open=%s new=%s deferred=%s cursor=%s)",
+                        bot.id,
+                        bot.account_id,
+                        slice_meta["pairs_processed"],
+                        original_pair_count,
+                        slice_meta["open_position_pairs"],
+                        slice_meta["new_pairs_processed"],
+                        slice_meta["pairs_deferred"],
+                        slice_meta["cursor_next"],
+                    )
+
             # Check if strategy supports batch analysis (AI strategies)
             # Note: For batch mode, we use bot's current config since batch mode only applies to new analysis
             # Individual positions will still use frozen config in process_bot_pair
@@ -1096,6 +1180,12 @@ class MultiBotMonitor:
                     ]
                     for bid in stale_schedule_keys:
                         del self._bot_next_check[bid]
+                    stale_pair_cursor_keys = [
+                        bid for bid in self._bot_pair_scan_cursor
+                        if bid not in active_bot_ids
+                    ]
+                    for bid in stale_pair_cursor_keys:
+                        del self._bot_pair_scan_cursor[bid]
 
                     # Prune _candle_cache for pairs no longer tracked by any bot
                     # Cache keys are "product:granularity:lookback"; the

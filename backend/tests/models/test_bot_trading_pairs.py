@@ -37,3 +37,13 @@ def test_get_trading_pairs_empty_when_unconfigured():
     bot.products = []
 
     assert bot.get_trading_pairs() == []
+
+
+def test_get_quote_currency_normalizes_pair_suffix():
+    bot = Bot(
+        name="Lowercase suffix bot",
+        product_id="btc-usd",
+        product_ids=["btc-usd"],
+    )
+
+    assert bot.get_quote_currency() == "USD"

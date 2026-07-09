@@ -99,7 +99,7 @@ def validate_quote_currency(pairs: List[str]) -> Optional[str]:
     quote_currencies = set()
     for pair in pairs:
         if "-" in pair:
-            quote = pair.split("-")[1]
+            quote = pair.split("-")[1].upper()
             quote_currencies.add(quote)
 
     if len(quote_currencies) > 1:
@@ -111,6 +111,23 @@ def validate_quote_currency(pairs: List[str]) -> Optional[str]:
         )
 
     return quote_currencies.pop() if quote_currencies else None
+
+
+def apply_quote_currency_to_strategy_config(
+    strategy_config: Optional[dict],
+    quote_currency: Optional[str],
+) -> dict:
+    """
+    Return a copy of strategy_config whose quote_currency matches configured pairs.
+
+    Bot quote currency is derived from product IDs (e.g. USD-ALL expands to
+    *-USD products). The persisted strategy config should follow that derived
+    value instead of accepting stale client-side values like USDC.
+    """
+    config = dict(strategy_config or {})
+    if quote_currency:
+        config["quote_currency"] = quote_currency
+    return config
 
 
 def auto_correct_market_focus(
