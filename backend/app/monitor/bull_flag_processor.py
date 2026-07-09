@@ -7,8 +7,7 @@ Extracted from MultiBotMonitor.process_bull_flag_bot().
 """
 
 import logging
-from app.utils.timeutil import utcnow
-from typing import Any, Dict
+from typing import Any, Dict, Optional, Tuple
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -19,8 +18,164 @@ from app.trading_engine.trailing_stops import (
     check_bull_flag_exit_conditions,
     setup_bull_flag_position_stops,
 )
+from app.utils.timeutil import utcnow
 
 logger = logging.getLogger(__name__)
+
+
+def _order_succeeded(order: Optional[Dict[str, Any]]) -> bool:
+    if not order:
+        return False
+    if order.get("success") is True:
+        return True
+    if order.get("success_response"):
+        return True
+    # Some adapters put order_id at top level on success
+    if order.get("order_id") and not order.get("error_response"):
+        return True
+    return False
+
+
+def _fill_from_order(
+    order: Dict[str, Any],
+    *,
+    fallback_base: float,
+    fallback_quote: float,
+    fallback_price: float,
+) -> Tuple[float, float, float]:
+    """Extract filled base, quote, and average price from a market order response."""
+    success = order.get("success_response") or {}
+    base = (
+        order.get("filled_size")
+        or success.get("filled_size")
+        or success.get("base_size")
+        or fallback_base
+    )
+    quote = (
+        order.get("filled_value")
+        or success.get("filled_value")
+        or success.get("quote_size")
+        or fallback_quote
+    )
+    price = (
+        order.get("average_filled_price")
+        or success.get("average_filled_price")
+        or success.get("avg_price")
+        or fallback_price
+    )
+    try:
+        base_f = float(base)
+    except (TypeError, ValueError):
+        base_f = fallback_base
+    try:
+        quote_f = float(quote)
+    except (TypeError, ValueError):
+        quote_f = fallback_quote
+    try:
+        price_f = float(price)
+    except (TypeError, ValueError):
+        price_f = fallback_price
+    if base_f <= 0:
+        base_f = fallback_base
+    if quote_f <= 0 and price_f > 0 and base_f > 0:
+        quote_f = base_f * price_f
+    if price_f <= 0 and base_f > 0 and quote_f > 0:
+        price_f = quote_f / base_f
+    return base_f, quote_f, price_f
+
+
+async def _resolve_entry_usd_amount(monitor, bot: Bot, max_concurrent: int) -> float:
+    """Resolve position size in quote (USD) from bot budget SSOT."""
+    cfg = bot.strategy_config or {}
+    budget_mode = cfg.get("budget_mode", "percentage")
+    if budget_mode == "fixed_usd":
+        return float(cfg.get("fixed_usd_amount", 100.0) or 100.0)
+
+    quote_currency = bot.get_quote_currency() if hasattr(bot, "get_quote_currency") else "USD"
+    aggregate_val = await monitor.exchange.calculate_market_budget(quote_currency)
+
+    # Prefer bot-level budget_percentage via get_reserved_balance (same as other strategies)
+    bot_pct = getattr(bot, "budget_percentage", None)
+    try:
+        bot_pct_f = float(bot_pct) if bot_pct is not None else 0.0
+    except (TypeError, ValueError):
+        bot_pct_f = 0.0
+
+    if bot_pct_f > 0 and hasattr(bot, "get_reserved_balance"):
+        try:
+            reserved = bot.get_reserved_balance(aggregate_val)
+            if reserved is not None:
+                return float(reserved)
+        except Exception as e:
+            logger.warning("bull_flag: get_reserved_balance failed: %s", e)
+
+    # strategy_config override / legacy
+    budget_pct = float(cfg.get("budget_percentage", 5.0) or 5.0)
+    if bot_pct_f > 0:
+        budget_pct = bot_pct_f
+    return float(aggregate_val) * (budget_pct / 100.0)
+
+
+async def _execute_bull_flag_exit(
+    monitor,
+    db: AsyncSession,
+    bot: Bot,
+    position,
+    current_price: float,
+    reason: str,
+) -> Tuple[bool, Optional[float], Optional[float]]:
+    """Market-close via shared sell executor. Returns (closed, profit_quote, profit_pct)."""
+    from app.services.pending_order_cancel import (
+        cancel_pending_orders_on_exchange,
+        cancel_position_limit_close,
+    )
+    from app.strategies import StrategyRegistry
+    from app.trading_engine_v2 import StrategyTradingEngine
+
+    try:
+        await cancel_pending_orders_on_exchange(
+            db, monitor.exchange, position_ids=[position.id], mark_cancelled=True,
+        )
+    except Exception as e:
+        logger.warning(
+            "bull_flag exit: cancel pending for position %s failed: %s", position.id, e,
+        )
+    try:
+        await cancel_position_limit_close(monitor.exchange, position)
+    except Exception as e:
+        logger.warning(
+            "bull_flag exit: cancel limit-close for position %s failed: %s", position.id, e,
+        )
+
+    strategy = StrategyRegistry.get_strategy(
+        bot.strategy_type, bot.strategy_config or {},
+    )
+    engine = StrategyTradingEngine(
+        db=db,
+        exchange=monitor.exchange,
+        bot=bot,
+        strategy=strategy,
+        product_id=position.product_id,
+    )
+    trade, profit_quote, profit_pct = await engine.execute_sell(
+        position,
+        current_price,
+        signal_data={
+            "exit_kind": "protective",
+            "exit_trigger_reason": reason,
+            "signal_type": "sell",
+        },
+        force_market=True,
+    )
+
+    closed = trade is not None or getattr(position, "status", None) == "closed"
+    if closed and getattr(position, "status", None) != "closed":
+        # Executor should have closed; ensure flags if trade returned
+        position.status = "closed"
+        position.closed_at = utcnow()
+        position.close_price = current_price
+
+    return closed, profit_quote, profit_pct
 
 
 async def process_bull_flag_bot(monitor, db: AsyncSession, bot: Bot) -> Dict[str, Any]:
@@ -31,6 +186,8 @@ async def process_bull_flag_bot(monitor, db: AsyncSession, bot: Bot) -> Dict[str
     1. Scan allowed USD coins for volume spikes and bull flag patterns
     2. Enter positions when patterns are detected (with TSL at pullback low, TTP at 2x risk)
     3. Monitor existing positions for TSL/TTP exit conditions
+
+    Stopped bots (is_active=False) only manage exits — no new scans/entries.
 
     Args:
         monitor: MultiBotMonitor instance (provides exchange client access)
@@ -44,12 +201,14 @@ async def process_bull_flag_bot(monitor, db: AsyncSession, bot: Bot) -> Dict[str
 
     try:
         logger.info(f"Processing bull flag bot: {bot.name}")
-        results = {"scanned": 0, "opportunities": 0, "entries": [], "exits": [], "errors": []}
+        results: Dict[str, Any] = {
+            "scanned": 0, "opportunities": 0, "entries": [], "exits": [], "errors": [],
+        }
 
         # Step 1: Get open positions for this bot
         open_positions_query = select(Position).where(
             Position.bot_id == bot.id,
-            Position.status == "open"
+            Position.status == "open",
         )
         open_positions_result = await db.execute(open_positions_query)
         open_positions = list(open_positions_result.scalars().all())
@@ -57,18 +216,15 @@ async def process_bull_flag_bot(monitor, db: AsyncSession, bot: Bot) -> Dict[str
         # Step 2: Check trailing stops on existing positions
         for position in open_positions:
             try:
-                # Get current price
                 current_price = await monitor.exchange.get_current_price(position.product_id)
                 if not current_price or current_price <= 0:
                     logger.warning(f"  Could not get price for {position.product_id}")
                     continue
 
-                # Check exit conditions (TSL/TTP)
                 should_sell, reason = await check_bull_flag_exit_conditions(
-                    position, current_price, db
+                    position, current_price, db,
                 )
 
-                # Log exit signal check
                 await log_scanner_decision(
                     db=db,
                     bot_id=bot.id,
@@ -81,47 +237,29 @@ async def process_bull_flag_bot(monitor, db: AsyncSession, bot: Bot) -> Dict[str
 
                 if should_sell:
                     logger.info(f"  🔔 Exit signal for {position.product_id}: {reason}")
-
-                    # Execute sell order. create_market_sell_order does not exist on
-                    # ExchangeClient — the only market primitive is create_market_order —
-                    # so the old call raised AttributeError on every exit (swallowed
-                    # below) and the position was never sold. Only close the position
-                    # when the exchange confirms the order succeeded.
                     try:
-                        order = await monitor.exchange.create_market_order(
-                            product_id=position.product_id,
-                            side="SELL",
-                            size=str(position.total_base_acquired),
+                        closed, profit_quote, profit_pct = await _execute_bull_flag_exit(
+                            monitor, db, bot, position, current_price, reason,
                         )
-
-                        if order and (order.get("success") or order.get("success_response")):
-                            # Update position
-                            position.status = "closed"
-                            position.closed_at = utcnow()
-                            position.close_price = current_price
+                        if closed:
                             await db.commit()
-
                             results["exits"].append({
                                 "product_id": position.product_id,
                                 "reason": reason,
                                 "price": current_price,
                                 "quantity": position.total_base_acquired,
+                                "profit_quote": profit_quote,
+                                "profit_pct": profit_pct,
                             })
                             logger.info(f"  ✅ Sold {position.product_id}: {reason}")
 
                             try:
-                                spent = float(position.total_quote_spent or 0)
-                                base = float(position.total_base_acquired or 0)
-                                price = float(current_price or 0)
-                                quote_received = base * price
-                                profit_quote = quote_received - spent
-                                profit_pct = (profit_quote / spent * 100) if spent > 0 else None
                                 from app.event_bus import (
                                     event_bus, POSITION_CLOSED, PositionClosedPayload,
                                 )
                                 await event_bus.publish(POSITION_CLOSED, PositionClosedPayload(
                                     position_id=position.id,
-                                    user_id=position.user_id,
+                                    user_id=position.user_id or bot.user_id,
                                     product_id=position.product_id,
                                     bot_id=position.bot_id,
                                     profit_quote=profit_quote,
@@ -131,6 +269,14 @@ async def process_bull_flag_bot(monitor, db: AsyncSession, bot: Bot) -> Dict[str
                                 logger.warning(
                                     f"Event bus publish failed (non-critical): {_eb_err}"
                                 )
+                        else:
+                            results["errors"].append(
+                                f"Sell error {position.product_id}: no fill / not closed"
+                            )
+                            logger.error(
+                                "  Exit for %s did not produce a fill or closed status",
+                                position.product_id,
+                            )
                     except Exception as e:
                         logger.error(f"  Error executing sell for {position.product_id}: {e}")
                         results["errors"].append(f"Sell error {position.product_id}: {e}")
@@ -139,49 +285,60 @@ async def process_bull_flag_bot(monitor, db: AsyncSession, bot: Bot) -> Dict[str
                 logger.error(f"  Error checking position {position.product_id}: {e}")
                 results["errors"].append(f"Position check error: {e}")
 
+        # Stopped bots: manage exits only (parity with other strategies)
+        if not bot.is_active:
+            logger.info(
+                "  ⏸️  Bull flag bot %s is STOPPED — exits only, skipping scan/entry",
+                bot.name,
+            )
+            await db.commit()
+            return results
+
         # Step 3: Check if we can open new positions
-        max_concurrent = bot.strategy_config.get("max_concurrent_positions", 5)
+        max_concurrent = (bot.strategy_config or {}).get("max_concurrent_positions", 5)
         if len(open_positions) >= max_concurrent:
-            logger.info(f"  At max positions ({len(open_positions)}/{max_concurrent}), skipping scan")
-            # Commit any exit signal logs before returning
+            logger.info(
+                f"  At max positions ({len(open_positions)}/{max_concurrent}), skipping scan"
+            )
             await db.commit()
             return results
 
         # Step 4: Scan for new opportunities
-        # max_scan_coins: configurable limit for rate limiting, defaults to 200 (covers 151 approved)
-        max_scan_coins = bot.strategy_config.get("max_scan_coins", 200)
+        max_scan_coins = (bot.strategy_config or {}).get("max_scan_coins", 200)
         opportunities = await scan_for_bull_flag_opportunities(
             db=db,
             exchange_client=monitor.exchange,
             config=bot.strategy_config,
             max_coins=max_scan_coins,
-            bot_id=bot.id,  # Pass bot_id for scanner logging
-            user_id=bot.user_id,  # Scope blacklist query to this user
+            bot_id=bot.id,
+            user_id=bot.user_id,
         )
 
-        # Commit scanner logs immediately after scan completes
         await db.commit()
 
         results["scanned"] = len(opportunities)
         results["opportunities"] = len([o for o in opportunities if o.get("pattern")])
 
-        # Filter opportunities by allowed categories
         from app.monitor.pair_filters import filter_pairs_by_allowed_categories
 
-        allowed_categories = bot.strategy_config.get("allowed_categories") if bot.strategy_config else None
+        allowed_categories = (
+            (bot.strategy_config or {}).get("allowed_categories")
+            if bot.strategy_config else None
+        )
         if allowed_categories and opportunities:
-            # Extract pairs from opportunities
-            opportunity_pairs = [o.get("product_id") for o in opportunities if o.get("product_id")]
+            opportunity_pairs = [
+                o.get("product_id") for o in opportunities if o.get("product_id")
+            ]
             filtered_pairs = await filter_pairs_by_allowed_categories(
-                db, opportunity_pairs, allowed_categories, user_id=bot.user_id
+                db, opportunity_pairs, allowed_categories, user_id=bot.user_id,
             )
             filtered_pairs_set = set(filtered_pairs)
-            # Filter opportunities to only include allowed pairs
-            opportunities = [o for o in opportunities if o.get("product_id") in filtered_pairs_set]
+            opportunities = [
+                o for o in opportunities if o.get("product_id") in filtered_pairs_set
+            ]
             logger.info(f"  Category filtered: {len(opportunities)} opportunities remain")
 
         # Step 5: Enter positions for valid opportunities
-        # Skip coins we already have positions in
         existing_product_ids = {p.product_id for p in open_positions}
         available_slots = max_concurrent - len(open_positions)
 
@@ -197,25 +354,14 @@ async def process_bull_flag_bot(monitor, db: AsyncSession, bot: Bot) -> Dict[str
                 continue
 
             try:
-                # Calculate position size
-                budget_mode = bot.strategy_config.get("budget_mode", "percentage")
-                if budget_mode == "fixed_usd":
-                    usd_amount = bot.strategy_config.get("fixed_usd_amount", 100.0)
-                else:
-                    # Get aggregate value for this bot's quote currency
-                    quote_currency = bot.get_quote_currency()
-                    aggregate_val = await monitor.exchange.calculate_market_budget(
-                        quote_currency
-                    )
-                    budget_pct = bot.strategy_config.get("budget_percentage", 5.0)
-                    usd_amount = aggregate_val * (budget_pct / 100.0)
+                usd_amount = await _resolve_entry_usd_amount(monitor, bot, max_concurrent)
 
-                # Check minimum
                 if usd_amount < 10.0:
-                    logger.warning(f"  Position size ${usd_amount:.2f} below minimum for {product_id}")
+                    logger.warning(
+                        f"  Position size ${usd_amount:.2f} below minimum for {product_id}"
+                    )
                     continue
 
-                # Get current price
                 current_price = pattern.get("entry_price", 0)
                 if current_price <= 0:
                     current_price = await monitor.exchange.get_current_price(product_id)
@@ -224,51 +370,66 @@ async def process_bull_flag_bot(monitor, db: AsyncSession, bot: Bot) -> Dict[str
                     logger.warning(f"  Could not get entry price for {product_id}")
                     continue
 
-                # Calculate quantity
                 quantity = usd_amount / current_price
 
-                # Execute buy order
-                order = await monitor.exchange.create_market_buy_order(
+                # Real ExchangeClient surface — never invent create_market_buy_order
+                order = await monitor.exchange.create_market_order(
                     product_id=product_id,
-                    quantity=quantity
+                    side="BUY",
+                    funds=f"{usd_amount:.2f}",
                 )
 
-                if order:
-                    # Create position
-                    position = Position(
-                        bot_id=bot.id,
-                        account_id=bot.account_id,
-                        product_id=product_id,
-                        status="open",
-                        opened_at=utcnow(),
-                        average_buy_price=current_price,
-                        total_base_acquired=quantity,
-                        total_quote_spent=usd_amount,
-                        strategy_config_snapshot=bot.strategy_config.copy(),
+                if not _order_succeeded(order):
+                    logger.error(
+                        "  Buy order failed for %s: %s", product_id, order,
                     )
+                    results["errors"].append(f"Entry error {product_id}: order not successful")
+                    continue
 
-                    # Set up trailing stops using pattern data
-                    setup_bull_flag_position_stops(position, pattern)
+                filled_base, filled_quote, fill_price = _fill_from_order(
+                    order,
+                    fallback_base=quantity,
+                    fallback_quote=usd_amount,
+                    fallback_price=current_price,
+                )
 
-                    db.add(position)
-                    await db.commit()
+                position = Position(
+                    bot_id=bot.id,
+                    account_id=bot.account_id,
+                    user_id=bot.user_id,
+                    product_id=product_id,
+                    status="open",
+                    opened_at=utcnow(),
+                    average_buy_price=fill_price,
+                    total_base_acquired=filled_base,
+                    total_quote_spent=filled_quote,
+                    initial_quote_balance=filled_quote,
+                    max_quote_allowed=filled_quote,
+                    strategy_config_snapshot=(
+                        bot.strategy_config.copy() if bot.strategy_config else {}
+                    ),
+                )
 
-                    results["entries"].append({
-                        "product_id": product_id,
-                        "price": current_price,
-                        "quantity": quantity,
-                        "usd_amount": usd_amount,
-                        "stop_loss": pattern.get("stop_loss"),
-                        "take_profit_target": pattern.get("take_profit_target"),
-                    })
+                setup_bull_flag_position_stops(position, pattern)
 
-                    logger.info(
-                        f"  ✅ Entered {product_id}: ${usd_amount:.2f} at ${current_price:.4f}, "
-                        f"SL=${pattern.get('stop_loss'):.4f}, TP=${pattern.get('take_profit_target'):.4f}"
-                    )
+                db.add(position)
+                await db.commit()
 
-                    # Update existing_product_ids to prevent duplicate entries
-                    existing_product_ids.add(product_id)
+                results["entries"].append({
+                    "product_id": product_id,
+                    "price": fill_price,
+                    "quantity": filled_base,
+                    "usd_amount": filled_quote,
+                    "stop_loss": pattern.get("stop_loss"),
+                    "take_profit_target": pattern.get("take_profit_target"),
+                })
+
+                logger.info(
+                    f"  ✅ Entered {product_id}: ${filled_quote:.2f} at ${fill_price:.4f}, "
+                    f"SL=${pattern.get('stop_loss')}, TP=${pattern.get('take_profit_target')}"
+                )
+
+                existing_product_ids.add(product_id)
 
             except Exception as e:
                 logger.error(f"  Error entering {product_id}: {e}")

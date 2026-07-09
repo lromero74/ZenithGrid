@@ -1521,3 +1521,113 @@ class TestGetActiveBotsCorruptionRollback:
 
         follow_up = await session.execute("SELECT 1")
         assert follow_up.scalars().all() == []
+
+
+# ===========================================================================
+# Class: TestBotRebalancerUtil
+# ===========================================================================
+
+
+class TestBotRebalancerUtil:
+    """Rebalancer util must use get_reserved_balance(aggregate), not only legacy columns."""
+
+    @pytest.mark.asyncio
+    async def test_percent_budget_bot_sets_util_from_aggregate(self, db_session):
+        """budget_percentage>0 with reserved_usd_balance=0 still computes util."""
+        exchange = _make_exchange()
+        exchange.calculate_market_budget = AsyncMock(return_value=10000.0)
+        monitor = MultiBotMonitor(exchange=exchange)
+
+        bot = _make_bot(
+            product_ids=["ETH-USD"],
+            budget_percentage=20.0,
+            strategy_config={"max_concurrent_deals": 2},
+        )
+        bot.bot_rebalancer_enabled = True
+        bot.bot_rebalancer_target_pct = 25.0
+        bot.reserved_usd_balance = 0.0
+        bot.reserved_btc_balance = 0.0
+        bot.get_quote_currency = MagicMock(return_value="USD")
+        # 20% of 10000 = 2000 reserved; 500 spent → 25% util
+        bot.get_reserved_balance = MagicMock(return_value=2000.0)
+
+        pos = _make_position(product_id="ETH-USD", total_quote_spent=500.0)
+        pos.direction = "long"
+        pos.short_total_sold_quote = None
+        pos.total_base_acquired = 1.0
+
+        mock_result = MagicMock()
+        mock_result.scalars.return_value.all.return_value = [pos]
+        db_session.execute = AsyncMock(return_value=mock_result)
+
+        mock_strategy = MagicMock(spec=[])
+
+        with patch(
+            "app.multi_bot_monitor.StrategyRegistry.get_strategy",
+            return_value=mock_strategy,
+        ), patch(
+            "app.multi_bot_monitor._process_bot_pair",
+            new_callable=AsyncMock,
+            return_value={"action": "none"},
+        ), patch(
+            "app.multi_bot_monitor.asyncio.sleep",
+            new_callable=AsyncMock,
+        ), patch(
+            "app.multi_bot_monitor.get_available_trading_products",
+            new_callable=AsyncMock,
+            return_value={"ETH-USD"},
+        ), patch(
+            "app.multi_bot_monitor.get_bot_rebalancer_group",
+            new_callable=AsyncMock,
+            return_value=None,
+        ):
+            await monitor.process_bot(db_session, bot)
+
+        assert bot._monitor_budget_utilization is not None
+        assert abs(bot._monitor_budget_utilization - 25.0) < 0.01
+        bot.get_reserved_balance.assert_called()
+        exchange.calculate_market_budget.assert_awaited()
+
+    @pytest.mark.asyncio
+    async def test_util_unknown_when_budget_fetch_fails(self, db_session):
+        """When aggregate cannot be computed, util is None (fail closed)."""
+        exchange = _make_exchange()
+        exchange.calculate_market_budget = AsyncMock(side_effect=RuntimeError("api down"))
+        monitor = MultiBotMonitor(exchange=exchange)
+
+        bot = _make_bot(product_ids=["ETH-USD"], budget_percentage=20.0)
+        bot.bot_rebalancer_enabled = True
+        bot.bot_rebalancer_target_pct = 25.0
+        bot.reserved_usd_balance = 0.0
+        bot.reserved_btc_balance = 0.0
+        bot.get_quote_currency = MagicMock(return_value="USD")
+        bot.get_reserved_balance = MagicMock(return_value=0.0)
+
+        mock_result = MagicMock()
+        mock_result.scalars.return_value.all.return_value = []
+        db_session.execute = AsyncMock(return_value=mock_result)
+
+        mock_strategy = MagicMock(spec=[])
+
+        with patch(
+            "app.multi_bot_monitor.StrategyRegistry.get_strategy",
+            return_value=mock_strategy,
+        ), patch(
+            "app.multi_bot_monitor._process_bot_pair",
+            new_callable=AsyncMock,
+            return_value={"action": "none"},
+        ), patch(
+            "app.multi_bot_monitor.asyncio.sleep",
+            new_callable=AsyncMock,
+        ), patch(
+            "app.multi_bot_monitor.get_available_trading_products",
+            new_callable=AsyncMock,
+            return_value={"ETH-USD"},
+        ), patch(
+            "app.multi_bot_monitor.get_bot_rebalancer_group",
+            new_callable=AsyncMock,
+            return_value=None,
+        ):
+            await monitor.process_bot(db_session, bot)
+
+        assert bot._monitor_budget_utilization is None
