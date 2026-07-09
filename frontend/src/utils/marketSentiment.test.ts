@@ -174,6 +174,12 @@ describe('formatDebtCountdown', () => {
   test('zero seconds', () => {
     expect(formatDebtCountdown(0)).toBe('0h 0m')
   })
+
+  test('non-finite seconds returns em dash', () => {
+    expect(formatDebtCountdown(Infinity)).toBe('—')
+    expect(formatDebtCountdown(NaN)).toBe('—')
+    expect(formatDebtCountdown(-1)).toBe('—')
+  })
 })
 
 // ── formatExtendedCountdown ──────────────────────────────────────────

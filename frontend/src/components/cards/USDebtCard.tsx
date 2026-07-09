@@ -109,8 +109,8 @@ function USDebtCardInner({ usDebtData, isError, onShowHistory }: USDebtCardProps
             </div>
           </div>
 
-          {/* Projected Milestones — 1T step + next distinct 5T step */}
-          {(() => {
+          {/* Projected Milestones — 1T step + next distinct 5T step (need positive rate) */}
+          {usDebtData.debt_per_second > 0 && (() => {
             const { m1T, m5T } = resolveDistinctDebtMilestones(
               liveDebt, usDebtData.debt_per_second,
             )

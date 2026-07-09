@@ -252,6 +252,94 @@ async def test_stop_trading_stops_all_bots(db_session):
     assert all(not b.is_active for b in bots)
 
 
+async def test_cancel_open_orders_cancels_exchange_order_id(db_session):
+    """cancel_open_orders uses PendingOrder.order_id (not exchange_order_id)."""
+    from datetime import datetime
+    from sqlalchemy import select
+
+    from app.automation import execute_cancel_open_orders
+    from app.models import PendingOrder
+
+    user = await _make_user(db_session)
+    account = await _make_account(db_session, user)
+    bot = await _make_bot(db_session, user, account)
+    pos = Position(
+        bot_id=bot.id, user_id=user.id, account_id=account.id,
+        product_id="BTC-USD", status="open",
+        average_buy_price=50000.0, total_quote_spent=100.0,
+        total_base_acquired=0.002, opened_at=utcnow(),
+    )
+    db_session.add(pos)
+    await db_session.flush()
+    db_session.add(PendingOrder(
+        position_id=pos.id, bot_id=bot.id, order_id="exch-oid-99",
+        product_id="BTC-USD", side="BUY", order_type="LIMIT",
+        limit_price=1.0, quote_amount=1.0, base_amount=1.0,
+        trade_type="safety_order_1", status="pending",
+        created_at=datetime(2026, 1, 1),
+    ))
+    await db_session.flush()
+
+    rule = await _make_rule(
+        db_session, user, account, action_type="cancel_open_orders",
+    )
+    mock_exchange = MagicMock()
+    mock_exchange.cancel_order = AsyncMock(return_value={})
+
+    result = await execute_cancel_open_orders(rule, db_session, mock_exchange)
+    assert "Cancelled 1" in result
+    mock_exchange.cancel_order.assert_awaited_once_with("exch-oid-99")
+
+    po = (await db_session.execute(
+        select(PendingOrder).where(PendingOrder.order_id == "exch-oid-99")
+    )).scalars().first()
+    assert po.status == "canceled"
+
+
+async def test_stop_trading_cancels_pending_when_exchange_provided(db_session):
+    """stop_trading cancels resting orders when an exchange client is passed."""
+    from datetime import datetime
+    from sqlalchemy import select
+
+    from app.automation import execute_stop_trading
+    from app.models import PendingOrder
+
+    user = await _make_user(db_session)
+    account = await _make_account(db_session, user)
+    bot = await _make_bot(db_session, user, account, is_active=True)
+    pos = Position(
+        bot_id=bot.id, user_id=user.id, account_id=account.id,
+        product_id="BTC-USD", status="open",
+        average_buy_price=50000.0, total_quote_spent=100.0,
+        total_base_acquired=0.002, opened_at=utcnow(),
+    )
+    db_session.add(pos)
+    await db_session.flush()
+    db_session.add(PendingOrder(
+        position_id=pos.id, bot_id=bot.id, order_id="stop-cancel-1",
+        product_id="BTC-USD", side="SELL", order_type="LIMIT",
+        limit_price=1.0, quote_amount=1.0, base_amount=1.0,
+        trade_type="limit_close", status="pending",
+        created_at=datetime(2026, 1, 1),
+    ))
+    await db_session.flush()
+
+    rule = await _make_rule(db_session, user, account)
+    mock_exchange = MagicMock()
+    mock_exchange.cancel_order = AsyncMock(return_value={})
+
+    result = await execute_stop_trading(rule, db_session, exchange=mock_exchange)
+    assert "Stopped 1" in result
+    mock_exchange.cancel_order.assert_awaited_once_with("stop-cancel-1")
+    await db_session.refresh(bot)
+    assert bot.is_active is False
+
+    po = (await db_session.execute(
+        select(PendingOrder).where(PendingOrder.order_id == "stop-cancel-1")
+    )).scalars().first()
+    assert po.status == "canceled"
+
+
 async def test_start_bot_action(db_session):
     """start_bot action starts the specified bot."""
     from app.automation import execute_start_bot

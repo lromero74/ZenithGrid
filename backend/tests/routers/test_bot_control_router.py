@@ -655,6 +655,51 @@ class TestSellAllPositions:
         assert result["sold_count"] == 1
         assert result["failed_count"] == 0
         assert result["total_profit_quote"] == pytest.approx(0.001)
+        # Force market so limit/post-only TP does not re-rest maker orders
+        call_kwargs = mock_engine.execute_sell.await_args.kwargs
+        assert call_kwargs.get("force_market") is True
+
+    @pytest.mark.asyncio
+    @patch("app.trading_engine_v2.StrategyTradingEngine")
+    @patch("app.strategies.StrategyRegistry.get_strategy")
+    @patch("app.services.exchange_service.get_exchange_client_for_account", new_callable=AsyncMock)
+    async def test_sell_all_cancels_limit_close_before_market(
+        self, mock_get_exchange, mock_get_strategy, mock_engine_cls, db_session
+    ):
+        """Positions mid limit-close must cancel exchange order then force-market."""
+        from app.bot_routers.bot_control_router import sell_all_positions
+
+        user = _make_user()
+        db_session.add(user)
+        await db_session.flush()
+
+        bot = await _make_bot(db_session, user, is_active=True)
+        bot.account_id = 1
+        pos = await _make_position(db_session, bot, status="open")
+        pos.closing_via_limit = True
+        pos.limit_close_order_id = "lim-close-sell-all"
+        await db_session.flush()
+
+        mock_exchange = AsyncMock()
+        mock_exchange.get_current_price = AsyncMock(return_value=50000.0)
+        mock_exchange.cancel_order = AsyncMock(return_value={})
+        mock_get_exchange.return_value = mock_exchange
+        mock_get_strategy.return_value = MagicMock()
+
+        mock_engine = AsyncMock()
+        mock_engine.execute_sell = AsyncMock(return_value=(MagicMock(), 0.0, 0.0))
+        mock_engine_cls.return_value = mock_engine
+
+        result = await sell_all_positions(
+            bot_id=bot.id, confirm=True, db=db_session, current_user=user
+        )
+
+        assert result["sold_count"] == 1
+        mock_exchange.cancel_order.assert_any_await("lim-close-sell-all")
+        assert mock_engine.execute_sell.await_args.kwargs.get("force_market") is True
+        sold_pos = mock_engine.execute_sell.await_args.kwargs["position"]
+        assert sold_pos.closing_via_limit is False
+        assert sold_pos.limit_close_order_id is None
 
     @pytest.mark.asyncio
     @patch("app.trading_engine_v2.StrategyTradingEngine")

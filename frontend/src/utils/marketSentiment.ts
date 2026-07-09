@@ -146,6 +146,9 @@ export function resolveDistinctDebtMilestones(
 
 // Format time in days/hours/mins format (compact)
 export function formatDebtCountdown(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds < 0) {
+    return '—'
+  }
   const days = Math.floor(seconds / (24 * 60 * 60))
   const hours = Math.floor((seconds % (24 * 60 * 60)) / (60 * 60))
   const mins = Math.floor((seconds % (60 * 60)) / 60)
