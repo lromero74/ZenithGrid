@@ -19,13 +19,21 @@ from app.services.season_detector import SeasonalityStatus
 logger = logging.getLogger(__name__)
 
 
+# Stablecoin + fiat quotes treated as "USD side" for risk-on/off seasonality.
+_USD_LIKE_QUOTES = frozenset({"USD", "USDC", "USDT", "DAI", "EUR", "GBP"})
+
+
 def _quote_is_btc(quote: Optional[str]) -> bool:
     return (quote or "").upper() == "BTC"
 
 
 def _quote_is_usd_like(quote: Optional[str]) -> bool:
-    """USD-quoted markets (legacy USD exact match used by seasonality)."""
-    return (quote or "").upper() == "USD"
+    """True for USD and common stable/fiat quotes (USDC, USDT, …).
+
+    ``get_quote_currency()`` returns the pair suffix (e.g. ETH-USDC → USDC),
+    so exact ``== "USD"`` missed the majority of Coinbase USD-side bots.
+    """
+    return (quote or "").upper() in _USD_LIKE_QUOTES
 
 
 async def auto_manage_bots(
@@ -163,6 +171,57 @@ async def reenable_seasonality_paused_bots(
         "enabled_bots": enabled_bots,
         "skipped": skipped,
     }
+
+
+async def release_seasonality_paused_bots(
+    db: AsyncSession,
+    *,
+    user_id: Optional[int] = None,
+) -> Dict[str, Any]:
+    """When seasonality is turned OFF: re-enable every seasonality_paused bot.
+
+    Feature off means no restrictions — restore bots we auto-stopped. Scoped
+    by ``user_id`` when provided (matches toggle ``scope=own``).
+    """
+    from app.models import Bot
+    from app.services.bot_lifecycle import BotStartBlocked, activate_bot
+
+    query = select(Bot).where(
+        Bot.seasonality_paused.is_(True),
+        Bot.is_active.is_(False),
+    )
+    if user_id is not None:
+        query = query.where(Bot.user_id == user_id)
+    result = await db.execute(query)
+    candidates = list(result.scalars().all())
+    enabled = 0
+    failed = 0
+
+    for bot in candidates:
+        try:
+            await activate_bot(db, bot)
+            enabled += 1
+            logger.info(
+                "Seasonality disabled: re-enabled paused bot '%s' (ID: %s)",
+                bot.name, bot.id,
+            )
+        except BotStartBlocked as e:
+            # Should not block when seasonality is off; clear flag anyway
+            bot.seasonality_paused = False
+            failed += 1
+            logger.warning(
+                "Seasonality disable: activate blocked for bot %s (%s) — flag cleared",
+                bot.id, e.reason,
+            )
+        except Exception as e:
+            bot.seasonality_paused = False
+            failed += 1
+            logger.warning(
+                "Seasonality disable: re-enable failed for bot %s: %s — flag cleared",
+                bot.id, e,
+            )
+
+    return {"enabled": enabled, "failed": failed, "candidates": len(candidates)}
 
 
 def build_seasonality_response(

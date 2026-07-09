@@ -6,6 +6,7 @@ is still live.
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Any, Dict, List, Optional, Sequence
 
@@ -122,6 +123,31 @@ async def _order_confirmed_terminal(exchange: Any, order_id: str) -> bool:
     return await _order_terminal_state(exchange, order_id) is True
 
 
+async def _poll_order_until_terminal(
+    exchange: Any,
+    order_id: str,
+    *,
+    attempts: int = 3,
+    delay_seconds: float = 0.35,
+) -> Optional[bool]:
+    """Brief poll after cancel_order for exchange status lag.
+
+    Returns True if terminal, False if still open after attempts, None if
+    status cannot be determined.
+    """
+    last: Optional[bool] = None
+    for i in range(max(1, attempts)):
+        if i > 0:
+            await asyncio.sleep(delay_seconds)
+        last = await _order_terminal_state(exchange, order_id)
+        if last is True:
+            return True
+        if last is None:
+            # Unknown — stop polling; caller may trust cancel_ok
+            return None
+    return last
+
+
 async def cancel_pending_orders_on_exchange(
     db: AsyncSession,
     exchange: Any,
@@ -155,9 +181,11 @@ async def cancel_pending_orders_on_exchange(
         cancel_ok = await cancel_exchange_order_id(exchange, order_id)
         # Confirm via get_order when available:
         # - terminal → success (even if cancel API failed — already gone)
-        # - still open after cancel → leave pending for monitors
+        # - still open after cancel → brief poll (exchange lag), then leave pending
         # - unknown / no get_order → trust cancel_order return
         terminal = await _order_terminal_state(exchange, order_id)
+        if terminal is not True and cancel_ok and hasattr(exchange, "get_order"):
+            terminal = await _poll_order_until_terminal(exchange, order_id)
         if terminal is True:
             ok = True
         elif terminal is False:
@@ -165,7 +193,7 @@ async def cancel_pending_orders_on_exchange(
             if cancel_ok:
                 logger.info(
                     "cancel_pending: cancel accepted for %s but get_order still "
-                    "open — leaving status=%s for monitor reconcile",
+                    "open after poll — leaving status=%s for monitor reconcile",
                     order_id, getattr(order, "status", None),
                 )
         else:
