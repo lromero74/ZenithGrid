@@ -3265,10 +3265,12 @@
     "classes": {},
     "functions": [
       "_load_open_pending_orders",
+      "_order_confirmed_terminal",
       "cancel_exchange_order_id",
       "cancel_pending_for_bots",
       "cancel_pending_orders_on_exchange",
-      "cancel_position_limit_close"
+      "cancel_position_limit_close",
+      "clear_limit_closes_for_bot"
     ]
   },
   "backend/app/services/perps_monitor.py": {

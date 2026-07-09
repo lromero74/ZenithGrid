@@ -22,6 +22,8 @@ class TestAutoManageBots:
         bot.strategy_type = strategy
         bot.get_quote_currency.return_value = quote
         bot.updated_at = None
+        bot.last_started_at = None
+        bot.total_running_seconds = 0.0
         return bot
 
     def _make_status(self, mode="risk_off"):

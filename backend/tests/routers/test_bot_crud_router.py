@@ -650,18 +650,25 @@ class TestCloneBot:
 
     @pytest.mark.asyncio
     async def test_clone_bot_success(self, db_session):
-        """Happy path: clones bot with (Copy) suffix."""
+        """Happy path: clones bot with (Copy) suffix + config fields."""
         from app.bot_routers.bot_crud_router import clone_bot
 
         user = _make_user(db_session)
         db_session.add(user)
         await db_session.flush()
         bot = await _make_bot(db_session, user, name="Original Bot")
+        bot.bot_rebalancer_enabled = True
+        bot.bot_rebalancer_target_pct = 12.5
+        bot.market_type = "spot"
+        await db_session.flush()
 
         result = await clone_bot(bot_id=bot.id, db=db_session, current_user=user)
         assert result.name == "Original Bot (Copy)"
         assert result.is_active is False
         assert result.strategy_type == bot.strategy_type
+        assert result.bot_rebalancer_enabled is True
+        assert float(result.bot_rebalancer_target_pct) == pytest.approx(12.5)
+        assert result.market_type == "spot"
 
     @pytest.mark.asyncio
     async def test_clone_nonexistent_bot_returns_404(self, db_session):
