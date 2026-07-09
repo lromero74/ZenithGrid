@@ -618,12 +618,10 @@ function Portfolio() {
                         {!isObserver && canSellToUSD(holding.asset) && (
                           <button
                             onClick={canWriteAccounts ? () => handleSell(holding.asset, 'USD', holding.available) : undefined}
-                            disabled={!canWriteAccounts || holding.available <= 0 || holding.hold > 0 || sellCoinMutation.isPending}
+                            disabled={!canWriteAccounts || holding.available <= 0 || sellCoinMutation.isPending}
                             className="p-1.5 rounded bg-green-600 hover:bg-green-700 text-white disabled:bg-slate-700 disabled:text-slate-500 disabled:cursor-not-allowed transition-colors"
                             title={
-                              holding.hold > 0
-                                ? `Cannot sell - ${holding.asset} has open positions (${formatCrypto(holding.hold)} held)`
-                                : holding.available <= 0
+                              holding.available <= 0
                                 ? `No ${holding.asset} available to sell`
                                 : `Sell ${holding.asset} to USD`
                             }
@@ -634,12 +632,10 @@ function Portfolio() {
                         {!isObserver && canSellToBTC(holding.asset) && (
                           <button
                             onClick={canWriteAccounts ? () => handleSell(holding.asset, 'BTC', holding.available) : undefined}
-                            disabled={!canWriteAccounts || holding.available <= 0 || holding.hold > 0 || sellCoinMutation.isPending}
+                            disabled={!canWriteAccounts || holding.available <= 0 || sellCoinMutation.isPending}
                             className="p-1.5 rounded bg-orange-600 hover:bg-orange-700 text-white disabled:bg-slate-700 disabled:text-slate-500 disabled:cursor-not-allowed transition-colors"
                             title={
-                              holding.hold > 0
-                                ? `Cannot sell - ${holding.asset} has open positions (${formatCrypto(holding.hold)} held)`
-                                : holding.available <= 0
+                              holding.available <= 0
                                 ? `No ${holding.asset} available to sell`
                                 : `Sell ${holding.asset} to BTC`
                             }
