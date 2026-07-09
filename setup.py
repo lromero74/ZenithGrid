@@ -37,8 +37,22 @@ import subprocess
 import sys
 import threading
 import time
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
+
+
+def _utcnow_sql() -> str:
+    """Current UTC time as the string SQLAlchemy stores in SQLite DATETIME columns.
+
+    Passing a str (not datetime) also avoids sqlite3's deprecated default
+    datetime adapter (Python 3.12+).
+    """
+    return (
+        datetime.now(timezone.utc)
+        .replace(tzinfo=None)
+        .isoformat(sep=" ", timespec="microseconds")
+    )
+
 
 # Required Python packages (mapped to import names where different)
 REQUIRED_PACKAGES = {
@@ -2732,7 +2746,7 @@ def seed_coin_categorizations(project_root, user_id):
             idempotent_insert(
                 cursor, "blacklisted_coins",
                 ["user_id", "symbol", "reason", "created_at"],
-                (None, symbol, reason, datetime.utcnow()),
+                (None, symbol, reason, _utcnow_sql()),
                 unique_columns=["user_id", "symbol"],
             )
 
@@ -2770,7 +2784,7 @@ def create_coinbase_account(project_root, user_id, api_key_name, api_private_key
                 UPDATE accounts
                 SET api_key_name = ?, api_private_key = ?, updated_at = ?
                 WHERE id = ?
-            """, (api_key_name, api_private_key, datetime.utcnow(), existing[0]))
+            """, (api_key_name, api_private_key, _utcnow_sql(), existing[0]))
             print_success("Coinbase account credentials updated")
         else:
             # Create new account
@@ -2778,7 +2792,7 @@ def create_coinbase_account(project_root, user_id, api_key_name, api_private_key
                 INSERT INTO accounts (user_id, name, type, exchange, api_key_name, api_private_key,
                                      is_default, is_active, speculative_allocation_pct, created_at, updated_at)
                 VALUES (?, 'Coinbase (Primary)', 'cex', 'coinbase', ?, ?, 1, 1, 0.0, ?, ?)
-            """, (user_id, api_key_name, api_private_key, datetime.utcnow(), datetime.utcnow()))
+            """, (user_id, api_key_name, api_private_key, _utcnow_sql(), _utcnow_sql()))
             print_success("Coinbase account created")
 
         conn.commit()
@@ -2825,7 +2839,7 @@ def create_paper_trading_account(project_root, user_id):
             INSERT INTO accounts (user_id, name, type, exchange, is_default, is_active,
                                  is_paper_trading, paper_balances, speculative_allocation_pct, created_at, updated_at)
             VALUES (?, 'Paper Trading Account', 'cex', 'coinbase', 1, 1, 1, ?, 0.0, ?, ?)
-        """, (user_id, initial_balances, datetime.utcnow(), datetime.utcnow()))
+        """, (user_id, initial_balances, _utcnow_sql(), _utcnow_sql()))
 
         conn.commit()
         print_success("Paper trading account created with $1000 USD and 0.01 BTC")

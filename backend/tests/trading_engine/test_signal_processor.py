@@ -74,6 +74,10 @@ def _make_position(**overrides):
 
 def _make_exchange(**overrides):
     exchange = AsyncMock()
+    # is_paper_trading is called SYNCHRONOUSLY in prod code; an AsyncMock here
+    # returns an unawaited coroutine, which is truthy — silently flipping the
+    # live path to paper (and warning about the never-awaited coroutine).
+    exchange.is_paper_trading = MagicMock(return_value=False)
     exchange.get_btc_usd_price = AsyncMock(return_value=50000.0)
     exchange.get_ticker = AsyncMock(return_value={
         "best_bid": "2999.0",

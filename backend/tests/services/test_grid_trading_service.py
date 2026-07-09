@@ -139,8 +139,8 @@ class TestCancelGridOrders:
         assert count == 2
         # Batch cancel: single call with all order IDs
         exchange.cancel_orders.assert_called_once_with(["order-111", "order-222"])
-        assert order1.status == "cancelled"
-        assert order2.status == "cancelled"
+        assert order1.status == "canceled"
+        assert order2.status == "canceled"
         assert order1.reserved_amount_quote == 0.0
         assert order2.reserved_amount_base == 0.0
         db.commit.assert_called_once()
@@ -188,7 +188,7 @@ class TestCancelGridOrders:
         count = await cancel_grid_orders(bot, position, exchange, db, reason="test")
 
         assert count == 0  # Both batch and individual cancel failed
-        assert order.status == "cancelled"  # But DB status is updated
+        assert order.status == "canceled"  # But DB status is updated
         assert order.reserved_amount_quote == 0.0
 
 
