@@ -60,10 +60,14 @@ class StrategyTradingEngine:
         self.trading_client = TradingClient(exchange)  # Currency-agnostic wrapper
         self.bot = bot
         self.strategy = strategy
-        # Use provided product_id, or fallback to bot's first pair
-        self.product_id = product_id or (
-            bot.get_trading_pairs()[0] if hasattr(bot, "get_trading_pairs") else bot.product_id
-        )
+        # Use provided product_id, or fallback to bot's first configured pair
+        if product_id:
+            self.product_id = product_id
+        elif hasattr(bot, "get_trading_pairs"):
+            _pairs = bot.get_trading_pairs() or []
+            self.product_id = _pairs[0] if _pairs else getattr(bot, "product_id", None)
+        else:
+            self.product_id = bot.product_id
         self.quote_currency = get_quote_currency(self.product_id)
 
     async def save_ai_log(

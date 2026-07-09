@@ -595,6 +595,31 @@ class TradingPairMonitor(SessionMakerMixin):
                             f"Removing delisted pairs: {delisted_pairs}"
                         )
 
+                        # Cancel resting orders so delisted products do not keep
+                        # filling while the bot config no longer tracks them.
+                        try:
+                            from app.services.pending_order_cancel import (
+                                cancel_pending_for_bots,
+                            )
+                            await cancel_pending_for_bots(db, [bot])
+                        except Exception as cancel_err:
+                            logger.warning(
+                                "Bot '%s' (id=%d): cancel pending after multi-pair "
+                                "delist failed: %s",
+                                bot.name, bot.id, cancel_err,
+                            )
+
+                        remaining_pairs = current_pairs - delisted_pairs
+                        if not remaining_pairs:
+                            was_active = bool(bot.is_active)
+                            bot.is_active = False
+                            bot_change["deactivated"] = True
+                            logger.warning(
+                                "Bot '%s' (id=%d): no trading pairs left after delist "
+                                "— deactivating (was_active=%s)",
+                                bot.name, bot.id, was_active,
+                            )
+
                     # Add new pairs (only if auto_add_new_pairs is enabled)
                     if new_pairs:
                         if junction_pairs:

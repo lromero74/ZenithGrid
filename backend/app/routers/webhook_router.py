@@ -159,12 +159,18 @@ async def tradingview_webhook(
         )
 
     # 4. Resolve the trading pair
-    product_id = alert.symbol or bot.get_trading_pairs()[0]
+    bot_pairs = bot.get_trading_pairs()
+    if not alert.symbol and not bot_pairs:
+        return WebhookResponse(
+            status="rejected",
+            action="none",
+            reason="Bot has no trading pairs configured",
+        )
+    product_id = alert.symbol or bot_pairs[0]
     # Normalize: TradingView uses spaces or no separator; we use dashes
     product_id = product_id.replace(" ", "-").replace("/", "-").upper()
 
     # Validate the product is in the bot's configured pairs (or allow if single-pair)
-    bot_pairs = bot.get_trading_pairs()
     if bot_pairs and product_id not in bot_pairs:
         logger.warning(
             f"Webhook symbol {product_id} not in bot '{bot.name}' pairs {bot_pairs}"

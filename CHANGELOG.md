@@ -5,6 +5,16 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.33.6] - 2026-07-09
+
+### Fixed
+- **Stop-loss and trailing stops no longer blocked by limit take-profit settings.** Protective exits skip the mark-profit gate, cancel a resting limit-close when needed, and always market-sell (including trailing take-profit).
+- **Multi-pair delist cancels resting orders** and **deactivates the bot when no pairs remain** (parity with single-pair delist).
+- **Bots with no configured pairs no longer invent ETH-BTC** at read time (`get_trading_pairs` returns an empty list).
+- **Deleting a bot cancels its resting exchange orders** first so maker orders are not orphaned.
+- **Bot rebalancer overweight gate uses real utilization** from open positions vs reserved capital; if utilization is unknown it fails closed (blocks new base orders) instead of always allowing them.
+- **Seasonality mode transitions re-apply automatically** (hourly check) — not only when you toggle the feature on.
+
 ## [v3.33.5] - 2026-07-09
 
 ### Fixed

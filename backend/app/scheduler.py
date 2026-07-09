@@ -189,6 +189,18 @@ def register_jobs(startup_time: datetime, scheduler: AsyncIOScheduler = schedule
         next_run_time=startup_time + timedelta(seconds=45),
     )
 
+    # Seasonality mode transitions (risk_on ↔ risk_off) — not only on toggle enable
+    from app.services.seasonality_service import run_seasonality_mode_check_job
+    scheduler.add_job(
+        run_seasonality_mode_check_job,
+        IntervalTrigger(hours=1),
+        id="seasonality_mode_check",
+        max_instances=1,
+        coalesce=True,
+        replace_existing=True,
+        next_run_time=startup_time + timedelta(minutes=5),
+    )
+
     # --- Cleanup jobs ---
 
     from app.cleanup_jobs import (

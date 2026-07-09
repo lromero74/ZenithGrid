@@ -94,6 +94,38 @@ def _resolve_take_profit_mode(config: Dict[str, Any]) -> str:
     return "fixed"
 
 
+def _is_protective_exit(sell_reason: str, signal_data: Optional[Dict[str, Any]] = None) -> bool:
+    """True for stop-loss / TSL / trailing-TP exits that must market-fill.
+
+    Prefers structured ``exit_kind`` on signal_data when present; falls back to
+    sell-reason substrings used by indicator and bull-flag strategies.
+    """
+    kind = None
+    if signal_data:
+        kind = signal_data.get("exit_kind") or signal_data.get("exit_type")
+    if kind:
+        kind_l = str(kind).lower()
+        if kind_l in (
+            "stop_loss", "trailing_stop", "trailing_stop_loss", "tsl",
+            "trailing_tp", "trailing_take_profit", "ttp",
+        ):
+            return True
+        if kind_l in ("take_profit", "tp", "signal", "conditions"):
+            return False
+
+    r = (sell_reason or "").lower()
+    return any(
+        token in r
+        for token in (
+            "stop loss",
+            "tsl triggered",
+            "trailing stop",
+            "trailing tp",
+            "trailing take profit",
+        )
+    )
+
+
 async def _verify_mark_profit_allows_sell(
     ctx: TradeContext, position: Position, config: Dict[str, Any],
 ) -> Tuple[bool, str]:
@@ -250,20 +282,31 @@ async def _decide_and_execute_sell(
     # Resolve/record tp mode for clarity (used implicitly by downstream gates)
     _resolve_take_profit_mode(config)
 
-    # Mark-price gate for limit TP orders
-    allowed, block_reason = await _verify_mark_profit_allows_sell(ctx, position, config)
-    if not allowed:
-        await _record_signal(db, position, "hold", "hold", block_reason, current_price, signal_data)
-        return {
-            "action": "hold",
-            "reason": f"Sell blocked: {block_reason}",
-            "signal": signal_data,
-            "position": position,
-        }
+    # Protective exits (SL / TSL / TTP) always market-fill; detect BEFORE mark-profit
+    # / limit-close gates so limit TP configs cannot block stop-loss.
+    is_protective = _is_protective_exit(sell_reason, signal_data)
+    signal_data["exit_trigger_reason"] = sell_reason
+    if is_protective:
+        signal_data.setdefault("exit_kind", "protective")
 
-    # Slippage guard for market sell orders (limit/post-only orders don't market-cross)
-    if resolve_execution_type(position, config, "take_profit_order_type") == MARKET \
-            and config.get("slippage_guard", False):
+    # Mark-price gate for limit TP orders (non-protective only — SL is underwater)
+    if not is_protective:
+        allowed, block_reason = await _verify_mark_profit_allows_sell(ctx, position, config)
+        if not allowed:
+            await _record_signal(db, position, "hold", "hold", block_reason, current_price, signal_data)
+            return {
+                "action": "hold",
+                "reason": f"Sell blocked: {block_reason}",
+                "signal": signal_data,
+                "position": position,
+            }
+
+    # Slippage guard for market sells (skip for protective — exit now)
+    if (
+        not is_protective
+        and resolve_execution_type(position, config, "take_profit_order_type") == MARKET
+        and config.get("slippage_guard", False)
+    ):
         proceed, guard_reason = await check_sell_slippage(exchange, product_id, position, config)
         if not proceed:
             logger.info(f"  🛡️ Slippage guard blocked sell: {guard_reason}")
@@ -278,13 +321,8 @@ async def _decide_and_execute_sell(
                 "position": position,
             }
 
-    # Stop-loss / TSL always execute at market (force_market=True)
-    sell_reason_lower = sell_reason.lower()
-    is_stop_loss = "stop loss" in sell_reason_lower or "tsl triggered" in sell_reason_lower
-    signal_data["exit_trigger_reason"] = sell_reason
-
-    # Pending limit-close dedup
-    if position.closing_via_limit:
+    # Pending limit-close: non-protective dedupe; protective cancels then market
+    if position.closing_via_limit and not is_protective:
         logger.warning(
             f"  ⚠️ Position #{position.id} already has a pending limit close order, skipping sell signal"
         )
@@ -300,8 +338,31 @@ async def _decide_and_execute_sell(
             "position": position,
         }
 
+    if is_protective and position.closing_via_limit:
+        logger.warning(
+            f"  ⚠️ Protective exit for position #{position.id}: canceling resting "
+            f"limit-close (order_id: {position.limit_close_order_id}) before market sell"
+        )
+        try:
+            from app.services.pending_order_cancel import (
+                cancel_pending_orders_on_exchange,
+                cancel_position_limit_close,
+            )
+            await cancel_pending_orders_on_exchange(
+                db, exchange, position_ids=[position.id], mark_cancelled=True,
+            )
+            await cancel_position_limit_close(exchange, position)
+        except Exception as cancel_err:
+            logger.warning(
+                "Protective exit: cancel before market sell failed for position %s: %s",
+                position.id, cancel_err,
+            )
+            # Still clear flags so execute_sell(force_market) is not blocked
+            position.closing_via_limit = False
+            position.limit_close_order_id = None
+
     trade, profit_quote, profit_pct = await _execute_position_close(
-        ctx, position, signal_data, is_stop_loss,
+        ctx, position, signal_data, is_protective,
     )
 
     if trade is None:

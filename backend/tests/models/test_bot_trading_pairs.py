@@ -25,3 +25,15 @@ def test_get_trading_pairs_prefers_junction_products_when_present():
 
     assert bot.get_trading_pairs() == ["SOL-USD", "ADA-USD"]
     assert bot.get_quote_currency() == "USD"
+
+
+def test_get_trading_pairs_empty_when_unconfigured():
+    """Never invent ETH-BTC when pairs were wiped (e.g. full delist)."""
+    bot = Bot(
+        name="Empty pairs bot",
+        product_id=None,
+        product_ids=[],
+    )
+    bot.products = []
+
+    assert bot.get_trading_pairs() == []
