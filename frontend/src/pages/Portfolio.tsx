@@ -9,6 +9,7 @@ import { useAccountPortfolio } from '../hooks/useAccountPortfolio'
 import { LoadingSpinner } from '../components/shared/LoadingSpinner'
 import { useAccount, getChainName } from '../contexts/AccountContext'
 import { formatUsd } from '../utils/numberFormat'
+import { DUST_THRESHOLD_USD } from '../constants/dust'
 
 // Loaded lazily so lightweight-charts is only fetched when a chart is opened
 const PortfolioChartModal = lazy(() => import('./portfolio/PortfolioChartModal'))
@@ -186,8 +187,6 @@ function Portfolio() {
       : <ArrowDown size={14} className="text-blue-400" />
   }
 
-  // Keep in sync with backend constants.DUST_THRESHOLD_USD / MIN_USD_BALANCE_FOR_AGGREGATE
-  const DUST_THRESHOLD_USD = 0.10
 
   const sortedHoldings = useMemo(() => {
     const all = portfolio?.holdings ?? []

@@ -57,7 +57,25 @@ async def cancel_position(
         if position.status != "open":
             raise HTTPException(status_code=400, detail="Position is not open")
 
-        # Mark position as cancelled
+        # Cancel resting entry/exit limits on the exchange so they cannot fill
+        # after the deal is marked cancelled in the DB (parity with cancel-all).
+        from app.services.pending_order_cancel import (
+            cancel_pending_orders_on_exchange,
+            cancel_position_limit_close,
+        )
+        exchange = await get_exchange_client_for_account(db, position.account_id)
+        if exchange is not None:
+            try:
+                await cancel_pending_orders_on_exchange(
+                    db, exchange, position_ids=[position.id], mark_cancelled=True,
+                )
+                await cancel_position_limit_close(exchange, position)
+            except Exception as e:
+                logger.warning(
+                    "cancel_position: exchange cancel failed for position %s: %s",
+                    position_id, e,
+                )
+
         position.status = "cancelled"
         position.closed_at = utcnow()
 
@@ -132,19 +150,46 @@ async def force_close_position(
 
         # Create strategy instance for this bot
         from app.strategies import StrategyRegistry
+        from app.services.pending_order_cancel import (
+            cancel_pending_orders_on_exchange,
+            cancel_position_limit_close,
+        )
 
         strategy = StrategyRegistry.get_strategy(bot.strategy_type, bot.strategy_config)
+
+        # Cancel resting limits before market force-close (panic/sell-all parity).
+        try:
+            await cancel_pending_orders_on_exchange(
+                db, exchange, position_ids=[position.id], mark_cancelled=True,
+            )
+            await cancel_position_limit_close(exchange, position)
+        except Exception as e:
+            logger.warning(
+                "force_close: exchange cancel failed for position %s: %s",
+                position_id, e,
+            )
 
         # Mark as manual close BEFORE execute_sell so it's included in the commit
         position.exit_reason = "manual"
 
-        # Execute sell using trading engine
+        # Force market so limit/post-only TP and mid limit-close states do not
+        # skip or re-rest maker orders.
         engine = StrategyTradingEngine(
             db=db, exchange=exchange, bot=bot, strategy=strategy, product_id=position.product_id
         )
         trade, profit_quote, profit_percentage = await engine.execute_sell(
-            position=position, current_price=current_price, signal_data=None
+            position=position,
+            current_price=current_price,
+            signal_data=None,
+            force_market=True,
         )
+
+        if trade is None:
+            raise HTTPException(
+                status_code=409,
+                detail="Force-close did not produce a market fill; position may still be open. "
+                       "Retry or use Limit Close.",
+            )
 
         return {
             "message": f"Position {position_id} closed successfully",
