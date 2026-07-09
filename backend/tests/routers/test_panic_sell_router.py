@@ -259,6 +259,114 @@ class TestPanicSellCancel:
         assert cancelled_pos.status == "cancelled"
 
     @pytest.mark.asyncio
+    @patch("app.position_routers.panic_sell_router.get_exchange_client_for_account")
+    async def test_cancel_cancels_exchange_orders(self, mock_get_client, db_session):
+        """Cancel action cancels resting exchange orders before DB cancel."""
+        from app.position_routers.panic_sell_router import _execute_panic_sell, _init_task
+        from app.models.trading import PendingOrder
+        from datetime import datetime
+        import uuid
+
+        user = _make_user()
+        db_session.add(user)
+        await db_session.flush()
+        account = await _make_account(db_session, user)
+        bot = await _make_bot(db_session, account, is_active=False)
+        pos = await _make_position(db_session, bot, status="open")
+        pos.closing_via_limit = True
+        pos.limit_close_order_id = "lim-close-1"
+        db_session.add(PendingOrder(
+            position_id=pos.id, bot_id=bot.id, order_id="entry-1",
+            product_id=pos.product_id, side="BUY", order_type="LIMIT",
+            limit_price=1.0, quote_amount=1.0, base_amount=1.0,
+            trade_type="safety_order_1", status="pending",
+            created_at=datetime(2026, 1, 1),
+        ))
+        await db_session.flush()
+
+        exchange = MagicMock()
+        exchange.cancel_order = AsyncMock(return_value={})
+        mock_get_client.return_value = exchange
+
+        task_id = str(uuid.uuid4())
+        _init_task(task_id)
+        await _execute_panic_sell(
+            db_session, task_id, account.id, "cancel", None,
+            stop_bots=False, stop_portfolio_rebalancer=False,
+            stop_bot_rebalancer=False, stop_auto_buy=False,
+            zero_min_balances=False, user_id=user.id,
+        )
+
+        cancelled_ids = {
+            call.args[0] for call in exchange.cancel_order.await_args_list
+        }
+        assert "entry-1" in cancelled_ids
+        assert "lim-close-1" in cancelled_ids
+        await db_session.refresh(pos)
+        assert pos.status == "cancelled"
+        assert pos.closing_via_limit is False
+        assert pos.limit_close_order_id is None
+
+    @pytest.mark.asyncio
+    @patch("app.position_routers.panic_sell_router.get_exchange_client_for_account")
+    async def test_sell_cancels_limit_close_before_market(
+        self, mock_get_client, db_session,
+    ):
+        """Sell action cancels the resting limit close before force_market sell."""
+        from app.position_routers.panic_sell_router import _execute_panic_sell, _init_task
+        import uuid
+
+        user = _make_user()
+        db_session.add(user)
+        await db_session.flush()
+        account = await _make_account(db_session, user)
+        bot = await _make_bot(db_session, account, is_active=False)
+        pos = await _make_position(db_session, bot, status="open")
+        pos.closing_via_limit = True
+        pos.limit_close_order_id = "lim-close-sell"
+        await db_session.flush()
+
+        exchange = MagicMock()
+        exchange.cancel_order = AsyncMock(return_value={})
+        exchange.get_current_price = AsyncMock(return_value=1.0)
+        mock_get_client.return_value = exchange
+
+        call_order = []
+
+        async def _track_cancel(order_id):
+            call_order.append(("cancel", order_id))
+            return {}
+
+        exchange.cancel_order = AsyncMock(side_effect=_track_cancel)
+
+        with patch("app.trading_engine_v2.StrategyTradingEngine") as MockEngine:
+            instance = MagicMock()
+
+            async def _fake_sell(**kwargs):
+                call_order.append(("market_sell", kwargs.get("force_market")))
+                return None
+
+            instance.execute_sell = AsyncMock(side_effect=_fake_sell)
+            MockEngine.return_value = instance
+
+            with patch("app.strategies.StrategyRegistry.get_strategy", return_value=MagicMock()):
+                task_id = str(uuid.uuid4())
+                _init_task(task_id)
+                await _execute_panic_sell(
+                    db_session, task_id, account.id, "sell", None,
+                    stop_bots=False, stop_portfolio_rebalancer=False,
+                    stop_bot_rebalancer=False, stop_auto_buy=False,
+                    zero_min_balances=False, user_id=user.id,
+                )
+
+        assert ("cancel", "lim-close-sell") in call_order
+        assert ("market_sell", True) in call_order
+        # cancel must happen before market sell
+        assert call_order.index(("cancel", "lim-close-sell")) < call_order.index(
+            ("market_sell", True)
+        )
+
+    @pytest.mark.asyncio
     async def test_no_positions_completes_cleanly(self, db_session):
         """Cancel action with no open positions completes without error."""
         from app.position_routers.panic_sell_router import (

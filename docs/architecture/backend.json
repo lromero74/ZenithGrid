@@ -1304,7 +1304,12 @@
     },
     {
       "file": "services/account_purge.py",
-      "purpose": "FK-safe account history purge in dependency order: trades -> signals -> pending_orders -> order_history -> ai_opinion_log -> snapshots -> positions (one transaction; preserves account + bots). Also zeroes bot reserved_balance fields so no stale reservation persists after a purge. Single source of truth for purge order — consumed by scripts/purge_account.py. Does NOT liquidate holdings; caller must sell first.",
+      "purpose": "FK-safe account history purge in dependency order: trades -> signals -> pending_orders -> order_history -> ai_opinion_log -> snapshots -> positions (one transaction; preserves account + bots). Zeroes all bot capital reservations (reserved_btc/usd, bidirectional reserved_usd_for_longs / reserved_btc_for_shorts, soft_ceiling_effective_max). Optional reset_bot_runtime stops bots and clears runtime stats for product Reset Trade History. Single source of truth — consumed by scripts/purge_account.py and POST /accounts/{id}/reset-trade-history. Does NOT liquidate holdings or cancel exchange orders; callers that need exchange cleanup use pending_order_cancel first.",
+      "type": "infrastructure"
+    },
+    {
+      "file": "services/pending_order_cancel.py",
+      "purpose": "Best-effort cancel of open PendingOrder rows and position limit-close orders on the exchange (cancel_pending_orders_on_exchange, cancel_position_limit_close). Shared by stop_bot, cancel-all positions, panic sell/cancel, and reset-trade-history so DB state is never cleared while live limit/post-only orders remain on the exchange.",
       "type": "infrastructure"
     },
     {
@@ -2199,7 +2204,7 @@
       "purpose": "Scans POST/PUT/PATCH bodies and GET query strings for injection patterns (SQL, XSS, shell, path traversal); logs attempts and triggers fail2ban after threshold \u2014 does NOT block requests to avoid false positives on legitimate content"
     }
   ],
-  "security_headers": "SecurityHeadersMiddleware (inline in main.py) sets X-Content-Type-Options: nosniff, X-Frame-Options: DENY, Referrer-Policy: strict-origin-when-cross-origin. CSP and HSTS are intentionally NOT set here \u2014 they are owned by nginx (tradebot.conf) to avoid header stacking that would break TradingView chart embeds.",
+  "security_headers": "SecurityHeadersMiddleware (pure ASGI, inline in main.py) sets X-Content-Type-Options: nosniff, X-Frame-Options: DENY, Referrer-Policy: strict-origin-when-cross-origin on normal responses; unhandled_exception_handler applies the same SECURITY_HEADERS on 500s. CSP and HSTS are intentionally NOT set here \u2014 they are owned by nginx (tradebot.conf) to avoid header stacking that would break TradingView chart embeds.",
   "utils": [
     {
       "file": "utils/candle_utils.py",

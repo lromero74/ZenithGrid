@@ -167,16 +167,16 @@ class TestGetCurrentPrice:
         assert result == pytest.approx(99.5)
 
     @pytest.mark.asyncio
-    async def test_cdp_returns_zero_when_no_data(self):
-        """Edge case: returns 0.0 when no bid/ask and no trades."""
+    async def test_cdp_raises_when_no_data(self):
+        """Failure: refuse to return 0.0 when no bid/ask and no trades."""
         mock_request = AsyncMock(return_value={
             "best_bid": "0",
             "best_ask": "0",
             "trades": [],
         })
 
-        result = await get_current_price(mock_request, "cdp", "XYZ-USD")
-        assert result == 0.0
+        with pytest.raises(ValueError, match="Invalid/missing price"):
+            await get_current_price(mock_request, "cdp", "XYZ-USD")
 
     @pytest.mark.asyncio
     async def test_hmac_returns_price_field(self):
@@ -189,12 +189,12 @@ class TestGetCurrentPrice:
         assert result == pytest.approx(50000.50)
 
     @pytest.mark.asyncio
-    async def test_hmac_returns_zero_for_missing_price(self):
-        """Edge case: returns 0.0 when HMAC ticker has no price field."""
+    async def test_hmac_raises_for_missing_price(self):
+        """Failure: refuse to return 0.0 when HMAC ticker has no price field."""
         mock_request = AsyncMock(return_value={})
 
-        result = await get_current_price(mock_request, "hmac", "MISSING-USD")
-        assert result == 0.0
+        with pytest.raises(ValueError, match="Invalid/missing price"):
+            await get_current_price(mock_request, "hmac", "MISSING-USD")
 
     @pytest.mark.asyncio
     async def test_usd_equivalent_stable_pair_skips_ticker(self):

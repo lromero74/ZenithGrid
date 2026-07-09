@@ -10,7 +10,9 @@ transaction.
 This replaces ad-hoc reset scripts: any reset/purge — CLI, endpoint, or test —
 goes through purge_account_history so the deletion order stays correct in one
 place. It does NOT sell holdings or touch the exchange; liquidate first if you
-want the wallet flat (see scripts/), then purge the records.
+want the wallet flat (see scripts/), then purge the records. Callers that need
+exchange cleanup (e.g. Reset Trade History) must cancel pending orders via
+``pending_order_cancel`` before invoking this.
 """
 import logging
 from typing import Dict
@@ -22,6 +24,7 @@ from app.models import (
     Bot, Position, Trade, Signal, PendingOrder, OrderHistory, AIOpinionLog,
 )
 from app.models.reporting import AccountValueSnapshot
+from app.utils.timeutil import utcnow
 
 logger = logging.getLogger(__name__)
 
@@ -50,13 +53,22 @@ async def count_account_history(db: AsyncSession, account_id: int) -> Dict[str, 
     return {name: (await db.execute(stmt)).scalar() or 0 for name, stmt in selects.items()}
 
 
-async def purge_account_history(db: AsyncSession, account_id: int) -> Dict[str, int]:
+async def purge_account_history(
+    db: AsyncSession,
+    account_id: int,
+    *,
+    reset_bot_runtime: bool = False,
+) -> Dict[str, int]:
     """Delete all trading history for ``account_id`` and commit.
 
     Returns the per-table counts deleted. Children are removed before the
     positions they reference so the RESTRICT foreign keys are satisfied. Bots and
     the account itself are NOT deleted — only their history — so the account can
     immediately start fresh.
+
+    All reservation fields are zeroed (legacy reserved balances and bidirectional
+    long/short reservations). When ``reset_bot_runtime`` is True (product Reset
+    Trade History), bots are also stopped and runtime stats cleared.
     """
     counts = await count_account_history(db, account_id)
 
@@ -76,15 +88,33 @@ async def purge_account_history(db: AsyncSession, account_id: int) -> Dict[str, 
     await db.execute(delete(AccountValueSnapshot).where(
         AccountValueSnapshot.account_id == account_id))
     await db.execute(delete(Position).where(Position.account_id == account_id))
-    # Zero the bots' reserved balances — their positions are gone, so any lingering
-    # reservation would make the bot think capital is still deployed and refuse to
-    # open new positions until restarted.
+
+    # Zero capital reservations — lingering values make free balance / budget math
+    # wrong after a clean slate.
+    bot_values = {
+        "reserved_btc_balance": 0.0,
+        "reserved_usd_balance": 0.0,
+        "reserved_usd_for_longs": 0.0,
+        "reserved_btc_for_shorts": 0.0,
+        "soft_ceiling_effective_max": None,
+    }
+    if reset_bot_runtime:
+        bot_values.update({
+            "is_active": False,
+            "total_running_seconds": 0.0,
+            "last_signal_check": None,
+            "last_ai_check": None,
+            "last_started_at": None,
+            "updated_at": utcnow(),
+        })
+
     await db.execute(
-        update(Bot).where(Bot.account_id == account_id).values(
-            reserved_btc_balance=0.0, reserved_usd_balance=0.0,
-        )
+        update(Bot).where(Bot.account_id == account_id).values(**bot_values)
     )
     await db.commit()
 
-    logger.info("Purged account %s history: %s", account_id, counts)
+    logger.info(
+        "Purged account %s history (reset_bot_runtime=%s): %s",
+        account_id, reset_bot_runtime, counts,
+    )
     return counts

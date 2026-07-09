@@ -620,6 +620,43 @@ class TestResetTradeHistoryBotsPreserved:
         assert bot.last_started_at is None
         assert bot.is_active is False
 
+    @pytest.mark.asyncio
+    async def test_bot_reserved_balances_zeroed(self, db_session):
+        """All capital reservations are cleared so free-balance math is correct."""
+        from app.routers.accounts_mutation_router import (
+            reset_trade_history,
+            ResetTradeHistoryRequest,
+        )
+
+        user = _make_user()
+        db_session.add(user)
+        await db_session.flush()
+        seed = await _seed_full_account(db_session, user)
+        account = seed["account"]
+        bot = seed["bot"]
+        bot.reserved_btc_balance = 0.05
+        bot.reserved_usd_balance = 100.0
+        bot.reserved_usd_for_longs = 40.0
+        bot.reserved_btc_for_shorts = 0.02
+        await db_session.flush()
+
+        with patch(
+            "app.routers.accounts_mutation_router.verify_mfa",
+            new_callable=AsyncMock,
+        ):
+            await reset_trade_history(
+                account_id=account.id,
+                request=ResetTradeHistoryRequest(confirm=True),
+                db=db_session,
+                current_user=user,
+            )
+
+        await db_session.refresh(bot)
+        assert bot.reserved_btc_balance == 0.0
+        assert bot.reserved_usd_balance == 0.0
+        assert bot.reserved_usd_for_longs == 0.0
+        assert bot.reserved_btc_for_shorts == 0.0
+
 
 # =============================================================================
 # Tests: blacklisted coins preserved

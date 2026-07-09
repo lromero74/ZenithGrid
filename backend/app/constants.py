@@ -126,7 +126,10 @@ PRICE_CACHE_TTL = 60  # Cache prices for 60 seconds (budget calc doesn't need re
 NEGATIVE_CACHE_TTL = 300  # Cache 404 not-found responses for 5 minutes
 AGGREGATE_VALUE_CACHE_TTL = 300  # Cache aggregate portfolio values for 5 minutes (was 2 min)
 PRODUCT_STATS_CACHE_TTL = 600  # Cache product stats (24h volume, etc.) for 10 minutes
-MIN_USD_BALANCE_FOR_AGGREGATE = 1.0  # Skip dust balances below $1 in aggregate calculations
+# Skip dust balances below this USD value in aggregate portfolio calculations.
+# Keep in sync with the Portfolio UI dust hide threshold ($0.10 as of v3.32.4).
+MIN_USD_BALANCE_FOR_AGGREGATE = 0.10
+DUST_THRESHOLD_USD = MIN_USD_BALANCE_FOR_AGGREGATE
 
 # Market-buy fee reserve: spend this fraction of available quote on a market buy,
 # leaving ~1% headroom for taker fees. Single source for the 0.99 used across the
