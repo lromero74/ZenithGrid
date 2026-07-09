@@ -5,6 +5,16 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.33.19] - 2026-07-09
+
+### Changed
+- **Single paper-trading helper** (`exchange_is_paper`) used for limit-close apply, partial-fill, and sell-fill notifications (sync or async clients).
+- **Safety-order monitor** logs cycle timing like limit-close (`n_orders`, poll/apply ms; `MONITOR safety_order_cycle`).
+- **Balances `untracked_usd_available`:** UI only shows the Untracked row when portfolio cache has been loaded (cold start no longer looks like “zero untracked”).
+
+### Fixed
+- Architecture docs no longer claim a fixed `PAIR_CONCURRENCY = 5` constant (concurrency is resource-plan + RAM sigmoid).
+
 ## [v3.33.18] - 2026-07-09
 
 ### Changed

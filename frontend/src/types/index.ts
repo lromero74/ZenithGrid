@@ -354,7 +354,9 @@ export interface Balances {
 
   // USD value of wallet coins not backed by an open position (and not a BTC/ETH/
   // stablecoin row). Surfaced so the Balances panel reconciles with Account Value.
+  // Cache-only on the backend — 0 with available=false means "not loaded yet".
   untracked_usd?: number;
+  untracked_usd_available?: boolean;
 }
 
 export interface AggregateValue {
