@@ -2990,6 +2990,12 @@
       "send_verification_email"
     ]
   },
+  "backend/app/services/exchange_paper.py": {
+    "classes": {},
+    "functions": [
+      "exchange_is_paper"
+    ]
+  },
   "backend/app/services/exchange_service.py": {
     "classes": {},
     "functions": [
@@ -3171,7 +3177,6 @@
     "functions": [
       "_apply_polled_limit_order",
       "_check_all_pending_limit_orders_scoped",
-      "_exchange_is_paper",
       "_poll_limit_order_without_db",
       "_snapshot_pending_limit_orders",
       "check_all_pending_limit_orders",

@@ -364,6 +364,50 @@ class TestSafetyOrderQueryScope:
         assert sessions == []
 
     @pytest.mark.asyncio
+    async def test_scoped_path_records_cycle_timing_when_orders_present(self):
+        """Ops visibility: cycle timing recorded when at least one safety order."""
+        from unittest.mock import AsyncMock, MagicMock, patch
+        from app.services import safety_order_monitor as som
+
+        class SessionCtx:
+            def __init__(self, session):
+                self.session = session
+
+            async def __aenter__(self):
+                return self.session
+
+            async def __aexit__(self, *_args):
+                return False
+
+        rows = [(1, 1, 10, "safety-a", 0.1, 48000.0)]
+        snapshot_result = MagicMock()
+        snapshot_result.all.return_value = rows
+        read_session = MagicMock()
+        read_session.execute = AsyncMock(return_value=snapshot_result)
+        sessions = [SessionCtx(read_session), SessionCtx(MagicMock())]
+
+        def session_maker():
+            return sessions.pop(0)
+
+        exchange = AsyncMock()
+        exchange.get_order = AsyncMock(
+            return_value={"status": "OPEN", "filled_size": "0", "filled_value": "0"}
+        )
+
+        with patch.object(
+            som, "get_exchange_client_for_account", AsyncMock(return_value=exchange)
+        ), patch.object(
+            som, "_apply_polled_safety_order", AsyncMock()
+        ), patch.object(
+            som, "record_server_timing"
+        ) as timing:
+            await som.check_all_pending_safety_orders(session_maker=session_maker)
+
+        timing.assert_called_once()
+        assert timing.call_args.args[0] == "MONITOR"
+        assert timing.call_args.args[1] == "safety_order_cycle"
+
+    @pytest.mark.asyncio
     async def test_scoped_path_polls_multiple_safety_orders_in_parallel(self):
         """Multiple safety orders → concurrent get_order under semaphore."""
         import asyncio

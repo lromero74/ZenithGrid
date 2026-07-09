@@ -1029,6 +1029,7 @@ class TestGetAccountBalancesGather:
         assert result["btc"] == 1.0
         assert result["usd"] == 100.0
         assert result["untracked_usd"] == 0.0
+        assert result["untracked_usd_available"] is False
 
     @pytest.mark.asyncio
     async def test_untracked_usd_uses_cache_only_never_get_cex_portfolio(self):
@@ -1082,6 +1083,7 @@ class TestGetAccountBalancesGather:
 
         get_cex.assert_not_awaited()
         assert result["untracked_usd"] == pytest.approx(100.0)
+        assert result["untracked_usd_available"] is True
 
 
 class TestGetAccountPortfolioDataParallel:
