@@ -373,6 +373,27 @@ async def test_cmd_start_bot(db_session, patch_session_maker):
     assert updated_bot.is_active is True
 
 
+async def test_cmd_start_bot_blocked_by_seasonality(db_session, patch_session_maker):
+    """/start refuses when seasonality blocks the bot (parity with HTTP)."""
+    from app.services.telegram_service import handle_telegram_command
+    from app.services.bot_lifecycle import BotStartBlocked
+
+    user = await _make_user(db_session)
+    await _make_bot(db_session, user, name="SeasonBTC", is_active=False)
+    await _make_telegram_settings(db_session, user)
+
+    with patch(
+        "app.services.bot_lifecycle.activate_bot",
+        new_callable=AsyncMock,
+        side_effect=BotStartBlocked("BTC bots blocked during risk-off mode (Fall)"),
+    ):
+        response = await handle_telegram_command(
+            "123456:ABC-DEF", "987654321", "/start SeasonBTC",
+        )
+    assert "Cannot start" in response
+    assert "seasonality" in response.lower() or "BTC" in response
+
+
 async def test_cmd_stop_bot(db_session, patch_session_maker):
     """/stop <bot_name> stops the named bot."""
     from app.services.telegram_service import handle_telegram_command

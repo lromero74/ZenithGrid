@@ -348,7 +348,7 @@ async def _cmd_pnl(db: AsyncSession, user_id: int) -> str:
 
 
 async def _cmd_start_bot(db: AsyncSession, user_id: int, bot_name: str) -> str:
-    """Start a bot by name."""
+    """Start a bot by name (same seasonality rules as HTTP start)."""
     if not bot_name:
         return "Usage: /start <bot_name>"
 
@@ -362,16 +362,21 @@ async def _cmd_start_bot(db: AsyncSession, user_id: int, bot_name: str) -> str:
     if bot.is_active:
         return f"⏭️ '{bot_name}' is already running."
 
-    bot.is_active = True
-    from app.utils.timeutil import utcnow
-    bot.last_started_at = utcnow()
+    from app.services.bot_lifecycle import BotStartBlocked, activate_bot
+    try:
+        await activate_bot(db, bot)
+    except BotStartBlocked as e:
+        return (
+            f"❌ Cannot start '{bot_name}': {e.reason}. "
+            "Disable seasonality tracking to override."
+        )
     await db.commit()
 
     return f"▶️ Started '{bot_name}'"
 
 
 async def _cmd_stop_bot(db: AsyncSession, user_id: int, bot_name: str) -> str:
-    """Stop a bot by name."""
+    """Stop a bot by name (runtime accumulation + cancel pending)."""
     if not bot_name:
         return "Usage: /stop <bot_name>"
 
@@ -385,32 +390,8 @@ async def _cmd_stop_bot(db: AsyncSession, user_id: int, bot_name: str) -> str:
     if not bot.is_active:
         return f"⏭️ '{bot_name}' is already stopped."
 
-    from app.utils.timeutil import utcnow
-    now = utcnow()
-    if bot.last_started_at is not None:
-        elapsed = (now - bot.last_started_at).total_seconds()
-        bot.total_running_seconds = (bot.total_running_seconds or 0.0) + elapsed
-        bot.last_started_at = None
-
-    bot.is_active = False
-    bot.updated_at = now
-
-    # Parity with HTTP stop_bot: cancel resting limit/post-only orders so they
-    # do not keep filling while the bot is stopped.
-    try:
-        from app.services.exchange_service import get_exchange_client_for_account
-        from app.services.pending_order_cancel import cancel_pending_orders_on_exchange
-        if bot.account_id is not None:
-            exchange = await get_exchange_client_for_account(db, bot.account_id)
-            if exchange is not None:
-                await cancel_pending_orders_on_exchange(
-                    db, exchange, bot_id=bot.id, mark_cancelled=True,
-                )
-    except Exception as e:
-        logger.warning(
-            "Telegram stop: cancel pending orders failed for bot %s: %s", bot.id, e,
-        )
-
+    from app.services.bot_lifecycle import deactivate_bot
+    await deactivate_bot(db, bot, cancel_orders=True, resolve_exchange=True)
     await db.commit()
 
     return f"⏹️ Stopped '{bot_name}'"

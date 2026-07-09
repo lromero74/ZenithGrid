@@ -5,6 +5,15 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.33.8] - 2026-07-09
+
+### Fixed
+- **Telegram and automation bot starts honor seasonality** (same rules as the HTTP Start button). Shared `activate_bot` / `deactivate_bot` helpers keep start/stop parity for runtime stats and order cancel.
+- **Automation stop accumulates running time** and clears `last_started_at` (was only flipping `is_active`).
+- **Bull-flag entries reconcile the real fill** before booking a position, create a base Trade, and fail closed if the fill is unconfirmed (no more inventing size from the request).
+- **Perps TP/SL bracket auto-closes write a Trade row** so history matches manual perps closes.
+- **Seasonality docs clarify disable-only behavior** on mode flips (does not auto-restart bots when they become allowed again).
+
 ## [v3.33.7] - 2026-07-09
 
 ### Fixed

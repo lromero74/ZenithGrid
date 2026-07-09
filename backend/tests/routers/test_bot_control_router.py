@@ -167,7 +167,7 @@ class TestStartBot:
         assert exc_info.value.status_code == 404
 
     @pytest.mark.asyncio
-    @patch("app.bot_routers.bot_control_router.get_seasonality_status", new_callable=AsyncMock)
+    @patch("app.services.season_detector.get_seasonality_status", new_callable=AsyncMock)
     async def test_start_bot_blocked_by_seasonality(self, mock_season, db_session):
         """Failure: seasonality restrictions block bot start with 403."""
         from app.bot_routers.bot_control_router import start_bot
@@ -197,7 +197,7 @@ class TestStartBot:
         assert "Cannot start bot" in exc_info.value.detail
 
     @pytest.mark.asyncio
-    @patch("app.bot_routers.bot_control_router.get_seasonality_status", new_callable=AsyncMock)
+    @patch("app.services.season_detector.get_seasonality_status", new_callable=AsyncMock)
     async def test_start_grid_bot_exempt_from_seasonality(self, mock_season, db_session):
         """Edge case: grid_trading bots are exempt from seasonality restrictions."""
         from app.bot_routers.bot_control_router import start_bot
@@ -787,7 +787,7 @@ class TestCheckSeasonalityAllowsBot:
         assert reason is None
 
     @pytest.mark.asyncio
-    @patch("app.bot_routers.bot_control_router.get_seasonality_status", new_callable=AsyncMock)
+    @patch("app.services.season_detector.get_seasonality_status", new_callable=AsyncMock)
     async def test_usd_bots_blocked_in_risk_off(self, mock_season, db_session):
         """Failure: USD bots blocked when usd_bots_allowed is False."""
         from app.bot_routers.bot_control_router import check_seasonality_allows_bot
