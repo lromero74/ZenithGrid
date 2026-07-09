@@ -628,13 +628,24 @@ async def get_account_balances(
             raise ExchangeUnavailableError(
                 f"No exchange client for account {account.id}"
             )
-        btc_balance = await coinbase.get_btc_balance()
-        eth_balance = await coinbase.get_eth_balance()
-        usd_balance = await coinbase.get_usd_balance()
-        usdc_balance = await coinbase.get_usdc_balance()
-        usdt_balance = await coinbase.get_usdt_balance()
-        current_price = await coinbase.get_current_price()
-        btc_usd_price = await coinbase.get_btc_usd_price()
+        # Independent balance/price reads — fan out to cut ~7 serial RTTs to ~1.
+        (
+            btc_balance,
+            eth_balance,
+            usd_balance,
+            usdc_balance,
+            usdt_balance,
+            current_price,
+            btc_usd_price,
+        ) = await asyncio.gather(
+            coinbase.get_btc_balance(),
+            coinbase.get_eth_balance(),
+            coinbase.get_usd_balance(),
+            coinbase.get_usdc_balance(),
+            coinbase.get_usdt_balance(),
+            coinbase.get_current_price(),
+            coinbase.get_btc_usd_price(),
+        )
 
     # Reserved capital in open positions (by quote currency)
     positions_result = await db.execute(
@@ -940,18 +951,41 @@ async def get_account_portfolio_data(
         }
         return empty
 
-    # Merge each owned live CEX account's own portfolio
+    # Merge each owned live CEX account's own portfolio.
+    # A=1: use the request session (no concurrency hazard).
+    # A>1: isolated sessions per account so gather never shares AsyncSession.
     parts: list = []
-    for acc in live_accounts:
+    if len(live_accounts) == 1:
+        acc = live_accounts[0]
         try:
-            part = await get_cex_portfolio(
+            parts.append(await get_cex_portfolio(
                 acc, db, get_coinbase_for_account, force_fresh=force_fresh,
-            )
-            parts.append(part)
+            ))
         except Exception:
             logger.warning(
                 "User portfolio: skip account %s (%s)", acc.id, acc.name, exc_info=True,
             )
+    else:
+        from app.database import async_session_maker
+
+        async def _fetch_one(acc: Account):
+            async with async_session_maker() as session:
+                return await get_cex_portfolio(
+                    acc, session, get_coinbase_for_account, force_fresh=force_fresh,
+                )
+
+        gathered = await asyncio.gather(
+            *(_fetch_one(acc) for acc in live_accounts),
+            return_exceptions=True,
+        )
+        for acc, part in zip(live_accounts, gathered):
+            if isinstance(part, BaseException):
+                logger.warning(
+                    "User portfolio: skip account %s (%s): %s",
+                    acc.id, acc.name, part, exc_info=part,
+                )
+            else:
+                parts.append(part)
 
     if not parts:
         raise ExchangeUnavailableError(
