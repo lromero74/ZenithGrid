@@ -1073,20 +1073,51 @@ def run_migrations(project_root, dry_run=False):
             )
 
             output = result.stdout.strip() if result.stdout else ''
+            out_l = output.lower()
 
-            # Check if migration was actually applied or already done
-            if 'already exists' in output.lower() or 'already' in output.lower():
+            # Idempotent migrations re-run every deploy. Classify noise so the
+            # log does not look like dozens of fresh schema changes.
+            already_markers = (
+                "already exists",
+                "already applied",
+                "already present",
+                "no-op",
+                "noop",
+                "nothing to do",
+                "nothing to change",
+                "0 columns added",
+                "skipping",
+                "skipped",
+                "no changes",
+            )
+            applied_markers = (
+                "completed successfully",
+                "migration completed",
+                "columns added",
+                "created table",
+                "created index",
+            )
+
+            if not out_l or any(m in out_l for m in already_markers):
+                # Empty stdout from a pure safe_add_column no-op also counts
+                # as already applied (migrations must be idempotent).
                 skip_count += 1
                 print_info(f"  {migration_name}: Already applied")
-            elif 'completed successfully' in output.lower() or 'migration completed' in output.lower():
+            elif any(m in out_l for m in applied_markers) and not any(
+                m in out_l for m in ("0 columns", "0 tables")
+            ):
                 success_count += 1
                 print_success(f"  {migration_name}: Applied")
+                if output:
+                    for line in output.split('\n')[:8]:
+                        if line.strip():
+                            print_info(f"    {line}")
             else:
-                # Migration ran but unclear result
+                # Ran; treat as applied once unless clearly a no-op
                 success_count += 1
                 print_success(f"  {migration_name}: Completed")
                 if output:
-                    for line in output.split('\n'):
+                    for line in output.split('\n')[:8]:
                         if line.strip():
                             print_info(f"    {line}")
 

@@ -26,6 +26,7 @@ from app.services.season_detector import get_seasonality_status, SeasonalityStat
 from app.services.seasonality_service import (
     auto_manage_bots as _auto_manage_bots_logic,
     build_seasonality_response,
+    release_seasonality_paused_bots,
 )
 
 logger = logging.getLogger(__name__)
@@ -210,7 +211,14 @@ async def toggle_seasonality(
             f"disabled {counts['disabled_btc']} BTC bots, {counts['disabled_usd']} USD bots"
         )
     else:
-        logger.info("Seasonality disabled - all bot restrictions removed")
+        # Feature off: re-start bots we auto-paused so restrictions truly lift
+        user_id = current_user.id if scope == "own" else None
+        released = await release_seasonality_paused_bots(db, user_id=user_id)
+        await db.commit()
+        logger.info(
+            "Seasonality disabled - restrictions removed; re-enabled %s paused bot(s)",
+            released.get("enabled", 0),
+        )
 
     # Return current status
     return await get_seasonality(db, current_user)

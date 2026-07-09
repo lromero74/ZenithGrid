@@ -110,6 +110,7 @@ def safe_add_column(conn, table, column_def):
     col_name = column_def.split()[0]
 
     if column_exists(conn, table, col_name):
+        print(f"Already applied: {table}.{col_name} exists")
         return False  # Already exists
 
     cursor = conn.cursor()
@@ -120,8 +121,10 @@ def safe_add_column(conn, table, column_def):
         else:
             cursor.execute(f"ALTER TABLE {table} ADD COLUMN {column_def}")
             conn.commit()
+        print(f"Added column {table}.{col_name}")
     except Exception:
         conn.rollback()
+        print(f"Already applied (or error) on {table}.{col_name}")
         return False  # Already exists or other error
     finally:
         cursor.close()

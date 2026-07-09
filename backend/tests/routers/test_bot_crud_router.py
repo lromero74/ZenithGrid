@@ -683,6 +683,7 @@ class TestCloneBot:
         assert cloned is not None
         assert cloned.check_interval_seconds == 900
         assert cloned.exchange_type == "cex"
+        assert result.check_interval_seconds == 900
 
     @pytest.mark.asyncio
     async def test_clone_nonexistent_bot_returns_404(self, db_session):

@@ -91,6 +91,7 @@ class BotResponse(BaseModel):
     rebalancer_bot_overweight: bool = False  # True when deployed > target + tolerance
     soft_ceiling_effective_max: Optional[int] = None  # Last computed SC deal cap (None = SC disabled or not yet run)
     webhook_token: Optional[str] = None  # TradingView webhook token (None = webhook not enabled)
+    check_interval_seconds: Optional[int] = None  # Seconds between signal checks
 
     model_config = ConfigDict(from_attributes=True)
 
