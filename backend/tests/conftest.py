@@ -8,6 +8,9 @@ Provides reusable fixtures for:
 - Sample model factories
 """
 
+import sys
+from pathlib import Path
+
 import pytest
 from unittest.mock import AsyncMock, MagicMock
 from sqlalchemy.ext.asyncio import (
@@ -15,6 +18,14 @@ from sqlalchemy.ext.asyncio import (
     AsyncSession,
     async_sessionmaker,
 )
+
+# Make the suite runnable from any cwd: `app.*` imports need backend/ on the
+# path, and test_gui_setup.py imports repo-root modules (setup, installer).
+_BACKEND_DIR = Path(__file__).resolve().parents[1]
+_REPO_ROOT = _BACKEND_DIR.parent
+for _p in (str(_BACKEND_DIR), str(_REPO_ROOT)):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
 
 # Note: we intentionally do NOT define a custom `event_loop` fixture.
 # pytest-asyncio (>=0.21) manages the event loop itself; overriding it is

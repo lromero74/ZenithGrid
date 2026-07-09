@@ -253,9 +253,12 @@ class TestGetBalances:
         assert "available_btc" in result
 
     @pytest.mark.asyncio
-    @patch("app.services.portfolio_service.get_coinbase_from_db", new_callable=AsyncMock)
+    @patch(
+        "app.services.portfolio_service.get_exchange_client_for_account",
+        new_callable=AsyncMock,
+    )
     async def test_available_usd_excludes_open_position_spend(
-        self, mock_get_cb, db_session, user_with_live_account
+        self, mock_get_client, db_session, user_with_live_account
     ):
         """Available USD = wallet - pending only; a position's already-spent quote is
         NOT subtracted again (the $12.85-vs-$29.43 bug). Pending buys ARE subtracted."""
@@ -289,7 +292,7 @@ class TestGetBalances:
         fake.get_usdt_balance = AsyncMock(return_value=0.0)
         fake.get_current_price = AsyncMock(return_value=0.035)
         fake.get_btc_usd_price = AsyncMock(return_value=60000.0)
-        mock_get_cb.return_value = fake
+        mock_get_client.return_value = fake
 
         from app.routers.account_router import get_balances
         result = await get_balances(account_id=account.id, db=db_session, current_user=user)
