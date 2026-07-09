@@ -409,5 +409,8 @@ class TestUsdLikeQuotes:
         assert _quote_is_usd_like("USDC")
         assert _quote_is_usd_like("usdt")
         assert _quote_is_usd_like("USD")
+        assert _quote_is_usd_like("DAI")
         assert not _quote_is_usd_like("BTC")
+        assert not _quote_is_usd_like("EUR")
+        assert not _quote_is_usd_like("GBP")
         assert _quote_is_btc("BTC")

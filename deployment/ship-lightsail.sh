@@ -78,13 +78,18 @@ for attempt in {1..12}; do
     for health_target in $health_urls; do
         url=${health_target%|*}
         role=${health_target#*|}
-        response=$(curl -fsS "$url") || { healthy=false; break; }
+        # Quiet curl during startup race — only final failure is noisy
+        response=$(curl -fsS --connect-timeout 2 --max-time 5 "$url" 2>/dev/null) \
+            || { healthy=false; break; }
         echo "$response" | grep -q "\"process_role\":\"$role\"" || { healthy=false; break; }
         output="$output$response\n"
     done
     if [ "$healthy" = true ]; then
         printf "%b" "$output"
         exit 0
+    fi
+    if [ "$attempt" -eq 1 ]; then
+        echo "Waiting for backend health (startup grace)..." >&2
     fi
     sleep 5
 done

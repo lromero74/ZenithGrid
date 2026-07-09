@@ -130,3 +130,75 @@ def safe_add_column(conn, table, column_def):
         cursor.close()
 
     return True
+
+
+def ensure_schema_migrations_table(conn) -> None:
+    """Create the migration ledger table if missing (Postgres + SQLite)."""
+    cursor = conn.cursor()
+    try:
+        if is_postgres():
+            cursor.execute(
+                "CREATE SCHEMA IF NOT EXISTS system"
+            )
+            cursor.execute(
+                """
+                CREATE TABLE IF NOT EXISTS system.schema_migrations (
+                    name TEXT PRIMARY KEY,
+                    applied_at TIMESTAMP NOT NULL DEFAULT NOW()
+                )
+                """
+            )
+            # Least-privilege app role may not need write here — update.py uses
+            # the same DB URL as migrations (often owner/superuser).
+        else:
+            cursor.execute(
+                """
+                CREATE TABLE IF NOT EXISTS schema_migrations (
+                    name TEXT PRIMARY KEY,
+                    applied_at TEXT NOT NULL DEFAULT (datetime('now'))
+                )
+                """
+            )
+        conn.commit()
+    finally:
+        cursor.close()
+
+
+def migration_ledger_has(conn, name: str) -> bool:
+    """True if this migration filename is recorded as applied."""
+    cursor = conn.cursor()
+    try:
+        table = "system.schema_migrations" if is_postgres() else "schema_migrations"
+        if is_postgres():
+            cursor.execute(f"SELECT 1 FROM {table} WHERE name = %s", (name,))
+        else:
+            cursor.execute(f"SELECT 1 FROM {table} WHERE name = ?", (name,))
+        return cursor.fetchone() is not None
+    finally:
+        cursor.close()
+
+
+def migration_ledger_record(conn, name: str) -> None:
+    """Record a successful migration run (idempotent upsert)."""
+    cursor = conn.cursor()
+    try:
+        if is_postgres():
+            cursor.execute(
+                """
+                INSERT INTO system.schema_migrations (name, applied_at)
+                VALUES (%s, NOW())
+                ON CONFLICT (name) DO NOTHING
+                """,
+                (name,),
+            )
+        else:
+            cursor.execute(
+                """
+                INSERT OR IGNORE INTO schema_migrations (name, applied_at)
+                VALUES (?, datetime('now'))
+                """,
+                (name,),
+            )
+        conn.commit()
+    finally:
+        cursor.close()
