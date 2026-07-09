@@ -33,6 +33,7 @@ Usage:
 from __future__ import annotations
 from app.utils.timeutil import utcnow
 
+import asyncio
 import json
 import logging
 from dataclasses import dataclass
@@ -59,6 +60,12 @@ async def log_opinion(**kwargs):
     await _impl(**kwargs)
 
 logger = logging.getLogger(__name__)
+
+# Maximum time (seconds) to wait for a single LLM call including the
+# provider's tool-use loop (up to 4 turns).  A hung provider call would
+# otherwise hold the per-pair DB session open forever, exhausting the
+# connection pool and freezing the entire trading monitor loop.
+LLM_CALL_TIMEOUT_SECONDS = 90
 
 
 def _tools_module():
@@ -409,12 +416,15 @@ class AISpotOpinionEvaluator:
         try:
             provider = get_provider(ai_model, api_key=api_key, model=model_override)
             max_turns = 4 if schemas else 1
-            text, tool_calls, usage = await provider.call_with_tools(
-                system=None,
-                user=prompt,
-                tools=schemas,
-                tool_ctx=tool_ctx,
-                max_turns=max_turns,
+            text, tool_calls, usage = await asyncio.wait_for(
+                provider.call_with_tools(
+                    system=None,
+                    user=prompt,
+                    tools=schemas,
+                    tool_ctx=tool_ctx,
+                    max_turns=max_turns,
+                ),
+                timeout=LLM_CALL_TIMEOUT_SECONDS,
             )
             signal, confidence, reasoning, doubling_score = self._parse_llm_response(text)
             model_used = getattr(provider, "model", None) or model_override
@@ -431,6 +441,11 @@ class AISpotOpinionEvaluator:
                 "doubling_probability_score": doubling_score,
             }
             return signal, confidence, reasoning, tool_calls, usage_meta
+        except asyncio.TimeoutError:
+            logger.error(
+                f"LLM call timed out after {LLM_CALL_TIMEOUT_SECONDS}s ({ai_model})"
+            )
+            return "hold", 0, f"LLM timed out after {LLM_CALL_TIMEOUT_SECONDS}s", [], empty_usage
         except Exception as e:
             logger.error(f"Error calling LLM ({ai_model}): {e}")
             return "hold", 0, f"LLM error: {str(e)}", [], empty_usage

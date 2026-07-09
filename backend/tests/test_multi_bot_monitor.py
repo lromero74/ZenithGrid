@@ -897,6 +897,45 @@ class TestConcurrentPairProcessing:
         assert result.get("ETH-BTC", {}).get("action") == "none"
         assert result.get("SOL-BTC", {}).get("action") == "none"
 
+    @pytest.mark.asyncio
+    async def test_hung_pair_times_out_does_not_block_others(self, db_session):
+        """A pair task that hangs must time out and let other pairs complete."""
+        pairs = ["ETH-BTC", "HANG-BTC", "SOL-BTC"]
+        monitor = MultiBotMonitor(exchange=_make_exchange())
+        bot = _make_bot(product_ids=pairs, strategy_config={"max_concurrent_deals": 5})
+
+        mock_result = MagicMock()
+        mock_result.scalars.return_value.all.return_value = []
+        db_session.execute = AsyncMock(return_value=mock_result)
+
+        mock_strategy = MagicMock(spec=[])
+
+        # Use a real event (asyncio.Event) to simulate a hang that never sets,
+        # so the wait_for timeout fires.  We can't use asyncio.sleep because
+        # it's patched to a no-op in this test.
+        hang_event = asyncio.Event()
+
+        async def fake_pair(monitor_self, db, bot_, product_id, **kwargs):
+            if product_id == "HANG-BTC":
+                await hang_event.wait()  # never set — hangs forever
+            return {"action": "none", "pair": product_id}
+
+        with patch("app.multi_bot_monitor.PAIR_TASK_TIMEOUT_SECONDS", 0.5), \
+             patch("app.multi_bot_monitor.StrategyRegistry.get_strategy", return_value=mock_strategy), \
+             patch("app.multi_bot_monitor._process_bot_pair", side_effect=fake_pair), \
+             patch("app.multi_bot_monitor.asyncio.sleep", new_callable=AsyncMock), \
+             patch("app.multi_bot_monitor.async_session_maker") as mock_session_maker:
+            mock_session_maker.return_value.__aenter__ = AsyncMock(return_value=db_session)
+            mock_session_maker.return_value.__aexit__ = AsyncMock(return_value=False)
+
+            result = await monitor.process_bot(db_session, bot)
+
+        # Hung pair must return an error (timeout), not block forever
+        assert "error" in result.get("HANG-BTC", {})
+        assert "timed out" in result["HANG-BTC"]["error"]
+        assert result.get("ETH-BTC", {}).get("action") == "none"
+        assert result.get("SOL-BTC", {}).get("action") == "none"
+
 
 # ===========================================================================
 # Class: TestCleanupCaches

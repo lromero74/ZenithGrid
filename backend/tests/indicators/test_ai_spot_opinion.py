@@ -11,6 +11,7 @@ Covers:
 - Error handling for bad AI responses
 """
 
+import asyncio
 import json
 from app.utils.timeutil import utcnow
 import importlib
@@ -321,6 +322,16 @@ def _mock_provider_raising(exc):
     return provider
 
 
+def _mock_provider_hanging():
+    """Build a mock provider whose call_with_tools never completes."""
+    async def _hang_forever(*args, **kwargs):
+        await asyncio.sleep(3600)  # 1 hour — effectively forever for the test
+    provider = MagicMock()
+    provider.model = "claude-opus-4-7"
+    provider.call_with_tools = AsyncMock(side_effect=_hang_forever)
+    return provider
+
+
 class TestCallLLM:
     """Tests for _call_llm dispatch and response parsing via the provider adapter."""
 
@@ -463,6 +474,23 @@ class TestCallLLM:
                 )
         assert signal == "hold"
         assert confidence == 0
+
+    @pytest.mark.asyncio
+    async def test_llm_timeout_returns_hold(self):
+        """A hung LLM call must time out and return hold, not hang forever."""
+        evaluator = AISpotOpinionEvaluator()
+
+        # Patch the module-level timeout to 0.5s so the test runs fast.
+        with patch.object(_mod, "LLM_CALL_TIMEOUT_SECONDS", 0.5):
+            with patch("app.indicators.ai_providers.get_provider",
+                       return_value=_mock_provider_hanging()):
+                with patch(_API_KEY_PATCH, new_callable=AsyncMock, return_value="sk-test"):
+                    signal, confidence, reasoning, _, _ = await evaluator._call_llm(
+                        db=MagicMock(), user_id=1, ai_model="claude", prompt="p",
+                    )
+        assert signal == "hold"
+        assert confidence == 0
+        assert "timed out" in reasoning.lower()
 
 
 # ---------------------------------------------------------------------------
