@@ -863,64 +863,65 @@ class MultiBotMonitor:
 
         Designed to run as a concurrent task — each invocation gets its own
         DB session and sets the exchange client via contextvars so that
-        self.exchange returns the correct client for this bot.
+        self.exchange returns the correct client for this bot. The caller
+        owns bot-concurrency semaphore acquisition so queued bots do not burn
+        their processing timeout before they start.
         """
-        async with self._bot_semaphore:
-            async with async_session_maker() as db:
-                try:
-                    # Re-fetch bot in this task's session. The scheduler's parent
-                    # session is intentionally closed before concurrent work starts.
-                    result = await db.execute(select(Bot).where(Bot.id == bot_id))
-                    local_bot = result.scalar_one_or_none()
-                    if not local_bot:
-                        logger.warning(f"Bot {bot_id} not found in DB")
-                        return
+        async with async_session_maker() as db:
+            try:
+                # Re-fetch bot in this task's session. The scheduler's parent
+                # session is intentionally closed before concurrent work starts.
+                result = await db.execute(select(Bot).where(Bot.id == bot_id))
+                local_bot = result.scalar_one_or_none()
+                if not local_bot:
+                    logger.warning(f"Bot {bot_id} not found in DB")
+                    return
 
-                    # Get exchange client for this bot (per-user/per-account)
-                    exchange = await self.get_exchange_for_bot(db, local_bot)
-                    if not exchange:
-                        logger.warning(
-                            f"No exchange client for bot {local_bot.name}"
-                            f" (account_id={local_bot.account_id})"
-                        )
-                        return
-
-                    # Set exchange in task-local context (each asyncio.Task gets its own copy)
-                    _ctx_exchange.set(exchange)
-
-                    # Set per-task slippage simulation flag for paper trading
-                    simulate_slippage_ctx.set(
-                        (local_bot.strategy_config or {}).get('simulate_slippage', False)
+                # Get exchange client for this bot (per-user/per-account)
+                exchange = await self.get_exchange_for_bot(db, local_bot)
+                if not exchange:
+                    logger.warning(
+                        f"No exchange client for bot {local_bot.name}"
+                        f" (account_id={local_bot.account_id})"
                     )
+                    return
 
-                    # Tag any real-money order placed during this bot's run with
-                    # the initiating subsystem (consumed by realmoney_audit).
-                    set_subsystem(f"bot:{local_bot.strategy_type}:{local_bot.id}")
+                # Set exchange in task-local context (each asyncio.Task gets its own copy)
+                _ctx_exchange.set(exchange)
 
-                    # Update timestamp BEFORE processing to prevent race condition
-                    local_bot.last_signal_check = utcnow()
-                    if needs_ai_analysis:
-                        local_bot.last_ai_check = utcnow()
-                    await db.commit()
+                # Set per-task slippage simulation flag for paper trading
+                simulate_slippage_ctx.set(
+                    (local_bot.strategy_config or {}).get('simulate_slippage', False)
+                )
 
-                    logger.debug(f"Calling process_bot for {local_bot.name} (AI: {needs_ai_analysis})...")
-                    await self.process_bot(db, local_bot, skip_ai_analysis=not needs_ai_analysis)
-                    logger.debug(f"Finished processing {local_bot.name}")
+                # Tag any real-money order placed during this bot's run with
+                # the initiating subsystem (consumed by realmoney_audit).
+                set_subsystem(f"bot:{local_bot.strategy_type}:{local_bot.id}")
 
-                    # Calculate and store next check time (aligned to candle boundaries)
-                    if bot_check_interval is None:
-                        bot_check_interval = calculate_bot_check_interval(local_bot.strategy_config or {})
-                    current_timestamp = int(utcnow().timestamp())
-                    next_check_timestamp = next_check_time_aligned(bot_check_interval, current_timestamp)
-                    self._bot_next_check[bot_id] = next_check_timestamp
-                    next_check_in = next_check_timestamp - current_timestamp
-                    logger.debug(
-                        f"📅 {local_bot.name}: Next check in {next_check_in}s "
-                        f"(interval: {bot_check_interval}s, aligned to candle close)"
-                    )
+                # Update timestamp BEFORE processing to prevent race condition
+                local_bot.last_signal_check = utcnow()
+                if needs_ai_analysis:
+                    local_bot.last_ai_check = utcnow()
+                await db.commit()
 
-                except Exception as e:
-                    logger.error(f"Error processing bot {bot_name}: {e}", exc_info=True)
+                logger.debug(f"Calling process_bot for {local_bot.name} (AI: {needs_ai_analysis})...")
+                await self.process_bot(db, local_bot, skip_ai_analysis=not needs_ai_analysis)
+                logger.debug(f"Finished processing {local_bot.name}")
+
+                # Calculate and store next check time (aligned to candle boundaries)
+                if bot_check_interval is None:
+                    bot_check_interval = calculate_bot_check_interval(local_bot.strategy_config or {})
+                current_timestamp = int(utcnow().timestamp())
+                next_check_timestamp = next_check_time_aligned(bot_check_interval, current_timestamp)
+                self._bot_next_check[bot_id] = next_check_timestamp
+                next_check_in = next_check_timestamp - current_timestamp
+                logger.debug(
+                    f"📅 {local_bot.name}: Next check in {next_check_in}s "
+                    f"(interval: {bot_check_interval}s, aligned to candle close)"
+                )
+
+            except Exception as e:
+                logger.error(f"Error processing bot {bot_name}: {e}", exc_info=True)
 
     async def monitor_loop(self):
         """Main monitoring loop for all active bots"""
@@ -1045,19 +1046,20 @@ class MultiBotMonitor:
                     )
 
                     async def _run_bot_task(bot_id, bot_name, needs_ai, bot_check_interval):
-                        try:
-                            await asyncio.wait_for(
-                                self._process_single_bot(
-                                    bot_id, bot_name, needs_ai,
-                                    bot_check_interval=bot_check_interval,
-                                ),
-                                timeout=BOT_TASK_TIMEOUT_SECONDS,
-                            )
-                        except asyncio.TimeoutError:
-                            logger.warning(
-                                f"⏱ Bot task timed out after {BOT_TASK_TIMEOUT_SECONDS}s: "
-                                f"bot-{bot_id}-{bot_name}"
-                            )
+                        async with self._bot_semaphore:
+                            try:
+                                await asyncio.wait_for(
+                                    self._process_single_bot(
+                                        bot_id, bot_name, needs_ai,
+                                        bot_check_interval=bot_check_interval,
+                                    ),
+                                    timeout=BOT_TASK_TIMEOUT_SECONDS,
+                                )
+                            except asyncio.TimeoutError:
+                                logger.warning(
+                                    f"⏱ Bot task timed out after {BOT_TASK_TIMEOUT_SECONDS}s: "
+                                    f"bot-{bot_id}-{bot_name}"
+                                )
 
                     tasks = [
                         asyncio.create_task(
