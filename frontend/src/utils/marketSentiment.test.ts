@@ -2,6 +2,7 @@ import {
   getFearGreedColor,
   formatDebt,
   calculateDebtMilestone,
+  resolveDistinctDebtMilestones,
   formatDebtCountdown,
   formatExtendedCountdown,
   calculateHalvingCountdown,
@@ -96,6 +97,50 @@ describe('calculateDebtMilestone', () => {
     const result = calculateDebtMilestone(36_500_000_000_000, 100_000, 5)
     // Next 5-trillion milestone above 36.5T is 40T
     expect(result.milestone).toBe(40_000_000_000_000)
+  })
+})
+
+// ── resolveDistinctDebtMilestones ────────────────────────────────────
+
+describe('resolveDistinctDebtMilestones', () => {
+  test('when 1T and 5T land on the same amount, 5T advances to next 5T step', () => {
+    // $39.415T — next 1T is $40T and next 5T is also $40T (same projection).
+    // 5T row must show $45T (the next-next 5T threshold), not another $40T.
+    const debt = 39_415_013_322_958
+    const rate = 270_522
+    const { m1T, m5T } = resolveDistinctDebtMilestones(debt, rate)
+
+    expect(m1T.milestone).toBe(40_000_000_000_000)
+    expect(m5T.milestone).toBe(45_000_000_000_000)
+    expect(m5T.milestone).not.toBe(m1T.milestone)
+    // Countdown to $45T must be longer than countdown to $40T
+    expect(m5T.secondsUntil).toBeGreaterThan(m1T.secondsUntil)
+    // Seconds should be computed from current debt, not from past the $40T mark
+    const expected45 = (45_000_000_000_000 - debt) / rate
+    expect(m5T.secondsUntil).toBeCloseTo(expected45, 0)
+  })
+
+  test('when 1T and 5T already differ, leave 5T alone', () => {
+    // $40.1T — next 1T is $41T, next 5T is $45T (already distinct)
+    const { m1T, m5T } = resolveDistinctDebtMilestones(40_100_000_000_000, 100_000)
+    expect(m1T.milestone).toBe(41_000_000_000_000)
+    expect(m5T.milestone).toBe(45_000_000_000_000)
+  })
+
+  test('near $36.2T: 1T=$37T, 5T=$40T (no collision)', () => {
+    const { m1T, m5T } = resolveDistinctDebtMilestones(36_200_000_000_000, 100_000)
+    expect(m1T.milestone).toBe(37_000_000_000_000)
+    expect(m5T.milestone).toBe(40_000_000_000_000)
+  })
+
+  test('decreasing debt: collision advances 5T one step lower', () => {
+    // $40.1T decreasing — next 1T is $40T, next 5T is also $40T
+    const debt = 40_100_000_000_000
+    const rate = -100_000
+    const { m1T, m5T } = resolveDistinctDebtMilestones(debt, rate)
+    expect(m1T.milestone).toBe(40_000_000_000_000)
+    expect(m5T.milestone).toBe(35_000_000_000_000)
+    expect(m5T.secondsUntil).toBeGreaterThan(m1T.secondsUntil)
   })
 })
 
