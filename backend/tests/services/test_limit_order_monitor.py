@@ -197,6 +197,147 @@ class TestCheckAllPendingLimitOrders:
         assert sessions == []
 
     @pytest.mark.asyncio
+    async def test_scoped_path_polls_multiple_orders_in_parallel(self):
+        """Multiple pending limit closes → N get_order calls; poll overlap > 1."""
+        import asyncio
+        from app.services import limit_order_monitor as lom
+        from app.services.limit_order_monitor import check_all_pending_limit_orders
+
+        class SessionCtx:
+            def __init__(self, session):
+                self.session = session
+
+            async def __aenter__(self):
+                return self.session
+
+            async def __aexit__(self, *_args):
+                return False
+
+        # (position_id, account_id, order_id, base_amount, limit_price)
+        rows = [
+            (1, 10, "order-a", 1.0, 0.01),
+            (2, 10, "order-b", 2.0, 0.02),
+            (3, 10, "order-c", 3.0, 0.03),
+        ]
+        snapshot_result = MagicMock()
+        snapshot_result.all.return_value = rows
+        read_session = MagicMock()
+        read_session.execute = AsyncMock(return_value=snapshot_result)
+        client_session = MagicMock()
+        sessions = [SessionCtx(read_session), SessionCtx(client_session)]
+
+        def session_maker():
+            return sessions.pop(0)
+
+        in_flight = 0
+        max_in_flight = 0
+        lock = asyncio.Lock()
+
+        async def _get_order(order_id):
+            nonlocal in_flight, max_in_flight
+            async with lock:
+                in_flight += 1
+                max_in_flight = max(max_in_flight, in_flight)
+            await asyncio.sleep(0.05)
+            async with lock:
+                in_flight -= 1
+            return {"status": "OPEN", "filled_size": "0", "filled_value": "0"}
+
+        exchange = AsyncMock()
+        exchange.get_order = AsyncMock(side_effect=_get_order)
+
+        with patch.object(lom, "get_exchange_client_for_account", AsyncMock(return_value=exchange)), \
+             patch.object(lom, "_apply_polled_limit_order", new_callable=AsyncMock) as apply_polled:
+            await check_all_pending_limit_orders(session_maker=session_maker)
+
+        assert exchange.get_order.await_count == 3
+        assert apply_polled.await_count == 3
+        assert max_in_flight > 1, "expected concurrent get_order polls under semaphore"
+
+    @pytest.mark.asyncio
+    async def test_scoped_path_one_get_order_failure_still_applies_others(self):
+        """One exchange poll failure must not block apply for successful polls."""
+        from app.services import limit_order_monitor as lom
+        from app.services.limit_order_monitor import check_all_pending_limit_orders
+
+        class SessionCtx:
+            def __init__(self, session):
+                self.session = session
+
+            async def __aenter__(self):
+                return self.session
+
+            async def __aexit__(self, *_args):
+                return False
+
+        rows = [
+            (1, 10, "order-ok", 1.0, 0.01),
+            (2, 10, "order-bad", 2.0, 0.02),
+            (3, 10, "order-ok2", 3.0, 0.03),
+        ]
+        snapshot_result = MagicMock()
+        snapshot_result.all.return_value = rows
+        read_session = MagicMock()
+        read_session.execute = AsyncMock(return_value=snapshot_result)
+        sessions = [SessionCtx(read_session), SessionCtx(MagicMock())]
+
+        def session_maker():
+            return sessions.pop(0)
+
+        async def _get_order(order_id):
+            if order_id == "order-bad":
+                raise RuntimeError("exchange down")
+            return {"status": "OPEN", "filled_size": "0", "filled_value": "0"}
+
+        exchange = AsyncMock()
+        exchange.get_order = AsyncMock(side_effect=_get_order)
+
+        with patch.object(lom, "get_exchange_client_for_account", AsyncMock(return_value=exchange)), \
+             patch.object(lom, "_apply_polled_limit_order", new_callable=AsyncMock) as apply_polled:
+            await check_all_pending_limit_orders(session_maker=session_maker)
+
+        applied_ids = {call.args[1].order_id for call in apply_polled.await_args_list}
+        assert applied_ids == {"order-ok", "order-ok2"}
+
+    @pytest.mark.asyncio
+    async def test_scoped_path_paper_orders_skip_exchange_get_order(self):
+        """paper-* limit closes synthesize fill data without exchange.get_order."""
+        from app.services import limit_order_monitor as lom
+        from app.services.limit_order_monitor import check_all_pending_limit_orders
+
+        class SessionCtx:
+            def __init__(self, session):
+                self.session = session
+
+            async def __aenter__(self):
+                return self.session
+
+            async def __aexit__(self, *_args):
+                return False
+
+        rows = [(1, 10, "paper-xyz", 5.0, 0.002)]
+        snapshot_result = MagicMock()
+        snapshot_result.all.return_value = rows
+        read_session = MagicMock()
+        read_session.execute = AsyncMock(return_value=snapshot_result)
+        sessions = [SessionCtx(read_session), SessionCtx(MagicMock())]
+
+        def session_maker():
+            return sessions.pop(0)
+
+        exchange = AsyncMock()
+        exchange.get_order = AsyncMock()
+
+        with patch.object(lom, "get_exchange_client_for_account", AsyncMock(return_value=exchange)), \
+             patch.object(lom, "_apply_polled_limit_order", new_callable=AsyncMock) as apply_polled:
+            await check_all_pending_limit_orders(session_maker=session_maker)
+
+        exchange.get_order.assert_not_awaited()
+        apply_polled.assert_awaited_once()
+        order_data = apply_polled.await_args.args[3]
+        assert order_data["status"] == "FILLED"
+
+    @pytest.mark.asyncio
     async def test_apply_polled_limit_order_refreshes_paper_exchange_in_write_session(self):
         """Paper clients hold DB session refs, so write phase must re-resolve them."""
         from app.services import limit_order_monitor as lom

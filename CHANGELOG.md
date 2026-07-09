@@ -5,6 +5,19 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.33.17] - 2026-07-09
+
+### Changed
+- **Faster limit-close and safety-order monitoring:** exchange status polls run concurrently (capped) instead of one-by-one, so cycles stay short when many orders are open.
+- **Faster multi-account portfolio load:** owned CEX accounts are fetched in parallel (each with its own DB session).
+- **Faster account balances:** independent wallet and price reads fan out together instead of seven serial exchange calls.
+- Limit-order monitor logs cycle timing (`n_orders`, poll/apply ms) for ops visibility.
+
+### Added
+- `ORDER_STATUS_POLL_CONCURRENCY` constant (default 8; set to 1 for serial fallback).
+- Performance analysis report: `docs/performance-analysis-2026-07-09.md`.
+- PRP: `docs/PRPs/performance-hot-paths.md`.
+
 ## [v3.33.16] - 2026-07-09
 
 ### Fixed

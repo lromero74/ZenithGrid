@@ -14,6 +14,7 @@ keyed off ``PendingOrder.filled_base_amount``, so partial fills accumulate
 correctly and re-runs never double-apply.
 """
 
+import asyncio
 import logging
 from dataclasses import dataclass
 from typing import Any, Dict, List, Tuple
@@ -21,6 +22,7 @@ from typing import Any, Dict, List, Tuple
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.constants import ORDER_STATUS_POLL_CONCURRENCY
 from app.models import PendingOrder, Position
 from app.services.exchange_service import get_exchange_client_for_account
 from app.utils.timeutil import utcnow
@@ -137,9 +139,27 @@ async def _check_all_pending_safety_orders_scoped(session_maker) -> None:
                     f"skipping {len(items)} pending safety order(s) this cycle"
                 )
                 continue
-            for snapshot in items:
+
+            # Parallel exchange polls (bounded); sequential DB apply for session safety.
+            sem = asyncio.Semaphore(ORDER_STATUS_POLL_CONCURRENCY)
+
+            async def _poll_one(snapshot: PendingSafetyOrderSnapshot):
+                async with sem:
+                    return snapshot, await _poll_safety_order_without_db(exchange, snapshot)
+
+            poll_results = await asyncio.gather(
+                *(_poll_one(s) for s in items),
+                return_exceptions=True,
+            )
+            for item in poll_results:
+                if isinstance(item, BaseException):
+                    logger.error(
+                        "Error polling safety order for account %s: %s",
+                        account_id, item, exc_info=item,
+                    )
+                    continue
+                snapshot, order_data = item
                 try:
-                    order_data = await _poll_safety_order_without_db(exchange, snapshot)
                     await _apply_polled_safety_order(session_maker, snapshot, exchange, order_data)
                 except Exception as e:
                     logger.error(
