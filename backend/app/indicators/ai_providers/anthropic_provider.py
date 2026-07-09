@@ -33,7 +33,7 @@ def translate_schema(tools: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
 
 class AnthropicProvider:
     name = "claude"
-    model = "claude-sonnet-4-20250514"
+    model = "claude-sonnet-4-5-20250929"
 
     def __init__(self, api_key: str, model: Optional[str] = None):
         if not api_key:

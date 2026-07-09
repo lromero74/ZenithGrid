@@ -64,6 +64,19 @@ from app.utils.candle_utils import (
 
 logger = logging.getLogger(__name__)
 
+# Maximum time (seconds) to wait for a single pair-processing task.
+# A hung pair (e.g. slow exchange API) would otherwise hold its DB session
+# open forever, eventually exhausting the connection pool and freezing
+# the entire monitor loop.  The LLM call inside has its own 90s timeout;
+# this 120s budget covers the pair task as a whole (candles + indicators
+# + LLM + trade execution).
+PAIR_TASK_TIMEOUT_SECONDS = 120
+
+# Maximum time (seconds) to wait for a single bot-processing task.
+# Guards against a bot stuck on exchange client setup or DB queries
+# before pair processing even begins.
+BOT_TASK_TIMEOUT_SECONDS = 300
+
 # Module-level reference to the active monitor instance (set in __init__)
 _active_monitor_instance: Optional["MultiBotMonitor"] = None
 
@@ -735,11 +748,19 @@ class MultiBotMonitor:
                     async with pair_semaphore:
                         async with async_session_maker() as pair_db:
                             try:
-                                result = await _process_bot_pair(
-                                    self, pair_db, bot, product_id,
-                                    skip_ai_analysis=skip_ai_analysis,
-                                    open_positions_count=open_count,
+                                result = await asyncio.wait_for(
+                                    _process_bot_pair(
+                                        self, pair_db, bot, product_id,
+                                        skip_ai_analysis=skip_ai_analysis,
+                                        open_positions_count=open_count,
+                                    ),
+                                    timeout=PAIR_TASK_TIMEOUT_SECONDS,
                                 )
+                            except asyncio.TimeoutError:
+                                logger.warning(
+                                    f"  ⏱ Pair task timed out after {PAIR_TASK_TIMEOUT_SECONDS}s: {product_id}"
+                                )
+                                result = {"error": f"pair task timed out after {PAIR_TASK_TIMEOUT_SECONDS}s"}
                             except Exception as e:
                                 logger.error(f"  Error processing {product_id}: {e}")
                                 result = {"error": str(e)}
@@ -1017,11 +1038,26 @@ class MultiBotMonitor:
                         f"Processing {len(bots_to_process)} bot(s) concurrently "
                         f"(max {self._bot_concurrency} parallel)"
                     )
+
+                    async def _run_bot_task(bot_id, bot_name, needs_ai, bot_check_interval):
+                        try:
+                            await asyncio.wait_for(
+                                self._process_single_bot(
+                                    bot_id, bot_name, needs_ai,
+                                    bot_check_interval=bot_check_interval,
+                                ),
+                                timeout=BOT_TASK_TIMEOUT_SECONDS,
+                            )
+                        except asyncio.TimeoutError:
+                            logger.warning(
+                                f"⏱ Bot task timed out after {BOT_TASK_TIMEOUT_SECONDS}s: "
+                                f"bot-{bot_id}-{bot_name}"
+                            )
+
                     tasks = [
                         asyncio.create_task(
-                            self._process_single_bot(
-                                bot_id, bot_name, needs_ai,
-                                bot_check_interval=bot_check_interval,
+                            _run_bot_task(
+                                bot_id, bot_name, needs_ai, bot_check_interval,
                             ),
                             name=f"bot-{bot_id}-{bot_name}"
                         )

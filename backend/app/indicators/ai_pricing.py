@@ -25,6 +25,7 @@ MODEL_PRICING: Dict[str, Tuple[float, float]] = {
     "claude-opus-4-1": (15.00, 75.00),
     "claude-opus-4": (15.00, 75.00),
     "claude-sonnet-4-5": (3.00, 15.00),
+    "claude-sonnet-4-5-20250929": (3.00, 15.00),
     "claude-sonnet-4-20250514": (3.00, 15.00),
     "claude-sonnet-4": (3.00, 15.00),
     "claude-haiku-4-5": (1.00, 5.00),

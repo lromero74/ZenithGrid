@@ -5,6 +5,16 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.33.21] - 2026-07-09
+
+### Fixed
+- **Trading monitor freeze from DB pool exhaustion** — a hung LLM call (no timeout) would hold its per-pair DB session open forever, eventually exhausting the PostgreSQL connection pool and freezing the entire trading monitor loop. Root cause: `provider.call_with_tools()` in `_call_llm()` had no timeout; if the AI provider hung (network, 404 retry loop, deprecated model), the `asyncio.gather()` for pair/bot tasks never completed, leaking sessions as "idle in transaction" until the pool was full. Three layers of timeout now prevent this:
+  - LLM call: 90s `asyncio.wait_for` in `_call_llm()` (ai_spot_opinion.py)
+  - Per-pair task: 120s `asyncio.wait_for` in `process_bot()` (multi_bot_monitor.py)
+  - Per-bot task: 300s `asyncio.wait_for` in `monitor_loop()` (multi_bot_monitor.py)
+  - PostgreSQL safety net: `idle_in_transaction_session_timeout = 15min` set both globally (ALTER SYSTEM) and per-connection (asyncpg `server_settings`) so stuck sessions auto-rollback even if all asyncio timeouts are somehow bypassed.
+- **Deprecated Claude model ID** — `AnthropicProvider` and `coin_review_service` default model updated from `claude-sonnet-4-20250514` (404 not found at Anthropic) to `claude-sonnet-4-5-20250929` (current). Pricing table updated with the new model ID.
+
 ## [v3.33.20] - 2026-07-09
 
 ### Added

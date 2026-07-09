@@ -15,6 +15,10 @@ _process_role = os.environ.get("PROCESS_ROLE", "combined").lower()
 _pg_server_settings = {
     "search_path": "auth,trading,reporting,social,content,system,public",
     "application_name": f"zenithgrid-{_process_role}",
+    # Per-session safety net: auto-rollback any connection stuck in an
+    # idle transaction for more than 15 minutes.  Mirrors the server-level
+    # ALTER SYSTEM setting so it survives a PG config reset.
+    "idle_in_transaction_session_timeout": "900000",  # 15 min in ms
 }
 _sqlite_schema_translate_map = {s: None for s in ("auth", "trading", "reporting", "social", "content", "system")}
 
