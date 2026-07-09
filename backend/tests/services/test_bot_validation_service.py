@@ -11,8 +11,9 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from app.exceptions import ValidationError
 
 from app.services.bot_validation_service import (
-    validate_quote_currency,
+    apply_quote_currency_to_strategy_config,
     auto_correct_market_focus,
+    validate_quote_currency,
     validate_strategy_config_bounds,
 )
 from app.strategies import StrategyDefinition, StrategyParameter, StrategyRegistry
@@ -148,6 +149,33 @@ class TestValidateQuoteCurrency:
         with pytest.raises(ValidationError) as exc_info:
             validate_quote_currency(["ETH-BTC", "SOL-USD", "ADA-USDC"])
         assert exc_info.value.status_code == 400
+
+    def test_normalizes_quote_currency_to_uppercase(self):
+        """Happy path: lower-case product IDs still derive an upper-case quote."""
+        result = validate_quote_currency(["btc-usd", "eth-usd"])
+        assert result == "USD"
+
+
+class TestApplyQuoteCurrencyToStrategyConfig:
+    """Tests for apply_quote_currency_to_strategy_config()."""
+
+    def test_sets_quote_currency_from_pairs(self):
+        """Happy path: derived quote overwrites stale config quote."""
+        config = {"quote_currency": "USDC", "max_concurrent_deals": 10}
+
+        result = apply_quote_currency_to_strategy_config(config, "USD")
+
+        assert result["quote_currency"] == "USD"
+        assert result["max_concurrent_deals"] == 10
+
+    def test_returns_copy_without_quote_when_no_quote(self):
+        """Edge case: no configured pairs leaves config otherwise unchanged."""
+        config = {"max_concurrent_deals": 10}
+
+        result = apply_quote_currency_to_strategy_config(config, None)
+
+        assert result == config
+        assert result is not config
 
 
 # ---------------------------------------------------------------------------

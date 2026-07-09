@@ -128,6 +128,87 @@ class TestMultiBotMonitorInit:
 
 
 # ===========================================================================
+# Class: TestPairSlicing
+# ===========================================================================
+
+
+class TestPairSlicing:
+    """Tests for fair pair slicing of wide scanner bots."""
+
+    def test_slice_new_entry_pairs_limits_wide_bot_and_advances_cursor(self):
+        monitor = MultiBotMonitor()
+        pairs = [f"COIN{i}-USD" for i in range(100)]
+
+        first, first_meta = monitor._slice_new_entry_pairs(
+            bot_id=47,
+            trading_pairs=pairs,
+            pairs_with_positions=set(),
+            max_new_pairs=24,
+        )
+        second, second_meta = monitor._slice_new_entry_pairs(
+            bot_id=47,
+            trading_pairs=pairs,
+            pairs_with_positions=set(),
+            max_new_pairs=24,
+        )
+
+        assert first == pairs[:24]
+        assert first_meta["pairs_deferred"] == 76
+        assert first_meta["cursor_next"] == 24
+        assert second == pairs[24:48]
+        assert second_meta["pairs_deferred"] == 76
+        assert second_meta["cursor_next"] == 48
+
+    def test_slice_new_entry_pairs_wraps_cursor(self):
+        monitor = MultiBotMonitor()
+        pairs = [f"COIN{i}-USD" for i in range(10)]
+
+        first, first_meta = monitor._slice_new_entry_pairs(
+            bot_id=47,
+            trading_pairs=pairs,
+            pairs_with_positions=set(),
+            max_new_pairs=4,
+        )
+        second, second_meta = monitor._slice_new_entry_pairs(
+            bot_id=47,
+            trading_pairs=pairs,
+            pairs_with_positions=set(),
+            max_new_pairs=4,
+        )
+        third, third_meta = monitor._slice_new_entry_pairs(
+            bot_id=47,
+            trading_pairs=pairs,
+            pairs_with_positions=set(),
+            max_new_pairs=4,
+        )
+
+        assert first == pairs[0:4]
+        assert second == pairs[4:8]
+        assert third == pairs[8:10]
+        assert first_meta["cursor_next"] == 4
+        assert second_meta["cursor_next"] == 8
+        assert third_meta["cursor_next"] == 0
+
+    def test_slice_new_entry_pairs_always_includes_open_position_pairs(self):
+        monitor = MultiBotMonitor()
+        pairs = [f"COIN{i}-USD" for i in range(100)]
+        open_pairs = {"COIN50-USD", "COIN99-USD"}
+
+        result, meta = monitor._slice_new_entry_pairs(
+            bot_id=47,
+            trading_pairs=pairs,
+            pairs_with_positions=open_pairs,
+            max_new_pairs=5,
+        )
+
+        assert result[:2] == [pairs[50], pairs[99]]
+        assert result[2:] == pairs[:5]
+        assert len(result) == 7
+        assert meta["open_position_pairs"] == 2
+        assert meta["new_pairs_processed"] == 5
+
+
+# ===========================================================================
 # Class: TestClearMonitorExchangeCache
 # ===========================================================================
 
@@ -485,6 +566,49 @@ class TestProcessBot:
 
         mock_pair.assert_called_once()
         assert "ETH-BTC" in result
+
+    @pytest.mark.asyncio
+    async def test_wide_bot_processes_only_pair_slice_per_cycle(self, db_session):
+        """Wide scanner bots yield after a bounded pair slice."""
+        monitor = MultiBotMonitor(exchange=_make_exchange())
+        product_ids = [f"COIN{i}-USD" for i in range(60)]
+        bot = _make_bot(product_ids=product_ids, strategy_config={"max_concurrent_deals": 100})
+
+        mock_strategy = MagicMock(spec=[])  # no batch analyzer attr
+        mock_result = MagicMock()
+        mock_result.scalars.return_value.all.return_value = []
+        db_session.execute = AsyncMock(return_value=mock_result)
+
+        processed_pairs = []
+
+        async def fake_pair(_monitor, _db, _bot, product_id, **_kwargs):
+            processed_pairs.append(product_id)
+            return {"action": "none", "pair": product_id}
+
+        with patch(
+            "app.multi_bot_monitor.StrategyRegistry.get_strategy",
+            return_value=mock_strategy,
+        ), patch(
+            "app.multi_bot_monitor.get_available_trading_products",
+            new_callable=AsyncMock,
+            return_value=set(product_ids),
+        ), patch(
+            "app.multi_bot_monitor._process_bot_pair",
+            side_effect=fake_pair,
+        ), patch(
+            "app.multi_bot_monitor.asyncio.sleep",
+            new_callable=AsyncMock,
+        ), patch(
+            "app.multi_bot_monitor.async_session_maker"
+        ) as mock_session_maker:
+            mock_session_maker.return_value.__aenter__ = AsyncMock(return_value=db_session)
+            mock_session_maker.return_value.__aexit__ = AsyncMock(return_value=False)
+
+            result = await monitor.process_bot(db_session, bot)
+
+        assert processed_pairs == product_ids[:24]
+        assert set(result) == set(product_ids[:24])
+        assert monitor._bot_pair_scan_cursor[bot.id] == 24
 
     @pytest.mark.asyncio
     async def test_stopped_bot_only_monitors_open_positions(self, db_session):

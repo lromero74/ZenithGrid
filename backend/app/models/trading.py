@@ -253,7 +253,7 @@ class Bot(Base):
             # All pairs should have same quote currency (enforced in validation)
             first_pair = pairs[0]
             if "-" in first_pair:
-                return first_pair.split("-")[1]
+                return first_pair.split("-")[1].upper()
         return "BTC"  # Default
 
     def get_reserved_balance(self, aggregate_value: Optional[float] = None):
