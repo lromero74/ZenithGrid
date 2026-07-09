@@ -16,6 +16,7 @@ correctly and re-runs never double-apply.
 
 import asyncio
 import logging
+import time
 from dataclasses import dataclass
 from typing import Any, Dict, List
 
@@ -24,6 +25,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.constants import ORDER_STATUS_POLL_CONCURRENCY
 from app.models import PendingOrder, Position
+from app.performance_metrics import record_server_timing
+from app.services.exchange_paper import exchange_is_paper
 from app.services.exchange_service import get_exchange_client_for_account
 from app.utils.timeutil import utcnow
 
@@ -110,14 +113,7 @@ async def _apply_polled_safety_order(session_maker, snapshot: PendingSafetyOrder
             return
         pending_order, position = row
         apply_exchange = exchange
-        # Mirror limit_order_monitor: support sync or async is_paper_trading()
-        is_paper = False
-        if hasattr(exchange, "is_paper_trading") and callable(exchange.is_paper_trading):
-            maybe = exchange.is_paper_trading()
-            if asyncio.iscoroutine(maybe) or asyncio.isfuture(maybe):
-                maybe = await maybe
-            is_paper = maybe is True
-        if is_paper:
+        if await exchange_is_paper(exchange):
             refreshed = await get_exchange_client_for_account(db, snapshot.account_id)
             if refreshed:
                 apply_exchange = refreshed
@@ -126,12 +122,17 @@ async def _apply_polled_safety_order(session_maker, snapshot: PendingSafetyOrder
 
 
 async def _check_all_pending_safety_orders_scoped(session_maker) -> None:
+    cycle_started = time.perf_counter()
     async with session_maker() as db:
         snapshots = await _snapshot_pending_safety_orders(db)
 
     by_account: Dict[int, List[PendingSafetyOrderSnapshot]] = {}
     for snapshot in snapshots:
         by_account.setdefault(snapshot.account_id, []).append(snapshot)
+
+    poll_ms_total = 0.0
+    apply_ms_total = 0.0
+    n_orders = len(snapshots)
 
     for account_id, items in by_account.items():
         try:
@@ -151,10 +152,14 @@ async def _check_all_pending_safety_orders_scoped(session_maker) -> None:
                 async with sem:
                     return snapshot, await _poll_safety_order_without_db(exchange, snapshot)
 
+            poll_started = time.perf_counter()
             poll_results = await asyncio.gather(
                 *(_poll_one(s) for s in items),
                 return_exceptions=True,
             )
+            poll_ms_total += (time.perf_counter() - poll_started) * 1000.0
+
+            apply_started = time.perf_counter()
             for item in poll_results:
                 if isinstance(item, BaseException):
                     logger.error(
@@ -171,8 +176,17 @@ async def _check_all_pending_safety_orders_scoped(session_maker) -> None:
                         f"for account {account_id}: {e}",
                         exc_info=True,
                     )
+            apply_ms_total += (time.perf_counter() - apply_started) * 1000.0
         except Exception as e:
             logger.error(f"Error reconciling safety orders for account {account_id}: {e}")
+
+    if n_orders:
+        cycle_ms = (time.perf_counter() - cycle_started) * 1000.0
+        logger.info(
+            "Safety-order monitor cycle: n_orders=%s poll_ms=%.1f apply_ms=%.1f total_ms=%.1f",
+            n_orders, poll_ms_total, apply_ms_total, cycle_ms,
+        )
+        record_server_timing("MONITOR", "safety_order_cycle", cycle_ms)
 
 
 async def check_all_pending_safety_orders(db: AsyncSession = None, *, session_maker=None) -> None:
