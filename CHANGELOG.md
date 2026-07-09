@@ -5,6 +5,16 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.33.7] - 2026-07-09
+
+### Fixed
+- **Bull-flag entries work on real exchanges.** Buys use `create_market_order(side=BUY)` (the real client API); the old non-existent `create_market_buy_order` call never placed live orders.
+- **Bull-flag exits go through the shared market sell path** (cancel pending/limit-close, force market, record fills) instead of marking deals closed without a proper fill.
+- **Stopped bull-flag bots only manage exits** — they no longer scan for or open new deals while stopped.
+- **Bull-flag positions set `user_id`** and size from bot-level budget (`get_reserved_balance`) when available.
+- **Bot rebalancer util uses percentage budgets correctly** (aggregate × `get_reserved_balance`), so enabling rebalancer no longer blocks all new base orders for bots that only use `budget_percentage`.
+- **Automation sell-all counts only successful closes**, not every sell attempt.
+
 ## [v3.33.6] - 2026-07-09
 
 ### Fixed

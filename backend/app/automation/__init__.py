@@ -244,8 +244,9 @@ async def execute_sell_all_positions(
                 db=db, exchange=exchange, bot=bot, strategy=strategy,
                 product_id=pos.product_id,
             )
-            await engine.execute_sell(pos, price, force_market=True)
-            sold += 1
+            trade, _, _ = await engine.execute_sell(pos, price, force_market=True)
+            if trade is not None or getattr(pos, "status", None) == "closed":
+                sold += 1
         except Exception as e:
             logger.warning(f"Failed to sell position {pos.id}: {e}")
 
