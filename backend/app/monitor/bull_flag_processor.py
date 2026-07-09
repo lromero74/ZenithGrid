@@ -7,7 +7,7 @@ Extracted from MultiBotMonitor.process_bull_flag_bot().
 """
 
 import logging
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, Optional, Tuple  # Tuple used by exit helper
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -34,54 +34,6 @@ def _order_succeeded(order: Optional[Dict[str, Any]]) -> bool:
     if order.get("order_id") and not order.get("error_response"):
         return True
     return False
-
-
-def _fill_from_order(
-    order: Dict[str, Any],
-    *,
-    fallback_base: float,
-    fallback_quote: float,
-    fallback_price: float,
-) -> Tuple[float, float, float]:
-    """Extract filled base, quote, and average price from a market order response."""
-    success = order.get("success_response") or {}
-    base = (
-        order.get("filled_size")
-        or success.get("filled_size")
-        or success.get("base_size")
-        or fallback_base
-    )
-    quote = (
-        order.get("filled_value")
-        or success.get("filled_value")
-        or success.get("quote_size")
-        or fallback_quote
-    )
-    price = (
-        order.get("average_filled_price")
-        or success.get("average_filled_price")
-        or success.get("avg_price")
-        or fallback_price
-    )
-    try:
-        base_f = float(base)
-    except (TypeError, ValueError):
-        base_f = fallback_base
-    try:
-        quote_f = float(quote)
-    except (TypeError, ValueError):
-        quote_f = fallback_quote
-    try:
-        price_f = float(price)
-    except (TypeError, ValueError):
-        price_f = fallback_price
-    if base_f <= 0:
-        base_f = fallback_base
-    if quote_f <= 0 and price_f > 0 and base_f > 0:
-        quote_f = base_f * price_f
-    if price_f <= 0 and base_f > 0 and quote_f > 0:
-        price_f = quote_f / base_f
-    return base_f, quote_f, price_f
 
 
 async def _resolve_entry_usd_amount(monitor, bot: Bot, max_concurrent: int) -> float:
@@ -370,8 +322,6 @@ async def process_bull_flag_bot(monitor, db: AsyncSession, bot: Bot) -> Dict[str
                     logger.warning(f"  Could not get entry price for {product_id}")
                     continue
 
-                quantity = usd_amount / current_price
-
                 # Real ExchangeClient surface — never invent create_market_buy_order
                 order = await monitor.exchange.create_market_order(
                     product_id=product_id,
@@ -386,12 +336,46 @@ async def process_bull_flag_bot(monitor, db: AsyncSession, bot: Bot) -> Dict[str
                     results["errors"].append(f"Entry error {product_id}: order not successful")
                     continue
 
-                filled_base, filled_quote, fill_price = _fill_from_order(
-                    order,
-                    fallback_base=quantity,
-                    fallback_quote=usd_amount,
-                    fallback_price=current_price,
+                success = order.get("success_response") or {}
+                order_id = (
+                    order.get("order_id")
+                    or success.get("order_id")
+                    or ""
                 )
+                if not order_id:
+                    results["errors"].append(
+                        f"Entry error {product_id}: no order_id in response"
+                    )
+                    continue
+
+                # Reconcile actual fill — do not book requested size as filled
+                from app.trading_engine.fill_reconciler import reconcile_order_fill
+
+                fill_data = await reconcile_order_fill(
+                    exchange=monitor.exchange,
+                    order_id=order_id,
+                    product_id=product_id,
+                    max_retries=10,
+                    adjust_btc_fees=True,
+                    round_base_to_precision=True,
+                )
+                filled_base = float(fill_data.filled_size or 0)
+                filled_quote = float(fill_data.filled_value or 0)
+                fill_price = float(fill_data.average_price or 0)
+                fee_quote = float(getattr(fill_data, "total_fees", 0) or 0)
+
+                if filled_base <= 0 or fill_price <= 0:
+                    logger.error(
+                        "  Buy fill unconfirmed for %s order %s "
+                        "(base=%s price=%s) — not booking position",
+                        product_id, order_id, filled_base, fill_price,
+                    )
+                    results["errors"].append(
+                        f"Entry error {product_id}: fill unconfirmed (fail closed)"
+                    )
+                    continue
+                if filled_quote <= 0:
+                    filled_quote = filled_base * fill_price
 
                 position = Position(
                     bot_id=bot.id,
@@ -400,20 +384,31 @@ async def process_bull_flag_bot(monitor, db: AsyncSession, bot: Bot) -> Dict[str
                     product_id=product_id,
                     status="open",
                     opened_at=utcnow(),
-                    average_buy_price=fill_price,
-                    total_base_acquired=filled_base,
-                    total_quote_spent=filled_quote,
+                    average_buy_price=0.0,
+                    total_base_acquired=0.0,
+                    total_quote_spent=0.0,
                     initial_quote_balance=filled_quote,
                     max_quote_allowed=filled_quote,
                     strategy_config_snapshot=(
                         bot.strategy_config.copy() if bot.strategy_config else {}
                     ),
                 )
-
                 setup_bull_flag_position_stops(position, pattern)
-
                 db.add(position)
-                await db.commit()
+                await db.flush()  # need position.id for Trade FK
+
+                from app.trading_engine.buy_executor import _create_buy_trade_record
+                await _create_buy_trade_record(
+                    db=db,
+                    position=position,
+                    order_id=order_id,
+                    actual_base_amount=filled_base,
+                    actual_quote_amount=filled_quote,
+                    actual_price=fill_price,
+                    trade_type="initial",
+                    signal_data={"trigger_reason": "bull_flag_entry"},
+                    fee_quote=fee_quote,
+                )
 
                 results["entries"].append({
                     "product_id": product_id,

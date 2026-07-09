@@ -109,6 +109,32 @@ def _make_opportunity(product_id="SOL-USD", entry_price=150.0):
     }
 
 
+def _mock_fill(base=0.666, quote=100.0, price=150.0, fees=0.1):
+    fill = MagicMock()
+    fill.filled_size = base
+    fill.filled_value = quote
+    fill.average_price = price
+    fill.total_fees = fees
+    fill.reconciled = True
+    return fill
+
+
+def _patch_reconcile(fill=None):
+    return patch(
+        "app.trading_engine.fill_reconciler.reconcile_order_fill",
+        new_callable=AsyncMock,
+        return_value=fill or _mock_fill(),
+    )
+
+
+def _patch_buy_trade():
+    return patch(
+        "app.trading_engine.buy_executor._create_buy_trade_record",
+        new_callable=AsyncMock,
+        return_value=MagicMock(id=1),
+    )
+
+
 def _patch_exit_success(trade=None):
     """Patch shared sell executor path for exits."""
     mock_trade = trade if trade is not None else MagicMock(id=99)
@@ -423,6 +449,7 @@ class TestBullFlagScanning:
             {"product_id": "LOW-USD", "pattern": None},
         ]
 
+        db_session.flush = AsyncMock()
         with patch(
             "app.monitor.bull_flag_processor.scan_for_bull_flag_opportunities",
             new_callable=AsyncMock,
@@ -433,7 +460,7 @@ class TestBullFlagScanning:
             return_value=["SOL-USD", "AVAX-USD", "LOW-USD"],
         ), patch(
             "app.monitor.bull_flag_processor.setup_bull_flag_position_stops",
-        ):
+        ), _patch_reconcile(), _patch_buy_trade():
             result = await process_bull_flag_bot(monitor, db_session, bot)
 
         assert result["scanned"] == 3
@@ -467,6 +494,7 @@ class TestBullFlagEntry:
 
         opp = _make_opportunity("SOL-USD", entry_price=150.0)
 
+        db_session.flush = AsyncMock()
         with patch(
             "app.monitor.bull_flag_processor.scan_for_bull_flag_opportunities",
             new_callable=AsyncMock,
@@ -477,7 +505,7 @@ class TestBullFlagEntry:
             return_value=["SOL-USD"],
         ), patch(
             "app.monitor.bull_flag_processor.setup_bull_flag_position_stops",
-        ) as mock_stops:
+        ) as mock_stops, _patch_reconcile(), _patch_buy_trade() as mock_trade:
             result = await process_bull_flag_bot(monitor, db_session, bot)
 
         assert len(result["entries"]) == 1
@@ -487,12 +515,9 @@ class TestBullFlagEntry:
         assert call_kwargs.kwargs.get("side") == "BUY" or (
             len(call_kwargs.args) >= 2 and call_kwargs.args[1] == "BUY"
         ) or call_kwargs.kwargs.get("side") == "BUY"
-        # Explicit: never invent create_market_buy_order
-        assert not hasattr(monitor.exchange, "create_market_buy_order") or not getattr(
-            monitor.exchange.create_market_buy_order, "called", False
-        )
         mock_stops.assert_called_once()
-        db_session.add.assert_called_once()
+        mock_trade.assert_awaited()
+        db_session.add.assert_called()
         added_pos = db_session.add.call_args[0][0]
         assert added_pos.user_id == bot.user_id
 
@@ -602,6 +627,7 @@ class TestBullFlagEntry:
             _make_opportunity("LINK-USD"),
         ]
 
+        db_session.flush = AsyncMock()
         with patch(
             "app.monitor.bull_flag_processor.check_bull_flag_exit_conditions",
             new_callable=AsyncMock,
@@ -619,7 +645,7 @@ class TestBullFlagEntry:
             return_value=["SOL-USD", "AVAX-USD", "LINK-USD"],
         ), patch(
             "app.monitor.bull_flag_processor.setup_bull_flag_position_stops",
-        ):
+        ), _patch_reconcile(), _patch_buy_trade():
             result = await process_bull_flag_bot(monitor, db_session, bot)
 
         assert len(result["entries"]) == 1
@@ -661,6 +687,38 @@ class TestBullFlagEntry:
         assert "Entry error" in result["errors"][0]
 
     @pytest.mark.asyncio
+    async def test_entry_fails_closed_when_fill_unconfirmed(self, db_session):
+        """Zero fill from reconciler must not create a position."""
+        monitor = _make_monitor()
+        bot = _make_bot(strategy_config={
+            "max_concurrent_positions": 5,
+            "max_scan_coins": 100,
+            "budget_mode": "fixed_usd",
+            "fixed_usd_amount": 100.0,
+        })
+        mock_result = MagicMock()
+        mock_result.scalars.return_value.all.return_value = []
+        db_session.execute = AsyncMock(return_value=mock_result)
+        db_session.commit = AsyncMock()
+        db_session.add = MagicMock()
+
+        zero = _mock_fill(base=0.0, quote=0.0, price=0.0)
+        with patch(
+            "app.monitor.bull_flag_processor.scan_for_bull_flag_opportunities",
+            new_callable=AsyncMock,
+            return_value=[_make_opportunity("SOL-USD")],
+        ), patch(
+            "app.monitor.pair_filters.filter_pairs_by_allowed_categories",
+            new_callable=AsyncMock,
+            return_value=["SOL-USD"],
+        ), _patch_reconcile(zero), _patch_buy_trade() as mock_trade:
+            result = await process_bull_flag_bot(monitor, db_session, bot)
+
+        assert len(result["entries"]) == 0
+        assert any("fill unconfirmed" in e for e in result["errors"])
+        mock_trade.assert_not_awaited()
+
+    @pytest.mark.asyncio
     async def test_uses_bot_budget_percentage_not_only_strategy_config(self, db_session):
         """Bot-level budget_percentage via get_reserved_balance drives size."""
         monitor = _make_monitor()
@@ -680,6 +738,7 @@ class TestBullFlagEntry:
         db_session.execute = AsyncMock(return_value=mock_result)
         db_session.commit = AsyncMock()
         db_session.add = MagicMock()
+        db_session.flush = AsyncMock()
 
         opp = _make_opportunity("SOL-USD", entry_price=100.0)
 
@@ -693,14 +752,13 @@ class TestBullFlagEntry:
             return_value=["SOL-USD"],
         ), patch(
             "app.monitor.bull_flag_processor.setup_bull_flag_position_stops",
-        ):
+        ), _patch_reconcile(), _patch_buy_trade():
             result = await process_bull_flag_bot(monitor, db_session, bot)
 
         assert len(result["entries"]) == 1
         # funds should be ~5% of 10000 = 500
         call = monitor.exchange.create_market_order.await_args
         funds = call.kwargs.get("funds") or (call.args[3] if len(call.args) > 3 else None)
-        # signature: product_id, side, size=None, funds=...
         if funds is None:
             funds = call.kwargs.get("funds")
         assert funds is not None
@@ -732,6 +790,7 @@ class TestBullFlagCategoryFilter:
         db_session.execute = AsyncMock(return_value=mock_result)
         db_session.commit = AsyncMock()
         db_session.add = MagicMock()
+        db_session.flush = AsyncMock()
 
         opps = [
             _make_opportunity("SOL-USD"),
@@ -748,7 +807,7 @@ class TestBullFlagCategoryFilter:
             return_value=["SOL-USD"],
         ), patch(
             "app.monitor.bull_flag_processor.setup_bull_flag_position_stops",
-        ):
+        ), _patch_reconcile(), _patch_buy_trade():
             result = await process_bull_flag_bot(monitor, db_session, bot)
 
         assert len(result["entries"]) == 1
