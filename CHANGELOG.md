@@ -5,6 +5,18 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.33.18] - 2026-07-09
+
+### Changed
+- **Order monitors always use the scoped path** (read → parallel poll → apply); removed the serial legacy loop. Bare `db` injectors use `BoundSessionMaker`.
+- **Account balances `untracked_usd` is cache-only** — no nested portfolio exchange fetch on the balances endpoint.
+- **Pair processing delay scales with free RAM** (`compute_pair_processing_delay`) so multi-pair bots cycle faster when the box has headroom.
+- Limit-order cycle metrics use `MONITOR limit_order_cycle` (not a pseudo-HTTP method).
+- `/shipit` docs: production deploy is **`deployment/ship-lightsail.sh` only** (no on-box `npm run build`).
+
+### Fixed
+- Paper-exchange detection awaits async `is_paper_trading()` so AsyncMock/async clients do not leave un-awaited coroutines.
+
 ## [v3.33.17] - 2026-07-09
 
 ### Changed

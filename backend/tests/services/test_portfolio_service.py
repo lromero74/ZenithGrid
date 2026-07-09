@@ -1018,13 +1018,70 @@ class TestGetAccountBalancesGather:
         coinbase.get_btc_usd_price = _btc_usd
 
         with patch.object(ps, "get_exchange_client_for_account", AsyncMock(return_value=coinbase)), \
-             patch.object(ps, "get_cex_portfolio", AsyncMock(return_value={"holdings": []})):
+             patch.object(ps, "api_cache") as api_cache, \
+             patch.object(ps, "portfolio_cache") as pcache:
+            api_cache.get = AsyncMock(return_value=None)
+            pcache.get = AsyncMock(return_value=None)
             result = await ps.get_account_balances(db, user, account_id=7)
 
         assert set(call_order) == {"btc", "eth", "usd", "usdc", "usdt", "price", "btc_usd"}
         assert max_in_flight > 1, "balance getters should run concurrently via gather"
         assert result["btc"] == 1.0
         assert result["usd"] == 100.0
+        assert result["untracked_usd"] == 0.0
+
+    @pytest.mark.asyncio
+    async def test_untracked_usd_uses_cache_only_never_get_cex_portfolio(self):
+        """Cold balances must not nest a portfolio exchange fetch for untracked_usd."""
+        from app.services import portfolio_service as ps
+
+        user = MagicMock()
+        user.id = 42
+        account = MagicMock()
+        account.id = 7
+        account.is_paper_trading = False
+        account.name = "Live"
+        account.type = "cex"
+
+        acc_result = MagicMock()
+        acc_result.scalar_one_or_none.return_value = account
+        pos_result = MagicMock()
+        pos_result.scalars.return_value.all.return_value = []
+        bots_result = MagicMock()
+        bots_result.scalars.return_value.all.return_value = []
+        db = MagicMock()
+        db.execute = AsyncMock(side_effect=[acc_result, pos_result, bots_result])
+
+        coinbase = MagicMock()
+        coinbase.get_btc_balance = AsyncMock(return_value=0.0)
+        coinbase.get_eth_balance = AsyncMock(return_value=0.0)
+        coinbase.get_usd_balance = AsyncMock(return_value=0.0)
+        coinbase.get_usdc_balance = AsyncMock(return_value=0.0)
+        coinbase.get_usdt_balance = AsyncMock(return_value=0.0)
+        coinbase.get_current_price = AsyncMock(return_value=0.05)
+        coinbase.get_btc_usd_price = AsyncMock(return_value=100000.0)
+
+        cached = {
+            "holdings": [
+                {
+                    "asset": "SOL",
+                    "total_balance": 10.0,
+                    "in_positions": 0.0,
+                    "usd_value": 100.0,
+                }
+            ]
+        }
+
+        with patch.object(ps, "get_exchange_client_for_account", AsyncMock(return_value=coinbase)), \
+             patch.object(ps, "get_cex_portfolio", new_callable=AsyncMock) as get_cex, \
+             patch.object(ps, "api_cache") as api_cache, \
+             patch.object(ps, "portfolio_cache") as pcache:
+            api_cache.get = AsyncMock(return_value=cached)
+            pcache.get = AsyncMock(return_value=None)
+            result = await ps.get_account_balances(db, user, account_id=7)
+
+        get_cex.assert_not_awaited()
+        assert result["untracked_usd"] == pytest.approx(100.0)
 
 
 class TestGetAccountPortfolioDataParallel:

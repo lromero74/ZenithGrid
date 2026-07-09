@@ -708,13 +708,16 @@ async def get_account_balances(
     # USD value of wallet coins not backed by an open position (and not already a
     # row in the Balances table). Surfacing this lets the panel reconcile —
     # otherwise Account Value silently exceeds cost-basis "In Pos." + Available.
-    # Reuses the cached portfolio breakdown; never blocks the balances response.
+    # Cache-only: never call get_cex_portfolio here (that was a nested exchange
+    # pull on cold cache and undid the balance gather win). Missing cache → 0.
     untracked_usd = 0.0
     if not account.is_paper_trading and account.type == "cex":
         try:
-            from app.services.exchange_service import get_coinbase_for_account
-            portfolio = await get_cex_portfolio(account, db, get_coinbase_for_account)
-            untracked_usd = compute_untracked_usd(portfolio.get("holdings", []))
+            portfolio = await api_cache.get(f"portfolio_acct_{account.id}")
+            if portfolio is None:
+                portfolio = await portfolio_cache.get(f"acct_{account.id}")
+            if portfolio is not None:
+                untracked_usd = compute_untracked_usd(portfolio.get("holdings", []))
         except Exception:
             logger.debug("untracked_usd computation failed", exc_info=True)
 
