@@ -450,9 +450,14 @@ class MultiBotMonitor:
                     logger.info(
                         f"  📊 Gap-filled {product_id} {granularity}: {original_count}→{len(candles)} candles"
                     )
-
-            # Cache the result
-            self._candle_cache[cache_key] = (now, candles)
+                # Cache successful results only. An empty exchange response can
+                # be transient; caching it suppresses indicator checks until TTL.
+                self._candle_cache[cache_key] = (now, candles)
+            else:
+                logger.warning(
+                    "Empty candle response for %s %s (%s requested); not caching",
+                    product_id, granularity, lookback_candles,
+                )
 
             return candles
 
