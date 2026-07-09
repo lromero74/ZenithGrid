@@ -212,10 +212,13 @@ def calculate_budget_utilization(
     """
     Calculate budget utilization % and insufficient_funds flag for a bot.
 
-    Returns dict with: budget_utilization_percentage, insufficient_funds.
+    Returns dict with: budget_utilization_percentage, insufficient_funds,
+    budget_data_available (False when aggregate/client data is missing so the
+    UI can show "unavailable" instead of a fake 0%).
     """
     insufficient_funds = False
     budget_utilization_percentage = 0.0
+    budget_data_available = True
     max_concurrent_deals = (
         bot.strategy_config.get("max_concurrent_deals")
         or bot.strategy_config.get("max_concurrent_positions")
@@ -231,7 +234,11 @@ def calculate_budget_utilization(
             aggregate_value = aggregate_usd_value
 
         if aggregate_value is None:
-            raise ValueError(f"No aggregate {quote_currency} value available")
+            return {
+                "budget_utilization_percentage": 0.0,
+                "insufficient_funds": False,
+                "budget_data_available": False,
+            }
 
         reserved_balance = bot.get_reserved_balance(aggregate_value)
 
@@ -255,10 +262,12 @@ def calculate_budget_utilization(
         logger.error(f"Error calculating budget for bot {bot.id}: {e}")
         insufficient_funds = False
         budget_utilization_percentage = 0.0
+        budget_data_available = False
 
     return {
         "budget_utilization_percentage": budget_utilization_percentage,
         "insufficient_funds": insufficient_funds,
+        "budget_data_available": budget_data_available,
     }
 
 

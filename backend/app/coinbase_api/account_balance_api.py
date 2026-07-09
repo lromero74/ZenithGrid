@@ -452,8 +452,14 @@ async def calculate_aggregate_usd_value(
     """
     import asyncio
 
+    if account_id is None:
+        raise ValueError(
+            "calculate_aggregate_usd_value requires account_id — refusing unscoped "
+            "cache key / portfolio sum (cross-account contamination guard)"
+        )
+
     # Check cache first to reduce API spam
-    acct_suffix = str(account_id) if account_id is not None else "none"
+    acct_suffix = str(account_id)
     cache_key = f"aggregate_usd_{acct_suffix}"
     cached = await api_cache.get(cache_key)
     if cached is not None:

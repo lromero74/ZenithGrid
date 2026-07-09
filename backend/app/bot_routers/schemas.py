@@ -77,6 +77,9 @@ class BotResponse(BaseModel):
     avg_daily_pnl_btc: float = 0.0
     insufficient_funds: bool = False
     budget_utilization_percentage: float = 0.0
+    # False when exchange aggregate could not be loaded for this bot's account
+    # (do not treat 0% util as "empty" in that case).
+    budget_data_available: bool = True
     win_rate: float = 0.0  # Percentage of profitable closed positions
     avg_daily_pnl_usd_active: float = 0.0  # PnL per active running day
     avg_daily_pnl_btc_active: float = 0.0
