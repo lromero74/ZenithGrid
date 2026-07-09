@@ -94,6 +94,14 @@ class TestValidateStrategyConfigBounds:
             {"take_profit_order_type": "limit"},
         )
 
+    def test_dynamic_allocation_rejected(self):
+        from app.exceptions import ValidationError
+        with pytest.raises(ValidationError, match="not implemented"):
+            validate_strategy_config_bounds(
+                "indicator_based",
+                {"enable_dynamic_allocation": True},
+            )
+
 
 # ---------------------------------------------------------------------------
 # validate_quote_currency

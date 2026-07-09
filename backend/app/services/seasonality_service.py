@@ -18,7 +18,7 @@ logger = logging.getLogger(__name__)
 async def auto_manage_bots(
     bots: list,
     status: "SeasonalityStatus",
-) -> Dict[str, int]:
+) -> Dict[str, Any]:
     """
     Determine which bots to disable based on seasonality mode.
 
@@ -31,10 +31,13 @@ async def auto_manage_bots(
         status: Current SeasonalityStatus with mode field.
 
     Returns:
-        Dict with disabled_btc and disabled_usd counts.
+        Dict with disabled_btc, disabled_usd counts, and disabled_bots list
+        (bot objects that were flipped off — callers should cancel their
+        resting exchange orders).
     """
     disabled_btc = 0
     disabled_usd = 0
+    disabled_bots: list = []
 
     for bot in bots:
         # Grid bots are exempt from seasonality restrictions
@@ -47,15 +50,21 @@ async def auto_manage_bots(
             bot.is_active = False
             bot.updated_at = utcnow()
             disabled_btc += 1
+            disabled_bots.append(bot)
             logger.info(f"Seasonality: Auto-disabled BTC bot '{bot.name}' (ID: {bot.id}) - Risk-Off mode")
 
         elif status.mode == "risk_on" and quote_currency == "USD":
             bot.is_active = False
             bot.updated_at = utcnow()
             disabled_usd += 1
+            disabled_bots.append(bot)
             logger.info(f"Seasonality: Auto-disabled USD bot '{bot.name}' (ID: {bot.id}) - Risk-On mode")
 
-    return {"disabled_btc": disabled_btc, "disabled_usd": disabled_usd}
+    return {
+        "disabled_btc": disabled_btc,
+        "disabled_usd": disabled_usd,
+        "disabled_bots": disabled_bots,
+    }
 
 
 def build_seasonality_response(

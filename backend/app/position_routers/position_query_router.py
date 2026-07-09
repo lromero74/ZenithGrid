@@ -139,7 +139,10 @@ async def get_positions(
     )
     pending_order_count = (
         select(func.count(PendingOrder.id))
-        .where(PendingOrder.position_id == Position.id, PendingOrder.status == "pending")
+        .where(
+            PendingOrder.position_id == Position.id,
+            PendingOrder.status.in_(("pending", "partially_filled")),
+        )
         .correlate(Position)
         .scalar_subquery()
     )
@@ -820,7 +823,8 @@ async def get_position(
 
     # Count pending orders
     pending_count_query = select(func.count(PendingOrder.id)).where(
-        PendingOrder.position_id == position.id, PendingOrder.status == "pending"
+        PendingOrder.position_id == position.id,
+        PendingOrder.status.in_(("pending", "partially_filled")),
     )
     pending_count_result = await db.execute(pending_count_query)
     pending_count = pending_count_result.scalar()

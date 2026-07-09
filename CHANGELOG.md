@@ -5,6 +5,16 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.33.5] - 2026-07-09
+
+### Fixed
+- **Seasonality auto-disable cancels resting exchange orders** when bots are turned off for risk-on/risk-off mode.
+- **Delist monitor cancels pending orders** when it deactivates a single-pair bot whose product is delisted.
+- **Panic sell “stop bots” phase cancels pending orders immediately** (does not wait for the sell phase).
+- **AI failsafe market-exits for real.** Stuck limit closes are cancelled and the sell uses `force_market` so a passive limit cannot block profit protection.
+- **Position pending-order counts include partially filled orders** (same as open-order list views).
+- **Bot configs cannot enable unimplemented dynamic allocation** (rejected on create/update).
+
 ## [v3.33.4] - 2026-07-09
 
 ### Fixed

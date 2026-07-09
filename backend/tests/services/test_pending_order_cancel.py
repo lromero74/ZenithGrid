@@ -102,3 +102,31 @@ async def test_cancel_position_limit_close_clears_flags():
 async def test_cancel_exchange_order_id_no_exchange():
     assert await cancel_exchange_order_id(None, "x") is False
     assert await cancel_exchange_order_id(MagicMock(spec=[]), "x") is False
+
+
+@pytest.mark.asyncio
+async def test_cancel_pending_for_bots_groups_by_account(db_session):
+    """cancel_pending_for_bots builds one exchange client per account."""
+    from unittest.mock import patch
+    from sqlalchemy import select
+
+    from app.models import Bot
+    from app.services.pending_order_cancel import cancel_pending_for_bots
+
+    await _seed(db_session, account_id=1)
+    bot = (await db_session.execute(select(Bot).where(Bot.id == 10))).scalars().first()
+
+    exchange = MagicMock()
+    exchange.cancel_order = AsyncMock(return_value={})
+
+    with patch(
+        "app.services.exchange_service.get_exchange_client_for_account",
+        new_callable=AsyncMock,
+        return_value=exchange,
+    ) as mock_get:
+        totals = await cancel_pending_for_bots(db_session, [bot])
+
+    mock_get.assert_awaited_once_with(db_session, 1)
+    exchange.cancel_order.assert_awaited_once_with("exch-order-1")
+    assert totals["bots"] == 1
+    assert totals["attempted"] == 1

@@ -1309,7 +1309,7 @@
     },
     {
       "file": "services/pending_order_cancel.py",
-      "purpose": "Best-effort cancel of open PendingOrder rows and position limit-close orders on the exchange (cancel_pending_orders_on_exchange, cancel_position_limit_close). Shared by stop_bot (HTTP + Telegram), cancel-all/sell-all, single cancel/force-close, panic sell/cancel, reset-trade-history, and automation cancel/stop/sell-all so DB state is never cleared while live limit/post-only orders remain on the exchange. Pending terminal status uses American spelling canceled.",
+      "purpose": "Best-effort cancel of open PendingOrder rows and position limit-close orders on the exchange (cancel_pending_orders_on_exchange, cancel_position_limit_close, cancel_pending_for_bots). Shared by stop_bot (HTTP + Telegram), cancel-all/sell-all, single cancel/force-close, panic sell/cancel (including stop-bots phase), seasonality disable, delist deactivate, AI failsafe, reset-trade-history, and automation cancel/stop/sell-all so DB state is never cleared while live limit/post-only orders remain on the exchange. Pending terminal status uses American spelling canceled.",
       "type": "infrastructure"
     },
     {
