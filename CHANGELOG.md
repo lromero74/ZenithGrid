@@ -5,6 +5,11 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.33.22] - 2026-07-09
+
+### Fixed
+- **Indicator logs blocked by empty candle cache** — the trading monitor no longer caches transient empty candle API responses, so a brief empty Coinbase candle result does not suppress later indicator checks until the candle-cache TTL expires.
+
 ## [v3.33.21] - 2026-07-09
 
 ### Fixed
