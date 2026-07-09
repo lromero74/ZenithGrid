@@ -14,7 +14,7 @@ Covers two bugs fixed in the pair-sync daily job:
 """
 
 import json
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -163,6 +163,74 @@ class TestProductIdDelisting:
         # product_ids list is valid — nothing removed
         assert results["pairs_removed"] == 0
         assert bot.is_active is True
+
+    @pytest.mark.asyncio
+    async def test_multi_pair_delist_cancels_and_deactivates_when_empty(self):
+        """Removing all multi-pair products cancels pending and deactivates the bot."""
+        bot = _make_bot(
+            product_id=None,
+            product_ids=["GONE-USD", "ALSO-GONE-USD"],
+            is_active=True,
+        )
+        bot.products = []
+        bot.account_id = 1
+        available = {"BTC-USD", "ETH-USD"}  # neither of bot's pairs listed
+
+        monitor = _monitor_with_products(available)
+        monitor.get_available_products = AsyncMock(return_value=available)
+
+        db = _db_returning(bots=[bot])
+        sm = MagicMock()
+        sm.return_value.__aenter__ = AsyncMock(return_value=db)
+        sm.return_value.__aexit__ = AsyncMock(return_value=False)
+        monitor.set_session_maker(sm)
+        monitor.detect_stable_pairs = AsyncMock(return_value=[])
+
+        with patch(
+            "app.services.pending_order_cancel.cancel_pending_for_bots",
+            new_callable=AsyncMock,
+        ) as mock_cancel:
+            results = await monitor.check_and_sync_pairs()
+
+        assert results["pairs_removed"] == 2
+        assert bot.product_ids == []
+        assert bot.is_active is False
+        mock_cancel.assert_awaited()
+        affected = [b for b in results["affected_bots"] if b["bot_id"] == bot.id]
+        assert affected and affected[0].get("deactivated") is True
+
+    @pytest.mark.asyncio
+    async def test_multi_pair_partial_delist_cancels_but_keeps_active(self):
+        """Removing some (not all) pairs cancels pending; bot stays active."""
+        bot = _make_bot(
+            product_id=None,
+            product_ids=["ETH-USD", "GONE-USD"],
+            is_active=True,
+        )
+        bot.products = []
+        bot.account_id = 1
+        available = {"ETH-USD", "BTC-USD"}
+
+        monitor = _monitor_with_products(available)
+        monitor.get_available_products = AsyncMock(return_value=available)
+
+        db = _db_returning(bots=[bot])
+        sm = MagicMock()
+        sm.return_value.__aenter__ = AsyncMock(return_value=db)
+        sm.return_value.__aexit__ = AsyncMock(return_value=False)
+        monitor.set_session_maker(sm)
+        monitor.detect_stable_pairs = AsyncMock(return_value=[])
+
+        with patch(
+            "app.services.pending_order_cancel.cancel_pending_for_bots",
+            new_callable=AsyncMock,
+        ) as mock_cancel:
+            results = await monitor.check_and_sync_pairs()
+
+        assert results["pairs_removed"] == 1
+        assert bot.product_ids == ["ETH-USD"]
+        assert bot.is_active is True
+        mock_cancel.assert_awaited()
 
 
 # ── Tests: _get_unresolvable_coins / paper balance noise suppression ──────────

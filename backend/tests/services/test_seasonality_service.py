@@ -1,10 +1,14 @@
 """Tests for seasonality_service — business logic extracted from seasonality_router."""
 
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from app.services.seasonality_service import auto_manage_bots, build_seasonality_response
+from app.services.seasonality_service import (
+    auto_manage_bots,
+    build_seasonality_response,
+    run_seasonality_mode_check,
+)
 
 
 class TestAutoManageBots:
@@ -156,3 +160,103 @@ class TestBuildSeasonalityResponse:
         assert result["progress"] == 0.45
         assert result["confidence"] == 0.8
         assert result["halving_days"] == 200
+
+
+class TestRunSeasonalityModeCheck:
+    """Continuous mode-transition re-apply (scheduler path)."""
+
+    @pytest.mark.asyncio
+    async def test_skips_when_disabled(self):
+        db = AsyncMock()
+        with patch(
+            "app.services.seasonality_service._get_setting_value",
+            new_callable=AsyncMock,
+            return_value="false",
+        ):
+            result = await run_seasonality_mode_check(db)
+        assert result["skipped"] is True
+
+    @pytest.mark.asyncio
+    async def test_no_op_when_mode_unchanged(self):
+        db = AsyncMock()
+        status = MagicMock()
+        status.mode = "risk_off"
+
+        async def _get(db, key):
+            return {
+                "seasonality_enabled": "true",
+                "seasonality_mode": "risk_off",
+            }.get(key)
+
+        with (
+            patch(
+                "app.services.seasonality_service._get_setting_value",
+                new_callable=AsyncMock,
+                side_effect=_get,
+            ),
+            patch(
+                "app.services.season_detector.get_seasonality_status",
+                new_callable=AsyncMock,
+                return_value=status,
+            ),
+        ):
+            result = await run_seasonality_mode_check(db)
+        assert result["changed"] is False
+        assert result["mode"] == "risk_off"
+
+    @pytest.mark.asyncio
+    async def test_mode_flip_disables_and_cancels(self):
+        db = AsyncMock()
+        btc_bot = MagicMock()
+        btc_bot.id = 1
+        btc_bot.name = "BTC"
+        btc_bot.is_active = True
+        btc_bot.strategy_type = "dca"
+        btc_bot.get_quote_currency.return_value = "BTC"
+        btc_bot.updated_at = None
+
+        status = MagicMock()
+        status.mode = "risk_off"
+
+        scalars = MagicMock()
+        scalars.all.return_value = [btc_bot]
+        result_mock = MagicMock()
+        result_mock.scalars.return_value = scalars
+        db.execute = AsyncMock(return_value=result_mock)
+        db.commit = AsyncMock()
+
+        async def _get(db, key):
+            return {
+                "seasonality_enabled": "true",
+                "seasonality_mode": "risk_on",  # previous
+            }.get(key)
+
+        with (
+            patch(
+                "app.services.seasonality_service._get_setting_value",
+                new_callable=AsyncMock,
+                side_effect=_get,
+            ),
+            patch(
+                "app.services.seasonality_service._set_setting_value",
+                new_callable=AsyncMock,
+            ) as mock_set,
+            patch(
+                "app.services.season_detector.get_seasonality_status",
+                new_callable=AsyncMock,
+                return_value=status,
+            ),
+            patch(
+                "app.services.pending_order_cancel.cancel_pending_for_bots",
+                new_callable=AsyncMock,
+            ) as mock_cancel,
+        ):
+            result = await run_seasonality_mode_check(db)
+
+        assert result["changed"] is True
+        assert result["mode"] == "risk_off"
+        assert result["disabled_btc"] == 1
+        assert btc_bot.is_active is False
+        mock_cancel.assert_awaited()
+        assert mock_set.await_count >= 2
+        db.commit.assert_awaited()

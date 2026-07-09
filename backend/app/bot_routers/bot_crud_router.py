@@ -601,6 +601,16 @@ async def delete_bot(
     if open_result.scalars().first():
         raise HTTPException(status_code=400, detail="Cannot delete bot with open positions. Close positions first.")
 
+    # Best-effort cancel resting exchange orders so delete does not orphan makers
+    try:
+        from app.services.pending_order_cancel import cancel_pending_for_bots
+        await cancel_pending_for_bots(db, [bot])
+    except Exception as cancel_err:
+        logger.warning(
+            "delete_bot: cancel pending for bot %s failed (continuing delete): %s",
+            bot.id, cancel_err,
+        )
+
     # Release bidirectional reservations before deletion
     if bot.strategy_config.get("enable_bidirectional", False):
         logger.info(
