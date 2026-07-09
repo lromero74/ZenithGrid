@@ -5,6 +5,17 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.33.11] - 2026-07-09
+
+### Fixed
+- **Seasonality treats USDC/USDT (and other USD-like quotes) as USD-side**, not only exact `USD` — risk-on/off disable, start gate, and re-enable now cover Coinbase USDC bots.
+- **Disabling seasonality re-enables bots it had auto-paused** (clears `seasonality_paused` and restarts them for the chosen scope).
+- **Bull-flag honors account-level portfolio rebalancer overweight** (blocks new entries when the quote is overweight), not only bot-level util.
+- **Webhook sell `quantity`** sells up to that base size (partial close leaves the position open with reduced inventory).
+- **Cancel confirmation polls `get_order` briefly** after a successful cancel so exchange lag does not leave false “still open” rows.
+- **Bot API exposes `check_interval_seconds`** on bot responses (including clones).
+- **Migration deploy log noise reduced:** idempotent re-runs classify as “Already applied” more reliably; `safe_add_column` prints clear already-applied markers.
+
 ## [v3.33.10] - 2026-07-09
 
 ### Added

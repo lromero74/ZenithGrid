@@ -318,10 +318,11 @@ async def _create_sell_trade_record(
     signal_data: Optional[Dict[str, Any]],
 ) -> Tuple[Trade, float, float]:
     """
-    Create Trade record, compute profit, and close the position.
+    Create Trade record, compute profit, and close or partially reduce the position.
 
-    Calculates profit in both quote currency and USD, creates the Trade
-    record, updates position status to closed, and commits immediately.
+    Full close when sold size is essentially the whole position. Partial when a
+    ``_base_amount_override`` (e.g. webhook quantity) sold less than remaining
+    inventory — position stays open with reduced base/quote spent.
 
     Args:
         db: Database session
@@ -338,15 +339,29 @@ async def _create_sell_trade_record(
         Tuple of (trade, profit_quote, profit_percentage)
     """
     quote_currency = get_quote_currency(product_id)
+    held = float(position.total_base_acquired or 0.0)
+    # Partial if we clearly sold less than remaining inventory
+    is_partial = held > 0 and actual_base_sold > 0 and actual_base_sold < held * 0.999
 
-    # Calculate profit using actual fill data
-    exit_fees_quote = (position.exit_fees_quote or 0.0) + fee_quote
-    profit_quote, profit_percentage = calculate_realized_spot_profit(
-        position.total_quote_spent,
-        quote_received,
-        position.entry_fees_quote or 0.0,
-        exit_fees_quote,
-    )
+    if is_partial:
+        frac = min(1.0, actual_base_sold / held)
+        cost_basis_sold = float(position.total_quote_spent or 0.0) * frac
+        entry_fees_alloc = float(position.entry_fees_quote or 0.0) * frac
+        exit_fees_quote = fee_quote
+        profit_quote, profit_percentage = calculate_realized_spot_profit(
+            cost_basis_sold,
+            quote_received,
+            entry_fees_alloc,
+            exit_fees_quote,
+        )
+    else:
+        exit_fees_quote = (position.exit_fees_quote or 0.0) + fee_quote
+        profit_quote, profit_percentage = calculate_realized_spot_profit(
+            position.total_quote_spent,
+            quote_received,
+            position.entry_fees_quote or 0.0,
+            exit_fees_quote,
+        )
 
     # Get BTC/USD price for USD profit tracking
     try:
@@ -369,7 +384,7 @@ async def _create_sell_trade_record(
         quote_amount=quote_received,
         base_amount=actual_base_sold,
         price=actual_price,
-        trade_type="sell",
+        trade_type="partial_sell" if is_partial else "sell",
         order_id=order_id,
         fee_quote=fee_quote,
         macd_value=signal_data.get("macd_value") if signal_data else None,
@@ -379,21 +394,42 @@ async def _create_sell_trade_record(
 
     db.add(trade)
 
-    # Close position using actual fill data
-    position.status = "closed"
-    position.closed_at = utcnow()
-    position.sell_price = actual_price
-    position.total_quote_received = quote_received
-    position.exit_fees_quote = exit_fees_quote
-    position.profit_quote = profit_quote
-    position.profit_percentage = profit_percentage
-    position.btc_usd_price_at_close = btc_usd_price_at_close
-    position.profit_usd = profit_usd
     trigger_reason = (signal_data or {}).get("exit_trigger_reason") or position.exit_reason or "Automated exit"
     trade.trigger_reason = trigger_reason
-    record_exit_provenance(position, trigger_reason, order_id)
 
-    # CRITICAL: Commit trade and position close IMMEDIATELY
+    if is_partial:
+        frac = min(1.0, actual_base_sold / held)
+        position.total_base_acquired = max(0.0, held - actual_base_sold)
+        position.total_quote_spent = max(
+            0.0, float(position.total_quote_spent or 0.0) * (1.0 - frac),
+        )
+        if position.entry_fees_quote:
+            position.entry_fees_quote = max(
+                0.0, float(position.entry_fees_quote) * (1.0 - frac),
+            )
+        position.exit_fees_quote = (position.exit_fees_quote or 0.0) + fee_quote
+        position.total_quote_received = (
+            float(position.total_quote_received or 0.0) + quote_received
+        )
+        # Keep open — do not set closed_at / status
+        logger.info(
+            "  Partial sell on position #%s: sold %.8f of %.8f, remaining %.8f",
+            position.id, actual_base_sold, held, position.total_base_acquired,
+        )
+    else:
+        # Close position using actual fill data
+        position.status = "closed"
+        position.closed_at = utcnow()
+        position.sell_price = actual_price
+        position.total_quote_received = quote_received
+        position.exit_fees_quote = exit_fees_quote
+        position.profit_quote = profit_quote
+        position.profit_percentage = profit_percentage
+        position.btc_usd_price_at_close = btc_usd_price_at_close
+        position.profit_usd = profit_usd
+        record_exit_provenance(position, trigger_reason, order_id)
+
+    # CRITICAL: Commit trade and position update IMMEDIATELY
     # This ensures we never lose a sell record even if subsequent operations fail
     await db.commit()
     await db.refresh(trade)
@@ -597,14 +633,16 @@ async def _post_sell_operations(
             profit_percentage=profit_percentage,
             is_paper_trading=is_paper,
         ))
-        await event_bus.publish(POSITION_CLOSED, PositionClosedPayload(
-            position_id=position.id,
-            user_id=position.user_id,
-            product_id=product_id,
-            bot_id=bot.id,
-            profit_quote=profit_quote,
-            profit_percentage=profit_percentage,
-        ))
+        # Partial sells leave the position open — only emit POSITION_CLOSED on full exit
+        if getattr(position, "status", None) == "closed":
+            await event_bus.publish(POSITION_CLOSED, PositionClosedPayload(
+                position_id=position.id,
+                user_id=position.user_id,
+                product_id=product_id,
+                bot_id=bot.id,
+                profit_quote=profit_quote,
+                profit_percentage=profit_percentage,
+            ))
     except Exception as e:
         logger.warning(f"Event bus publish failed (non-critical): {e}")
 
@@ -614,13 +652,14 @@ async def _post_sell_operations(
     except Exception as e:
         logger.warning(f"Failed to invalidate balance cache (trade was recorded): {e}")
 
-    # Trigger immediate re-analysis to find replacement position (best-effort)
-    try:
-        logger.info("Position closed - triggering immediate re-analysis to find replacement")
-        bot.last_signal_check = None
-        await db.commit()
-    except Exception as e:
-        logger.warning(f"Failed to trigger re-analysis (trade was recorded): {e}")
+    # Trigger immediate re-analysis only when the deal fully closed
+    if getattr(position, "status", None) == "closed":
+        try:
+            logger.info("Position closed - triggering immediate re-analysis to find replacement")
+            bot.last_signal_check = None
+            await db.commit()
+        except Exception as e:
+            logger.warning(f"Failed to trigger re-analysis (trade was recorded): {e}")
 
 
 async def _close_sell_position_as_dust(
@@ -990,9 +1029,11 @@ async def execute_sell(
     logger.info(f"  Executing MARKET close order @ {current_price:.8f}")
 
     # Resolve the base amount to sell (precision, paper top-up, real-balance
-    # clamp) — or close as dust if it rounds to 0 / falls below the minimum.
+    # clamp, optional webhook/base override) — or close as dust if it rounds
+    # to 0 / falls below the minimum.
     base_amount, dust_result = await _prepare_market_sell_amount(
         db, exchange, bot, product_id, position, current_price, is_paper,
+        signal_data=signal_data,
     )
     if dust_result is not None:
         return dust_result
@@ -1063,9 +1104,10 @@ async def execute_sell(
 async def _prepare_market_sell_amount(
     db: AsyncSession, exchange: ExchangeClient, bot: Bot, product_id: str,
     position: Position, current_price: float, is_paper: bool,
+    signal_data: Optional[Dict[str, Any]] = None,
 ):
     """Resolve the base amount to sell for a market close — applying precision
-    rounding, paper-wallet top-up, and the real-balance clamp.
+    rounding, paper-wallet top-up, optional size override, and the real-balance clamp.
 
     Returns (base_amount, dust_result):
       - dust_result is not None  -> the position was closed as dust; the caller
@@ -1077,7 +1119,20 @@ async def _prepare_market_sell_amount(
 
     # Round base_amount down to proper precision (floor to avoid INSUFFICIENT_FUND)
     precision = get_base_precision(product_id)
-    raw_amount = position.total_base_acquired
+    raw_amount = float(position.total_base_acquired or 0.0)
+    # Optional webhook / pre-analyzed base size (never sell more than held)
+    override = (signal_data or {}).get("_base_amount_override")
+    if override is not None:
+        try:
+            ov = float(override)
+            if ov > 0:
+                raw_amount = min(raw_amount, ov)
+                logger.info(
+                    "  Sell size override: requested=%.8f held=%.8f using=%.8f",
+                    ov, float(position.total_base_acquired or 0.0), raw_amount,
+                )
+        except (TypeError, ValueError):
+            pass
 
     # For paper trading: ensure the wallet has enough base currency.
     # Multiple positions can share the same base currency on one account,

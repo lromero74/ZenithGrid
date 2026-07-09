@@ -358,3 +358,56 @@ class TestAutoManageSetsSeasonalityPaused:
         assert result["disabled_btc"] == 1
         assert bot.is_active is False
         assert bot.seasonality_paused is True
+
+    @pytest.mark.asyncio
+    async def test_risk_on_disables_usdc_bots(self):
+        """USDC-quoted bots are USD-side for seasonality (not exact 'USD' only)."""
+        usdc = self._make_bot(quote="USDC", bot_id=3)
+        status = MagicMock()
+        status.mode = "risk_on"
+        result = await auto_manage_bots(bots=[usdc], status=status)
+        assert result["disabled_usd"] == 1
+        assert usdc.is_active is False
+        assert usdc.seasonality_paused is True
+
+    @pytest.mark.asyncio
+    async def test_release_seasonality_paused_bots_reenables(self):
+        from app.services.seasonality_service import release_seasonality_paused_bots
+
+        bot = MagicMock()
+        bot.id = 9
+        bot.name = "Paused"
+        bot.is_active = False
+        bot.seasonality_paused = True
+        bot.strategy_type = "dca"
+        bot.last_started_at = None
+        bot.total_running_seconds = 0.0
+        bot.updated_at = None
+
+        db = AsyncMock()
+        scalars = MagicMock()
+        scalars.all.return_value = [bot]
+        result_mock = MagicMock()
+        result_mock.scalars.return_value = scalars
+        db.execute = AsyncMock(return_value=result_mock)
+
+        with patch(
+            "app.services.bot_lifecycle.check_seasonality_allows_bot",
+            new_callable=AsyncMock,
+            return_value=(True, None),
+        ):
+            out = await release_seasonality_paused_bots(db)
+
+        assert out["enabled"] == 1
+        assert bot.is_active is True
+        assert bot.seasonality_paused is False
+
+
+class TestUsdLikeQuotes:
+    def test_usdc_usdt_are_usd_like(self):
+        from app.services.seasonality_service import _quote_is_usd_like, _quote_is_btc
+        assert _quote_is_usd_like("USDC")
+        assert _quote_is_usd_like("usdt")
+        assert _quote_is_usd_like("USD")
+        assert not _quote_is_usd_like("BTC")
+        assert _quote_is_btc("BTC")

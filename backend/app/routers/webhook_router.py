@@ -89,10 +89,12 @@ class TradingViewAlert(BaseModel):
     The only required fields are `token` and `side`. `symbol` is optional
     (defaults to the bot's first trading pair).
 
-    ``quantity`` is optional **base-asset size**. When set on a buy alert, it
-    becomes a quote-notional override (quantity × price) capped by the bot's
-    normal engine sizing and available balance — it never oversizes past budget.
-    When omitted, the bot's budget/strategy sizing is used unchanged.
+    ``quantity`` is optional **base-asset size**.
+    - Buy: quote-notional override (quantity × price), capped by engine budget
+      and available balance (never oversizes).
+    - Sell: sell up to this many base units (capped by open position size);
+      smaller than full size leaves the position open as a partial close.
+    When omitted, normal engine sizing (full position on sell) is used.
     """
     token: str
     side: str  # "buy" or "sell"
@@ -247,15 +249,25 @@ async def tradingview_webhook(
         "indicators": {},
         "_already_logged": True,  # Skip AI log — this is a webhook, not an AI decision
     }
-    # Optional base quantity → quote notional override (capped in buy decision)
-    if alert.quantity is not None and current_price and float(current_price) > 0:
-        quote_override = float(alert.quantity) * float(current_price)
-        if quote_override > 0:
-            signal_data["_quote_amount_override"] = quote_override
-            signal_data["_webhook_base_quantity"] = float(alert.quantity)
+    # Optional base quantity overrides
+    if alert.quantity is not None and float(alert.quantity) > 0:
+        signal_data["_webhook_base_quantity"] = float(alert.quantity)
+        if side_lower == "buy" and current_price and float(current_price) > 0:
+            quote_override = float(alert.quantity) * float(current_price)
+            if quote_override > 0:
+                signal_data["_quote_amount_override"] = quote_override
+                logger.info(
+                    "Webhook buy quantity override for bot '%s': base=%s quote≈%s",
+                    bot.name, alert.quantity, quote_override,
+                )
+        elif side_lower == "sell":
+            signal_data["_base_amount_override"] = float(alert.quantity)
+            signal_data["exit_trigger_reason"] = (
+                f"TradingView webhook sell qty={alert.quantity}"
+            )
             logger.info(
-                "Webhook quantity override for bot '%s': base=%s quote≈%s",
-                bot.name, alert.quantity, quote_override,
+                "Webhook sell quantity override for bot '%s': base=%s",
+                bot.name, alert.quantity,
             )
 
     # 7. Run through the signal processor

@@ -3268,6 +3268,7 @@
       "_load_open_pending_orders",
       "_order_confirmed_terminal",
       "_order_terminal_state",
+      "_poll_order_until_terminal",
       "cancel_exchange_order_id",
       "cancel_pending_for_bots",
       "cancel_pending_orders_on_exchange",
@@ -3690,6 +3691,7 @@
       "auto_manage_bots",
       "build_seasonality_response",
       "reenable_seasonality_paused_bots",
+      "release_seasonality_paused_bots",
       "run_seasonality_mode_check",
       "run_seasonality_mode_check_job"
     ]
