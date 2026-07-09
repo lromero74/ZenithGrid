@@ -5,6 +5,11 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.33.25] - 2026-07-09
+
+### Fixed
+- **Wide scanner slots still held too long under pair timeouts** — new-entry pair slices are now capped to one pair-concurrency wave, so a 392-pair scanner yields after a much smaller bounded slice while still checking all open-position pairs.
+
 ## [v3.33.24] - 2026-07-09
 
 ### Fixed

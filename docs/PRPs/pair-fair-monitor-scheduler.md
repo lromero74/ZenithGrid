@@ -2,7 +2,7 @@
 
 **Date:** 2026-07-09  
 **Baseline:** v3.33.23  
-**Current patch target:** v3.33.24  
+**Current patch target:** v3.33.25  
 **Priority:** High (multi-user trading responsiveness / fairness)  
 **Confidence:** 7/10  
 
@@ -21,6 +21,8 @@ Lightsail. Recent fixes restored indicator-log progress:
   invariant: the bot quote is derived from configured products, persisted into
   `strategy_config.quote_currency`, and mixed quote-currency product sets are
   rejected.
+- `v3.33.25`: tightens the new-entry slice cap from 24 to 6 after prod showed
+  multiple 120s pair timeouts could still hold a bot slot too long.
 
 Those fixes solved immediate correctness symptoms, but they exposed a deeper
 fairness problem: the monitor schedules **whole bots** as the unit of work. A bot
@@ -106,7 +108,7 @@ the next pair.
 Suggested constants:
 
 ```python
-BOT_PAIR_SLICE_MAX = 24        # pairs per bot per cycle for new-entry scans
+BOT_PAIR_SLICE_MAX = 6         # pairs per bot per cycle for new-entry scans
 BOT_PAIR_SLICE_MIN = 6         # never below this if memory pressure causes scaling later
 OPEN_POSITION_PAIR_PRIORITY = True
 ```
