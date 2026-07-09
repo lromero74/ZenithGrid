@@ -286,6 +286,8 @@ async def execute_stop_trading(
     exchange: Optional[Any] = None,
 ) -> str:
     """Stop all active bots on the account and cancel their resting orders."""
+    from app.services.bot_lifecycle import deactivate_bot
+
     result = await db.execute(
         select(Bot).where(
             Bot.account_id == rule.account_id,
@@ -294,11 +296,11 @@ async def execute_stop_trading(
     )
     bots = list(result.scalars().all())
 
-    await _cancel_bots_pending_orders(db, exchange, bots)
-
     stopped = 0
     for bot in bots:
-        bot.is_active = False
+        await deactivate_bot(
+            db, bot, exchange=exchange, cancel_orders=True, resolve_exchange=(exchange is None),
+        )
         stopped += 1
 
     await db.commit()
@@ -311,6 +313,8 @@ async def execute_stop_strategies(
     exchange: Optional[Any] = None,
 ) -> str:
     """Stop specific bot(s) by ID and cancel their resting orders."""
+    from app.services.bot_lifecycle import deactivate_bot
+
     config = rule.action_config or {}
     bot_ids = config.get("bot_ids", [])
 
@@ -328,11 +332,11 @@ async def execute_stop_strategies(
         if bot and bot.is_active:
             to_stop.append(bot)
 
-    await _cancel_bots_pending_orders(db, exchange, to_stop)
-
     stopped = 0
     for bot in to_stop:
-        bot.is_active = False
+        await deactivate_bot(
+            db, bot, exchange=exchange, cancel_orders=True, resolve_exchange=(exchange is None),
+        )
         stopped += 1
 
     await db.commit()
@@ -343,7 +347,9 @@ async def execute_start_bot(
     rule: AutomationRule,
     db: AsyncSession,
 ) -> str:
-    """Start a specific bot by ID."""
+    """Start a specific bot by ID (respects seasonality like HTTP/Telegram start)."""
+    from app.services.bot_lifecycle import BotStartBlocked, activate_bot
+
     config = rule.action_config or {}
     bot_id = config.get("bot_id")
 
@@ -361,8 +367,10 @@ async def execute_start_bot(
     if bot.is_active:
         return f"Bot '{bot.name}' already active"
 
-    bot.is_active = True
-    bot.last_started_at = utcnow()
+    try:
+        await activate_bot(db, bot)
+    except BotStartBlocked as e:
+        return f"Cannot start bot '{bot.name}': {e.reason}"
     await db.commit()
     return f"Started bot '{bot.name}'"
 

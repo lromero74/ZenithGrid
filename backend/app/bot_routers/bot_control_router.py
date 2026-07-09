@@ -16,45 +16,25 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
-from app.models import Bot, Position, Settings, User
+from app.models import Bot, Position, User
 from app.auth.dependencies import require_permission, Perm
-from app.services.season_detector import get_seasonality_status
+from app.services.bot_lifecycle import (
+    BotStartBlocked,
+    activate_bot,
+    check_seasonality_allows_bot,  # re-export for existing imports/tests
+    deactivate_bot,
+)
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
 
-
-async def check_seasonality_allows_bot(db: AsyncSession, bot: Bot) -> tuple[bool, str | None]:
-    """
-    Check if seasonality restrictions allow this bot to be enabled.
-
-    Returns (allowed, reason) tuple.
-    """
-    # Check if seasonality is enabled
-    result = await db.execute(select(Settings).where(Settings.key == "seasonality_enabled"))
-    setting = result.scalars().first()
-    enabled = setting and setting.value == "true"
-
-    if not enabled:
-        return True, None
-
-    # Grid bots are exempt from seasonality restrictions
-    if bot.strategy_type == "grid_trading":
-        return True, None
-
-    # Get current seasonality status
-    status = await get_seasonality_status()
-    quote_currency = bot.get_quote_currency()
-
-    if quote_currency == "BTC" and not status.btc_bots_allowed:
-        mode_str = status.mode.replace('_', '-')
-        return False, f"BTC bots blocked during {mode_str} mode ({status.season_info.name})"
-
-    if quote_currency == "USD" and not status.usd_bots_allowed:
-        mode_str = status.mode.replace('_', '-')
-        return False, f"USD bots blocked during {mode_str} mode ({status.season_info.name})"
-
-    return True, None
+# Back-compat: tests and callers may import from this module
+__all__ = [
+    "router",
+    "check_seasonality_allows_bot",
+    "start_bot",
+    "stop_bot",
+]
 
 
 @router.post("/{bot_id}/start")
@@ -74,18 +54,16 @@ async def start_bot(
     if bot.is_active:
         return {"message": f"Bot '{bot.name}' is already active"}
 
-    # Check seasonality restrictions
-    allowed, reason = await check_seasonality_allows_bot(db, bot)
-    if not allowed:
+    try:
+        await activate_bot(db, bot)
+    except BotStartBlocked as e:
         raise HTTPException(
             status_code=403,
-            detail=f"Cannot start bot: {reason}. Disable seasonality tracking to override."
-        )
-
-    now = utcnow()
-    bot.is_active = True
-    bot.last_started_at = now
-    bot.updated_at = now
+            detail=(
+                f"Cannot start bot: {e.reason}. "
+                "Disable seasonality tracking to override."
+            ),
+        ) from e
 
     await db.commit()
 
@@ -118,31 +96,7 @@ async def stop_bot(
     if not bot.is_active:
         return {"message": f"Bot '{bot.name}' is already inactive"}
 
-    now = utcnow()
-    # Accumulate time from the current run session before clearing last_started_at
-    if bot.last_started_at is not None:
-        elapsed = (now - bot.last_started_at).total_seconds()
-        bot.total_running_seconds = (bot.total_running_seconds or 0.0) + elapsed
-        bot.last_started_at = None
-
-    bot.is_active = False
-    bot.updated_at = now
-
-    # Cancel resting limit/post-only orders so they do not keep filling while
-    # the bot is stopped (DB alone would leave live exchange orders orphaned).
-    try:
-        from app.services.exchange_service import get_exchange_client_for_account
-        from app.services.pending_order_cancel import cancel_pending_orders_on_exchange
-        exchange = await get_exchange_client_for_account(db, bot.account_id)
-        if exchange is not None:
-            await cancel_pending_orders_on_exchange(
-                db, exchange, bot_id=bot.id, mark_cancelled=True,
-            )
-    except Exception as e:
-        logger.warning(
-            "stop_bot: failed to cancel pending orders for bot %s: %s", bot_id, e,
-        )
-
+    await deactivate_bot(db, bot, cancel_orders=True, resolve_exchange=True)
     await db.commit()
 
     # Publish domain event (best-effort)

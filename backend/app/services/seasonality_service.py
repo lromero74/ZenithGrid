@@ -24,7 +24,10 @@ async def auto_manage_bots(
     status: "SeasonalityStatus",
 ) -> Dict[str, Any]:
     """
-    Determine which bots to disable based on seasonality mode.
+    Disable active bots that are not allowed under the current seasonality mode.
+
+    Disable-only (does not re-enable bots when the mode becomes favorable again —
+    users start bots manually; start paths enforce seasonality).
 
     Risk-Off mode: Disable BTC bots, keep USD bots
     Risk-On mode: Disable USD bots, keep BTC bots
@@ -124,7 +127,8 @@ async def run_seasonality_mode_check(db: AsyncSession) -> Dict[str, Any]:
     """Re-apply seasonality when the risk_on/risk_off mode changes.
 
     Called by the scheduler so enabling seasonality is not a one-shot disable.
-    When mode flips, disables restricted bots and cancels their resting orders.
+    When mode flips, **disables** restricted bots and cancels their resting
+    orders. Does not auto-restart bots that become allowed again.
     """
     from app.models import Bot
     from app.services.season_detector import get_seasonality_status

@@ -181,6 +181,7 @@ class PerpsMonitor(SessionMakerMixin):
         """Check if a position was closed by TP/SL bracket order"""
         filled_by = None
         fill_price = None
+        filled_order_id = None
 
         for order_id, order_type in [
             (position.tp_order_id, "tp_hit"),
@@ -194,6 +195,7 @@ class PerpsMonitor(SessionMakerMixin):
                 if status == "FILLED":
                     filled_by = order_type
                     fill_price = float(order.get("average_filled_price", 0))
+                    filled_order_id = order_id
                     break
             except Exception as e:
                 logger.warning(f"Failed to check bracket order {order_id}: {e}")
@@ -227,6 +229,27 @@ class PerpsMonitor(SessionMakerMixin):
             position.tp_order_id = None
             position.sl_order_id = None
             position.unrealized_pnl = None
+
+            # Book a close Trade so history/fee aggregations match perps_executor
+            try:
+                from app.models import Trade
+                close_side = "sell" if position.direction == "long" else "buy"
+                db.add(Trade(
+                    position_id=position.id,
+                    timestamp=utcnow(),
+                    side=close_side,
+                    quote_amount=base_size * fill_price,
+                    base_amount=base_size,
+                    price=fill_price,
+                    trade_type="sell",
+                    order_id=filled_order_id,
+                    fee_quote=0.0,
+                ))
+            except Exception as trade_err:
+                logger.warning(
+                    "Perps bracket close: Trade record failed for position %s: %s",
+                    position.id, trade_err,
+                )
 
             logger.info(
                 f"Position #{position.id} closed via {filled_by}: "
