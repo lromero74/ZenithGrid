@@ -42,6 +42,8 @@ async def auto_manage_bots(
         (bot objects that were flipped off — callers should cancel their
         resting exchange orders).
     """
+    from app.services.bot_lifecycle import deactivate_bot
+
     disabled_btc = 0
     disabled_usd = 0
     disabled_bots: list = []
@@ -54,18 +56,21 @@ async def auto_manage_bots(
         quote_currency = bot.get_quote_currency()
 
         if status.mode == "risk_off" and quote_currency == "BTC":
-            bot.is_active = False
-            bot.updated_at = utcnow()
+            # cancel_orders=False: caller batches cancel_pending_for_bots
+            await deactivate_bot(None, bot, cancel_orders=False)  # type: ignore[arg-type]
             disabled_btc += 1
             disabled_bots.append(bot)
-            logger.info(f"Seasonality: Auto-disabled BTC bot '{bot.name}' (ID: {bot.id}) - Risk-Off mode")
+            logger.info(
+                f"Seasonality: Auto-disabled BTC bot '{bot.name}' (ID: {bot.id}) - Risk-Off mode"
+            )
 
         elif status.mode == "risk_on" and quote_currency == "USD":
-            bot.is_active = False
-            bot.updated_at = utcnow()
+            await deactivate_bot(None, bot, cancel_orders=False)  # type: ignore[arg-type]
             disabled_usd += 1
             disabled_bots.append(bot)
-            logger.info(f"Seasonality: Auto-disabled USD bot '{bot.name}' (ID: {bot.id}) - Risk-On mode")
+            logger.info(
+                f"Seasonality: Auto-disabled USD bot '{bot.name}' (ID: {bot.id}) - Risk-On mode"
+            )
 
     return {
         "disabled_btc": disabled_btc,

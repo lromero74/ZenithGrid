@@ -112,6 +112,11 @@ class TestDeactivateBot:
         with patch(
             "app.services.pending_order_cancel.cancel_pending_orders_on_exchange",
             new_callable=AsyncMock,
-        ) as mock_cancel:
+        ) as mock_cancel, patch(
+            "app.services.pending_order_cancel.clear_limit_closes_for_bot",
+            new_callable=AsyncMock,
+            return_value=0,
+        ) as mock_clear:
             await deactivate_bot(db, bot, exchange=exchange, cancel_orders=True)
         mock_cancel.assert_awaited()
+        mock_clear.assert_awaited()

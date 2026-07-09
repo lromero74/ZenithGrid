@@ -50,18 +50,50 @@ async def _load_open_pending_orders(
     return list(result.scalars().all())
 
 
-async def cancel_exchange_order_id(exchange: Any, order_id: Optional[str]) -> bool:
-    """Best-effort cancel of a single exchange order id. Returns True if cancel ran."""
+async def cancel_exchange_order_id(
+    exchange: Any, order_id: Optional[str], *, max_retries: int = 2,
+) -> bool:
+    """Best-effort cancel of a single exchange order id. Returns True if cancel ran.
+
+    Retries a few times on failure so a single blip does not leave live makers.
+    """
     if not order_id or exchange is None:
         return False
     if not hasattr(exchange, "cancel_order"):
         return False
-    try:
-        await exchange.cancel_order(order_id)
-        return True
-    except Exception as e:
-        logger.warning("cancel_order(%s) failed (best-effort): %s", order_id, e)
+    last_err: Optional[Exception] = None
+    for attempt in range(max(1, max_retries)):
+        try:
+            await exchange.cancel_order(order_id)
+            return True
+        except Exception as e:
+            last_err = e
+            if attempt + 1 < max_retries:
+                logger.warning(
+                    "cancel_order(%s) attempt %s/%s failed: %s — retrying",
+                    order_id, attempt + 1, max_retries, e,
+                )
+    logger.warning(
+        "cancel_order(%s) failed after %s attempt(s): %s",
+        order_id, max_retries, last_err,
+    )
+    return False
+
+
+async def _order_confirmed_terminal(exchange: Any, order_id: str) -> bool:
+    """True if exchange reports the order already terminal (cancel not needed)."""
+    if exchange is None or not hasattr(exchange, "get_order"):
         return False
+    try:
+        details = await exchange.get_order(order_id)
+    except Exception:
+        return False
+    if not details:
+        return False
+    status = str(details.get("status", "")).upper()
+    return status in {
+        "CANCELLED", "CANCELED", "FILLED", "EXPIRED", "FAILED", "DONE", "SETTLED",
+    }
 
 
 async def cancel_pending_orders_on_exchange(
@@ -75,8 +107,11 @@ async def cancel_pending_orders_on_exchange(
 ) -> Dict[str, int]:
     """Cancel open pending orders on the exchange and optionally mark them cancelled.
 
-    Does not invent fills. Best-effort: exchange failures are logged and counted
-    but do not raise. Returns ``{"attempted": N, "cancelled": N, "failed": N}``.
+    Only marks DB status ``canceled`` when the exchange cancel succeeds **or**
+    the order is already terminal on the exchange. Failed cancels leave the row
+    in an open status so safety/limit monitors keep reconciling live makers.
+
+    Returns ``{"attempted": N, "cancelled": N, "failed": N}``.
     """
     orders = await _load_open_pending_orders(
         db, bot_id=bot_id, account_id=account_id, position_ids=position_ids,
@@ -92,6 +127,9 @@ async def cancel_pending_orders_on_exchange(
             continue
         attempted += 1
         ok = await cancel_exchange_order_id(exchange, order_id)
+        if not ok:
+            # Already gone on the exchange is still a success for our bookkeeping
+            ok = await _order_confirmed_terminal(exchange, order_id)
         if ok:
             cancelled += 1
             if mark_cancelled:
@@ -99,11 +137,12 @@ async def cancel_pending_orders_on_exchange(
                 order.canceled_at = now
         else:
             failed += 1
-            # Still mark cancelled in DB so monitors stop tracking, but leave a
-            # trail that the exchange cancel may have failed.
-            if mark_cancelled:
-                order.status = "canceled"
-                order.canceled_at = now
+            # Leave status pending/partially_filled so monitors still track a
+            # live exchange order. Marking canceled here would orphan fills.
+            logger.warning(
+                "cancel_pending: exchange cancel failed for %s — leaving status=%s",
+                order_id, getattr(order, "status", None),
+            )
 
     if attempted:
         await db.flush()
@@ -135,6 +174,43 @@ async def cancel_position_limit_close(
     return cancelled
 
 
+async def clear_limit_closes_for_bot(
+    db: AsyncSession,
+    exchange: Any,
+    bot_id: int,
+) -> int:
+    """Cancel and clear Position limit-close flags for open positions on a bot.
+
+    ``cancel_pending_orders_on_exchange`` only touches PendingOrder rows; limit
+    TP closes also set ``closing_via_limit`` / ``limit_close_order_id`` which
+    must be cleared so the signal path does not hold forever after stop.
+    """
+    result = await db.execute(
+        select(Position).where(
+            Position.bot_id == bot_id,
+            Position.status == "open",
+            Position.closing_via_limit.is_(True),
+        )
+    )
+    positions = list(result.scalars().all())
+    cleared = 0
+    for pos in positions:
+        try:
+            await cancel_position_limit_close(exchange, pos)
+            cleared += 1
+        except Exception as e:
+            logger.warning(
+                "clear_limit_closes_for_bot: position %s failed: %s", pos.id, e,
+            )
+            # Always clear flags so sells are not blocked on a dead limit-close
+            pos.closing_via_limit = False
+            pos.limit_close_order_id = None
+            cleared += 1
+    if cleared:
+        await db.flush()
+    return cleared
+
+
 async def cancel_pending_for_bots(
     db: AsyncSession,
     bots: Sequence[Any],
@@ -143,10 +219,11 @@ async def cancel_pending_for_bots(
 
     Used when bots are deactivated by seasonality, delist monitor, panic stop,
     etc. so ``is_active=False`` does not leave live maker orders on the exchange.
+    Also clears position limit-close flags for each bot.
     """
     from app.services.exchange_service import get_exchange_client_for_account
 
-    totals = {"attempted": 0, "cancelled": 0, "failed": 0, "bots": 0}
+    totals = {"attempted": 0, "cancelled": 0, "failed": 0, "bots": 0, "limit_closes": 0}
     by_account: Dict[Any, List[Any]] = {}
     for bot in bots:
         account_id = getattr(bot, "account_id", None)
@@ -180,6 +257,9 @@ async def cancel_pending_for_bots(
                 totals["attempted"] += result.get("attempted", 0)
                 totals["cancelled"] += result.get("cancelled", 0)
                 totals["failed"] += result.get("failed", 0)
+                totals["limit_closes"] += await clear_limit_closes_for_bot(
+                    db, exchange, bot_id,
+                )
                 totals["bots"] += 1
             except Exception as e:
                 logger.warning(

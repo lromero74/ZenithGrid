@@ -78,7 +78,7 @@ async def activate_bot(db: AsyncSession, bot: Bot) -> None:
 
 
 async def deactivate_bot(
-    db: AsyncSession,
+    db: Optional[AsyncSession],
     bot: Bot,
     *,
     exchange: Any = None,
@@ -88,6 +88,7 @@ async def deactivate_bot(
     """Deactivate bot, accumulate running time, optionally cancel resting orders.
 
     Does not commit — caller owns the transaction.
+    ``db`` may be None when ``cancel_orders=False`` (runtime-only deactivate).
     """
     now = utcnow()
     if bot.last_started_at is not None:
@@ -99,6 +100,13 @@ async def deactivate_bot(
     bot.updated_at = now
 
     if not cancel_orders:
+        return
+
+    if db is None:
+        logger.warning(
+            "deactivate_bot: cancel_orders=True but db is None for bot %s — skipping cancel",
+            getattr(bot, "id", None),
+        )
         return
 
     client = exchange
@@ -116,10 +124,14 @@ async def deactivate_bot(
         return
 
     try:
-        from app.services.pending_order_cancel import cancel_pending_orders_on_exchange
+        from app.services.pending_order_cancel import (
+            cancel_pending_orders_on_exchange,
+            clear_limit_closes_for_bot,
+        )
         await cancel_pending_orders_on_exchange(
             db, client, bot_id=bot.id, mark_cancelled=True,
         )
+        await clear_limit_closes_for_bot(db, client, bot.id)
     except Exception as e:
         logger.warning(
             "deactivate_bot: cancel pending for bot %s failed: %s", bot.id, e,
