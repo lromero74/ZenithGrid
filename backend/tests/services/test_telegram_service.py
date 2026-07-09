@@ -395,6 +395,63 @@ async def test_cmd_stop_bot(db_session, patch_session_maker):
     assert updated_bot.is_active is False
 
 
+async def test_cmd_stop_bot_cancels_pending_orders(db_session, patch_session_maker):
+    """/stop cancels resting exchange orders for the bot (parity with HTTP stop)."""
+    from datetime import datetime
+    from unittest.mock import AsyncMock, MagicMock, patch
+    from sqlalchemy import select
+
+    from app.models import Account, PendingOrder, Position
+    from app.services.telegram_service import handle_telegram_command
+
+    user = await _make_user(db_session)
+    account = Account(
+        user_id=user.id, name="TG Acct", type="cex", exchange="coinbase",
+        is_default=True, is_active=True, created_at=utcnow(),
+    )
+    db_session.add(account)
+    await db_session.flush()
+    bot = await _make_bot(db_session, user, name="Echo", is_active=True)
+    bot.account_id = account.id
+    await db_session.flush()
+    pos = Position(
+        bot_id=bot.id, user_id=user.id, account_id=account.id,
+        product_id="BTC-USD", status="open",
+        average_buy_price=50000.0, total_quote_spent=100.0,
+        total_base_acquired=0.002, opened_at=utcnow(),
+    )
+    db_session.add(pos)
+    await db_session.flush()
+    db_session.add(PendingOrder(
+        position_id=pos.id, bot_id=bot.id, order_id="tg-stop-1",
+        product_id="BTC-USD", side="SELL", order_type="LIMIT",
+        limit_price=1.0, quote_amount=1.0, base_amount=1.0,
+        trade_type="limit_close", status="pending",
+        created_at=datetime(2026, 1, 1),
+    ))
+    await db_session.flush()
+    await _make_telegram_settings(db_session, user)
+
+    mock_exchange = MagicMock()
+    mock_exchange.cancel_order = AsyncMock(return_value={})
+
+    with patch(
+        "app.services.exchange_service.get_exchange_client_for_account",
+        new_callable=AsyncMock,
+        return_value=mock_exchange,
+    ):
+        response = await handle_telegram_command(
+            "123456:ABC-DEF", "987654321", "/stop Echo",
+        )
+
+    assert "Stopped" in response
+    mock_exchange.cancel_order.assert_awaited_once_with("tg-stop-1")
+    po = (await db_session.execute(
+        select(PendingOrder).where(PendingOrder.order_id == "tg-stop-1")
+    )).scalars().first()
+    assert po.status == "canceled"
+
+
 async def test_cmd_start_bot_not_found(db_session, patch_session_maker):
     """/start with unknown bot name returns error."""
     from app.services.telegram_service import handle_telegram_command

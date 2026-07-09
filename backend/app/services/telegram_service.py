@@ -385,7 +385,32 @@ async def _cmd_stop_bot(db: AsyncSession, user_id: int, bot_name: str) -> str:
     if not bot.is_active:
         return f"⏭️ '{bot_name}' is already stopped."
 
+    from app.utils.timeutil import utcnow
+    now = utcnow()
+    if bot.last_started_at is not None:
+        elapsed = (now - bot.last_started_at).total_seconds()
+        bot.total_running_seconds = (bot.total_running_seconds or 0.0) + elapsed
+        bot.last_started_at = None
+
     bot.is_active = False
+    bot.updated_at = now
+
+    # Parity with HTTP stop_bot: cancel resting limit/post-only orders so they
+    # do not keep filling while the bot is stopped.
+    try:
+        from app.services.exchange_service import get_exchange_client_for_account
+        from app.services.pending_order_cancel import cancel_pending_orders_on_exchange
+        if bot.account_id is not None:
+            exchange = await get_exchange_client_for_account(db, bot.account_id)
+            if exchange is not None:
+                await cancel_pending_orders_on_exchange(
+                    db, exchange, bot_id=bot.id, mark_cancelled=True,
+                )
+    except Exception as e:
+        logger.warning(
+            "Telegram stop: cancel pending orders failed for bot %s: %s", bot.id, e,
+        )
+
     await db.commit()
 
     return f"⏹️ Stopped '{bot_name}'"
