@@ -5,10 +5,15 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.33.15] - 2026-07-09
+
+### Fixed
+- **User-level portfolio is owned accounts only.** Shared memberships (spouse observe/manage) are access grants and are no longer summed into “my wealth.” Shared accounts stay on their own account page. Response `scope` is `owned_accounts`.
+
 ## [v3.33.14] - 2026-07-09
 
 ### Fixed
-- **User-level portfolio merges each accessible CEX account’s own holdings** (no more default-wallet + multi-account positions mashup). Response includes `scope` and `account_ids`.
+- **User-level portfolio merges each owned CEX account’s own holdings** (no more default-wallet + multi-account positions mashup). Response includes `scope` and `account_ids`.
 - **Aggregate USD value requires `account_id`** (fail closed, same as market budget / aggregate BTC).
 - **AI trade history requires account context** — returns unavailable instead of mixing paper/live history.
 - **Orphan bots without `account_id` log at ERROR** so silent non-trading is visible in ops.

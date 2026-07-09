@@ -2546,7 +2546,8 @@
       "accessible_account_ids",
       "accessible_accounts_filter",
       "manager_account_ids",
-      "manager_accounts_filter"
+      "manager_accounts_filter",
+      "owned_account_ids"
     ]
   },
   "backend/app/services/account_purge.py": {

@@ -76,9 +76,26 @@ async def accessible_account_ids(db: AsyncSession, current_user_id: int) -> List
     """
     Return all account IDs accessible to the user (any role: owner, manager, shadow).
     Used for read-only queries on bots, positions, logs, etc.
+
+    Do **not** use this for “my wealth” / user-level portfolio totals — shared
+    memberships (spouse observer/manager) are access grants, not co-ownership.
+    Use :func:`owned_account_ids` for personal resource rollups.
     """
     result = await db.execute(
         select(Account.id).where(accessible_accounts_filter(current_user_id))
+    )
+    return [row[0] for row in result.fetchall()]
+
+
+async def owned_account_ids(db: AsyncSession, current_user_id: int) -> List[int]:
+    """Account IDs the user owns (Account.user_id == me).
+
+    Use for user-level wealth, portfolio merge, and other personal resource
+    totals. Shared membership accounts must stay out of these rollups so a
+    spouse observing your account does not sum it into their own net worth.
+    """
+    result = await db.execute(
+        select(Account.id).where(Account.user_id == current_user_id)
     )
     return [row[0] for row in result.fetchall()]
 

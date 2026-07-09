@@ -209,6 +209,28 @@ class TestAccessibleAccountIds:
 # =============================================================================
 
 
+class TestOwnedAccountIds:
+    """owned_account_ids is for personal wealth — membership must not appear."""
+
+    @pytest.mark.asyncio
+    async def test_includes_owned_excludes_membership(self, db_session):
+        from app.services.account_access import owned_account_ids, accessible_account_ids
+
+        owner = await _make_user(db_session, "owner-own@example.com")
+        spouse = await _make_user(db_session, "spouse-own@example.com")
+        shared = await _make_account(db_session, owner)
+        spouse_own = await _make_account(db_session, spouse)
+        await _make_membership(db_session, shared, spouse, role="observer")
+
+        owned = await owned_account_ids(db_session, spouse.id)
+        accessible = await accessible_account_ids(db_session, spouse.id)
+
+        assert spouse_own.id in owned
+        assert shared.id not in owned
+        assert shared.id in accessible
+        assert spouse_own.id in accessible
+
+
 class TestManagerAccountIds:
     """Tests for manager_account_ids()"""
 
