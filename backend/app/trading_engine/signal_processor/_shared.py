@@ -239,19 +239,24 @@ async def _handle_ai_failsafe(
         }
     position = fresh_position
 
-    # Check if limit close order already pending
-    if position.closing_via_limit:
-        logger.warning(
-            f"  ⚠️ Position #{position.id} already has a pending limit close order, skipping failsafe sell"
+    # Failsafe is a hard safety net: cancel any resting limit close / entry
+    # orders and force a market exit. A far-from-market limit must not block
+    # profit protection when AI analysis has already failed.
+    from app.services.pending_order_cancel import (
+        cancel_pending_orders_on_exchange,
+        cancel_position_limit_close,
+    )
+    try:
+        await cancel_pending_orders_on_exchange(
+            db, exchange, position_ids=[position.id], mark_cancelled=True,
         )
-        return {
-            "action": "failsafe_limit_close_already_pending",
-            "reason": f"Limit order already pending (order_id: {position.limit_close_order_id})",
-            "position_id": position.id,
-        }
+        await cancel_position_limit_close(exchange, position)
+    except Exception as e:
+        logger.warning(
+            "  🛡️ Failsafe: cancel resting orders failed for position %s: %s",
+            position.id, e,
+        )
 
-    # Execute sell with limit order (mark price → bid fallback after 60s)
-    # This uses the existing execute_sell function which handles limit orders
     trade, profit_quote, profit_pct = await execute_sell(
         db=db,
         exchange=exchange,
@@ -265,18 +270,17 @@ async def _handle_ai_failsafe(
             "confidence": 100,
             "reasoning": failsafe_reason,
         },
+        force_market=True,
     )
 
-    # If trade is None, a limit order was placed - position stays open
     if trade is None:
-        logger.warning(
-            f"  🛡️ Failsafe limit close order placed for position #{position.id},"
-            " waiting for fill"
+        logger.error(
+            f"  🛡️ Failsafe market sell did not produce a fill for position "
+            f"#{position.id} — position may still be open"
         )
         return {
-            "action": "failsafe_limit_close_pending",
+            "action": "failsafe_sell_failed",
             "reason": failsafe_reason,
-            "limit_order_placed": True,
             "position_id": position.id,
         }
 

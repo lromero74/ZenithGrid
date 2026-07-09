@@ -41,6 +41,7 @@ class TestAutoManageBots:
 
         assert result["disabled_btc"] == 1
         assert result["disabled_usd"] == 0
+        assert result["disabled_bots"] == [btc_bot]
         assert btc_bot.is_active is False
         assert usd_bot.is_active is True
 
@@ -58,6 +59,7 @@ class TestAutoManageBots:
 
         assert result["disabled_btc"] == 0
         assert result["disabled_usd"] == 1
+        assert result["disabled_bots"] == [usd_bot]
         assert btc_bot.is_active is True
         assert usd_bot.is_active is False
 
@@ -81,6 +83,7 @@ class TestAutoManageBots:
 
         assert result["disabled_btc"] == 0
         assert result["disabled_usd"] == 0
+        assert result["disabled_bots"] == []
 
 
 class TestBuildSeasonalityResponse:

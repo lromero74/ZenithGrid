@@ -79,6 +79,11 @@ def validate_strategy_config_bounds(strategy_type: str, config: Optional[dict]) 
                 "take-profit closes yet; use market take_profit_order_type "
                 "or disable bidirectional/short mode."
             )
+        if config.get("enable_dynamic_allocation"):
+            raise ValidationError(
+                "enable_dynamic_allocation is not implemented yet; "
+                "remove it from strategy_config or set it to false."
+            )
 
 
 def validate_quote_currency(pairs: List[str]) -> Optional[str]:

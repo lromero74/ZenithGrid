@@ -3252,6 +3252,7 @@
     "functions": [
       "_load_open_pending_orders",
       "cancel_exchange_order_id",
+      "cancel_pending_for_bots",
       "cancel_pending_orders_on_exchange",
       "cancel_position_limit_close"
     ]
