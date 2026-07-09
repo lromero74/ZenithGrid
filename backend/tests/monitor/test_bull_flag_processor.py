@@ -3,6 +3,9 @@ Tests for bull_flag_processor.process_bull_flag_bot().
 
 Tests bull flag strategy processing: open position exit checks (TSL/TTP),
 new opportunity scanning, position entry, budget calculation, and category filtering.
+
+Uses only methods that exist on ExchangeClient (create_market_order, not
+create_market_buy_order / create_market_sell_order).
 """
 
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -24,6 +27,7 @@ def _make_bot(
     account_id=10,
     user_id=1,
     strategy_config=None,
+    budget_percentage=None,
 ):
     bot = MagicMock()
     bot.id = bot_id
@@ -31,13 +35,28 @@ def _make_bot(
     bot.is_active = is_active
     bot.account_id = account_id
     bot.user_id = user_id
-    bot.strategy_config = strategy_config or {
+    bot.strategy_type = "bull_flag"
+    cfg = strategy_config or {
         "max_concurrent_positions": 5,
         "max_scan_coins": 100,
         "budget_mode": "percentage",
         "budget_percentage": 5.0,
     }
+    bot.strategy_config = cfg
+    if budget_percentage is not None:
+        bot.budget_percentage = budget_percentage
+    else:
+        bot.budget_percentage = cfg.get("budget_percentage", 5.0)
+    bot.reserved_usd_balance = 0.0
+    bot.reserved_btc_balance = 0.0
     bot.get_quote_currency = MagicMock(return_value="USD")
+
+    def _reserved(aggregate_value=None):
+        if bot.budget_percentage and aggregate_value is not None:
+            return float(aggregate_value) * (float(bot.budget_percentage) / 100.0)
+        return 0.0
+
+    bot.get_reserved_balance = _reserved
     return bot
 
 
@@ -48,6 +67,10 @@ def _make_position(pos_id=1, bot_id=1, product_id="BTC-USD", status="open", tota
     pos.product_id = product_id
     pos.status = status
     pos.total_base_acquired = total_base_acquired
+    pos.total_quote_spent = 1000.0
+    pos.user_id = 1
+    pos.closing_via_limit = False
+    pos.limit_close_order_id = None
     pos.closed_at = None
     pos.close_price = None
     return pos
@@ -57,12 +80,20 @@ def _make_monitor():
     monitor = MagicMock()
     monitor.exchange = MagicMock()
     monitor.exchange.get_current_price = AsyncMock(return_value=50000.0)
-    # The exit path uses create_market_order(side="SELL") (create_market_sell_order
-    # does not exist on ExchangeClient) and only closes on a confirmed success.
+    # Only real ExchangeClient market primitive
     monitor.exchange.create_market_order = AsyncMock(
-        return_value={"success": True, "success_response": {"order_id": "sell-123"}}
+        return_value={
+            "success": True,
+            "order_id": "ord-123",
+            "filled_size": "0.666",
+            "filled_value": "100.0",
+            "average_filled_price": "150.0",
+            "success_response": {"order_id": "ord-123"},
+        }
     )
-    monitor.exchange.create_market_buy_order = AsyncMock(return_value={"order_id": "buy-456"})
+    # Must NOT exist / not be used
+    if hasattr(monitor.exchange, "create_market_buy_order"):
+        del monitor.exchange.create_market_buy_order
     monitor.exchange.calculate_market_budget = AsyncMock(return_value=10000.0)
     return monitor
 
@@ -78,6 +109,21 @@ def _make_opportunity(product_id="SOL-USD", entry_price=150.0):
     }
 
 
+def _patch_exit_success(trade=None):
+    """Patch shared sell executor path for exits."""
+    mock_trade = trade if trade is not None else MagicMock(id=99)
+
+    async def _fake_exit(monitor, db, bot, position, current_price, reason):
+        position.status = "closed"
+        return True, 10.0, 1.5
+
+    return patch(
+        "app.monitor.bull_flag_processor._execute_bull_flag_exit",
+        new_callable=AsyncMock,
+        side_effect=_fake_exit,
+    )
+
+
 # ===========================================================================
 # Class: TestBullFlagExitSignals
 # ===========================================================================
@@ -88,7 +134,7 @@ class TestBullFlagExitSignals:
 
     @pytest.mark.asyncio
     async def test_exit_triggered_sells_position(self, db_session):
-        """When TSL/TTP triggers, a sell order is executed."""
+        """When TSL/TTP triggers, exit goes through shared force-market sell path."""
         monitor = _make_monitor()
         bot = _make_bot()
         pos = _make_position()
@@ -105,7 +151,7 @@ class TestBullFlagExitSignals:
         ), patch(
             "app.monitor.bull_flag_processor.log_scanner_decision",
             new_callable=AsyncMock,
-        ), patch(
+        ), _patch_exit_success(), patch(
             "app.monitor.bull_flag_processor.scan_for_bull_flag_opportunities",
             new_callable=AsyncMock,
             return_value=[],
@@ -118,7 +164,7 @@ class TestBullFlagExitSignals:
 
         assert len(result["exits"]) == 1
         assert result["exits"][0]["reason"] == "Trailing stop loss triggered"
-        monitor.exchange.create_market_order.assert_called_once()
+        assert pos.status == "closed"
 
     @pytest.mark.asyncio
     async def test_exit_not_triggered_holds(self, db_session):
@@ -140,6 +186,9 @@ class TestBullFlagExitSignals:
             "app.monitor.bull_flag_processor.log_scanner_decision",
             new_callable=AsyncMock,
         ), patch(
+            "app.monitor.bull_flag_processor._execute_bull_flag_exit",
+            new_callable=AsyncMock,
+        ) as mock_exit, patch(
             "app.monitor.bull_flag_processor.scan_for_bull_flag_opportunities",
             new_callable=AsyncMock,
             return_value=[],
@@ -151,13 +200,13 @@ class TestBullFlagExitSignals:
             result = await process_bull_flag_bot(monitor, db_session, bot)
 
         assert len(result["exits"]) == 0
-        monitor.exchange.create_market_order.assert_not_called()
+        mock_exit.assert_not_awaited()
 
     @pytest.mark.asyncio
     async def test_exit_price_fetch_fails_skips_position(self, db_session):
         """When price fetch fails, the position check is skipped gracefully."""
         monitor = _make_monitor()
-        monitor.exchange.get_current_price = AsyncMock(return_value=0)  # Invalid price
+        monitor.exchange.get_current_price = AsyncMock(return_value=0)
 
         bot = _make_bot()
         pos = _make_position()
@@ -183,10 +232,8 @@ class TestBullFlagExitSignals:
 
     @pytest.mark.asyncio
     async def test_exit_sell_order_failure_logged(self, db_session):
-        """When sell order execution fails, error is logged."""
+        """When sell execution fails, error is logged."""
         monitor = _make_monitor()
-        monitor.exchange.create_market_order = AsyncMock(side_effect=Exception("Exchange down"))
-
         bot = _make_bot()
         pos = _make_position()
 
@@ -203,6 +250,10 @@ class TestBullFlagExitSignals:
             "app.monitor.bull_flag_processor.log_scanner_decision",
             new_callable=AsyncMock,
         ), patch(
+            "app.monitor.bull_flag_processor._execute_bull_flag_exit",
+            new_callable=AsyncMock,
+            side_effect=Exception("Exchange down"),
+        ), patch(
             "app.monitor.bull_flag_processor.scan_for_bull_flag_opportunities",
             new_callable=AsyncMock,
             return_value=[],
@@ -215,6 +266,109 @@ class TestBullFlagExitSignals:
 
         assert len(result["errors"]) == 1
         assert "Sell error" in result["errors"][0]
+
+    @pytest.mark.asyncio
+    async def test_exit_no_fill_does_not_count_exit(self, db_session):
+        """If force-market returns no fill, do not report exit success."""
+        monitor = _make_monitor()
+        bot = _make_bot()
+        pos = _make_position()
+
+        mock_result = MagicMock()
+        mock_result.scalars.return_value.all.return_value = [pos]
+        db_session.execute = AsyncMock(return_value=mock_result)
+        db_session.commit = AsyncMock()
+
+        with patch(
+            "app.monitor.bull_flag_processor.check_bull_flag_exit_conditions",
+            new_callable=AsyncMock,
+            return_value=(True, "TSL hit"),
+        ), patch(
+            "app.monitor.bull_flag_processor.log_scanner_decision",
+            new_callable=AsyncMock,
+        ), patch(
+            "app.monitor.bull_flag_processor._execute_bull_flag_exit",
+            new_callable=AsyncMock,
+            return_value=(False, 0.0, 0.0),
+        ), patch(
+            "app.monitor.bull_flag_processor.scan_for_bull_flag_opportunities",
+            new_callable=AsyncMock,
+            return_value=[],
+        ), patch(
+            "app.monitor.pair_filters.filter_pairs_by_allowed_categories",
+            new_callable=AsyncMock,
+            return_value=[],
+        ):
+            result = await process_bull_flag_bot(monitor, db_session, bot)
+
+        assert len(result["exits"]) == 0
+        assert any("no fill" in e for e in result["errors"])
+
+
+# ===========================================================================
+# Class: TestBullFlagStoppedBot
+# ===========================================================================
+
+
+class TestBullFlagStoppedBot:
+    """Stopped bots must manage exits only — no scan/entry."""
+
+    @pytest.mark.asyncio
+    async def test_stopped_bot_exits_only_no_scan(self, db_session):
+        monitor = _make_monitor()
+        bot = _make_bot(is_active=False)
+        pos = _make_position()
+
+        mock_result = MagicMock()
+        mock_result.scalars.return_value.all.return_value = [pos]
+        db_session.execute = AsyncMock(return_value=mock_result)
+        db_session.commit = AsyncMock()
+
+        with patch(
+            "app.monitor.bull_flag_processor.check_bull_flag_exit_conditions",
+            new_callable=AsyncMock,
+            return_value=(False, "Holding"),
+        ), patch(
+            "app.monitor.bull_flag_processor.log_scanner_decision",
+            new_callable=AsyncMock,
+        ), patch(
+            "app.monitor.bull_flag_processor.scan_for_bull_flag_opportunities",
+            new_callable=AsyncMock,
+            return_value=[_make_opportunity()],
+        ) as mock_scan:
+            result = await process_bull_flag_bot(monitor, db_session, bot)
+
+        mock_scan.assert_not_awaited()
+        assert result["scanned"] == 0
+        assert len(result["entries"]) == 0
+        monitor.exchange.create_market_order.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_stopped_bot_still_exits(self, db_session):
+        monitor = _make_monitor()
+        bot = _make_bot(is_active=False)
+        pos = _make_position()
+
+        mock_result = MagicMock()
+        mock_result.scalars.return_value.all.return_value = [pos]
+        db_session.execute = AsyncMock(return_value=mock_result)
+        db_session.commit = AsyncMock()
+
+        with patch(
+            "app.monitor.bull_flag_processor.check_bull_flag_exit_conditions",
+            new_callable=AsyncMock,
+            return_value=(True, "Trailing take profit triggered"),
+        ), patch(
+            "app.monitor.bull_flag_processor.log_scanner_decision",
+            new_callable=AsyncMock,
+        ), _patch_exit_success(), patch(
+            "app.monitor.bull_flag_processor.scan_for_bull_flag_opportunities",
+            new_callable=AsyncMock,
+        ) as mock_scan:
+            result = await process_bull_flag_bot(monitor, db_session, bot)
+
+        assert len(result["exits"]) == 1
+        mock_scan.assert_not_awaited()
 
 
 # ===========================================================================
@@ -250,7 +404,6 @@ class TestBullFlagScanning:
         ):
             result = await process_bull_flag_bot(monitor, db_session, bot)
 
-        # No scan should have occurred
         assert result["scanned"] == 0
 
     @pytest.mark.asyncio
@@ -260,14 +413,14 @@ class TestBullFlagScanning:
         bot = _make_bot()
 
         mock_result = MagicMock()
-        mock_result.scalars.return_value.all.return_value = []  # No open positions
+        mock_result.scalars.return_value.all.return_value = []
         db_session.execute = AsyncMock(return_value=mock_result)
         db_session.commit = AsyncMock()
 
         opportunities = [
             _make_opportunity("SOL-USD"),
             _make_opportunity("AVAX-USD"),
-            {"product_id": "LOW-USD", "pattern": None},  # No pattern = no opportunity
+            {"product_id": "LOW-USD", "pattern": None},
         ]
 
         with patch(
@@ -284,7 +437,7 @@ class TestBullFlagScanning:
             result = await process_bull_flag_bot(monitor, db_session, bot)
 
         assert result["scanned"] == 3
-        assert result["opportunities"] == 2  # Only ones with patterns
+        assert result["opportunities"] == 2
 
 
 # ===========================================================================
@@ -296,8 +449,8 @@ class TestBullFlagEntry:
     """Tests for entering new bull flag positions."""
 
     @pytest.mark.asyncio
-    async def test_enters_position_with_valid_opportunity(self, db_session):
-        """Valid opportunity leads to market buy + position creation."""
+    async def test_enters_position_with_create_market_order_buy(self, db_session):
+        """Valid opportunity uses create_market_order(side=BUY), not create_market_buy_order."""
         monitor = _make_monitor()
         bot = _make_bot(strategy_config={
             "max_concurrent_positions": 5,
@@ -329,9 +482,19 @@ class TestBullFlagEntry:
 
         assert len(result["entries"]) == 1
         assert result["entries"][0]["product_id"] == "SOL-USD"
-        monitor.exchange.create_market_buy_order.assert_called_once()
+        monitor.exchange.create_market_order.assert_called()
+        call_kwargs = monitor.exchange.create_market_order.await_args
+        assert call_kwargs.kwargs.get("side") == "BUY" or (
+            len(call_kwargs.args) >= 2 and call_kwargs.args[1] == "BUY"
+        ) or call_kwargs.kwargs.get("side") == "BUY"
+        # Explicit: never invent create_market_buy_order
+        assert not hasattr(monitor.exchange, "create_market_buy_order") or not getattr(
+            monitor.exchange.create_market_buy_order, "called", False
+        )
         mock_stops.assert_called_once()
         db_session.add.assert_called_once()
+        added_pos = db_session.add.call_args[0][0]
+        assert added_pos.user_id == bot.user_id
 
     @pytest.mark.asyncio
     async def test_skips_existing_product(self, db_session):
@@ -371,7 +534,12 @@ class TestBullFlagEntry:
             result = await process_bull_flag_bot(monitor, db_session, bot)
 
         assert len(result["entries"]) == 0
-        monitor.exchange.create_market_buy_order.assert_not_called()
+        # create_market_order may not be called for buy; exit path also unused
+        buy_calls = [
+            c for c in monitor.exchange.create_market_order.await_args_list
+            if (c.kwargs.get("side") == "BUY" or (c.args and "BUY" in c.args))
+        ]
+        assert buy_calls == []
 
     @pytest.mark.asyncio
     async def test_position_size_below_minimum_skipped(self, db_session):
@@ -379,12 +547,15 @@ class TestBullFlagEntry:
         monitor = _make_monitor()
         monitor.exchange.calculate_market_budget = AsyncMock(return_value=100.0)
 
-        bot = _make_bot(strategy_config={
-            "max_concurrent_positions": 5,
-            "max_scan_coins": 100,
-            "budget_mode": "percentage",
-            "budget_percentage": 0.001,  # Very small percentage -> < $10
-        })
+        bot = _make_bot(
+            strategy_config={
+                "max_concurrent_positions": 5,
+                "max_scan_coins": 100,
+                "budget_mode": "percentage",
+                "budget_percentage": 0.001,
+            },
+            budget_percentage=0.001,
+        )
 
         mock_result = MagicMock()
         mock_result.scalars.return_value.all.return_value = []
@@ -405,7 +576,7 @@ class TestBullFlagEntry:
             result = await process_bull_flag_bot(monitor, db_session, bot)
 
         assert len(result["entries"]) == 0
-        monitor.exchange.create_market_buy_order.assert_not_called()
+        monitor.exchange.create_market_order.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_entry_respects_available_slots(self, db_session):
@@ -451,14 +622,15 @@ class TestBullFlagEntry:
         ):
             result = await process_bull_flag_bot(monitor, db_session, bot)
 
-        # max_concurrent=2, 1 existing -> only 1 slot available
         assert len(result["entries"]) == 1
 
     @pytest.mark.asyncio
     async def test_entry_error_logged(self, db_session):
         """When buy order fails, error is captured in results."""
         monitor = _make_monitor()
-        monitor.exchange.create_market_buy_order = AsyncMock(side_effect=Exception("Insufficient funds"))
+        monitor.exchange.create_market_order = AsyncMock(
+            side_effect=Exception("Insufficient funds"),
+        )
 
         bot = _make_bot(strategy_config={
             "max_concurrent_positions": 5,
@@ -487,6 +659,52 @@ class TestBullFlagEntry:
 
         assert len(result["errors"]) == 1
         assert "Entry error" in result["errors"][0]
+
+    @pytest.mark.asyncio
+    async def test_uses_bot_budget_percentage_not_only_strategy_config(self, db_session):
+        """Bot-level budget_percentage via get_reserved_balance drives size."""
+        monitor = _make_monitor()
+        monitor.exchange.calculate_market_budget = AsyncMock(return_value=10000.0)
+        bot = _make_bot(
+            strategy_config={
+                "max_concurrent_positions": 5,
+                "max_scan_coins": 100,
+                "budget_mode": "percentage",
+                "budget_percentage": 99.0,  # would be huge if strategy config won
+            },
+            budget_percentage=5.0,  # authoritative
+        )
+
+        mock_result = MagicMock()
+        mock_result.scalars.return_value.all.return_value = []
+        db_session.execute = AsyncMock(return_value=mock_result)
+        db_session.commit = AsyncMock()
+        db_session.add = MagicMock()
+
+        opp = _make_opportunity("SOL-USD", entry_price=100.0)
+
+        with patch(
+            "app.monitor.bull_flag_processor.scan_for_bull_flag_opportunities",
+            new_callable=AsyncMock,
+            return_value=[opp],
+        ), patch(
+            "app.monitor.pair_filters.filter_pairs_by_allowed_categories",
+            new_callable=AsyncMock,
+            return_value=["SOL-USD"],
+        ), patch(
+            "app.monitor.bull_flag_processor.setup_bull_flag_position_stops",
+        ):
+            result = await process_bull_flag_bot(monitor, db_session, bot)
+
+        assert len(result["entries"]) == 1
+        # funds should be ~5% of 10000 = 500
+        call = monitor.exchange.create_market_order.await_args
+        funds = call.kwargs.get("funds") or (call.args[3] if len(call.args) > 3 else None)
+        # signature: product_id, side, size=None, funds=...
+        if funds is None:
+            funds = call.kwargs.get("funds")
+        assert funds is not None
+        assert abs(float(funds) - 500.0) < 0.01
 
 
 # ===========================================================================
@@ -527,13 +745,12 @@ class TestBullFlagCategoryFilter:
         ), patch(
             "app.monitor.pair_filters.filter_pairs_by_allowed_categories",
             new_callable=AsyncMock,
-            return_value=["SOL-USD"],  # MEME-USD filtered out
+            return_value=["SOL-USD"],
         ), patch(
             "app.monitor.bull_flag_processor.setup_bull_flag_position_stops",
         ):
             result = await process_bull_flag_bot(monitor, db_session, bot)
 
-        # Only SOL-USD should be entered
         assert len(result["entries"]) == 1
         assert result["entries"][0]["product_id"] == "SOL-USD"
 
