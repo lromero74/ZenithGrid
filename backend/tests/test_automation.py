@@ -387,6 +387,47 @@ async def test_start_bot_not_found(db_session):
     assert "not found" in result
 
 
+async def test_start_bot_foreign_account_not_found(db_session):
+    """start_bot cannot start a bot that belongs to another account."""
+    from app.automation import execute_start_bot
+
+    user = await _make_user(db_session)
+    account_a = await _make_account(db_session, user, name="Acct A")
+    account_b = await _make_account(db_session, user, name="Acct B")
+    bot_b = await _make_bot(db_session, user, account_b, name="OtherAcctBot", is_active=False)
+    rule = await _make_rule(
+        db_session, user, account_a,
+        action_type="start_bot",
+        action_config={"bot_id": bot_b.id},
+    )
+    result = await execute_start_bot(rule, db_session)
+    assert "not found" in result
+    await db_session.refresh(bot_b)
+    assert bot_b.is_active is False
+
+
+async def test_stop_strategies_foreign_account_ignored(db_session):
+    """stop_strategies only stops bots on the rule's account."""
+    from app.automation import execute_stop_strategies
+
+    user = await _make_user(db_session)
+    account_a = await _make_account(db_session, user, name="Acct A")
+    account_b = await _make_account(db_session, user, name="Acct B")
+    bot_a = await _make_bot(db_session, user, account_a, name="OwnBot", is_active=True)
+    bot_b = await _make_bot(db_session, user, account_b, name="ForeignBot", is_active=True)
+    rule = await _make_rule(
+        db_session, user, account_a,
+        action_type="stop_strategies",
+        action_config={"bot_ids": [bot_a.id, bot_b.id]},
+    )
+    result = await execute_stop_strategies(rule, db_session)
+    assert "Stopped 1" in result
+    await db_session.refresh(bot_a)
+    await db_session.refresh(bot_b)
+    assert bot_a.is_active is False
+    assert bot_b.is_active is True
+
+
 async def test_send_notification_no_telegram(db_session):
     """send_notification returns message when Telegram not configured."""
     from app.automation import execute_send_notification
