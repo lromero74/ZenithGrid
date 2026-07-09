@@ -161,13 +161,52 @@ CANDLE_CACHE_DEFAULT_TTL = 300  # 5 minutes default for unknown timeframes
 # Throttling for low-resource environments (t2.micro)
 # These delays are critical for allowing HTTP API requests to be processed
 # during bot monitoring (single uvicorn worker shares event loop with monitor)
-PAIR_PROCESSING_DELAY_SECONDS = 1.5  # Delay between processing each pair (was 0.5 - increased to allow API requests)
+PAIR_PROCESSING_DELAY_SECONDS_MAX = 1.5  # tight RAM / event-loop fairness
+PAIR_PROCESSING_DELAY_SECONDS_MIN = 0.1  # headroom: keep a small yield only
+# Backward-compat alias (max delay); prefer compute_pair_processing_delay().
+PAIR_PROCESSING_DELAY_SECONDS = PAIR_PROCESSING_DELAY_SECONDS_MAX
 BOT_PROCESSING_DELAY_SECONDS = 2.0  # Delay between processing each bot (was 1.0)
 API_YIELD_INTERVAL = 0.1  # Yield to event loop every N seconds during heavy processing
 
 # Concurrent exchange get_order polls for limit-close / safety-order monitors.
 # Caps fan-out per account so rate limits stay safe; set to 1 for serial fallback.
 ORDER_STATUS_POLL_CONCURRENCY = 8
+
+
+def _resource_headroom_t() -> float:
+    """Return free-resource factor t in (0, 1) from available RAM sigmoid.
+
+    Same curve as compute_dynamic_concurrency: low free RAM → small t,
+    high free RAM → t near 1. Returns 0.0 if psutil is unavailable (safe).
+    """
+    import math
+
+    try:
+        import psutil
+        mem = psutil.virtual_memory()
+        available_mb = mem.available / (1024 * 1024)
+        total_mb = mem.total / (1024 * 1024)
+    except Exception:
+        return 0.0
+
+    if total_mb <= 0:
+        return 0.0
+    # Midpoint at 20% of total RAM — scales naturally with hardware size
+    x0 = total_mb * 0.20
+    k = 10.0 / total_mb  # one "unit" = 10% of total RAM
+    return 1.0 / (1.0 + math.exp(-k * (available_mb - x0)))
+
+
+def compute_pair_processing_delay() -> float:
+    """Seconds to sleep between pair tasks, scaled to free RAM.
+
+    High headroom → closer to PAIR_PROCESSING_DELAY_SECONDS_MIN so multi-pair
+    bots finish cycles faster. Low headroom → MAX so the API/event loop stays
+    responsive (original t2.micro-era behavior).
+    """
+    t = _resource_headroom_t()
+    span = PAIR_PROCESSING_DELAY_SECONDS_MAX - PAIR_PROCESSING_DELAY_SECONDS_MIN
+    return PAIR_PROCESSING_DELAY_SECONDS_MAX - t * span
 
 
 def compute_dynamic_concurrency() -> tuple[int, int]:
@@ -189,22 +228,11 @@ def compute_dynamic_concurrency() -> tuple[int, int]:
     The midpoint scales with total RAM so the curve stays meaningful on
     both a t2.micro (1 GB) and a larger server (8+ GB).
     """
-    import math
     from app.server_resources import get_resource_plan
     plan = get_resource_plan()
-
-    try:
-        import psutil
-        mem = psutil.virtual_memory()
-        available_mb = mem.available / (1024 * 1024)
-        total_mb = mem.total / (1024 * 1024)
-    except Exception:
-        return 1, 1  # psutil failure: safe minimum
-
-    # Midpoint at 20% of total RAM — scales naturally with hardware size
-    x0 = total_mb * 0.20
-    k = 10.0 / total_mb   # one "unit" = 10% of total RAM
-    t = 1.0 / (1.0 + math.exp(-k * (available_mb - x0)))
+    t = _resource_headroom_t()
+    if t <= 0.0:
+        return 1, 1  # psutil failure / unknown: safe minimum
 
     bot = max(1, round(1 + t * (plan.bot_concurrency_max - 1)))
     pair = max(1, round(t * plan.pair_concurrency_max))

@@ -33,6 +33,16 @@ logger = logging.getLogger(__name__)
 _PREFETCH_NOT_PROVIDED = object()
 
 
+async def _exchange_is_paper(exchange) -> bool:
+    """True if exchange reports paper trading (sync or async is_paper_trading)."""
+    if not hasattr(exchange, "is_paper_trading") or not callable(exchange.is_paper_trading):
+        return False
+    maybe = exchange.is_paper_trading()
+    if asyncio.iscoroutine(maybe) or asyncio.isfuture(maybe):
+        maybe = await maybe
+    return maybe is True
+
+
 @dataclass(frozen=True)
 class PendingLimitOrderSnapshot:
     position_id: int
@@ -109,10 +119,7 @@ async def _apply_polled_limit_order(
             )
             return
         apply_exchange = exchange
-        is_paper = False
-        if hasattr(exchange, "is_paper_trading") and callable(exchange.is_paper_trading):
-            is_paper = exchange.is_paper_trading() is True
-        if is_paper:
+        if await _exchange_is_paper(exchange):
             refreshed = await get_exchange_client_for_account(db, snapshot.account_id)
             if refreshed:
                 apply_exchange = refreshed
@@ -181,48 +188,26 @@ async def _check_all_pending_limit_orders_scoped(session_maker) -> None:
             "Limit-order monitor cycle: n_orders=%s poll_ms=%.1f apply_ms=%.1f total_ms=%.1f",
             n_orders, poll_ms_total, apply_ms_total, cycle_ms,
         )
-        record_server_timing("BG", "limit_order_monitor", cycle_ms)
+        # Non-HTTP sample: method label MONITOR (not an HTTP verb).
+        record_server_timing("MONITOR", "limit_order_cycle", cycle_ms)
 
 
 async def check_all_pending_limit_orders(db: Optional[AsyncSession] = None, *, session_maker=None) -> None:
     """Check every position with a pending limit close order.
 
-    Groups positions by account so the exchange client is resolved once per
-    account instead of once per position.
+    Always uses the session-scoped read → parallel poll → sequential apply
+    path. Production passes ``session_maker`` (or neither arg). A bare ``db``
+    is wrapped with BoundSessionMaker for tests / rare injectors — there is
+    no separate serial legacy loop.
     """
-    if session_maker is not None:
-        await _check_all_pending_limit_orders_scoped(session_maker)
-        return
-    if db is None:
-        from app.database import async_session_maker
-        await _check_all_pending_limit_orders_scoped(async_session_maker)
-        return
-
-    result = await db.execute(
-        select(Position).where(
-            Position.closing_via_limit.is_(True),
-            Position.limit_close_order_id.isnot(None),
-            Position.status == "open",
-        )
-    )
-    positions = result.scalars().all()
-
-    positions_by_account: Dict[int, list] = {}
-    for position in positions:
-        if position.account_id:
-            positions_by_account.setdefault(position.account_id, []).append(position)
-
-    for account_id, account_positions in positions_by_account.items():
-        exchange = await get_exchange_client_for_account(db, account_id)
-        if not exchange:
-            logger.warning(
-                f"No exchange client for account {account_id}; "
-                f"skipping {len(account_positions)} pending limit order(s) this cycle"
-            )
-            continue
-        monitor = LimitOrderMonitor(db, exchange)
-        for position in account_positions:
-            await monitor.check_single_position_limit_order(position)
+    if session_maker is None:
+        if db is not None:
+            from app.services.session_maker_mixin import BoundSessionMaker
+            session_maker = BoundSessionMaker(db)
+        else:
+            from app.database import async_session_maker
+            session_maker = async_session_maker
+    await _check_all_pending_limit_orders_scoped(session_maker)
 
 
 class LimitOrderMonitor:

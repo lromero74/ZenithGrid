@@ -670,7 +670,9 @@
   "backend/app/constants.py": {
     "classes": {},
     "functions": [
+      "_resource_headroom_t",
       "compute_dynamic_concurrency",
+      "compute_pair_processing_delay",
       "get_usd_equivalent_pair_price"
     ]
   },
@@ -3169,6 +3171,7 @@
     "functions": [
       "_apply_polled_limit_order",
       "_check_all_pending_limit_orders_scoped",
+      "_exchange_is_paper",
       "_poll_limit_order_without_db",
       "_snapshot_pending_limit_orders",
       "check_all_pending_limit_orders",
@@ -3701,6 +3704,12 @@
   },
   "backend/app/services/session_maker_mixin.py": {
     "classes": {
+      "BoundSessionMaker": [
+        "__aenter__",
+        "__aexit__",
+        "__call__",
+        "__init__"
+      ],
       "SessionMakerMixin": [
         "_get_sm",
         "set_session_maker"

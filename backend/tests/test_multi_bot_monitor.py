@@ -814,7 +814,7 @@ class TestConcurrentPairProcessing:
     async def test_semaphore_limits_concurrent_pairs(self, db_session):
         """Pairs run concurrently (> 1 at once) but no more than PAIR_CONCURRENCY at a time.
 
-        Uses real asyncio.sleep(0) by patching PAIR_PROCESSING_DELAY_SECONDS=0 so tasks
+        Uses real asyncio.sleep(0) by patching compute_pair_processing_delay=0 so tasks
         actually yield to the event loop and we can observe true concurrency.
         """
         pairs = [f"COIN{i}-BTC" for i in range(10)]
@@ -849,7 +849,7 @@ class TestConcurrentPairProcessing:
         # which is a real yield and allows other tasks to interleave.
         with patch("app.multi_bot_monitor.StrategyRegistry.get_strategy", return_value=mock_strategy), \
              patch("app.multi_bot_monitor._process_bot_pair", side_effect=fake_pair), \
-             patch("app.multi_bot_monitor.PAIR_PROCESSING_DELAY_SECONDS", 0), \
+             patch("app.multi_bot_monitor.compute_pair_processing_delay", return_value=0), \
              patch("app.multi_bot_monitor.async_session_maker") as mock_session_maker:
             mock_session_maker.return_value.__aenter__ = AsyncMock(return_value=db_session)
             mock_session_maker.return_value.__aexit__ = AsyncMock(return_value=False)
