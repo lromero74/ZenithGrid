@@ -5,6 +5,14 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.33.9] - 2026-07-09
+
+### Fixed
+- **Stop/cancel no longer marks pending orders canceled when the exchange cancel fails.** Monitors keep tracking live makers so fills are still booked.
+- **Bot stop clears limit-close flags** (`closing_via_limit` / `limit_close_order_id`) so signal sells are not stuck after stop.
+- **Seasonality and delist deactivation accumulate running time** via shared `deactivate_bot` (same as HTTP/Telegram stop).
+- **Clone bot copies rebalancer participation and market type** so the twin matches config.
+
 ## [v3.33.8] - 2026-07-09
 
 ### Fixed

@@ -700,7 +700,14 @@ async def clone_bot(
         split_budget_across_pairs=original_bot.split_budget_across_pairs,
         budget_percentage=original_bot.budget_percentage,
         exchange_type=original_bot.exchange_type,
+        market_type=getattr(original_bot, "market_type", None) or "spot",
         check_interval_seconds=original_bot.check_interval_seconds,
+        bot_rebalancer_enabled=bool(
+            getattr(original_bot, "bot_rebalancer_enabled", False)
+        ),
+        bot_rebalancer_target_pct=float(
+            getattr(original_bot, "bot_rebalancer_target_pct", 0.0) or 0.0
+        ),
         reserved_btc_balance=0.0,  # Don't copy reserved balances - user must allocate fresh
         reserved_usd_balance=0.0,
         reserved_usd_for_longs=0.0,
