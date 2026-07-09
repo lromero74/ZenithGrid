@@ -935,3 +935,302 @@ class TestGetCoinbaseFromDbAccountScoping:
 
         with pytest.raises(ExchangeUnavailableError):
             await get_coinbase_from_db(db_session, user_id=999999)
+
+
+# ---------------------------------------------------------------------------
+# get_account_balances / get_account_portfolio_data hot-path concurrency
+# ---------------------------------------------------------------------------
+
+
+class TestGetAccountBalancesGather:
+    """Live balances must fan out independent exchange getters concurrently."""
+
+    @pytest.mark.asyncio
+    async def test_live_balance_getters_all_invoked(self):
+        """Happy path: seven balance/price getters are all awaited."""
+        import asyncio
+        from app.services import portfolio_service as ps
+
+        user = MagicMock()
+        user.id = 42
+
+        account = MagicMock()
+        account.id = 7
+        account.is_paper_trading = False
+        account.name = "Live"
+        account.type = "cex"
+
+        acc_result = MagicMock()
+        acc_result.scalar_one_or_none.return_value = account
+
+        pos_result = MagicMock()
+        pos_result.scalars.return_value.all.return_value = []
+        bots_result = MagicMock()
+        bots_result.scalars.return_value.all.return_value = []
+
+        db = MagicMock()
+        db.execute = AsyncMock(side_effect=[acc_result, pos_result, bots_result])
+
+        call_order = []
+        in_flight = 0
+        max_in_flight = 0
+        lock = asyncio.Lock()
+
+        async def _tracked(name, value):
+            nonlocal in_flight, max_in_flight
+            call_order.append(name)
+            async with lock:
+                in_flight += 1
+                max_in_flight = max(max_in_flight, in_flight)
+            await asyncio.sleep(0.02)
+            async with lock:
+                in_flight -= 1
+            return value
+
+        async def _btc():
+            return await _tracked("btc", 1.0)
+
+        async def _eth():
+            return await _tracked("eth", 0.0)
+
+        async def _usd():
+            return await _tracked("usd", 100.0)
+
+        async def _usdc():
+            return await _tracked("usdc", 50.0)
+
+        async def _usdt():
+            return await _tracked("usdt", 0.0)
+
+        async def _price():
+            return await _tracked("price", 0.05)
+
+        async def _btc_usd():
+            return await _tracked("btc_usd", 100000.0)
+
+        coinbase = MagicMock()
+        coinbase.get_btc_balance = _btc
+        coinbase.get_eth_balance = _eth
+        coinbase.get_usd_balance = _usd
+        coinbase.get_usdc_balance = _usdc
+        coinbase.get_usdt_balance = _usdt
+        coinbase.get_current_price = _price
+        coinbase.get_btc_usd_price = _btc_usd
+
+        with patch.object(ps, "get_exchange_client_for_account", AsyncMock(return_value=coinbase)), \
+             patch.object(ps, "get_cex_portfolio", AsyncMock(return_value={"holdings": []})):
+            result = await ps.get_account_balances(db, user, account_id=7)
+
+        assert set(call_order) == {"btc", "eth", "usd", "usdc", "usdt", "price", "btc_usd"}
+        assert max_in_flight > 1, "balance getters should run concurrently via gather"
+        assert result["btc"] == 1.0
+        assert result["usd"] == 100.0
+
+
+class TestGetAccountPortfolioDataParallel:
+    """Owned multi-account merge should fetch account portfolios concurrently."""
+
+    @pytest.mark.asyncio
+    async def test_two_owned_accounts_both_merged(self):
+        """Happy path: two CEX portfolios merged into one response."""
+        import asyncio
+        from app.services import portfolio_service as ps
+
+        user = MagicMock()
+        user.id = 9
+
+        acc1 = MagicMock()
+        acc1.id = 1
+        acc1.name = "A"
+        acc1.type = "cex"
+        acc1.is_active = True
+        acc1.is_paper_trading = False
+
+        acc2 = MagicMock()
+        acc2.id = 2
+        acc2.name = "B"
+        acc2.type = "cex"
+        acc2.is_active = True
+        acc2.is_paper_trading = False
+
+        # owned_account_ids patched; Account select, then open positions + bots after merge
+        acc_rows = MagicMock()
+        acc_rows.scalars.return_value.all.return_value = [acc1, acc2]
+        pos_rows = MagicMock()
+        pos_rows.scalars.return_value.all.return_value = []
+        bots_rows = MagicMock()
+        bots_rows.scalars.return_value.all.return_value = []
+
+        db = MagicMock()
+        db.execute = AsyncMock(side_effect=[acc_rows, pos_rows, bots_rows])
+
+        part_a = {
+            "holdings": [{"asset": "BTC", "total_balance": 0.5, "usd_value": 50000,
+                          "current_price_usd": 100000}],
+            "holdings_count": 1,
+            "total_usd_value": 50000,
+            "total_btc_value": 0.5,
+            "btc_usd_price": 100000,
+            "account_id": 1,
+        }
+        part_b = {
+            "holdings": [{"asset": "USD", "total_balance": 1000, "usd_value": 1000,
+                          "current_price_usd": 1}],
+            "holdings_count": 1,
+            "total_usd_value": 1000,
+            "total_btc_value": 0.01,
+            "btc_usd_price": 100000,
+            "account_id": 2,
+        }
+
+        in_flight = 0
+        max_in_flight = 0
+        lock = asyncio.Lock()
+
+        async def _cex(acc, *_args, **_kwargs):
+            nonlocal in_flight, max_in_flight
+            async with lock:
+                in_flight += 1
+                max_in_flight = max(max_in_flight, in_flight)
+            await asyncio.sleep(0.03)
+            async with lock:
+                in_flight -= 1
+            return part_a if acc.id == 1 else part_b
+
+        merged = {
+            "holdings": part_a["holdings"] + part_b["holdings"],
+            "holdings_count": 2,
+            "total_usd_value": 51000,
+            "total_btc_value": 0.51,
+            "btc_usd_price": 100000,
+        }
+
+        class _Sess:
+            async def __aenter__(self):
+                return MagicMock()
+
+            async def __aexit__(self, *_a):
+                return False
+
+        def _sm():
+            return _Sess()
+
+        with patch.object(ps, "owned_account_ids", AsyncMock(return_value=[1, 2])), \
+             patch.object(ps, "get_cex_portfolio", side_effect=_cex), \
+             patch.object(ps, "_merge_account_portfolios", return_value=dict(merged)), \
+             patch.object(ps, "api_cache") as api_cache, \
+             patch.object(ps, "portfolio_cache") as pcache, \
+             patch.object(ps, "_compute_balance_breakdown", return_value={}), \
+             patch("app.database.async_session_maker", _sm):
+            api_cache.get = AsyncMock(return_value=None)
+            api_cache.set = AsyncMock()
+            pcache.get = AsyncMock(return_value=None)
+            pcache.save = AsyncMock()
+            result = await ps.get_account_portfolio_data(db, user, force_fresh=True)
+
+        assert max_in_flight > 1
+        assert result["holdings_count"] == 2
+        assert result["total_usd_value"] == 51000
+
+    @pytest.mark.asyncio
+    async def test_one_account_failure_keeps_other(self):
+        """Edge: one account raises → remaining parts still merge."""
+        from app.services import portfolio_service as ps
+
+        user = MagicMock()
+        user.id = 9
+
+        acc1 = MagicMock()
+        acc1.id = 1
+        acc1.name = "A"
+        acc1.type = "cex"
+        acc1.is_active = True
+        acc1.is_paper_trading = False
+
+        acc2 = MagicMock()
+        acc2.id = 2
+        acc2.name = "B"
+        acc2.type = "cex"
+        acc2.is_active = True
+        acc2.is_paper_trading = False
+
+        acc_rows = MagicMock()
+        acc_rows.scalars.return_value.all.return_value = [acc1, acc2]
+        pos_rows = MagicMock()
+        pos_rows.scalars.return_value.all.return_value = []
+        bots_rows = MagicMock()
+        bots_rows.scalars.return_value.all.return_value = []
+        db = MagicMock()
+        db.execute = AsyncMock(side_effect=[acc_rows, pos_rows, bots_rows])
+
+        part_ok = {
+            "holdings": [{"asset": "USD", "total_balance": 100, "usd_value": 100,
+                          "current_price_usd": 1}],
+            "holdings_count": 1,
+            "total_usd_value": 100,
+            "total_btc_value": 0,
+            "btc_usd_price": 100000,
+            "account_id": 1,
+        }
+
+        async def _cex(acc, *_args, **_kwargs):
+            if acc.id == 2:
+                raise RuntimeError("account offline")
+            return part_ok
+
+        class _Sess:
+            async def __aenter__(self):
+                return MagicMock()
+
+            async def __aexit__(self, *_a):
+                return False
+
+        def _sm():
+            return _Sess()
+
+        with patch.object(ps, "owned_account_ids", AsyncMock(return_value=[1, 2])), \
+             patch.object(ps, "get_cex_portfolio", side_effect=_cex), \
+             patch.object(ps, "_merge_account_portfolios", return_value=dict(part_ok)), \
+             patch.object(ps, "api_cache") as api_cache, \
+             patch.object(ps, "portfolio_cache") as pcache, \
+             patch.object(ps, "_compute_balance_breakdown", return_value={}), \
+             patch("app.database.async_session_maker", _sm):
+            api_cache.get = AsyncMock(return_value=None)
+            api_cache.set = AsyncMock()
+            pcache.get = AsyncMock(return_value=None)
+            pcache.save = AsyncMock()
+            result = await ps.get_account_portfolio_data(db, user, force_fresh=True)
+
+        assert result["total_usd_value"] == 100
+
+    @pytest.mark.asyncio
+    async def test_all_accounts_fail_raises(self):
+        """Failure: every owned account fails → ExchangeUnavailableError."""
+        from app.services import portfolio_service as ps
+        from app.exceptions import ExchangeUnavailableError
+
+        user = MagicMock()
+        user.id = 9
+        acc1 = MagicMock()
+        acc1.id = 1
+        acc1.name = "A"
+        acc1.type = "cex"
+        acc1.is_active = True
+        acc1.is_paper_trading = False
+
+        acc_rows = MagicMock()
+        acc_rows.scalars.return_value.all.return_value = [acc1]
+        db = MagicMock()
+        db.execute = AsyncMock(return_value=acc_rows)
+
+        async def _cex(*_a, **_k):
+            raise RuntimeError("down")
+
+        with patch.object(ps, "owned_account_ids", AsyncMock(return_value=[1])), \
+             patch.object(ps, "get_cex_portfolio", side_effect=_cex), \
+             patch.object(ps, "api_cache") as api_cache, \
+             patch.object(ps, "portfolio_cache") as pcache:
+            api_cache.get = AsyncMock(return_value=None)
+            pcache.get = AsyncMock(return_value=None)
+            with pytest.raises(ExchangeUnavailableError):
+                await ps.get_account_portfolio_data(db, user, force_fresh=True)

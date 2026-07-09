@@ -364,6 +364,114 @@ class TestSafetyOrderQueryScope:
         assert sessions == []
 
     @pytest.mark.asyncio
+    async def test_scoped_path_polls_multiple_safety_orders_in_parallel(self):
+        """Multiple safety orders → concurrent get_order under semaphore."""
+        import asyncio
+        from unittest.mock import AsyncMock, MagicMock
+        from app.services import safety_order_monitor as som
+
+        class SessionCtx:
+            def __init__(self, session):
+                self.session = session
+
+            async def __aenter__(self):
+                return self.session
+
+            async def __aexit__(self, *_args):
+                return False
+
+        # pending_id, position_id, account_id, order_id, base_amount, limit_price
+        rows = [
+            (1, 1, 10, "safety-a", 0.1, 48000.0),
+            (2, 1, 10, "safety-b", 0.2, 47000.0),
+            (3, 2, 10, "safety-c", 0.3, 46000.0),
+        ]
+        snapshot_result = MagicMock()
+        snapshot_result.all.return_value = rows
+        read_session = MagicMock()
+        read_session.execute = AsyncMock(return_value=snapshot_result)
+        sessions = [SessionCtx(read_session), SessionCtx(MagicMock())]
+
+        def session_maker():
+            return sessions.pop(0)
+
+        in_flight = 0
+        max_in_flight = 0
+        lock = asyncio.Lock()
+
+        async def _get_order(order_id):
+            nonlocal in_flight, max_in_flight
+            async with lock:
+                in_flight += 1
+                max_in_flight = max(max_in_flight, in_flight)
+            await asyncio.sleep(0.05)
+            async with lock:
+                in_flight -= 1
+            return {"status": "OPEN", "filled_size": "0", "filled_value": "0"}
+
+        exchange = AsyncMock()
+        exchange.get_order = AsyncMock(side_effect=_get_order)
+
+        with __import__("unittest").mock.patch.object(
+            som, "get_exchange_client_for_account", AsyncMock(return_value=exchange)
+        ), __import__("unittest").mock.patch.object(
+            som, "_apply_polled_safety_order", AsyncMock()
+        ) as apply_polled:
+            await som.check_all_pending_safety_orders(session_maker=session_maker)
+
+        assert exchange.get_order.await_count == 3
+        assert apply_polled.await_count == 3
+        assert max_in_flight > 1
+
+    @pytest.mark.asyncio
+    async def test_scoped_path_one_safety_poll_failure_still_applies_others(self):
+        """One get_order failure must not skip successful safety polls."""
+        from unittest.mock import AsyncMock, MagicMock
+        from app.services import safety_order_monitor as som
+
+        class SessionCtx:
+            def __init__(self, session):
+                self.session = session
+
+            async def __aenter__(self):
+                return self.session
+
+            async def __aexit__(self, *_args):
+                return False
+
+        rows = [
+            (1, 1, 10, "safety-ok", 0.1, 48000.0),
+            (2, 1, 10, "safety-bad", 0.2, 47000.0),
+            (3, 2, 10, "safety-ok2", 0.3, 46000.0),
+        ]
+        snapshot_result = MagicMock()
+        snapshot_result.all.return_value = rows
+        read_session = MagicMock()
+        read_session.execute = AsyncMock(return_value=snapshot_result)
+        sessions = [SessionCtx(read_session), SessionCtx(MagicMock())]
+
+        def session_maker():
+            return sessions.pop(0)
+
+        async def _get_order(order_id):
+            if order_id == "safety-bad":
+                raise RuntimeError("exchange down")
+            return {"status": "OPEN", "filled_size": "0", "filled_value": "0"}
+
+        exchange = AsyncMock()
+        exchange.get_order = AsyncMock(side_effect=_get_order)
+
+        with __import__("unittest").mock.patch.object(
+            som, "get_exchange_client_for_account", AsyncMock(return_value=exchange)
+        ), __import__("unittest").mock.patch.object(
+            som, "_apply_polled_safety_order", AsyncMock()
+        ) as apply_polled:
+            await som.check_all_pending_safety_orders(session_maker=session_maker)
+
+        applied_ids = {call.args[1].order_id for call in apply_polled.await_args_list}
+        assert applied_ids == {"safety-ok", "safety-ok2"}
+
+    @pytest.mark.asyncio
     async def test_apply_polled_safety_order_refreshes_paper_exchange_in_write_session(self):
         """Paper clients hold DB session refs, so write phase must re-resolve them."""
         from app.services import safety_order_monitor as som
