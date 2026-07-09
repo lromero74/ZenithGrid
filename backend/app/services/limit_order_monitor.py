@@ -25,22 +25,13 @@ from app.performance_metrics import record_server_timing
 from app.trading_engine.execution_mode import passive_limit_price
 from app.services.pnl_service import calculate_realized_spot_profit
 from app.services.exit_provenance import record_exit_provenance
+from app.services.exchange_paper import exchange_is_paper
 from app.services.exchange_service import get_exchange_client_for_account
 from app.services.websocket_manager import OrderFillEvent
 from app.services.broadcast_backend import broadcast_backend
 
 logger = logging.getLogger(__name__)
 _PREFETCH_NOT_PROVIDED = object()
-
-
-async def _exchange_is_paper(exchange) -> bool:
-    """True if exchange reports paper trading (sync or async is_paper_trading)."""
-    if not hasattr(exchange, "is_paper_trading") or not callable(exchange.is_paper_trading):
-        return False
-    maybe = exchange.is_paper_trading()
-    if asyncio.iscoroutine(maybe) or asyncio.isfuture(maybe):
-        maybe = await maybe
-    return maybe is True
 
 
 @dataclass(frozen=True)
@@ -119,7 +110,7 @@ async def _apply_polled_limit_order(
             )
             return
         apply_exchange = exchange
-        if await _exchange_is_paper(exchange):
+        if await exchange_is_paper(exchange):
             refreshed = await get_exchange_client_for_account(db, snapshot.account_id)
             if refreshed:
                 apply_exchange = refreshed
@@ -344,9 +335,7 @@ class LimitOrderMonitor:
                     bot_name = await self._get_bot_name(position.bot_id)
 
                     # Broadcast partial fill notification
-                    is_paper = (hasattr(self.exchange, 'is_paper_trading')
-                                and callable(self.exchange.is_paper_trading)
-                                and self.exchange.is_paper_trading())
+                    is_paper = await exchange_is_paper(self.exchange)
                     await broadcast_backend.broadcast_order_fill(OrderFillEvent(
                         fill_type="partial_fill",
                         product_id=position.product_id,
@@ -917,9 +906,7 @@ class LimitOrderMonitor:
                 logger.info(f"Position {position.id} closed successfully via limit order")
 
                 # Broadcast sell order fill notification
-                is_paper = (hasattr(self.exchange, 'is_paper_trading')
-                            and callable(self.exchange.is_paper_trading)
-                            and self.exchange.is_paper_trading())
+                is_paper = await exchange_is_paper(self.exchange)
                 await broadcast_backend.broadcast_order_fill(OrderFillEvent(
                     fill_type="sell_order",
                     product_id=position.product_id,

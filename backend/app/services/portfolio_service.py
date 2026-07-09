@@ -709,8 +709,10 @@ async def get_account_balances(
     # row in the Balances table). Surfacing this lets the panel reconcile —
     # otherwise Account Value silently exceeds cost-basis "In Pos." + Available.
     # Cache-only: never call get_cex_portfolio here (that was a nested exchange
-    # pull on cold cache and undid the balance gather win). Missing cache → 0.
+    # pull on cold cache and undid the balance gather win). Missing cache → 0
+    # with untracked_usd_available=False so the UI does not treat 0 as definitive.
     untracked_usd = 0.0
+    untracked_usd_available = False
     if not account.is_paper_trading and account.type == "cex":
         try:
             portfolio = await api_cache.get(f"portfolio_acct_{account.id}")
@@ -718,6 +720,7 @@ async def get_account_balances(
                 portfolio = await portfolio_cache.get(f"acct_{account.id}")
             if portfolio is not None:
                 untracked_usd = compute_untracked_usd(portfolio.get("holdings", []))
+                untracked_usd_available = True
         except Exception:
             logger.debug("untracked_usd computation failed", exc_info=True)
 
@@ -735,6 +738,7 @@ async def get_account_balances(
         "btc_usd_price": btc_usd_price,
         "total_usd_value": total_usd_value,
         "untracked_usd": untracked_usd,
+        "untracked_usd_available": untracked_usd_available,
     }
 
 

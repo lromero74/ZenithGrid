@@ -362,9 +362,12 @@ export const OverallStatsPanel = ({ stats, completedStats, realizedPnL, balances
               </span>
             </div>
             {/* Untracked — wallet coins not backed by any open position (and not a
-                BTC/ETH/stablecoin row). Shown so Account Value reconciles with the
-                table; only rendered when there's a non-trivial amount. */}
-            {balances && (balances.untracked_usd ?? 0) >= 0.01 && (
+                BTC/ETH/stablecoin row). Only when backend has portfolio cache
+                (untracked_usd_available) and a non-trivial amount — never treat
+                cold-start 0 as "no untracked coins". */}
+            {balances &&
+              balances.untracked_usd_available === true &&
+              (balances.untracked_usd ?? 0) >= 0.01 && (
               <div
                 className="flex items-baseline gap-1 sm:gap-3 border-t border-slate-700/50 pt-1 mt-1"
                 title="USD value of coins in your wallet that aren't part of any open deal (e.g. leftovers or pre-existing holdings). Sell or import them to reconcile."
