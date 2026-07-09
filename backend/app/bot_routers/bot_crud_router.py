@@ -236,9 +236,11 @@ async def build_account_budget_aggregates(
             client = await get_exchange_client_for_account(db, account_id)
         except ExchangeUnavailableError:
             client = None
-        aggregates[account_id] = (
-            await fetch_aggregate_values(client) if client else default_aggregates
-        )
+        if client:
+            aggregates[account_id] = await fetch_aggregate_values(client)
+        else:
+            # Do NOT fall back to another account's balances (cross-account leak).
+            aggregates[account_id] = (None, None)
     return aggregates
 
 

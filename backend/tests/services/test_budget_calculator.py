@@ -37,13 +37,13 @@ class TestCalculateAvailableUsd:
     """Tests for calculate_available_usd()."""
 
     @pytest.mark.asyncio
-    async def test_no_account_id_returns_raw(self, db_session):
-        """Edge case: missing account_id returns raw balance unchanged."""
-        result = await calculate_available_usd(
-            db_session, raw_usd_balance=5000.0, current_btc_price=50000.0,
-            account_id=None,
-        )
-        assert result == 5000.0
+    async def test_no_account_id_raises(self, db_session):
+        """Missing account_id fails closed (no unscoped reservation math)."""
+        with pytest.raises(ValueError, match="account_id"):
+            await calculate_available_usd(
+                db_session, raw_usd_balance=5000.0, current_btc_price=50000.0,
+                account_id=None,
+            )
 
     @pytest.mark.asyncio
     async def test_no_bidirectional_bots_returns_full_balance(self, db_session):
@@ -163,13 +163,13 @@ class TestCalculateAvailableBtc:
     """Tests for calculate_available_btc()."""
 
     @pytest.mark.asyncio
-    async def test_no_account_id_returns_raw(self, db_session):
-        """Edge case: missing account_id returns raw balance unchanged."""
-        result = await calculate_available_btc(
-            db_session, raw_btc_balance=1.0, current_btc_price=50000.0,
-            account_id=None,
-        )
-        assert result == 1.0
+    async def test_no_account_id_raises(self, db_session):
+        """Missing account_id fails closed (no unscoped reservation math)."""
+        with pytest.raises(ValueError, match="account_id"):
+            await calculate_available_btc(
+                db_session, raw_btc_balance=1.0, current_btc_price=50000.0,
+                account_id=None,
+            )
 
     @pytest.mark.asyncio
     async def test_no_bidirectional_bots_returns_full_balance(self, db_session):
