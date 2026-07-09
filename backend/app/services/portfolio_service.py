@@ -606,8 +606,14 @@ async def get_account_balances(
         current_price = await get_public_price("ETH-BTC")
         btc_usd_price = await get_public_btc_price()
     else:
-        # Use the account owner's credentials (not the observer's — they have none)
-        coinbase = await get_coinbase_from_db(db, account.user_id)
+        # MUST use THIS account's client — never the user's default CEX.
+        # get_coinbase_from_db(user_id) returns the first/default account and
+        # would pair the wrong wallet with this account's reserved positions.
+        coinbase = await get_exchange_client_for_account(db, account.id)
+        if coinbase is None:
+            raise ExchangeUnavailableError(
+                f"No exchange client for account {account.id}"
+            )
         btc_balance = await coinbase.get_btc_balance()
         eth_balance = await coinbase.get_eth_balance()
         usd_balance = await coinbase.get_usd_balance()

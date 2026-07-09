@@ -341,14 +341,11 @@ async def calculate_aggregate_btc_value(
     else:
         logger.info("📊 Calculating aggregate BTC value for budget allocation...")
 
-    # With account_id=None the BTC-position query below runs UNSCOPED across all
-    # accounts/users. Production callers all pass account_id now — surface a stray
-    # unscoped call loudly rather than letting it silently leak cross-account.
+    # Fail closed: unscoped position queries sum across ALL accounts/users.
     if account_id is None:
-        logger.warning(
-            "calculate_aggregate_btc_value called with account_id=None — open "
-            "positions will be summed across ALL accounts/users. Caller must "
-            "pass account_id."
+        raise ValueError(
+            "calculate_aggregate_btc_value requires account_id — refusing unscoped "
+            "position sum (cross-account contamination guard)"
         )
 
     # Get available BTC balance from Coinbase
@@ -362,23 +359,15 @@ async def calculate_aggregate_btc_value(
 
         with get_sync_engine().connect() as conn:
             # Query open BTC-pair positions, scoped to account via bots table
-            if account_id is not None:
-                result = conn.execute(
-                    text("""
-                        SELECT p.product_id, p.total_base_acquired, p.average_buy_price
-                        FROM trading.positions p JOIN trading.bots b ON p.bot_id = b.id
-                        WHERE p.status = 'open' AND p.product_id LIKE '%-BTC' AND b.account_id = :acct_id
-                    """),
-                    {"acct_id": account_id}
-                )
-            else:
-                result = conn.execute(
-                    text("""
-                        SELECT product_id, total_base_acquired, average_buy_price
-                        FROM trading.positions
-                        WHERE status = 'open' AND product_id LIKE '%-BTC'
-                    """)
-                )
+            result = conn.execute(
+                text("""
+                    SELECT p.product_id, p.total_base_acquired, p.average_buy_price
+                    FROM trading.positions p JOIN trading.bots b ON p.bot_id = b.id
+                    WHERE p.status = 'open' AND p.product_id LIKE '%-BTC'
+                      AND b.account_id = :acct_id
+                """),
+                {"acct_id": account_id},
+            )
 
             positions = result.fetchall()
         btc_in_positions = 0.0
@@ -621,16 +610,11 @@ async def calculate_market_budget(
             )
             return cached
 
-    # Guard against the cross-account/cross-user contamination this scoping
-    # exists to prevent: with account_id=None the position queries below run
-    # UNSCOPED (summing %-quote positions across ALL accounts and users). Every
-    # production caller now builds its client with account_id, so reaching here
-    # unscoped means a new caller dropped the scope — make it loud, not silent.
+    # Fail closed: unscoped position queries sum across ALL accounts/users.
     if account_id is None:
-        logger.warning(
-            "calculate_market_budget(%s) called with account_id=None — positions "
-            "will be summed across ALL accounts/users. Caller must pass account_id.",
-            quote_currency,
+        raise ValueError(
+            f"calculate_market_budget({quote_currency}) requires account_id — "
+            "refusing unscoped position sum (cross-account contamination guard)"
         )
 
     # 1. Get raw balance for exactly this currency
@@ -645,27 +629,17 @@ async def calculate_market_budget(
 
         like_pattern = f"%-{quote_currency}"
         with get_sync_engine().connect() as conn:
-            if account_id is not None:
-                result = conn.execute(
-                    text("""
-                        SELECT p.product_id, p.total_base_acquired,
-                               p.average_buy_price
-                        FROM trading.positions p JOIN trading.bots b ON p.bot_id = b.id
-                        WHERE p.status = 'open'
-                          AND p.product_id LIKE :pattern
-                          AND b.account_id = :acct_id
-                    """),
-                    {"pattern": like_pattern, "acct_id": account_id}
-                )
-            else:
-                result = conn.execute(
-                    text("""
-                        SELECT product_id, total_base_acquired, average_buy_price
-                        FROM trading.positions
-                        WHERE status = 'open' AND product_id LIKE :pattern
-                    """),
-                    {"pattern": like_pattern}
-                )
+            result = conn.execute(
+                text("""
+                    SELECT p.product_id, p.total_base_acquired,
+                           p.average_buy_price
+                    FROM trading.positions p JOIN trading.bots b ON p.bot_id = b.id
+                    WHERE p.status = 'open'
+                      AND p.product_id LIKE :pattern
+                      AND b.account_id = :acct_id
+                """),
+                {"pattern": like_pattern, "acct_id": account_id},
+            )
 
             positions = result.fetchall()
 
@@ -675,26 +649,16 @@ async def calculate_market_budget(
             # already counted in the BTC aggregate via %-BTC positions.
             # Without this, the same asset is double-counted across markets.
             base_pattern = f"{quote_currency}-%"
-            if account_id is not None:
-                base_result = conn.execute(
-                    text("""
-                        SELECT COALESCE(SUM(p.total_base_acquired), 0)
-                        FROM trading.positions p JOIN trading.bots b ON p.bot_id = b.id
-                        WHERE p.status = 'open'
-                          AND p.product_id LIKE :pattern
-                          AND b.account_id = :acct_id
-                    """),
-                    {"pattern": base_pattern, "acct_id": account_id}
-                )
-            else:
-                base_result = conn.execute(
-                    text("""
-                        SELECT COALESCE(SUM(total_base_acquired), 0)
-                        FROM trading.positions
-                        WHERE status = 'open' AND product_id LIKE :pattern
-                    """),
-                    {"pattern": base_pattern}
-                )
+            base_result = conn.execute(
+                text("""
+                    SELECT COALESCE(SUM(p.total_base_acquired), 0)
+                    FROM trading.positions p JOIN trading.bots b ON p.bot_id = b.id
+                    WHERE p.status = 'open'
+                      AND p.product_id LIKE :pattern
+                      AND b.account_id = :acct_id
+                """),
+                {"pattern": base_pattern, "acct_id": account_id},
+            )
             base_held = float(base_result.scalar() or 0)
             if base_held > 0:
                 total_value = max(0.0, total_value - base_held)
