@@ -925,14 +925,31 @@ async def execute_sell(
         logger.warning(f"Rejecting sell order for {product_id} - shutdown in progress")
         raise RuntimeError("Cannot place orders - shutdown in progress")
 
-    # CRITICAL: Prevent duplicate limit sell orders
-    # If position is already closing via limit order, don't place another one
+    # CRITICAL: Prevent duplicate limit sell orders — unless force_market, in which
+    # case cancel/clear the resting limit-close so a protective exit can proceed.
     if position.closing_via_limit:
-        logger.warning(
-            f"Position #{position.id} already has a pending limit close order "
-            f"(order_id: {position.limit_close_order_id}). Skipping duplicate sell."
-        )
-        return None, 0.0, 0.0
+        if force_market:
+            logger.warning(
+                f"Position #{position.id} has pending limit close "
+                f"(order_id: {position.limit_close_order_id}); force_market — "
+                f"canceling before market sell"
+            )
+            try:
+                from app.services.pending_order_cancel import cancel_position_limit_close
+                await cancel_position_limit_close(exchange, position)
+            except Exception as e:
+                logger.warning(
+                    "force_market: cancel_position_limit_close failed for %s: %s",
+                    position.id, e,
+                )
+                position.closing_via_limit = False
+                position.limit_close_order_id = None
+        else:
+            logger.warning(
+                f"Position #{position.id} already has a pending limit close order "
+                f"(order_id: {position.limit_close_order_id}). Skipping duplicate sell."
+            )
+            return None, 0.0, 0.0
 
     # Check if we should use a limit order for closing
     # Stop loss and trailing stop loss always use market orders (force_market=True)

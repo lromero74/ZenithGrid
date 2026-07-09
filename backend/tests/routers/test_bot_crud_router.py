@@ -573,8 +573,13 @@ class TestDeleteBot:
         await db_session.flush()
         bot = await _make_bot(db_session, user)
 
-        result = await delete_bot(bot_id=bot.id, db=db_session, current_user=user)
+        with patch(
+            "app.services.pending_order_cancel.cancel_pending_for_bots",
+            new_callable=AsyncMock,
+        ) as mock_cancel:
+            result = await delete_bot(bot_id=bot.id, db=db_session, current_user=user)
         assert "deleted successfully" in result["message"]
+        mock_cancel.assert_awaited()
 
     @pytest.mark.asyncio
     async def test_delete_nonexistent_bot_returns_404(self, db_session):

@@ -230,14 +230,18 @@ class Bot(Base):
     products = relationship("BotProduct", back_populates="bot", cascade="all, delete-orphan", lazy="selectin")
 
     def get_trading_pairs(self):
-        """Get configured trading pairs, supporting both current and legacy storage."""
+        """Get configured trading pairs, supporting both current and legacy storage.
+
+        Returns an empty list when nothing is configured — never invents a default
+        pair (e.g. ETH-BTC) at read time; defaults belong only at bot create time.
+        """
         if self.products:
             return [bp.product_id for bp in self.products if bp.product_id]
         if self.product_ids:
             return [pid for pid in self.product_ids if pid]
         if self.product_id:
             return [self.product_id]
-        return ["ETH-BTC"]  # Default fallback
+        return []
 
     def get_quote_currency(self):
         """Get the quote currency for this bot's trading pairs (BTC or USD)"""

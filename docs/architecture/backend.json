@@ -1669,7 +1669,7 @@
     },
     {
       "file": "services/seasonality_service.py",
-      "purpose": "Seasonality-based bot management: auto_manage_bots() enables/disables bots based on Risk-Off/Risk-On cycle mode (grid bots exempt), build_seasonality_response() assembles response dict; extracted from seasonality_router.py",
+      "purpose": "Seasonality-based bot management: auto_manage_bots() enables/disables bots based on Risk-Off/Risk-On cycle mode (grid bots exempt), build_seasonality_response() assembles response dict, run_seasonality_mode_check() re-applies on mode transitions (hourly scheduler job); extracted from seasonality_router.py",
       "type": "trading"
     },
     {
