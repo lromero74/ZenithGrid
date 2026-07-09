@@ -25,8 +25,8 @@ from app.utils.db_corruption import is_db_corruption_error
 from app.constants import (
     CANDLE_CACHE_DEFAULT_TTL,
     CANDLE_CACHE_TTL,
-    PAIR_PROCESSING_DELAY_SECONDS,
     compute_dynamic_concurrency,
+    compute_pair_processing_delay,
 )
 from app.services.rebalance_monitor import (
     get_account_gate_data as _get_account_gate_data,
@@ -743,7 +743,7 @@ class MultiBotMonitor:
                             except Exception as e:
                                 logger.error(f"  Error processing {product_id}: {e}")
                                 result = {"error": str(e)}
-                            await asyncio.sleep(PAIR_PROCESSING_DELAY_SECONDS)
+                            await asyncio.sleep(compute_pair_processing_delay())
                             return product_id, result
 
                 task_list = [_process_pair_task(pid) for pid in trading_pairs]

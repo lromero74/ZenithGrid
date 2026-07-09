@@ -7,6 +7,31 @@ replaces the per-monitor ``set_session_maker`` / ``_get_sm`` copies.
 """
 
 
+class BoundSessionMaker:
+    """Adapt an existing AsyncSession into a ``session_maker()`` factory.
+
+    Production monitors always use ``async_session_maker`` (fresh short-lived
+    sessions). Callers that already hold a session (unit tests, rare legacy
+    injectors) can pass it via ``check_all_*(db=...)``; this wrapper makes the
+    scoped read/poll/write path work without a serial legacy fork.
+
+    Sequential re-entry of the *same* session only — never open concurrent
+    ``async with`` blocks on one BoundSessionMaker.
+    """
+
+    def __init__(self, session):
+        self._session = session
+
+    def __call__(self):
+        return self
+
+    async def __aenter__(self):
+        return self._session
+
+    async def __aexit__(self, *_args):
+        return False
+
+
 class SessionMakerMixin:
     """Provides ``set_session_maker()`` / ``_get_sm()`` for monitor-style classes.
 

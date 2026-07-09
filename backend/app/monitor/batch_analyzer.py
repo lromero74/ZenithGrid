@@ -13,7 +13,7 @@ from typing import Any, Dict, List
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.constants import PAIR_PROCESSING_DELAY_SECONDS
+from app.constants import compute_pair_processing_delay
 from app.models import Bot
 from app.trading_engine.position_quote import deployed_quote
 from app.trading_engine.signal_processor import calculate_soft_ceiling
@@ -321,7 +321,7 @@ async def _fetch_batch_market_data(
         elif success and has_open_position:
             successful_pairs.add(product_id)
 
-        await asyncio.sleep(PAIR_PROCESSING_DELAY_SECONDS)
+        await asyncio.sleep(compute_pair_processing_delay())
 
     return pairs_data, failed_pairs, successful_pairs
 
@@ -432,7 +432,7 @@ async def _execute_batch_analysis(
             result = await monitor.execute_trading_logic(db, bot, product_id, signal_data, pair_info)
             results[product_id] = result
 
-            await asyncio.sleep(PAIR_PROCESSING_DELAY_SECONDS)
+            await asyncio.sleep(compute_pair_processing_delay())
 
             # Link AI log to newly created position
             if ai_log_entry and result.get("position") and not ai_log_entry.position_id:

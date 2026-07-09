@@ -18,14 +18,18 @@ Follow every step of the "Ship It — Full Release Process" section in CLAUDE.md
 7. Delete dev branch locally and on remote (if applicable)
 8. Push main, then push the tag EXPLICITLY — `git push origin main` followed by `git push origin vX.Y.Z` (do NOT rely on `--follow-tags` alone; it does not push lightweight tags, and a missed tag is the #1 cause of prod reporting a stale version). Confirm the tag is on origin (`git ls-remote --tags origin | grep vX.Y.Z`) before deploying. Then deploy:
 
-   **PRODUCTION = AWS Lightsail (`zenithgrid-ls`), native systemd — NOT `bot.sh`.** (`bot.sh` is the local dev / fedora warm-standby path only.) Real prod deploy:
-   - `ssh zenithgrid-ls 'cd ~/ZenithGrid && git pull origin main'`
-   - **`ssh zenithgrid-ls 'cd ~/ZenithGrid && git fetch origin --tags'`** — REQUIRED, do not skip. `git pull origin main` fetches the branch but NOT tags, and the backend reads its version live from git tags. Without this the new commit deploys but `/api/health` keeps reporting the *old* version. Confirm with `git describe --tags` → must show the exact `vX.Y.Z` (no `-N-gHASH` suffix).
-   - **Backend changes**: `ssh zenithgrid-ls 'sudo systemctl restart zenithgrid'`
-   - **Frontend-only changes**: `ssh zenithgrid-ls 'cd ~/ZenithGrid/frontend && npm run build'` — no restart (backend serves `dist/` from disk; version still comes from the fetched tag, so the tag fetch above is still required).
-   - Verify: `ssh zenithgrid-ls 'curl -s http://127.0.0.1:8100/api/health'` → `{"status":"ok","version":"vX.Y.Z"}` matching the tag.
+   **PRODUCTION = AWS Lightsail (`zenithgrid-ls`), native systemd — NOT `bot.sh`.** (`bot.sh` is the local dev / fedora warm-standby path only.)
 
-   **LOCAL DEV / fedora warm-standby only** (`bot.sh`):
+   **Canonical prod deploy** (required — do not hand-roll pull/build/restart):
+   - From a clean, tagged checkout on the release commit:  
+     - Backend changes: `deployment/ship-lightsail.sh vX.Y.Z --backend`  
+     - Frontend-only: `deployment/ship-lightsail.sh vX.Y.Z --frontend-only`
+   - The script builds the frontend **off-host**, rsyncs an immutable artifact under `frontend/releases/vX.Y.Z/`, atomically activates `frontend/dist`, `git fetch --tags` + `git pull` on the box, runs migrations with services stopped when `--backend`, then restarts the correct unit(s).
+   - **Never** run `npm run build` against the live production `frontend/dist` on Lightsail.
+   - Verify: `ssh zenithgrid-ls 'curl -s http://127.0.0.1:8100/api/health'` → `{"status":"ok","version":"vX.Y.Z"}` matching the tag. Also `git describe --tags` on the box must be exact `vX.Y.Z` (no `-N-gHASH`).
+   - Frontend rollback: `ssh zenithgrid-ls 'cd ~/ZenithGrid && bash deployment/activate-frontend-release.sh --rollback'`
+
+   **LOCAL DEV / fedora warm-standby only** (`bot.sh` — never for live Lightsail prod):
    - **Backend changes**: `./bot.sh restart --dev --back-end`
    - **Frontend in DEV mode** (Vite HMR): Do NOT run `npm run build`. HMR picks up changes automatically. Only restart frontend service if Vite config or dependencies changed (`./bot.sh restart --dev --front-end`).
    - **Frontend-only in PROD mode**: `./bot.sh build` — rebuilds dist/ without restarting the backend.
