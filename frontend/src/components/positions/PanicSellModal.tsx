@@ -26,7 +26,7 @@ const PHASE_LABELS: Record<string, string> = {
 
 export function PanicSellModal({ isOpen, onClose, accountId }: PanicSellModalProps) {
   const [step, setStep] = useState<Step>('configure')
-  const [action, setAction] = useState<Action>('cancel')
+  const [action, setAction] = useState<Action>('sell')
   const [targetCurrency, setTargetCurrency] = useState<TargetCurrency>('USD')
   const [stopBots, setStopBots] = useState(true)
   const [stopPortfolioRebalancer, setStopPortfolioRebalancer] = useState(true)

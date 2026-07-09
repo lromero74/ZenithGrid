@@ -82,10 +82,10 @@ describe('Step: configure', () => {
     expect(screen.getByText('BTC')).toBeInTheDocument()
   })
 
-  test('does not show currency selector for cancel action', () => {
+  test('shows currency selector by default (sell is default action)', () => {
     renderModal()
-    // cancel is default
-    expect(screen.queryByText('Convert to')).not.toBeInTheDocument()
+    // sell is default — currency selector should be visible
+    expect(screen.getByText('Convert to')).toBeInTheDocument()
   })
 
   test('advances to confirm step on Next click', () => {
