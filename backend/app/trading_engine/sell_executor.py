@@ -399,22 +399,42 @@ async def _create_sell_trade_record(
 
     if is_partial:
         frac = min(1.0, actual_base_sold / held)
+        remain = 1.0 - frac
         position.total_base_acquired = max(0.0, held - actual_base_sold)
         position.total_quote_spent = max(
-            0.0, float(position.total_quote_spent or 0.0) * (1.0 - frac),
+            0.0, float(position.total_quote_spent or 0.0) * remain,
         )
         if position.entry_fees_quote:
             position.entry_fees_quote = max(
-                0.0, float(position.entry_fees_quote) * (1.0 - frac),
+                0.0, float(position.entry_fees_quote) * remain,
             )
+        # Budget / soft-ceiling caps scale with remaining inventory
+        if getattr(position, "max_quote_allowed", None) is not None:
+            try:
+                position.max_quote_allowed = max(
+                    0.0, float(position.max_quote_allowed or 0.0) * remain,
+                )
+            except (TypeError, ValueError):
+                pass
+        if getattr(position, "initial_quote_balance", None) is not None:
+            try:
+                position.initial_quote_balance = max(
+                    0.0, float(position.initial_quote_balance or 0.0) * remain,
+                )
+            except (TypeError, ValueError):
+                pass
+        # average_buy_price unchanged (same cost basis per remaining unit)
         position.exit_fees_quote = (position.exit_fees_quote or 0.0) + fee_quote
         position.total_quote_received = (
             float(position.total_quote_received or 0.0) + quote_received
         )
         # Keep open — do not set closed_at / status
         logger.info(
-            "  Partial sell on position #%s: sold %.8f of %.8f, remaining %.8f",
+            "  Partial sell on position #%s: sold %.8f of %.8f, remaining %.8f "
+            "(avg_buy=%.8f quote_spent=%.8f)",
             position.id, actual_base_sold, held, position.total_base_acquired,
+            float(position.average_buy_price or 0.0),
+            float(position.total_quote_spent or 0.0),
         )
     else:
         # Close position using actual fill data

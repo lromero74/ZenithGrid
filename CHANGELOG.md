@@ -5,6 +5,19 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.33.12] - 2026-07-09
+
+### Fixed
+- **Seasonality USD-side is dollar stables only** (`USD`/`USDC`/`USDT`/`DAI`) — EUR/GBP pairs are no longer treated as risk-on/off USD bots.
+- **Bull-flag account rebalancer gates only the bot’s own quote sleeve** (USDC bots are not blocked merely because free-USD is overweight).
+- **TradingView sell webhooks force a market sell** (bypass strategy `should_sell` / limit-TP mark-profit gates) so explicit alerts always execute when a position is open.
+- **Partial webhook sells pro-rate budget caps** (`max_quote_allowed`, `initial_quote_balance`) with remaining inventory; average buy price stays consistent.
+- **Migration deploy uses a real ledger** (`system.schema_migrations`) so subsequent ships skip recorded files instead of re-running the whole set.
+- **Ship health check is quiet during startup grace** (no noisy curl errors on the first probe).
+
+### Changed
+- Historical changelog entries for v3.31.2–v3.33.0 rewritten with clearer user-facing notes from release history.
+
 ## [v3.33.11] - 2026-07-09
 
 ### Fixed
@@ -121,62 +134,62 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [v3.33.0] - 2026-07-08
 
 ### Fixed
-- Patch release prior to the latent-bug series (v3.33.1+). See git history for commit-level detail.
+- Pre-latent-bug series baseline: sell/decision edge-case tests and coverage for zero-coverage modules.
 
 ## [v3.32.4] - 2026-07-08
 
 ### Fixed
-- Incremental reliability and test coverage improvements in the v3.32.x series.
+- Reset Trade History flushes all trade data per exchange account.
 
 ## [v3.32.3] - 2026-07-08
 
 ### Fixed
-- Incremental reliability and test coverage improvements in the v3.32.x series.
+- Dust threshold lowered from $1.00 to $0.10 for portfolio dust handling.
 
 ## [v3.32.2] - 2026-07-08
 
 ### Fixed
-- Incremental reliability and test coverage improvements in the v3.32.x series.
+- Market sell fetches actual Coinbase balance before ordering (avoids insufficient-fund failures).
 
 ## [v3.32.1] - 2026-07-08
 
 ### Fixed
-- Incremental reliability and test coverage improvements in the v3.32.x series.
+- Allow selling available balance even when Coinbase reports a hold.
 
 ## [v3.32.0] - 2026-07-08
 
 ### Changed
-- Maintenance and quality-pass release between the v3.31 and v3.33 latent-fix series.
+- Panic sell modal defaults to “Sell All at Market” instead of Cancel.
 
 ## [v3.31.9] - 2026-07-08
 
 ### Fixed
-- Wide-sweep follow-up reliability fixes (see v3.31.8 notes and subsequent patches).
+- Follow-up reliability fixes after the wide-sweep pass (order-path / UI polish).
 
 ## [v3.31.8] - 2026-07-08
 
 ### Fixed
-- Wide-sweep bug fixes: order-path and UI reliability issues identified in the multi-pass scan.
+- Wide-sweep: four bugs and one warning from the multi-pass latent scan (order path and UI).
 
 ## [v3.31.7] - 2026-07-08
 
 ### Fixed
-- Show “Spread %” label (not raw `spread_pct`) in indicator evaluation logs.
+- Indicator evaluation log shows “Spread %” instead of raw `spread_pct`.
 
 ## [v3.31.6] - 2026-07-08
 
 ### Fixed
-- Mobile bottom-of-page cut-off: use `100dvh` instead of `100vh`.
+- Mobile layout: bottom of page no longer cut off (`100dvh` instead of `100vh`).
 
 ## [v3.31.5] - 2026-07-08
 
 ### Fixed
-- Cleaner restore-reason text for recovered delist-risk coins.
+- Clearer restore-reason text for recovered delist-risk coins.
 
 ## [v3.31.4] - 2026-07-08
 
 ### Fixed
-- Protect NULL-reason blacklisted coins from AI review and delist classifier overwrites.
+- Coins with a NULL blacklist reason are protected from AI review and delist-classifier overwrites.
 
 ## [v3.31.3] - 2026-07-08
 
@@ -186,7 +199,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [v3.31.2] - 2026-07-08
 
 ### Fixed
-- Spread % condition: set `isAggregate=false` so operator/value UI renders correctly.
+- Spread % condition: `isAggregate=false` so operator/value UI renders correctly.
 
 ## [v3.31.1] - 2026-07-08
 

@@ -270,6 +270,15 @@ async def tradingview_webhook(
                 bot.name, alert.quantity,
             )
 
+    # Explicit TV sells must not wait on strategy.should_sell / limit-TP gates
+    if side_lower == "sell":
+        signal_data["_webhook_force_sell"] = True
+        signal_data.setdefault("exit_kind", "webhook")
+        signal_data.setdefault(
+            "exit_trigger_reason",
+            f"TradingView webhook: {alert.message or 'sell'}",
+        )
+
     # 7. Run through the signal processor
     engine = StrategyTradingEngine(
         db=db, exchange=exchange, bot=bot, strategy=strategy, product_id=product_id,
