@@ -1787,7 +1787,7 @@
       },
       {
         "file": "monitor/bull_flag_processor.py",
-        "purpose": "Bull flag strategy bot processing: volume spike scanning, pattern detection, trailing stop management; extracted from MultiBotMonitor.process_bull_flag_bot()"
+        "purpose": "Bull flag strategy bot processing: volume spike scanning, pattern detection, trailing stop management. Entries use ExchangeClient.create_market_order(side=BUY); exits use StrategyTradingEngine.execute_sell(force_market=True). Stopped bots manage exits only (no scan/entry)."
       },
       {
         "file": "monitor/pair_filters.py",
