@@ -186,7 +186,7 @@ function Portfolio() {
       : <ArrowDown size={14} className="text-blue-400" />
   }
 
-  const DUST_THRESHOLD_USD = 1.0
+  const DUST_THRESHOLD_USD = 0.10
 
   const sortedHoldings = useMemo(() => {
     const all = portfolio?.holdings ?? []
@@ -460,7 +460,7 @@ function Portfolio() {
                   ? 'bg-slate-700 border-slate-600 text-slate-300 hover:bg-slate-600'
                   : 'bg-amber-900/30 border-amber-700 text-amber-400 hover:bg-amber-900/50'
               }`}
-              title={hideDust ? `Showing holdings ≥$1. Click to show all (${dustCount} dust hidden)` : 'Showing all holdings including dust (< $1)'}
+              title={hideDust ? `Showing holdings ≥$0.10. Click to show all (${dustCount} dust hidden)` : 'Showing all holdings including dust (< $0.10)'}
             >
               {hideDust ? `Dust hidden${dustCount > 0 ? ` (${dustCount})` : ''}` : 'Show all'}
             </button>
@@ -657,7 +657,7 @@ function Portfolio() {
           {sortedHoldings.length === 0 && (
             <div className="p-8 text-center text-slate-400">
               {hideDust && dustCount > 0
-                ? `All ${dustCount} holding${dustCount === 1 ? '' : 's'} are dust (< $1). `
+                ? `All ${dustCount} holding${dustCount === 1 ? '' : 's'} are dust (< $0.10). `
                 : 'No holdings found in your portfolio'}
               {hideDust && dustCount > 0 && (
                 <button className="text-blue-400 hover:underline" onClick={toggleHideDust}>
