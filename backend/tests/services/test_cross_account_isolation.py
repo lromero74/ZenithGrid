@@ -175,7 +175,7 @@ def test_merge_account_portfolios_sums_holdings():
     }
     m = _merge_account_portfolios([a, b])
     assert m["total_usd_value"] == pytest.approx(150.0)
-    assert m["scope"] == "all_accessible_accounts"
+    assert m["scope"] == "owned_accounts"
     assert set(m["account_ids"]) == {1, 2}
     btc = next(h for h in m["holdings"] if h["asset"] == "BTC")
     assert btc["total_balance"] == pytest.approx(0.0015)
