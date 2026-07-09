@@ -1031,9 +1031,13 @@ async def execute_buy_close_short(
     config: Dict = position.strategy_config_snapshot or {}
     take_profit_order_type = config.get("take_profit_order_type", "limit")
 
-    if take_profit_order_type == "limit":
-        # TODO: Short close currently uses market orders only; limit close not yet implemented
-        logger.warning("  Limit close orders for shorts not yet implemented - using market order")
+    if take_profit_order_type in ("limit", "post_only_limit"):
+        # Limit/post-only short close not implemented; bot create/update rejects
+        # this config for new bots. Legacy configs still market-close intentionally.
+        logger.warning(
+            "  Limit/post-only close for shorts not implemented — using market order "
+            "(legacy config; set take_profit_order_type=market to silence)"
+        )
 
     # Place order on exchange
     logger.info(f"  Executing MARKET close (buy back) @ {current_price:.8f}")

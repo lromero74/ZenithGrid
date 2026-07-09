@@ -341,7 +341,7 @@ async def cancel_grid_orders(
     # Update all pending orders in DB regardless of exchange result
     now = utcnow()
     for order in pending_orders:
-        order.status = "cancelled"
+        order.status = "canceled"
         order.canceled_at = now
         order.reserved_amount_quote = 0.0
         order.reserved_amount_base = 0.0

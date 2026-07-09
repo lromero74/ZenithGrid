@@ -240,7 +240,7 @@ class SafetyOrderMonitor:
             status = order_data.get("status", "UNKNOWN").upper()
 
             if status in _TERMINAL_CANCEL_STATUSES:
-                pending_order.status = "cancelled"
+                pending_order.status = "canceled"
                 pending_order.canceled_at = utcnow()
                 await self.db.commit()
                 logger.info(

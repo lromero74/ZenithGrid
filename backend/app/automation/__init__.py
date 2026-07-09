@@ -178,30 +178,22 @@ async def execute_cancel_open_orders(
     exchange: Any,
 ) -> str:
     """Cancel all pending orders for a bot or all bots on the account."""
-    from app.models import PendingOrder
+    from app.services.pending_order_cancel import cancel_pending_orders_on_exchange
 
     config = rule.action_config or {}
     bot_id = config.get("bot_id")
-
-    query = select(PendingOrder).where(PendingOrder.account_id == rule.account_id)
-    if bot_id:
-        query = query.where(PendingOrder.bot_id == bot_id)
-
-    result = await db.execute(query)
-    orders = result.scalars().all()
-
-    cancelled = 0
-    for order in orders:
-        try:
-            if hasattr(exchange, "cancel_order"):
-                await exchange.cancel_order(order.exchange_order_id)
-            await db.delete(order)
-            cancelled += 1
-        except Exception as e:
-            logger.warning(f"Failed to cancel order {order.id}: {e}")
-
+    result = await cancel_pending_orders_on_exchange(
+        db,
+        exchange,
+        bot_id=bot_id if bot_id else None,
+        account_id=None if bot_id else rule.account_id,
+        mark_cancelled=True,
+    )
     await db.commit()
-    return f"Cancelled {cancelled} open orders"
+    return (
+        f"Cancelled {result['cancelled']} open orders "
+        f"(attempted={result['attempted']}, failed={result['failed']})"
+    )
 
 
 async def execute_sell_all_positions(
@@ -210,6 +202,13 @@ async def execute_sell_all_positions(
     exchange: Any,
 ) -> str:
     """Market-sell all open positions for a bot or all bots on the account."""
+    from app.services.pending_order_cancel import (
+        cancel_pending_orders_on_exchange,
+        cancel_position_limit_close,
+    )
+    from app.strategies import StrategyRegistry
+    from app.trading_engine_v2 import StrategyTradingEngine
+
     config = rule.action_config or {}
     bot_id = config.get("bot_id")
 
@@ -221,20 +220,24 @@ async def execute_sell_all_positions(
         query = query.where(Position.bot_id == bot_id)
 
     result = await db.execute(query)
-    positions = result.scalars().all()
+    positions = list(result.scalars().all())
+    if positions:
+        await cancel_pending_orders_on_exchange(
+            db, exchange,
+            position_ids=[p.id for p in positions],
+            mark_cancelled=True,
+        )
 
     sold = 0
     for pos in positions:
         try:
             price = await exchange.get_current_price(pos.product_id)
-            # Use the existing sell executor for proper trade recording
-            from app.trading_engine_v2 import StrategyTradingEngine
-            from app.strategies import StrategyRegistry
-
             bot_result = await db.execute(select(Bot).where(Bot.id == pos.bot_id))
             bot = bot_result.scalars().first()
             if not bot:
                 continue
+
+            await cancel_position_limit_close(exchange, pos)
 
             strategy = StrategyRegistry.get_strategy(bot.strategy_type, bot.strategy_config)
             engine = StrategyTradingEngine(
@@ -246,21 +249,51 @@ async def execute_sell_all_positions(
         except Exception as e:
             logger.warning(f"Failed to sell position {pos.id}: {e}")
 
+    await db.commit()
     return f"Sold {sold} positions"
+
+
+async def _cancel_bots_pending_orders(
+    db: AsyncSession,
+    exchange: Optional[Any],
+    bots: list,
+) -> None:
+    """Best-effort exchange cancel for each bot (when exchange is available)."""
+    if exchange is None or not bots:
+        if bots and exchange is None:
+            logger.warning(
+                "Automation stop: no exchange client — bots deactivated but "
+                "resting orders were not cancelled"
+            )
+        return
+    from app.services.pending_order_cancel import cancel_pending_orders_on_exchange
+
+    for bot in bots:
+        try:
+            await cancel_pending_orders_on_exchange(
+                db, exchange, bot_id=bot.id, mark_cancelled=True,
+            )
+        except Exception as e:
+            logger.warning(
+                "Automation stop: cancel pending for bot %s failed: %s", bot.id, e,
+            )
 
 
 async def execute_stop_trading(
     rule: AutomationRule,
     db: AsyncSession,
+    exchange: Optional[Any] = None,
 ) -> str:
-    """Stop all active bots on the account."""
+    """Stop all active bots on the account and cancel their resting orders."""
     result = await db.execute(
         select(Bot).where(
             Bot.account_id == rule.account_id,
             Bot.is_active.is_(True),
         )
     )
-    bots = result.scalars().all()
+    bots = list(result.scalars().all())
+
+    await _cancel_bots_pending_orders(db, exchange, bots)
 
     stopped = 0
     for bot in bots:
@@ -274,21 +307,28 @@ async def execute_stop_trading(
 async def execute_stop_strategies(
     rule: AutomationRule,
     db: AsyncSession,
+    exchange: Optional[Any] = None,
 ) -> str:
-    """Stop specific bot(s) by ID."""
+    """Stop specific bot(s) by ID and cancel their resting orders."""
     config = rule.action_config or {}
     bot_ids = config.get("bot_ids", [])
 
     if not bot_ids:
         return "No bots specified"
 
-    stopped = 0
+    to_stop = []
     for bid in bot_ids:
         result = await db.execute(select(Bot).where(Bot.id == bid))
         bot = result.scalars().first()
         if bot and bot.is_active:
-            bot.is_active = False
-            stopped += 1
+            to_stop.append(bot)
+
+    await _cancel_bots_pending_orders(db, exchange, to_stop)
+
+    stopped = 0
+    for bot in to_stop:
+        bot.is_active = False
+        stopped += 1
 
     await db.commit()
     return f"Stopped {stopped} bots"
@@ -396,10 +436,10 @@ async def evaluate_rule(
             action_result = await execute_sell_all_positions(rule, db, exchange)
 
         elif rule.action_type == "stop_trading":
-            action_result = await execute_stop_trading(rule, db)
+            action_result = await execute_stop_trading(rule, db, exchange=exchange)
 
         elif rule.action_type == "stop_strategies":
-            action_result = await execute_stop_strategies(rule, db)
+            action_result = await execute_stop_strategies(rule, db, exchange=exchange)
 
         elif rule.action_type == "start_bot":
             action_result = await execute_start_bot(rule, db)

@@ -699,7 +699,7 @@ class TestProcessOrderCompletion:
 
         assert position.closing_via_limit is False
         assert position.limit_close_order_id is None
-        assert pending_order.status == "cancelled"
+        assert pending_order.status == "canceled"
         assert pending_order.canceled_at is not None
         db.commit.assert_awaited()
 
@@ -797,7 +797,7 @@ class TestCancelAndReplaceOrder:
 
         assert position.closing_via_limit is False
         assert position.limit_close_order_id is None
-        assert pending_order.status == "cancelled"
+        assert pending_order.status == "canceled"
 
     @pytest.mark.asyncio
     @patch.object(LimitOrderMonitor, '_process_order_completion', new_callable=AsyncMock)

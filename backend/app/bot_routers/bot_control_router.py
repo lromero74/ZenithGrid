@@ -326,6 +326,20 @@ async def sell_all_positions(
     price_results = await asyncio.gather(*[_get_price(pid) for pid in unique_products])
     price_map = {pid: price for pid, price in price_results if price is not None}
 
+    # Cancel resting entry/exit limits before market-selling so they cannot
+    # race the market order (parity with panic sell / v3.33.1).
+    from app.services.pending_order_cancel import (
+        cancel_pending_orders_on_exchange,
+        cancel_position_limit_close,
+    )
+    pos_ids = [p.id for p in positions]
+    try:
+        await cancel_pending_orders_on_exchange(
+            db, exchange, position_ids=pos_ids, mark_cancelled=True,
+        )
+    except Exception as e:
+        logger.warning("sell_all: cancel pending orders failed for bot %s: %s", bot_id, e)
+
     # Sell each position using prefetched prices
     sold_count = 0
     failed_count = 0
@@ -338,12 +352,18 @@ async def sell_all_positions(
             if current_price is None:
                 raise ValueError(f"Could not fetch price for {position.product_id}")
 
-            # Execute sell using trading engine
+            await cancel_position_limit_close(exchange, position)
+
+            # Force market so limit/post-only TP configs and mid limit-close
+            # states do not skip or re-rest maker orders.
             engine = StrategyTradingEngine(
                 db=db, exchange=exchange, bot=bot, strategy=strategy, product_id=position.product_id
             )
             trade, profit_quote, profit_pct = await engine.execute_sell(
-                position=position, current_price=current_price, signal_data=None
+                position=position,
+                current_price=current_price,
+                signal_data=None,
+                force_market=True,
             )
 
             sold_count += 1

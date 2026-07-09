@@ -238,9 +238,12 @@ async def get_current_price(product_id: str) -> float:
         else:
             price = 0.0
 
-    if price > 0:
-        await api_cache.set(cache_key, price, PRICE_CACHE_TTL)
+    if price <= 0:
+        raise ValueError(
+            f"Invalid/missing price for {product_id} (got {price}); refusing to return 0.0"
+        )
 
+    await api_cache.set(cache_key, price, PRICE_CACHE_TTL)
     return price
 
 

@@ -291,6 +291,7 @@
   "backend/app/automation/__init__.py": {
     "classes": {},
     "functions": [
+      "_cancel_bots_pending_orders",
       "evaluate_all_rules",
       "evaluate_holding_threshold",
       "evaluate_period_check",
