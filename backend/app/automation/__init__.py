@@ -318,7 +318,11 @@ async def execute_stop_strategies(
 
     to_stop = []
     for bid in bot_ids:
-        result = await db.execute(select(Bot).where(Bot.id == bid))
+        # Always scope to the rule's account — never act on another account's bot
+        # even if the config contains a guessed foreign bot id.
+        result = await db.execute(
+            select(Bot).where(Bot.id == bid, Bot.account_id == rule.account_id)
+        )
         bot = result.scalars().first()
         if bot and bot.is_active:
             to_stop.append(bot)
@@ -345,7 +349,9 @@ async def execute_start_bot(
     if not bot_id:
         return "No bot specified"
 
-    result = await db.execute(select(Bot).where(Bot.id == bot_id))
+    result = await db.execute(
+        select(Bot).where(Bot.id == bot_id, Bot.account_id == rule.account_id)
+    )
     bot = result.scalars().first()
 
     if not bot:

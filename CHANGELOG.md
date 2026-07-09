@@ -5,6 +5,14 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.33.4] - 2026-07-09
+
+### Fixed
+- **Force-close a single deal is a true market force-close.** Resting entry/exit limits are cancelled on the exchange first, the sell uses `force_market`, and the API no longer claims “closed successfully” when no fill was recorded.
+- **Per-deal Cancel cancels resting exchange orders** (limit close + pending safety/entry) before marking the deal cancelled in the DB.
+- **Telegram `/stop` cancels resting bot orders** and accumulates running time (same idea as the HTTP Stop button).
+- **Automation start/stop by bot id is scoped to the rule’s account** so a config cannot act on another account’s bots.
+
 ## [v3.33.3] - 2026-07-09
 
 ### Fixed

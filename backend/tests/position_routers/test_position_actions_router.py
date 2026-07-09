@@ -110,6 +110,44 @@ class TestCancelPosition:
         assert pos.closed_at is not None
 
     @pytest.mark.asyncio
+    @patch("app.position_routers.position_actions_router.get_exchange_client_for_account")
+    async def test_cancel_position_cancels_exchange_orders(
+        self, mock_get_client, db_session,
+    ):
+        """Cancel must cancel resting limit-close on the exchange first."""
+        from datetime import datetime
+        from app.models import PendingOrder
+        from app.position_routers.position_actions_router import cancel_position
+
+        user, account = await _create_user_with_account(db_session, email="cancel_ex@example.com")
+        bot = await _create_bot(db_session, user, account)
+        pos = await _create_position(db_session, account, bot=bot, status="open")
+        pos.closing_via_limit = True
+        pos.limit_close_order_id = "lim-cancel-1"
+        db_session.add(PendingOrder(
+            position_id=pos.id, bot_id=bot.id, order_id="entry-cancel-1",
+            product_id=pos.product_id, side="BUY", order_type="LIMIT",
+            limit_price=1.0, quote_amount=1.0, base_amount=1.0,
+            trade_type="safety_order_1", status="pending",
+            created_at=datetime(2026, 1, 1),
+        ))
+        await db_session.flush()
+
+        mock_exchange = AsyncMock()
+        mock_exchange.cancel_order = AsyncMock(return_value={})
+        mock_get_client.return_value = mock_exchange
+
+        result = await cancel_position(
+            position_id=pos.id, db=db_session, current_user=user,
+        )
+        assert "cancelled successfully" in result["message"]
+        cancelled_ids = {c.args[0] for c in mock_exchange.cancel_order.await_args_list}
+        assert "lim-cancel-1" in cancelled_ids
+        assert "entry-cancel-1" in cancelled_ids
+        assert pos.status == "cancelled"
+        assert pos.closing_via_limit is False
+
+    @pytest.mark.asyncio
     async def test_cancel_position_not_found(self, db_session):
         """Failure: cancelling a non-existent position returns 404."""
         from app.position_routers.position_actions_router import cancel_position
@@ -226,6 +264,71 @@ class TestForceClosePosition:
         assert result["profit_quote"] == 0.005
         assert result["profit_percentage"] == 2.5
         mock_exchange.get_current_price.assert_awaited_once_with("ETH-BTC")
+        assert mock_engine_instance.execute_sell.await_args.kwargs.get("force_market") is True
+
+    @pytest.mark.asyncio
+    @patch("app.position_routers.position_actions_router.StrategyTradingEngine")
+    @patch("app.strategies.StrategyRegistry")
+    @patch("app.position_routers.position_actions_router.get_exchange_client_for_account")
+    async def test_force_close_cancels_limit_and_force_markets(
+        self, mock_get_client, mock_registry, mock_engine_cls, db_session,
+    ):
+        """Force-close cancels resting limit-close then force_market sells."""
+        from app.position_routers.position_actions_router import force_close_position
+
+        user, account = await _create_user_with_account(db_session, email="fc_lim@example.com")
+        bot = await _create_bot(db_session, user, account)
+        pos = await _create_position(db_session, account, bot=bot, status="open")
+        pos.closing_via_limit = True
+        pos.limit_close_order_id = "lim-fc-1"
+        await db_session.flush()
+
+        mock_exchange = AsyncMock()
+        mock_exchange.get_current_price = AsyncMock(return_value=0.03)
+        mock_exchange.cancel_order = AsyncMock(return_value={})
+        mock_get_client.return_value = mock_exchange
+        mock_registry.get_strategy.return_value = MagicMock()
+
+        mock_engine = AsyncMock()
+        mock_engine.execute_sell = AsyncMock(return_value=(MagicMock(), 0.001, 1.0))
+        mock_engine_cls.return_value = mock_engine
+
+        result = await force_close_position(
+            position_id=pos.id, db=db_session, current_user=user,
+        )
+        assert "closed successfully" in result["message"]
+        mock_exchange.cancel_order.assert_any_await("lim-fc-1")
+        assert mock_engine.execute_sell.await_args.kwargs.get("force_market") is True
+        sold_pos = mock_engine.execute_sell.await_args.kwargs["position"]
+        assert sold_pos.closing_via_limit is False
+
+    @pytest.mark.asyncio
+    @patch("app.position_routers.position_actions_router.StrategyTradingEngine")
+    @patch("app.strategies.StrategyRegistry")
+    @patch("app.position_routers.position_actions_router.get_exchange_client_for_account")
+    async def test_force_close_no_trade_returns_409(
+        self, mock_get_client, mock_registry, mock_engine_cls, db_session,
+    ):
+        """Do not claim closed when execute_sell returns no trade."""
+        from app.position_routers.position_actions_router import force_close_position
+
+        user, account = await _create_user_with_account(db_session, email="fc_none@example.com")
+        bot = await _create_bot(db_session, user, account)
+        pos = await _create_position(db_session, account, bot=bot, status="open")
+
+        mock_exchange = AsyncMock()
+        mock_exchange.get_current_price = AsyncMock(return_value=0.03)
+        mock_get_client.return_value = mock_exchange
+        mock_registry.get_strategy.return_value = MagicMock()
+        mock_engine = AsyncMock()
+        mock_engine.execute_sell = AsyncMock(return_value=(None, 0.0, 0.0))
+        mock_engine_cls.return_value = mock_engine
+
+        with pytest.raises(HTTPException) as exc_info:
+            await force_close_position(
+                position_id=pos.id, db=db_session, current_user=user,
+            )
+        assert exc_info.value.status_code == 409
 
     class _LimitOnlyError(Exception):
         """Mimics the httpx.HTTPStatusError Coinbase raises for a limit-only book."""
