@@ -660,6 +660,9 @@ class TestCloneBot:
         bot.bot_rebalancer_enabled = True
         bot.bot_rebalancer_target_pct = 12.5
         bot.market_type = "spot"
+        bot.check_interval_seconds = 900
+        bot.webhook_token = "original-secret-token-do-not-copy"
+        bot.exchange_type = "cex"
         await db_session.flush()
 
         result = await clone_bot(bot_id=bot.id, db=db_session, current_user=user)
@@ -669,6 +672,17 @@ class TestCloneBot:
         assert result.bot_rebalancer_enabled is True
         assert float(result.bot_rebalancer_target_pct) == pytest.approx(12.5)
         assert result.market_type == "spot"
+        # Fresh webhook token — never share the original secret
+        assert result.webhook_token is not None
+        assert result.webhook_token != "original-secret-token-do-not-copy"
+        from sqlalchemy import select
+        from app.models import Bot as BotModel
+        cloned = (await db_session.execute(
+            select(BotModel).where(BotModel.name == "Original Bot (Copy)")
+        )).scalars().first()
+        assert cloned is not None
+        assert cloned.check_interval_seconds == 900
+        assert cloned.exchange_type == "cex"
 
     @pytest.mark.asyncio
     async def test_clone_nonexistent_bot_returns_404(self, db_session):

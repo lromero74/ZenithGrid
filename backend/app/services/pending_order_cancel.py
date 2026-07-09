@@ -80,20 +80,46 @@ async def cancel_exchange_order_id(
     return False
 
 
+_TERMINAL_ORDER_STATUSES = frozenset({
+    "CANCELLED", "CANCELED", "FILLED", "EXPIRED", "FAILED", "DONE", "SETTLED",
+})
+_OPEN_ORDER_STATUSES = frozenset({
+    "OPEN", "PENDING", "ACTIVE", "NEW", "PARTIALLY_FILLED", "PARTIAL", "QUEUED",
+})
+
+
+async def _order_terminal_state(exchange: Any, order_id: str) -> Optional[bool]:
+    """Exchange order terminal state when knowable.
+
+    Returns:
+        True  — order is terminal (cancelled/filled/…)
+        False — order is still open on the exchange
+        None  — cannot determine (no get_order, error, empty/unknown status)
+    """
+    if exchange is None or not hasattr(exchange, "get_order"):
+        return None
+    get_order = getattr(exchange, "get_order", None)
+    if get_order is None or not callable(get_order):
+        return None
+    try:
+        details = await get_order(order_id)
+    except Exception:
+        return None
+    if not details or not isinstance(details, dict):
+        return None
+    status = str(details.get("status", "") or "").upper().strip()
+    if not status:
+        return None
+    if status in _TERMINAL_ORDER_STATUSES:
+        return True
+    if status in _OPEN_ORDER_STATUSES:
+        return False
+    return None
+
+
 async def _order_confirmed_terminal(exchange: Any, order_id: str) -> bool:
     """True if exchange reports the order already terminal (cancel not needed)."""
-    if exchange is None or not hasattr(exchange, "get_order"):
-        return False
-    try:
-        details = await exchange.get_order(order_id)
-    except Exception:
-        return False
-    if not details:
-        return False
-    status = str(details.get("status", "")).upper()
-    return status in {
-        "CANCELLED", "CANCELED", "FILLED", "EXPIRED", "FAILED", "DONE", "SETTLED",
-    }
+    return await _order_terminal_state(exchange, order_id) is True
 
 
 async def cancel_pending_orders_on_exchange(
@@ -126,10 +152,24 @@ async def cancel_pending_orders_on_exchange(
         if not order_id:
             continue
         attempted += 1
-        ok = await cancel_exchange_order_id(exchange, order_id)
-        if not ok:
-            # Already gone on the exchange is still a success for our bookkeeping
-            ok = await _order_confirmed_terminal(exchange, order_id)
+        cancel_ok = await cancel_exchange_order_id(exchange, order_id)
+        # Confirm via get_order when available:
+        # - terminal → success (even if cancel API failed — already gone)
+        # - still open after cancel → leave pending for monitors
+        # - unknown / no get_order → trust cancel_order return
+        terminal = await _order_terminal_state(exchange, order_id)
+        if terminal is True:
+            ok = True
+        elif terminal is False:
+            ok = False
+            if cancel_ok:
+                logger.info(
+                    "cancel_pending: cancel accepted for %s but get_order still "
+                    "open — leaving status=%s for monitor reconcile",
+                    order_id, getattr(order, "status", None),
+                )
+        else:
+            ok = cancel_ok
         if ok:
             cancelled += 1
             if mark_cancelled:
@@ -140,7 +180,7 @@ async def cancel_pending_orders_on_exchange(
             # Leave status pending/partially_filled so monitors still track a
             # live exchange order. Marking canceled here would orphan fills.
             logger.warning(
-                "cancel_pending: exchange cancel failed for %s — leaving status=%s",
+                "cancel_pending: exchange cancel not confirmed for %s — leaving status=%s",
                 order_id, getattr(order, "status", None),
             )
 

@@ -88,12 +88,17 @@ class TradingViewAlert(BaseModel):
     The user configures this JSON in their TradingView alert settings.
     The only required fields are `token` and `side`. `symbol` is optional
     (defaults to the bot's first trading pair).
+
+    ``quantity`` is optional **base-asset size**. When set on a buy alert, it
+    becomes a quote-notional override (quantity × price) capped by the bot's
+    normal engine sizing and available balance — it never oversizes past budget.
+    When omitted, the bot's budget/strategy sizing is used unchanged.
     """
     token: str
     side: str  # "buy" or "sell"
     symbol: Optional[str] = None  # Trading pair, e.g. "BTC-USDT"
     price: Optional[float] = None  # Optional price from alert
-    quantity: Optional[float] = None  # Optional quantity (informational)
+    quantity: Optional[float] = None  # Optional base size override (see docstring)
     message: Optional[str] = None  # Optional free-text from TradingView
 
     @field_validator("side")
@@ -106,6 +111,21 @@ class TradingViewAlert(BaseModel):
         if normalised not in ("buy", "sell"):
             raise ValueError("side must be 'buy' or 'sell'")
         return normalised
+
+    @field_validator("quantity")
+    @classmethod
+    def _valid_quantity(cls, v: Optional[float]) -> Optional[float]:
+        if v is None:
+            return None
+        try:
+            q = float(v)
+        except (TypeError, ValueError) as e:
+            raise ValueError("quantity must be a positive number") from e
+        if q <= 0 or q != q:  # NaN
+            raise ValueError("quantity must be a positive number")
+        if q > 1e12:
+            raise ValueError("quantity is unreasonably large")
+        return q
 
 
 class WebhookResponse(BaseModel):
@@ -227,6 +247,16 @@ async def tradingview_webhook(
         "indicators": {},
         "_already_logged": True,  # Skip AI log — this is a webhook, not an AI decision
     }
+    # Optional base quantity → quote notional override (capped in buy decision)
+    if alert.quantity is not None and current_price and float(current_price) > 0:
+        quote_override = float(alert.quantity) * float(current_price)
+        if quote_override > 0:
+            signal_data["_quote_amount_override"] = quote_override
+            signal_data["_webhook_base_quantity"] = float(alert.quantity)
+            logger.info(
+                "Webhook quantity override for bot '%s': base=%s quote≈%s",
+                bot.name, alert.quantity, quote_override,
+            )
 
     # 7. Run through the signal processor
     engine = StrategyTradingEngine(

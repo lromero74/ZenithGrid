@@ -19,6 +19,15 @@ from app.services.season_detector import SeasonalityStatus
 logger = logging.getLogger(__name__)
 
 
+def _quote_is_btc(quote: Optional[str]) -> bool:
+    return (quote or "").upper() == "BTC"
+
+
+def _quote_is_usd_like(quote: Optional[str]) -> bool:
+    """USD-quoted markets (legacy USD exact match used by seasonality)."""
+    return (quote or "").upper() == "USD"
+
+
 async def auto_manage_bots(
     bots: list,
     status: "SeasonalityStatus",
@@ -26,8 +35,9 @@ async def auto_manage_bots(
     """
     Disable active bots that are not allowed under the current seasonality mode.
 
-    Disable-only (does not re-enable bots when the mode becomes favorable again —
-    users start bots manually; start paths enforce seasonality).
+    Marks disabled bots with ``seasonality_paused=True`` so a later mode flip
+    can re-enable them. Does not re-enable here — callers use
+    ``reenable_seasonality_paused_bots`` on mode transitions.
 
     Risk-Off mode: Disable BTC bots, keep USD bots
     Risk-On mode: Disable USD bots, keep BTC bots
@@ -55,17 +65,21 @@ async def auto_manage_bots(
 
         quote_currency = bot.get_quote_currency()
 
-        if status.mode == "risk_off" and quote_currency == "BTC":
+        if status.mode == "risk_off" and _quote_is_btc(quote_currency):
             # cancel_orders=False: caller batches cancel_pending_for_bots
-            await deactivate_bot(None, bot, cancel_orders=False)  # type: ignore[arg-type]
+            await deactivate_bot(
+                None, bot, cancel_orders=False, seasonality_pause=True,
+            )  # type: ignore[arg-type]
             disabled_btc += 1
             disabled_bots.append(bot)
             logger.info(
                 f"Seasonality: Auto-disabled BTC bot '{bot.name}' (ID: {bot.id}) - Risk-Off mode"
             )
 
-        elif status.mode == "risk_on" and quote_currency == "USD":
-            await deactivate_bot(None, bot, cancel_orders=False)  # type: ignore[arg-type]
+        elif status.mode == "risk_on" and _quote_is_usd_like(quote_currency):
+            await deactivate_bot(
+                None, bot, cancel_orders=False, seasonality_pause=True,
+            )  # type: ignore[arg-type]
             disabled_usd += 1
             disabled_bots.append(bot)
             logger.info(
@@ -76,6 +90,78 @@ async def auto_manage_bots(
         "disabled_btc": disabled_btc,
         "disabled_usd": disabled_usd,
         "disabled_bots": disabled_bots,
+    }
+
+
+async def reenable_seasonality_paused_bots(
+    db: AsyncSession,
+    status: "SeasonalityStatus",
+) -> Dict[str, Any]:
+    """Re-start bots that seasonality previously paused and are now allowed.
+
+    Only bots with ``seasonality_paused=True`` are candidates — manual stops
+    clear that flag so they are not auto-restarted.
+    """
+    from app.models import Bot
+    from app.services.bot_lifecycle import BotStartBlocked, activate_bot
+
+    result = await db.execute(
+        select(Bot).where(
+            Bot.seasonality_paused.is_(True),
+            Bot.is_active.is_(False),
+        )
+    )
+    candidates = list(result.scalars().all())
+    enabled_btc = 0
+    enabled_usd = 0
+    enabled_bots: list = []
+    skipped = 0
+
+    for bot in candidates:
+        if bot.strategy_type == "grid_trading":
+            # Grid should never have been paused; clear stale flag.
+            bot.seasonality_paused = False
+            skipped += 1
+            continue
+
+        quote = bot.get_quote_currency()
+        # Only re-enable when current mode allows this quote (mirrors auto-disable rules)
+        if status.mode == "risk_on":
+            allowed = _quote_is_btc(quote)
+        elif status.mode == "risk_off":
+            allowed = _quote_is_usd_like(quote)
+        else:
+            allowed = False
+
+        if not allowed:
+            # Still restricted under new mode (e.g. still risk_off and BTC)
+            skipped += 1
+            continue
+
+        try:
+            await activate_bot(db, bot)
+        except BotStartBlocked as e:
+            logger.info(
+                "Seasonality re-enable skipped bot %s: %s", bot.id, e.reason,
+            )
+            skipped += 1
+            continue
+
+        enabled_bots.append(bot)
+        if _quote_is_btc(quote):
+            enabled_btc += 1
+        else:
+            enabled_usd += 1
+        logger.info(
+            "Seasonality: Auto-re-enabled bot '%s' (ID: %s) under %s mode",
+            bot.name, bot.id, status.mode,
+        )
+
+    return {
+        "enabled_btc": enabled_btc,
+        "enabled_usd": enabled_usd,
+        "enabled_bots": enabled_bots,
+        "skipped": skipped,
     }
 
 
@@ -132,8 +218,9 @@ async def run_seasonality_mode_check(db: AsyncSession) -> Dict[str, Any]:
     """Re-apply seasonality when the risk_on/risk_off mode changes.
 
     Called by the scheduler so enabling seasonality is not a one-shot disable.
-    When mode flips, **disables** restricted bots and cancels their resting
-    orders. Does not auto-restart bots that become allowed again.
+    When mode flips: disables newly restricted bots (with seasonality_paused),
+    cancels their resting orders, and re-enables bots that were paused by
+    seasonality and are now allowed.
     """
     from app.models import Bot
     from app.services.season_detector import get_seasonality_status
@@ -164,6 +251,8 @@ async def run_seasonality_mode_check(db: AsyncSession) -> Dict[str, Any]:
         except Exception as e:
             logger.warning("Seasonality transition: cancel pending failed: %s", e)
 
+    reenable = await reenable_seasonality_paused_bots(db, status)
+
     await _set_setting_value(
         db, "seasonality_mode", status.mode, "string",
         "Current seasonality mode (risk_on or risk_off)",
@@ -180,6 +269,8 @@ async def run_seasonality_mode_check(db: AsyncSession) -> Dict[str, Any]:
         "previous_mode": stored_mode,
         "disabled_btc": counts.get("disabled_btc", 0),
         "disabled_usd": counts.get("disabled_usd", 0),
+        "enabled_btc": reenable.get("enabled_btc", 0),
+        "enabled_usd": reenable.get("enabled_usd", 0),
     }
 
 

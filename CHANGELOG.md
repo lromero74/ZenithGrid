@@ -5,6 +5,21 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.33.10] - 2026-07-09
+
+### Added
+- **Seasonality re-enable:** bots auto-disabled by seasonality are marked `seasonality_paused` and automatically restarted when the mode flips back in their favor (manual stop clears the flag so user intent is not overridden).
+- **TradingView webhook `quantity`:** optional base-size override converts to quote notional and is capped by the bot’s engine budget and available balance (never oversizes).
+
+### Fixed
+- **Pending cancel confirms terminal state via `get_order`** when available — cancel API success alone does not mark DB canceled if the exchange still reports the order open.
+- **Bot rebalancer soft fail-open when utilization is unknown** (API blip / no reserved) instead of permanently blocking new base orders for that cycle.
+- **Clone bot full config parity:** check interval, exchange/DEX metadata, rebalancer fields, market type; mints a fresh webhook token when the original had one (never copies the secret or wallet private key).
+- **Bull-flag entries honor bot rebalancer overweight** (same idea as other strategies; unknown util soft fail-opens).
+
+### Changed
+- Historical changelog stubs for intermediate tags that previously skipped Keep a Changelog sections (see below).
+
 ## [v3.33.9] - 2026-07-09
 
 ### Fixed
@@ -91,6 +106,76 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 - Reset Trade History modal copy clarifies that holdings are not sold and exchange limit orders are cancelled first.
+
+## [v3.33.0] - 2026-07-08
+
+### Fixed
+- Patch release prior to the latent-bug series (v3.33.1+). See git history for commit-level detail.
+
+## [v3.32.4] - 2026-07-08
+
+### Fixed
+- Incremental reliability and test coverage improvements in the v3.32.x series.
+
+## [v3.32.3] - 2026-07-08
+
+### Fixed
+- Incremental reliability and test coverage improvements in the v3.32.x series.
+
+## [v3.32.2] - 2026-07-08
+
+### Fixed
+- Incremental reliability and test coverage improvements in the v3.32.x series.
+
+## [v3.32.1] - 2026-07-08
+
+### Fixed
+- Incremental reliability and test coverage improvements in the v3.32.x series.
+
+## [v3.32.0] - 2026-07-08
+
+### Changed
+- Maintenance and quality-pass release between the v3.31 and v3.33 latent-fix series.
+
+## [v3.31.9] - 2026-07-08
+
+### Fixed
+- Wide-sweep follow-up reliability fixes (see v3.31.8 notes and subsequent patches).
+
+## [v3.31.8] - 2026-07-08
+
+### Fixed
+- Wide-sweep bug fixes: order-path and UI reliability issues identified in the multi-pass scan.
+
+## [v3.31.7] - 2026-07-08
+
+### Fixed
+- Show “Spread %” label (not raw `spread_pct`) in indicator evaluation logs.
+
+## [v3.31.6] - 2026-07-08
+
+### Fixed
+- Mobile bottom-of-page cut-off: use `100dvh` instead of `100vh`.
+
+## [v3.31.5] - 2026-07-08
+
+### Fixed
+- Cleaner restore-reason text for recovered delist-risk coins.
+
+## [v3.31.4] - 2026-07-08
+
+### Fixed
+- Protect NULL-reason blacklisted coins from AI review and delist classifier overwrites.
+
+## [v3.31.3] - 2026-07-08
+
+### Added
+- `>=` and `<=` operators in AdvancedConditionBuilder.
+
+## [v3.31.2] - 2026-07-08
+
+### Fixed
+- Spread % condition: set `isAggregate=false` so operator/value UI renders correctly.
 
 ## [v3.31.1] - 2026-07-08
 
