@@ -8,7 +8,9 @@ Exchange-agnostic: works with any ExchangeClient implementation
 (Coinbase, ByBit, MT5, PropGuard wrapper).
 """
 
+import asyncio
 import logging
+import time
 from app.utils.timeutil import utcnow
 from dataclasses import dataclass
 from typing import Any, Dict, Optional
@@ -16,8 +18,10 @@ from typing import Any, Dict, Optional
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.constants import ORDER_STATUS_POLL_CONCURRENCY
 from app.exchange_clients.base import ExchangeClient
 from app.models import PendingOrder, Position, Trade
+from app.performance_metrics import record_server_timing
 from app.trading_engine.execution_mode import passive_limit_price
 from app.services.pnl_service import calculate_realized_spot_profit
 from app.services.exit_provenance import record_exit_provenance
@@ -117,12 +121,17 @@ async def _apply_polled_limit_order(
 
 
 async def _check_all_pending_limit_orders_scoped(session_maker) -> None:
+    cycle_started = time.perf_counter()
     async with session_maker() as db:
         snapshots = await _snapshot_pending_limit_orders(db)
 
     snapshots_by_account: Dict[int, list[PendingLimitOrderSnapshot]] = {}
     for snapshot in snapshots:
         snapshots_by_account.setdefault(snapshot.account_id, []).append(snapshot)
+
+    poll_ms_total = 0.0
+    apply_ms_total = 0.0
+    n_orders = len(snapshots)
 
     for account_id, account_snapshots in snapshots_by_account.items():
         async with session_maker() as db:
@@ -133,15 +142,46 @@ async def _check_all_pending_limit_orders_scoped(session_maker) -> None:
                 f"skipping {len(account_snapshots)} pending limit order(s) this cycle"
             )
             continue
-        for snapshot in account_snapshots:
+
+        # Parallel exchange polls (bounded); sequential DB apply for session safety.
+        sem = asyncio.Semaphore(ORDER_STATUS_POLL_CONCURRENCY)
+
+        async def _poll_one(snapshot: PendingLimitOrderSnapshot):
+            async with sem:
+                return snapshot, await _poll_limit_order_without_db(exchange, snapshot)
+
+        poll_started = time.perf_counter()
+        poll_results = await asyncio.gather(
+            *(_poll_one(s) for s in account_snapshots),
+            return_exceptions=True,
+        )
+        poll_ms_total += (time.perf_counter() - poll_started) * 1000.0
+
+        apply_started = time.perf_counter()
+        for item in poll_results:
+            if isinstance(item, BaseException):
+                logger.error(
+                    "Error polling limit order for account %s: %s",
+                    account_id, item, exc_info=item,
+                )
+                continue
+            snapshot, order_data = item
             try:
-                order_data = await _poll_limit_order_without_db(exchange, snapshot)
                 await _apply_polled_limit_order(session_maker, snapshot, exchange, order_data)
             except Exception as e:
                 logger.error(
                     "Error checking limit order %s for position %s: %s",
                     snapshot.order_id, snapshot.position_id, e, exc_info=True,
                 )
+        apply_ms_total += (time.perf_counter() - apply_started) * 1000.0
+
+    if n_orders:
+        cycle_ms = (time.perf_counter() - cycle_started) * 1000.0
+        logger.info(
+            "Limit-order monitor cycle: n_orders=%s poll_ms=%.1f apply_ms=%.1f total_ms=%.1f",
+            n_orders, poll_ms_total, apply_ms_total, cycle_ms,
+        )
+        record_server_timing("BG", "limit_order_monitor", cycle_ms)
 
 
 async def check_all_pending_limit_orders(db: Optional[AsyncSession] = None, *, session_maker=None) -> None:
