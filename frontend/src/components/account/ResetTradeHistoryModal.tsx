@@ -149,9 +149,15 @@ export function ResetTradeHistoryModal({
                   <strong className="text-white">{accountName}</strong>.
                 </p>
                 <p className="text-slate-300">
-                  Your bots and settings will be preserved, but all historical data
-                  (trades, signals, P&amp;L, account value charts) will be reset as if
-                  you just deposited fresh funds.
+                  Your bots and settings will be preserved (bots will be stopped and
+                  reservations cleared), but all historical data (trades, signals,
+                  P&amp;L, account value charts) will be reset as if you just deposited
+                  fresh funds.
+                </p>
+                <p className="text-slate-300">
+                  Resting bot limit/post-only orders on the exchange are cancelled
+                  first. This does <strong>not</strong> sell your holdings — liquidate
+                  first if you want a flat wallet.
                 </p>
                 <p className="text-red-400 font-semibold">
                   This action CANNOT be undone.

@@ -1436,7 +1436,8 @@
   "backend/app/main.py": {
     "classes": {
       "SecurityHeadersMiddleware": [
-        "dispatch"
+        "__call__",
+        "__init__"
       ],
       "ServerTimingMiddleware": [
         "dispatch"
@@ -1455,6 +1456,7 @@
       "run_order_reconciliation_monitor",
       "shutdown_event",
       "startup_event",
+      "unhandled_exception_handler",
       "websocket_endpoint"
     ]
   },
@@ -1935,6 +1937,7 @@
       "delete_account",
       "dismiss_speculative_calibration_alert",
       "link_perps_portfolio",
+      "reset_trade_history",
       "set_default_account",
       "sweep_dust",
       "update_account",
@@ -3241,6 +3244,15 @@
       "_get_asset_valuation",
       "build_paper_holdings_and_totals",
       "load_paper_balances"
+    ]
+  },
+  "backend/app/services/pending_order_cancel.py": {
+    "classes": {},
+    "functions": [
+      "_load_open_pending_orders",
+      "cancel_exchange_order_id",
+      "cancel_pending_orders_on_exchange",
+      "cancel_position_limit_close"
     ]
   },
   "backend/app/services/perps_monitor.py": {

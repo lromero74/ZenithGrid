@@ -361,10 +361,9 @@ async def _decide_buy(
     # Pass the effective soft-ceiling deal count so bidirectional base-order
     # sizing splits the budget by the same number the preflight gated on (the
     # preflight persisted it to bot.soft_ceiling_effective_max just above).
+    # Use is_soft_ceiling_enabled so column vs strategy_config stay consistent.
     effective_max_deals = (
-        bot.soft_ceiling_effective_max
-        if (bot.strategy_config and bot.strategy_config.get("enable_soft_ceiling", False))
-        else None
+        bot.soft_ceiling_effective_max if is_soft_ceiling_enabled(bot) else None
     )
     should_buy, quote_amount, buy_reason = await strategy.should_buy(
         signal_data, position, quote_balance,

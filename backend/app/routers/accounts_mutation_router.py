@@ -14,7 +14,7 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
-from sqlalchemy import delete, select, func, update
+from sqlalchemy import select, func, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.exceptions import AppError
@@ -31,6 +31,7 @@ from app.services.account_service import (
 from app.services.exchange_service import (
     clear_exchange_client_cache,
     get_coinbase_for_account,
+    get_exchange_client_for_account,
 )
 from app.auth.mfa_verification import verify_mfa
 
@@ -796,9 +797,11 @@ async def reset_trade_history(
 ):
     """Reset all trade history for an account.
 
-    Deletes positions, trades, signals, order history, AI opinion logs,
-    and account value snapshots — but preserves bots, blacklisted coins,
-    account settings, and user preferences.
+    Cancels resting bot orders on the exchange (best-effort), then deletes
+    positions, trades, signals, order history, AI opinion logs, and account
+    value snapshots via the authoritative ``purge_account_history`` helper.
+    Preserves bots (stopped, reservations zeroed), blacklisted coins, account
+    settings, and user preferences. Does NOT sell exchange holdings.
 
     Requires MFA verification and typed confirmation.
     Scoped to the account_id with manager-level access control.
@@ -814,151 +817,35 @@ async def reset_trade_history(
     if account_id not in writable_ids:
         raise HTTPException(status_code=403, detail="Not authorized for this account")
 
-    from app.models.trading import (
-        Position,
-        Trade,
-        Signal,
-        OrderHistory,
-        AIOpinionLog,
-        PendingOrder,
-    )
-    from app.models.reporting import AccountValueSnapshot
+    from app.services.account_purge import purge_account_history
+    from app.services.pending_order_cancel import cancel_pending_orders_on_exchange
 
     try:
-        # Get position IDs for this account (needed for trades, signals, pending orders)
-        pos_ids_result = await db.execute(
-            select(Position.id).where(Position.account_id == account_id)
-        )
-        position_ids = [row[0] for row in pos_ids_result.fetchall()]
-
-        # Get bot IDs for this account (needed for order_history)
         bot_ids_result = await db.execute(
             select(Bot.id).where(Bot.account_id == account_id)
         )
         bot_ids = [row[0] for row in bot_ids_result.fetchall()]
 
-        # Count before deletion for the summary
-        positions_count = len(position_ids)
-
-        trades_count_result = await db.execute(
-            select(func.count(Trade.id)).where(Trade.position_id.in_(position_ids))
-        ) if position_ids else None
-        trades_count = trades_count_result.scalar() if trades_count_result else 0
-
-        signals_count_result = await db.execute(
-            select(func.count(Signal.id)).where(Signal.position_id.in_(position_ids))
-        ) if position_ids else None
-        signals_count = signals_count_result.scalar() if signals_count_result else 0
-
-        pending_orders_count_result = await db.execute(
-            select(func.count(PendingOrder.id)).where(
-                PendingOrder.position_id.in_(position_ids)
+        # Cancel live exchange orders before wiping DB pending_orders rows.
+        exchange = await get_exchange_client_for_account(db, account_id)
+        if exchange is not None:
+            await cancel_pending_orders_on_exchange(
+                db, exchange, account_id=account_id, mark_cancelled=True,
             )
-        ) if position_ids else None
-        pending_orders_count = (
-            pending_orders_count_result.scalar() if pending_orders_count_result else 0
+            await db.commit()
+
+        deleted = await purge_account_history(
+            db, account_id, reset_bot_runtime=True,
         )
-
-        order_history_count_result = await db.execute(
-            select(func.count(OrderHistory.id)).where(OrderHistory.bot_id.in_(bot_ids))
-        ) if bot_ids else None
-        order_history_count = (
-            order_history_count_result.scalar() if order_history_count_result else 0
-        )
-
-        ai_opinion_count_result = await db.execute(
-            select(func.count(AIOpinionLog.id)).where(
-                AIOpinionLog.account_id == account_id
-            )
-        )
-        ai_opinion_count = ai_opinion_count_result.scalar()
-
-        snapshots_count_result = await db.execute(
-            select(func.count(AccountValueSnapshot.id)).where(
-                AccountValueSnapshot.account_id == account_id
-            )
-        )
-        snapshots_count = snapshots_count_result.scalar()
-
-        # ── Delete in FK-safe order ──────────────────────────────────────
-        # 1. Pending orders (FK RESTRICT on position_id) — before positions
-        if position_ids:
-            await db.execute(
-                delete(PendingOrder).where(
-                    PendingOrder.position_id.in_(position_ids)
-                )
-            )
-
-        # 2. Trades (FK RESTRICT on position_id) — must delete BEFORE positions
-        if position_ids:
-            await db.execute(
-                delete(Trade).where(Trade.position_id.in_(position_ids))
-            )
-
-        # 3. Signals (FK SET NULL on position_id — delete before positions for cleanliness)
-        if position_ids:
-            await db.execute(
-                delete(Signal).where(Signal.position_id.in_(position_ids))
-            )
-
-        # 4. Order history (FK SET NULL on bot_id — scoped by account's bots)
-        if bot_ids:
-            await db.execute(
-                delete(OrderHistory).where(OrderHistory.bot_id.in_(bot_ids))
-            )
-
-        # 5. AI opinion log (SET NULL on account_id — delete directly)
-        await db.execute(
-            delete(AIOpinionLog).where(AIOpinionLog.account_id == account_id)
-        )
-
-        # 6. Account value snapshots (CASCADE on account_id — delete directly)
-        await db.execute(
-            delete(AccountValueSnapshot).where(
-                AccountValueSnapshot.account_id == account_id
-            )
-        )
-
-        # 7. Positions (now safe — trades and pending orders are gone)
-        await db.execute(
-            delete(Position).where(Position.account_id == account_id)
-        )
-
-        # ── Reset bot stats on remaining bots ──────────────────────────
-        # Bots stay, but their runtime stats are reset
-        now = utcnow()
-        if bot_ids:
-            await db.execute(
-                update(Bot).where(Bot.account_id == account_id).values(
-                    total_running_seconds=0.0,
-                    last_signal_check=None,
-                    last_ai_check=None,
-                    last_started_at=None,
-                    is_active=False,
-                    updated_at=now,
-                )
-            )
-
-        await db.commit()
 
         logger.warning(
-            f"🔄 RESET TRADE HISTORY for account {account_id} by user {current_user.id}: "
-            f"positions={positions_count}, trades={trades_count}, signals={signals_count}, "
-            f"pending_orders={pending_orders_count}, order_history={order_history_count}, "
-            f"ai_opinion_log={ai_opinion_count}, account_value_snapshots={snapshots_count}"
+            "RESET TRADE HISTORY for account %s by user %s: %s",
+            account_id, current_user.id, deleted,
         )
 
         return {
             "message": "Trade history reset successfully",
-            "deleted": {
-                "positions": positions_count,
-                "trades": trades_count,
-                "signals": signals_count,
-                "pending_orders": pending_orders_count,
-                "order_history": order_history_count,
-                "ai_opinion_log": ai_opinion_count,
-                "account_value_snapshots": snapshots_count,
-            },
+            "deleted": deleted,
             "bots_preserved": len(bot_ids),
         }
 

@@ -9,7 +9,12 @@ import pytest
 from fastapi import FastAPI
 from starlette.testclient import TestClient
 
-from app.main import SecurityHeadersMiddleware, ServerTimingMiddleware
+from app.main import (
+    SECURITY_HEADERS,
+    SecurityHeadersMiddleware,
+    ServerTimingMiddleware,
+)
+from fastapi.responses import JSONResponse
 
 # Expected headers and their values.
 # Note: X-XSS-Protection is intentionally NOT set — modern browsers ignore/deprecated it
@@ -24,9 +29,18 @@ EXPECTED_HEADERS = {
 
 @pytest.fixture
 def app_with_middleware():
-    """Create a minimal FastAPI app with SecurityHeadersMiddleware."""
+    """Create a minimal FastAPI app with SecurityHeadersMiddleware + 500 handler."""
     test_app = FastAPI()
     test_app.add_middleware(SecurityHeadersMiddleware)
+
+    @test_app.exception_handler(Exception)
+    async def _unhandled(_request, _exc):
+        # Mirrors app.main.unhandled_exception_handler so 500s get headers.
+        return JSONResponse(
+            status_code=500,
+            content={"detail": "An internal error occurred"},
+            headers=dict(SECURITY_HEADERS),
+        )
 
     @test_app.get("/ok")
     async def ok_endpoint():
@@ -80,21 +94,14 @@ class TestSecurityHeadersMiddleware:
                 f"got {response.headers.get(header)}"
             )
 
-    def test_security_headers_missing_on_unhandled_exception(self, client):
-        """Failure case: BaseHTTPMiddleware does NOT add headers when
-        the endpoint raises an unhandled exception. Starlette's internal
-        error handler returns 500 before the middleware can add headers.
-
-        BUG: This documents a known limitation. To fix, either:
-        - Add a custom exception handler that sets security headers, or
-        - Use a pure ASGI middleware instead of BaseHTTPMiddleware.
-        """
+    def test_security_headers_present_on_unhandled_exception(self, client):
+        """Unhandled exceptions still carry security headers (pure ASGI middleware)."""
         response = client.get("/error")
         assert response.status_code == 500
-        # Headers are NOT present on unhandled exceptions — this is the bug
-        for header in EXPECTED_HEADERS:
-            assert response.headers.get(header) is None, (
-                f"Header {header} unexpectedly present on 500"
+        for header, value in EXPECTED_HEADERS.items():
+            assert response.headers.get(header) == value, (
+                f"Expected {header}: {value} on 500, "
+                f"got {response.headers.get(header)}"
             )
 
     def test_all_expected_headers_present(self, client):

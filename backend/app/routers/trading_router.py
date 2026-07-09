@@ -104,29 +104,48 @@ async def market_sell(
             f"{request.size} {base_asset} on {request.product_id}"
         )
 
-        # Fetch the actual tradeable balance from Coinbase — the frontend sends
-        # the portfolio-reported available amount, which may not match Coinbase's
-        # internal hold/available tracking (rounding, pending holds, etc).
-        # Use the lesser of the requested size and the actual available balance.
+        # Fetch the actual tradeable balance — the frontend sends the
+        # portfolio-reported available amount, which may not match the
+        # exchange's internal hold/available tracking. Use the shared clamp
+        # (with haircut) so we never oversize the order.
+        from app.product_precision import get_base_precision
+        from app.trading_engine.sell_executor import clamp_sell_base_amount
+
+        clamped = False
         try:
-            balance_info = await exchange.get_balance(base_asset)
-            coinbase_available = float(balance_info.get("available", 0))
+            try:
+                balance_info = await exchange.get_balance(base_asset, force_fresh=True)
+            except TypeError:
+                balance_info = await exchange.get_balance(base_asset)
+            coinbase_available = float(
+                balance_info.get("available", balance_info.get("balance", 0)) or 0
+            )
             if coinbase_available <= 0:
                 raise HTTPException(
                     status_code=400,
                     detail=f"No available {base_asset} balance to sell "
-                           f"(Coinbase reports {coinbase_available} available)"
+                           f"(exchange reports {coinbase_available} available)"
                 )
-            sell_size = min(request.size, coinbase_available)
+            precision = get_base_precision(request.product_id)
+            sell_size, clamped = clamp_sell_base_amount(
+                request.size, coinbase_available, precision,
+            )
+            if sell_size <= 0:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Available {base_asset} balance too small to sell "
+                           f"after precision/haircut (available={coinbase_available})",
+                )
             logger.info(
                 f"  Sell size: requested={request.size}, "
-                f"coinbase_available={coinbase_available}, using={sell_size}"
+                f"available={coinbase_available}, using={sell_size}, clamped={clamped}"
             )
         except HTTPException:
             raise
         except Exception as e:
-            logger.warning(f"Could not fetch {base_asset} balance from Coinbase: {e}")
+            logger.warning(f"Could not fetch {base_asset} balance from exchange: {e}")
             sell_size = request.size  # fall back to requested amount
+            clamped = False
 
         # Execute market sell order
         # side must be uppercase per Coinbase API, size must be string
@@ -157,7 +176,9 @@ async def market_sell(
             "order_id": order_id,
             "product_id": request.product_id,
             "side": "SELL",
-            "size": request.size,
+            "size": sell_size,
+            "requested_size": request.size,
+            "clamped": clamped,
             "filled_size": success_response.get('filled_size', 0),
             "filled_value": success_response.get('filled_value', 0),
             "average_filled_price": success_response.get('average_filled_price', 0),

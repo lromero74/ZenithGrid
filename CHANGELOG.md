@@ -5,6 +5,23 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.33.1] - 2026-07-08
+
+### Fixed
+- **Panic Sell / Cancel All / Stop Bot no longer leave live exchange orders behind.** Resting limit and post-only orders are cancelled on the exchange before DB state is cleared or a force-market sell is placed, so a panic market sell cannot race a still-open limit close (double-sell risk).
+- **Reset Trade History uses the authoritative purge path.** It now cancels open exchange orders, then calls `purge_account_history` (single source of truth), zeroing all bot capital reservations (including bidirectional long/short) and stopping bots with cleared runtime stats.
+- **Portfolio market sell reports the size actually sold.** Size is clamped with the same haircut/precision helper as the trading engine, balance is fetched with `force_fresh`, and the API returns the clamped size (plus `requested_size` / `clamped`).
+- **Seasonality enable defaults to the current user’s bots.** `scope=all` requires superuser so a settings-write user cannot stop other users’ bots by accident.
+- **Aggregate portfolio dust threshold aligned with the Portfolio UI** ($0.10 instead of $1.00).
+- **Soft-ceiling bidirectional sizing uses `is_soft_ceiling_enabled`** so column vs `strategy_config` stay consistent.
+- **Missing ticker prices raise instead of returning 0.0**, so profit/sizing paths fail closed.
+- **Security headers are applied on unhandled 500 responses** via pure ASGI middleware plus a safe exception handler.
+- **Short/bidirectional bots cannot be configured with limit/post-only take-profit** (not implemented; validation rejects instead of silently marketing).
+- **Dynamic allocation toggle hidden** until the feature is implemented (was a no-op control).
+
+### Changed
+- Reset Trade History modal copy clarifies that holdings are not sold and exchange limit orders are cancelled first.
+
 ## [v3.31.1] - 2026-07-08
 
 ### Fixed

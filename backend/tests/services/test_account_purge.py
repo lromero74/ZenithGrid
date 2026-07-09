@@ -102,6 +102,9 @@ class TestPurgeAccountHistory:
             select(Bot).where(Bot.account_id == 1))).scalars().first()
         bot.reserved_btc_balance = 0.05
         bot.reserved_usd_balance = 123.45
+        bot.reserved_usd_for_longs = 50.0
+        bot.reserved_btc_for_shorts = 0.01
+        bot.soft_ceiling_effective_max = 7
         await db_session.flush()
 
         await purge_account_history(db_session, 1)
@@ -109,3 +112,24 @@ class TestPurgeAccountHistory:
         await db_session.refresh(bot)
         assert bot.reserved_btc_balance == 0.0
         assert bot.reserved_usd_balance == 0.0
+        assert bot.reserved_usd_for_longs == 0.0
+        assert bot.reserved_btc_for_shorts == 0.0
+        assert bot.soft_ceiling_effective_max is None
+        # Default purge does not stop bots
+        assert bot.is_active is True
+
+    async def test_reset_bot_runtime_stops_bots_and_clears_stats(self, db_session):
+        await _seed_account(db_session, 1)
+        bot = (await db_session.execute(
+            select(Bot).where(Bot.account_id == 1))).scalars().first()
+        bot.is_active = True
+        bot.total_running_seconds = 999.0
+        bot.last_signal_check = datetime(2026, 1, 1)
+        await db_session.flush()
+
+        await purge_account_history(db_session, 1, reset_bot_runtime=True)
+
+        await db_session.refresh(bot)
+        assert bot.is_active is False
+        assert bot.total_running_seconds == 0.0
+        assert bot.last_signal_check is None
