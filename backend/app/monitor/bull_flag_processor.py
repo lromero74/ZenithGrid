@@ -266,15 +266,10 @@ async def process_bull_flag_bot(monitor, db: AsyncSession, bot: Bot) -> Dict[str
                 from app.services.rebalancer_gates import clear_gated, mark_gated
 
                 quote = bot.get_quote_currency() if hasattr(bot, "get_quote_currency") else None
+                # Only the bot's own quote sleeve (usd_pct / usdc_pct / …) —
+                # do not cross-block USDC bots when free-USD alone is heavy.
                 if quote and get_account_gate_data(bot.account_id) is not None:
-                    # Account rebalancer keys usd_pct for USD-side; USDC/USDT map to USD
-                    check_quotes = [quote]
-                    if quote.upper() in ("USDC", "USDT", "DAI"):
-                        check_quotes.append("USD")
-                    overweight = any(
-                        quote_is_overweight(bot.account_id, q) for q in check_quotes
-                    )
-                    if overweight:
+                    if quote_is_overweight(bot.account_id, quote):
                         mark_gated(bot.id)
                         logger.info(
                             "  ⏸ Bull flag account rebalancer: %s — %s overweight, "

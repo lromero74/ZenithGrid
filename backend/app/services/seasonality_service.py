@@ -19,8 +19,9 @@ from app.services.season_detector import SeasonalityStatus
 logger = logging.getLogger(__name__)
 
 
-# Stablecoin + fiat quotes treated as "USD side" for risk-on/off seasonality.
-_USD_LIKE_QUOTES = frozenset({"USD", "USDC", "USDT", "DAI", "EUR", "GBP"})
+# Dollar / stable quotes treated as "USD side" for BTC risk-on/off seasonality.
+# EUR/GBP intentionally excluded — cycle mode is a BTC vs dollar-stable rule.
+_USD_LIKE_QUOTES = frozenset({"USD", "USDC", "USDT", "DAI"})
 
 
 def _quote_is_btc(quote: Optional[str]) -> bool:
@@ -28,10 +29,11 @@ def _quote_is_btc(quote: Optional[str]) -> bool:
 
 
 def _quote_is_usd_like(quote: Optional[str]) -> bool:
-    """True for USD and common stable/fiat quotes (USDC, USDT, …).
+    """True for USD and common dollar stables (USDC, USDT, DAI).
 
     ``get_quote_currency()`` returns the pair suffix (e.g. ETH-USDC → USDC),
-    so exact ``== "USD"`` missed the majority of Coinbase USD-side bots.
+    so exact ``== "USD"`` missed most Coinbase USD-side bots. Fiat quotes
+    like EUR/GBP are not seasonality-managed here.
     """
     return (quote or "").upper() in _USD_LIKE_QUOTES
 

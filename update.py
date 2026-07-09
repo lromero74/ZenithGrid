@@ -1009,8 +1009,35 @@ def select_migration_files(migrations_dir):
     ])
 
 
+def _open_migration_ledger(project_root, db_config):
+    """Open a sync DB connection and ensure system.schema_migrations exists."""
+    backend_dir = project_root / 'backend'
+    # Import helpers from backend/migrations without running a script
+    sys.path.insert(0, str(backend_dir))
+    try:
+        from migrations.db_utils import (  # type: ignore
+            ensure_schema_migrations_table,
+            get_migration_connection,
+            migration_ledger_has,
+            migration_ledger_record,
+        )
+    except Exception as e:
+        print_warning(f"Migration ledger unavailable ({e}); falling back to full re-run")
+        return None, None, None, None
+
+    # Ensure DATABASE_URL is visible to db_utils
+    os.environ['DATABASE_URL'] = db_config.url
+    try:
+        conn = get_migration_connection()
+        ensure_schema_migrations_table(conn)
+        return conn, migration_ledger_has, migration_ledger_record, None
+    except Exception as e:
+        print_warning(f"Migration ledger open failed ({e}); falling back to full re-run")
+        return None, None, None, None
+
+
 def run_migrations(project_root, dry_run=False):
-    """Run all pending migrations."""
+    """Run pending migrations (ledger-backed; idempotent scripts still safe)."""
     print_step(4, "Running migrations...")
 
     migrations_dir = project_root / 'backend' / 'migrations'
@@ -1036,8 +1063,6 @@ def run_migrations(project_root, dry_run=False):
 
     print_info(f"Found {len(migration_files)} migration file(s)")
 
-    # Run each migration
-    # Migrations are designed to be idempotent (safe to run multiple times)
     backend_dir = project_root / 'backend'
     success_count = 0
     skip_count = 0
@@ -1052,83 +1077,118 @@ def run_migrations(project_root, dry_run=False):
         'DATABASE_URL': db_config.url,
     }
 
-    for migration in migration_files:
-        migration_name = migration.name
+    ledger_conn = None
+    ledger_has = None
+    ledger_record = None
+    if not dry_run:
+        ledger_conn, ledger_has, ledger_record, _ = _open_migration_ledger(
+            project_root, db_config,
+        )
+        if ledger_conn is not None:
+            print_info("Using schema_migrations ledger (skip already-recorded files)")
 
-        if not migration_supports_database(migration, db_config.backend):
-            skip_count += 1
-            print_warning(f"  {migration_name}: Skipped (not safe for {db_config.backend})")
-            continue
+    try:
+        for migration in migration_files:
+            migration_name = migration.name
 
-        if dry_run:
-            print_info(f"DRY RUN: Would run migration: {migration_name}")
-            continue
-
-        try:
-            result = run_command(
-                f'{venv_python} migrations/{migration_name}',
-                cwd=backend_dir,
-                capture_output=True,
-                env=migration_env
-            )
-
-            output = result.stdout.strip() if result.stdout else ''
-            out_l = output.lower()
-
-            # Idempotent migrations re-run every deploy. Classify noise so the
-            # log does not look like dozens of fresh schema changes.
-            already_markers = (
-                "already exists",
-                "already applied",
-                "already present",
-                "no-op",
-                "noop",
-                "nothing to do",
-                "nothing to change",
-                "0 columns added",
-                "skipping",
-                "skipped",
-                "no changes",
-            )
-            applied_markers = (
-                "completed successfully",
-                "migration completed",
-                "columns added",
-                "created table",
-                "created index",
-            )
-
-            if not out_l or any(m in out_l for m in already_markers):
-                # Empty stdout from a pure safe_add_column no-op also counts
-                # as already applied (migrations must be idempotent).
+            if not migration_supports_database(migration, db_config.backend):
                 skip_count += 1
-                print_info(f"  {migration_name}: Already applied")
-            elif any(m in out_l for m in applied_markers) and not any(
-                m in out_l for m in ("0 columns", "0 tables")
-            ):
-                success_count += 1
-                print_success(f"  {migration_name}: Applied")
-                if output:
-                    for line in output.split('\n')[:8]:
-                        if line.strip():
-                            print_info(f"    {line}")
-            else:
-                # Ran; treat as applied once unless clearly a no-op
-                success_count += 1
-                print_success(f"  {migration_name}: Completed")
-                if output:
-                    for line in output.split('\n')[:8]:
-                        if line.strip():
-                            print_info(f"    {line}")
+                print_warning(f"  {migration_name}: Skipped (not safe for {db_config.backend})")
+                continue
 
-        except subprocess.CalledProcessError as e:
-            print_error(f"  {migration_name}: Failed")
-            if e.stderr:
-                print_error(f"    {e.stderr}")
-            return False
+            if dry_run:
+                print_info(f"DRY RUN: Would run migration: {migration_name}")
+                continue
+
+            # Ledger short-circuit: never re-run a successfully recorded migration
+            if ledger_has is not None and ledger_conn is not None:
+                try:
+                    if ledger_has(ledger_conn, migration_name):
+                        skip_count += 1
+                        print_info(f"  {migration_name}: Already applied (ledger)")
+                        continue
+                except Exception as e:
+                    print_warning(f"  {migration_name}: ledger check failed ({e})")
+
+            try:
+                result = run_command(
+                    f'{venv_python} migrations/{migration_name}',
+                    cwd=backend_dir,
+                    capture_output=True,
+                    env=migration_env
+                )
+
+                output = result.stdout.strip() if result.stdout else ''
+                out_l = output.lower()
+
+                already_markers = (
+                    "already exists",
+                    "already applied",
+                    "already present",
+                    "no-op",
+                    "noop",
+                    "nothing to do",
+                    "nothing to change",
+                    "0 columns added",
+                    "skipping",
+                    "skipped",
+                    "no changes",
+                )
+                applied_markers = (
+                    "completed successfully",
+                    "migration completed",
+                    "columns added",
+                    "created table",
+                    "created index",
+                    "added column",
+                )
+
+                if not out_l or any(m in out_l for m in already_markers):
+                    skip_count += 1
+                    print_info(f"  {migration_name}: Already applied")
+                elif any(m in out_l for m in applied_markers) and not any(
+                    m in out_l for m in ("0 columns", "0 tables")
+                ):
+                    success_count += 1
+                    print_success(f"  {migration_name}: Applied")
+                    if output:
+                        for line in output.split('\n')[:8]:
+                            if line.strip():
+                                print_info(f"    {line}")
+                else:
+                    success_count += 1
+                    print_success(f"  {migration_name}: Completed")
+                    if output:
+                        for line in output.split('\n')[:8]:
+                            if line.strip():
+                                print_info(f"    {line}")
+
+                # Record success whether first-time or idempotent no-op so the
+                # next deploy skips this file entirely.
+                if ledger_record is not None and ledger_conn is not None:
+                    try:
+                        ledger_record(ledger_conn, migration_name)
+                    except Exception as e:
+                        print_warning(
+                            f"  {migration_name}: ledger record failed ({e})"
+                        )
+
+            except subprocess.CalledProcessError as e:
+                print_error(f"  {migration_name}: Failed")
+                if e.stderr:
+                    print_error(f"    {e.stderr}")
+                return False
+    finally:
+        if ledger_conn is not None:
+            try:
+                ledger_conn.close()
+            except Exception:
+                pass
 
     if not dry_run:
-        print_success(f"Migrations complete: {success_count} applied, {skip_count} already done")
+        print_success(
+            f"Migrations complete: {success_count} applied, {skip_count} already done"
+        )
 
     return True
 
