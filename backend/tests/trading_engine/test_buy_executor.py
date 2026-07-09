@@ -1022,3 +1022,125 @@ class TestExecuteBuyCloseShortUnconfirmed:
                     current_price=2800.0,
                 )
         assert position.status != "closed"
+
+
+class TestCancelSafeBuyFinalize:
+    """Watchdog-cancellation safety: a cancel landing after the exchange order
+    exists must not orphan it (the trade record still commits), and buy paths
+    defer when the pair time budget can't cover a safe finalize."""
+
+    @pytest.mark.asyncio
+    async def test_cancel_after_order_placed_still_books_trade(self):
+        """The money test: cancel mid fill-reconcile → Trade committed anyway,
+        CancelledError still propagates to the caller."""
+        import asyncio
+
+        db = _make_db()
+        exchange = _make_exchange()
+        tc = _make_trading_client()
+        bot = _make_bot()
+        position = _make_position()
+
+        buy_returned = asyncio.Event()
+
+        async def _buy(**_kwargs):
+            buy_returned.set()
+            return {"success_response": {"order_id": "order-abc-123"}, "error_response": {}}
+
+        tc.buy = AsyncMock(side_effect=_buy)
+
+        async def _slow_get_order(_order_id):
+            await asyncio.sleep(0.05)  # cancellation lands during reconcile
+            return {
+                "filled_size": "1.0",
+                "filled_value": "3000.0",
+                "average_filled_price": "3000.0",
+                "total_fees": "4.5",
+            }
+
+        exchange.get_order = AsyncMock(side_effect=_slow_get_order)
+
+        task = asyncio.create_task(execute_buy(
+            db=db,
+            exchange=exchange,
+            trading_client=tc,
+            bot=bot,
+            product_id="ETH-USD",
+            position=position,
+            quote_amount=100.0,
+            current_price=3000.0,
+            trade_type="initial",
+        ))
+        await buy_returned.wait()
+        await asyncio.sleep(0)  # let execute_buy advance into fill reconcile
+        task.cancel()           # pair/bot watchdog fires
+
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+        # Despite the cancellation, the live order was booked to the DB.
+        db.add.assert_called()
+        db.commit.assert_awaited()
+        assert position.total_base_acquired == 1.0
+        assert position.total_quote_spent == 3000.0
+
+    @pytest.mark.asyncio
+    async def test_exhausted_pair_budget_defers_market_buy(self):
+        """Expired pair deadline → buy raises 'deferred' BEFORE any exchange call."""
+        import asyncio
+
+        from app.trading_engine.cancel_safe import pair_deadline_ctx
+
+        db = _make_db()
+        exchange = _make_exchange()
+        tc = _make_trading_client()
+
+        loop = asyncio.get_running_loop()
+        token = pair_deadline_ctx.set(loop.time() + 1.0)  # < finalize reserve
+        try:
+            with pytest.raises(ValueError, match="deferred"):
+                await execute_buy(
+                    db=db,
+                    exchange=exchange,
+                    trading_client=tc,
+                    bot=_make_bot(),
+                    product_id="ETH-USD",
+                    position=_make_position(),
+                    quote_amount=100.0,
+                    current_price=3000.0,
+                    trade_type="initial",
+                )
+        finally:
+            pair_deadline_ctx.reset(token)
+
+        tc.buy.assert_not_awaited()
+        tc.buy_limit.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_exhausted_pair_budget_defers_limit_buy(self):
+        import asyncio
+
+        from app.trading_engine.cancel_safe import pair_deadline_ctx
+
+        db = _make_db()
+        tc = _make_trading_client()
+
+        loop = asyncio.get_running_loop()
+        token = pair_deadline_ctx.set(loop.time() + 1.0)
+        try:
+            with pytest.raises(ValueError, match="deferred"):
+                await execute_limit_buy(
+                    db=db,
+                    exchange=_make_exchange(),
+                    trading_client=tc,
+                    bot=_make_bot(),
+                    product_id="ETH-USD",
+                    position=_make_position(),
+                    quote_amount=100.0,
+                    limit_price=2900.0,
+                    trade_type="safety_order_1",
+                )
+        finally:
+            pair_deadline_ctx.reset(token)
+
+        tc.buy_limit.assert_not_awaited()

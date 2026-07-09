@@ -26,6 +26,8 @@ from app.constants import (
     BOT_PAIR_SLICE_MAX,
     CANDLE_CACHE_DEFAULT_TTL,
     CANDLE_CACHE_TTL,
+    PAIR_TASK_TIMEOUT_SECONDS,
+    compute_bot_task_timeout,
     compute_dynamic_concurrency,
     compute_pair_processing_delay,
 )
@@ -36,9 +38,11 @@ from app.services.rebalance_monitor import (
 from app.database import async_session_maker
 from app.exchange_clients.base import ExchangeClient
 from app.exchange_clients.paper_trading_client import simulate_slippage_ctx
-from app.models import Bot
+from app.models import Bot, Position
 from app.performance_metrics import record_server_timing
+from app.services.exchange_paper import exchange_is_paper
 from app.services.realmoney_audit import set_subsystem
+from app.trading_engine.cancel_safe import pair_deadline_ctx
 from app.monitor.batch_analyzer import process_bot_batch as _process_bot_batch
 from app.monitor.bull_flag_processor import process_bull_flag_bot as _process_bull_flag_bot
 from app.monitor.pair_processor import process_bot_pair as _process_bot_pair
@@ -64,19 +68,6 @@ from app.utils.candle_utils import (
 )
 
 logger = logging.getLogger(__name__)
-
-# Maximum time (seconds) to wait for a single pair-processing task.
-# A hung pair (e.g. slow exchange API) would otherwise hold its DB session
-# open forever, eventually exhausting the connection pool and freezing
-# the entire monitor loop.  The LLM call inside has its own 90s timeout;
-# this 120s budget covers the pair task as a whole (candles + indicators
-# + LLM + trade execution).
-PAIR_TASK_TIMEOUT_SECONDS = 120
-
-# Maximum time (seconds) to wait for a single bot-processing task.
-# Guards against a bot stuck on exchange client setup or DB queries
-# before pair processing even begins.
-BOT_TASK_TIMEOUT_SECONDS = 300
 
 # Module-level reference to the active monitor instance (set in __init__)
 _active_monitor_instance: Optional["MultiBotMonitor"] = None
@@ -312,9 +303,7 @@ class MultiBotMonitor:
                 # Don't cache paper trading clients — they hold a reference
                 # to the caller's DB session, which becomes stale after the
                 # processing cycle ends. A fresh client is created each cycle.
-                is_paper = (hasattr(client, 'is_paper_trading')
-                            and callable(client.is_paper_trading)
-                            and client.is_paper_trading())
+                is_paper = await exchange_is_paper(client)
                 if is_paper:
                     return client
                 self._exchange_cache[bot.account_id] = client
@@ -837,6 +826,13 @@ class MultiBotMonitor:
                     async with pair_semaphore:
                         async with async_session_maker() as pair_db:
                             try:
+                                # Publish the watchdog deadline task-locally so buy
+                                # paths can defer entries that can't finalize in the
+                                # remaining budget (wait_for's inner task copies this
+                                # context at creation). Sells never defer.
+                                pair_deadline_ctx.set(
+                                    asyncio.get_running_loop().time() + PAIR_TASK_TIMEOUT_SECONDS
+                                )
                                 result = await asyncio.wait_for(
                                     _process_bot_pair(
                                         self, pair_db, bot, product_id,
@@ -1028,7 +1024,8 @@ class MultiBotMonitor:
                 self._pair_concurrency = new_pair
                 self._bot_semaphore = asyncio.Semaphore(self._bot_concurrency)
             try:
-                bots_to_process: List[tuple] = []  # (bot_id, bot_name, needs_ai_analysis, bot_check_interval)
+                # (bot_id, bot_name, needs_ai_analysis, bot_check_interval, task_timeout)
+                bots_to_process: List[tuple] = []
                 active_bot_ids: set[int] = set()
                 active_pairs: set[tuple] = set()
                 all_active_pairs: set[str] = set()
@@ -1062,6 +1059,24 @@ class MultiBotMonitor:
                         # Determine which bots are due for processing. Build a
                         # scalar work list so the parent DB session can close
                         # before the expensive per-bot/pair tasks run.
+                        bot_ids = [bot.id for bot in bots]
+                        account_ids = [bot.account_id for bot in bots if bot.account_id is not None]
+                        open_position_pairs_by_bot_account: dict[tuple[int, int], set[str]] = {}
+                        if bot_ids and account_ids:
+                            open_pos_result = await db.execute(
+                                select(Position.bot_id, Position.account_id, Position.product_id)
+                                .where(
+                                    Position.status == "open",
+                                    Position.bot_id.in_(bot_ids),
+                                    Position.account_id.in_(account_ids),
+                                    Position.product_id.is_not(None),
+                                )
+                            )
+                            for bot_id, account_id, product_id in open_pos_result.all():
+                                open_position_pairs_by_bot_account.setdefault(
+                                    (bot_id, account_id), set(),
+                                ).add(product_id)
+
                         for bot in bots:
                             try:
                                 logger.debug(f"Checking bot: {bot.name} (ID: {bot.id})")
@@ -1107,7 +1122,22 @@ class MultiBotMonitor:
                                         f"(candle interval: {bot_check_interval}s)"
                                     )
 
-                                bots_to_process.append((bot.id, bot.name, needs_ai_analysis, bot_check_interval))
+                                # Budget the bot's wall clock from its real slice-bounded
+                                # workload (wide bots at low pair concurrency legitimately
+                                # exceed a flat 300s — see compute_bot_task_timeout).
+                                task_timeout = compute_bot_task_timeout(
+                                    pair_count=len(bot.get_trading_pairs()),
+                                    max_concurrent_deals=int(
+                                        (bot.strategy_config or {}).get("max_concurrent_deals", 1) or 1
+                                    ),
+                                    pair_concurrency=self._pair_concurrency,
+                                    open_position_pair_count=len(
+                                        open_position_pairs_by_bot_account.get((bot.id, bot.account_id), set())
+                                    ),
+                                )
+                                bots_to_process.append(
+                                    (bot.id, bot.name, needs_ai_analysis, bot_check_interval, task_timeout)
+                                )
                             except Exception as e:
                                 logger.error(f"Error scheduling bot {bot.name}: {e}")
                                 continue
@@ -1129,7 +1159,7 @@ class MultiBotMonitor:
                         f"(max {self._bot_concurrency} parallel)"
                     )
 
-                    async def _run_bot_task(bot_id, bot_name, needs_ai, bot_check_interval):
+                    async def _run_bot_task(bot_id, bot_name, needs_ai, bot_check_interval, task_timeout):
                         async with self._bot_semaphore:
                             try:
                                 await asyncio.wait_for(
@@ -1137,22 +1167,22 @@ class MultiBotMonitor:
                                         bot_id, bot_name, needs_ai,
                                         bot_check_interval=bot_check_interval,
                                     ),
-                                    timeout=BOT_TASK_TIMEOUT_SECONDS,
+                                    timeout=task_timeout,
                                 )
                             except asyncio.TimeoutError:
                                 logger.warning(
-                                    f"⏱ Bot task timed out after {BOT_TASK_TIMEOUT_SECONDS}s: "
+                                    f"⏱ Bot task timed out after {task_timeout}s (budgeted): "
                                     f"bot-{bot_id}-{bot_name}"
                                 )
 
                     tasks = [
                         asyncio.create_task(
                             _run_bot_task(
-                                bot_id, bot_name, needs_ai, bot_check_interval,
+                                bot_id, bot_name, needs_ai, bot_check_interval, task_timeout,
                             ),
                             name=f"bot-{bot_id}-{bot_name}"
                         )
-                        for bot_id, bot_name, needs_ai, bot_check_interval in bots_to_process
+                        for bot_id, bot_name, needs_ai, bot_check_interval, task_timeout in bots_to_process
                     ]
                     await asyncio.gather(*tasks, return_exceptions=True)
                     logger.debug(f"Finished processing {len(bots_to_process)} bot(s)")
