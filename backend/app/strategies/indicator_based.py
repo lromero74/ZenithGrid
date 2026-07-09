@@ -502,9 +502,16 @@ class IndicatorBasedStrategy(IndicatorCalculationMixin, TradingStrategy):
             # base order (e.g. budget/20 when only 1 deal can fund). Mirrors the
             # batch path in batch_analyzer.py.
             effective_max_deals = kwargs.get("effective_max_deals")
-            if (self.config.get("enable_soft_ceiling", False)
-                    and effective_max_deals is not None
-                    and effective_max_deals > 0):
+            # soft_ceiling_enabled is preferred when the engine already resolved
+            # column vs strategy_config via is_soft_ceiling_enabled; fall back to
+            # strategy_config for standalone/unit calls.
+            soft_on = bool(
+                kwargs.get(
+                    "soft_ceiling_enabled",
+                    self.config.get("enable_soft_ceiling", False),
+                )
+            )
+            if soft_on and effective_max_deals is not None and effective_max_deals > 0:
                 deal_divisor = effective_max_deals
             else:
                 deal_divisor = max(self.config.get("max_concurrent_deals", 1), 1)

@@ -354,15 +354,15 @@ class TestGetCurrentPrice:
             assert result == pytest.approx(99.0)
 
     @pytest.mark.asyncio
-    async def test_returns_zero_when_no_data(self):
-        """Edge case: returns 0.0 when no bid/ask and no trades."""
+    async def test_raises_when_no_data(self):
+        """Failure: refuse to return 0.0 when no bid/ask and no trades."""
         with patch(
             "app.coinbase_api.public_market_data._public_request",
             new_callable=AsyncMock,
             return_value={"best_bid": "0", "best_ask": "0", "trades": []},
         ):
-            result = await get_current_price("XYZ-USD")
-            assert result == 0.0
+            with pytest.raises(ValueError, match="Invalid/missing price"):
+                await get_current_price("XYZ-USD")
 
     @pytest.mark.asyncio
     async def test_usd_equivalent_stable_pair_skips_ticker(self):

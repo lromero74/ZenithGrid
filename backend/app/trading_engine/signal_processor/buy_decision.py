@@ -369,6 +369,7 @@ async def _decide_buy(
         signal_data, position, quote_balance,
         aggregate_value=aggregate_value,
         effective_max_deals=effective_max_deals,
+        soft_ceiling_enabled=is_soft_ceiling_enabled(bot),
     )
     logger.debug(
         f"Should buy result: {should_buy},"
