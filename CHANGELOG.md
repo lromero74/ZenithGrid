@@ -5,6 +5,16 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.33.13] - 2026-07-09
+
+### Fixed
+- **Account balances always use that account’s exchange client** (not the user’s default CEX) so reserved capital and wallet balances never mix across accounts.
+- **Market budget / aggregate BTC refuse `account_id=None`** (raise) instead of summing open positions across every account and user.
+- **Bidirectional available-USD/BTC reservation calcs require `account_id`** (same fail-closed guard).
+- **Monitor will not trade orphan bots** without `account_id` (no user-default or global exchange fallback).
+- **AI `get_trade_history` is account-scoped** when the bot has an account, so paper/other-account history does not feed sizing.
+- **Bot list budget util no longer falls back to another account’s aggregates** when a client cannot be built.
+
 ## [v3.33.12] - 2026-07-09
 
 ### Fixed

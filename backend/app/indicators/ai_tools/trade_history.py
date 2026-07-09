@@ -1,8 +1,13 @@
 """Tool: get_trade_history
 
-Returns recent *closed* positions for the current user on this product plus a
-compact summary block (count, win rate, avg PnL%, avg hold minutes). Gives the
-model empirical feedback on its own track record for this pair.
+Returns recent *closed* positions for the current account (preferred) or user
+on this product plus a compact summary block (count, win rate, avg PnL%, avg
+hold minutes). Gives the model empirical feedback on its own track record for
+this pair.
+
+When ``ctx.account_id`` is set (normal bot path), results are account-scoped so
+paper and other live accounts do not bleed into AI sizing. Falls back to
+user-scoped only when account context is missing.
 
 Uses `trading.positions` directly — no separate log table required.
 """
@@ -52,14 +57,18 @@ async def _run(input: Dict[str, Any], ctx: ToolContext) -> Dict[str, Any]:
     cutoff = utcnow() - timedelta(days=lookback_days)
     stmt = (
         select(Position)
-        .where(Position.user_id == ctx.user_id)
         .where(Position.product_id == ctx.product_id)
         .where(Position.status == "closed")
         .where(Position.closed_at.isnot(None))
         .where(Position.closed_at >= cutoff)
-        .order_by(Position.closed_at.desc())
-        .limit(n)
     )
+    # Prefer account scope (parity with portfolio_context); never mix accounts
+    # when the bot/account context is known.
+    if ctx.account_id is not None:
+        stmt = stmt.where(Position.account_id == ctx.account_id)
+    else:
+        stmt = stmt.where(Position.user_id == ctx.user_id)
+    stmt = stmt.order_by(Position.closed_at.desc()).limit(n)
     rows = (await ctx.db.execute(stmt)).scalars().all()
 
     trades: List[Dict[str, Any]] = []
@@ -107,11 +116,11 @@ async def _run(input: Dict[str, Any], ctx: ToolContext) -> Dict[str, Any]:
 TOOL = Tool(
     name="get_trade_history",
     description=(
-        "Return the last N closed positions this user has had on the current "
-        "product, plus a summary stat block (count, win/loss count, win rate, "
-        "avg PnL%, avg hold minutes). Use this to gauge recent real-world "
-        "performance on this pair before sizing conviction. Arguments: "
-        "lookback_days 1-90, n 1-20."
+        "Return the last N closed positions on the current product for this "
+        "account (or user if no account context), plus a summary stat block "
+        "(count, win/loss count, win rate, avg PnL%, avg hold minutes). Use "
+        "this to gauge recent real-world performance on this pair before "
+        "sizing conviction. Arguments: lookback_days 1-90, n 1-20."
     ),
     input_schema={
         "type": "object",
