@@ -26,6 +26,7 @@ import { markStartupMilestone } from '../utils/startupPerformance'
 import { useMediaQuery } from '../hooks/useMediaQuery'
 import { buildVisualRows } from './positions/utils/visualRows'
 import { calculateOverallStats, checkSlippageBeforeMarketClose } from './positions/helpers'
+import { getApiErrorMessage } from '../utils/apiError'
 import {
   OverallStatsPanel,
   FilterPanel,
@@ -376,8 +377,7 @@ export default function Positions() {
                     addToast({ type: 'success', title: 'Budgets Resized', message: `${result.message}` })
                     refetchPositions()
                   } catch (err: unknown) {
-                    const e = err as { response?: { data?: { detail?: string } }; message?: string }
-                    addToast({ type: 'error', title: 'Resize Failed', message: e.response?.data?.detail || e.message || 'Unknown error' })
+                    addToast({ type: 'error', title: 'Resize Failed', message: getApiErrorMessage(err, 'Unknown error', { includeErrorMessage: true }) })
                   }
                 }}
               >

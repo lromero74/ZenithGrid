@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { positionsApi, accountApi } from '../../services/api'
+import { getApiErrorMessage } from '../../utils/apiError'
 
 type Step = 'configure' | 'confirm' | 'mfa' | 'progress' | 'done'
 type Action = 'cancel' | 'sell'
@@ -84,8 +85,7 @@ export function PanicSellModal({ isOpen, onClose, accountId }: PanicSellModalPro
       window.dispatchEvent(new Event('portfolio:trade-completed'))
     } catch (err: unknown) {
       setResettingAfterPanic(false)
-      const e = err as { response?: { data?: { detail?: string } }; message?: string }
-      setSubmitError(e.response?.data?.detail || e.message || 'Reset failed')
+      setSubmitError(getApiErrorMessage(err, 'Reset failed', { includeErrorMessage: true }))
     }
   }
 
@@ -104,8 +104,7 @@ export function PanicSellModal({ isOpen, onClose, accountId }: PanicSellModalPro
       }
       setStep('mfa')
     } catch (err: unknown) {
-      const e = err as { response?: { data?: { detail?: string } }; message?: string }
-      setSubmitError(e.response?.data?.detail || e.message || 'Unknown error')
+      setSubmitError(getApiErrorMessage(err, 'Unknown error', { includeErrorMessage: true }))
     } finally {
       setMfaSending(false)
     }
@@ -141,8 +140,7 @@ export function PanicSellModal({ isOpen, onClose, accountId }: PanicSellModalPro
       setTaskId(result.task_id)
       setStep('progress')
     } catch (err: unknown) {
-      const e = err as { response?: { data?: { detail?: string } }; message?: string }
-      setSubmitError(e.response?.data?.detail || e.message || 'Unknown error')
+      setSubmitError(getApiErrorMessage(err, 'Unknown error', { includeErrorMessage: true }))
     } finally {
       setIsSubmitting(false)
     }

@@ -19,6 +19,7 @@ import { api, botsApi } from '../../../services/api'
 import { useConfirm } from '../../../contexts/ConfirmContext'
 import { useNotifications } from '../../../contexts/NotificationContext'
 import { useQueryClient } from '@tanstack/react-query'
+import { getApiErrorMessage } from '../../../utils/apiError'
 
 // Lazy: DealChart pulls in lightweight-charts; only load it when a card is expanded
 const DealChart = lazy(() =>
@@ -129,9 +130,7 @@ export const PositionCard = memo(function PositionCard({
       }
       queryClient.invalidateQueries({ queryKey: ['bots'] })
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Unknown error'
-      const detail = (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail
-      addToast({ type: 'error', title: 'Error', message: detail || msg })
+      addToast({ type: 'error', title: 'Error', message: getApiErrorMessage(err, 'Unknown error', { includeErrorMessage: true }) })
     }
   }
 
@@ -142,9 +141,7 @@ export const PositionCard = memo(function PositionCard({
         await api.post(`/positions/${position.id}/cancel-limit-close`)
         onRefetch()
       } catch (err: unknown) {
-        const msg = err instanceof Error ? err.message : 'Unknown error'
-        const detail = (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail
-        addToast({ type: 'error', title: 'Error', message: detail || msg })
+        addToast({ type: 'error', title: 'Error', message: getApiErrorMessage(err, 'Unknown error', { includeErrorMessage: true }) })
       }
     }
   }
@@ -568,9 +565,7 @@ export const PositionCard = memo(function PositionCard({
                 addToast({ type: 'success', title: 'Budget Resized', message: `${d.old_max.toFixed(8)} → ${d.new_max.toFixed(8)} ${d.quote_currency}` })
                 onRefetch()
               } catch (err: unknown) {
-                const msg = err instanceof Error ? err.message : 'Unknown error'
-                const detail = (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail
-                addToast({ type: 'error', title: 'Resize Failed', message: detail || msg })
+                addToast({ type: 'error', title: 'Resize Failed', message: getApiErrorMessage(err, 'Unknown error', { includeErrorMessage: true }) })
               }
             }}
           >
