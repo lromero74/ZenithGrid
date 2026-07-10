@@ -7,7 +7,6 @@ used only by shorts. Shares low-level helpers with sell_executor (imported
 one-way; sell_executor does not depend on this module).
 """
 
-import asyncio
 import logging
 import math
 from app.utils.timeutil import utcnow
@@ -24,7 +23,7 @@ from app.trading_engine.cancel_safe import buy_budget_exhausted, run_order_final
 from app.services.websocket_manager import OrderFillEvent
 from app.services.broadcast_backend import broadcast_backend
 from app.trading_client import TradingClient
-from app.trading_engine.fill_reconciler import _TERMINAL_ORDER_STATUSES
+from app.trading_engine.fill_reconciler import reconcile_order_fill
 from app.trading_engine.order_logger import log_order_to_history, OrderLogEntry
 from app.trading_engine.sell_executor import sell_fill_is_complete
 
@@ -57,50 +56,29 @@ async def _reconcile_short_sell_fill(
     """
     logger.info(f"Fetching fill data for short sell order {order_id}")
 
-    max_retries = 10
-    for attempt in range(max_retries):
-        if attempt > 0:
-            delay = min(0.5 * (2 ** (attempt - 1)), 5.0)
-            await asyncio.sleep(delay)
+    # Shared reconciler (exponential backoff, terminal-status guard — the
+    # v3.11.6 mid-fill protection lives there). Never fabricates: an
+    # unconfirmed fill comes back with reconciled=False and zero amounts.
+    fill = await reconcile_order_fill(
+        exchange=exchange,
+        order_id=order_id,
+        product_id="",  # no BTC-fee/precision adjustments on this path
+        max_retries=10,
+    )
 
-        try:
-            order_details = await exchange.get_order(order_id)
-            filled_size = float(order_details.get("filled_size", "0"))
-            filled_value = float(order_details.get("filled_value", "0"))
-            avg_price = float(order_details.get("average_filled_price", "0"))
-            fee_quote = float(order_details.get("total_fees", "0") or 0)
-            status = str(order_details.get("status", "")).upper()
-            # Only accept the fill once the order is terminal — a market short-open
-            # read mid-fill would book a partial as the complete sale, stranding the
-            # rest (the v3.11.6 mid-fill bug, on the short-open side). Clients with
-            # no status field (paper/some adapters) are treated terminal.
-            order_is_terminal = (not status) or (status in _TERMINAL_ORDER_STATUSES)
+    if not fill.reconciled:
+        logger.error(
+            f"Short sell order {order_id} did not confirm a fill after "
+            f"10 attempts. Refusing to fabricate — not booking."
+        )
+        return 0.0, 0.0, fallback_price, 0.0, False
 
-            if filled_size > 0 and filled_value > 0 and order_is_terminal:
-                actual_price = avg_price if avg_price > 0 else fallback_price
-                logger.info(
-                    f"Short sell filled: {filled_size:.8f} @ "
-                    f"{actual_price:.8f} = {filled_value:.2f}"
-                )
-                return filled_size, filled_value, actual_price, fee_quote, True
-
-            logger.warning(
-                f"Attempt {attempt + 1}/{max_retries}: "
-                f"Short sell not yet filled or not terminal (status={status or 'n/a'})"
-            )
-        except Exception as fill_err:
-            logger.warning(
-                f"Attempt {attempt + 1}/{max_retries}: "
-                f"Failed to get fill data: {fill_err}"
-            )
-
-        if attempt == max_retries - 1:
-            logger.error(
-                f"Short sell order {order_id} did not confirm a fill after "
-                f"{max_retries} attempts. Refusing to fabricate — not booking."
-            )
-
-    return 0.0, 0.0, fallback_price, 0.0, False
+    actual_price = fill.average_price if fill.average_price > 0 else fallback_price
+    logger.info(
+        f"Short sell filled: {fill.filled_size:.8f} @ "
+        f"{actual_price:.8f} = {fill.filled_value:.2f}"
+    )
+    return fill.filled_size, fill.filled_value, actual_price, fill.total_fees, True
 
 
 async def _create_short_sell_trade_record(

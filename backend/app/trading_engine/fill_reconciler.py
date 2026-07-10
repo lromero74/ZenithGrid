@@ -48,6 +48,7 @@ async def reconcile_order_fill(
     round_base_to_precision: bool = False,
     fallback_base: Optional[float] = None,
     fallback_price: Optional[float] = None,
+    require_filled_value: bool = True,
 ) -> FillData:
     """
     Retry-based order fill data retrieval with exponential backoff.
@@ -72,6 +73,9 @@ async def reconcile_order_fill(
             expected amount).
         fallback_price: If provided, use this as price when fill data is
             unavailable after all retries.
+        require_filled_value: If False, accept a terminal fill on size+price
+            alone and compute filled_value as size*price when the adapter
+            omits it (close-short path's historical acceptance semantics).
 
     Returns:
         FillData with filled amounts. If order never fills and no fallback
@@ -144,15 +148,22 @@ async def reconcile_order_fill(
         # current partial as the complete fill marks the deal done while the rest
         # keeps filling into the wallet, stranding it untracked (the AERO bug,
         # 2026-06-24: a 1.9-AERO order was read mid-fill at 0.1 and booked as done).
-        if actual_base > 0 and raw_filled_value > 0 and order_is_terminal:
+        value_ok = (
+            raw_filled_value > 0 if require_filled_value
+            else (raw_filled_value > 0 or raw_avg_price > 0)
+        )
+        if actual_base > 0 and value_ok and order_is_terminal:
+            filled_value = raw_filled_value
+            if filled_value <= 0:  # only reachable with require_filled_value=False
+                filled_value = actual_base * raw_avg_price
             logger.info(
                 f"Order filled - Base: {actual_base}, "
-                f"Quote: {raw_filled_value}, Avg Price: {raw_avg_price}, "
+                f"Quote: {filled_value}, Avg Price: {raw_avg_price}, "
                 f"Status: {order_status or 'n/a'}"
             )
             return FillData(
                 filled_size=actual_base,
-                filled_value=raw_filled_value,
+                filled_value=filled_value,
                 average_price=raw_avg_price,
                 total_fees=raw_total_fees,
                 reconciled=True,

@@ -7,7 +7,6 @@ booking + position close, and the best-effort post-close notifications.
 One-way dependency: this module never imports from buy_executor.
 """
 
-import asyncio
 from app.utils.timeutil import utcnow
 import logging
 from typing import Any, Dict, Optional
@@ -25,7 +24,7 @@ from app.services.websocket_manager import OrderFillEvent
 from app.services.broadcast_backend import broadcast_backend
 from app.trading_client import TradingClient
 from app.trading_engine.cancel_safe import run_order_finalize
-from app.trading_engine.fill_reconciler import _TERMINAL_ORDER_STATUSES
+from app.trading_engine.fill_reconciler import reconcile_order_fill
 from app.trading_engine.order_logger import log_order_to_history, OrderLogEntry
 
 logger = logging.getLogger(__name__)
@@ -49,45 +48,24 @@ async def _reconcile_close_short_fill(
         ValueError: If fill data cannot be fetched after all retries
     """
     logger.info(f"Fetching order details for close-short order_id: {order_id}")
-    max_retries = 10
-    retry_delay = 3.0
-    filled_size = None
-    average_filled_price = None
 
-    for attempt in range(max_retries):
-        try:
-            order_details = await trading_client.get_order(order_id)
-            filled_size = float(order_details.get("filled_size", 0))
-            average_filled_price = float(order_details.get("average_filled_price", 0))
-            filled_value = float(order_details.get("filled_value", 0) or 0)
-            fee_quote = float(order_details.get("total_fees", 0) or 0)
-            status = str(order_details.get("status", "")).upper()
-            # Accept the fill ONLY once the order is terminal — otherwise a buy-back
-            # caught mid-fill records a partial and books the short closed while the
-            # rest keeps filling (the v3.11.6 mid-fill bug, on the short side).
-            # Clients with no status field (paper/some adapters) are treated terminal.
-            order_is_terminal = (not status) or (status in _TERMINAL_ORDER_STATUSES)
+    # Shared reconciler (exponential backoff, terminal-status guard — the
+    # v3.11.6 mid-fill protection lives there). require_filled_value=False
+    # preserves this path's historical acceptance: a terminal fill with
+    # size+price but no filled_value is booked at size*price.
+    fill = await reconcile_order_fill(
+        exchange=trading_client,
+        order_id=order_id,
+        product_id="",  # no BTC-fee/precision adjustments on this path
+        max_retries=10,
+        require_filled_value=False,
+    )
 
-            if filled_size > 0 and average_filled_price > 0 and order_is_terminal:
-                logger.info(f"Order filled: {filled_size:.8f} BTC @ ${average_filled_price:.8f}")
-                quote_spent = filled_value if filled_value > 0 else filled_size * average_filled_price
-                return filled_size, quote_spent, average_filled_price, fee_quote
+    if not fill.reconciled:
+        raise ValueError(f"Failed to fetch fill data for order {order_id} after 10 attempts")
 
-            if attempt < max_retries - 1:
-                logger.warning(
-                    f"Order {order_id} not fully filled yet "
-                    f"(attempt {attempt + 1}/{max_retries}), retrying in {retry_delay}s..."
-                )
-                await asyncio.sleep(retry_delay)
-
-        except Exception as e:
-            logger.error(
-                f"Error fetching order details (attempt {attempt + 1}/{max_retries}): {e}"
-            )
-            if attempt < max_retries - 1:
-                await asyncio.sleep(retry_delay)
-
-    raise ValueError(f"Failed to fetch fill data for order {order_id} after {max_retries} attempts")
+    logger.info(f"Order filled: {fill.filled_size:.8f} BTC @ ${fill.average_price:.8f}")
+    return fill.filled_size, fill.filled_value, fill.average_price, fill.total_fees
 
 
 async def _create_close_short_trade_record(
