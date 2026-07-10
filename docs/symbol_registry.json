@@ -1561,9 +1561,13 @@
   "backend/app/monitor/bull_flag_processor.py": {
     "classes": {},
     "functions": [
+      "_bull_flag_entry_gates",
+      "_check_bull_flag_exits",
+      "_enter_bull_flag_position",
       "_execute_bull_flag_exit",
       "_order_succeeded",
       "_resolve_entry_usd_amount",
+      "_scan_bull_flag_pairs",
       "process_bull_flag_bot"
     ]
   },
@@ -4271,23 +4275,33 @@
       "deployed_quote"
     ]
   },
-  "backend/app/trading_engine/sell_executor.py": {
+  "backend/app/trading_engine/sell_bookkeeping.py": {
     "classes": {},
     "functions": [
       "_close_sell_position_as_dust",
       "_create_sell_trade_record",
       "_handle_unconfirmed_close",
-      "_post_sell_operations",
+      "_post_sell_operations"
+    ]
+  },
+  "backend/app/trading_engine/sell_executor.py": {
+    "classes": {},
+    "functions": [
       "_prepare_market_sell_amount",
       "_reconcile_sell_fill",
       "_resolve_real_close_amount",
       "_submit_sell_market_order",
-      "_try_limit_sell",
-      "_validate_market_fallback",
       "clamp_sell_base_amount",
-      "execute_limit_sell",
       "execute_sell",
       "sell_fill_is_complete"
+    ]
+  },
+  "backend/app/trading_engine/sell_executor_limit.py": {
+    "classes": {},
+    "functions": [
+      "_try_limit_sell",
+      "_validate_market_fallback",
+      "execute_limit_sell"
     ]
   },
   "backend/app/trading_engine/sell_executor_short.py": {
@@ -4324,13 +4338,17 @@
     "functions": [
       "_apply_quote_amount_override",
       "_commit_sqlite_live_position_before_order",
+      "_create_position_for_buy",
       "_decide_buy",
       "_decide_buy_bot_stopped",
       "_decide_buy_dca",
+      "_dispatch_buy_order",
       "_evaluate_blacklist_category",
       "_execute_buy_trade",
       "_log_budget_blocker_if_applicable",
-      "_run_new_position_preflight"
+      "_prevalidate_buy_order",
+      "_run_new_position_preflight",
+      "_verify_buy_balance_toctou"
     ]
   },
   "backend/app/trading_engine/signal_processor/sell_decision.py": {
