@@ -9,6 +9,7 @@ Provides reusable fixtures for:
 """
 
 import sys
+import threading as _threading
 from pathlib import Path
 
 import pytest
@@ -34,6 +35,48 @@ for _p in (str(_BACKEND_DIR), str(_REPO_ROOT)):
 # in pytest.ini instead. (pytest-asyncio 1.3.0 also leaked one loop from its own
 # per-test setup; requirements.txt pins >=1.4.0, which fixes that — the full suite
 # is clean under -W error.)
+
+# ---------------------------------------------------------------------------
+# aiosqlite teardown-race guard
+# ---------------------------------------------------------------------------
+# Tests that cancel a task mid-query (the watchdog-timeout and cancel-injection
+# "money tests") leave the aiosqlite connection's worker thread finishing its
+# queued operation. SQLAlchemy invalidates the checked-out connection during
+# cancellation without the async close handshake, so the orphaned thread
+# delivers its result AFTER the test's event loop has closed —
+# `future.get_loop().call_soon_threadsafe(...)` (aiosqlite/core.py) then raises
+# RuntimeError("Event loop is closed") inside the thread, which pytest surfaces
+# as an intermittent PytestUnhandledThreadExceptionWarning attributed to
+# whatever test happens to be running when the thread dies. Upstream (checked
+# through aiosqlite 0.22.1) has no closed-loop guard.
+#
+# This hook swallows ONLY that exact benign signature — RuntimeError('Event
+# loop is closed') raised from aiosqlite's worker delivery — and chains every
+# other thread exception to the previous hook unchanged.
+_prev_thread_excepthook = _threading.excepthook
+
+
+def _is_aiosqlite_loop_closed_race(args) -> bool:
+    if not isinstance(args.exc_value, RuntimeError):
+        return False
+    if str(args.exc_value) != "Event loop is closed":
+        return False
+    tb = args.exc_traceback
+    while tb is not None:
+        if "aiosqlite" in tb.tb_frame.f_code.co_filename:
+            return True
+        tb = tb.tb_next
+    return False
+
+
+def _thread_excepthook(args):
+    if _is_aiosqlite_loop_closed_race(args):
+        return  # benign teardown race — see comment above
+    _prev_thread_excepthook(args)
+
+
+_threading.excepthook = _thread_excepthook
+
 
 # ---------------------------------------------------------------------------
 # Database fixtures
