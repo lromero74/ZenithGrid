@@ -1564,3 +1564,105 @@ class TestReconcileShortSellFill:
         assert base == 0.0
         assert value == 0.0
         assert reconciled is False
+
+
+class TestCancelSafeSellFinalize:
+    """Watchdog-cancellation safety on the sell side: exits NEVER defer on an
+    exhausted pair budget, and a cancel landing after the sell order exists
+    still books the close (position must not stay open with coins sold)."""
+
+    @pytest.mark.asyncio
+    async def test_exhausted_pair_budget_does_not_defer_market_sell(self):
+        """Exits are risk management: an expired pair deadline must not block
+        a close — the sell executes and the position closes normally."""
+        import asyncio
+
+        from app.trading_engine.cancel_safe import pair_deadline_ctx
+
+        db = _make_db()
+        exchange = _make_exchange()
+        tc = _make_trading_client()
+        bot = _make_bot()
+        position = _make_position(
+            total_quote_spent=1000.0,
+            total_base_acquired=0.5,
+            strategy_config_snapshot={"take_profit_order_type": "market"},
+        )
+
+        loop = asyncio.get_running_loop()
+        token = pair_deadline_ctx.set(loop.time() + 1.0)  # < finalize reserve
+        try:
+            trade, profit_quote, _profit_pct = await execute_sell(
+                db=db,
+                exchange=exchange,
+                trading_client=tc,
+                bot=bot,
+                product_id="ETH-USD",
+                position=position,
+                current_price=3000.0,
+            )
+        finally:
+            pair_deadline_ctx.reset(token)
+
+        assert trade is not None
+        assert position.status == "closed"
+        assert profit_quote == pytest.approx(500.0)
+
+    @pytest.mark.asyncio
+    async def test_cancel_after_sell_placed_still_books_close(self):
+        """A cancel mid fill-reconcile must not leave the position open in the
+        DB after the coins were sold on the exchange."""
+        import asyncio
+
+        db = _make_db()
+        exchange = _make_exchange()
+        tc = _make_trading_client()
+        bot = _make_bot()
+        position = _make_position(
+            total_quote_spent=1000.0,
+            total_base_acquired=0.5,
+            strategy_config_snapshot={"take_profit_order_type": "market"},
+        )
+
+        sell_returned = asyncio.Event()
+
+        async def _sell(**_kwargs):
+            sell_returned.set()
+            return {
+                "success": True,
+                "success_response": {"order_id": "sell-order-789"},
+                "error_response": {},
+            }
+
+        tc.sell = AsyncMock(side_effect=_sell)
+
+        async def _slow_get_order(_order_id):
+            await asyncio.sleep(0.05)  # cancellation lands during reconcile
+            return {
+                "filled_size": "0.5",
+                "filled_value": "1500.0",
+                "average_filled_price": "3000.0",
+                "total_fees": "2.25",
+            }
+
+        exchange.get_order = AsyncMock(side_effect=_slow_get_order)
+
+        task = asyncio.create_task(execute_sell(
+            db=db,
+            exchange=exchange,
+            trading_client=tc,
+            bot=bot,
+            product_id="ETH-USD",
+            position=position,
+            current_price=3000.0,
+        ))
+        await sell_returned.wait()
+        await asyncio.sleep(0)
+        task.cancel()  # pair/bot watchdog fires
+
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+        # Despite the cancellation, the close was booked.
+        assert position.status == "closed"
+        db.commit.assert_awaited()

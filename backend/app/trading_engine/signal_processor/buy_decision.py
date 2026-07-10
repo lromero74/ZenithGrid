@@ -17,6 +17,7 @@ from sqlalchemy import select
 from app.config import settings
 from app.currency_utils import format_with_usd, get_quote_currency
 from app.models import BlacklistedCoin, Position
+from app.services.exchange_paper import exchange_is_paper
 from app.services.indicator_log_service import log_indicator_evaluation
 from app.trading_engine.book_depth_guard import check_buy_slippage
 from app.trading_engine.buy_executor import execute_buy
@@ -46,17 +47,6 @@ logger = logging.getLogger(__name__)
 _bot_position_locks: "weakref.WeakValueDictionary[int, asyncio.Lock]" = weakref.WeakValueDictionary()
 
 
-def _is_paper_exchange(exchange) -> bool:
-    """Return True when the exchange client is the local paper-trading simulator."""
-    is_paper = getattr(exchange, "is_paper_trading", None)
-    if not callable(is_paper):
-        return False
-    try:
-        return bool(is_paper())
-    except Exception:
-        return False
-
-
 async def _commit_sqlite_live_position_before_order(
     db,
     exchange,
@@ -70,7 +60,7 @@ async def _commit_sqlite_live_position_before_order(
     same session, so keep paper atomic; live trading gets an auditable committed
     attempt row before the external call and is later failed or booked.
     """
-    if settings.is_postgres or _is_paper_exchange(exchange):
+    if settings.is_postgres or await exchange_is_paper(exchange):
         return
 
     logger.info(

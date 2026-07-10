@@ -39,6 +39,24 @@ async def test_sqlite_paper_position_checkpoint_stays_atomic(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_sqlite_live_checkpoint_handles_async_is_paper_trading(monkeypatch):
+    """An ASYNC is_paper_trading(False) must still take the live path.
+
+    Regression: the old sync check treated the unawaited coroutine as truthy
+    and silently skipped the live checkpoint (paper path)."""
+    db = AsyncMock()
+    exchange = MagicMock()
+    exchange.is_paper_trading = AsyncMock(return_value=False)
+    position = MagicMock(id=123)
+    monkeypatch.setattr(buy_decision, "settings", SimpleNamespace(is_postgres=False))
+
+    await buy_decision._commit_sqlite_live_position_before_order(db, exchange, position)
+
+    db.commit.assert_awaited_once()
+    db.refresh.assert_awaited_once_with(position)
+
+
+@pytest.mark.asyncio
 async def test_postgres_live_position_checkpoint_is_not_needed(monkeypatch):
     """Postgres can keep the transaction open without SQLite's single-writer lane."""
     db = AsyncMock()

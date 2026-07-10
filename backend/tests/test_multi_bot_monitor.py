@@ -1519,7 +1519,7 @@ class TestMonitorLoop:
 
         with patch("app.multi_bot_monitor.async_session_maker") as mock_sm, \
              patch("app.multi_bot_monitor.compute_dynamic_concurrency", return_value=(1, 1)), \
-             patch("app.multi_bot_monitor.BOT_TASK_TIMEOUT_SECONDS", 0.02), \
+             patch("app.multi_bot_monitor.compute_bot_task_timeout", return_value=0.02), \
              patch.object(monitor, "get_active_bots", side_effect=_get_bots_then_stop), \
              patch.object(monitor, "get_exchange_for_bot", new_callable=AsyncMock, return_value=_make_exchange()), \
              patch.object(monitor, "process_bot", side_effect=_process_bot), \
@@ -1529,6 +1529,70 @@ class TestMonitorLoop:
 
         assert first.id in process_calls
         assert second.id in process_calls
+
+    @pytest.mark.asyncio
+    async def test_scheduler_budgets_bot_timeout_from_workload(self, db_session):
+        """The bot-task timeout is computed per bot from its pair count,
+        max_concurrent_deals, and current pair concurrency — not a flat 300s."""
+        from app.models import Bot as BotModel, Position
+
+        monitor = MultiBotMonitor()
+        monitor.running = True
+        monitor._bot_concurrency = 1
+        monitor._pair_concurrency = 2
+        monitor._bot_semaphore = asyncio.Semaphore(1)
+
+        bot = _make_bot(bot_id=1, name="Wide", product_ids=["ETH-BTC", "ADA-BTC", "SOL-BTC"])
+        bot.strategy_config = {"max_concurrent_deals": 4}
+        bot.get_trading_pairs = lambda: ["ETH-BTC", "ADA-BTC", "SOL-BTC"]
+
+        db_session.add(BotModel(
+            id=bot.id, name=bot.name, user_id=bot.user_id,
+            strategy_type=bot.strategy_type, is_active=True,
+            account_id=bot.account_id, strategy_config={"max_concurrent_deals": 4},
+            check_interval_seconds=300, budget_percentage=10.0,
+            product_ids=["ETH-BTC", "ADA-BTC", "SOL-BTC"],
+        ))
+        db_session.add_all([
+            Position(
+                bot_id=bot.id, user_id=bot.user_id, account_id=bot.account_id,
+                product_id="ETH-BTC", status="open",
+            ),
+            Position(
+                bot_id=bot.id, user_id=bot.user_id, account_id=bot.account_id,
+                product_id="ADA-BTC", status="open",
+            ),
+            Position(
+                bot_id=bot.id, user_id=bot.user_id, account_id=bot.account_id,
+                product_id="ADA-BTC", status="open",
+            ),
+        ])
+        await db_session.flush()
+
+        async def _get_bots_then_stop(*_args, **_kwargs):
+            monitor.running = False
+            return [bot]
+
+        real_sleep = asyncio.sleep
+
+        async def _sleep(delay, *_args, **_kwargs):
+            if delay < 1:
+                await real_sleep(delay)
+
+        with patch("app.multi_bot_monitor.async_session_maker") as mock_sm, \
+             patch("app.multi_bot_monitor.compute_dynamic_concurrency", return_value=(1, 2)), \
+             patch("app.multi_bot_monitor.compute_bot_task_timeout", return_value=333) as mock_budget, \
+             patch.object(monitor, "get_active_bots", side_effect=_get_bots_then_stop), \
+             patch.object(monitor, "get_exchange_for_bot", new_callable=AsyncMock, return_value=_make_exchange()), \
+             patch.object(monitor, "process_bot", new_callable=AsyncMock, return_value={"action": "hold"}), \
+             patch("app.multi_bot_monitor.asyncio.sleep", side_effect=_sleep):
+            self._mock_session_maker(mock_sm, db_session)
+            await monitor.monitor_loop()
+
+        mock_budget.assert_called_once_with(
+            pair_count=3, max_concurrent_deals=4, pair_concurrency=2,
+            open_position_pair_count=2,
+        )
 
     @pytest.mark.asyncio
     async def test_prunes_caches_for_inactive_bots(self, db_session):

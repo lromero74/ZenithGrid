@@ -137,7 +137,6 @@ def _patch_buy_trade():
 
 def _patch_exit_success(trade=None):
     """Patch shared sell executor path for exits."""
-    mock_trade = trade if trade is not None else MagicMock(id=99)
 
     async def _fake_exit(monitor, db, bot, position, current_price, reason):
         position.status = "closed"

@@ -20,7 +20,9 @@ from app.trading_engine.execution_mode import (
 )
 from app.models import Bot, PendingOrder, Position, Trade
 from app.order_validation import validate_order_size
+from app.services.exchange_paper import exchange_is_paper
 from app.services.shutdown_manager import shutdown_manager
+from app.trading_engine.cancel_safe import buy_budget_exhausted, run_order_finalize
 from app.services.websocket_manager import OrderFillEvent
 from app.services.broadcast_backend import broadcast_backend
 from app.trading_client import TradingClient
@@ -246,9 +248,7 @@ async def _post_buy_operations(
     # Broadcast order fill notification via WebSocket (best-effort)
     try:
         fill_type = "base_order" if trade_type == "initial" else "dca_order"
-        is_paper = (hasattr(exchange, 'is_paper_trading')
-                    and callable(exchange.is_paper_trading)
-                    and exchange.is_paper_trading())
+        is_paper = await exchange_is_paper(exchange)
         await broadcast_backend.broadcast_order_fill(OrderFillEvent(
             fill_type=fill_type,
             product_id=product_id,
@@ -516,6 +516,14 @@ async def execute_buy(
         logger.warning(f"Rejecting order for {product_id} - shutdown in progress")
         raise RuntimeError("Cannot place orders - shutdown in progress")
 
+    # New capital deployment: defer when the pair watchdog budget can't cover
+    # a safe submit + fill reconcile + booking (exits never defer — BUY-only gate).
+    if buy_budget_exhausted():
+        raise ValueError(
+            f"Buy deferred for {product_id}: insufficient pair time budget "
+            f"for safe order finalize"
+        )
+
     config: Dict = position.strategy_config_snapshot or {}
 
     # Resolve the entry/safety execution mode (per-deal override wins over the
@@ -576,46 +584,58 @@ async def execute_buy(
         exchange=exchange,
     )
 
-    order_id, actual_base_amount, actual_quote_amount, actual_price, fee_quote = await _submit_buy_market_order(
-        db=db,
-        exchange=exchange,
-        trading_client=trading_client,
-        bot=bot,
-        product_id=product_id,
-        position=position,
-        quote_amount=quote_amount,
-        current_price=current_price,
-        trade_type=trade_type,
-        commit_on_error=commit_on_error,
-    )
-
-    # A buy may only be booked from a confirmed fill. If the exchange reported
-    # nothing filled, do NOT write a $0 trade or advance the position — that
-    # leaves an empty "open" base-order position (0 coins) or a no-op DCA on the
-    # books. Cancel the stray order, flag it, and raise so the caller's existing
-    # handling runs: a new position is marked failed; a DCA add is logged and the
-    # bot cycle continues. (Mirror of the sell/short unconfirmed-fill guard.)
-    if actual_base_amount <= 0 or actual_quote_amount <= 0:
-        await _handle_unconfirmed_buy(
-            db=db, exchange=exchange, position=position,
-            order_id=order_id, product_id=product_id, trade_type=trade_type,
-        )
-        raise ValueError(
-            f"Buy for {product_id} (order {order_id}) did not confirm a fill "
-            f"— not booking."
+    async def _finalize_market_buy():
+        """Submit → reconcile → record → commit. Runs cancel-safe: a pair/bot
+        watchdog cancellation mid-span must not orphan the live order."""
+        order_id, actual_base_amount, actual_quote_amount, actual_price, fee_quote = (
+            await _submit_buy_market_order(
+                db=db,
+                exchange=exchange,
+                trading_client=trading_client,
+                bot=bot,
+                product_id=product_id,
+                position=position,
+                quote_amount=quote_amount,
+                current_price=current_price,
+                trade_type=trade_type,
+                commit_on_error=commit_on_error,
+            )
         )
 
-    # Record trade with ACTUAL filled amounts from exchange
-    trade = await _create_buy_trade_record(
-        db=db,
-        position=position,
-        order_id=order_id,
-        actual_base_amount=actual_base_amount,
-        actual_quote_amount=actual_quote_amount,
-        actual_price=actual_price,
-        fee_quote=fee_quote,
-        trade_type=trade_type,
-        signal_data=signal_data,
+        # A buy may only be booked from a confirmed fill. If the exchange reported
+        # nothing filled, do NOT write a $0 trade or advance the position — that
+        # leaves an empty "open" base-order position (0 coins) or a no-op DCA on the
+        # books. Cancel the stray order, flag it, and raise so the caller's existing
+        # handling runs: a new position is marked failed; a DCA add is logged and the
+        # bot cycle continues. (Mirror of the sell/short unconfirmed-fill guard.)
+        if actual_base_amount <= 0 or actual_quote_amount <= 0:
+            await _handle_unconfirmed_buy(
+                db=db, exchange=exchange, position=position,
+                order_id=order_id, product_id=product_id, trade_type=trade_type,
+            )
+            raise ValueError(
+                f"Buy for {product_id} (order {order_id}) did not confirm a fill "
+                f"— not booking."
+            )
+
+        # Record trade with ACTUAL filled amounts from exchange
+        booked = await _create_buy_trade_record(
+            db=db,
+            position=position,
+            order_id=order_id,
+            actual_base_amount=actual_base_amount,
+            actual_quote_amount=actual_quote_amount,
+            actual_price=actual_price,
+            fee_quote=fee_quote,
+            trade_type=trade_type,
+            signal_data=signal_data,
+        )
+        return booked, order_id, actual_base_amount, actual_quote_amount, actual_price
+
+    trade, order_id, actual_base_amount, actual_quote_amount, actual_price = (
+        await run_order_finalize(
+            _finalize_market_buy(), label=f"market buy {product_id} ({trade_type})",
+        )
     )
 
     # === NON-CRITICAL OPERATIONS BELOW ===
@@ -670,59 +690,71 @@ async def execute_limit_buy(
     """
     quote_currency = get_quote_currency(product_id)
 
+    # New capital deployment: defer when the pair watchdog budget can't cover
+    # a safe placement + booking (exits never defer — this is a BUY-only gate).
+    if buy_budget_exhausted():
+        raise ValueError(
+            f"Buy deferred for {product_id}: insufficient pair time budget "
+            f"for safe order finalize"
+        )
+
     # Calculate base amount at limit price
     base_amount = quote_amount / limit_price
 
-    # Place limit order via TradingClient
-    order_id = None
-    try:
-        order_response = await trading_client.buy_limit(
-            product_id=product_id, limit_price=limit_price, quote_amount=quote_amount,
-            post_only=post_only,
-        )
-
-        # Check for PropGuard safety block
-        if order_response.get("blocked_by") == "propguard":
-            raise ValueError(
-                f"PropGuard blocked: {order_response.get('error', 'Safety check failed')}"
+    async def _finalize_limit_buy() -> PendingOrder:
+        """Place → record PendingOrder → commit. Cancel-safe: a watchdog
+        cancellation between placement and commit must not orphan the order."""
+        try:
+            order_response = await trading_client.buy_limit(
+                product_id=product_id, limit_price=limit_price, quote_amount=quote_amount,
+                post_only=post_only,
             )
 
-        success_response = order_response.get("success_response", {})
-        order_id = success_response.get("order_id", "")
+            # Check for PropGuard safety block
+            if order_response.get("blocked_by") == "propguard":
+                raise ValueError(
+                    f"PropGuard blocked: {order_response.get('error', 'Safety check failed')}"
+                )
 
-        if not order_id:
-            raise ValueError("No order_id returned from exchange")
+            success_response = order_response.get("success_response", {})
+            order_id = success_response.get("order_id", "")
 
-    except Exception as e:
-        logger.error(f"Error placing limit buy order: {e}")
-        raise
+            if not order_id:
+                raise ValueError("No order_id returned from exchange")
 
-    # Create PendingOrder record
-    pending_order = PendingOrder(
-        position_id=position.id,
-        bot_id=bot.id,
-        order_id=order_id,
-        product_id=product_id,
-        side="BUY",
-        order_type="LIMIT",
-        limit_price=limit_price,
-        quote_amount=quote_amount,
-        base_amount=base_amount,
-        trade_type=trade_type,
-        status="pending",
-        created_at=utcnow(),
-        is_post_only=post_only,
+        except Exception as e:
+            logger.error(f"Error placing limit buy order: {e}")
+            raise
+
+        # Create PendingOrder record
+        record = PendingOrder(
+            position_id=position.id,
+            bot_id=bot.id,
+            order_id=order_id,
+            product_id=product_id,
+            side="BUY",
+            order_type="LIMIT",
+            limit_price=limit_price,
+            quote_amount=quote_amount,
+            base_amount=base_amount,
+            trade_type=trade_type,
+            status="pending",
+            created_at=utcnow(),
+            is_post_only=post_only,
+        )
+
+        db.add(record)
+        await db.commit()
+        await db.refresh(record)
+
+        logger.info(
+            f"Placed limit buy order: {quote_amount:.8f} {quote_currency} @ {limit_price:.8f} (Order ID: {order_id})"
+        )
+        return record
+
+    return await run_order_finalize(
+        _finalize_limit_buy(), label=f"limit buy {product_id} ({trade_type})",
     )
-
-    db.add(pending_order)
-    await db.commit()
-    await db.refresh(pending_order)
-
-    logger.info(
-        f"Placed limit buy order: {quote_amount:.8f} {quote_currency} @ {limit_price:.8f} (Order ID: {order_id})"
-    )
-
-    return pending_order
 
 
 async def _reconcile_close_short_fill(
@@ -916,9 +948,7 @@ async def _post_close_short_operations(
 
     # Broadcast short close notification via WebSocket (best-effort)
     try:
-        is_paper = (hasattr(exchange, 'is_paper_trading')
-                    and callable(exchange.is_paper_trading)
-                    and exchange.is_paper_trading())
+        is_paper = await exchange_is_paper(exchange)
         await broadcast_backend.broadcast_order_fill(OrderFillEvent(
             fill_type="close_short",
             product_id=product_id,
@@ -1042,66 +1072,80 @@ async def execute_buy_close_short(
     # Place order on exchange
     logger.info(f"  Executing MARKET close (buy back) @ {current_price:.8f}")
 
-    order_id = None
-    await shutdown_manager.increment_in_flight()
-    try:
-        order_response = await trading_client.buy(product_id=product_id, quote_amount=quote_amount_needed)
+    async def _finalize_close_short():
+        """Submit → reconcile → record/close → commit. Cancel-safe: a pair/bot
+        watchdog cancellation mid-span must not buy the coins back without
+        booking the short closed."""
+        await shutdown_manager.increment_in_flight()
+        try:
+            order_response = await trading_client.buy(product_id=product_id, quote_amount=quote_amount_needed)
 
-        # Check for PropGuard safety block
-        if order_response.get("blocked_by") == "propguard":
-            raise ValueError(
-                f"PropGuard blocked: {order_response.get('error', 'Safety check failed')}"
+            # Check for PropGuard safety block
+            if order_response.get("blocked_by") == "propguard":
+                raise ValueError(
+                    f"PropGuard blocked: {order_response.get('error', 'Safety check failed')}"
+                )
+
+            success_response = order_response.get("success_response", {})
+            error_response = order_response.get("error_response", {})
+            order_id = success_response.get("order_id", "")
+
+            if not order_id:
+                logger.error(f"Exchange close-short buy failed - Full response: {order_response}")
+                if error_response:
+                    error_msg = error_response.get("message", "Unknown error")
+                    error_details = error_response.get("error_details", "")
+                    raise ValueError(f"Close-short buy failed: {error_msg}. Details: {error_details}")
+                else:
+                    raise ValueError(f"Close-short buy failed. Full response: {order_response}")
+
+            # Reconcile fill data from exchange — kept INSIDE the in-flight barrier so a
+            # shutdown can't fire between order placement and the position being booked
+            # closed (which would strand the short open with no trade record).
+            filled_size, usd_spent_to_close, average_filled_price, fee_quote = await _reconcile_close_short_fill(
+                trading_client=trading_client,
+                order_id=order_id,
             )
 
-        success_response = order_response.get("success_response", {})
-        error_response = order_response.get("error_response", {})
-        order_id = success_response.get("order_id", "")
+            # Refuse to book a phantom close on a zero/unconfirmed fill — defensive even
+            # though _reconcile_close_short_fill raises on exhaustion (mirrors the
+            # long-close sell_fill_is_complete guard).
+            if filled_size <= 0 or usd_spent_to_close <= 0:
+                raise ValueError(
+                    f"Close-short fill unconfirmed for position #{position.id} "
+                    f"(filled_size={filled_size}, usd_spent={usd_spent_to_close}) - not booking"
+                )
 
-        if not order_id:
-            logger.error(f"Exchange close-short buy failed - Full response: {order_response}")
-            if error_response:
-                error_msg = error_response.get("message", "Unknown error")
-                error_details = error_response.get("error_details", "")
-                raise ValueError(f"Close-short buy failed: {error_msg}. Details: {error_details}")
-            else:
-                raise ValueError(f"Close-short buy failed. Full response: {order_response}")
-
-        # Reconcile fill data from exchange — kept INSIDE the in-flight barrier so a
-        # shutdown can't fire between order placement and the position being booked
-        # closed (which would strand the short open with no trade record).
-        filled_size, usd_spent_to_close, average_filled_price, fee_quote = await _reconcile_close_short_fill(
-            trading_client=trading_client,
-            order_id=order_id,
-        )
-
-        # Refuse to book a phantom close on a zero/unconfirmed fill — defensive even
-        # though _reconcile_close_short_fill raises on exhaustion (mirrors the
-        # long-close sell_fill_is_complete guard).
-        if filled_size <= 0 or usd_spent_to_close <= 0:
-            raise ValueError(
-                f"Close-short fill unconfirmed for position #{position.id} "
-                f"(filled_size={filled_size}, usd_spent={usd_spent_to_close}) - not booking"
+            # Record trade and close position (inside the barrier; see above)
+            booked, booked_profit, booked_pct = await _create_close_short_trade_record(
+                db=db,
+                exchange=exchange,
+                position=position,
+                product_id=product_id,
+                order_id=order_id,
+                filled_size=filled_size,
+                quote_spent=usd_spent_to_close,
+                average_filled_price=average_filled_price,
+                fee_quote=fee_quote,
+                signal_data=signal_data,
+            )
+            return (
+                booked, booked_profit, booked_pct,
+                order_id, filled_size, usd_spent_to_close, average_filled_price,
             )
 
-        # Record trade and close position (inside the barrier; see above)
-        trade, profit_quote, profit_percentage = await _create_close_short_trade_record(
-            db=db,
-            exchange=exchange,
-            position=position,
-            product_id=product_id,
-            order_id=order_id,
-            filled_size=filled_size,
-            quote_spent=usd_spent_to_close,
-            average_filled_price=average_filled_price,
-            fee_quote=fee_quote,
-            signal_data=signal_data,
-        )
+        except Exception as e:
+            logger.error(f"Error executing close-short buy order: {e}")
+            raise
+        finally:
+            await shutdown_manager.decrement_in_flight()
 
-    except Exception as e:
-        logger.error(f"Error executing close-short buy order: {e}")
-        raise
-    finally:
-        await shutdown_manager.decrement_in_flight()
+    (
+        trade, profit_quote, profit_percentage,
+        order_id, filled_size, usd_spent_to_close, average_filled_price,
+    ) = await run_order_finalize(
+        _finalize_close_short(), label=f"close short {product_id} (position {position.id})",
+    )
 
     # === NON-CRITICAL OPERATIONS BELOW ===
     await _post_close_short_operations(
