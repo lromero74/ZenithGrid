@@ -166,76 +166,7 @@ async def process_bull_flag_bot(monitor, db: AsyncSession, bot: Bot) -> Dict[str
         open_positions = list(open_positions_result.scalars().all())
 
         # Step 2: Check trailing stops on existing positions
-        for position in open_positions:
-            try:
-                current_price = await monitor.exchange.get_current_price(position.product_id)
-                if not current_price or current_price <= 0:
-                    logger.warning(f"  Could not get price for {position.product_id}")
-                    continue
-
-                should_sell, reason = await check_bull_flag_exit_conditions(
-                    position, current_price, db,
-                )
-
-                await log_scanner_decision(
-                    db=db,
-                    bot_id=bot.id,
-                    product_id=position.product_id,
-                    scan_type="exit_signal",
-                    decision="triggered" if should_sell else "hold",
-                    reason=reason,
-                    current_price=current_price,
-                )
-
-                if should_sell:
-                    logger.info(f"  🔔 Exit signal for {position.product_id}: {reason}")
-                    try:
-                        closed, profit_quote, profit_pct = await _execute_bull_flag_exit(
-                            monitor, db, bot, position, current_price, reason,
-                        )
-                        if closed:
-                            await db.commit()
-                            results["exits"].append({
-                                "product_id": position.product_id,
-                                "reason": reason,
-                                "price": current_price,
-                                "quantity": position.total_base_acquired,
-                                "profit_quote": profit_quote,
-                                "profit_pct": profit_pct,
-                            })
-                            logger.info(f"  ✅ Sold {position.product_id}: {reason}")
-
-                            try:
-                                from app.event_bus import (
-                                    event_bus, POSITION_CLOSED, PositionClosedPayload,
-                                )
-                                await event_bus.publish(POSITION_CLOSED, PositionClosedPayload(
-                                    position_id=position.id,
-                                    user_id=position.user_id or bot.user_id,
-                                    product_id=position.product_id,
-                                    bot_id=position.bot_id,
-                                    profit_quote=profit_quote,
-                                    profit_percentage=profit_pct,
-                                ))
-                            except Exception as _eb_err:
-                                logger.warning(
-                                    f"Event bus publish failed (non-critical): {_eb_err}"
-                                )
-                        else:
-                            results["errors"].append(
-                                f"Sell error {position.product_id}: no fill / not closed"
-                            )
-                            logger.error(
-                                "  Exit for %s did not produce a fill or closed status",
-                                position.product_id,
-                            )
-                    except Exception as e:
-                        logger.error(f"  Error executing sell for {position.product_id}: {e}")
-                        results["errors"].append(f"Sell error {position.product_id}: {e}")
-
-            except Exception as e:
-                logger.error(f"  Error checking position {position.product_id}: {e}")
-                results["errors"].append(f"Position check error: {e}")
+        await _check_bull_flag_exits(monitor, db, bot, open_positions, results)
 
         # Stopped bots: manage exits only (parity with other strategies)
         if not bot.is_active:
@@ -246,261 +177,26 @@ async def process_bull_flag_bot(monitor, db: AsyncSession, bot: Bot) -> Dict[str
             await db.commit()
             return results
 
-        # Step 3: Check if we can open new positions
+        # Step 3: Check if we can open new positions (+ rebalancer gates)
         max_concurrent = (bot.strategy_config or {}).get("max_concurrent_positions", 5)
-        if len(open_positions) >= max_concurrent:
-            logger.info(
-                f"  At max positions ({len(open_positions)}/{max_concurrent}), skipping scan"
-            )
-            await db.commit()
+        allowed = await _bull_flag_entry_gates(
+            monitor, db, bot, open_positions, max_concurrent,
+        )
+        if not allowed:
             return results
 
-        # Account-level portfolio rebalancer gate (quote overweight) — same idea
-        # as MultiBotMonitor._resolve_scannable_pairs for other strategies.
-        if bot.account_id is not None:
-            try:
-                from app.services.rebalance_monitor import (
-                    get_account_gate_data,
-                    quote_is_overweight,
-                )
-                from app.services.rebalancer_gates import clear_gated, mark_gated
-
-                quote = bot.get_quote_currency() if hasattr(bot, "get_quote_currency") else None
-                # Only the bot's own quote sleeve (usd_pct / usdc_pct / …) —
-                # do not cross-block USDC bots when free-USD alone is heavy.
-                if quote and get_account_gate_data(bot.account_id) is not None:
-                    if quote_is_overweight(bot.account_id, quote):
-                        mark_gated(bot.id)
-                        logger.info(
-                            "  ⏸ Bull flag account rebalancer: %s — %s overweight, "
-                            "skipping new entries",
-                            bot.name, quote,
-                        )
-                        await db.commit()
-                        return results
-                    clear_gated(bot.id)
-            except Exception as e:
-                logger.warning("bull_flag account rebalancer gate error: %s", e)
-
-        # Bot rebalancer gate (parity with other strategies): when known overweight,
-        # skip new entries; unknown util soft fail-opens with a warning.
-        if getattr(bot, "bot_rebalancer_enabled", False) and bot.account_id is not None:
-            try:
-                from app.services.rebalancer_gates import get_bot_rebalancer_group
-                from app.trading_engine.position_quote import deployed_quote
-
-                _group = await get_bot_rebalancer_group(
-                    db, bot.account_id, bot.get_quote_currency(),
-                )
-                _tolerance = _group.overweight_tolerance_pct if _group else 5.0
-                quote = bot.get_quote_currency() if hasattr(bot, "get_quote_currency") else "USD"
-                reserved = None
-                try:
-                    if hasattr(monitor.exchange, "calculate_market_budget"):
-                        aggregate = await monitor.exchange.calculate_market_budget(quote)
-                        if hasattr(bot, "get_reserved_balance"):
-                            reserved = bot.get_reserved_balance(aggregate)
-                except Exception as e:
-                    logger.warning("bull_flag rebalancer: reserved calc failed: %s", e)
-                if reserved is not None and float(reserved) > 0:
-                    total_spent = sum(deployed_quote(p) for p in open_positions)
-                    util_pct = (total_spent / float(reserved)) * 100.0
-                    actual_pct = (
-                        util_pct * (float(bot.budget_percentage or 0) / 100.0)
-                        if bot.budget_percentage and bot.budget_percentage > 0
-                        else util_pct
-                    )
-                    target = float(getattr(bot, "bot_rebalancer_target_pct", 0) or 0)
-                    if target > 0 and actual_pct > target + _tolerance:
-                        logger.info(
-                            "  ⏸ Bull flag rebalancer: %s overweight "
-                            "(%.1f%% > target %.1f%% + tol %.1f%%) — skip entries",
-                            bot.name, actual_pct, target, _tolerance,
-                        )
-                        await db.commit()
-                        return results
-                else:
-                    logger.warning(
-                        "  ⚠ Bull flag rebalancer: %s util unknown — soft fail-open",
-                        bot.name,
-                    )
-            except Exception as e:
-                logger.warning("bull_flag rebalancer gate error: %s", e)
-
-        # Step 4: Scan for new opportunities
-        max_scan_coins = (bot.strategy_config or {}).get("max_scan_coins", 200)
-        opportunities = await scan_for_bull_flag_opportunities(
-            db=db,
-            exchange_client=monitor.exchange,
-            config=bot.strategy_config,
-            max_coins=max_scan_coins,
-            bot_id=bot.id,
-            user_id=bot.user_id,
-        )
-
-        await db.commit()
-
-        results["scanned"] = len(opportunities)
-        results["opportunities"] = len([o for o in opportunities if o.get("pattern")])
-
-        from app.monitor.pair_filters import filter_pairs_by_allowed_categories
-
-        allowed_categories = (
-            (bot.strategy_config or {}).get("allowed_categories")
-            if bot.strategy_config else None
-        )
-        if allowed_categories and opportunities:
-            opportunity_pairs = [
-                o.get("product_id") for o in opportunities if o.get("product_id")
-            ]
-            filtered_pairs = await filter_pairs_by_allowed_categories(
-                db, opportunity_pairs, allowed_categories, user_id=bot.user_id,
-            )
-            filtered_pairs_set = set(filtered_pairs)
-            opportunities = [
-                o for o in opportunities if o.get("product_id") in filtered_pairs_set
-            ]
-            logger.info(f"  Category filtered: {len(opportunities)} opportunities remain")
+        # Step 4: Scan for new opportunities (+ category filter)
+        opportunities = await _scan_bull_flag_pairs(monitor, db, bot, results)
 
         # Step 5: Enter positions for valid opportunities
         existing_product_ids = {p.product_id for p in open_positions}
         available_slots = max_concurrent - len(open_positions)
 
         for opportunity in opportunities[:available_slots]:
-            product_id = opportunity.get("product_id")
-            pattern = opportunity.get("pattern")
-
-            if not product_id or not pattern:
-                continue
-
-            if product_id in existing_product_ids:
-                logger.info(f"  Skipping {product_id} - already have position")
-                continue
-
-            try:
-                usd_amount = await _resolve_entry_usd_amount(monitor, bot, max_concurrent)
-
-                if usd_amount < 10.0:
-                    logger.warning(
-                        f"  Position size ${usd_amount:.2f} below minimum for {product_id}"
-                    )
-                    continue
-
-                current_price = pattern.get("entry_price", 0)
-                if current_price <= 0:
-                    current_price = await monitor.exchange.get_current_price(product_id)
-
-                if not current_price or current_price <= 0:
-                    logger.warning(f"  Could not get entry price for {product_id}")
-                    continue
-
-                # Real ExchangeClient surface — never invent create_market_buy_order
-                order = await monitor.exchange.create_market_order(
-                    product_id=product_id,
-                    side="BUY",
-                    funds=f"{usd_amount:.2f}",
-                )
-
-                if not _order_succeeded(order):
-                    logger.error(
-                        "  Buy order failed for %s: %s", product_id, order,
-                    )
-                    results["errors"].append(f"Entry error {product_id}: order not successful")
-                    continue
-
-                success = order.get("success_response") or {}
-                order_id = (
-                    order.get("order_id")
-                    or success.get("order_id")
-                    or ""
-                )
-                if not order_id:
-                    results["errors"].append(
-                        f"Entry error {product_id}: no order_id in response"
-                    )
-                    continue
-
-                # Reconcile actual fill — do not book requested size as filled
-                from app.trading_engine.fill_reconciler import reconcile_order_fill
-
-                fill_data = await reconcile_order_fill(
-                    exchange=monitor.exchange,
-                    order_id=order_id,
-                    product_id=product_id,
-                    max_retries=10,
-                    adjust_btc_fees=True,
-                    round_base_to_precision=True,
-                )
-                filled_base = float(fill_data.filled_size or 0)
-                filled_quote = float(fill_data.filled_value or 0)
-                fill_price = float(fill_data.average_price or 0)
-                fee_quote = float(getattr(fill_data, "total_fees", 0) or 0)
-
-                if filled_base <= 0 or fill_price <= 0:
-                    logger.error(
-                        "  Buy fill unconfirmed for %s order %s "
-                        "(base=%s price=%s) — not booking position",
-                        product_id, order_id, filled_base, fill_price,
-                    )
-                    results["errors"].append(
-                        f"Entry error {product_id}: fill unconfirmed (fail closed)"
-                    )
-                    continue
-                if filled_quote <= 0:
-                    filled_quote = filled_base * fill_price
-
-                position = Position(
-                    bot_id=bot.id,
-                    account_id=bot.account_id,
-                    user_id=bot.user_id,
-                    product_id=product_id,
-                    status="open",
-                    opened_at=utcnow(),
-                    average_buy_price=0.0,
-                    total_base_acquired=0.0,
-                    total_quote_spent=0.0,
-                    initial_quote_balance=filled_quote,
-                    max_quote_allowed=filled_quote,
-                    strategy_config_snapshot=(
-                        bot.strategy_config.copy() if bot.strategy_config else {}
-                    ),
-                )
-                setup_bull_flag_position_stops(position, pattern)
-                db.add(position)
-                await db.flush()  # need position.id for Trade FK
-
-                from app.trading_engine.buy_executor import _create_buy_trade_record
-                await _create_buy_trade_record(
-                    db=db,
-                    position=position,
-                    order_id=order_id,
-                    actual_base_amount=filled_base,
-                    actual_quote_amount=filled_quote,
-                    actual_price=fill_price,
-                    trade_type="initial",
-                    signal_data={"trigger_reason": "bull_flag_entry"},
-                    fee_quote=fee_quote,
-                )
-
-                results["entries"].append({
-                    "product_id": product_id,
-                    "price": fill_price,
-                    "quantity": filled_base,
-                    "usd_amount": filled_quote,
-                    "stop_loss": pattern.get("stop_loss"),
-                    "take_profit_target": pattern.get("take_profit_target"),
-                })
-
-                logger.info(
-                    f"  ✅ Entered {product_id}: ${filled_quote:.2f} at ${fill_price:.4f}, "
-                    f"SL=${pattern.get('stop_loss')}, TP=${pattern.get('take_profit_target')}"
-                )
-
-                existing_product_ids.add(product_id)
-
-            except Exception as e:
-                logger.error(f"  Error entering {product_id}: {e}")
-                results["errors"].append(f"Entry error {product_id}: {e}")
+            await _enter_bull_flag_position(
+                monitor, db, bot, opportunity, existing_product_ids,
+                max_concurrent, results,
+            )
 
         await db.commit()
         return results
@@ -510,3 +206,350 @@ async def process_bull_flag_bot(monitor, db: AsyncSession, bot: Bot) -> Dict[str
         import traceback
         traceback.print_exc()
         return {"error": str(e)}
+
+
+async def _check_bull_flag_exits(
+    monitor, db: AsyncSession, bot: Bot, open_positions, results,
+) -> None:
+    """Step 2: Check trailing-stop/target exit conditions on existing positions."""
+    for position in open_positions:
+        try:
+            current_price = await monitor.exchange.get_current_price(position.product_id)
+            if not current_price or current_price <= 0:
+                logger.warning(f"  Could not get price for {position.product_id}")
+                continue
+
+            should_sell, reason = await check_bull_flag_exit_conditions(
+                position, current_price, db,
+            )
+
+            await log_scanner_decision(
+                db=db,
+                bot_id=bot.id,
+                product_id=position.product_id,
+                scan_type="exit_signal",
+                decision="triggered" if should_sell else "hold",
+                reason=reason,
+                current_price=current_price,
+            )
+
+            if should_sell:
+                logger.info(f"  🔔 Exit signal for {position.product_id}: {reason}")
+                try:
+                    closed, profit_quote, profit_pct = await _execute_bull_flag_exit(
+                        monitor, db, bot, position, current_price, reason,
+                    )
+                    if closed:
+                        await db.commit()
+                        results["exits"].append({
+                            "product_id": position.product_id,
+                            "reason": reason,
+                            "price": current_price,
+                            "quantity": position.total_base_acquired,
+                            "profit_quote": profit_quote,
+                            "profit_pct": profit_pct,
+                        })
+                        logger.info(f"  ✅ Sold {position.product_id}: {reason}")
+
+                        try:
+                            from app.event_bus import (
+                                event_bus, POSITION_CLOSED, PositionClosedPayload,
+                            )
+                            await event_bus.publish(POSITION_CLOSED, PositionClosedPayload(
+                                position_id=position.id,
+                                user_id=position.user_id or bot.user_id,
+                                product_id=position.product_id,
+                                bot_id=position.bot_id,
+                                profit_quote=profit_quote,
+                                profit_percentage=profit_pct,
+                            ))
+                        except Exception as _eb_err:
+                            logger.warning(
+                                f"Event bus publish failed (non-critical): {_eb_err}"
+                            )
+                    else:
+                        results["errors"].append(
+                            f"Sell error {position.product_id}: no fill / not closed"
+                        )
+                        logger.error(
+                            "  Exit for %s did not produce a fill or closed status",
+                            position.product_id,
+                        )
+                except Exception as e:
+                    logger.error(f"  Error executing sell for {position.product_id}: {e}")
+                    results["errors"].append(f"Sell error {position.product_id}: {e}")
+
+        except Exception as e:
+            logger.error(f"  Error checking position {position.product_id}: {e}")
+            results["errors"].append(f"Position check error: {e}")
+
+
+async def _bull_flag_entry_gates(
+    monitor, db: AsyncSession, bot: Bot, open_positions, max_concurrent: int,
+) -> bool:
+    """Step 3: max-position + rebalancer gates. Returns False when new entries
+    must be skipped this cycle (the gate has already committed)."""
+    if len(open_positions) >= max_concurrent:
+        logger.info(
+            f"  At max positions ({len(open_positions)}/{max_concurrent}), skipping scan"
+        )
+        await db.commit()
+        return False
+
+    # Account-level portfolio rebalancer gate (quote overweight) — same idea
+    # as MultiBotMonitor._resolve_scannable_pairs for other strategies.
+    if bot.account_id is not None:
+        try:
+            from app.services.rebalance_monitor import (
+                get_account_gate_data,
+                quote_is_overweight,
+            )
+            from app.services.rebalancer_gates import clear_gated, mark_gated
+
+            quote = bot.get_quote_currency() if hasattr(bot, "get_quote_currency") else None
+            # Only the bot's own quote sleeve (usd_pct / usdc_pct / …) —
+            # do not cross-block USDC bots when free-USD alone is heavy.
+            if quote and get_account_gate_data(bot.account_id) is not None:
+                if quote_is_overweight(bot.account_id, quote):
+                    mark_gated(bot.id)
+                    logger.info(
+                        "  ⏸ Bull flag account rebalancer: %s — %s overweight, "
+                        "skipping new entries",
+                        bot.name, quote,
+                    )
+                    await db.commit()
+                    return False
+                clear_gated(bot.id)
+        except Exception as e:
+            logger.warning("bull_flag account rebalancer gate error: %s", e)
+
+    # Bot rebalancer gate (parity with other strategies): when known overweight,
+    # skip new entries; unknown util soft fail-opens with a warning.
+    if getattr(bot, "bot_rebalancer_enabled", False) and bot.account_id is not None:
+        try:
+            from app.services.rebalancer_gates import get_bot_rebalancer_group
+            from app.trading_engine.position_quote import deployed_quote
+
+            _group = await get_bot_rebalancer_group(
+                db, bot.account_id, bot.get_quote_currency(),
+            )
+            _tolerance = _group.overweight_tolerance_pct if _group else 5.0
+            quote = bot.get_quote_currency() if hasattr(bot, "get_quote_currency") else "USD"
+            reserved = None
+            try:
+                if hasattr(monitor.exchange, "calculate_market_budget"):
+                    aggregate = await monitor.exchange.calculate_market_budget(quote)
+                    if hasattr(bot, "get_reserved_balance"):
+                        reserved = bot.get_reserved_balance(aggregate)
+            except Exception as e:
+                logger.warning("bull_flag rebalancer: reserved calc failed: %s", e)
+            if reserved is not None and float(reserved) > 0:
+                total_spent = sum(deployed_quote(p) for p in open_positions)
+                util_pct = (total_spent / float(reserved)) * 100.0
+                actual_pct = (
+                    util_pct * (float(bot.budget_percentage or 0) / 100.0)
+                    if bot.budget_percentage and bot.budget_percentage > 0
+                    else util_pct
+                )
+                target = float(getattr(bot, "bot_rebalancer_target_pct", 0) or 0)
+                if target > 0 and actual_pct > target + _tolerance:
+                    logger.info(
+                        "  ⏸ Bull flag rebalancer: %s overweight "
+                        "(%.1f%% > target %.1f%% + tol %.1f%%) — skip entries",
+                        bot.name, actual_pct, target, _tolerance,
+                    )
+                    await db.commit()
+                    return False
+            else:
+                logger.warning(
+                    "  ⚠ Bull flag rebalancer: %s util unknown — soft fail-open",
+                    bot.name,
+                )
+        except Exception as e:
+            logger.warning("bull_flag rebalancer gate error: %s", e)
+
+    return True
+
+
+async def _scan_bull_flag_pairs(monitor, db: AsyncSession, bot: Bot, results) -> list:
+    """Step 4: scan allowed coins for bull-flag opportunities, apply the
+    allowed-categories filter, and record scan counts on results."""
+    max_scan_coins = (bot.strategy_config or {}).get("max_scan_coins", 200)
+    opportunities = await scan_for_bull_flag_opportunities(
+        db=db,
+        exchange_client=monitor.exchange,
+        config=bot.strategy_config,
+        max_coins=max_scan_coins,
+        bot_id=bot.id,
+        user_id=bot.user_id,
+    )
+
+    await db.commit()
+
+    results["scanned"] = len(opportunities)
+    results["opportunities"] = len([o for o in opportunities if o.get("pattern")])
+
+    from app.monitor.pair_filters import filter_pairs_by_allowed_categories
+
+    allowed_categories = (
+        (bot.strategy_config or {}).get("allowed_categories")
+        if bot.strategy_config else None
+    )
+    if allowed_categories and opportunities:
+        opportunity_pairs = [
+            o.get("product_id") for o in opportunities if o.get("product_id")
+        ]
+        filtered_pairs = await filter_pairs_by_allowed_categories(
+            db, opportunity_pairs, allowed_categories, user_id=bot.user_id,
+        )
+        filtered_pairs_set = set(filtered_pairs)
+        opportunities = [
+            o for o in opportunities if o.get("product_id") in filtered_pairs_set
+        ]
+        logger.info(f"  Category filtered: {len(opportunities)} opportunities remain")
+
+    return opportunities
+
+
+async def _enter_bull_flag_position(
+    monitor, db: AsyncSession, bot: Bot, opportunity: dict,
+    existing_product_ids: set, max_concurrent: int, results,
+) -> None:
+    """Step 5: enter one scanned opportunity — place the market buy, reconcile
+    the fill (fail closed), and book the Position + Trade."""
+    from app.models import Position
+
+    product_id = opportunity.get("product_id")
+    pattern = opportunity.get("pattern")
+
+    if not product_id or not pattern:
+        return
+
+    if product_id in existing_product_ids:
+        logger.info(f"  Skipping {product_id} - already have position")
+        return
+
+    try:
+        usd_amount = await _resolve_entry_usd_amount(monitor, bot, max_concurrent)
+
+        if usd_amount < 10.0:
+            logger.warning(
+                f"  Position size ${usd_amount:.2f} below minimum for {product_id}"
+            )
+            return
+
+        current_price = pattern.get("entry_price", 0)
+        if current_price <= 0:
+            current_price = await monitor.exchange.get_current_price(product_id)
+
+        if not current_price or current_price <= 0:
+            logger.warning(f"  Could not get entry price for {product_id}")
+            return
+
+        # Real ExchangeClient surface — never invent create_market_buy_order
+        order = await monitor.exchange.create_market_order(
+            product_id=product_id,
+            side="BUY",
+            funds=f"{usd_amount:.2f}",
+        )
+
+        if not _order_succeeded(order):
+            logger.error(
+                "  Buy order failed for %s: %s", product_id, order,
+            )
+            results["errors"].append(f"Entry error {product_id}: order not successful")
+            return
+
+        success = order.get("success_response") or {}
+        order_id = (
+            order.get("order_id")
+            or success.get("order_id")
+            or ""
+        )
+        if not order_id:
+            results["errors"].append(
+                f"Entry error {product_id}: no order_id in response"
+            )
+            return
+
+        # Reconcile actual fill — do not book requested size as filled
+        from app.trading_engine.fill_reconciler import reconcile_order_fill
+
+        fill_data = await reconcile_order_fill(
+            exchange=monitor.exchange,
+            order_id=order_id,
+            product_id=product_id,
+            max_retries=10,
+            adjust_btc_fees=True,
+            round_base_to_precision=True,
+        )
+        filled_base = float(fill_data.filled_size or 0)
+        filled_quote = float(fill_data.filled_value or 0)
+        fill_price = float(fill_data.average_price or 0)
+        fee_quote = float(getattr(fill_data, "total_fees", 0) or 0)
+
+        if filled_base <= 0 or fill_price <= 0:
+            logger.error(
+                "  Buy fill unconfirmed for %s order %s "
+                "(base=%s price=%s) — not booking position",
+                product_id, order_id, filled_base, fill_price,
+            )
+            results["errors"].append(
+                f"Entry error {product_id}: fill unconfirmed (fail closed)"
+            )
+            return
+        if filled_quote <= 0:
+            filled_quote = filled_base * fill_price
+
+        position = Position(
+            bot_id=bot.id,
+            account_id=bot.account_id,
+            user_id=bot.user_id,
+            product_id=product_id,
+            status="open",
+            opened_at=utcnow(),
+            average_buy_price=0.0,
+            total_base_acquired=0.0,
+            total_quote_spent=0.0,
+            initial_quote_balance=filled_quote,
+            max_quote_allowed=filled_quote,
+            strategy_config_snapshot=(
+                bot.strategy_config.copy() if bot.strategy_config else {}
+            ),
+        )
+        setup_bull_flag_position_stops(position, pattern)
+        db.add(position)
+        await db.flush()  # need position.id for Trade FK
+
+        from app.trading_engine.buy_executor import _create_buy_trade_record
+        await _create_buy_trade_record(
+            db=db,
+            position=position,
+            order_id=order_id,
+            actual_base_amount=filled_base,
+            actual_quote_amount=filled_quote,
+            actual_price=fill_price,
+            trade_type="initial",
+            signal_data={"trigger_reason": "bull_flag_entry"},
+            fee_quote=fee_quote,
+        )
+
+        results["entries"].append({
+            "product_id": product_id,
+            "price": fill_price,
+            "quantity": filled_base,
+            "usd_amount": filled_quote,
+            "stop_loss": pattern.get("stop_loss"),
+            "take_profit_target": pattern.get("take_profit_target"),
+        })
+
+        logger.info(
+            f"  ✅ Entered {product_id}: ${filled_quote:.2f} at ${fill_price:.4f}, "
+            f"SL=${pattern.get('stop_loss')}, TP=${pattern.get('take_profit_target')}"
+        )
+
+        existing_product_ids.add(product_id)
+
+    except Exception as e:
+        logger.error(f"  Error entering {product_id}: {e}")
+        results["errors"].append(f"Entry error {product_id}: {e}")

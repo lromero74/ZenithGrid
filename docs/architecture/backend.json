@@ -1785,7 +1785,15 @@
       },
       {
         "file": "trading_engine/sell_executor.py",
-        "purpose": "Market and limit sell order execution; pipeline decomposed into discrete stages. v2.168.0 adds execute_limit_sell_safety(...): places a limit SELL order tagged as a safety order and records a SELL PendingOrder without using the limit-close path (closing_via_limit is not set). execute_sell_short now routes dca_execution_type==\"limit\" safety orders to execute_limit_sell_safety instead of the former market fallback. v3.27.0: honors POST_ONLY_LIMIT resolved via execution_mode.resolve_execution_type \u2014 prices the close/safety sell at the passive touch (execution_mode.passive_limit_price) and sets post_only=True on the resulting limit order."
+        "purpose": "Market-close sell order execution. v2.168.0 adds execute_limit_sell_safety(...): places a limit SELL order tagged as a safety order and records a SELL PendingOrder without using the limit-close path (closing_via_limit is not set). execute_sell_short now routes dca_execution_type==\"limit\" safety orders to execute_limit_sell_safety instead of the former market fallback. v3.27.0: honors POST_ONLY_LIMIT resolved via execution_mode.resolve_execution_type. v3.33.30: limit-close placement + the market-fallback profit gate extracted to trading_engine/sell_executor_limit.py, and sell trade booking / dust closes / unconfirmed-fill handling / post-sell notifications extracted to trading_engine/sell_bookkeeping.py; sell_executor.py now holds only the market-close execution path and imports both new modules (one-way: sell_executor depends on them, never the reverse)."
+      },
+      {
+        "file": "trading_engine/sell_executor_limit.py",
+        "purpose": "v3.33.30: limit-close sell execution extracted from sell_executor.py (same pattern as sell_executor_short.py). _try_limit_sell places the resting limit close (including the post_only maker variant); _validate_market_fallback is the profit gate that approves falling back to a market order when limit placement fails; execute_limit_sell is the public entry point sell_executor calls."
+      },
+      {
+        "file": "trading_engine/sell_bookkeeping.py",
+        "purpose": "v3.33.30: post-trade bookkeeping for long-close sells extracted from sell_executor.py (same pattern as sell_executor_short.py). _create_sell_trade_record books the Trade record and position close/partial-reduce; _close_sell_position_as_dust handles dust closes; _handle_unconfirmed_close handles unconfirmed fills; _post_sell_operations runs the best-effort post-sell notifications. Dependency direction: sell_executor imports from this module, never the reverse."
       },
       {
         "file": "trading_engine/perps_executor.py",
@@ -1836,6 +1844,18 @@
       {
         "file": "monitor/pair_filters.py",
         "purpose": "Trading pair filter helpers extracted from multi_bot_monitor.py in v3.14.12. Public API: get_available_trading_products, filter_pairs_by_allowed_categories."
+      },
+      {
+        "file": "monitor/candle_cache.py",
+        "purpose": "v3.33.30: CandleCacheMixin extracted from multi_bot_monitor.py — per-timeframe TTL candle caching, request coalescing, synthetic-timeframe aggregation, and gap-filling. Mixed into MultiBotMonitor; operates on the monitor's shared cache state (self._candle_cache / self._candle_fetch_locks) and self.exchange."
+      },
+      {
+        "file": "monitor/scannable_pairs.py",
+        "purpose": "v3.33.30: ScannablePairsMixin extracted from multi_bot_monitor.py — narrows a bot's configured pairs to what should actually be scanned this cycle (delisted/stable/category filters via monitor/pair_filters.py, stopped-bot and rebalancer/overweight gates via services/rebalancer_gates.py and services/rebalance_monitor.py) plus the wide-bot fair slice."
+      },
+      {
+        "file": "monitor/bot_runner.py",
+        "purpose": "v3.33.30: BotRunnerMixin extracted from multi_bot_monitor.py — dispatches one bot through the right processor (bull-flag / AI batch / concurrent per-pair), AI decision logging, and the per-bot task wrapper that owns its DB session + exchange context. Also owns the task-local exchange contextvar (_ctx_exchange) used by monitor.exchange, moved here from module level in multi_bot_monitor.py."
       }
     ]
   },
@@ -2059,7 +2079,7 @@
     },
     {
       "file": "multi_bot_monitor.py",
-      "purpose": "Monitors prices for all active bots and dispatches strategy signals; scheduler closes the parent bot-discovery DB session before launching concurrent per-bot work, each bot reloads in its own session, and concurrent per-pair processing uses isolated per-pair DB sessions. v3.14.12: in-memory rebalancer gate state extracted to services/rebalancer_gates.py and pair-filter helpers (get_available_trading_products, filter_pairs_by_allowed_categories) extracted to monitor/pair_filters.py; the MultiBotMonitor class and monitor loop are unchanged."
+      "purpose": "Monitors prices for all active bots and dispatches strategy signals; scheduler closes the parent bot-discovery DB session before launching concurrent per-bot work, each bot reloads in its own session, and concurrent per-pair processing uses isolated per-pair DB sessions. v3.14.12: in-memory rebalancer gate state extracted to services/rebalancer_gates.py and pair-filter helpers (get_available_trading_products, filter_pairs_by_allowed_categories) extracted to monitor/pair_filters.py. v3.33.30: candle fetch/cache, scannable-pair resolution, and per-bot dispatch further extracted into three mixins — monitor/candle_cache.py (CandleCacheMixin), monitor/scannable_pairs.py (ScannablePairsMixin), monitor/bot_runner.py (BotRunnerMixin, which also owns the task-local exchange contextvar previously module-level in multi_bot_monitor.py) — all mixed into `class MultiBotMonitor(CandleCacheMixin, ScannablePairsMixin, BotRunnerMixin)`; the file itself is now 635 lines holding only the monitor loop/scheduling glue."
     },
     {
       "file": "order_validation.py",

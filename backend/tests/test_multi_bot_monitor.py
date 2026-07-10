@@ -335,8 +335,8 @@ class TestGetCandlesCached:
         candles = [{"open": 1, "high": 2, "low": 0.5, "close": 1.5, "volume": 100}]
         exchange.get_candles = AsyncMock(return_value=candles)
 
-        with patch("app.multi_bot_monitor.fill_candle_gaps", return_value=candles), \
-             patch("app.multi_bot_monitor.timeframe_to_seconds", return_value=300):
+        with patch("app.monitor.candle_cache.fill_candle_gaps", return_value=candles), \
+             patch("app.monitor.candle_cache.timeframe_to_seconds", return_value=300):
             result = await monitor.get_candles_cached("ETH-BTC", "FIVE_MINUTE", 100)
 
         assert result == candles
@@ -367,8 +367,8 @@ class TestGetCandlesCached:
         big = [{"open": 1, "high": 2, "low": 0.5, "close": 2, "volume": 5}] * 200
         exchange.get_candles = AsyncMock(return_value=big)
 
-        with patch("app.multi_bot_monitor.fill_candle_gaps", return_value=big), \
-             patch("app.multi_bot_monitor.timeframe_to_seconds", return_value=300):
+        with patch("app.monitor.candle_cache.fill_candle_gaps", return_value=big), \
+             patch("app.monitor.candle_cache.timeframe_to_seconds", return_value=300):
             result = await monitor.get_candles_cached("ETH-BTC", "FIVE_MINUTE", 200)
 
         assert len(result) == 200            # got the larger set, not the cached 100
@@ -386,8 +386,8 @@ class TestGetCandlesCached:
         new_candles = [{"open": 1, "high": 2, "low": 0.5, "close": 2, "volume": 50}]
         exchange.get_candles = AsyncMock(return_value=new_candles)
 
-        with patch("app.multi_bot_monitor.fill_candle_gaps", return_value=new_candles), \
-             patch("app.multi_bot_monitor.timeframe_to_seconds", return_value=300):
+        with patch("app.monitor.candle_cache.fill_candle_gaps", return_value=new_candles), \
+             patch("app.monitor.candle_cache.timeframe_to_seconds", return_value=300):
             result = await monitor.get_candles_cached("ETH-BTC", "FIVE_MINUTE", 100)
 
         assert result == new_candles
@@ -400,8 +400,8 @@ class TestGetCandlesCached:
         new_candles = [{"open": 1, "high": 2, "low": 0.5, "close": 2, "volume": 50}]
         exchange.get_candles = AsyncMock(side_effect=[[], new_candles])
 
-        with patch("app.multi_bot_monitor.fill_candle_gaps", return_value=new_candles), \
-             patch("app.multi_bot_monitor.timeframe_to_seconds", return_value=300):
+        with patch("app.monitor.candle_cache.fill_candle_gaps", return_value=new_candles), \
+             patch("app.monitor.candle_cache.timeframe_to_seconds", return_value=300):
             first = await monitor.get_candles_cached("ETH-BTC", "FIVE_MINUTE", 100)
             second = await monitor.get_candles_cached("ETH-BTC", "FIVE_MINUTE", 100)
 
@@ -417,11 +417,11 @@ class TestGetCandlesCached:
         base_candles = [{"open": 1, "high": 2, "low": 0.5, "close": 1.5, "volume": 100}] * 30
         aggregated = [{"open": 1, "high": 2, "low": 0.5, "close": 1.5, "volume": 300}] * 10
 
-        with patch("app.multi_bot_monitor.SYNTHETIC_TIMEFRAMES", {"THREE_MINUTE": ("ONE_MINUTE", 3)}), \
+        with patch("app.monitor.candle_cache.SYNTHETIC_TIMEFRAMES", {"THREE_MINUTE": ("ONE_MINUTE", 3)}), \
              patch.object(monitor, "get_candles_cached", new_callable=AsyncMock, return_value=base_candles), \
-             patch("app.multi_bot_monitor.fill_candle_gaps", return_value=base_candles), \
-             patch("app.multi_bot_monitor.aggregate_candles", return_value=aggregated), \
-             patch("app.multi_bot_monitor.timeframe_to_seconds", return_value=60):
+             patch("app.monitor.candle_cache.fill_candle_gaps", return_value=base_candles), \
+             patch("app.monitor.candle_cache.aggregate_candles", return_value=aggregated), \
+             patch("app.monitor.candle_cache.timeframe_to_seconds", return_value=60):
             # Call the real method by using the original class method bound to monitor
             result = await MultiBotMonitor.get_candles_cached(monitor, "ETH-BTC", "THREE_MINUTE", 100)
 
@@ -433,8 +433,8 @@ class TestGetCandlesCached:
         exchange.get_candles = AsyncMock(side_effect=Exception("API timeout"))
         monitor = MultiBotMonitor(exchange=exchange)
 
-        with patch("app.multi_bot_monitor.SYNTHETIC_TIMEFRAMES", {}), \
-             patch("app.multi_bot_monitor.timeframe_to_seconds", return_value=300):
+        with patch("app.monitor.candle_cache.SYNTHETIC_TIMEFRAMES", {}), \
+             patch("app.monitor.candle_cache.timeframe_to_seconds", return_value=300):
             result = await monitor.get_candles_cached("ETH-BTC", "FIVE_MINUTE", 100)
 
         assert result == []
@@ -455,8 +455,8 @@ class TestGetCandlesCached:
 
         exchange.get_candles = AsyncMock(side_effect=slow_fetch)
 
-        with patch("app.multi_bot_monitor.fill_candle_gaps", return_value=candles), \
-             patch("app.multi_bot_monitor.timeframe_to_seconds", return_value=300):
+        with patch("app.monitor.candle_cache.fill_candle_gaps", return_value=candles), \
+             patch("app.monitor.candle_cache.timeframe_to_seconds", return_value=300):
             results = await asyncio.gather(*[
                 monitor.get_candles_cached("ETH-BTC", "FIVE_MINUTE", 100)
                 for _ in range(5)
@@ -479,8 +479,8 @@ class TestGetCandlesCached:
 
         exchange.get_candles = AsyncMock(side_effect=slow_fetch)
 
-        with patch("app.multi_bot_monitor.fill_candle_gaps", return_value=candles), \
-             patch("app.multi_bot_monitor.timeframe_to_seconds", return_value=300):
+        with patch("app.monitor.candle_cache.fill_candle_gaps", return_value=candles), \
+             patch("app.monitor.candle_cache.timeframe_to_seconds", return_value=300):
             await asyncio.gather(
                 monitor.get_candles_cached("ETH-BTC", "FIVE_MINUTE", 100),
                 monitor.get_candles_cached("ADA-BTC", "FIVE_MINUTE", 100),
@@ -503,7 +503,7 @@ class TestProcessBot:
         bot = _make_bot(strategy_type="bull_flag")
 
         with patch(
-            "app.multi_bot_monitor._process_bull_flag_bot",
+            "app.monitor.bot_runner._process_bull_flag_bot",
             new_callable=AsyncMock,
             return_value={"scanned": 5},
         ) as mock_bf:
@@ -527,10 +527,10 @@ class TestProcessBot:
         db_session.execute = AsyncMock(return_value=mock_result)
 
         with patch(
-            "app.multi_bot_monitor.StrategyRegistry.get_strategy",
+            "app.monitor.bot_runner.StrategyRegistry.get_strategy",
             return_value=mock_strategy,
         ), patch(
-            "app.multi_bot_monitor._process_bot_batch",
+            "app.monitor.bot_runner._process_bot_batch",
             new_callable=AsyncMock,
             return_value={"ETH-BTC": {}, "SOL-BTC": {}},
         ) as mock_batch:
@@ -552,10 +552,10 @@ class TestProcessBot:
         db_session.execute = AsyncMock(return_value=mock_result)
 
         with patch(
-            "app.multi_bot_monitor.StrategyRegistry.get_strategy",
+            "app.monitor.bot_runner.StrategyRegistry.get_strategy",
             return_value=mock_strategy,
         ), patch(
-            "app.multi_bot_monitor._process_bot_pair",
+            "app.monitor.bot_runner._process_bot_pair",
             new_callable=AsyncMock,
             return_value={"action": "none"},
         ) as mock_pair, patch(
@@ -586,14 +586,14 @@ class TestProcessBot:
             return {"action": "none", "pair": product_id}
 
         with patch(
-            "app.multi_bot_monitor.StrategyRegistry.get_strategy",
+            "app.monitor.bot_runner.StrategyRegistry.get_strategy",
             return_value=mock_strategy,
         ), patch(
-            "app.multi_bot_monitor.get_available_trading_products",
+            "app.monitor.scannable_pairs.get_available_trading_products",
             new_callable=AsyncMock,
             return_value=set(product_ids),
         ), patch(
-            "app.multi_bot_monitor._process_bot_pair",
+            "app.monitor.bot_runner._process_bot_pair",
             side_effect=fake_pair,
         ), patch(
             "app.multi_bot_monitor.asyncio.sleep",
@@ -624,10 +624,10 @@ class TestProcessBot:
         mock_strategy = MagicMock(spec=[])
 
         with patch(
-            "app.multi_bot_monitor.StrategyRegistry.get_strategy",
+            "app.monitor.bot_runner.StrategyRegistry.get_strategy",
             return_value=mock_strategy,
         ), patch(
-            "app.multi_bot_monitor._process_bot_pair",
+            "app.monitor.bot_runner._process_bot_pair",
             new_callable=AsyncMock,
             return_value={"action": "none"},
         ) as mock_pair, patch(
@@ -675,14 +675,14 @@ class TestProcessBot:
             return {"action": "none", "pair": product_id}
 
         with patch(
-            "app.multi_bot_monitor.StrategyRegistry.get_strategy",
+            "app.monitor.bot_runner.StrategyRegistry.get_strategy",
             return_value=mock_strategy,
         ), patch(
-            "app.multi_bot_monitor.get_available_trading_products",
+            "app.monitor.scannable_pairs.get_available_trading_products",
             new_callable=AsyncMock,
             return_value={"AAVE-USD", "SOL-USD"},
         ), patch(
-            "app.multi_bot_monitor._process_bot_pair",
+            "app.monitor.bot_runner._process_bot_pair",
             side_effect=fake_pair,
         ), patch(
             "app.multi_bot_monitor.asyncio.sleep",
@@ -720,14 +720,14 @@ class TestProcessBot:
             return {"action": "none", "pair": product_id}
 
         with patch(
-            "app.multi_bot_monitor.StrategyRegistry.get_strategy",
+            "app.monitor.bot_runner.StrategyRegistry.get_strategy",
             return_value=mock_strategy,
         ), patch(
-            "app.multi_bot_monitor.get_available_trading_products",
+            "app.monitor.scannable_pairs.get_available_trading_products",
             new_callable=AsyncMock,
             return_value={"AAVE-USD"},
         ), patch(
-            "app.multi_bot_monitor._process_bot_pair",
+            "app.monitor.bot_runner._process_bot_pair",
             side_effect=fake_pair,
         ), patch(
             "app.multi_bot_monitor.asyncio.sleep",
@@ -771,10 +771,10 @@ class TestProcessBot:
         mock_strategy = MagicMock(spec=[])  # no batch method
 
         with patch(
-            "app.multi_bot_monitor.StrategyRegistry.get_strategy",
+            "app.monitor.bot_runner.StrategyRegistry.get_strategy",
             return_value=mock_strategy,
         ), patch(
-            "app.multi_bot_monitor._process_bot_pair",
+            "app.monitor.bot_runner._process_bot_pair",
             new_callable=AsyncMock,
             return_value={"action": "hold"},
         ) as mock_pair, patch(
@@ -938,8 +938,8 @@ class TestConcurrentPairProcessing:
             call_order.append(product_id)
             return {"action": "none", "pair": product_id}
 
-        with patch("app.multi_bot_monitor.StrategyRegistry.get_strategy", return_value=mock_strategy), \
-             patch("app.multi_bot_monitor._process_bot_pair", side_effect=fake_pair), \
+        with patch("app.monitor.bot_runner.StrategyRegistry.get_strategy", return_value=mock_strategy), \
+             patch("app.monitor.bot_runner._process_bot_pair", side_effect=fake_pair), \
              patch("app.multi_bot_monitor.asyncio.sleep", new_callable=AsyncMock), \
              patch("app.multi_bot_monitor.async_session_maker") as mock_session_maker:
             # Each pair call to async_session_maker yields a usable session context manager
@@ -988,9 +988,9 @@ class TestConcurrentPairProcessing:
 
         # Patch constant to 0 so asyncio.sleep(0) is used in _process_pair_task,
         # which is a real yield and allows other tasks to interleave.
-        with patch("app.multi_bot_monitor.StrategyRegistry.get_strategy", return_value=mock_strategy), \
-             patch("app.multi_bot_monitor._process_bot_pair", side_effect=fake_pair), \
-             patch("app.multi_bot_monitor.compute_pair_processing_delay", return_value=0), \
+        with patch("app.monitor.bot_runner.StrategyRegistry.get_strategy", return_value=mock_strategy), \
+             patch("app.monitor.bot_runner._process_bot_pair", side_effect=fake_pair), \
+             patch("app.monitor.bot_runner.compute_pair_processing_delay", return_value=0), \
              patch("app.multi_bot_monitor.async_session_maker") as mock_session_maker:
             mock_session_maker.return_value.__aenter__ = AsyncMock(return_value=db_session)
             mock_session_maker.return_value.__aexit__ = AsyncMock(return_value=False)
@@ -1025,8 +1025,8 @@ class TestConcurrentPairProcessing:
                 raise ValueError("simulated API failure")
             return {"action": "none", "pair": product_id}
 
-        with patch("app.multi_bot_monitor.StrategyRegistry.get_strategy", return_value=mock_strategy), \
-             patch("app.multi_bot_monitor._process_bot_pair", side_effect=fake_pair), \
+        with patch("app.monitor.bot_runner.StrategyRegistry.get_strategy", return_value=mock_strategy), \
+             patch("app.monitor.bot_runner._process_bot_pair", side_effect=fake_pair), \
              patch("app.multi_bot_monitor.asyncio.sleep", new_callable=AsyncMock), \
              patch("app.multi_bot_monitor.async_session_maker") as mock_session_maker:
             mock_session_maker.return_value.__aenter__ = AsyncMock(return_value=db_session)
@@ -1061,9 +1061,9 @@ class TestConcurrentPairProcessing:
                 await hang_event.wait()  # never set — hangs forever
             return {"action": "none", "pair": product_id}
 
-        with patch("app.multi_bot_monitor.PAIR_TASK_TIMEOUT_SECONDS", 0.5), \
-             patch("app.multi_bot_monitor.StrategyRegistry.get_strategy", return_value=mock_strategy), \
-             patch("app.multi_bot_monitor._process_bot_pair", side_effect=fake_pair), \
+        with patch("app.monitor.bot_runner.PAIR_TASK_TIMEOUT_SECONDS", 0.5), \
+             patch("app.monitor.bot_runner.StrategyRegistry.get_strategy", return_value=mock_strategy), \
+             patch("app.monitor.bot_runner._process_bot_pair", side_effect=fake_pair), \
              patch("app.multi_bot_monitor.asyncio.sleep", new_callable=AsyncMock), \
              patch("app.multi_bot_monitor.async_session_maker") as mock_session_maker:
             mock_session_maker.return_value.__aenter__ = AsyncMock(return_value=db_session)
@@ -1518,6 +1518,7 @@ class TestMonitorLoop:
                 await real_sleep(delay)
 
         with patch("app.multi_bot_monitor.async_session_maker") as mock_sm, \
+             patch("app.monitor.bot_runner.async_session_maker") as mock_runner_sm, \
              patch("app.multi_bot_monitor.compute_dynamic_concurrency", return_value=(1, 1)), \
              patch("app.multi_bot_monitor.compute_bot_task_timeout", return_value=0.02), \
              patch.object(monitor, "get_active_bots", side_effect=_get_bots_then_stop), \
@@ -1525,6 +1526,7 @@ class TestMonitorLoop:
              patch.object(monitor, "process_bot", side_effect=_process_bot), \
              patch("app.multi_bot_monitor.asyncio.sleep", side_effect=_sleep):
             self._mock_session_maker(mock_sm, db_session)
+            self._mock_session_maker(mock_runner_sm, db_session)
             await monitor.monitor_loop()
 
         assert first.id in process_calls
@@ -1855,21 +1857,21 @@ class TestBotRebalancerUtil:
         mock_strategy = MagicMock(spec=[])
 
         with patch(
-            "app.multi_bot_monitor.StrategyRegistry.get_strategy",
+            "app.monitor.bot_runner.StrategyRegistry.get_strategy",
             return_value=mock_strategy,
         ), patch(
-            "app.multi_bot_monitor._process_bot_pair",
+            "app.monitor.bot_runner._process_bot_pair",
             new_callable=AsyncMock,
             return_value={"action": "none"},
         ), patch(
             "app.multi_bot_monitor.asyncio.sleep",
             new_callable=AsyncMock,
         ), patch(
-            "app.multi_bot_monitor.get_available_trading_products",
+            "app.monitor.scannable_pairs.get_available_trading_products",
             new_callable=AsyncMock,
             return_value={"ETH-USD"},
         ), patch(
-            "app.multi_bot_monitor.get_bot_rebalancer_group",
+            "app.monitor.scannable_pairs.get_bot_rebalancer_group",
             new_callable=AsyncMock,
             return_value=None,
         ):
@@ -1902,21 +1904,21 @@ class TestBotRebalancerUtil:
         mock_strategy = MagicMock(spec=[])
 
         with patch(
-            "app.multi_bot_monitor.StrategyRegistry.get_strategy",
+            "app.monitor.bot_runner.StrategyRegistry.get_strategy",
             return_value=mock_strategy,
         ), patch(
-            "app.multi_bot_monitor._process_bot_pair",
+            "app.monitor.bot_runner._process_bot_pair",
             new_callable=AsyncMock,
             return_value={"action": "none"},
         ), patch(
             "app.multi_bot_monitor.asyncio.sleep",
             new_callable=AsyncMock,
         ), patch(
-            "app.multi_bot_monitor.get_available_trading_products",
+            "app.monitor.scannable_pairs.get_available_trading_products",
             new_callable=AsyncMock,
             return_value={"ETH-USD"},
         ), patch(
-            "app.multi_bot_monitor.get_bot_rebalancer_group",
+            "app.monitor.scannable_pairs.get_bot_rebalancer_group",
             new_callable=AsyncMock,
             return_value=None,
         ):

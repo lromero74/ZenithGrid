@@ -443,9 +443,9 @@ class TestExecuteLimitSell:
     """Tests for StrategyTradingEngine.execute_limit_sell()"""
 
     @pytest.mark.asyncio
-    @patch("app.trading_engine_v2.sell_executor")
+    @patch("app.trading_engine_v2.sell_executor_limit")
     async def test_execute_limit_sell_delegates(self, mock_se, engine):
-        """Happy path: execute_limit_sell delegates to sell_executor module."""
+        """Happy path: execute_limit_sell delegates to sell_executor_limit module."""
         mock_pending = MagicMock()
         mock_se.execute_limit_sell = AsyncMock(return_value=mock_pending)
 
@@ -634,7 +634,7 @@ class TestErrorPropagation:
             )
 
     @pytest.mark.asyncio
-    @patch("app.trading_engine_v2.sell_executor")
+    @patch("app.trading_engine_v2.sell_executor_limit")
     async def test_execute_limit_sell_error_propagates(self, mock_se, engine):
         """Failure: exchange error from execute_limit_sell propagates."""
         mock_se.execute_limit_sell = AsyncMock(
@@ -683,7 +683,7 @@ class TestAdditionalDelegationEdgeCases:
         assert call_args[9] == signal  # signal_data is 10th positional arg
 
     @pytest.mark.asyncio
-    @patch("app.trading_engine_v2.sell_executor")
+    @patch("app.trading_engine_v2.sell_executor_limit")
     async def test_execute_limit_sell_with_signal_data(self, mock_se, engine):
         """Edge case: signal_data is forwarded to execute_limit_sell."""
         mock_pending = MagicMock()
