@@ -28,10 +28,9 @@ from fastapi.responses import FileResponse
 from app.coinbase_unified_client import CoinbaseClient
 from app.config import settings, AI_PROVIDER_BILLING_URLS
 from app.database import get_db, get_pool_capacity_snapshot
-from app.encryption import decrypt_value, is_encrypted
-from app.exchange_clients.factory import create_exchange_client, ExchangeClientConfig, CoinbaseCredentials
-from app.models import Account, MarketData, Position, Signal, Trade, User
+from app.models import MarketData, Position, Signal, Trade, User
 from app.multi_bot_monitor import MultiBotMonitor
+from app.services.coinbase_resolver import resolve_user_coinbase_client
 from app.auth.dependencies import get_current_user, require_permission, require_superuser, Perm
 from app.performance_metrics import get_performance_snapshot, record_client_timings
 from app.services.brand_service import get_brand, get_brand_images_dir
@@ -441,55 +440,13 @@ async def get_coinbase(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> CoinbaseClient:
+    """Coinbase client for the user's active real CEX account (own or shared).
+
+    Shared memberships included: status/dashboard are read-only surfaces.
+    Paper accounts excluded (no real API credentials — previously a default
+    paper account shadowed the real one here and 503'd).
     """
-    Get Coinbase client for the authenticated user's active CEX account.
-    """
-    # Get user's active CEX account (own or shared via membership)
-    from app.services.account_access import accessible_accounts_filter
-    result = await db.execute(
-        select(Account).where(
-            accessible_accounts_filter(current_user.id),
-            Account.type == "cex",
-            Account.is_active.is_(True),
-        ).order_by(Account.is_default.desc(), Account.created_at)
-        .limit(1)
-    )
-    account = result.scalar_one_or_none()
-
-    if not account:
-        raise HTTPException(
-            status_code=503,
-            detail="No Coinbase account configured. Please add your API credentials in Settings."
-        )
-
-    if not account.api_key_name or not account.api_private_key:
-        raise HTTPException(
-            status_code=503,
-            detail="Coinbase account missing API credentials. Please update in Settings."
-        )
-
-    # Decrypt private key if encrypted
-    private_key = account.api_private_key
-    if private_key and is_encrypted(private_key):
-        private_key = decrypt_value(private_key)
-
-    # Create and return the client
-    client = create_exchange_client(ExchangeClientConfig(
-        exchange_type="cex",
-        coinbase=CoinbaseCredentials(
-            key_name=account.api_key_name,
-            private_key=private_key,
-            account_id=account.id,  # scope cache/positions to this account
-        ),
-    ))
-
-    if not client:
-        raise HTTPException(
-            status_code=503,
-            detail="Failed to create Coinbase client. Please check your API credentials."
-        )
-
-    return client
+    return await resolve_user_coinbase_client(db, current_user.id, include_shared=True)
 
 
 def get_price_monitor() -> MultiBotMonitor:
