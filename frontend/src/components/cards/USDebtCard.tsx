@@ -11,6 +11,7 @@ import { InfoTooltip } from './InfoTooltip'
 import { CardLoading, CardError } from './CardStates'
 import { formatDebt, resolveDistinctDebtMilestones, formatDebtCountdown } from '../../utils/marketSentiment'
 import type { USDebtResponse } from '../../types'
+import { formatShortDate } from '../../utils/dateFormat'
 
 interface USDebtCardProps {
   usDebtData: USDebtResponse | undefined
@@ -127,7 +128,7 @@ function USDebtCardInner({ usDebtData, isError, onShowHistory }: USDebtCardProps
                         {formatDebtCountdown(m1T.secondsUntil)}
                       </span>
                       <span className="text-[10px] text-slate-500 ml-2">
-                        {m1T.estimatedDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}
+                        {formatShortDate(m1T.estimatedDate)}
                       </span>
                     </div>
                   </div>
@@ -140,7 +141,7 @@ function USDebtCardInner({ usDebtData, isError, onShowHistory }: USDebtCardProps
                         {formatDebtCountdown(m5T.secondsUntil)}
                       </span>
                       <span className="text-[10px] text-slate-500 ml-2">
-                        {m5T.estimatedDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}
+                        {formatShortDate(m5T.estimatedDate)}
                       </span>
                     </div>
                   </div>

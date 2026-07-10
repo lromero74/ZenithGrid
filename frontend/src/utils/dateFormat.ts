@@ -132,3 +132,17 @@ export function formatDateTimeCompact(date: Date | string | number): string {
     timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone
   })
 }
+
+/**
+ * Short human date without time or timezone: "Nov 16, 2025".
+ * The shared implementation of the ad-hoc `toLocaleDateString(..., { month:
+ * 'short', day: 'numeric', year: 'numeric' })` pattern.
+ */
+export function formatShortDate(date: Date | string | number): string {
+  const d = date instanceof Date ? date : new Date(date)
+  return d.toLocaleDateString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+  })
+}

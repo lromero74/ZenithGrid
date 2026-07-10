@@ -7,9 +7,17 @@ import { AxiosError } from 'axios'
  * `any` cast: narrows `unknown` to an AxiosError before reading `.detail`, and
  * returns the supplied fallback for anything else.
  */
-export function getApiErrorMessage(err: unknown, fallback: string): string {
+export function getApiErrorMessage(
+  err: unknown,
+  fallback: string,
+  opts?: { includeErrorMessage?: boolean },
+): string {
   const detail = (err as AxiosError<{ detail?: string }>)?.response?.data?.detail
   if (typeof detail === 'string' && detail) return detail
+  if (opts?.includeErrorMessage) {
+    const message = (err as { message?: unknown } | null | undefined)?.message
+    if (typeof message === 'string' && message) return message
+  }
   return fallback
 }
 

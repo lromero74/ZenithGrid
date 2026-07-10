@@ -13,6 +13,7 @@ import { createChart, ColorType } from 'lightweight-charts'
 import type { IChartApi, ISeriesApi, Time } from 'lightweight-charts'
 import { api } from '../../services/api'
 import type { CandleData } from '../../utils/indicators/types'
+import { getApiErrorMessage } from '../../utils/apiError'
 
 interface PortfolioChartModalProps {
   asset: string
@@ -188,8 +189,7 @@ function PortfolioChartModal({ asset, onClose }: PortfolioChartModalProps) {
       } catch (err: unknown) {
         if (isCanceledRequest(err)) return
         console.error('Error fetching chart data:', err)
-        const e = err as { response?: { data?: { detail?: string } } }
-        setChartError(e.response?.data?.detail || 'Failed to load chart data')
+        setChartError(getApiErrorMessage(err, 'Failed to load chart data'))
       } finally {
         if (!cancelled) setChartLoading(false)
       }
