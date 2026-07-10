@@ -116,7 +116,8 @@ def _check_body(body_text: str) -> tuple[str, str] | None:
                 if match:
                     return (pattern_type, match.group(0)[:100])
     except Exception:
-        pass
+        # Decode failure silently skips detection for this body — leave a trace
+        logger.debug("URL-decode failed during intrusion scan; skipping decoded pass", exc_info=True)
 
     return None
 

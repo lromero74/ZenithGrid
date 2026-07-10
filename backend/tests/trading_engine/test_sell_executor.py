@@ -1666,3 +1666,114 @@ class TestCancelSafeSellFinalize:
         # Despite the cancellation, the close was booked.
         assert position.status == "closed"
         db.commit.assert_awaited()
+
+
+class TestCancelSafeShortSellFinalize:
+    """Watchdog-cancellation safety for the short-OPEN path: short entry defers
+    on an exhausted pair budget (it deploys new capital), and a cancel landing
+    after the sell order exists still books the short (no phantom-order gap)."""
+
+    @pytest.mark.asyncio
+    async def test_exhausted_pair_budget_defers_short_sell(self):
+        """Expired pair deadline → short entry raises 'deferred' BEFORE any
+        exchange call (same gate as market/limit buys — new capital deployment)."""
+        import asyncio
+
+        from app.trading_engine.cancel_safe import pair_deadline_ctx
+
+        db = _make_db()
+        exchange = _make_exchange()
+        tc = _make_trading_client()
+
+        loop = asyncio.get_running_loop()
+        token = pair_deadline_ctx.set(loop.time() + 1.0)  # < finalize reserve
+        try:
+            with pytest.raises(ValueError, match="deferred"):
+                await execute_sell_short(
+                    db=db,
+                    exchange=exchange,
+                    trading_client=tc,
+                    bot=_make_bot(),
+                    product_id="BTC-USD",
+                    position=_make_position(direction="short"),
+                    base_amount=0.5,
+                    current_price=50000.0,
+                    trade_type="initial",
+                )
+        finally:
+            pair_deadline_ctx.reset(token)
+
+        tc.sell.assert_not_awaited()
+        tc.sell_limit.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_cancel_after_short_sell_placed_still_books_trade(self):
+        """The money test: cancel mid fill-reconcile → the short open is still
+        booked (trade committed, short tracking updated), CancelledError still
+        propagates to the caller."""
+        import asyncio
+
+        db = _make_db()
+        exchange = _make_exchange()
+        tc = _make_trading_client()
+        bot = _make_bot()
+        position = _make_position(
+            direction="short",
+            short_entry_price=None,  # first short: opening the position
+            short_average_sell_price=None,
+            short_total_sold_base=None,
+            short_total_sold_quote=None,
+        )
+
+        sell_returned = asyncio.Event()
+
+        async def _sell(**_kwargs):
+            sell_returned.set()
+            return {
+                "success": True,
+                "success_response": {"order_id": "short-order-321"},
+                "error_response": {},
+            }
+
+        tc.sell = AsyncMock(side_effect=_sell)
+
+        async def _slow_get_order(_order_id):
+            await asyncio.sleep(0.05)  # cancellation lands during reconcile
+            return {
+                "filled_size": "0.5",
+                "filled_value": "25000.0",
+                "average_filled_price": "50000.0",
+                "total_fees": "12.5",
+            }
+
+        exchange.get_order = AsyncMock(side_effect=_slow_get_order)
+
+        with patch(
+            "app.order_validation.validate_order_size",
+            new_callable=AsyncMock,
+            return_value=(True, None),
+        ):
+            task = asyncio.create_task(execute_sell_short(
+                db=db,
+                exchange=exchange,
+                trading_client=tc,
+                bot=bot,
+                product_id="BTC-USD",
+                position=position,
+                base_amount=0.5,
+                current_price=50000.0,
+                trade_type="initial",
+            ))
+            await sell_returned.wait()
+            await asyncio.sleep(0)
+            task.cancel()  # pair/bot watchdog fires
+
+            with pytest.raises(asyncio.CancelledError):
+                await task
+
+        # Despite the cancellation, the short open was booked.
+        db.add.assert_called()
+        db.commit.assert_awaited()
+        assert position.short_entry_price == pytest.approx(50000.0)
+        assert position.short_total_sold_base == pytest.approx(0.5)
+        assert position.short_total_sold_quote == pytest.approx(25000.0)

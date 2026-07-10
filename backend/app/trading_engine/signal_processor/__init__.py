@@ -134,7 +134,7 @@ async def process_signal(
                 if mid > 0:
                     spread_pct = (best_ask - best_bid) / mid * 100
         except Exception:
-            pass
+            logger.debug(f"Spread calc failed for {product_id} (enrichment skipped)", exc_info=True)
 
         signal_data = await strategy.analyze_signal(
             candles, current_price, position=position, action_context=action_context,

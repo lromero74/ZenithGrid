@@ -449,3 +449,107 @@ class TestClearScannerLogs:
                 bot_id=bot.id, db=db_session, current_user=other
             )
         assert exc_info.value.status_code == 404
+
+
+# =============================================================================
+# Shared-account role enforcement (observer read-only, manager write)
+# =============================================================================
+
+
+class TestScannerLogWriteScope:
+    """Write endpoints must require manager access, not just accessible (observer) access."""
+
+    async def _setup_shared(self, db_session, role):
+        from app.models import Account
+        from app.models.sharing import AccountMembership
+
+        owner = _make_user()
+        member = User(
+            email=f"member-{role}-scan@example.com", hashed_password="hashed",
+            is_active=True, created_at=utcnow(),
+        )
+        db_session.add_all([owner, member])
+        await db_session.flush()
+
+        account = Account(
+            user_id=owner.id, name="SharedAcct", type="cex",
+            exchange="coinbase", is_active=True, is_default=True,
+        )
+        db_session.add(account)
+        await db_session.flush()
+
+        bot = await _make_bot(db_session, owner)
+        bot.account_id = account.id
+        await db_session.flush()
+
+        db_session.add(AccountMembership(
+            account_id=account.id, user_id=member.id, role=role,
+            invited_by_user_id=owner.id, expires_at=None,
+        ))
+        await db_session.flush()
+        return owner, member, bot
+
+    @pytest.mark.asyncio
+    async def test_observer_cannot_create_scanner_log(self, db_session):
+        """Security: read-only observer gets 404 on POST scanner-logs."""
+        from app.bot_routers.bot_scanner_logs_router import create_scanner_log
+        from app.bot_routers.schemas import ScannerLogCreate
+
+        _, observer, bot = await self._setup_shared(db_session, role="observer")
+        log_data = ScannerLogCreate(
+            product_id="BTC-USD", scan_type="volume_check",
+            decision="passed", reason="test",
+        )
+
+        with pytest.raises(HTTPException) as exc_info:
+            await create_scanner_log(
+                bot_id=bot.id, log_data=log_data, db=db_session, current_user=observer
+            )
+        assert exc_info.value.status_code == 404
+
+    @pytest.mark.asyncio
+    async def test_observer_cannot_clear_scanner_logs(self, db_session):
+        """Security: read-only observer gets 404 on DELETE scanner-logs."""
+        from app.bot_routers.bot_scanner_logs_router import clear_scanner_logs
+
+        _, observer, bot = await self._setup_shared(db_session, role="observer")
+        await _make_scanner_log(db_session, bot)
+
+        with pytest.raises(HTTPException) as exc_info:
+            await clear_scanner_logs(bot_id=bot.id, db=db_session, current_user=observer)
+        assert exc_info.value.status_code == 404
+
+    @pytest.mark.asyncio
+    async def test_observer_can_still_read_scanner_logs(self, db_session):
+        """Observer keeps read access to scanner logs on the shared account."""
+        from app.bot_routers.bot_scanner_logs_router import get_scanner_logs
+
+        _, observer, bot = await self._setup_shared(db_session, role="observer")
+        await _make_scanner_log(db_session, bot)
+
+        result = await get_scanner_logs(
+            bot_id=bot.id, limit=100, offset=0, db=db_session, current_user=observer
+        )
+        assert len(result) == 1
+
+    @pytest.mark.asyncio
+    async def test_manager_can_create_and_clear_scanner_logs(self, db_session):
+        """Manager member retains write access to scanner logs."""
+        from app.bot_routers.bot_scanner_logs_router import (
+            clear_scanner_logs, create_scanner_log,
+        )
+        from app.bot_routers.schemas import ScannerLogCreate
+
+        _, manager, bot = await self._setup_shared(db_session, role="manager")
+        log_data = ScannerLogCreate(
+            product_id="BTC-USD", scan_type="volume_check",
+            decision="passed", reason="test",
+        )
+
+        created = await create_scanner_log(
+            bot_id=bot.id, log_data=log_data, db=db_session, current_user=manager
+        )
+        assert created.bot_id == bot.id
+
+        result = await clear_scanner_logs(bot_id=bot.id, db=db_session, current_user=manager)
+        assert result["deleted"] == 1

@@ -476,8 +476,11 @@ async def get_generic_cex_portfolio(
             total_btc_value = equity / btc_usd_price if btc_usd_price > 0 else 0
             if portfolio_holdings:
                 portfolio_holdings[0]["unrealized_pnl_usd"] = unrealized
-    except Exception:
+    except (AttributeError, NotImplementedError):
         pass  # not all adapters have get_equity
+    except Exception as e:
+        # An adapter that HAS get_equity failing is a real valuation problem
+        logger.warning(f"get_equity failed for account {account.id}: {e}")
 
     # Calculate percentages
     for holding in portfolio_holdings:

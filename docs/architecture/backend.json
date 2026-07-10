@@ -38,7 +38,17 @@
     {
       "file": "routers/auth_router.py",
       "prefix": "/api/auth",
-      "purpose": "Thin aggregator that includes all auth sub-routers (auth_routers package)"
+      "purpose": "Pure aggregator that includes all auth sub-routers (auth_routers package); no re-export shim (the module holds only the APIRouter and its include_router calls)."
+    },
+    {
+      "file": "routers/automation_router.py",
+      "prefix": "/api/automation",
+      "purpose": "CRUD endpoints for AutomationRule rows plus a manual trigger endpoint; scoped via manager_account_ids so shared-account managers can administer automation rules alongside the owner."
+    },
+    {
+      "file": "routers/telegram_router.py",
+      "prefix": "/api/telegram",
+      "purpose": "Per-user Telegram notification settings CRUD and the unauthenticated Telegram webhook endpoint for bot commands; delegates business logic to services.telegram_service."
     },
     {
       "file": "routers/blacklist_router.py",
@@ -320,7 +330,7 @@
       },
       {
         "file": "auth_routers/helpers.py",
-        "purpose": "Shared helpers: password hashing, JWT creation, device trust, IP geolocation via ip-api.com (city/region/country per login event), MFA login completion"
+        "purpose": "Shared helpers: JWT creation, device trust, IP geolocation via ip-api.com (city/region/country per login event), MFA login completion. Password hashing/verification and get_user_by_email moved to services/auth_helpers.py so service-layer code (e.g. admin_bootstrap) does not import upward into the routers layer."
       },
       {
         "file": "auth_routers/rate_limiters.py",
@@ -1308,7 +1318,7 @@
     },
     {
       "file": "services/account_responses.py",
-      "purpose": "Shared response schemas and builders for account endpoints: RebalanceSettingsResponse pydantic DTO and build_rebalance_response(account) factory. Used by both accounts_query_router and accounts_mutation_router; extracted from accounts_query_router in Phase 5.3 so neither router has to reach into the other's private helpers.",
+      "purpose": "Shared response schemas and builders for account endpoints: RebalanceSettingsResponse pydantic DTO and build_rebalance_settings_response(account) factory (renamed from build_rebalance_response to avoid confusion with services.rebalance_service.build_rebalance_response, a distinct function computing full allocation/reserve math). Used by both accounts_query_router and accounts_mutation_router; extracted from accounts_query_router in Phase 5.3 so neither router has to reach into the other's private helpers.",
       "type": "infrastructure"
     },
     {
@@ -1332,8 +1342,13 @@
       "type": "infrastructure"
     },
     {
+      "file": "services/auth_helpers.py",
+      "purpose": "Password hashing/verification (bcrypt) and get_user_by_email(db, email). Lives in services (not app/auth_routers/) so service-layer code like admin_bootstrap can use it without importing upward into the routers layer. Extracted from auth_routers/helpers.py.",
+      "type": "infrastructure"
+    },
+    {
       "file": "services/admin_bootstrap.py",
-      "purpose": "Single shared implementation for creating the initial superuser account (Slice 2 of docs/PRPs/executable-licensing.md). create_admin_user(db, email, password, display_name=None, *, if_exists=\"raise\") -> User reuses auth_routers.helpers.hash_password() so bootstrapped admins hash with the same bcrypt scheme as normal login/registration. if_exists=\"return_existing\" marks an already-registered, unverified user email-verified and returns them instead of raising, making installer reruns idempotent. Consumed by two callers: setup.py's git-clone install path (via a venv-Python subprocess) and main.py's --create-admin CLI mode on the compiled app binary.",
+      "purpose": "Single shared implementation for creating the initial superuser account (Slice 2 of docs/PRPs/executable-licensing.md). create_admin_user(db, email, password, display_name=None, *, if_exists=\"raise\") -> User reuses services.auth_helpers.hash_password() so bootstrapped admins hash with the same bcrypt scheme as normal login/registration. if_exists=\"return_existing\" marks an already-registered, unverified user email-verified and returns them instead of raising, making installer reruns idempotent. Consumed by two callers: setup.py's git-clone install path (via a venv-Python subprocess) and main.py's --create-admin CLI mode on the compiled app binary.",
       "type": "infrastructure"
     },
     {
@@ -1522,6 +1537,11 @@
       "type": "logging"
     },
     {
+      "file": "services/limit_close_service.py",
+      "purpose": "Single source of truth for placing a limit SELL that closes a position. Shared by both the manual limit-close endpoint and the market-close auto-fallback that kicks in when a market is in Coinbase 'limit-only mode' (ahead of a delisting/suspension), where market orders are rejected.",
+      "type": "trading"
+    },
+    {
       "file": "services/limit_order_monitor.py",
       "purpose": "Monitors pending limit-close orders and updates positions on fill. v3.13.20: production check_all_pending_limit_orders() uses a session_maker-scoped read-poll-write path: snapshot pending position/order IDs in a short read session, close it, poll exchange order status outside any DB transaction, then reopen a short write session to apply fill/cancel updates. Legacy check_all_pending_limit_orders(db) remains for direct callers/tests. Groups positions by account so the exchange client is resolved once per account; bot display names for fill notifications are cached per monitor instance. v3.27.0 adds _check_post_only_reprice(pending_order, ticker): when a resting post-only limit order has not filled within the bot-config post_only_timeout_seconds window, cancels and reprices it at the current best bid/ask (execution_mode.passive_limit_price), incrementing PendingOrder.reprice_count up to post_only_max_reprices \u2014 the reprice never crosses the spread to become a taker order; once the cap is reached the order is left resting (or, for closes, may fall back per bot config). v3.33.17: scoped path polls get_order concurrently per account (ORDER_STATUS_POLL_CONCURRENCY, default 8) then applies fills sequentially; logs cycle n_orders/poll_ms/apply_ms. v3.33.18: serial legacy loop removed \u2014 bare db is BoundSessionMaker; metrics key MONITOR limit_order_cycle. v3.33.19: all paper checks use services.exchange_paper.exchange_is_paper (sync/async).",
       "type": "background"
@@ -1595,6 +1615,11 @@
       "file": "services/prop_guard_monitor.py",
       "purpose": "Background equity monitoring for prop firm accounts every 30s",
       "type": "background"
+    },
+    {
+      "file": "services/realmoney_audit.py",
+      "purpose": "Real-money order audit trail: every order placed against a real exchange account is recorded as one JSON line (what was bought/sold, amount, resulting order id, and which subsystem initiated it). Paper accounts never reach this code — only the real CoinbaseUnifiedClient calls record_order. Subsystem attribution rides a contextvar; each entry point (bot monitor, dust sweep, rebalancer, panic sell, manual ops) wraps its work in subsystem(...) and any order placed inside that scope is tagged accordingly. Written to backend/logs/real_money_trades.log (rotating) and also propagates to the normal app log/journald. Consumed by services.position_coin_audit for wallet-drift audit events.",
+      "type": "infrastructure"
     },
     {
       "file": "services/rebalance_monitor.py",
@@ -1720,6 +1745,11 @@
       "file": "services/speculative_weights_tuner.py",
       "purpose": "Pure-function auto-calibration algorithm for the speculative_signals component weights (v2.166.0). propose_weights(analysis) implements proportional-to-alpha with clamp-and-normalize using module constants LEARNING_RATE=0.3, MAX_WEIGHT_CHANGE_PER_CYCLE=5, WEIGHT_FLOOR=5, WEIGHT_CEILING=40, PROPOSAL_MIN_SAMPLE_SIZE=500, ALGORITHM_NAME='proportional-alpha-v1'. Helpers _normalize_to_sum() and _integer_round_preserving_sum() keep the proposed weight vector as integers summing to 100. No I/O \u2014 consumed by speculative_calibration_monitor._create_proposal.",
       "type": "trading"
+    },
+    {
+      "file": "services/telegram_service.py",
+      "purpose": "Telegram Bot API notification service. Subscribes to the event bus (ORDER_FILLED, POSITION_OPENED, POSITION_CLOSED, BOT_STARTED, BOT_STOPPED) and sends per-user Telegram messages via send_telegram_message(bot_token, chat_id, ...) when the user has TelegramSettings configured. Also handles bot commands received via the Telegram webhook (/status, /positions, /pnl, /start <bot_name>, /stop <bot_name>); start/stop commands delegate through services.bot_lifecycle so seasonality gates and running-time stats stay consistent with the HTTP/automation entry points. Backs routers/telegram_router.py.",
+      "type": "infrastructure"
     },
     {
       "file": "services/trading_leader.py",
@@ -2538,7 +2568,7 @@
     }
   ],
   "migrations": {
-    "count": 109,
+    "count": 113,
     "naming_pattern": "snake_case descriptive names (e.g., add_account_value_snapshots.py)",
     "directory": "backend/migrations/",
     "discovery": "Auto-discovered by update.py",
@@ -2649,10 +2679,14 @@
       "092_ai_team_runs.py",
       "093_fix_bots_id_sequence.py",
       "094_report_generation_status.py",
+      "095_add_trade_trigger_reason.py",
+      "096_add_decision_log_indexes.py",
       "add_perf_indexes_tier3.py",
       "set_fk_delete_policies.py",
       "097_add_alert_rules.py",
-      "099_add_position_execution_override.py"
+      "098_add_tp_condition_armed.py",
+      "099_add_position_execution_override.py",
+      "100_bots_seasonality_paused.py"
     ]
   },
   "deployment_tooling": {

@@ -165,8 +165,9 @@ async def get_eth_balance(request_func: Callable, auth_type: str, account_id: Op
                     balance = float(pos.get("available_to_trade_crypto", 0))
                     await api_cache.set(cache_key, balance, BALANCE_CACHE_TTL)
                     return balance
-        except Exception:
-            pass
+        except Exception as e:
+            # A failed lookup must not masquerade as a real zero balance silently
+            logger.warning(f"ETH balance lookup failed (returning 0.0): {e}")
         return 0.0
     else:
         # Use accounts for HMAC
