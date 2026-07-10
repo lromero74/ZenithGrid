@@ -475,3 +475,87 @@ class TestGetUnifiedDecisionLogs:
         assert len(result) == 2
         for log in result:
             assert log["product_id"] == "ETH-BTC"
+
+
+# =============================================================================
+# Shared-account role enforcement (observer read-only, manager write)
+# =============================================================================
+
+
+class TestAIBotLogWriteScope:
+    """POST /{bot_id}/logs must require manager access, not just accessible (observer) access."""
+
+    async def _setup_shared(self, db_session, role):
+        from fastapi import HTTPException  # noqa: F401 (parity with module imports)
+        from app.models import Account
+        from app.models.sharing import AccountMembership
+
+        owner = _make_user()
+        member = User(
+            email=f"member-{role}-ailog@example.com", hashed_password="hashed",
+            is_active=True, created_at=utcnow(),
+        )
+        db_session.add_all([owner, member])
+        await db_session.flush()
+
+        account = Account(
+            user_id=owner.id, name="SharedAcct", type="cex",
+            exchange="coinbase", is_active=True, is_default=True,
+        )
+        db_session.add(account)
+        await db_session.flush()
+
+        bot = await _make_bot(db_session, owner)
+        bot.account_id = account.id
+        await db_session.flush()
+
+        db_session.add(AccountMembership(
+            account_id=account.id, user_id=member.id, role=role,
+            invited_by_user_id=owner.id, expires_at=None,
+        ))
+        await db_session.flush()
+        return owner, member, bot
+
+    @pytest.mark.asyncio
+    async def test_observer_cannot_create_ai_log(self, db_session):
+        """Security: read-only observer gets 404 on POST logs."""
+        from fastapi import HTTPException
+
+        from app.bot_routers.bot_ai_logs_router import create_ai_bot_log
+        from app.bot_routers.schemas import AIBotLogCreate
+
+        _, observer, bot = await self._setup_shared(db_session, role="observer")
+        log_data = AIBotLogCreate(thinking="thoughts", decision="hold")
+
+        with pytest.raises(HTTPException) as exc_info:
+            await create_ai_bot_log(
+                bot_id=bot.id, log_data=log_data, db=db_session, current_user=observer
+            )
+        assert exc_info.value.status_code == 404
+
+    @pytest.mark.asyncio
+    async def test_observer_can_still_read_ai_logs(self, db_session):
+        """Observer keeps read access to AI logs on the shared account."""
+        from app.bot_routers.bot_ai_logs_router import get_ai_bot_logs
+
+        _, observer, bot = await self._setup_shared(db_session, role="observer")
+        await _make_ai_log(db_session, bot)
+
+        result = await get_ai_bot_logs(
+            bot_id=bot.id, limit=50, offset=0, db=db_session, current_user=observer
+        )
+        assert len(result) == 1
+
+    @pytest.mark.asyncio
+    async def test_manager_can_create_ai_log(self, db_session):
+        """Manager member retains write access to AI logs."""
+        from app.bot_routers.bot_ai_logs_router import create_ai_bot_log
+        from app.bot_routers.schemas import AIBotLogCreate
+
+        _, manager, bot = await self._setup_shared(db_session, role="manager")
+        log_data = AIBotLogCreate(thinking="thoughts", decision="buy")
+
+        created = await create_ai_bot_log(
+            bot_id=bot.id, log_data=log_data, db=db_session, current_user=manager
+        )
+        assert created.bot_id == bot.id

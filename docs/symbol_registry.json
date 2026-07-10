@@ -184,10 +184,7 @@
       "create_mfa_token",
       "create_refresh_token",
       "decode_device_trust_token",
-      "get_client_ip",
-      "get_user_by_email",
-      "hash_password",
-      "verify_password"
+      "get_client_ip"
     ]
   },
   "backend/app/auth_routers/mfa_email_router.py": {
@@ -2565,7 +2562,7 @@
   "backend/app/services/account_responses.py": {
     "classes": {},
     "functions": [
-      "build_rebalance_response"
+      "build_rebalance_settings_response"
     ]
   },
   "backend/app/services/account_service.py": {
@@ -2658,6 +2655,14 @@
       "fetch_article_content",
       "get_allowed_article_domains",
       "get_source_scrape_policy"
+    ]
+  },
+  "backend/app/services/auth_helpers.py": {
+    "classes": {},
+    "functions": [
+      "get_user_by_email",
+      "hash_password",
+      "verify_password"
     ]
   },
   "backend/app/services/auto_buy_monitor.py": {
@@ -3838,6 +3843,7 @@
       "_cmd_status",
       "_cmd_stop_bot",
       "_notify_user",
+      "_real_money_positions_clause",
       "delete_telegram_settings",
       "get_telegram_settings",
       "handle_telegram_command",

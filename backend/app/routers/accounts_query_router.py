@@ -32,7 +32,7 @@ from app.services.account_cache import (
     _TTL_REBALANCE_SECONDS,
     _TTL_REBALANCE_STATUS,
 )
-from app.services.account_responses import RebalanceSettingsResponse, build_rebalance_response
+from app.services.account_responses import RebalanceSettingsResponse, build_rebalance_settings_response
 from app.services.account_service import get_portfolio_for_account
 from app.services.account_value_summary_service import get_account_value_summary
 from app.services.exchange_service import get_coinbase_for_account
@@ -679,7 +679,7 @@ async def get_rebalance_settings(
     if not account:
         raise HTTPException(status_code=404, detail=f"Account {account_id} not found")
 
-    return build_rebalance_response(account)
+    return build_rebalance_settings_response(account)
 
 
 @router.get("/{account_id}/rebalance-status")

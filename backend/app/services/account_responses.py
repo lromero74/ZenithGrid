@@ -27,7 +27,7 @@ class RebalanceSettingsResponse(BaseModel):
     min_balance_usdt: float
 
 
-def build_rebalance_response(account: Account) -> RebalanceSettingsResponse:
+def build_rebalance_settings_response(account: Account) -> RebalanceSettingsResponse:
     """Build RebalanceSettingsResponse from an Account model instance."""
     return RebalanceSettingsResponse(
         enabled=account.rebalance_enabled or False,

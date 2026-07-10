@@ -7,7 +7,7 @@ this with raw sqlite3 + a separate bcrypt-hashing subprocess, which only
 worked against SQLite and never against a Postgres-backed install.
 """
 
-from app.auth_routers.helpers import get_user_by_email, hash_password
+from app.services.auth_helpers import get_user_by_email, hash_password
 from app.models import User
 from app.utils.timeutil import utcnow
 from sqlalchemy.ext.asyncio import AsyncSession

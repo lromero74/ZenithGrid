@@ -21,20 +21,11 @@ from app.auth.dependencies import require_permission, Perm
 from app.services.bot_lifecycle import (
     BotStartBlocked,
     activate_bot,
-    check_seasonality_allows_bot,  # re-export for existing imports/tests
     deactivate_bot,
 )
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
-
-# Back-compat: tests and callers may import from this module
-__all__ = [
-    "router",
-    "check_seasonality_allows_bot",
-    "start_bot",
-    "stop_bot",
-]
 
 
 @router.post("/{bot_id}/start")

@@ -16,7 +16,8 @@ from app.config import settings
 from app.database import get_db
 from app.models import EmailVerificationToken
 
-from app.auth_routers.helpers import get_client_ip, get_user_by_email, hash_password
+from app.auth_routers.helpers import get_client_ip
+from app.services.auth_helpers import get_user_by_email, hash_password
 from app.auth_routers.rate_limiters import (
     _check_forgot_pw_rate_limit,
     _is_forgot_pw_email_rate_limited,

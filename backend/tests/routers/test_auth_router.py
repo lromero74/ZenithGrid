@@ -1,5 +1,5 @@
 """
-Tests for backend/app/routers/auth_router.py
+Tests for the auth sub-routers under backend/app/auth_routers/
 
 Covers authentication endpoints: login, signup, token refresh,
 password change, email verification, MFA, rate limiting, and helper functions.
@@ -15,31 +15,31 @@ from app.models import (
     TrustedDevice,
     User,
 )
-from app.routers.auth_router import (
+from app.auth_routers.helpers import (
     _build_user_response,
+    _parse_device_name,
+    create_access_token,
+    create_device_trust_token,
+    create_mfa_token,
+    create_refresh_token,
+    decode_device_trust_token,
+)
+from app.services.auth_helpers import get_user_by_email, hash_password, verify_password
+from app.auth_routers.rate_limiters import (
     _check_forgot_pw_rate_limit,
     _check_mfa_rate_limit,
     _check_rate_limit,
     _check_resend_rate_limit,
     _check_signup_rate_limit,
     _is_forgot_pw_email_rate_limited,
-    _parse_device_name,
     _record_attempt,
     _record_forgot_pw_attempt,
     _record_forgot_pw_email_attempt,
     _record_mfa_attempt,
     _record_resend_attempt,
     _record_signup_attempt,
-    _validate_password_strength,
-    create_access_token,
-    create_device_trust_token,
-    create_mfa_token,
-    create_refresh_token,
-    decode_device_trust_token,
-    get_user_by_email,
-    hash_password,
-    verify_password,
 )
+from app.auth_routers.schemas import _validate_password_strength
 
 
 # =============================================================================
@@ -49,14 +49,14 @@ from app.routers.auth_router import (
 @pytest.fixture(autouse=True)
 def _clear_rate_limiters():
     """Clear all in-memory rate limiter dicts before each test."""
-    from app.routers import auth_router
-    auth_router._login_attempts.clear()
-    auth_router._login_attempts_by_username.clear()
-    auth_router._signup_attempts.clear()
-    auth_router._forgot_pw_attempts.clear()
-    auth_router._forgot_pw_by_email.clear()
-    auth_router._resend_attempts.clear()
-    auth_router._mfa_attempts.clear()
+    from app.auth_routers import rate_limiters as auth_rate_limiters
+    auth_rate_limiters._login_attempts.clear()
+    auth_rate_limiters._login_attempts_by_username.clear()
+    auth_rate_limiters._signup_attempts.clear()
+    auth_rate_limiters._forgot_pw_attempts.clear()
+    auth_rate_limiters._forgot_pw_by_email.clear()
+    auth_rate_limiters._resend_attempts.clear()
+    auth_rate_limiters._mfa_attempts.clear()
     yield
 
 
@@ -492,7 +492,8 @@ class TestLoginEndpoint:
     @pytest.mark.asyncio
     async def test_login_success_no_mfa(self, db_session):
         """Happy path: valid credentials return access and refresh tokens."""
-        from app.routers.auth_router import login, LoginRequest
+        from app.auth_routers.auth_core_router import login
+        from app.auth_routers.schemas import LoginRequest
 
         user = User(
             email="login@example.com",
@@ -523,7 +524,8 @@ class TestLoginEndpoint:
     async def test_login_wrong_password(self, db_session):
         """Failure: wrong password returns 401."""
         from fastapi import HTTPException
-        from app.routers.auth_router import login, LoginRequest
+        from app.auth_routers.auth_core_router import login
+        from app.auth_routers.schemas import LoginRequest
 
         user = User(
             email="wrongpw@example.com",
@@ -548,7 +550,8 @@ class TestLoginEndpoint:
     async def test_login_nonexistent_email(self, db_session):
         """Failure: non-existent email returns 401 with same message (no email enumeration)."""
         from fastapi import HTTPException
-        from app.routers.auth_router import login, LoginRequest
+        from app.auth_routers.auth_core_router import login
+        from app.auth_routers.schemas import LoginRequest
 
         request = LoginRequest(email="ghost@example.com", password="SomePass1")
         http_request = MagicMock()
@@ -564,7 +567,8 @@ class TestLoginEndpoint:
     async def test_login_inactive_user(self, db_session):
         """Failure: inactive user returns 403."""
         from fastapi import HTTPException
-        from app.routers.auth_router import login, LoginRequest
+        from app.auth_routers.auth_core_router import login
+        from app.auth_routers.schemas import LoginRequest
 
         user = User(
             email="disabled@example.com",
@@ -588,7 +592,8 @@ class TestLoginEndpoint:
     @pytest.mark.asyncio
     async def test_login_mfa_required(self, db_session):
         """Edge case: MFA-enabled user gets mfa_required=True instead of tokens."""
-        from app.routers.auth_router import login, LoginRequest
+        from app.auth_routers.auth_core_router import login
+        from app.auth_routers.schemas import LoginRequest
 
         user = User(
             email="mfauser@example.com",
@@ -645,7 +650,8 @@ class TestRefreshEndpoint:
     @pytest.mark.asyncio
     async def test_refresh_with_valid_token(self, db_session):
         """Happy path: valid refresh token returns new access token."""
-        from app.routers.auth_router import refresh_token, RefreshRequest
+        from app.auth_routers.auth_core_router import refresh_token
+        from app.auth_routers.schemas import RefreshRequest
 
         user = User(
             email="refresh@example.com",
@@ -672,7 +678,8 @@ class TestRefreshEndpoint:
     async def test_refresh_with_access_token_fails(self, db_session):
         """Failure: using an access token for refresh returns 401."""
         from fastapi import HTTPException
-        from app.routers.auth_router import refresh_token, RefreshRequest
+        from app.auth_routers.auth_core_router import refresh_token
+        from app.auth_routers.schemas import RefreshRequest
 
         user = User(
             email="refreshfail@example.com",
@@ -694,7 +701,8 @@ class TestRefreshEndpoint:
     async def test_refresh_with_inactive_user(self, db_session):
         """Failure: refresh for inactive user returns 403."""
         from fastapi import HTTPException
-        from app.routers.auth_router import refresh_token, RefreshRequest
+        from app.auth_routers.auth_core_router import refresh_token
+        from app.auth_routers.schemas import RefreshRequest
 
         user = User(
             email="refreshinactive@example.com",
@@ -743,7 +751,8 @@ class TestChangePasswordEndpoint:
     @pytest.mark.asyncio
     async def test_change_password_success(self, db_session):
         """Happy path: password is changed and sessions invalidated."""
-        from app.routers.auth_router import change_password, ChangePasswordRequest
+        from app.auth_routers.auth_core_router import change_password
+        from app.auth_routers.schemas import ChangePasswordRequest
 
         user = User(
             email="changepw@example.com",
@@ -769,7 +778,8 @@ class TestChangePasswordEndpoint:
     async def test_change_password_wrong_current(self, db_session):
         """Failure: wrong current password returns 400."""
         from fastapi import HTTPException
-        from app.routers.auth_router import change_password, ChangePasswordRequest
+        from app.auth_routers.auth_core_router import change_password
+        from app.auth_routers.schemas import ChangePasswordRequest
 
         user = User(
             email="changepwfail@example.com",
@@ -802,7 +812,8 @@ class TestRegisterEndpoint:
     @pytest.mark.asyncio
     async def test_register_as_superuser(self, db_session):
         """Happy path: superuser can register a new user."""
-        from app.routers.auth_router import register, RegisterRequest
+        from app.auth_routers.auth_core_router import register
+        from app.auth_routers.schemas import RegisterRequest
 
         admin = User(
             email="admin@example.com",
@@ -854,7 +865,8 @@ class TestRegisterEndpoint:
     async def test_register_duplicate_email(self, db_session):
         """Failure: duplicate email returns 400."""
         from fastapi import HTTPException
-        from app.routers.auth_router import register, RegisterRequest
+        from app.auth_routers.auth_core_router import register
+        from app.auth_routers.schemas import RegisterRequest
 
         admin = User(
             email="admin2@example.com",
@@ -894,7 +906,7 @@ class TestGetCurrentUserInfo:
     @pytest.mark.asyncio
     async def test_returns_current_user(self):
         """Happy path: returns the authenticated user info."""
-        from app.routers.auth_router import get_current_user_info
+        from app.auth_routers.auth_core_router import get_current_user_info
 
         user = MagicMock(spec=User)
         user.id = 1
@@ -925,7 +937,8 @@ class TestVerifyEmail:
     @pytest.mark.asyncio
     async def test_verify_email_success(self, db_session):
         """Happy path: valid token verifies the user's email."""
-        from app.routers.auth_router import verify_email, VerifyEmailRequest
+        from app.auth_routers.email_verify_router import verify_email
+        from app.auth_routers.schemas import VerifyEmailRequest
 
         user = User(
             email="verify@example.com",
@@ -954,7 +967,8 @@ class TestVerifyEmail:
     async def test_verify_email_invalid_token(self, db_session):
         """Failure: invalid token returns 400."""
         from fastapi import HTTPException
-        from app.routers.auth_router import verify_email, VerifyEmailRequest
+        from app.auth_routers.email_verify_router import verify_email
+        from app.auth_routers.schemas import VerifyEmailRequest
 
         request = VerifyEmailRequest(token="nonexistent-token")
         with pytest.raises(HTTPException) as exc_info:
@@ -965,7 +979,8 @@ class TestVerifyEmail:
     async def test_verify_email_expired_token(self, db_session):
         """Failure: expired token returns 400."""
         from fastapi import HTTPException
-        from app.routers.auth_router import verify_email, VerifyEmailRequest
+        from app.auth_routers.email_verify_router import verify_email
+        from app.auth_routers.schemas import VerifyEmailRequest
 
         user = User(
             email="expired@example.com",
@@ -996,7 +1011,8 @@ class TestVerifyEmail:
     async def test_verify_email_already_used_token(self, db_session):
         """Failure: already-used token returns 400."""
         from fastapi import HTTPException
-        from app.routers.auth_router import verify_email, VerifyEmailRequest
+        from app.auth_routers.email_verify_router import verify_email
+        from app.auth_routers.schemas import VerifyEmailRequest
 
         user = User(
             email="usedtoken@example.com",
@@ -1036,7 +1052,8 @@ class TestResetPassword:
     @pytest.mark.asyncio
     async def test_reset_password_success(self, db_session):
         """Happy path: valid reset token changes the password."""
-        from app.routers.auth_router import reset_password, ResetPasswordRequest
+        from app.auth_routers.password_router import reset_password
+        from app.auth_routers.schemas import ResetPasswordRequest
 
         user = User(
             email="reset@example.com",
@@ -1069,7 +1086,8 @@ class TestResetPassword:
     async def test_reset_password_invalid_token(self, db_session):
         """Failure: invalid token returns 400."""
         from fastapi import HTTPException
-        from app.routers.auth_router import reset_password, ResetPasswordRequest
+        from app.auth_routers.password_router import reset_password
+        from app.auth_routers.schemas import ResetPasswordRequest
 
         request = ResetPasswordRequest(token="nonexistent", new_password="NewPass1x")
         with pytest.raises(HTTPException) as exc_info:
@@ -1088,7 +1106,7 @@ class TestAcceptTerms:
     @pytest.mark.asyncio
     async def test_accept_terms_success(self, db_session):
         """Happy path: terms_accepted_at is set."""
-        from app.routers.auth_router import accept_terms
+        from app.auth_routers.preferences_router import accept_terms
 
         user = User(
             email="terms@example.com",
@@ -1119,7 +1137,7 @@ class TestLastSeenHistory:
     @pytest.mark.asyncio
     async def test_get_last_seen_history(self):
         """Happy path: returns current counts."""
-        from app.routers.auth_router import get_last_seen_history
+        from app.auth_routers.preferences_router import get_last_seen_history
 
         user = MagicMock(spec=User)
         user.last_seen_history_count = 10
@@ -1132,7 +1150,7 @@ class TestLastSeenHistory:
     @pytest.mark.asyncio
     async def test_get_last_seen_history_none_values(self):
         """Edge case: None values default to 0."""
-        from app.routers.auth_router import get_last_seen_history
+        from app.auth_routers.preferences_router import get_last_seen_history
 
         user = MagicMock(spec=User)
         user.last_seen_history_count = None
@@ -1145,10 +1163,8 @@ class TestLastSeenHistory:
     @pytest.mark.asyncio
     async def test_update_last_seen_history(self, db_session):
         """Happy path: updates counts and returns new values."""
-        from app.routers.auth_router import (
-            update_last_seen_history,
-            LastSeenHistoryRequest,
-        )
+        from app.auth_routers.preferences_router import update_last_seen_history
+        from app.auth_routers.schemas import LastSeenHistoryRequest
 
         user = User(
             email="prefs@example.com",
@@ -1182,7 +1198,8 @@ class TestSignupEndpoint:
     async def test_signup_disabled_returns_403(self, mock_settings, db_session):
         """Failure: signup returns 403 when public_signup_enabled=False."""
         from fastapi import HTTPException
-        from app.routers.auth_router import signup, RegisterRequest
+        from app.auth_routers.auth_core_router import signup
+        from app.auth_routers.schemas import RegisterRequest
 
         mock_settings.public_signup_enabled = False
 
@@ -1202,7 +1219,8 @@ class TestSignupEndpoint:
     async def test_signup_duplicate_email_returns_400(self, db_session):
         """Failure: duplicate email on signup returns 400."""
         from fastapi import HTTPException
-        from app.routers.auth_router import signup, RegisterRequest
+        from app.auth_routers.auth_core_router import signup
+        from app.auth_routers.schemas import RegisterRequest
 
         existing = User(
             email="dupe@example.com",
@@ -1235,10 +1253,11 @@ class TestForgotPassword:
     """Tests for POST /api/auth/forgot-password"""
 
     @pytest.mark.asyncio
-    @patch("app.routers.auth_router.send_password_reset_email", create=True)
+    @patch("app.services.email_service.send_password_reset_email")
     async def test_forgot_password_existing_user(self, mock_send, db_session):
         """Happy path: returns success and sends email for existing user."""
-        from app.routers.auth_router import forgot_password, ForgotPasswordRequest
+        from app.auth_routers.password_router import forgot_password
+        from app.auth_routers.schemas import ForgotPasswordRequest
 
         user = User(
             email="forgot@example.com",
@@ -1260,7 +1279,8 @@ class TestForgotPassword:
     @pytest.mark.asyncio
     async def test_forgot_password_nonexistent_user(self, db_session):
         """Edge case: returns same success message for non-existent user (no enumeration)."""
-        from app.routers.auth_router import forgot_password, ForgotPasswordRequest
+        from app.auth_routers.password_router import forgot_password
+        from app.auth_routers.schemas import ForgotPasswordRequest
 
         request = ForgotPasswordRequest(email="nobody@example.com")
         http_request = MagicMock()
@@ -1283,7 +1303,7 @@ class TestTrustedDevices:
     @pytest.mark.asyncio
     async def test_list_trusted_devices_empty(self, db_session):
         """Happy path: returns empty list when no devices."""
-        from app.routers.auth_router import list_trusted_devices
+        from app.auth_routers.device_trust_router import list_trusted_devices
 
         user = User(
             email="devices@example.com",
@@ -1300,7 +1320,7 @@ class TestTrustedDevices:
     @pytest.mark.asyncio
     async def test_list_trusted_devices_returns_active(self, db_session):
         """Happy path: returns non-expired devices."""
-        from app.routers.auth_router import list_trusted_devices
+        from app.auth_routers.device_trust_router import list_trusted_devices
 
         user = User(
             email="devicesactive@example.com",
@@ -1328,7 +1348,7 @@ class TestTrustedDevices:
     @pytest.mark.asyncio
     async def test_revoke_trusted_device(self, db_session):
         """Happy path: device is deleted."""
-        from app.routers.auth_router import revoke_trusted_device
+        from app.auth_routers.device_trust_router import revoke_trusted_device
 
         user = User(
             email="revoke@example.com",
@@ -1354,7 +1374,7 @@ class TestTrustedDevices:
     async def test_revoke_nonexistent_device_returns_404(self, db_session):
         """Failure: revoking non-existent device returns 404."""
         from fastapi import HTTPException
-        from app.routers.auth_router import revoke_trusted_device
+        from app.auth_routers.device_trust_router import revoke_trusted_device
 
         user = User(
             email="revoke404@example.com",
@@ -1372,7 +1392,7 @@ class TestTrustedDevices:
     @pytest.mark.asyncio
     async def test_revoke_all_trusted_devices(self, db_session):
         """Happy path: all devices are deleted."""
-        from app.routers.auth_router import revoke_all_trusted_devices
+        from app.auth_routers.device_trust_router import revoke_all_trusted_devices
 
         user = User(
             email="revokeall@example.com",
@@ -1407,7 +1427,8 @@ class TestMfaEmailEndpoints:
     @pytest.mark.asyncio
     async def test_enable_email_mfa_success(self, db_session):
         """Happy path: email MFA is enabled."""
-        from app.routers.auth_router import mfa_email_enable, MFAEmailEnableRequest
+        from app.auth_routers.mfa_email_router import mfa_email_enable
+        from app.auth_routers.schemas import MFAEmailEnableRequest
 
         user = User(
             email="mfaemail@example.com",
@@ -1428,7 +1449,8 @@ class TestMfaEmailEndpoints:
     async def test_enable_email_mfa_wrong_password(self, db_session):
         """Failure: wrong password returns 400."""
         from fastapi import HTTPException
-        from app.routers.auth_router import mfa_email_enable, MFAEmailEnableRequest
+        from app.auth_routers.mfa_email_router import mfa_email_enable
+        from app.auth_routers.schemas import MFAEmailEnableRequest
 
         user = User(
             email="mfaemail_wrongpw@example.com",
@@ -1450,7 +1472,8 @@ class TestMfaEmailEndpoints:
     async def test_enable_email_mfa_unverified_email(self, db_session):
         """Failure: unverified email returns 400."""
         from fastapi import HTTPException
-        from app.routers.auth_router import mfa_email_enable, MFAEmailEnableRequest
+        from app.auth_routers.mfa_email_router import mfa_email_enable
+        from app.auth_routers.schemas import MFAEmailEnableRequest
 
         user = User(
             email="unverified@example.com",
@@ -1473,7 +1496,8 @@ class TestMfaEmailEndpoints:
     async def test_disable_email_mfa_no_other_method(self, db_session):
         """Failure: cannot disable email MFA when it is the only method."""
         from fastapi import HTTPException
-        from app.routers.auth_router import mfa_email_disable, MFAEmailDisableRequest
+        from app.auth_routers.mfa_email_router import mfa_email_disable
+        from app.auth_routers.schemas import MFAEmailDisableRequest
 
         user = User(
             email="mfadisable_only@example.com",
@@ -1505,7 +1529,8 @@ class TestLoginLastLoginAtResilience:
     async def test_login_succeeds_when_last_login_commit_fails(self, db_session):
         """Happy path resilience: OperationalError on commit does not block login."""
         from sqlalchemy.exc import OperationalError
-        from app.routers.auth_router import login, LoginRequest
+        from app.auth_routers.auth_core_router import login
+        from app.auth_routers.schemas import LoginRequest
 
         user = User(
             email="resilient@example.com",
@@ -1566,7 +1591,8 @@ class TestLoginLastLoginAtResilience:
         """Edge case: user data is resolved BEFORE commit, so it survives rollback."""
         from unittest.mock import AsyncMock
         from sqlalchemy.exc import OperationalError
-        from app.routers.auth_router import login, LoginRequest
+        from app.auth_routers.auth_core_router import login
+        from app.auth_routers.schemas import LoginRequest
 
         user = User(
             email="preresolve@example.com",
@@ -1612,7 +1638,8 @@ class TestLoginLastLoginAtResilience:
     @pytest.mark.asyncio
     async def test_login_normal_commit_succeeds(self, db_session):
         """Control test: when commit succeeds, login works normally (no rollback)."""
-        from app.routers.auth_router import login, LoginRequest
+        from app.auth_routers.auth_core_router import login
+        from app.auth_routers.schemas import LoginRequest
 
         user = User(
             email="normalcommit@example.com",
