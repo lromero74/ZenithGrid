@@ -23,6 +23,7 @@ from app.trading_engine import order_logger
 from app.trading_engine.order_logger import OrderLogEntry
 from app.trading_engine import buy_executor
 from app.trading_engine import sell_executor
+from app.trading_engine import sell_executor_limit
 from app.trading_engine import signal_processor
 
 logger = logging.getLogger(__name__)
@@ -181,7 +182,7 @@ class StrategyTradingEngine:
         self, position: Position, base_amount: float, limit_price: float, signal_data: Optional[Dict[str, Any]] = None
     ) -> PendingOrder:
         """Delegate to sell_executor module"""
-        return await sell_executor.execute_limit_sell(
+        return await sell_executor_limit.execute_limit_sell(
             self.db,
             self.exchange,
             self.trading_client,

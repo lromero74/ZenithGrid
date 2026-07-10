@@ -476,8 +476,8 @@ async def _execute_buy_trade(
     Returns a result dict if a buy was executed (or failed), None should not happen
     since this is only called when should_buy is True.
     """
-    db, exchange, trading_client = ctx.db, ctx.exchange, ctx.trading_client
-    bot, product_id, current_price = ctx.bot, ctx.product_id, ctx.current_price
+    db, exchange = ctx.db, ctx.exchange
+    product_id, current_price = ctx.product_id, ctx.current_price
     # Get BTC/USD price for logging
     try:
         btc_usd_price = await exchange.get_btc_usd_price()
@@ -487,70 +487,13 @@ async def _execute_buy_trade(
     quote_formatted = format_with_usd(quote_amount, product_id, btc_usd_price)
     logger.info(f"  💰 BUY DECISION: will buy {quote_formatted} worth of {product_id}")
 
-    # Pre-validate order size against exchange minimums BEFORE creating position.
-    # This prevents a flood of failed positions when the budget is too thin
-    # (e.g., 15% of $12 split by 20 deals = $0.09, below Coinbase's $1 minimum).
-    is_valid, validation_error = await validate_order_size(
-        exchange, product_id, quote_amount=quote_amount,
-    )
-    if not is_valid:
-        logger.warning(f"  🚫 Order size pre-validation failed: {validation_error}")
-        # Log to indicator_logs so the user can see why buys are being skipped
-        await log_indicator_evaluation(
-            db=db,
-            bot_id=bot.id,
-            product_id=product_id,
-            phase="order_size_prevalidation",
-            conditions_met=False,
-            conditions_detail=[{
-                "type": "order_minimum",
-                "indicator": "quote_amount",
-                "operator": ">=",
-                "threshold": None,  # min is in validation_error string
-                "actual_value": quote_amount,
-                "result": False,
-                "reason": validation_error,
-            }],
-            indicators_snapshot=signal_data.get("indicators", {}),
-            current_price=current_price,
-        )
-        return {
-            "action": "hold",
-            "reason": f"Order size below exchange minimum: {validation_error}",
-            "signal": signal_data,
-        }
+    hold_result = await _prevalidate_buy_order(ctx, quote_amount, signal_data)
+    if hold_result is not None:
+        return hold_result
 
-    # Re-validate available balance just before order execution to guard
-    # against TOCTOU: a concurrent pair task for the same bot could have
-    # consumed part of the budget between _calculate_budget() and here.
-    quote_currency = get_quote_currency(product_id)
-    try:
-        balance_info = await exchange.get_balance(quote_currency)
-        fresh_available = float(balance_info.get("available", 0))
-        if fresh_available < quote_amount:
-            logger.warning(
-                f"  🚫 Budget TOCTOU guard: available {quote_currency} balance "
-                f"({fresh_available:.8f}) < quote_amount ({quote_amount:.8f}) — "
-                f"another pair task likely consumed the budget"
-            )
-            return {
-                "action": "hold",
-                "reason": f"Insufficient {quote_currency} balance at execution time "
-                          f"({fresh_available:.8f} < {quote_amount:.8f})",
-                "signal": signal_data,
-            }
-    except Exception as e:
-        # Fail CLOSED: if we can't verify the balance, hold rather than risk
-        # overdrawing the account.  Multiple concurrent pair tasks could all
-        # proceed with stale balance assumptions, collectively over-spending.
-        logger.warning(
-            f"  🚫 Budget TOCTOU guard: could not verify {quote_currency} balance ({e}) — holding"
-        )
-        return {
-            "action": "hold",
-            "reason": f"Balance verification failed for {quote_currency}: {e}",
-            "signal": signal_data,
-        }
+    hold_result = await _verify_buy_balance_toctou(ctx, quote_amount, signal_data)
+    if hold_result is not None:
+        return hold_result
 
     # Determine trade type
     is_new_position = position is None
@@ -575,135 +518,16 @@ async def _execute_buy_trade(
         # For new positions, we need to create position for the trade to reference
         # BUT we do it in a transaction that will rollback if trade fails
         if is_new_position:
-            logger.info("  📝 Creating position (will commit only if trade succeeds)...")
-
-            # Extract bull_flag pattern data if present (for pattern-based TP/SL)
-            pattern_data = None
-            indicators = signal_data.get("indicators", {}) if signal_data else {}
-            if indicators.get("bull_flag") == 1:
-                pattern_data = {
-                    "entry_price": indicators.get("bull_flag_entry"),
-                    "stop_loss": indicators.get("bull_flag_stop"),
-                    "take_profit_target": indicators.get("bull_flag_target"),
-                    "pattern_type": "bull_flag",
-                }
-                logger.info(
-                    f"  🎯 Bull flag pattern detected - using pattern targets:"
-                    f" SL={pattern_data['stop_loss']:.4f},"
-                    f" TP={pattern_data['take_profit_target']:.4f}"
-                )
-
-            position = await create_position(
-                db, exchange, bot, product_id, quote_balance, quote_amount, aggregate_value,
-                pattern_data=pattern_data,
-                direction=direction  # Pass direction to position
-            )
-            logger.info(f"  ✅ Position created: ID={position.id} direction={direction} (pending trade execution)")
-            await _commit_sqlite_live_position_before_order(db, exchange, position)
-
-        # Route perps bots to perps executor
-        if getattr(bot, 'market_type', 'spot') == 'perps':
-            perps_config = bot.strategy_config or {}
-            perps_leverage = perps_config.get("leverage", 1)
-            perps_margin = perps_config.get("margin_type", "CROSS")
-            perps_tp_pct = perps_config.get("default_tp_pct")
-            perps_sl_pct = perps_config.get("default_sl_pct")
-            perps_side = "SELL" if is_short else "BUY"
-
-            # Get the underlying CoinbaseClient from the exchange adapter
-            coinbase_client = getattr(exchange, '_client', None) or getattr(exchange, 'client', None)
-            if coinbase_client is None:
-                logger.error("Cannot get CoinbaseClient for perps order")
-                raise RuntimeError("Perps trading requires CoinbaseClient")
-
-            position, trade = await execute_perps_open(
-                db=db,
-                client=coinbase_client,
-                bot=bot,
-                product_id=product_id,
-                side=perps_side,
-                size_usdc=quote_amount,
-                current_price=current_price,
-                leverage=perps_leverage,
-                margin_type=perps_margin,
-                tp_pct=perps_tp_pct,
-                sl_pct=perps_sl_pct,
-                user_id=bot.user_id,
+            position = await _create_position_for_buy(
+                ctx, quote_balance, quote_amount, aggregate_value, signal_data, direction,
             )
 
-            if position is None:
-                raise RuntimeError("Perps order failed")
-
-            logger.info(f"  ✅ Perps position opened: #{position.id}")
-
-        # Execute the actual trade (direction-aware) — spot path
-        elif is_short:
-            # SHORT ORDER: Sell BTC for USD
-            # Calculate how much BTC to sell based on quote_amount (USD value)
-            base_amount = quote_amount / current_price
-            logger.info(
-                f"  📉 SHORT: Selling {base_amount:.8f} BTC"
-                f" (${quote_amount:.2f} worth) @ ${current_price:.2f}"
-            )
-
-            # Execute short order using existing sell infrastructure
-            # For base orders (trade_type="initial"), we execute market sell
-            # For safety orders, we check config for limit vs market.
-            # Carry the reason so the executed short trade records why it fired
-            # (mirrors the long path below).
-            short_signal_data = {**(signal_data or {}), "trigger_reason": buy_reason}
-            trade = await execute_sell_short(
-                db=db,
-                exchange=exchange,
-                trading_client=trading_client,
-                bot=bot,
-                product_id=product_id,
-                position=position,
-                base_amount=base_amount,
-                current_price=current_price,
-                trade_type=trade_type,
-                signal_data=short_signal_data,
-                commit_on_error=not is_new_position,
-            )
-        else:
-            # Slippage guard for market buy orders
-            buy_config = bot.strategy_config or {}
-            exec_key = "base_execution_type" if trade_type == "initial" else "dca_execution_type"
-            if buy_config.get(exec_key, "market") == "market" and buy_config.get("slippage_guard", False):
-                proceed, guard_reason = await check_buy_slippage(
-                    exchange, product_id, quote_amount, buy_config
-                )
-                if not proceed:
-                    logger.warning(f"  🛡️ Slippage guard blocked buy: {guard_reason}")
-                    if is_new_position and position:
-                        position.status = "failed"
-                        position.last_error_message = f"Slippage guard: {guard_reason}"
-                        position.last_error_timestamp = utcnow()
-                        position.closed_at = utcnow()
-                        await db.commit()
-                    return {
-                        "action": "hold",
-                        "reason": f"Slippage guard: {guard_reason}",
-                        "signal": signal_data,
-                    }
-
-            # LONG ORDER: Buy BTC with USD (existing logic). Carry the buy reason
-            # into signal_data so the executed trade records why it fired
-            # (entry signal for a base order, price-deviation for a safety order).
-            buy_signal_data = {**(signal_data or {}), "trigger_reason": buy_reason}
-            trade = await execute_buy(
-                db=db,
-                exchange=exchange,
-                trading_client=trading_client,
-                bot=bot,
-                product_id=product_id,
-                position=position,
-                quote_amount=quote_amount,
-                current_price=current_price,
-                trade_type=trade_type,
-                signal_data=buy_signal_data,
-                commit_on_error=not is_new_position,  # Don't commit errors for base orders
-            )
+        trade, position, early_result = await _dispatch_buy_order(
+            ctx, position, quote_amount, signal_data, buy_reason,
+            trade_type=trade_type, is_new_position=is_new_position, is_short=is_short,
+        )
+        if early_result is not None:
+            return early_result
 
         if trade is None:
             # Limit order was placed instead
@@ -743,3 +567,243 @@ async def _execute_buy_trade(
     )
 
     return {"action": "buy", "reason": buy_reason, "signal": signal_data, "trade": trade, "position": position}
+
+
+async def _prevalidate_buy_order(
+    ctx: TradeContext, quote_amount: float, signal_data: Dict[str, Any],
+) -> Optional[Dict[str, Any]]:
+    """Pre-validate order size against exchange minimums BEFORE creating position.
+
+    This prevents a flood of failed positions when the budget is too thin
+    (e.g., 15% of $12 split by 20 deals = $0.09, below Coinbase's $1 minimum).
+    Returns a "hold" result dict when validation fails, else None.
+    """
+    db, exchange = ctx.db, ctx.exchange
+    bot, product_id, current_price = ctx.bot, ctx.product_id, ctx.current_price
+    is_valid, validation_error = await validate_order_size(
+        exchange, product_id, quote_amount=quote_amount,
+    )
+    if not is_valid:
+        logger.warning(f"  🚫 Order size pre-validation failed: {validation_error}")
+        # Log to indicator_logs so the user can see why buys are being skipped
+        await log_indicator_evaluation(
+            db=db,
+            bot_id=bot.id,
+            product_id=product_id,
+            phase="order_size_prevalidation",
+            conditions_met=False,
+            conditions_detail=[{
+                "type": "order_minimum",
+                "indicator": "quote_amount",
+                "operator": ">=",
+                "threshold": None,  # min is in validation_error string
+                "actual_value": quote_amount,
+                "result": False,
+                "reason": validation_error,
+            }],
+            indicators_snapshot=signal_data.get("indicators", {}),
+            current_price=current_price,
+        )
+        return {
+            "action": "hold",
+            "reason": f"Order size below exchange minimum: {validation_error}",
+            "signal": signal_data,
+        }
+    return None
+
+
+async def _verify_buy_balance_toctou(
+    ctx: TradeContext, quote_amount: float, signal_data: Dict[str, Any],
+) -> Optional[Dict[str, Any]]:
+    """Re-validate available balance just before order execution to guard
+    against TOCTOU: a concurrent pair task for the same bot could have
+    consumed part of the budget between _calculate_budget() and here.
+
+    Returns a "hold" result dict when the balance is short/unverifiable, else None.
+    """
+    exchange, product_id = ctx.exchange, ctx.product_id
+    quote_currency = get_quote_currency(product_id)
+    try:
+        balance_info = await exchange.get_balance(quote_currency)
+        fresh_available = float(balance_info.get("available", 0))
+        if fresh_available < quote_amount:
+            logger.warning(
+                f"  🚫 Budget TOCTOU guard: available {quote_currency} balance "
+                f"({fresh_available:.8f}) < quote_amount ({quote_amount:.8f}) — "
+                f"another pair task likely consumed the budget"
+            )
+            return {
+                "action": "hold",
+                "reason": f"Insufficient {quote_currency} balance at execution time "
+                          f"({fresh_available:.8f} < {quote_amount:.8f})",
+                "signal": signal_data,
+            }
+    except Exception as e:
+        # Fail CLOSED: if we can't verify the balance, hold rather than risk
+        # overdrawing the account.  Multiple concurrent pair tasks could all
+        # proceed with stale balance assumptions, collectively over-spending.
+        logger.warning(
+            f"  🚫 Budget TOCTOU guard: could not verify {quote_currency} balance ({e}) — holding"
+        )
+        return {
+            "action": "hold",
+            "reason": f"Balance verification failed for {quote_currency}: {e}",
+            "signal": signal_data,
+        }
+    return None
+
+
+async def _create_position_for_buy(
+    ctx: TradeContext, quote_balance: float, quote_amount: float,
+    aggregate_value: Optional[float], signal_data: Dict[str, Any], direction: str,
+) -> Position:
+    """Create the Position row a new-position buy will reference.
+
+    Committed only if the trade succeeds (the caller marks it failed otherwise).
+    Extracts bull_flag pattern data if present (for pattern-based TP/SL).
+    """
+    db, exchange, bot, product_id = ctx.db, ctx.exchange, ctx.bot, ctx.product_id
+    logger.info("  📝 Creating position (will commit only if trade succeeds)...")
+
+    pattern_data = None
+    indicators = signal_data.get("indicators", {}) if signal_data else {}
+    if indicators.get("bull_flag") == 1:
+        pattern_data = {
+            "entry_price": indicators.get("bull_flag_entry"),
+            "stop_loss": indicators.get("bull_flag_stop"),
+            "take_profit_target": indicators.get("bull_flag_target"),
+            "pattern_type": "bull_flag",
+        }
+        logger.info(
+            f"  🎯 Bull flag pattern detected - using pattern targets:"
+            f" SL={pattern_data['stop_loss']:.4f},"
+            f" TP={pattern_data['take_profit_target']:.4f}"
+        )
+
+    position = await create_position(
+        db, exchange, bot, product_id, quote_balance, quote_amount, aggregate_value,
+        pattern_data=pattern_data,
+        direction=direction  # Pass direction to position
+    )
+    logger.info(f"  ✅ Position created: ID={position.id} direction={direction} (pending trade execution)")
+    await _commit_sqlite_live_position_before_order(db, exchange, position)
+    return position
+
+
+async def _dispatch_buy_order(
+    ctx: TradeContext, position: Position, quote_amount: float,
+    signal_data: Dict[str, Any], buy_reason: str,
+    *, trade_type: str, is_new_position: bool, is_short: bool,
+):
+    """Route the order to the right executor: perps, short (sell-to-open), or long buy.
+
+    Returns (trade, early_result). early_result is a non-None "hold" dict only
+    when the slippage guard blocked the buy — the caller returns it as-is.
+    """
+    db, exchange, trading_client = ctx.db, ctx.exchange, ctx.trading_client
+    bot, product_id, current_price = ctx.bot, ctx.product_id, ctx.current_price
+    # Route perps bots to perps executor
+    if getattr(bot, 'market_type', 'spot') == 'perps':
+        perps_config = bot.strategy_config or {}
+        perps_leverage = perps_config.get("leverage", 1)
+        perps_margin = perps_config.get("margin_type", "CROSS")
+        perps_tp_pct = perps_config.get("default_tp_pct")
+        perps_sl_pct = perps_config.get("default_sl_pct")
+        perps_side = "SELL" if is_short else "BUY"
+
+        # Get the underlying CoinbaseClient from the exchange adapter
+        coinbase_client = getattr(exchange, '_client', None) or getattr(exchange, 'client', None)
+        if coinbase_client is None:
+            logger.error("Cannot get CoinbaseClient for perps order")
+            raise RuntimeError("Perps trading requires CoinbaseClient")
+
+        position, trade = await execute_perps_open(
+            db=db,
+            client=coinbase_client,
+            bot=bot,
+            product_id=product_id,
+            side=perps_side,
+            size_usdc=quote_amount,
+            current_price=current_price,
+            leverage=perps_leverage,
+            margin_type=perps_margin,
+            tp_pct=perps_tp_pct,
+            sl_pct=perps_sl_pct,
+            user_id=bot.user_id,
+        )
+
+        if position is None:
+            raise RuntimeError("Perps order failed")
+
+        logger.info(f"  ✅ Perps position opened: #{position.id}")
+
+    # Execute the actual trade (direction-aware) — spot path
+    elif is_short:
+        # SHORT ORDER: Sell BTC for USD
+        # Calculate how much BTC to sell based on quote_amount (USD value)
+        base_amount = quote_amount / current_price
+        logger.info(
+            f"  📉 SHORT: Selling {base_amount:.8f} BTC"
+            f" (${quote_amount:.2f} worth) @ ${current_price:.2f}"
+        )
+
+        # Execute short order using existing sell infrastructure
+        # For base orders (trade_type="initial"), we execute market sell
+        # For safety orders, we check config for limit vs market.
+        # Carry the reason so the executed short trade records why it fired
+        # (mirrors the long path below).
+        short_signal_data = {**(signal_data or {}), "trigger_reason": buy_reason}
+        trade = await execute_sell_short(
+            db=db,
+            exchange=exchange,
+            trading_client=trading_client,
+            bot=bot,
+            product_id=product_id,
+            position=position,
+            base_amount=base_amount,
+            current_price=current_price,
+            trade_type=trade_type,
+            signal_data=short_signal_data,
+            commit_on_error=not is_new_position,
+        )
+    else:
+        # Slippage guard for market buy orders
+        buy_config = bot.strategy_config or {}
+        exec_key = "base_execution_type" if trade_type == "initial" else "dca_execution_type"
+        if buy_config.get(exec_key, "market") == "market" and buy_config.get("slippage_guard", False):
+            proceed, guard_reason = await check_buy_slippage(
+                exchange, product_id, quote_amount, buy_config
+            )
+            if not proceed:
+                logger.warning(f"  🛡️ Slippage guard blocked buy: {guard_reason}")
+                if is_new_position and position:
+                    position.status = "failed"
+                    position.last_error_message = f"Slippage guard: {guard_reason}"
+                    position.last_error_timestamp = utcnow()
+                    position.closed_at = utcnow()
+                    await db.commit()
+                return None, position, {
+                    "action": "hold",
+                    "reason": f"Slippage guard: {guard_reason}",
+                    "signal": signal_data,
+                }
+
+        # LONG ORDER: Buy BTC with USD (existing logic). Carry the buy reason
+        # into signal_data so the executed trade records why it fired
+        # (entry signal for a base order, price-deviation for a safety order).
+        buy_signal_data = {**(signal_data or {}), "trigger_reason": buy_reason}
+        trade = await execute_buy(
+            db=db,
+            exchange=exchange,
+            trading_client=trading_client,
+            bot=bot,
+            product_id=product_id,
+            position=position,
+            quote_amount=quote_amount,
+            current_price=current_price,
+            trade_type=trade_type,
+            signal_data=buy_signal_data,
+            commit_on_error=not is_new_position,  # Don't commit errors for base orders
+        )
+
+    return trade, position, None

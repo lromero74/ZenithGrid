@@ -10,6 +10,7 @@ a monthly cash outflow.
 
 import logging
 import math
+from dataclasses import dataclass, field
 from datetime import date
 from typing import Any, Dict, List, Optional
 
@@ -399,7 +400,68 @@ def compute_expense_coverage(
     # Used to compute how much income is earmarked by each savings reservation
     income_rate = (income_after_tax / account_balance) if account_balance > 0 else 0.0
 
-    # Normalise and sort all items together in a single pass
+    all_entries = _normalize_coverage_entries(
+        items, period, projected_income, income_after_tax, sort_mode
+    )
+
+    state = _WaterfallState(
+        remaining_balance=account_balance,
+        current_income=income_after_tax,
+    )
+    for raw in all_entries:
+        if raw["_type"] == "savings_target":
+            _apply_savings_target_entry(
+                raw, state,
+                period=period,
+                income_after_tax=income_after_tax,
+                tax_pct=tax_pct,
+                account_annual_return_pct=account_annual_return_pct,
+                account_balance=account_balance,
+                income_rate=income_rate,
+            )
+        else:
+            _apply_expense_entry(raw, state)
+
+    return _summarize_coverage(state, income_after_tax, account_annual_return_pct)
+
+
+@dataclass
+class _WaterfallState:
+    """Mutable running values threaded through the coverage waterfall pass.
+
+    remaining_balance: account capital not yet reserved by savings targets
+    current_income:    post-tax income from the non-reserved capital
+    blocked:           True when a savings target is underfunded — nothing passes below
+    has_uncovered_expense_above:
+        True once any expense above is partial or uncovered (income exhausted).
+        A savings target should not reserve capital when higher-priority expenses
+        cannot be covered — those expenses have first claim on all resources.
+    """
+    remaining_balance: float
+    current_income: float
+    blocked: bool = False
+    has_uncovered_expense_above: bool = False
+    normalized: list = field(default_factory=list)        # final expense entries
+    savings_entries: list = field(default_factory=list)   # final savings target entries
+    total_expenses: float = 0.0
+    total_savings_contributions: float = 0.0
+    covered_count: int = 0
+    partial_item: Optional[dict] = None
+    next_uncovered_item: Optional[dict] = None
+    # first savings target with cap_gap > 0 (blocks items below)
+    first_gap_savings: Optional[dict] = None
+    # first expense blocked by that savings gap
+    first_blocked_after_savings: Optional[dict] = None
+
+
+def _normalize_coverage_entries(
+    items: list,
+    period: str,
+    projected_income: float,
+    income_after_tax: float,
+    sort_mode: str,
+) -> list:
+    """Normalise and sort all items together in a single pass."""
     all_entries = []
     for item in items:
         item_type = getattr(item, "item_type", "expense") or "expense"
@@ -461,206 +523,211 @@ def compute_expense_coverage(
                            x.get("normalized_amount", 0))
         )
 
-    # ── Unified waterfall pass ──────────────────────────────────────────────
-    # remaining_balance: account capital not yet reserved by savings targets
-    # current_income:    post-tax income from the non-reserved capital
-    remaining_balance = account_balance
-    current_income = income_after_tax
-    blocked = False  # True when a savings target is underfunded — nothing passes below
-    # True once any expense above is partial or uncovered (income exhausted).
-    # A savings target should not reserve capital when higher-priority expenses
-    # cannot be covered — those expenses have first claim on all resources.
-    has_uncovered_expense_above = False
+    return all_entries
 
-    normalized = []  # final expense entries
-    savings_entries = []  # final savings target entries
-    total_expenses = 0.0
-    total_savings_contributions = 0.0
-    covered_count = 0
-    partial_item = None
-    next_uncovered_item = None
-    first_gap_savings = None    # first savings target with cap_gap > 0 (blocks items below)
-    first_blocked_after_savings = None  # first expense blocked by that savings gap
 
-    for raw in all_entries:
-        if raw["_type"] == "savings_target":
-            item = raw["_item"]
-            entry = _build_savings_target_entry(
-                item, period, income_after_tax, tax_pct, account_annual_return_pct
-            )
-            cap_req = entry["capital_required"]
+def _apply_savings_target_entry(
+    raw: dict,
+    state: "_WaterfallState",
+    *,
+    period: str,
+    income_after_tax: float,
+    tax_pct: float,
+    account_annual_return_pct: float,
+    account_balance: float,
+    income_rate: float,
+) -> None:
+    """Waterfall step for one savings target: reserve capital, earmark income,
+    determine coverage status, and gate items below on a capital gap."""
+    item = raw["_item"]
+    entry = _build_savings_target_entry(
+        item, period, income_after_tax, tax_pct, account_annual_return_pct
+    )
+    cap_req = entry["capital_required"]
 
-            if blocked or has_uncovered_expense_above:
-                # Either a prior savings target is underfunded, OR income has been
-                # exhausted by higher-priority uncovered expenses — don't reserve.
-                # A savings target should not claim capital when expenses ranked
-                # above it in the priority list cannot be covered.
-                dynamic_reserved = 0.0
-            else:
-                dynamic_reserved = min(cap_req, remaining_balance)
+    if state.blocked or state.has_uncovered_expense_above:
+        # Either a prior savings target is underfunded, OR income has been
+        # exhausted by higher-priority uncovered expenses — don't reserve.
+        # A savings target should not claim capital when expenses ranked
+        # above it in the priority list cannot be covered.
+        dynamic_reserved = 0.0
+    else:
+        dynamic_reserved = min(cap_req, state.remaining_balance)
 
-            cap_gap = max(0.0, cap_req - dynamic_reserved)
-            entry["dynamic_reserved"] = round(dynamic_reserved, 2)
-            entry["capital_gap"] = round(cap_gap, 2)
+    cap_gap = max(0.0, cap_req - dynamic_reserved)
+    entry["dynamic_reserved"] = round(dynamic_reserved, 2)
+    entry["capital_gap"] = round(cap_gap, 2)
 
-            # Earmark income from the reserved capital
-            income_earmarked = dynamic_reserved * income_rate
-            entry["income_earmarked"] = round(income_earmarked, 2)
+    # Earmark income from the reserved capital
+    income_earmarked = dynamic_reserved * income_rate
+    entry["income_earmarked"] = round(income_earmarked, 2)
 
-            remaining_balance -= dynamic_reserved
-            current_income -= income_earmarked
+    state.remaining_balance -= dynamic_reserved
+    state.current_income -= income_earmarked
 
-            # Monthly contribution needed from INCOME (gap only — reserved balance handles the rest)
-            if cap_gap > 0:
-                # Recompute PMT against the actual dynamic balance
-                from datetime import date as _date
-                target_date = getattr(item, "savings_target_date", None)
-                monthly_contribution = compute_monthly_savings_contribution(
-                    target_amount=getattr(item, "savings_target_amount", 0.0) or 0.0,
-                    target_date=target_date or _date.today(),
-                    current_balance=dynamic_reserved,
-                    annual_growth_rate_pct=entry["assumed_growth_rate_pct"],
-                    tax_pct=tax_pct,
-                    is_recurring=getattr(item, "savings_is_recurring", False),
-                    recurrence_months=getattr(item, "savings_recurrence_months", None),
-                )
-                entry["monthly_contribution"] = round(monthly_contribution, 2)
-                norm_contrib = normalize_monthly_to_period(monthly_contribution, period)
-                entry["normalized_amount"] = round(norm_contrib, 2)
-            else:
-                entry["monthly_contribution"] = 0.0
-                entry["normalized_amount"] = 0.0
+    # Monthly contribution needed from INCOME (gap only — reserved balance handles the rest)
+    if cap_gap > 0:
+        # Recompute PMT against the actual dynamic balance
+        from datetime import date as _date
+        target_date = getattr(item, "savings_target_date", None)
+        monthly_contribution = compute_monthly_savings_contribution(
+            target_amount=getattr(item, "savings_target_amount", 0.0) or 0.0,
+            target_date=target_date or _date.today(),
+            current_balance=dynamic_reserved,
+            annual_growth_rate_pct=entry["assumed_growth_rate_pct"],
+            tax_pct=tax_pct,
+            is_recurring=getattr(item, "savings_is_recurring", False),
+            recurrence_months=getattr(item, "savings_recurrence_months", None),
+        )
+        entry["monthly_contribution"] = round(monthly_contribution, 2)
+        norm_contrib = normalize_monthly_to_period(monthly_contribution, period)
+        entry["normalized_amount"] = round(norm_contrib, 2)
+    else:
+        entry["monthly_contribution"] = 0.0
+        entry["normalized_amount"] = 0.0
 
-            entry["dynamic_on_track"] = cap_gap <= 0
+    entry["dynamic_on_track"] = cap_gap <= 0
 
-            # Determine coverage status
-            if entry.get("status") == "past_due":
-                pass
-            elif has_uncovered_expense_above or (blocked and dynamic_reserved == 0):
-                # Gated by uncovered expenses above (or a prior underfunded savings target)
-                entry["status"] = "blocked"
-                entry["coverage_pct"] = 0.0
-            elif cap_gap <= 0:
-                entry["status"] = "funded"
-                entry["coverage_pct"] = 100.0
-            elif account_balance > 0:
-                # Capital-reservation mode: capital insufficient → gate items below
-                if dynamic_reserved > 0:
-                    entry["status"] = "partial"
-                    entry["coverage_pct"] = round(dynamic_reserved / cap_req * 100, 1)
-                else:
-                    entry["status"] = "uncovered"
-                    entry["coverage_pct"] = 0.0
-                # Gate: items below see nothing until this capital goal is met
-                blocked = True
-                # Track first underfunded savings target for deposit coaching
-                if first_gap_savings is None:
-                    first_gap_savings = entry
-            else:
-                # No account balance context: fall back to income-based coverage
-                norm_contrib = entry["normalized_amount"]
-                if current_income >= norm_contrib and norm_contrib > 0:
-                    entry["status"] = "covered"
-                    entry["coverage_pct"] = 100.0
-                    current_income -= norm_contrib
-                elif current_income > 0 and norm_contrib > 0:
-                    entry["status"] = "partial"
-                    entry["coverage_pct"] = round(current_income / norm_contrib * 100, 1)
-                    entry["shortfall"] = round(norm_contrib - current_income, 2)
-                    current_income = 0.0
-                elif norm_contrib <= 0:
-                    entry["status"] = "funded"
-                    entry["coverage_pct"] = 100.0
-                else:
-                    entry["status"] = "uncovered"
-                    entry["coverage_pct"] = 0.0
-
-            total_savings_contributions += entry["normalized_amount"]
-            savings_entries.append(entry)
-
+    # Determine coverage status
+    if entry.get("status") == "past_due":
+        pass
+    elif state.has_uncovered_expense_above or (state.blocked and dynamic_reserved == 0):
+        # Gated by uncovered expenses above (or a prior underfunded savings target)
+        entry["status"] = "blocked"
+        entry["coverage_pct"] = 0.0
+    elif cap_gap <= 0:
+        entry["status"] = "funded"
+        entry["coverage_pct"] = 100.0
+    elif account_balance > 0:
+        # Capital-reservation mode: capital insufficient → gate items below
+        if dynamic_reserved > 0:
+            entry["status"] = "partial"
+            entry["coverage_pct"] = round(dynamic_reserved / cap_req * 100, 1)
         else:
-            entry = {k: v for k, v in raw.items() if not k.startswith("_")}
-            amt = entry["normalized_amount"]
-            total_expenses += amt
+            entry["status"] = "uncovered"
+            entry["coverage_pct"] = 0.0
+        # Gate: items below see nothing until this capital goal is met
+        state.blocked = True
+        # Track first underfunded savings target for deposit coaching
+        if state.first_gap_savings is None:
+            state.first_gap_savings = entry
+    else:
+        # No account balance context: fall back to income-based coverage
+        norm_contrib = entry["normalized_amount"]
+        if state.current_income >= norm_contrib and norm_contrib > 0:
+            entry["status"] = "covered"
+            entry["coverage_pct"] = 100.0
+            state.current_income -= norm_contrib
+        elif state.current_income > 0 and norm_contrib > 0:
+            entry["status"] = "partial"
+            entry["coverage_pct"] = round(state.current_income / norm_contrib * 100, 1)
+            entry["shortfall"] = round(norm_contrib - state.current_income, 2)
+            state.current_income = 0.0
+        elif norm_contrib <= 0:
+            entry["status"] = "funded"
+            entry["coverage_pct"] = 100.0
+        else:
+            entry["status"] = "uncovered"
+            entry["coverage_pct"] = 0.0
 
-            if blocked:
-                entry["status"] = "blocked"
-                entry["coverage_pct"] = 0.0
-                # Track first expense blocked specifically by a savings gap (for deposit coaching)
-                if first_gap_savings is not None and first_blocked_after_savings is None:
-                    first_blocked_after_savings = entry
-            elif current_income >= amt:
-                entry["status"] = "covered"
-                entry["coverage_pct"] = 100.0
-                current_income -= amt
-                covered_count += 1
-            elif current_income > 0:
-                entry["status"] = "partial"
-                entry["coverage_pct"] = round(current_income / amt * 100, 1)
-                entry["shortfall"] = round(amt - current_income, 2)
-                partial_item = entry
-                current_income = 0
-                has_uncovered_expense_above = True  # income exhausted mid-item
-            else:
-                entry["status"] = "uncovered"
-                entry["coverage_pct"] = 0.0
-                has_uncovered_expense_above = True  # income already gone
-                if next_uncovered_item is None and partial_item is not None:
-                    next_uncovered_item = entry
+    state.total_savings_contributions += entry["normalized_amount"]
+    state.savings_entries.append(entry)
 
-            normalized.append(entry)
 
-    if partial_item is None:
-        for item in normalized:
+def _apply_expense_entry(raw: dict, state: "_WaterfallState") -> None:
+    """Waterfall step for one expense: consume income at this priority position."""
+    entry = {k: v for k, v in raw.items() if not k.startswith("_")}
+    amt = entry["normalized_amount"]
+    state.total_expenses += amt
+
+    if state.blocked:
+        entry["status"] = "blocked"
+        entry["coverage_pct"] = 0.0
+        # Track first expense blocked specifically by a savings gap (for deposit coaching)
+        if state.first_gap_savings is not None and state.first_blocked_after_savings is None:
+            state.first_blocked_after_savings = entry
+    elif state.current_income >= amt:
+        entry["status"] = "covered"
+        entry["coverage_pct"] = 100.0
+        state.current_income -= amt
+        state.covered_count += 1
+    elif state.current_income > 0:
+        entry["status"] = "partial"
+        entry["coverage_pct"] = round(state.current_income / amt * 100, 1)
+        entry["shortfall"] = round(amt - state.current_income, 2)
+        state.partial_item = entry
+        state.current_income = 0
+        state.has_uncovered_expense_above = True  # income exhausted mid-item
+    else:
+        entry["status"] = "uncovered"
+        entry["coverage_pct"] = 0.0
+        state.has_uncovered_expense_above = True  # income already gone
+        if state.next_uncovered_item is None and state.partial_item is not None:
+            state.next_uncovered_item = entry
+
+    state.normalized.append(entry)
+
+
+def _summarize_coverage(
+    state: "_WaterfallState",
+    income_after_tax: float,
+    account_annual_return_pct: float,
+) -> Dict[str, Any]:
+    """Assemble the final coverage totals/summary dict from the waterfall state."""
+    if state.partial_item is None:
+        for item in state.normalized:
             if item["status"] == "uncovered":
-                next_uncovered_item = item
+                state.next_uncovered_item = item
                 break
 
-    shortfall = max(total_expenses - income_after_tax, 0)
+    shortfall = max(state.total_expenses - income_after_tax, 0)
     coverage_pct = (
-        min(income_after_tax / total_expenses * 100, 100.0)
-        if total_expenses > 0 else 100.0
+        min(income_after_tax / state.total_expenses * 100, 100.0)
+        if state.total_expenses > 0 else 100.0
     )
     savings_coverage_pct = (
-        min(max(income_after_tax - total_expenses, 0.0) / total_savings_contributions * 100, 100.0)
-        if total_savings_contributions > 0 else 100.0
+        min(max(income_after_tax - state.total_expenses, 0.0)
+            / state.total_savings_contributions * 100, 100.0)
+        if state.total_savings_contributions > 0 else 100.0
     )
-    total_claims = round(total_expenses + total_savings_contributions, 2)
+    total_claims = round(state.total_expenses + state.total_savings_contributions, 2)
 
     result = {
-        "total_expenses": round(total_expenses, 2),
-        "total_savings_contributions": round(total_savings_contributions, 2),
+        "total_expenses": round(state.total_expenses, 2),
+        "total_savings_contributions": round(state.total_savings_contributions, 2),
         "total_claims": total_claims,
         "income_after_tax": round(income_after_tax, 2),
         "coverage_pct": round(coverage_pct, 1),
         "savings_coverage_pct": round(savings_coverage_pct, 1),
         "shortfall": round(shortfall, 2),
-        "covered_count": covered_count,
-        "total_count": len(normalized),
-        "items": normalized,
-        "savings_targets": savings_entries,
+        "covered_count": state.covered_count,
+        "total_count": len(state.normalized),
+        "items": state.normalized,
+        "savings_targets": state.savings_entries,
         "account_annual_return_pct": round(account_annual_return_pct, 4),
-        "free_balance": round(remaining_balance, 2),
+        "free_balance": round(state.remaining_balance, 2),
         "income_earmarked_for_savings": round(
-            sum(e.get("income_earmarked", 0) for e in savings_entries), 2
+            sum(e.get("income_earmarked", 0) for e in state.savings_entries), 2
         ),
     }
 
-    if partial_item:
-        result["partial_item_name"] = partial_item["name"]
-        result["partial_item_shortfall"] = partial_item["shortfall"]
-    if next_uncovered_item:
-        result["next_uncovered_name"] = next_uncovered_item["name"]
-        result["next_uncovered_amount"] = next_uncovered_item["normalized_amount"]
+    if state.partial_item:
+        result["partial_item_name"] = state.partial_item["name"]
+        result["partial_item_shortfall"] = state.partial_item["shortfall"]
+    if state.next_uncovered_item:
+        result["next_uncovered_name"] = state.next_uncovered_item["name"]
+        result["next_uncovered_amount"] = state.next_uncovered_item["normalized_amount"]
 
     # Savings-gap deposit coaching: first underfunded savings target blocking items below
-    if first_gap_savings is not None:
-        result["first_gap_savings_name"] = first_gap_savings["name"]
-        result["first_gap_savings_cap_gap"] = first_gap_savings["capital_gap"]
-        result["first_gap_savings_capital_required"] = first_gap_savings["capital_required"]
-    if first_blocked_after_savings is not None:
-        result["first_blocked_after_savings_name"] = first_blocked_after_savings["name"]
-        result["first_blocked_after_savings_amount"] = first_blocked_after_savings["normalized_amount"]
+    if state.first_gap_savings is not None:
+        result["first_gap_savings_name"] = state.first_gap_savings["name"]
+        result["first_gap_savings_cap_gap"] = state.first_gap_savings["capital_gap"]
+        result["first_gap_savings_capital_required"] = state.first_gap_savings["capital_required"]
+    if state.first_blocked_after_savings is not None:
+        result["first_blocked_after_savings_name"] = state.first_blocked_after_savings["name"]
+        result["first_blocked_after_savings_amount"] = (
+            state.first_blocked_after_savings["normalized_amount"]
+        )
 
     return result
 
