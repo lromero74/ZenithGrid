@@ -2614,7 +2614,6 @@
     "functions": [
       "_assert_email_match",
       "_get_pending_invitation",
-      "_get_user_by_email",
       "_log_event",
       "accept_invitation",
       "create_invitation",
@@ -3234,6 +3233,12 @@
       "_snapshot_pending_limit_orders",
       "check_all_pending_limit_orders",
       "sweep_orphaned_pending_orders"
+    ]
+  },
+  "backend/app/services/manual_trade_service.py": {
+    "classes": {},
+    "functions": [
+      "execute_market_sell"
     ]
   },
   "backend/app/services/market_metrics_service.py": {

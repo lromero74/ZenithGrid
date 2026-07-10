@@ -49,7 +49,7 @@ class TestMarketSell:
     """Tests for POST /api/trading/market-sell"""
 
     @pytest.mark.asyncio
-    @patch("app.routers.trading_router.get_exchange_client_for_account")
+    @patch("app.services.manual_trade_service.get_exchange_client_for_account")
     async def test_market_sell_success(self, mock_get_client, db_session):
         """Happy path: successful market sell returns order details."""
         from app.routers.trading_router import market_sell
@@ -122,7 +122,7 @@ class TestMarketSell:
         assert exc_info.value.status_code == 404
 
     @pytest.mark.asyncio
-    @patch("app.routers.trading_router.get_exchange_client_for_account")
+    @patch("app.services.manual_trade_service.get_exchange_client_for_account")
     async def test_market_sell_no_exchange_client(self, mock_get_client, db_session):
         """Failure: exchange client creation fails returns 500."""
         from fastapi import HTTPException
@@ -156,7 +156,7 @@ class TestMarketSell:
         assert exc_info.value.status_code == 500
 
     @pytest.mark.asyncio
-    @patch("app.routers.trading_router.get_exchange_client_for_account")
+    @patch("app.services.manual_trade_service.get_exchange_client_for_account")
     async def test_market_sell_invalid_product_id(self, mock_get_client, db_session):
         """Failure: invalid product_id format returns 400."""
         from fastapi import HTTPException
@@ -192,7 +192,7 @@ class TestMarketSell:
         assert "invalid product_id" in exc_info.value.detail.lower()
 
     @pytest.mark.asyncio
-    @patch("app.routers.trading_router.get_exchange_client_for_account")
+    @patch("app.services.manual_trade_service.get_exchange_client_for_account")
     async def test_market_sell_zero_size(self, mock_get_client, db_session):
         """Failure: zero size returns 400."""
         from fastapi import HTTPException
@@ -228,7 +228,7 @@ class TestMarketSell:
         assert "greater than 0" in exc_info.value.detail.lower()
 
     @pytest.mark.asyncio
-    @patch("app.routers.trading_router.get_exchange_client_for_account")
+    @patch("app.services.manual_trade_service.get_exchange_client_for_account")
     async def test_market_sell_negative_size(self, mock_get_client, db_session):
         """Failure: negative size returns 400."""
         from fastapi import HTTPException
@@ -263,7 +263,7 @@ class TestMarketSell:
         assert exc_info.value.status_code == 400
 
     @pytest.mark.asyncio
-    @patch("app.routers.trading_router.get_exchange_client_for_account")
+    @patch("app.services.manual_trade_service.get_exchange_client_for_account")
     async def test_market_sell_exchange_rejection(self, mock_get_client, db_session):
         """Failure: exchange rejects order (no order_id) returns 400."""
         from fastapi import HTTPException
@@ -305,7 +305,7 @@ class TestMarketSell:
         assert "INSUFFICIENT_FUND" in exc_info.value.detail
 
     @pytest.mark.asyncio
-    @patch("app.routers.trading_router.get_exchange_client_for_account")
+    @patch("app.services.manual_trade_service.get_exchange_client_for_account")
     async def test_market_sell_with_specific_account_id(self, mock_get_client, db_session):
         """Edge case: specifying account_id uses that account."""
         from app.routers.trading_router import market_sell
@@ -349,7 +349,7 @@ class TestMarketSell:
         assert result["order_id"] == "order-specific-123"
 
     @pytest.mark.asyncio
-    @patch("app.routers.trading_router.get_exchange_client_for_account")
+    @patch("app.services.manual_trade_service.get_exchange_client_for_account")
     async def test_market_sell_clamps_to_available_and_reports_size(
         self, mock_get_client, db_session,
     ):
@@ -402,7 +402,7 @@ class TestMarketSell:
         )
 
     @pytest.mark.asyncio
-    @patch("app.routers.trading_router.get_exchange_client_for_account")
+    @patch("app.services.manual_trade_service.get_exchange_client_for_account")
     async def test_market_sell_exchange_exception(self, mock_get_client, db_session):
         """Failure: exchange raises an unexpected exception returns 500."""
         from fastapi import HTTPException
@@ -477,7 +477,7 @@ class TestMarketSellSharedAccount:
         return account
 
     @pytest.mark.asyncio
-    @patch("app.routers.trading_router.get_exchange_client_for_account")
+    @patch("app.services.manual_trade_service.get_exchange_client_for_account")
     async def test_manager_can_market_sell_managed_account(self, mock_get_client, db_session):
         """Manager + explicit account_id → sell proceeds, broker built from owner's account."""
         from app.routers.trading_router import market_sell
@@ -511,7 +511,7 @@ class TestMarketSellSharedAccount:
         mock_get_client.assert_awaited_once_with(db_session, account.id)
 
     @pytest.mark.asyncio
-    @patch("app.routers.trading_router.get_exchange_client_for_account")
+    @patch("app.services.manual_trade_service.get_exchange_client_for_account")
     async def test_shadow_member_cannot_market_sell(self, mock_get_client, db_session):
         """View-only (shadow) member + explicit account_id → 404, no sell."""
         from fastapi import HTTPException
@@ -537,7 +537,7 @@ class TestMarketSellSharedAccount:
         mock_get_client.assert_not_called()
 
     @pytest.mark.asyncio
-    @patch("app.routers.trading_router.get_exchange_client_for_account")
+    @patch("app.services.manual_trade_service.get_exchange_client_for_account")
     async def test_non_member_cannot_market_sell(self, mock_get_client, db_session):
         """Unrelated user + explicit account_id they don't own/manage → 404, no sell."""
         from fastapi import HTTPException
@@ -554,7 +554,7 @@ class TestMarketSellSharedAccount:
         mock_get_client.assert_not_called()
 
     @pytest.mark.asyncio
-    @patch("app.routers.trading_router.get_exchange_client_for_account")
+    @patch("app.services.manual_trade_service.get_exchange_client_for_account")
     async def test_manager_no_account_id_does_not_sell_owner_default(self, mock_get_client, db_session):
         """Manager + no account_id → owner-only default path → 404 (no silent sell of owner's default)."""
         from fastapi import HTTPException
