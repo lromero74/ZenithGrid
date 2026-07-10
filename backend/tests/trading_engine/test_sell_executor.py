@@ -1465,7 +1465,7 @@ class TestExecuteSellShortUnconfirmed:
             patch("app.order_validation.validate_order_size", new_callable=AsyncMock,
                   return_value=(True, None)),
             patch("app.trading_engine.fill_reconciler.asyncio.sleep", new_callable=AsyncMock),
-            patch("app.trading_engine.sell_executor_short.asyncio.sleep", new_callable=AsyncMock),
+            patch("app.trading_engine.fill_reconciler.asyncio.sleep", new_callable=AsyncMock),
         ):
             with pytest.raises(ValueError, match="did not confirm"):
                 await execute_sell_short(
@@ -1500,7 +1500,7 @@ class TestExecuteSellShortUnconfirmed:
             patch("app.order_validation.validate_order_size", new_callable=AsyncMock,
                   return_value=(True, None)),
             patch("app.trading_engine.fill_reconciler.asyncio.sleep", new_callable=AsyncMock),
-            patch("app.trading_engine.sell_executor_short.asyncio.sleep", new_callable=AsyncMock),
+            patch("app.trading_engine.fill_reconciler.asyncio.sleep", new_callable=AsyncMock),
         ):
             with pytest.raises(ValueError, match="did not confirm"):
                 await execute_sell_short(
@@ -1528,7 +1528,7 @@ class TestReconcileShortSellFill:
             {"filled_size": "0.5", "filled_value": "15000.0",
              "average_filled_price": "30000.0", "total_fees": "7.5", "status": "FILLED"},
         ]
-        with patch("app.trading_engine.sell_executor_short.asyncio.sleep", new_callable=AsyncMock):
+        with patch("app.trading_engine.fill_reconciler.asyncio.sleep", new_callable=AsyncMock):
             base, value, price, fee, reconciled = await _reconcile_short_sell_fill(ex, "o1", 30000.0)
         assert base == pytest.approx(0.5)
         assert value == pytest.approx(15000.0)
@@ -1563,7 +1563,7 @@ class TestReconcileShortSellFill:
         ex.get_order.return_value = {
             "filled_size": "0.1", "filled_value": "3000.0",
             "average_filled_price": "30000.0", "total_fees": "1.5", "status": "OPEN"}
-        with patch("app.trading_engine.sell_executor_short.asyncio.sleep", new_callable=AsyncMock):
+        with patch("app.trading_engine.fill_reconciler.asyncio.sleep", new_callable=AsyncMock):
             base, value, _p, _f, reconciled = await _reconcile_short_sell_fill(ex, "o4", 30000.0)
         assert base == 0.0
         assert value == 0.0
