@@ -8,6 +8,7 @@ import { useEffect } from 'react'
 import { DollarSign, X, ExternalLink } from 'lucide-react'
 import { LoadingSpinner } from '../shared/LoadingSpinner'
 import type { DebtCeilingHistoryResponse } from '../../types'
+import { formatShortDate } from '../../utils/dateFormat'
 
 interface DebtCeilingModalProps {
   debtCeilingHistory: DebtCeilingHistoryResponse | undefined
@@ -66,7 +67,7 @@ export function DebtCeilingModal({ debtCeilingHistory, onClose }: DebtCeilingMod
                   {event.legislation && <p className="text-xs text-slate-500 mt-1 italic">{event.legislation}</p>}
                   {event.suspended && event.suspension_end && (
                     <p className="text-xs text-yellow-500/70 mt-1">
-                      Suspension ended: {new Date(event.suspension_end).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}
+                      Suspension ended: {formatShortDate(event.suspension_end)}
                     </p>
                   )}
                   {event.political_context && (

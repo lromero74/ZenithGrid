@@ -24,6 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Account, User
 from app.models.sharing import AccountInvitation, AccountMembership, AccountMembershipEvent
+from app.services.auth_helpers import get_user_by_email
 
 INVITATION_TTL_DAYS = 7
 _VALID_ROLES = frozenset(("manager", "shadow"))
@@ -57,7 +58,7 @@ async def create_invitation(
         raise ValueError("You cannot invite yourself.")
 
     # Check if the invitee is already a member (by looking up their user account)
-    existing_user = await _get_user_by_email(db, normalized_email)
+    existing_user = await get_user_by_email(db, normalized_email)
     if existing_user:
         existing_membership = await db.execute(
             select(AccountMembership).where(
@@ -464,13 +465,6 @@ def _assert_email_match(invitation: AccountInvitation, current_user: User) -> No
             "This invitation was sent to a different email address. "
             "Please log in with the account that received the invitation."
         )
-
-
-async def _get_user_by_email(db: AsyncSession, email: str) -> User | None:
-    result = await db.execute(
-        select(User).where(User.email == email.lower())
-    )
-    return result.scalar_one_or_none()
 
 
 async def _log_event(

@@ -34,6 +34,7 @@ import { usePermission } from '../../hooks/usePermission'
 import { PropGuardStatus } from '../shared/PropGuardStatus'
 import { AccountSharingPanel } from '../sharing/AccountSharingPanel'
 import { ResetTradeHistoryModal } from './ResetTradeHistoryModal'
+import { getApiErrorMessage } from '../../utils/apiError'
 
 interface AccountsManagementProps {
   onAddAccount: () => void
@@ -493,8 +494,7 @@ function AccountRow({
       await api.post(`/accounts/${account.id}/link-perps-portfolio`)
       if (onRefreshAccounts) await onRefreshAccounts()
     } catch (err: unknown) {
-      const e = err as { response?: { data?: { detail?: string } } }
-      setPerpsError(e.response?.data?.detail || 'Failed to link portfolio')
+      setPerpsError(getApiErrorMessage(err, 'Failed to link portfolio'))
     } finally {
       setLinking(false)
     }

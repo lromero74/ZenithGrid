@@ -128,3 +128,31 @@ class TestClearFlushesGroupCache:
 
         assert (42, "USD") not in mod._group_cache
         assert (99, "USD") in mod._group_cache
+
+
+class TestBotOverweightActualPct:
+    """bot_overweight_actual_pct() — the single sleeve→account-share formula
+    behind the bot-rebalancer gate (both entry paths must agree)."""
+
+    def _bot(self, budget_percentage):
+        from unittest.mock import MagicMock
+        bot = MagicMock()
+        bot.budget_percentage = budget_percentage
+        return bot
+
+    def test_converts_utilization_by_budget_share(self):
+        from app.services.rebalancer_gates import bot_overweight_actual_pct
+        # 80% of a 25%-of-account sleeve = 20% of the account
+        assert bot_overweight_actual_pct(self._bot(25.0), 80.0) == pytest.approx(20.0)
+
+    def test_unknown_utilization_is_none(self):
+        """None in → None out: unknown must soft fail-open, never gate."""
+        from app.services.rebalancer_gates import bot_overweight_actual_pct
+        assert bot_overweight_actual_pct(self._bot(25.0), None) is None
+
+    def test_no_budget_percentage_is_not_computable(self):
+        """Without a budget share the account-share is 0 (never gates) — the
+        standard-scanner semantics, now also used by the bull-flag path."""
+        from app.services.rebalancer_gates import bot_overweight_actual_pct
+        assert bot_overweight_actual_pct(self._bot(0), 80.0) == 0.0
+        assert bot_overweight_actual_pct(self._bot(None), 80.0) == 0.0
