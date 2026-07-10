@@ -3024,9 +3024,13 @@
   "backend/app/services/expense_service.py": {
     "classes": {},
     "functions": [
+      "_apply_expense_entry",
+      "_apply_savings_target_entry",
       "_build_savings_target_entry",
       "_compute_gross_target",
       "_compute_self_sustaining_hold",
+      "_normalize_coverage_entries",
+      "_summarize_coverage",
       "compute_expense_coverage",
       "compute_monthly_savings_contribution",
       "compute_savings_capital_required",
