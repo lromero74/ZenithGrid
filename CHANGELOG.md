@@ -5,6 +5,27 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.33.29] - 2026-07-09
+
+### Security
+- **Read-only account members can no longer write or delete bot diagnostic logs** — creating scanner logs, clearing scanner logs, and creating AI reasoning logs on a shared account now require manager (write) access; view-only members keep read access.
+
+### Fixed
+- **Telegram /positions and /pnl no longer mix paper trading into real-money summaries** — both commands now exclude paper-trading accounts, so simulated profits can't inflate (or deflate) the reported real P&L.
+- **Silent balance-lookup failures are now visible** — a failed ETH balance fetch, portfolio equity lookup, or spread calculation is logged instead of being silently treated as zero/absent.
+
+### Changed
+- **Auth helper functions moved to the services layer** — password hashing/verification and user-by-email lookup now live in one shared module, removing an upward routers-layer import and two legacy re-export shims.
+- **Clearer naming for rebalance responses** — the settings-response builder was renamed to avoid colliding with the rebalance status builder.
+
+### Removed
+- **Three unused frontend components deleted** (TradingChart, ConditionalStrategyForm, PermissionGate) — none were referenced anywhere in the app.
+
+### Added
+- **Cancellation-safety "money tests" for the remaining order-finalize paths** — short-open, limit-buy, and close-short spans now have regression tests proving a watchdog cancel mid-fill still books the trade, plus a test that short entries defer on an exhausted pair time budget.
+- **Telegram router test coverage** — settings CRUD is proven user-scoped and the webhook drops commands from unknown chats or when commands are disabled.
+- **Rebalance-status cache tests** — the per-account TTL cache is proven to actually serve warm hits (protecting the account owner's Coinbase rate quota) and to bypass caching for paper accounts.
+
 ## [v3.33.28] - 2026-07-10
 
 ### Fixed

@@ -19,12 +19,8 @@ from app.database import get_db
 from app.encryption import decrypt_value
 from app.models import EmailVerificationToken, User
 
-from app.auth_routers.helpers import (
-    _build_user_response,
-    _complete_mfa_login,
-    _decode_mfa_token,
-    verify_password,
-)
+from app.auth_routers.helpers import _build_user_response, _complete_mfa_login, _decode_mfa_token
+from app.services.auth_helpers import verify_password
 from app.auth_routers.rate_limiters import _check_mfa_rate_limit, _record_mfa_attempt
 from app.auth_routers.schemas import (
     LoginResponse,

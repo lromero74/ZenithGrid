@@ -59,6 +59,26 @@
       "file": "pages/PerpsBacktest.tsx",
       "route": "/perps-backtest",
       "purpose": "Perps bull-flag backtest page (nav label 'Backtest'). Form + results view for the leveraged perpetual-futures bull-flag 2R backtest: user inputs candle parameters, leverage (1-10), and account scope; results show per-deal simulation details and aggregate statistics. Form construction delegated to buildBullFlagPerpsRequest and DEFAULT_PERPS_BACKTEST_FORM in pages/perpsBacktest.helpers.ts; API call via backtestingApi.runBullFlagPerps."
+    },
+    {
+      "file": "pages/AcceptInvite.tsx",
+      "route": "/accept-invite?token={token}",
+      "purpose": "Account-sharing invitation landing page (rendered directly from App.tsx's pathname check rather than a <Route>). Reads token from the query string; redirects unauthenticated users to /login?next=<current URL>; fetches a preview via GET /api/invitations/preview/{token} (handles auth-mismatch and generic expired/revoked errors); shows an account/inviter/role preview card with Accept (POST /api/invitations/{token}/accept) and Decline (POST /api/invitations/{token}/decline) actions."
+    },
+    {
+      "file": "pages/Chat.tsx",
+      "route": "/chat",
+      "purpose": "Dedicated messaging page: DMs, group chats, channels, reactions, reply/quote, search, @mentions, pinned messages, and presence via games/components/social/ChatPanel. Gated by the social:chat permission (useHasPermission); hidden from nav/routing entirely in single_user_mode (see contexts/SystemConfigProvider.tsx)."
+    },
+    {
+      "file": "pages/Games.tsx",
+      "route": "/games/*",
+      "purpose": "Games Hub router entry point: nested Routes give each game its own lazy-loaded sub-route (e.g. /games/sudoku, /games/snake) for code splitting. Renders GameHub plus the multiplayer invite notification and floating social button overlays. Hidden from nav/routing in single_user_mode."
+    },
+    {
+      "file": "pages/Social.tsx",
+      "route": "/social",
+      "purpose": "Friends, game history, and tournaments hub (chat has its own dedicated page). Renders FriendsPanel, GameHistory, and Tournaments; gated by the social:chat permission for the chat-adjacent affordances. Hidden from nav/routing in single_user_mode."
     }
   ],
   "components": {
@@ -66,10 +86,6 @@
       {
         "file": "components/trading/DCABudgetConfigForm.tsx",
         "purpose": "DCA budget configuration form. v2.167.10: uses the shared calculateSoftCeiling helper from botUtils.ts instead of an inline copy. Accepts backendEffectiveCeiling?: number | null (backend's authoritative Bot.soft_ceiling_effective_max) as a fallback display value. v3.11.0: adds a 'Grace Safety Orders' numeric input (grace_safety_orders strategy param, default 0) that lets users specify extra DCA layers beyond max_safety_orders without permanently raising the bot's configured maximum."
-      },
-      {
-        "file": "components/ConditionalStrategyForm.tsx",
-        "purpose": "Conditional/rule-based strategy configuration form"
       },
       {
         "file": "components/trading/AdvancedConditionBuilder.tsx",
@@ -195,10 +211,6 @@
       }
     ],
     "charts": [
-      {
-        "file": "components/TradingChart.tsx",
-        "purpose": "Lightweight price chart for position entry/exit"
-      },
       {
         "file": "components/TradingViewChartModal.tsx",
         "purpose": "TradingView integration for technical analysis"
@@ -814,6 +826,14 @@
         "purpose": "Session management: useOtherSessions() lists active sessions, useTerminateSessions() terminates them; moved from pages/games/hooks/ to shared hooks/"
       },
       {
+        "file": "hooks/usePermission.ts",
+        "purpose": "RBAC permission hooks resolved from the Groups → Roles → Permissions chain via useAuth(): usePermission(resource, action) checks a resource:action pair, useHasPermission(permission) checks a full permission string; superusers bypass both checks."
+      },
+      {
+        "file": "hooks/useTTSSync.ts",
+        "purpose": "Text-to-speech with word timing, voice cycling, rate control. Moved from pages/news/hooks/ to shared hooks/ so non-news pages (e.g. the article reader context) can reuse it."
+      },
+      {
         "file": "hooks/useAccountValueSummary.ts",
         "purpose": "Fast account value summary for the dashboard/header: React Query against accountValueSummaryApi.get(accountId) keyed by account id, staleTime 30s, 60s refetchInterval, keepPreviousData across account switches; when the backend returns is_stale or is_refreshing the hook schedules a single setTimeout refetch 5s later so the cached snapshot upgrades to live totals without polling tightly. Introduced in v2.164.6."
       },
@@ -889,10 +909,6 @@
         {
           "file": "pages/news/hooks/useNewsFilters.ts",
           "purpose": "Filter news by source, date, category"
-        },
-        {
-          "file": "pages/news/hooks/useTTSSync.ts",
-          "purpose": "Text-to-speech with word timing, voice cycling, rate control"
         },
         {
           "file": "pages/news/hooks/useSeenStatus.ts",

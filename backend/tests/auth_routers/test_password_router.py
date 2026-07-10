@@ -17,7 +17,7 @@ import pytest
 from fastapi import HTTPException
 from sqlalchemy import select
 
-from app.auth_routers.helpers import verify_password
+from app.services.auth_helpers import verify_password
 from app.auth_routers.rate_limiters import _CATEGORY_STORE, _warmed
 from app.auth_routers.schemas import ForgotPasswordRequest, ResetPasswordRequest
 from app.models import EmailVerificationToken, User

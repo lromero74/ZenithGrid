@@ -36,10 +36,8 @@ from app.auth_routers.helpers import (
     create_refresh_token,
     decode_device_trust_token,
     get_client_ip,
-    get_user_by_email,
-    hash_password,
-    verify_password,
 )
+from app.services.auth_helpers import get_user_by_email, hash_password, verify_password
 from app.auth_routers.rate_limiters import (
     _check,
     _check_rate_limit,
