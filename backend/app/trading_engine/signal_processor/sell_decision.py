@@ -17,7 +17,7 @@ from app.trading_engine.execution_mode import (
     resolve_execution_type,
 )
 from app.trading_engine.book_depth_guard import check_sell_slippage
-from app.trading_engine.buy_executor import execute_buy_close_short
+from app.trading_engine.buy_executor_close_short import execute_buy_close_short
 from app.trading_engine.order_logger import save_ai_log
 from app.trading_engine.perps_executor import execute_perps_close
 from app.trading_engine.sell_executor import execute_sell

@@ -14,6 +14,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from app.trading_engine.buy_executor import (
     execute_buy,
     execute_limit_buy,
+)
+from app.trading_engine.buy_executor_close_short import (
     execute_buy_close_short,
     _reconcile_close_short_fill,
 )
@@ -127,6 +129,11 @@ def _patch_externals():
         patch("app.trading_engine.buy_executor.broadcast_backend", AsyncMock()),
         patch("app.trading_engine.buy_executor.log_order_to_history", new_callable=AsyncMock),
         patch("app.trading_engine.buy_executor.validate_order_size", new_callable=AsyncMock, return_value=(True, None)),
+        # Close-short path was extracted to buy_executor_close_short; patch the
+        # same externals in its namespace too.
+        patch("app.trading_engine.buy_executor_close_short.shutdown_manager", sm),
+        patch("app.trading_engine.buy_executor_close_short.broadcast_backend", AsyncMock()),
+        patch("app.trading_engine.buy_executor_close_short.log_order_to_history", new_callable=AsyncMock),
         patch("app.trading_engine.fill_reconciler.get_base_precision", return_value=8),
     ):
         yield sm
@@ -953,7 +960,7 @@ class TestReconcileCloseShortFill:
             {"filled_size": "0.002", "filled_value": "60.0",
              "average_filled_price": "30000.0", "total_fees": "0.30", "status": "FILLED"},
         ]
-        with patch("app.trading_engine.buy_executor.asyncio.sleep", new_callable=AsyncMock):
+        with patch("app.trading_engine.buy_executor_close_short.asyncio.sleep", new_callable=AsyncMock):
             filled, quote, price, fee = await _reconcile_close_short_fill(tc, "ord-1")
         assert filled == pytest.approx(0.002)
         assert quote == pytest.approx(60.0)
@@ -985,7 +992,7 @@ class TestReconcileCloseShortFill:
         tc.get_order.return_value = {
             "filled_size": "0", "filled_value": "0",
             "average_filled_price": "0", "total_fees": "0", "status": "OPEN"}
-        with patch("app.trading_engine.buy_executor.asyncio.sleep", new_callable=AsyncMock):
+        with patch("app.trading_engine.buy_executor_close_short.asyncio.sleep", new_callable=AsyncMock):
             with pytest.raises(ValueError, match="Failed to fetch fill data"):
                 await _reconcile_close_short_fill(tc, "ord-4")
 
@@ -1008,7 +1015,7 @@ class TestExecuteBuyCloseShortUnconfirmed:
         )
         # Reconciler reports a zero fill — the guard must refuse to book the close.
         with patch(
-            "app.trading_engine.buy_executor._reconcile_close_short_fill",
+            "app.trading_engine.buy_executor_close_short._reconcile_close_short_fill",
             AsyncMock(return_value=(0.0, 0.0, 0.0, 0.0)),
         ):
             with pytest.raises(ValueError, match="unconfirmed"):

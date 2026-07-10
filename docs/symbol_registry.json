@@ -4229,17 +4229,22 @@
     "classes": {},
     "functions": [
       "_create_buy_trade_record",
-      "_create_close_short_trade_record",
       "_handle_unconfirmed_buy",
       "_post_buy_operations",
-      "_post_close_short_operations",
       "_reconcile_buy_fill",
-      "_reconcile_close_short_fill",
       "_submit_buy_market_order",
       "_validate_and_reject",
       "execute_buy",
-      "execute_buy_close_short",
       "execute_limit_buy"
+    ]
+  },
+  "backend/app/trading_engine/buy_executor_close_short.py": {
+    "classes": {},
+    "functions": [
+      "_create_close_short_trade_record",
+      "_post_close_short_operations",
+      "_reconcile_close_short_fill",
+      "execute_buy_close_short"
     ]
   },
   "backend/app/trading_engine/cancel_safe.py": {
