@@ -18,7 +18,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.exchange_clients.base import ExchangeClient
 from app.models import Bot, PendingOrder, Position, Trade
 from app.product_precision import ensure_product_precision, get_base_precision
+from app.services.exchange_paper import exchange_is_paper
 from app.services.shutdown_manager import shutdown_manager
+from app.trading_engine.cancel_safe import buy_budget_exhausted, run_order_finalize
 from app.services.websocket_manager import OrderFillEvent
 from app.services.broadcast_backend import broadcast_backend
 from app.trading_client import TradingClient
@@ -234,9 +236,7 @@ async def _post_short_sell_operations(
 
     # Broadcast short sell notification via WebSocket (best-effort)
     try:
-        is_paper = (hasattr(exchange, 'is_paper_trading')
-                    and callable(exchange.is_paper_trading)
-                    and exchange.is_paper_trading())
+        is_paper = await exchange_is_paper(exchange)
         await broadcast_backend.broadcast_order_fill(OrderFillEvent(
             fill_type="short_sell",
             product_id=product_id,
@@ -362,6 +362,14 @@ async def execute_sell_short(
         logger.warning(f"Rejecting short sell order for {product_id} - shutdown in progress")
         raise RuntimeError("Cannot place orders - shutdown in progress")
 
+    # Short ENTRY deploys capital: defer when the pair watchdog budget can't
+    # cover a safe submit + reconcile + booking (closes never defer).
+    if buy_budget_exhausted():
+        raise ValueError(
+            f"Short sell deferred for {product_id}: insufficient pair time budget "
+            f"for safe order finalize"
+        )
+
     config: Dict = position.strategy_config_snapshot or {}
 
     # Check if this is a safety order that should use limit orders
@@ -410,50 +418,58 @@ async def execute_sell_short(
             await db.commit()
         raise ValueError(error)
 
-    order_id, actual_base_sold, quote_received, actual_price, fee_quote, reconciled = (
-        await _submit_short_sell_market_order(
+    async def _finalize_short_sell():
+        """Submit → reconcile → record → commit. Cancel-safe: a pair/bot
+        watchdog cancellation mid-span must not orphan the live short order."""
+        order_id, actual_base_sold, quote_received, actual_price, fee_quote, reconciled = (
+            await _submit_short_sell_market_order(
+                db=db,
+                exchange=exchange,
+                trading_client=trading_client,
+                position=position,
+                product_id=product_id,
+                base_amount_rounded=base_amount_rounded,
+                current_price=current_price,
+                commit_on_error=commit_on_error,
+            )
+        )
+
+        # Only update the short position from a confirmed, (substantially) complete
+        # fill. An unconfirmed/partial short sell must NOT inflate the position's
+        # short tracking with base that never left the wallet — leave the position
+        # untouched and flag it (mirrors the long-close guard).
+        if not sell_fill_is_complete(reconciled, actual_base_sold, quote_received, base_amount_rounded):
+            await _handle_unconfirmed_short(
+                db=db, exchange=exchange, bot=bot, product_id=product_id,
+                position=position, order_id=order_id, trade_type=trade_type,
+                requested_base=base_amount_rounded, actual_base_sold=actual_base_sold,
+                quote_received=quote_received, reconciled=reconciled,
+            )
+            # Raise (don't silently return) so the caller's existing handling runs:
+            # a NEW short position gets marked "failed" / cleaned up, while a DCA add
+            # to an existing short is logged and the bot cycle continues. Returning a
+            # Trade or None here would leave a phantom/empty short on the books.
+            raise ValueError(
+                f"Short sell for {product_id} (order {order_id}) did not confirm a "
+                f"complete fill — not booking."
+            )
+
+        # Record trade and update position
+        booked = await _create_short_sell_trade_record(
             db=db,
-            exchange=exchange,
-            trading_client=trading_client,
             position=position,
-            product_id=product_id,
-            base_amount_rounded=base_amount_rounded,
-            current_price=current_price,
-            commit_on_error=commit_on_error,
+            order_id=order_id,
+            actual_base_sold=actual_base_sold,
+            quote_received=quote_received,
+            actual_price=actual_price,
+            trade_type=trade_type,
+            fee_quote=fee_quote,
+            trigger_reason=signal_data.get("trigger_reason") if signal_data else None,
         )
-    )
+        return booked, order_id, actual_base_sold, quote_received, actual_price
 
-    # Only update the short position from a confirmed, (substantially) complete
-    # fill. An unconfirmed/partial short sell must NOT inflate the position's
-    # short tracking with base that never left the wallet — leave the position
-    # untouched and flag it (mirrors the long-close guard).
-    if not sell_fill_is_complete(reconciled, actual_base_sold, quote_received, base_amount_rounded):
-        await _handle_unconfirmed_short(
-            db=db, exchange=exchange, bot=bot, product_id=product_id,
-            position=position, order_id=order_id, trade_type=trade_type,
-            requested_base=base_amount_rounded, actual_base_sold=actual_base_sold,
-            quote_received=quote_received, reconciled=reconciled,
-        )
-        # Raise (don't silently return) so the caller's existing handling runs:
-        # a NEW short position gets marked "failed" / cleaned up, while a DCA add
-        # to an existing short is logged and the bot cycle continues. Returning a
-        # Trade or None here would leave a phantom/empty short on the books.
-        raise ValueError(
-            f"Short sell for {product_id} (order {order_id}) did not confirm a "
-            f"complete fill — not booking."
-        )
-
-    # Record trade and update position
-    trade = await _create_short_sell_trade_record(
-        db=db,
-        position=position,
-        order_id=order_id,
-        actual_base_sold=actual_base_sold,
-        quote_received=quote_received,
-        actual_price=actual_price,
-        trade_type=trade_type,
-        fee_quote=fee_quote,
-        trigger_reason=signal_data.get("trigger_reason") if signal_data else None,
+    trade, order_id, actual_base_sold, quote_received, actual_price = await run_order_finalize(
+        _finalize_short_sell(), label=f"short sell {product_id} ({trade_type})",
     )
 
     # === NON-CRITICAL OPERATIONS BELOW ===

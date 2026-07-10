@@ -416,7 +416,6 @@ class TestUpdateCoinStatuses:
     async def test_does_not_overwrite_delist_risk_coin(self, db_session):
         """DELIST_RISK-tagged coins are protected from the weekly review."""
         from app.models import BlacklistedCoin
-        from sqlalchemy import select
 
         existing = BlacklistedCoin(
             symbol="PIRATE", reason="[DELIST_RISK] thin book (was QUESTIONABLE)", user_id=None

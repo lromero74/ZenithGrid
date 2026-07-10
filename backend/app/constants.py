@@ -176,6 +176,54 @@ BOT_PAIR_SLICE_MAX = 6
 # Caps fan-out per account so rate limits stay safe; set to 1 for serial fallback.
 ORDER_STATUS_POLL_CONCURRENCY = 8
 
+# Maximum time (seconds) to wait for a single pair-processing task.
+# A hung pair (e.g. slow exchange API) would otherwise hold its DB session
+# open forever, eventually exhausting the connection pool and freezing
+# the entire monitor loop.  The LLM call inside has its own 90s timeout;
+# this 120s budget covers the pair task as a whole (candles + indicators
+# + LLM + trade execution).
+PAIR_TASK_TIMEOUT_SECONDS = 120
+
+# Bot-task wall-clock budget pieces. The flat 300s bot timeout falsely
+# cancelled wide bots at low pair concurrency (a legitimate cycle can be
+# many 120s pair waves); compute_bot_task_timeout() sizes the budget from
+# the bot's real slice-bounded workload instead.
+BOT_TASK_SETUP_TIMEOUT_SECONDS = 120  # bot fetch, exchange client, pre-pair DB work
+BOT_TASK_TIMEOUT_MIN_SECONDS = 300    # never below the historical flat budget
+BOT_TASK_TIMEOUT_MAX_SECONDS = 1800   # hard ceiling — hang guard of last resort
+
+
+def compute_bot_task_timeout(
+    pair_count: int,
+    max_concurrent_deals: int,
+    pair_concurrency: int,
+    open_position_pair_count: int | None = None,
+) -> int:
+    """Wall-clock budget (seconds) for one bot monitoring cycle.
+
+    Pairs actually processed per cycle are bounded by the fair slice:
+    open-position pairs + BOT_PAIR_SLICE_MAX new. In normal operation the
+    open-position count is ≤ max_concurrent_deals, but live config can be
+    lowered below existing positions, so callers that know the live open-pair
+    count should pass it.
+    The pair semaphore is per-bot, so waves contend only with this bot's own
+    pairs. Each wave worst-cases at PAIR_TASK_TIMEOUT_SECONDS plus the max
+    inter-pair delay.
+    """
+    import math
+
+    open_pair_bound = max(0, max_concurrent_deals)
+    if open_position_pair_count is not None:
+        open_pair_bound = max(open_pair_bound, max(0, open_position_pair_count))
+    pairs_bound = min(max(0, pair_count), open_pair_bound + BOT_PAIR_SLICE_MAX)
+    waves = math.ceil(max(1, pairs_bound) / max(1, pair_concurrency))
+    budget = (
+        BOT_TASK_SETUP_TIMEOUT_SECONDS
+        + waves * (PAIR_TASK_TIMEOUT_SECONDS + PAIR_PROCESSING_DELAY_SECONDS_MAX)
+        + 60
+    )
+    return max(BOT_TASK_TIMEOUT_MIN_SECONDS, min(int(budget), BOT_TASK_TIMEOUT_MAX_SECONDS))
+
 
 def _resource_headroom_t() -> float:
     """Return free-resource factor t in (0, 1) from available RAM sigmoid.
