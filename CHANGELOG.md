@@ -5,6 +5,11 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.33.32] - 2026-07-10
+
+### Fixed
+- **Intermittent test-suite warning eliminated** — tests that deliberately cancel orders mid-operation could leave an aiosqlite worker thread delivering its result after the test's event loop closed, surfacing as a flaky warning attributed to unrelated tests. The test harness now filters exactly that benign teardown race (verified against upstream aiosqlite through 0.22.1, which has no closed-loop guard) while passing every other thread exception through unchanged.
+
 ## [v3.33.31] - 2026-07-10
 
 ### Fixed
