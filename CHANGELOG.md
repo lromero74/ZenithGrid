@@ -5,6 +5,11 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.33.30] - 2026-07-10
+
+### Changed
+- **Internal restructuring of the trading engine and bot monitor for maintainability** — the sell executor and multi-bot monitor were each split into focused modules, and the four largest functions (bull-flag processing, expense coverage, panic sell, buy execution) were decomposed into clearly named steps. No behavior change: the full test suite (8,000+ tests) passes unmodified, including the order cancellation-safety regression tests.
+
 ## [v3.33.29] - 2026-07-09
 
 ### Security
