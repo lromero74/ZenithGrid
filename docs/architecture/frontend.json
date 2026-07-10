@@ -1145,7 +1145,7 @@
     },
     {
       "file": "utils/dateFormat.ts",
-      "purpose": "Date/time formatting helpers"
+      "purpose": "Date/time formatting helpers. v3.33.31 adds formatShortDate(date) for compact date-only display."
     },
     {
       "file": "utils/marketSentiment.ts",
@@ -1189,7 +1189,7 @@
     },
     {
       "file": "utils/apiError.ts",
-      "purpose": "Single source of truth for API error handling. getApiErrorMessage(err, fallback) safely extracts err.response?.data?.detail without an any cast; isCanceledRequest(err) detects axios aborts (ERR_CANCELED/ECONNABORTED/CanceledError). Replaced all 33 catch(err: any) sites repo-wide. Added in v3.14.1."
+      "purpose": "Single source of truth for API error handling. getApiErrorMessage(err, fallback) safely extracts err.response?.data?.detail without an any cast; isCanceledRequest(err) detects axios aborts (ERR_CANCELED/ECONNABORTED/CanceledError). Replaced all 33 catch(err: any) sites repo-wide. Added in v3.14.1. v3.33.31 adds an optional includeErrorMessage opts flag so callers can also surface err.response?.data?.error when detail is absent."
     }
   ]
 }

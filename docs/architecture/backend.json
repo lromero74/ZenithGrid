@@ -143,7 +143,7 @@
     {
       "file": "routers/trading_router.py",
       "prefix": "/api/trading",
-      "purpose": "Manual buy/sell orders for portfolio management"
+      "purpose": "Manual buy/sell orders for portfolio management. v3.33.31: thin validation + HTTP error-translation layer only — POST /market-sell delegates to services.manual_trade_service.execute_market_sell (business logic, account resolution, balance clamping)."
     },
     {
       "file": "routers/prop_guard_router.py",
@@ -1422,6 +1422,11 @@
       "type": "infrastructure"
     },
     {
+      "file": "services/coinbase_resolver.py",
+      "purpose": "v3.33.31: single authoritative resolve_user_coinbase_client(db, user_id, *, include_shared) for the authenticated user's real (non-paper) Coinbase client. Consolidates three previously divergent copies (position_routers/dependencies, settings_router, system_router) that had drifted on account scoping — two did not exclude paper-trading accounts, and because signup creates a credential-less paper account with is_default=True, the is_default.desc() ordering could select the paper account first and 503 real users. Always excludes paper accounts (CLAUDE.md rule 12); include_shared=True widens the account filter to active memberships (read-only surfaces), include_shared=False is owner-only (order-placing/credential-editing surfaces). Raises HTTPException(503) when no suitable account, missing credentials, or client construction fails.",
+      "type": "infrastructure"
+    },
+    {
       "file": "services/coin_review_service.py",
       "purpose": "Weekly AI-powered coin status review and categorization. v3.30.0: extracts _resolve_ai_call_func() as the single provider-dispatch helper (shared by the weekly review and the new delist-risk AI pass), adds DELIST_REVIEW_PROMPT and ai_review_delist_candidates(candidates: Dict[symbol, List[reasons]]) -> Dict[symbol, {risk, reason}] which re-reviews only the metric-screen candidates passed from services.delist_risk.classifier for fundamentals-based delisting risk (gated to keep AI calls cheap). update_coin_statuses() now skips (never clobbers) any coin whose current reason already starts with '[DELIST_RISK]' \u2014 the classifier owns that category exclusively.",
       "type": "analysis"
@@ -1547,6 +1552,11 @@
       "type": "background"
     },
     {
+      "file": "services/manual_trade_service.py",
+      "purpose": "v3.33.31: business logic for user-initiated manual market orders, extracted from routers/trading_router.py so the router stays a thin validation + HTTP-error-translation layer. execute_market_sell(db, current_user, *, product_id, size, account_id) resolves the target trading account (owner-or-manager when account_id is supplied via manager_account_ids, owner-default otherwise), fetches the live exchange balance and clamps the requested size via trading_engine.sell_executor.clamp_sell_base_amount (precision + haircut) so the order is never oversized, submits the market sell, and returns the fill summary dict. Raises HTTPException directly (same pattern as report_access / session_service).",
+      "type": "trading"
+    },
+    {
       "file": "services/market_metrics_service.py",
       "purpose": "External API fetch functions for market sentiment and blockchain metrics (Fear & Greed, BTC dominance, altseason, mempool, hash rate, lightning, ATH, RSI, stablecoin mcap, US debt); includes metric snapshot recording and pruning",
       "type": "background"
@@ -1638,7 +1648,7 @@
     },
     {
       "file": "services/rebalancer_gates.py",
-      "purpose": "In-memory rebalancer gate state and bot-rebalancer-group cache, extracted from multi_bot_monitor.py in v3.14.12. Public API: is_rebalancer_gated, is_rebalancer_bot_overweight, mark_gated, clear_gated, mark_overweight, clear_overweight, clear_rebalancer_gates_for_account, get_bot_rebalancer_group.",
+      "purpose": "In-memory rebalancer gate state and bot-rebalancer-group cache, extracted from multi_bot_monitor.py in v3.14.12. Public API: is_rebalancer_gated, is_rebalancer_bot_overweight, mark_gated, clear_gated, mark_overweight, clear_overweight, clear_rebalancer_gates_for_account, get_bot_rebalancer_group. v3.33.31 adds bot_overweight_actual_pct(bot, utilization) — pure helper returning the bot's actual overweight percentage given a computed budget utilization, consolidating a calculation previously duplicated at call sites.",
       "type": "infrastructure"
     },
     {
@@ -1781,7 +1791,11 @@
       },
       {
         "file": "trading_engine/buy_executor.py",
-        "purpose": "Market and limit buy order execution; pipeline decomposed into discrete stages. v3.27.0: when execution_mode.resolve_execution_type resolves to POST_ONLY_LIMIT for the buy leg, computes a passive join-the-touch price via execution_mode.passive_limit_price and places the order with post_only=True through trading_client.buy_limit."
+        "purpose": "Market and limit buy-open order execution; pipeline decomposed into discrete stages. v3.27.0: when execution_mode.resolve_execution_type resolves to POST_ONLY_LIMIT for the buy leg, computes a passive join-the-touch price via execution_mode.passive_limit_price and places the order with post_only=True through trading_client.buy_limit. v3.33.31: buy-open only (744 lines) — close-short execution (buying back to close a SHORT position) extracted to trading_engine/buy_executor_close_short.py, mirroring the sell_executor.py / sell_executor_short.py split."
+      },
+      {
+        "file": "trading_engine/buy_executor_close_short.py",
+        "purpose": "v3.33.31: close-short execution extracted from buy_executor.py (same pattern as sell_executor_short.py) — buying back the base to CLOSE a SHORT position: fill reconciliation via fill_reconciler.reconcile_order_fill, trade booking + position close (calculate_realized_short_profit), and the best-effort post-close notifications. One-way dependency: this module never imports from buy_executor.py."
       },
       {
         "file": "trading_engine/sell_executor.py",
@@ -1805,7 +1819,7 @@
       },
       {
         "file": "trading_engine/position_quote.py",
-        "purpose": "Single source of truth for a position's direction-aware 'deployed quote' (deployed_quote): longs use total_quote_spent, shorts use short_total_sold_quote (their total_quote_spent stays 0). Consumed by batch_analyzer's budget gate and signal_processor/_shared's per-position remainder; the pair-level SQL aggregate mirrors it with a CASE (parity-tested). v3.13.4 (sweep #4, rule 13)."
+        "purpose": "Single source of truth for a position's direction-aware 'deployed quote' (deployed_quote): longs use total_quote_spent, shorts use short_total_sold_quote (their total_quote_spent stays 0). Consumed by batch_analyzer's budget gate and signal_processor/_shared's per-position remainder; the pair-level SQL aggregate mirrors it with a CASE (parity-tested). v3.13.4 (sweep #4, rule 13). v3.33.31 adds compute_budget_utilization(exchange, bot, open_positions) — async helper computing a bot's budget utilization percentage from live open positions, consolidating a calculation previously duplicated across callers (feeds services.rebalancer_gates.bot_overweight_actual_pct)."
       },
       {
         "file": "trading_engine/order_logger.py",
@@ -1817,7 +1831,7 @@
       },
       {
         "file": "trading_engine/fill_reconciler.py",
-        "purpose": "Shared fill reconciliation logic with retry-based order fill retrieval and exponential backoff, used by buy_executor and sell_executor. Reconcilers gate on terminal order status (FILLED / CANCELLED / EXPIRED) before recording a fill, preventing premature position updates on partially-settled orders."
+        "purpose": "Shared fill reconciliation logic with retry-based order fill retrieval and exponential backoff, used by buy_executor, sell_executor, sell_executor_short, and buy_executor_close_short. Reconcilers gate on terminal order status (FILLED / CANCELLED / EXPIRED) before recording a fill, preventing premature position updates on partially-settled orders. v3.33.31: reconcile_order_fill gains require_filled_value: bool = True — when False, accepts a terminal fill on size+price alone (filled_value not required to be positive), letting this become the single fill-polling loop consumed by long, short-open, and close-short paths without each re-implementing its own tolerance for a zero/missing filled_value field."
       },
       {
         "file": "trading_engine/sell_executor_short.py",
@@ -1825,7 +1839,11 @@
       },
       {
         "file": "trading_engine/execution_mode.py",
-        "purpose": "v3.27.0: authoritative resolver for post-only limit execution mode. Constants MARKET, LIMIT, and POST_ONLY_LIMIT enumerate the supported per-leg execution types. resolve_execution_type(position, config, leg) picks the effective execution type with precedence per-deal override (Position.execution_override) > bot-config snapshot (strategy_config_snapshot execution type for the given leg) > market default \u2014 the single source of truth consumed by buy_executor, sell_executor, and sell_decision so no call site re-derives the precedence order. passive_limit_price(side, ticker) computes join-the-touch maker pricing (best bid for buys, best ask for sells) used when placing a post-only limit order."
+        "purpose": "v3.27.0: authoritative resolver for post-only limit execution mode. Constants MARKET, LIMIT, and POST_ONLY_LIMIT enumerate the supported per-leg execution types. resolve_execution_type(position, config, leg) picks the effective execution type with precedence per-deal override (Position.execution_override) > bot-config snapshot (strategy_config_snapshot execution type for the given leg) > market default \u2014 the single source of truth consumed by buy_executor, sell_executor, and sell_decision so no call site re-derives the precedence order. passive_limit_price(side, ticker) computes join-the-touch maker pricing (best bid for buys, best ask for sells) used when placing a post-only limit order. v3.33.31 adds mid_price(ticker) (midpoint of best bid/ask) and ticker_spread_pct(ticker) (bid-ask spread as a percentage of mid), consolidating ticker-math previously duplicated inline at several call sites."
+      },
+      {
+        "file": "trading_engine/order_submit.py",
+        "purpose": "v3.33.31: shared primitives for market/limit order submission. The buy/sell/short/close-short submit paths legitimately differ in error handling and bookkeeping (commit_on_error semantics, history logging), so they are NOT collapsed into one wrapper \u2014 only the verbatim-identical response-parsing pieces live here (dedup sweep finding #2). propguard_block_reason(order_response) returns the PropGuard block message when the response was blocked by the safety-check gate, else None. extract_order_id(order_response) extracts the order id from a successful exchange response (success_response.order_id, falling back to a top-level order_id). build_pending_order(...) constructs the PendingOrder row for a freshly placed resting limit order \u2014 the single construction site for fields shared by limit buy, limit close, and short limit-safety placement."
       }
     ],
     "monitor_modules": [
@@ -2095,7 +2113,7 @@
     },
     {
       "file": "product_precision.py",
-      "purpose": "Per-product increment specification lookup from Coinbase API precision data (JSON-backed, cached); quote amount formatting now emits the product's actual quote decimals (e.g. GNO-USD cents) to avoid Coinbase invalid-precision 400s."
+      "purpose": "Per-product increment specification lookup from Coinbase API precision data (JSON-backed, cached); quote amount formatting now emits the product's actual quote decimals (e.g. GNO-USD cents) to avoid Coinbase invalid-precision 400s. v3.33.31 adds floor_to_precision(amount, precision) — pure rounding-down helper shared by callers that need to floor a size to a product's precision without risking a round-up over the true available amount."
     },
     {
       "file": "trading_client.py",
