@@ -22,11 +22,11 @@ Command handling (via Telegram webhook):
 import logging
 from typing import Optional
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import async_session_maker
-from app.models import Bot, Position, TelegramSettings
+from app.models import Account, Bot, Position, TelegramSettings
 
 logger = logging.getLogger(__name__)
 
@@ -298,11 +298,30 @@ async def _cmd_status(db: AsyncSession, user_id: int) -> str:
     return "\n".join(lines)
 
 
+def _real_money_positions_clause(user_id: int):
+    """Filter clause: the user's positions excluding paper-trading accounts.
+
+    Real-money and paper P&L must never mix in one summary (CLAUDE.md rule 12).
+    Positions with no account link (legacy rows) are treated as real.
+    """
+    paper_account_ids = select(Account.id).where(
+        Account.user_id == user_id,
+        Account.is_paper_trading.is_(True),
+    )
+    return (
+        Position.user_id == user_id,
+        or_(
+            Position.account_id.is_(None),
+            Position.account_id.notin_(paper_account_ids),
+        ),
+    )
+
+
 async def _cmd_positions(db: AsyncSession, user_id: int) -> str:
-    """Return the user's open positions."""
+    """Return the user's open positions (real-money accounts only)."""
     result = await db.execute(
         select(Position).where(
-            Position.user_id == user_id,
+            *_real_money_positions_clause(user_id),
             Position.status == "open",
         )
     )
@@ -323,13 +342,13 @@ async def _cmd_positions(db: AsyncSession, user_id: int) -> str:
 
 
 async def _cmd_pnl(db: AsyncSession, user_id: int) -> str:
-    """Return today's P&L summary."""
+    """Return today's P&L summary (real-money accounts only)."""
     from app.utils.timeutil import utcnow
 
     today_start = utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
     result = await db.execute(
         select(Position).where(
-            Position.user_id == user_id,
+            *_real_money_positions_clause(user_id),
             Position.status == "closed",
             Position.closed_at >= today_start,
         )

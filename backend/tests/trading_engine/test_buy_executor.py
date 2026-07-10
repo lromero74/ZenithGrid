@@ -1144,3 +1144,115 @@ class TestCancelSafeBuyFinalize:
             pair_deadline_ctx.reset(token)
 
         tc.buy_limit.assert_not_awaited()
+
+
+class TestCancelSafeLimitBuyAndCloseShortFinalize:
+    """Cancel-injection coverage for the two remaining run_order_finalize spans:
+    limit buy (placement → PendingOrder commit) and close-short (buy-back →
+    position close booking)."""
+
+    @pytest.mark.asyncio
+    async def test_cancel_after_limit_buy_placed_still_records_pending_order(self):
+        """A cancel landing between limit-order placement and the PendingOrder
+        commit must not orphan the live resting order — the record still commits."""
+        import asyncio
+
+        db = _make_db()
+        exchange = _make_exchange()
+        tc = _make_trading_client()
+
+        placed = asyncio.Event()
+
+        async def _buy_limit(**_kwargs):
+            placed.set()
+            return {"success_response": {"order_id": "limit-order-456"}}
+
+        tc.buy_limit = AsyncMock(side_effect=_buy_limit)
+
+        async def _slow_commit():
+            await asyncio.sleep(0.05)  # cancellation lands before the commit finishes
+
+        db.commit = AsyncMock(side_effect=_slow_commit)
+
+        task = asyncio.create_task(execute_limit_buy(
+            db=db,
+            exchange=exchange,
+            trading_client=tc,
+            bot=_make_bot(),
+            product_id="ETH-USD",
+            position=_make_position(),
+            quote_amount=100.0,
+            limit_price=2900.0,
+            trade_type="safety_order_1",
+        ))
+        await placed.wait()
+        await asyncio.sleep(0)
+        task.cancel()  # pair/bot watchdog fires
+
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+        # Despite the cancellation, the resting order was recorded.
+        db.add.assert_called()
+        pending = db.add.call_args[0][0]
+        assert pending.order_id == "limit-order-456"
+        assert pending.status == "pending"
+        db.commit.assert_awaited()
+
+    @pytest.mark.asyncio
+    async def test_cancel_after_close_short_placed_still_books_close(self):
+        """The money test for close-short: cancel mid fill-reconcile → the coins
+        were bought back on the exchange, so the position MUST still be booked
+        closed (no stranded open short)."""
+        import asyncio
+
+        db = _make_db()
+        exchange = _make_exchange()
+        tc = _make_trading_client()
+        bot = _make_bot()
+        position = _make_position(
+            direction="short",
+            short_total_sold_base=0.5,
+            short_total_sold_quote=1500.0,
+            short_average_sell_price=3000.0,
+            strategy_config_snapshot={"take_profit_order_type": "market"},
+        )
+
+        buy_returned = asyncio.Event()
+
+        async def _buy(**_kwargs):
+            buy_returned.set()
+            return {"success_response": {"order_id": "close-short-999"}, "error_response": {}}
+
+        tc.buy = AsyncMock(side_effect=_buy)
+
+        async def _slow_get_order(_order_id):
+            await asyncio.sleep(0.05)  # cancellation lands during reconcile
+            return {
+                "filled_size": 0.5,
+                "filled_value": 1400.0,
+                "average_filled_price": 2800.0,
+                "total_fees": 7.0,
+            }
+
+        tc.get_order = AsyncMock(side_effect=_slow_get_order)
+
+        task = asyncio.create_task(execute_buy_close_short(
+            db=db,
+            exchange=exchange,
+            trading_client=tc,
+            bot=bot,
+            product_id="BTC-USD",
+            position=position,
+            current_price=2800.0,
+        ))
+        await buy_returned.wait()
+        await asyncio.sleep(0)
+        task.cancel()  # pair/bot watchdog fires
+
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+        # Despite the cancellation, the buy-back was booked and the short closed.
+        assert position.status == "closed"
+        db.commit.assert_awaited()

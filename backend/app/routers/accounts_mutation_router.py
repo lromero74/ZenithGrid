@@ -45,7 +45,7 @@ from app.schemas.accounts import (
     RebalanceSettingsUpdate,
 )
 from app.services.account_cache import _TTL_REBALANCE_STATUS
-from app.services.account_responses import RebalanceSettingsResponse, build_rebalance_response
+from app.services.account_responses import RebalanceSettingsResponse, build_rebalance_settings_response
 from app.services import rebalance_monitor
 from app.services import rebalancer_gates
 
@@ -676,7 +676,7 @@ async def update_rebalance_settings(
     # Clear cached status so the next fetch reflects the new reserve settings
     _TTL_REBALANCE_STATUS.pop(account_id, None)
 
-    return build_rebalance_response(account)
+    return build_rebalance_settings_response(account)
 
 
 # =============================================================================

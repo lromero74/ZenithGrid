@@ -758,7 +758,7 @@ class TestCheckSeasonalityAllowsBot:
     @pytest.mark.asyncio
     async def test_seasonality_disabled_always_allows(self, db_session):
         """Happy path: when seasonality is disabled, all bots are allowed."""
-        from app.bot_routers.bot_control_router import check_seasonality_allows_bot
+        from app.services.bot_lifecycle import check_seasonality_allows_bot
 
         user = _make_user()
         db_session.add(user)
@@ -773,7 +773,7 @@ class TestCheckSeasonalityAllowsBot:
     @pytest.mark.asyncio
     async def test_grid_trading_exempt_from_seasonality(self, db_session):
         """Edge case: grid_trading strategy is always exempt."""
-        from app.bot_routers.bot_control_router import check_seasonality_allows_bot
+        from app.services.bot_lifecycle import check_seasonality_allows_bot
 
         user = _make_user()
         db_session.add(user)
@@ -790,7 +790,7 @@ class TestCheckSeasonalityAllowsBot:
     @patch("app.services.season_detector.get_seasonality_status", new_callable=AsyncMock)
     async def test_usd_bots_blocked_in_risk_off(self, mock_season, db_session):
         """Failure: USD bots blocked when usd_bots_allowed is False."""
-        from app.bot_routers.bot_control_router import check_seasonality_allows_bot
+        from app.services.bot_lifecycle import check_seasonality_allows_bot
 
         user = _make_user()
         db_session.add(user)

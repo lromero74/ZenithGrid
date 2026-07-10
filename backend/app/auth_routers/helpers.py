@@ -15,7 +15,6 @@ import bcrypt
 import httpx
 from fastapi import HTTPException, Request, status
 from jose import JWTError, jwt
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
@@ -28,6 +27,10 @@ logger = logging.getLogger(__name__)
 # Pre-computed dummy bcrypt hash for timing-safe login (S1)
 _DUMMY_HASH = bcrypt.hashpw(b"dummy", bcrypt.gensalt()).decode()
 
+# Free-tier geolocation API (plain HTTP is a free-tier constraint; swap here
+# if we ever move to a paid HTTPS endpoint)
+_GEOLOCATE_BASE_URL = "http://ip-api.com/json"
+
 
 def get_client_ip(request: Request) -> str:
     """Extract real client IP — reads X-Forwarded-For first (nginx proxy)."""
@@ -35,16 +38,6 @@ def get_client_ip(request: Request) -> str:
     if forwarded:
         return forwarded.split(",")[0].strip()
     return request.client.host if request.client else "unknown"
-
-
-def hash_password(password: str) -> str:
-    """Hash a password using bcrypt"""
-    return bcrypt.hashpw(password.encode('utf-8'), bcrypt.gensalt()).decode('utf-8')
-
-
-def verify_password(plain_password: str, hashed_password: str) -> bool:
-    """Verify a password against its hash"""
-    return bcrypt.checkpw(plain_password.encode('utf-8'), hashed_password.encode('utf-8'))
 
 
 def create_access_token(user_id: int, email: str, session_id: str = None) -> str:
@@ -170,7 +163,7 @@ async def _geolocate_ip(ip: str) -> Optional[str]:
         return None
     try:
         async with httpx.AsyncClient(timeout=5.0) as client:
-            resp = await client.get(f"http://ip-api.com/json/{ip}?fields=city,regionName,country,status")
+            resp = await client.get(f"{_GEOLOCATE_BASE_URL}/{ip}?fields=city,regionName,country,status")
             if resp.status_code == 200:
                 data = resp.json()
                 if data.get("status") == "success":
@@ -236,13 +229,6 @@ async def _create_device_trust(
     await db.commit()
     logger.info(f"Device trust token issued for user: {user.email} (device: {device_uuid[:8]}...)")
     return device_trust
-
-
-async def get_user_by_email(db: AsyncSession, email: str) -> Optional[User]:
-    """Get a user by email address"""
-    query = select(User).where(User.email == email)
-    result = await db.execute(query)
-    return result.scalar_one_or_none()
 
 
 async def _decode_mfa_token(mfa_token: str) -> int:

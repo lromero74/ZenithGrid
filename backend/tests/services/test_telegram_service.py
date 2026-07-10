@@ -605,3 +605,101 @@ async def test_send_test_notification_failure(db_session):
         with pytest.raises(HTTPException) as exc_info:
             await send_test_notification(request, current_user=user)
     assert exc_info.value.status_code == 400
+
+
+# =============================================================================
+# Real-money vs paper account scoping (/positions, /pnl)
+# =============================================================================
+
+
+async def _make_account(db_session, user, name, is_paper=False):
+    from app.models import Account
+    account = Account(
+        user_id=user.id, name=name, type="cex", exchange="coinbase",
+        is_active=True, is_default=False, is_paper_trading=is_paper,
+    )
+    db_session.add(account)
+    await db_session.flush()
+    return account
+
+
+async def _make_position(db_session, user, bot, account, status="open",
+                         product_id="ETH-BTC", profit_quote=None, closed_at=None):
+    from app.models import Position
+    pos = Position(
+        bot_id=bot.id,
+        user_id=user.id,
+        account_id=account.id if account else None,
+        product_id=product_id,
+        status=status,
+        opened_at=utcnow(),
+        closed_at=closed_at,
+        initial_quote_balance=1.0,
+        max_quote_allowed=0.25,
+        total_quote_spent=0.01,
+        total_base_acquired=0.5,
+        average_buy_price=0.02,
+        profit_quote=profit_quote,
+        strategy_config_snapshot={},
+    )
+    db_session.add(pos)
+    await db_session.flush()
+    return pos
+
+
+async def test_cmd_positions_excludes_paper_accounts(db_session, patch_session_maker):
+    """/positions must not mix paper-account positions into the real-money view."""
+    from app.services.telegram_service import handle_telegram_command
+
+    user = await _make_user(db_session)
+    bot = await _make_bot(db_session, user)
+    real = await _make_account(db_session, user, "Real", is_paper=False)
+    paper = await _make_account(db_session, user, "Paper", is_paper=True)
+    await _make_position(db_session, user, bot, real, product_id="ETH-BTC")
+    await _make_position(db_session, user, bot, paper, product_id="SOL-BTC")
+    await _make_telegram_settings(db_session, user)
+
+    response = await handle_telegram_command(
+        "123456:ABC-DEF", "987654321", "/positions",
+    )
+    assert "Open Positions: 1" in response
+    assert "ETH-BTC" in response
+    assert "SOL-BTC" not in response
+
+
+async def test_cmd_positions_includes_legacy_unlinked_positions(db_session, patch_session_maker):
+    """/positions treats account-less (legacy) positions as real money."""
+    from app.services.telegram_service import handle_telegram_command
+
+    user = await _make_user(db_session)
+    bot = await _make_bot(db_session, user)
+    await _make_position(db_session, user, bot, account=None, product_id="ETH-BTC")
+    await _make_telegram_settings(db_session, user)
+
+    response = await handle_telegram_command(
+        "123456:ABC-DEF", "987654321", "/positions",
+    )
+    assert "Open Positions: 1" in response
+
+
+async def test_cmd_pnl_excludes_paper_accounts(db_session, patch_session_maker):
+    """/pnl must not count paper-account profit in the real-money summary."""
+    from app.services.telegram_service import handle_telegram_command
+
+    user = await _make_user(db_session)
+    bot = await _make_bot(db_session, user)
+    real = await _make_account(db_session, user, "Real", is_paper=False)
+    paper = await _make_account(db_session, user, "Paper", is_paper=True)
+    now = utcnow()
+    await _make_position(db_session, user, bot, real, status="closed",
+                         profit_quote=0.5, closed_at=now)
+    await _make_position(db_session, user, bot, paper, status="closed",
+                         profit_quote=100.0, closed_at=now)
+    await _make_telegram_settings(db_session, user)
+
+    response = await handle_telegram_command(
+        "123456:ABC-DEF", "987654321", "/pnl",
+    )
+    assert "Closed: 1" in response
+    assert "0.5000" in response
+    assert "100" not in response

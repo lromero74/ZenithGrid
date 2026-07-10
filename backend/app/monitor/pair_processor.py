@@ -257,7 +257,7 @@ async def _analyze_signal(
             if mid > 0:
                 spread_pct = (best_ask - best_bid) / mid * 100
     except Exception:
-        pass
+        logger.debug(f"Spread calc failed for {product_id} (enrichment skipped)", exc_info=True)
 
     if skip_ai_analysis:
         if bot.strategy_type in ("conditional_dca", "indicator_based"):
@@ -607,7 +607,10 @@ async def process_bot_pair(
                     existing_position, current_price
                 )["profit_quote"]
             except Exception:
-                pass
+                logger.debug(
+                    f"Unrealized P&L stamp failed for position {existing_position.id}",
+                    exc_info=True,
+                )
 
         # Phase 3: Analyze signal
         signal_data = await _analyze_signal(

@@ -85,7 +85,7 @@ def get_git_version() -> str:
         if result.returncode == 0:
             return result.stdout.strip()
     except Exception:
-        pass
+        logger.debug("best-effort git query failed", exc_info=True)
     return "dev"
 
 
@@ -121,7 +121,7 @@ def get_latest_git_tag() -> str:
             # Return the first (latest) tag
             return result.stdout.strip().split('\n')[0]
     except Exception:
-        pass
+        logger.debug("best-effort git query failed", exc_info=True)
 
     return get_git_version()  # Fallback to current version
 
@@ -170,7 +170,7 @@ def _git_ref_is_ancestor(ancestor: str, descendant: str) -> Optional[bool]:
         if result.returncode == 1:
             return False
     except Exception:
-        pass
+        logger.debug("best-effort git query failed", exc_info=True)
     return None
 
 
@@ -248,7 +248,7 @@ def get_sorted_tags() -> list:
         if result.returncode == 0 and result.stdout.strip():
             return result.stdout.strip().split('\n')
     except Exception:
-        pass
+        logger.debug("best-effort git query failed", exc_info=True)
     return []
 
 
@@ -274,7 +274,7 @@ def build_changelog_cache() -> None:
             timeout=10
         )
     except Exception:
-        pass
+        logger.debug("best-effort git query failed", exc_info=True)
 
     tags = get_sorted_tags()
     current_version = get_git_version()

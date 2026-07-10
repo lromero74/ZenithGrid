@@ -2197,3 +2197,91 @@ class TestBotCountCorruptionResilience:
         )
         assert result.name == "Renamed Account"
         assert result.bot_count == 0
+
+
+class TestRebalanceStatusTTLCache:
+    """The TTL cache exists to protect the owner's Coinbase rate quota on shared
+    accounts — prove a warm cache actually short-circuits the exchange call."""
+
+    @pytest.mark.asyncio
+    async def test_second_call_within_ttl_served_from_cache(
+        self, db_session, test_user, test_account,
+    ):
+        """Live account: second call inside the TTL returns the cached response
+        without recomputing (no second reach-through to Coinbase)."""
+        from app.routers.accounts_query_router import get_rebalance_status
+
+        cached_payload = {"account_id": test_account.id, "total_value_usd": 123.0}
+        with patch(
+            "app.services.rebalance_service.compute_rebalance_status",
+            new_callable=AsyncMock,
+            return_value=cached_payload,
+        ) as mock_compute:
+            first = await get_rebalance_status(
+                account_id=test_account.id, db=db_session, current_user=test_user,
+            )
+            second = await get_rebalance_status(
+                account_id=test_account.id, db=db_session, current_user=test_user,
+            )
+
+        assert first == cached_payload
+        assert second is first  # exact cached object, not a recompute
+        mock_compute.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    async def test_expired_ttl_recomputes(
+        self, db_session, test_user, test_account,
+    ):
+        """Live account: a stale cache entry (older than the TTL) is recomputed."""
+        import time
+
+        import app.routers.accounts_query_router as ar
+        from app.routers.accounts_query_router import get_rebalance_status
+
+        stale = {"account_id": test_account.id, "total_value_usd": 1.0}
+        ar._TTL_REBALANCE_STATUS[test_account.id] = (
+            time.monotonic() - ar._TTL_REBALANCE_SECONDS - 1, stale,
+        )
+
+        fresh = {"account_id": test_account.id, "total_value_usd": 999.0}
+        with patch(
+            "app.services.rebalance_service.compute_rebalance_status",
+            new_callable=AsyncMock,
+            return_value=fresh,
+        ) as mock_compute:
+            result = await get_rebalance_status(
+                account_id=test_account.id, db=db_session, current_user=test_user,
+            )
+
+        assert result == fresh
+        mock_compute.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    async def test_paper_account_bypasses_cache(self, db_session, test_user):
+        """Paper accounts never populate or serve the cache (no quota to protect)."""
+        import app.routers.accounts_query_router as ar
+        from app.routers.accounts_query_router import get_rebalance_status
+
+        account = Account(
+            id=77, user_id=test_user.id, name="Paper TTL",
+            type="cex", is_paper_trading=True, paper_balances=None,
+            created_at=utcnow(), updated_at=utcnow(),
+        )
+        db_session.add(account)
+        await db_session.flush()
+
+        payload = {"account_id": account.id, "total_value_usd": 0.0}
+        with patch(
+            "app.services.rebalance_service.compute_rebalance_status",
+            new_callable=AsyncMock,
+            return_value=payload,
+        ) as mock_compute:
+            await get_rebalance_status(
+                account_id=account.id, db=db_session, current_user=test_user,
+            )
+            await get_rebalance_status(
+                account_id=account.id, db=db_session, current_user=test_user,
+            )
+
+        assert mock_compute.await_count == 2
+        assert account.id not in ar._TTL_REBALANCE_STATUS

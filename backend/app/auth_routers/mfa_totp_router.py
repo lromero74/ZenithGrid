@@ -25,8 +25,8 @@ from app.auth_routers.helpers import (
     _create_device_trust,
     create_access_token,
     create_refresh_token,
-    verify_password,
 )
+from app.services.auth_helpers import verify_password
 from app.auth_routers.rate_limiters import _check_mfa_rate_limit, _record_mfa_attempt
 from app.auth_routers.schemas import (
     LoginResponse,
