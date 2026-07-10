@@ -254,41 +254,103 @@ async def _execute_panic_sell(
     set_subsystem("panic_sell")
     errors: List[str] = []
 
-    # ── Phase 1: Stop all active bots ──────────────────────────────────────
     bots_stopped = 0
     if stop_bots:
-        _update_task(task_id, phase="stopping_bots", message="Stopping all active bots...")
-        bots_result = await db.execute(
-            select(Bot).where(Bot.account_id == account_id, Bot.is_active.is_(True))
-        )
-        active_bots = list(bots_result.scalars().all())
-        now = utcnow()
-        for bot in active_bots:
-            try:
-                if bot.last_started_at:
-                    elapsed = (now - bot.last_started_at).total_seconds()
-                    bot.total_running_seconds = (bot.total_running_seconds or 0.0) + elapsed
-                bot.is_active = False
-                bot.last_started_at = None
-                bot.updated_at = now
-                bots_stopped += 1
-            except Exception as e:
-                errors.append(f"Failed to stop bot {bot.id}: {str(e)}")
-        # Cancel resting orders immediately when bots stop — do not wait for
-        # the position sell/cancel phase (which may fail or skip bots with no
-        # open positions).
-        if active_bots:
-            try:
-                from app.services.pending_order_cancel import cancel_pending_for_bots
-                await cancel_pending_for_bots(db, active_bots)
-            except Exception as e:
-                errors.append(f"Failed to cancel pending orders for stopped bots: {e}")
-        await db.commit()
-        _update_task(task_id, bots_stopped=bots_stopped)
+        bots_stopped = await _phase_stop_bots(db, task_id, account_id, errors)
 
-    # ── Phase 2: Disable rebalancers, auto-buy, zero reserves ─────────────
-    # Must happen BEFORE position closing so rebalancers can't buy into other
-    # bases while sells are executing.
+    automation = await _phase_disable_automation(
+        db, task_id, account_id,
+        stop_portfolio_rebalancer=stop_portfolio_rebalancer,
+        stop_bot_rebalancer=stop_bot_rebalancer,
+        stop_auto_buy=stop_auto_buy,
+        zero_min_balances=zero_min_balances,
+        errors=errors,
+    )
+
+    positions_acted, total, aborted = await _phase_close_positions(
+        db, task_id, account_id, action, errors
+    )
+    if aborted:
+        return
+
+    conversion_task_id = await _phase_trigger_conversion(
+        task_id, account_id, action, target_currency, user_id
+    )
+
+    # ── Complete ────────────────────────────────────────────────────────────
+    verb = "cancelled" if action == "cancel" else "sold"
+    logger.warning(
+        f"🚨 PANIC SELL task {task_id}: action={action}, "
+        f"bots_stopped={bots_stopped}, positions={positions_acted}/{total}, "
+        f"rebalancer={'stopped' if automation['portfolio_rebalancer_stopped'] else 'kept'}, "
+        f"auto_buy={'stopped' if automation['auto_buy_stopped'] else 'kept'}, "
+        f"min_balances={'zeroed' if automation['min_balances_zeroed'] else 'kept'}"
+    )
+
+    _update_task(
+        task_id,
+        status="completed",
+        phase="completed",
+        message=(
+            f"Complete: {bots_stopped} bots stopped, "
+            f"{positions_acted} positions {verb}"
+            + (f", converting to {target_currency}" if conversion_task_id else "")
+        ),
+        errors=errors,
+        positions_current=total,
+    )
+
+
+async def _phase_stop_bots(db, task_id: str, account_id: int, errors: List[str]) -> int:
+    """Phase 1: Stop all active bots (and cancel their resting orders)."""
+    bots_stopped = 0
+    _update_task(task_id, phase="stopping_bots", message="Stopping all active bots...")
+    bots_result = await db.execute(
+        select(Bot).where(Bot.account_id == account_id, Bot.is_active.is_(True))
+    )
+    active_bots = list(bots_result.scalars().all())
+    now = utcnow()
+    for bot in active_bots:
+        try:
+            if bot.last_started_at:
+                elapsed = (now - bot.last_started_at).total_seconds()
+                bot.total_running_seconds = (bot.total_running_seconds or 0.0) + elapsed
+            bot.is_active = False
+            bot.last_started_at = None
+            bot.updated_at = now
+            bots_stopped += 1
+        except Exception as e:
+            errors.append(f"Failed to stop bot {bot.id}: {str(e)}")
+    # Cancel resting orders immediately when bots stop — do not wait for
+    # the position sell/cancel phase (which may fail or skip bots with no
+    # open positions).
+    if active_bots:
+        try:
+            from app.services.pending_order_cancel import cancel_pending_for_bots
+            await cancel_pending_for_bots(db, active_bots)
+        except Exception as e:
+            errors.append(f"Failed to cancel pending orders for stopped bots: {e}")
+    await db.commit()
+    _update_task(task_id, bots_stopped=bots_stopped)
+    return bots_stopped
+
+
+async def _phase_disable_automation(
+    db,
+    task_id: str,
+    account_id: int,
+    *,
+    stop_portfolio_rebalancer: bool,
+    stop_bot_rebalancer: bool,
+    stop_auto_buy: bool,
+    zero_min_balances: bool,
+    errors: List[str],
+) -> dict:
+    """Phase 2: Disable rebalancers, auto-buy, zero reserves.
+
+    Must happen BEFORE position closing so rebalancers can't buy into other
+    bases while sells are executing.
+    """
     portfolio_rebalancer_stopped = False
     bot_rebalancer_groups_stopped = 0
     auto_buy_stopped = False
@@ -352,8 +414,22 @@ async def _execute_panic_sell(
         auto_buy_stopped=auto_buy_stopped,
         min_balances_zeroed=min_balances_zeroed,
     )
+    return {
+        "portfolio_rebalancer_stopped": portfolio_rebalancer_stopped,
+        "bot_rebalancer_groups_stopped": bot_rebalancer_groups_stopped,
+        "auto_buy_stopped": auto_buy_stopped,
+        "min_balances_zeroed": min_balances_zeroed,
+    }
 
-    # ── Phase 3: Cancel or sell all open positions ──────────────────────────
+
+async def _phase_close_positions(
+    db, task_id: str, account_id: int, action: str, errors: List[str],
+) -> tuple:
+    """Phase 3: Cancel or sell all open positions.
+
+    Returns (positions_acted, total, aborted); aborted=True means the task was
+    marked failed (no exchange client) and the caller must stop.
+    """
     _update_task(task_id, phase="closing_positions", message="Loading open positions...")
     positions_result = await db.execute(
         select(Position).where(
@@ -365,125 +441,164 @@ async def _execute_panic_sell(
     total = len(positions)
     _update_task(task_id, positions_total=total, message=f"Closing {total} positions...")
 
+    if action == "cancel":
+        positions_acted = await _close_positions_by_cancel(
+            db, task_id, account_id, positions, total, errors
+        )
+    elif action == "sell":
+        acted = await _close_positions_by_sell(
+            db, task_id, account_id, positions, total, errors
+        )
+        if acted is None:  # no exchange client — task already marked failed
+            return 0, total, True
+        positions_acted = acted
+    else:
+        positions_acted = 0
+
+    return positions_acted, total, False
+
+
+async def _close_positions_by_cancel(
+    db, task_id: str, account_id: int, positions, total: int, errors: List[str],
+) -> int:
+    """Cancel path: cancel resting orders + mark every open position cancelled."""
     positions_acted = 0
     positions_failed = 0
+    from app.services.pending_order_cancel import (
+        cancel_pending_orders_on_exchange,
+        cancel_position_limit_close,
+    )
 
-    if action == "cancel":
-        from app.services.pending_order_cancel import (
-            cancel_pending_orders_on_exchange,
-            cancel_position_limit_close,
-        )
-
-        exchange = await get_exchange_client_for_account(db, account_id)
-        pos_ids = [p.id for p in positions]
-        if exchange is not None and pos_ids:
-            try:
-                await cancel_pending_orders_on_exchange(
-                    db, exchange, position_ids=pos_ids, mark_cancelled=True,
-                )
-            except Exception as e:
-                errors.append(f"Cancel open orders failed: {e}")
-            for position in positions:
-                try:
-                    await cancel_position_limit_close(exchange, position)
-                except Exception as e:
-                    errors.append(f"Cancel limit close #{position.id}: {e}")
-
-        now = utcnow()
-        for idx, position in enumerate(positions, 1):
-            try:
-                position.status = "cancelled"
-                position.closed_at = now
-                positions_acted += 1
-            except Exception as e:
-                positions_failed += 1
-                errors.append(f"Cancel #{position.id}: {str(e)}")
-            _update_task(
-                task_id,
-                positions_current=idx,
-                positions_acted=positions_acted,
-                positions_failed=positions_failed,
-                message=f"Cancelling {idx}/{total}...",
+    exchange = await get_exchange_client_for_account(db, account_id)
+    pos_ids = [p.id for p in positions]
+    if exchange is not None and pos_ids:
+        try:
+            await cancel_pending_orders_on_exchange(
+                db, exchange, position_ids=pos_ids, mark_cancelled=True,
             )
-        await db.commit()
-
-    elif action == "sell":
-        from app.strategies import StrategyRegistry
-        from app.trading_engine_v2 import StrategyTradingEngine
-        from app.services.pending_order_cancel import (
-            cancel_pending_orders_on_exchange,
-            cancel_position_limit_close,
-        )
-
-        exchange = await get_exchange_client_for_account(db, account_id)
-        if not exchange:
-            _update_task(task_id, status="failed", message="No exchange client for account")
-            return
-
-        bots_result = await db.execute(select(Bot).where(Bot.account_id == account_id))
-        bots_map = {b.id: b for b in bots_result.scalars().all()}
-
-        # Cancel resting entry/exit limits before market-selling so they cannot
-        # race the market order (double-fill / insufficient funds).
-        pos_ids = [p.id for p in positions]
-        if pos_ids:
+        except Exception as e:
+            errors.append(f"Cancel open orders failed: {e}")
+        for position in positions:
             try:
-                await cancel_pending_orders_on_exchange(
-                    db, exchange, position_ids=pos_ids, mark_cancelled=True,
-                )
-            except Exception as e:
-                errors.append(f"Cancel open orders failed: {e}")
-
-        unique_products = list({p.product_id for p in positions if p.product_id})
-
-        async def _get_price(product_id):
-            try:
-                return (product_id, await exchange.get_current_price(product_id))
-            except Exception:
-                return (product_id, None)
-
-        price_results = await asyncio.gather(*[_get_price(pid) for pid in unique_products])
-        price_map = {pid: price for pid, price in price_results if price is not None}
-
-        for idx, position in enumerate(positions, 1):
-            try:
-                bot = bots_map.get(position.bot_id)
-                if not bot:
-                    raise ValueError(f"Bot {position.bot_id} not found")
-                current_price = price_map.get(position.product_id)
-                if current_price is None:
-                    raise ValueError(f"No price for {position.product_id}")
-
-                strategy = StrategyRegistry.get_strategy(bot.strategy_type, bot.strategy_config)
-                # Cancel the exchange limit-close first, then clear DB flags so
-                # sell_executor will not early-return and the resting maker order
-                # cannot race the market sell.
                 await cancel_position_limit_close(exchange, position)
-                # Set exit_reason BEFORE execute_sell so panic-sold positions are
-                # excluded from win rate denominator (bot_stats_service.py line 147)
-                position.exit_reason = "manual"
-                engine = StrategyTradingEngine(
-                    db=db, exchange=exchange, bot=bot,
-                    strategy=strategy, product_id=position.product_id,
-                )
-                await engine.execute_sell(
-                    position=position, current_price=current_price, signal_data=None,
-                    force_market=True,  # bypass _validate_market_fallback profit check
-                )
-                positions_acted += 1
             except Exception as e:
-                positions_failed += 1
-                errors.append(f"Sell #{position.id} ({position.product_id}): {str(e)}")
+                errors.append(f"Cancel limit close #{position.id}: {e}")
 
-            _update_task(
-                task_id,
-                positions_current=idx,
-                positions_acted=positions_acted,
-                positions_failed=positions_failed,
-                message=f"Selling {idx}/{total}...",
+    now = utcnow()
+    for idx, position in enumerate(positions, 1):
+        try:
+            position.status = "cancelled"
+            position.closed_at = now
+            positions_acted += 1
+        except Exception as e:
+            positions_failed += 1
+            errors.append(f"Cancel #{position.id}: {str(e)}")
+        _update_task(
+            task_id,
+            positions_current=idx,
+            positions_acted=positions_acted,
+            positions_failed=positions_failed,
+            message=f"Cancelling {idx}/{total}...",
+        )
+    await db.commit()
+    return positions_acted
+
+
+async def _close_positions_by_sell(
+    db, task_id: str, account_id: int, positions, total: int, errors: List[str],
+):
+    """Sell path: cancel resting limits then market-sell every open position.
+
+    Returns positions_acted, or None when no exchange client exists (the task
+    is marked failed here and the caller must abort).
+    """
+    positions_acted = 0
+    positions_failed = 0
+    from app.strategies import StrategyRegistry
+    from app.trading_engine_v2 import StrategyTradingEngine
+    from app.services.pending_order_cancel import (
+        cancel_pending_orders_on_exchange,
+        cancel_position_limit_close,
+    )
+
+    exchange = await get_exchange_client_for_account(db, account_id)
+    if not exchange:
+        _update_task(task_id, status="failed", message="No exchange client for account")
+        return None
+
+    bots_result = await db.execute(select(Bot).where(Bot.account_id == account_id))
+    bots_map = {b.id: b for b in bots_result.scalars().all()}
+
+    # Cancel resting entry/exit limits before market-selling so they cannot
+    # race the market order (double-fill / insufficient funds).
+    pos_ids = [p.id for p in positions]
+    if pos_ids:
+        try:
+            await cancel_pending_orders_on_exchange(
+                db, exchange, position_ids=pos_ids, mark_cancelled=True,
             )
+        except Exception as e:
+            errors.append(f"Cancel open orders failed: {e}")
 
-    # ── Phase 4: Trigger portfolio conversion (optional, sell only) ─────────
+    unique_products = list({p.product_id for p in positions if p.product_id})
+
+    async def _get_price(product_id):
+        try:
+            return (product_id, await exchange.get_current_price(product_id))
+        except Exception:
+            return (product_id, None)
+
+    price_results = await asyncio.gather(*[_get_price(pid) for pid in unique_products])
+    price_map = {pid: price for pid, price in price_results if price is not None}
+
+    for idx, position in enumerate(positions, 1):
+        try:
+            bot = bots_map.get(position.bot_id)
+            if not bot:
+                raise ValueError(f"Bot {position.bot_id} not found")
+            current_price = price_map.get(position.product_id)
+            if current_price is None:
+                raise ValueError(f"No price for {position.product_id}")
+
+            strategy = StrategyRegistry.get_strategy(bot.strategy_type, bot.strategy_config)
+            # Cancel the exchange limit-close first, then clear DB flags so
+            # sell_executor will not early-return and the resting maker order
+            # cannot race the market sell.
+            await cancel_position_limit_close(exchange, position)
+            # Set exit_reason BEFORE execute_sell so panic-sold positions are
+            # excluded from win rate denominator (bot_stats_service.py line 147)
+            position.exit_reason = "manual"
+            engine = StrategyTradingEngine(
+                db=db, exchange=exchange, bot=bot,
+                strategy=strategy, product_id=position.product_id,
+            )
+            await engine.execute_sell(
+                position=position, current_price=current_price, signal_data=None,
+                force_market=True,  # bypass _validate_market_fallback profit check
+            )
+            positions_acted += 1
+        except Exception as e:
+            positions_failed += 1
+            errors.append(f"Sell #{position.id} ({position.product_id}): {str(e)}")
+
+        _update_task(
+            task_id,
+            positions_current=idx,
+            positions_acted=positions_acted,
+            positions_failed=positions_failed,
+            message=f"Selling {idx}/{total}...",
+        )
+    return positions_acted
+
+
+async def _phase_trigger_conversion(
+    task_id: str,
+    account_id: int,
+    action: str,
+    target_currency,
+    user_id: int,
+):
+    """Phase 4: Trigger portfolio conversion (optional, sell only)."""
     conversion_task_id = None
     if action == "sell" and target_currency:
         _update_task(
@@ -504,26 +619,4 @@ async def _execute_panic_sell(
             conversion_task_id=conversion_task_id,
             conversion_status_url=f"/api/account/conversion-status/{conversion_task_id}",
         )
-
-    # ── Complete ────────────────────────────────────────────────────────────
-    verb = "cancelled" if action == "cancel" else "sold"
-    logger.warning(
-        f"🚨 PANIC SELL task {task_id}: action={action}, "
-        f"bots_stopped={bots_stopped}, positions={positions_acted}/{total}, "
-        f"rebalancer={'stopped' if portfolio_rebalancer_stopped else 'kept'}, "
-        f"auto_buy={'stopped' if auto_buy_stopped else 'kept'}, "
-        f"min_balances={'zeroed' if min_balances_zeroed else 'kept'}"
-    )
-
-    _update_task(
-        task_id,
-        status="completed",
-        phase="completed",
-        message=(
-            f"Complete: {bots_stopped} bots stopped, "
-            f"{positions_acted} positions {verb}"
-            + (f", converting to {target_currency}" if conversion_task_id else "")
-        ),
-        errors=errors,
-        positions_current=total,
-    )
+    return conversion_task_id

@@ -1711,8 +1711,14 @@
   "backend/app/position_routers/panic_sell_router.py": {
     "classes": {},
     "functions": [
+      "_close_positions_by_cancel",
+      "_close_positions_by_sell",
       "_execute_panic_sell",
       "_init_task",
+      "_phase_close_positions",
+      "_phase_disable_automation",
+      "_phase_stop_bots",
+      "_phase_trigger_conversion",
       "_run_panic_sell",
       "_update_task",
       "get_panic_sell_status",
