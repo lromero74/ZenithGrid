@@ -26,7 +26,12 @@ def verify_password(plain_password: str, hashed_password: str) -> bool:
 
 
 async def get_user_by_email(db: AsyncSession, email: str) -> Optional[User]:
-    """Get a user by email address"""
-    query = select(User).where(User.email == email)
+    """Get a user by email address.
+
+    Emails are stored lowercased (registration/signup normalize on write), so
+    the lookup lowercases defensively — a mixed-case input must find the user
+    regardless of which caller supplied it.
+    """
+    query = select(User).where(User.email == email.lower())
     result = await db.execute(query)
     return result.scalar_one_or_none()

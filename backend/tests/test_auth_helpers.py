@@ -512,18 +512,18 @@ class TestGetUserByEmail:
         assert result is None
 
     @pytest.mark.asyncio
-    async def test_get_user_by_email_case_sensitive(self, db_session):
-        """Edge case: email lookup is case-sensitive at the DB level."""
+    async def test_get_user_by_email_input_case_insensitive(self, db_session):
+        """Emails are stored lowercased; lookup lowercases input defensively
+        so a mixed-case query still finds the user (dedup sweep finding #12)."""
         from app.models import User
         user = User(
-            email="CaseSensitive@Example.com",
+            email="casesensitive@example.com",
             hashed_password=hash_password("Test1234"),
             is_active=True,
         )
         db_session.add(user)
         await db_session.commit()
 
-        # Exact case match should work
         result = await get_user_by_email(db_session, "CaseSensitive@Example.com")
         assert result is not None
 
@@ -620,3 +620,25 @@ class TestCreateDeviceTrust:
         assert devices[0].device_name == "Chrome on Mac"
         # device_id in the JWT matches the row
         assert payload["device_id"] == devices[0].device_id
+
+
+class TestGetUserByEmailCasing:
+    """Lookup is case-insensitive on input (emails stored lowercased)."""
+
+    @pytest.mark.asyncio
+    async def test_mixed_case_input_finds_user(self, db_session):
+        from app.models import User
+        from app.services.auth_helpers import get_user_by_email, hash_password
+
+        user = User(
+            email="cased@example.com",
+            hashed_password=hash_password("Test1234"),
+            is_active=True,
+            created_at=utcnow(),
+        )
+        db_session.add(user)
+        await db_session.flush()
+
+        found = await get_user_by_email(db_session, "Cased@Example.COM")
+        assert found is not None
+        assert found.id == user.id
