@@ -7,19 +7,18 @@ profit gate that approves falling back to a market order when the limit
 placement fails. One-way dependency: sell_executor imports from this module.
 """
 
-from app.utils.timeutil import utcnow
 import logging
-import math
 from typing import Any, Dict, Optional, Tuple
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.exchange_clients.base import ExchangeClient
-from app.trading_engine.execution_mode import passive_limit_price
+from app.trading_engine.execution_mode import mid_price, passive_limit_price
 from app.models import Bot, PendingOrder, Position
-from app.product_precision import ensure_product_precision, get_base_precision
+from app.product_precision import ensure_product_precision, floor_to_precision, get_base_precision
 from app.services.pnl_service import fee_adjusted_tp_floor
 from app.trading_engine.cancel_safe import run_order_finalize
+from app.trading_engine.order_submit import build_pending_order, propguard_block_reason
 from app.trading_client import TradingClient
 
 logger = logging.getLogger(__name__)
@@ -67,12 +66,6 @@ async def _try_limit_sell(
     try:
         # Get ticker to calculate mark price
         ticker = await exchange.get_ticker(product_id)
-        best_bid = float(
-            ticker.get("best_bid", 0) or ticker.get("bid", 0)
-        )
-        best_ask = float(
-            ticker.get("best_ask", 0) or ticker.get("ask", 0)
-        )
 
         # Post-only joins the ask (maker-only); plain limit uses the mark (mid).
         if post_only:
@@ -82,11 +75,9 @@ async def _try_limit_sell(
                     f"  post_only_limit: no ask available for {product_id}; holding, will retry next cycle"
                 )
                 return True, (None, 0.0, 0.0)
-        elif best_bid > 0 and best_ask > 0:
-            limit_price = (best_bid + best_ask) / 2
         else:
-            # Fallback to current price if bid/ask not available
-            limit_price = current_price
+            # Mark price (mid); fall back to current price if bid/ask unavailable
+            limit_price = mid_price(ticker) or current_price
 
         # Use full position amount (execute_limit_sell will handle precision rounding)
         base_amount = position.total_base_acquired
@@ -197,7 +188,7 @@ async def execute_limit_sell(
 
     # Round base_amount down to proper precision (floor to avoid INSUFFICIENT_FUND)
     precision = get_base_precision(product_id)
-    base_amount_rounded = math.floor(base_amount * (10 ** precision)) / (10 ** precision)
+    base_amount_rounded = floor_to_precision(base_amount, precision)
 
     logger.info(
         f"Limit sell precision: raw={base_amount:.8f}, "
@@ -218,10 +209,9 @@ async def execute_limit_sell(
             )
 
             # Check for PropGuard safety block
-            if order_response.get("blocked_by") == "propguard":
-                raise ValueError(
-                    f"PropGuard blocked: {order_response.get('error', 'Safety check failed')}"
-                )
+            propguard_reason = propguard_block_reason(order_response)
+            if propguard_reason:
+                raise ValueError(propguard_reason)
 
             success_response = order_response.get("success_response", {})
             order_id = success_response.get("order_id", "")
@@ -234,20 +224,10 @@ async def execute_limit_sell(
             raise
 
         # Create PendingOrder record
-        record = PendingOrder(
-            position_id=position.id,
-            bot_id=bot.id,
-            order_id=order_id,
-            product_id=product_id,
-            side="SELL",
-            order_type="LIMIT",
-            limit_price=limit_price,
-            quote_amount=expected_quote_amount,
-            base_amount=base_amount,
-            trade_type="limit_close",
-            status="pending",
-            created_at=utcnow(),
-            is_post_only=post_only,
+        record = build_pending_order(
+            position=position, bot=bot, order_id=order_id, product_id=product_id,
+            side="SELL", limit_price=limit_price, quote_amount=expected_quote_amount,
+            base_amount=base_amount, trade_type="limit_close", is_post_only=post_only,
         )
 
         db.add(record)

@@ -22,6 +22,7 @@ from app.order_validation import validate_order_size
 from app.services.exchange_paper import exchange_is_paper
 from app.services.shutdown_manager import shutdown_manager
 from app.trading_engine.cancel_safe import buy_budget_exhausted, run_order_finalize
+from app.trading_engine.order_submit import build_pending_order, propguard_block_reason
 from app.services.websocket_manager import OrderFillEvent
 from app.services.broadcast_backend import broadcast_backend
 from app.trading_client import TradingClient
@@ -309,8 +310,8 @@ async def _submit_buy_market_order(
         order_response = await trading_client.buy(product_id=product_id, quote_amount=quote_amount)
 
         # PropGuard safety block
-        if order_response.get("blocked_by") == "propguard":
-            error_msg = f"PropGuard blocked: {order_response.get('error', 'Safety check failed')}"
+        error_msg = propguard_block_reason(order_response)
+        if error_msg:
             logger.warning(f"  PropGuard blocked buy order for {product_id}: {error_msg}")
             await log_order_to_history(
                 db=db, bot=bot, position=position,
@@ -708,10 +709,9 @@ async def execute_limit_buy(
             )
 
             # Check for PropGuard safety block
-            if order_response.get("blocked_by") == "propguard":
-                raise ValueError(
-                    f"PropGuard blocked: {order_response.get('error', 'Safety check failed')}"
-                )
+            propguard_reason = propguard_block_reason(order_response)
+            if propguard_reason:
+                raise ValueError(propguard_reason)
 
             success_response = order_response.get("success_response", {})
             order_id = success_response.get("order_id", "")
@@ -724,20 +724,10 @@ async def execute_limit_buy(
             raise
 
         # Create PendingOrder record
-        record = PendingOrder(
-            position_id=position.id,
-            bot_id=bot.id,
-            order_id=order_id,
-            product_id=product_id,
-            side="BUY",
-            order_type="LIMIT",
-            limit_price=limit_price,
-            quote_amount=quote_amount,
-            base_amount=base_amount,
-            trade_type=trade_type,
-            status="pending",
-            created_at=utcnow(),
-            is_post_only=post_only,
+        record = build_pending_order(
+            position=position, bot=bot, order_id=order_id, product_id=product_id,
+            side="BUY", limit_price=limit_price, quote_amount=quote_amount,
+            base_amount=base_amount, trade_type=trade_type, is_post_only=post_only,
         )
 
         db.add(record)

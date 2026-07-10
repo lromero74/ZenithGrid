@@ -22,6 +22,7 @@ from app.services.rebalance_monitor import (
     quote_is_overweight as _quote_is_overweight,
 )
 from app.services.rebalancer_gates import (
+    bot_overweight_actual_pct,
     clear_gated,
     clear_overweight,
     get_bot_rebalancer_group,
@@ -215,16 +216,13 @@ class ScannablePairsMixin:
             # cycle: do not mark overweight permanently; leave pairs unscanned
             # for new-base gate only when util is known and overweight.
             _budget_util = getattr(bot, "_monitor_budget_utilization", None)
-            if _budget_util is None:
+            _actual_pct = bot_overweight_actual_pct(bot, _budget_util)
+            if _actual_pct is None:
                 logger.warning(
                     f"  ⚠ Bot rebalancer: {bot.name} — utilization unknown, "
                     f"soft fail-open (not blocking new base orders this cycle)"
                 )
             else:
-                _actual_pct = (
-                    float(_budget_util) * (bot.budget_percentage / 100.0)
-                    if bot.budget_percentage > 0 else 0.0
-                )
                 if _actual_pct > bot.bot_rebalancer_target_pct + _tolerance:
                     mark_overweight(bot.id)
                     trading_pairs = [p for p in trading_pairs if p in pairs_with_positions]

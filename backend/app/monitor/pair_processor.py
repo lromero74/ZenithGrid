@@ -19,6 +19,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Bot, Position
+from app.trading_engine.execution_mode import ticker_spread_pct
 from app.services.indicator_log_service import log_indicator_evaluation
 from app.services.pnl_service import calculate_profit
 from app.strategies import StrategyRegistry
@@ -249,13 +250,7 @@ async def _analyze_signal(
     # Fetch live spread for spread_pct condition evaluation
     spread_pct = None
     try:
-        ticker = await monitor.exchange.get_ticker(product_id)
-        best_bid = float(ticker.get("best_bid", 0))
-        best_ask = float(ticker.get("best_ask", 0))
-        if best_bid > 0 and best_ask > 0:
-            mid = (best_bid + best_ask) / 2
-            if mid > 0:
-                spread_pct = (best_ask - best_bid) / mid * 100
+        spread_pct = ticker_spread_pct(await monitor.exchange.get_ticker(product_id))
     except Exception:
         logger.debug(f"Spread calc failed for {product_id} (enrichment skipped)", exc_info=True)
 
