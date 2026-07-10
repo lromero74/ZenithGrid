@@ -21,6 +21,7 @@ import { settingsApi, speculativeBucketApi } from '../services/api'
 import { PasswordStrengthMeter, CapsLockWarning } from '../components/auth/PasswordStrengthMeter'
 import { isPasswordValid } from '../components/auth/passwordValidation'
 import { useCapsLock } from '../hooks/useCapsLock'
+import { formatShortDate } from '../utils/dateFormat'
 
 
 export default function Settings() {
@@ -428,11 +429,7 @@ export default function Settings() {
     }
   }
 
-  const formatDate = (dateStr: string) => {
-    return new Date(dateStr).toLocaleDateString('en-US', {
-      month: 'short', day: 'numeric', year: 'numeric',
-    })
-  }
+  const formatDate = (dateStr: string) => formatShortDate(dateStr)
 
   return (
     <div className="space-y-8">

@@ -364,6 +364,63 @@ async def _close_sell_position_as_dust(
     return None, dust_profit, dust_pct
 
 
+async def record_unconfirmed_fill(
+    db: AsyncSession,
+    exchange: ExchangeClient,
+    bot: Bot,
+    position: Position,
+    order_id: str,
+    *,
+    error_message: str,
+    audit_event: str,
+    audit_fields: dict,
+    order_log_entry: OrderLogEntry,
+) -> None:
+    """Shared bookkeeping for a fill the exchange did not confirm as complete.
+
+    Best-effort cancels the order (so a stray resting order can't fill later
+    unaccounted), flags the position's last_error, records the drift for audit
+    and order history, and commits — every step best-effort so the caller's
+    own control flow (leave-open sentinel vs raise) is never disrupted.
+    """
+    # Best-effort cancel: a market order showing no fill after ~30s has almost
+    # certainly failed, but cancel defensively so a stray resting order can't
+    # fill later without the position being open to record it.
+    try:
+        if hasattr(exchange, "cancel_order"):
+            await exchange.cancel_order(order_id)
+    except Exception:
+        logger.debug(f"cancel_order({order_id}) failed (best-effort)", exc_info=True)
+
+    position.last_error_message = error_message
+    position.last_error_timestamp = utcnow()
+
+    try:
+        from app.services.realmoney_audit import record_event
+        record_event(
+            audit_event,
+            account_id=getattr(position, "account_id", None),
+            position_id=getattr(position, "id", None),
+            order_id=order_id,
+            **audit_fields,
+        )
+    except Exception:
+        logger.debug(f"{audit_event} audit failed", exc_info=True)
+
+    try:
+        await log_order_to_history(db=db, bot=bot, position=position, entry=order_log_entry)
+    except Exception:
+        logger.debug(f"order-history log for {audit_event} failed", exc_info=True)
+
+    try:
+        await db.commit()
+    except Exception:
+        logger.warning(
+            "Could not persist %s state on position %s",
+            audit_event, position.id, exc_info=True,
+        )
+
+
 async def _handle_unconfirmed_close(
     db: AsyncSession,
     exchange: ExchangeClient,
@@ -391,57 +448,26 @@ async def _handle_unconfirmed_close(
         f"#{position.id} OPEN to retry — refusing to book a phantom close."
     )
 
-    # Best-effort cancel: a market order showing no fill after ~30s has almost
-    # certainly failed, but cancel defensively so a stray resting order can't
-    # fill later without the position being open to record it.
-    try:
-        if hasattr(exchange, "cancel_order"):
-            await exchange.cancel_order(order_id)
-    except Exception:
-        logger.debug(f"cancel_order({order_id}) failed (best-effort)", exc_info=True)
-
-    position.last_error_message = (
-        f"Sell not confirmed: exchange reported {actual_base_sold:.8f}/"
-        f"{requested_base:.8f} sold. Position left open to retry."
+    await record_unconfirmed_fill(
+        db, exchange, bot, position, order_id,
+        error_message=(
+            f"Sell not confirmed: exchange reported {actual_base_sold:.8f}/"
+            f"{requested_base:.8f} sold. Position left open to retry."
+        ),
+        audit_event="sell_unconfirmed",
+        audit_fields={
+            "product_id": product_id,
+            "requested": requested_base,
+            "actual_sold": actual_base_sold,
+            "quote_received": quote_received,
+            "reconciled": reconciled,
+        },
+        order_log_entry=OrderLogEntry(
+            product_id=product_id, side="SELL", order_type="MARKET",
+            trade_type="sell", quote_amount=quote_received,
+            price=0.0, status="failed", order_id=order_id,
+            base_amount=actual_base_sold,
+            error_message="Sell did not confirm a complete fill",
+        ),
     )
-    position.last_error_timestamp = utcnow()
-
-    try:
-        from app.services.realmoney_audit import record_event
-        record_event(
-            "sell_unconfirmed",
-            account_id=getattr(position, "account_id", None),
-            position_id=getattr(position, "id", None),
-            product_id=product_id,
-            order_id=order_id,
-            requested=requested_base,
-            actual_sold=actual_base_sold,
-            quote_received=quote_received,
-            reconciled=reconciled,
-        )
-    except Exception:
-        logger.debug("sell_unconfirmed audit failed", exc_info=True)
-
-    try:
-        await log_order_to_history(
-            db=db, bot=bot, position=position,
-            entry=OrderLogEntry(
-                product_id=product_id, side="SELL", order_type="MARKET",
-                trade_type="sell", quote_amount=quote_received,
-                price=0.0, status="failed", order_id=order_id,
-                base_amount=actual_base_sold,
-                error_message="Sell did not confirm a complete fill",
-            ),
-        )
-    except Exception:
-        logger.debug("order-history log for unconfirmed sell failed", exc_info=True)
-
-    try:
-        await db.commit()
-    except Exception:
-        logger.warning(
-            "Could not persist unconfirmed-sell state on position %s",
-            position.id, exc_info=True,
-        )
-
     return None, 0.0, 0.0

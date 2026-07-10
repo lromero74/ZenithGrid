@@ -5,6 +5,19 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.33.31] - 2026-07-10
+
+### Fixed
+- **System status, dashboard, and settings endpoints no longer fail for paper-default users** — three divergent copies of the "resolve the user's Coinbase client" logic were consolidated into one; two of them didn't exclude paper-trading accounts, so the credential-less default paper account created at signup was selected first and returned 503 errors on those endpoints.
+- **Mixed-case email lookups** — user-by-email lookups now normalize case, so a mixed-case input (e.g. from the admin-bootstrap installer) can no longer miss an existing account.
+- **Close-short order reconciliation retries properly** — the short-position buy-back path now uses the shared exponential-backoff fill reconciler instead of a divergent flat 3-second retry loop.
+
+### Changed
+- **One authoritative implementation for drifted duplicate logic** — fill reconciliation, order-response parsing (PropGuard block detection, order-id extraction, pending-order construction), precision flooring, mark-price/spread math, and the unconfirmed-fill bookkeeping skeleton each now have a single shared implementation used by every trading path.
+- **Bull-flag and standard-scanner rebalancer gates now agree** — both entry paths use the same budget-utilization and overweight formulas, so a bot gets the same gate decision regardless of strategy (the bull-flag path also now honors the legacy reserved-balance fallback the main path always had).
+- **Manual market-sell logic moved to the service layer** — the trading router is now a thin validation layer; behavior and response shape unchanged.
+- **Frontend error and date formatting consolidated** — a dozen hand-rolled API-error extractions now use the shared helper, and short-date displays share one formatter.
+
 ## [v3.33.30] - 2026-07-10
 
 ### Changed

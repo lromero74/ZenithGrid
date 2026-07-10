@@ -57,3 +57,27 @@ def passive_limit_price(side: str, ticker: dict) -> Optional[float]:
     else:
         price = float(ticker.get("best_ask") or ticker.get("ask") or 0)
     return price or None
+
+
+def mid_price(ticker: dict) -> Optional[float]:
+    """Mark price = midpoint of best bid/ask, or None when either is missing.
+
+    The single implementation of the executors'/signal paths' (bid+ask)/2 —
+    callers decide their own fallback when this returns None.
+    """
+    best_bid = float(ticker.get("best_bid", 0) or ticker.get("bid", 0) or 0)
+    best_ask = float(ticker.get("best_ask", 0) or ticker.get("ask", 0) or 0)
+    if best_bid > 0 and best_ask > 0:
+        return (best_bid + best_ask) / 2
+    return None
+
+
+def ticker_spread_pct(ticker: dict) -> Optional[float]:
+    """Live bid/ask spread as a percentage of the mid price, or None."""
+    best_bid = float(ticker.get("best_bid", 0) or ticker.get("bid", 0) or 0)
+    best_ask = float(ticker.get("best_ask", 0) or ticker.get("ask", 0) or 0)
+    if best_bid > 0 and best_ask > 0:
+        mid = (best_bid + best_ask) / 2
+        if mid > 0:
+            return (best_ask - best_bid) / mid * 100
+    return None

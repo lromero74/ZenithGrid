@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { X, Settings, TrendingUp, Shield, Target } from 'lucide-react'
 import { positionsApi, UpdatePositionSettingsRequest } from '../../services/api'
 import type { Position } from '../../types'
+import { getApiErrorMessage } from '../../utils/apiError'
 
 interface EditPositionSettingsModalProps {
   position: Position
@@ -104,8 +105,7 @@ export function EditPositionSettingsModal({
         onClose()
       }, 1000)
     } catch (err: unknown) {
-      const axiosError = err as { response?: { data?: { detail?: string } } }
-      setError(axiosError.response?.data?.detail || 'Failed to update position settings')
+      setError(getApiErrorMessage(err, 'Failed to update position settings'))
     } finally {
       setIsSubmitting(false)
     }

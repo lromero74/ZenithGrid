@@ -18,6 +18,7 @@ import { GoalProgressBar } from '../components/reports/GoalProgressBar'
 import { GoalTrendChart } from '../components/reports/GoalTrendChart'
 import { ExpenseItemsEditor } from '../components/reports/ExpenseItemsEditor'
 import type { ReportGoal, ReportSchedule, ReportSummary } from '../types'
+import { formatShortDate } from '../utils/dateFormat'
 
 type TabId = 'goals' | 'schedules' | 'history'
 
@@ -32,17 +33,13 @@ const VALID_TABS = new Set<string>(['goals', 'schedules', 'history'])
 // Pure utility functions hoisted to module scope (F15)
 const formatDate = (iso: string | null) => {
   if (!iso) return '-'
-  return new Date(iso).toLocaleDateString('en-US', {
-    year: 'numeric', month: 'short', day: 'numeric'
-  })
+  return formatShortDate(iso)
 }
 
 const formatDateTime = (iso: string | null) => {
   if (!iso) return '-'
   const d = new Date(iso)
-  return d.toLocaleDateString('en-US', {
-    year: 'numeric', month: 'short', day: 'numeric'
-  }) + ' ' + d.toLocaleTimeString('en-US', {
+  return formatShortDate(d) + ' ' + d.toLocaleTimeString('en-US', {
     hour: 'numeric', minute: '2-digit'
   })
 }

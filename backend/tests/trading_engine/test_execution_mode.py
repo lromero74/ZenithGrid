@@ -68,3 +68,33 @@ def test_missing_side_price_returns_none():
     assert passive_limit_price("BUY", {"best_ask": "101.0"}) is None
     assert passive_limit_price("SELL", {"best_bid": "100.5"}) is None
     assert passive_limit_price("BUY", {}) is None
+
+
+class TestMidPrice:
+    """mid_price() — the single mark-price implementation."""
+
+    def test_mid_of_best_bid_ask(self):
+        from app.trading_engine.execution_mode import mid_price
+        assert mid_price({"best_bid": "100", "best_ask": "102"}) == pytest.approx(101.0)
+
+    def test_falls_back_to_bid_ask_keys(self):
+        from app.trading_engine.execution_mode import mid_price
+        assert mid_price({"bid": 10.0, "ask": 12.0}) == pytest.approx(11.0)
+
+    def test_missing_side_returns_none(self):
+        from app.trading_engine.execution_mode import mid_price
+        assert mid_price({"best_bid": "100"}) is None
+        assert mid_price({}) is None
+
+
+class TestTickerSpreadPct:
+    """ticker_spread_pct() — the single live-spread implementation."""
+
+    def test_spread_percentage(self):
+        from app.trading_engine.execution_mode import ticker_spread_pct
+        # bid 99, ask 101 → mid 100, spread 2%
+        assert ticker_spread_pct({"best_bid": "99", "best_ask": "101"}) == pytest.approx(2.0)
+
+    def test_missing_data_returns_none(self):
+        from app.trading_engine.execution_mode import ticker_spread_pct
+        assert ticker_spread_pct({"best_bid": "0", "best_ask": "101"}) is None

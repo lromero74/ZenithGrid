@@ -12,6 +12,7 @@
 
 import { useState, useEffect, useRef } from 'react'
 import { accountApi, positionsApi } from '../../services/api'
+import { getApiErrorMessage } from '../../utils/apiError'
 
 type Step = 'confirm' | 'mfa' | 'done'
 type MfaMethod = 'totp' | 'email' | 'none'
@@ -71,8 +72,7 @@ export function ResetTradeHistoryModal({
       }
       setStep('mfa')
     } catch (err: unknown) {
-      const e = err as { response?: { data?: { detail?: string } }; message?: string }
-      setSubmitError(e.response?.data?.detail || e.message || 'Unknown error')
+      setSubmitError(getApiErrorMessage(err, 'Unknown error', { includeErrorMessage: true }))
     } finally {
       setMfaSending(false)
     }
@@ -98,8 +98,7 @@ export function ResetTradeHistoryModal({
       setStep('done')
       if (onSuccess) onSuccess()
     } catch (err: unknown) {
-      const e = err as { response?: { data?: { detail?: string } }; message?: string }
-      setSubmitError(e.response?.data?.detail || e.message || 'Unknown error')
+      setSubmitError(getApiErrorMessage(err, 'Unknown error', { includeErrorMessage: true }))
     } finally {
       setIsSubmitting(false)
     }

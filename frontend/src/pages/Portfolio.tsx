@@ -10,6 +10,7 @@ import { LoadingSpinner } from '../components/shared/LoadingSpinner'
 import { useAccount, getChainName } from '../contexts/AccountContext'
 import { formatUsd } from '../utils/numberFormat'
 import { DUST_THRESHOLD_USD } from '../constants/dust'
+import { getApiErrorMessage } from '../utils/apiError'
 
 // Loaded lazily so lightweight-charts is only fetched when a chart is opened
 const PortfolioChartModal = lazy(() => import('./portfolio/PortfolioChartModal'))
@@ -103,8 +104,7 @@ function Portfolio() {
       addToast({ type: 'success', title: 'Sell Complete', message: `Sold ${variables.size} ${variables.asset} to ${variables.quoteAsset}. Received: ${data.filled_value || 'N/A'} ${variables.quoteAsset}` })
     },
     onError: (error: unknown, variables) => {
-      const e = error as { response?: { data?: { detail?: string } }; message?: string }
-      const errorMsg = e.response?.data?.detail || e.message || 'Unknown error'
+      const errorMsg = getApiErrorMessage(error, 'Unknown error', { includeErrorMessage: true })
       addToast({ type: 'error', title: 'Sell Failed', message: `Failed to sell ${variables.asset} to ${variables.quoteAsset}: ${errorMsg}` })
     }
   })

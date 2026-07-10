@@ -7,9 +7,7 @@ used only by shorts. Shares low-level helpers with sell_executor (imported
 one-way; sell_executor does not depend on this module).
 """
 
-import asyncio
 import logging
-import math
 from app.utils.timeutil import utcnow
 from typing import Any, Dict, Optional, Tuple
 
@@ -17,15 +15,17 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.exchange_clients.base import ExchangeClient
 from app.models import Bot, PendingOrder, Position, Trade
-from app.product_precision import ensure_product_precision, get_base_precision
+from app.product_precision import ensure_product_precision, floor_to_precision, get_base_precision
 from app.services.exchange_paper import exchange_is_paper
 from app.services.shutdown_manager import shutdown_manager
 from app.trading_engine.cancel_safe import buy_budget_exhausted, run_order_finalize
 from app.services.websocket_manager import OrderFillEvent
 from app.services.broadcast_backend import broadcast_backend
 from app.trading_client import TradingClient
-from app.trading_engine.fill_reconciler import _TERMINAL_ORDER_STATUSES
+from app.trading_engine.fill_reconciler import reconcile_order_fill
+from app.trading_engine.order_submit import build_pending_order, extract_order_id, propguard_block_reason
 from app.trading_engine.order_logger import log_order_to_history, OrderLogEntry
+from app.trading_engine.sell_bookkeeping import record_unconfirmed_fill
 from app.trading_engine.sell_executor import sell_fill_is_complete
 
 logger = logging.getLogger(__name__)
@@ -57,50 +57,29 @@ async def _reconcile_short_sell_fill(
     """
     logger.info(f"Fetching fill data for short sell order {order_id}")
 
-    max_retries = 10
-    for attempt in range(max_retries):
-        if attempt > 0:
-            delay = min(0.5 * (2 ** (attempt - 1)), 5.0)
-            await asyncio.sleep(delay)
+    # Shared reconciler (exponential backoff, terminal-status guard — the
+    # v3.11.6 mid-fill protection lives there). Never fabricates: an
+    # unconfirmed fill comes back with reconciled=False and zero amounts.
+    fill = await reconcile_order_fill(
+        exchange=exchange,
+        order_id=order_id,
+        product_id="",  # no BTC-fee/precision adjustments on this path
+        max_retries=10,
+    )
 
-        try:
-            order_details = await exchange.get_order(order_id)
-            filled_size = float(order_details.get("filled_size", "0"))
-            filled_value = float(order_details.get("filled_value", "0"))
-            avg_price = float(order_details.get("average_filled_price", "0"))
-            fee_quote = float(order_details.get("total_fees", "0") or 0)
-            status = str(order_details.get("status", "")).upper()
-            # Only accept the fill once the order is terminal — a market short-open
-            # read mid-fill would book a partial as the complete sale, stranding the
-            # rest (the v3.11.6 mid-fill bug, on the short-open side). Clients with
-            # no status field (paper/some adapters) are treated terminal.
-            order_is_terminal = (not status) or (status in _TERMINAL_ORDER_STATUSES)
+    if not fill.reconciled:
+        logger.error(
+            f"Short sell order {order_id} did not confirm a fill after "
+            f"10 attempts. Refusing to fabricate — not booking."
+        )
+        return 0.0, 0.0, fallback_price, 0.0, False
 
-            if filled_size > 0 and filled_value > 0 and order_is_terminal:
-                actual_price = avg_price if avg_price > 0 else fallback_price
-                logger.info(
-                    f"Short sell filled: {filled_size:.8f} @ "
-                    f"{actual_price:.8f} = {filled_value:.2f}"
-                )
-                return filled_size, filled_value, actual_price, fee_quote, True
-
-            logger.warning(
-                f"Attempt {attempt + 1}/{max_retries}: "
-                f"Short sell not yet filled or not terminal (status={status or 'n/a'})"
-            )
-        except Exception as fill_err:
-            logger.warning(
-                f"Attempt {attempt + 1}/{max_retries}: "
-                f"Failed to get fill data: {fill_err}"
-            )
-
-        if attempt == max_retries - 1:
-            logger.error(
-                f"Short sell order {order_id} did not confirm a fill after "
-                f"{max_retries} attempts. Refusing to fabricate — not booking."
-            )
-
-    return 0.0, 0.0, fallback_price, 0.0, False
+    actual_price = fill.average_price if fill.average_price > 0 else fallback_price
+    logger.info(
+        f"Short sell filled: {fill.filled_size:.8f} @ "
+        f"{actual_price:.8f} = {fill.filled_value:.2f}"
+    )
+    return fill.filled_size, fill.filled_value, actual_price, fill.total_fees, True
 
 
 async def _create_short_sell_trade_record(
@@ -276,10 +255,9 @@ async def _submit_short_sell_market_order(
         )
         logger.info(f"Exchange short sell order response: {order_response}")
 
-        if order_response.get("blocked_by") == "propguard":
-            raise ValueError(
-                f"PropGuard blocked: {order_response.get('error', 'Safety check failed')}"
-            )
+        propguard_reason = propguard_block_reason(order_response)
+        if propguard_reason:
+            raise ValueError(propguard_reason)
 
         if not order_response.get("success", False):
             error_response = order_response.get("error_response", {})
@@ -292,8 +270,7 @@ async def _submit_short_sell_market_order(
                 )
             raise ValueError(f"Short sell failed. Full response: {order_response}")
 
-        success_response = order_response.get("success_response", {})
-        order_id = success_response.get("order_id", "") or order_response.get("order_id", "")
+        order_id = extract_order_id(order_response)
 
         if not order_id:
             logger.error(f"Full exchange response: {order_response}")
@@ -403,7 +380,7 @@ async def execute_sell_short(
 
     # Round base_amount down to proper precision (floor to avoid INSUFFICIENT_FUND)
     precision = get_base_precision(product_id)
-    base_amount_rounded = math.floor(base_amount * (10 ** precision)) / (10 ** precision)
+    base_amount_rounded = floor_to_precision(base_amount, precision)
 
     # Validate order size meets exchange minimums
     is_valid, error_msg = await validate_order_size(
@@ -529,7 +506,7 @@ async def execute_limit_sell_safety(
     # Round base down to exchange precision (floor to avoid INSUFFICIENT_FUND)
     await ensure_product_precision(product_id)
     precision = get_base_precision(product_id)
-    base_amount_rounded = math.floor(base_amount * (10 ** precision)) / (10 ** precision)
+    base_amount_rounded = floor_to_precision(base_amount, precision)
 
     # Enforce exchange minimums, same as the market short-safety path
     is_valid, error_msg = await validate_order_size(
@@ -552,10 +529,9 @@ async def execute_limit_sell_safety(
         )
 
         # Check for PropGuard safety block
-        if order_response.get("blocked_by") == "propguard":
-            raise ValueError(
-                f"PropGuard blocked: {order_response.get('error', 'Safety check failed')}"
-            )
+        propguard_reason = propguard_block_reason(order_response)
+        if propguard_reason:
+            raise ValueError(propguard_reason)
 
         success_response = order_response.get("success_response", {})
         order_id = success_response.get("order_id", "")
@@ -567,19 +543,10 @@ async def execute_limit_sell_safety(
         logger.error(f"Error placing limit short safety sell order: {e}")
         raise
 
-    pending_order = PendingOrder(
-        position_id=position.id,
-        bot_id=bot.id,
-        order_id=order_id,
-        product_id=product_id,
-        side="SELL",
-        order_type="LIMIT",
-        limit_price=limit_price,
-        quote_amount=expected_quote_amount,
-        base_amount=base_amount_rounded,
-        trade_type=trade_type,
-        status="pending",
-        created_at=utcnow(),
+    pending_order = build_pending_order(
+        position=position, bot=bot, order_id=order_id, product_id=product_id,
+        side="SELL", limit_price=limit_price, quote_amount=expected_quote_amount,
+        base_amount=base_amount_rounded, trade_type=trade_type,
     )
 
     db.add(pending_order)
@@ -624,53 +591,26 @@ async def _handle_unconfirmed_short(
         f"short position #{position.id} — refusing to book a phantom short."
     )
 
-    try:
-        if hasattr(exchange, "cancel_order"):
-            await exchange.cancel_order(order_id)
-    except Exception:
-        logger.debug(f"cancel_order({order_id}) failed (best-effort)", exc_info=True)
-
-    position.last_error_message = (
-        f"Short sell not confirmed: exchange reported {actual_base_sold:.8f}/"
-        f"{requested_base:.8f} sold ({trade_type}). Short tracking left unchanged."
+    await record_unconfirmed_fill(
+        db, exchange, bot, position, order_id,
+        error_message=(
+            f"Short sell not confirmed: exchange reported {actual_base_sold:.8f}/"
+            f"{requested_base:.8f} sold ({trade_type}). Short tracking left unchanged."
+        ),
+        audit_event="short_sell_unconfirmed",
+        audit_fields={
+            "product_id": product_id,
+            "trade_type": trade_type,
+            "requested": requested_base,
+            "actual_sold": actual_base_sold,
+            "quote_received": quote_received,
+            "reconciled": reconciled,
+        },
+        order_log_entry=OrderLogEntry(
+            product_id=product_id, side="SELL", order_type="MARKET",
+            trade_type=trade_type, quote_amount=quote_received,
+            price=0.0, status="failed", order_id=order_id,
+            base_amount=actual_base_sold,
+            error_message="Short sell did not confirm a complete fill",
+        ),
     )
-    position.last_error_timestamp = utcnow()
-
-    try:
-        from app.services.realmoney_audit import record_event
-        record_event(
-            "short_sell_unconfirmed",
-            account_id=getattr(position, "account_id", None),
-            position_id=getattr(position, "id", None),
-            product_id=product_id,
-            order_id=order_id,
-            trade_type=trade_type,
-            requested=requested_base,
-            actual_sold=actual_base_sold,
-            quote_received=quote_received,
-            reconciled=reconciled,
-        )
-    except Exception:
-        logger.debug("short_sell_unconfirmed audit failed", exc_info=True)
-
-    try:
-        await log_order_to_history(
-            db=db, bot=bot, position=position,
-            entry=OrderLogEntry(
-                product_id=product_id, side="SELL", order_type="MARKET",
-                trade_type=trade_type, quote_amount=quote_received,
-                price=0.0, status="failed", order_id=order_id,
-                base_amount=actual_base_sold,
-                error_message="Short sell did not confirm a complete fill",
-            ),
-        )
-    except Exception:
-        logger.debug("order-history log for unconfirmed short sell failed", exc_info=True)
-
-    try:
-        await db.commit()
-    except Exception:
-        logger.warning(
-            "Could not persist unconfirmed-short state on position %s",
-            position.id, exc_info=True,
-        )

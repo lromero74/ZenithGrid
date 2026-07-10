@@ -107,8 +107,8 @@ class TestGetCoinbase:
         assert exc_info.value.status_code == 503
 
     @pytest.mark.asyncio
-    @patch("app.position_routers.dependencies.create_exchange_client")
-    @patch("app.position_routers.dependencies.is_encrypted", return_value=False)
+    @patch("app.services.coinbase_resolver.create_exchange_client")
+    @patch("app.services.coinbase_resolver.is_encrypted", return_value=False)
     async def test_successful_client_creation(self, mock_is_enc, mock_create, db_session):
         """Happy path: returns exchange client for valid account."""
         from app.position_routers.dependencies import get_coinbase
@@ -149,9 +149,9 @@ class TestGetCoinbase:
         ))
 
     @pytest.mark.asyncio
-    @patch("app.position_routers.dependencies.create_exchange_client")
-    @patch("app.position_routers.dependencies.decrypt_value", return_value="decrypted-key")
-    @patch("app.position_routers.dependencies.is_encrypted", return_value=True)
+    @patch("app.services.coinbase_resolver.create_exchange_client")
+    @patch("app.services.coinbase_resolver.decrypt_value", return_value="decrypted-key")
+    @patch("app.services.coinbase_resolver.is_encrypted", return_value=True)
     async def test_decrypts_encrypted_private_key(self, mock_is_enc, mock_decrypt, mock_create, db_session):
         """Edge case: encrypted private key is decrypted before use."""
         from app.position_routers.dependencies import get_coinbase
@@ -193,8 +193,8 @@ class TestGetCoinbase:
         ))
 
     @pytest.mark.asyncio
-    @patch("app.position_routers.dependencies.create_exchange_client", return_value=None)
-    @patch("app.position_routers.dependencies.is_encrypted", return_value=False)
+    @patch("app.services.coinbase_resolver.create_exchange_client", return_value=None)
+    @patch("app.services.coinbase_resolver.is_encrypted", return_value=False)
     async def test_factory_returns_none_raises_503(self, mock_is_enc, mock_create, db_session):
         """Failure: exchange client factory returns None raises 503."""
         from fastapi import HTTPException

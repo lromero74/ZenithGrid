@@ -8,6 +8,7 @@ import { TrendingUp, X } from 'lucide-react'
 import { reportsApi } from '../../services/api'
 import type { GoalTrendData, GoalTrendPoint } from '../../types'
 import { isPaceOnTrack } from './goalTrendStatus'
+import { formatShortDate } from '../../utils/dateFormat'
 
 interface GoalTrendChartProps {
   goalId: number
@@ -133,9 +134,7 @@ function CustomTooltip({ active, payload, label, targetCurrency, targetType }: {
   return (
     <div className="bg-slate-800 border border-slate-600 rounded-lg p-3 shadow-lg">
       <div className="text-slate-300 text-sm mb-2">
-        {new Date(label + 'T00:00:00').toLocaleDateString('en-US', {
-          month: 'short', day: 'numeric', year: 'numeric'
-        })}
+        {formatShortDate(new Date(label + 'T00:00:00'))}
       </div>
       <div className="space-y-1">
         {point.current_value != null && (

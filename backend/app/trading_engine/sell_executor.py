@@ -5,7 +5,6 @@ Handles market and limit sell orders
 
 from app.utils.timeutil import utcnow
 import logging
-import math
 from typing import Any, Dict, Optional, Tuple
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -17,12 +16,13 @@ from app.trading_engine.execution_mode import (
     resolve_execution_type,
 )
 from app.models import Bot, Position, Trade
-from app.product_precision import ensure_product_precision, get_base_precision
+from app.product_precision import ensure_product_precision, floor_to_precision, get_base_precision
 from app.services.exchange_paper import exchange_is_paper
 from app.services.shutdown_manager import shutdown_manager
 from app.trading_engine.cancel_safe import run_order_finalize
 from app.trading_client import TradingClient
 from app.trading_engine.fill_reconciler import reconcile_order_fill
+from app.trading_engine.order_submit import extract_order_id, propguard_block_reason
 from app.trading_engine.order_logger import log_order_to_history, OrderLogEntry
 from app.trading_engine.sell_bookkeeping import (
     _close_sell_position_as_dust,
@@ -64,8 +64,7 @@ def clamp_sell_base_amount(
     target = (available * SELL_BALANCE_HAIRCUT) if clamped else recorded
     if target < 0:
         target = 0.0
-    factor = 10 ** precision
-    base_amount = math.floor(target * factor) / factor
+    base_amount = floor_to_precision(target, precision)
     return base_amount, clamped
 
 
@@ -95,8 +94,7 @@ async def _resolve_real_close_amount(
             f"  Could not fetch {base_currency} balance to clamp sell "
             f"({e}); proceeding with recorded amount."
         )
-        factor = 10 ** precision
-        return math.floor(raw_amount * factor) / factor, False
+        return floor_to_precision(raw_amount, precision), False
 
     base_amount, clamped = clamp_sell_base_amount(raw_amount, available, precision)
     if clamped:
@@ -198,10 +196,9 @@ async def _submit_sell_market_order(
         order_response = await trading_client.sell(product_id=product_id, base_amount=base_amount)
         logger.info(f"Exchange sell order response: {order_response}")
 
-        if order_response.get("blocked_by") == "propguard":
-            raise ValueError(
-                f"PropGuard blocked: {order_response.get('error', 'Safety check failed')}"
-            )
+        propguard_reason = propguard_block_reason(order_response)
+        if propguard_reason:
+            raise ValueError(propguard_reason)
 
         if not order_response.get("success", False):
             error_response = order_response.get("error_response", {})
@@ -214,8 +211,7 @@ async def _submit_sell_market_order(
                 )
             raise ValueError(f"Sell order failed with no error details. Full response: {order_response}")
 
-        success_response = order_response.get("success_response", {})
-        order_id = success_response.get("order_id", "") or order_response.get("order_id", "")
+        order_id = extract_order_id(order_response)
 
         if not order_id:
             logger.error(f"Full exchange response: {order_response}")
@@ -531,7 +527,7 @@ async def _prepare_market_sell_amount(
                 await exchange.adjust_balance(base_currency, shortfall)
         except Exception as e:
             logger.warning(f"Could not check/adjust paper balance: {e}")
-        base_amount = math.floor(raw_amount * (10 ** precision)) / (10 ** precision)
+        base_amount = floor_to_precision(raw_amount, precision)
     else:
         # Real account: never try to sell more base than the wallet actually
         # holds. The recorded size can drift above the on-exchange balance, and

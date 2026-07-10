@@ -324,33 +324,26 @@ async def _bull_flag_entry_gates(
             logger.warning("bull_flag account rebalancer gate error: %s", e)
 
     # Bot rebalancer gate (parity with other strategies): when known overweight,
-    # skip new entries; unknown util soft fail-opens with a warning.
+    # skip new entries; unknown util soft fail-opens with a warning. Utilization
+    # and the actual-pct conversion use the SAME shared formulas as the standard
+    # scanner path — a bot must get the same gate decision on both entry paths.
     if getattr(bot, "bot_rebalancer_enabled", False) and bot.account_id is not None:
         try:
-            from app.services.rebalancer_gates import get_bot_rebalancer_group
-            from app.trading_engine.position_quote import deployed_quote
+            from app.services.rebalancer_gates import (
+                bot_overweight_actual_pct,
+                get_bot_rebalancer_group,
+            )
+            from app.trading_engine.position_quote import compute_budget_utilization
 
             _group = await get_bot_rebalancer_group(
                 db, bot.account_id, bot.get_quote_currency(),
             )
             _tolerance = _group.overweight_tolerance_pct if _group else 5.0
-            quote = bot.get_quote_currency() if hasattr(bot, "get_quote_currency") else "USD"
-            reserved = None
-            try:
-                if hasattr(monitor.exchange, "calculate_market_budget"):
-                    aggregate = await monitor.exchange.calculate_market_budget(quote)
-                    if hasattr(bot, "get_reserved_balance"):
-                        reserved = bot.get_reserved_balance(aggregate)
-            except Exception as e:
-                logger.warning("bull_flag rebalancer: reserved calc failed: %s", e)
-            if reserved is not None and float(reserved) > 0:
-                total_spent = sum(deployed_quote(p) for p in open_positions)
-                util_pct = (total_spent / float(reserved)) * 100.0
-                actual_pct = (
-                    util_pct * (float(bot.budget_percentage or 0) / 100.0)
-                    if bot.budget_percentage and bot.budget_percentage > 0
-                    else util_pct
-                )
+            utilization = await compute_budget_utilization(
+                monitor.exchange, bot, open_positions,
+            )
+            actual_pct = bot_overweight_actual_pct(bot, utilization)
+            if actual_pct is not None:
                 target = float(getattr(bot, "bot_rebalancer_target_pct", 0) or 0)
                 if target > 0 and actual_pct > target + _tolerance:
                     logger.info(

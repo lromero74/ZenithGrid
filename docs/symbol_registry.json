@@ -1907,6 +1907,7 @@
     "classes": {},
     "functions": [
       "ensure_product_precision",
+      "floor_to_precision",
       "format_base_amount_for_product",
       "format_quote_amount_for_product",
       "get_base_precision",
@@ -2613,7 +2614,6 @@
     "functions": [
       "_assert_email_match",
       "_get_pending_invitation",
-      "_get_user_by_email",
       "_log_event",
       "accept_invitation",
       "create_invitation",
@@ -2883,6 +2883,12 @@
       "run_coin_review_once",
       "run_weekly_review",
       "update_coin_statuses"
+    ]
+  },
+  "backend/app/services/coinbase_resolver.py": {
+    "classes": {},
+    "functions": [
+      "resolve_user_coinbase_client"
     ]
   },
   "backend/app/services/content_refresh_service.py": {
@@ -3229,6 +3235,12 @@
       "sweep_orphaned_pending_orders"
     ]
   },
+  "backend/app/services/manual_trade_service.py": {
+    "classes": {},
+    "functions": [
+      "execute_market_sell"
+    ]
+  },
   "backend/app/services/market_metrics_service.py": {
     "classes": {},
     "functions": [
@@ -3490,6 +3502,7 @@
   "backend/app/services/rebalancer_gates.py": {
     "classes": {},
     "functions": [
+      "bot_overweight_actual_pct",
       "clear_gated",
       "clear_overweight",
       "clear_rebalancer_gates_for_account",
@@ -4229,17 +4242,22 @@
     "classes": {},
     "functions": [
       "_create_buy_trade_record",
-      "_create_close_short_trade_record",
       "_handle_unconfirmed_buy",
       "_post_buy_operations",
-      "_post_close_short_operations",
       "_reconcile_buy_fill",
-      "_reconcile_close_short_fill",
       "_submit_buy_market_order",
       "_validate_and_reject",
       "execute_buy",
-      "execute_buy_close_short",
       "execute_limit_buy"
+    ]
+  },
+  "backend/app/trading_engine/buy_executor_close_short.py": {
+    "classes": {},
+    "functions": [
+      "_create_close_short_trade_record",
+      "_post_close_short_operations",
+      "_reconcile_close_short_fill",
+      "execute_buy_close_short"
     ]
   },
   "backend/app/trading_engine/cancel_safe.py": {
@@ -4253,8 +4271,10 @@
   "backend/app/trading_engine/execution_mode.py": {
     "classes": {},
     "functions": [
+      "mid_price",
       "passive_limit_price",
-      "resolve_execution_type"
+      "resolve_execution_type",
+      "ticker_spread_pct"
     ]
   },
   "backend/app/trading_engine/fill_reconciler.py": {
@@ -4269,6 +4289,14 @@
       "_bot_uses_ai_indicators",
       "log_order_to_history",
       "save_ai_log"
+    ]
+  },
+  "backend/app/trading_engine/order_submit.py": {
+    "classes": {},
+    "functions": [
+      "build_pending_order",
+      "extract_order_id",
+      "propguard_block_reason"
     ]
   },
   "backend/app/trading_engine/perps_executor.py": {
@@ -4296,6 +4324,7 @@
   "backend/app/trading_engine/position_quote.py": {
     "classes": {},
     "functions": [
+      "compute_budget_utilization",
       "deployed_quote"
     ]
   },
@@ -4305,7 +4334,8 @@
       "_close_sell_position_as_dust",
       "_create_sell_trade_record",
       "_handle_unconfirmed_close",
-      "_post_sell_operations"
+      "_post_sell_operations",
+      "record_unconfirmed_fill"
     ]
   },
   "backend/app/trading_engine/sell_executor.py": {
