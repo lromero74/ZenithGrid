@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { botsApi } from '../services/api'
 import { BarChart2, Check, X, Clock, Target, TrendingUp, TrendingDown, Minus } from 'lucide-react'
 import { formatDateTime } from '../utils/dateFormat'
+import { formatConditionTimeframe } from '../utils/indicatorConditions'
 
 interface IndicatorLogsProps {
   botId: number
@@ -299,7 +300,9 @@ function IndicatorLogs({ botId, isOpen, onClose }: IndicatorLogsProps) {
                 <div className="bg-slate-900/50 rounded p-3 border border-slate-700">
                   <p className="text-sm font-medium text-cyan-300 mb-2">Condition Evaluations:</p>
                   <div className="space-y-2">
-                    {(log.conditions_detail || []).map((cond, idx) => (
+                    {(log.conditions_detail || []).map((cond, idx) => {
+                      const conditionTimeframe = formatConditionTimeframe(cond.type, cond.timeframe)
+                      return (
                       <div
                         key={idx}
                         className={`flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1 p-2 rounded text-sm ${
@@ -319,9 +322,11 @@ function IndicatorLogs({ botId, isOpen, onClose }: IndicatorLogsProps) {
                           <span className="font-medium text-slate-200">
                             {getIndicatorLabel(cond.type)}
                           </span>
-                          <span className="text-slate-400 text-xs">
-                            ({(cond.timeframe || '').replace('_', ' ') || 'n/a'})
-                          </span>
+                          {conditionTimeframe && (
+                            <span className="text-slate-400 text-xs">
+                              ({conditionTimeframe})
+                            </span>
+                          )}
                           {cond.negated && (
                             <span className="px-1 py-0.5 bg-yellow-600/20 border border-yellow-600/50 rounded text-xs text-yellow-400">
                               NOT
@@ -354,7 +359,8 @@ function IndicatorLogs({ botId, isOpen, onClose }: IndicatorLogsProps) {
                           </span>
                         </div>
                       </div>
-                    ))}
+                      )
+                    })}
                   </div>
                 </div>
               </div>

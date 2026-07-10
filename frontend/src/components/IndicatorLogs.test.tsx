@@ -1,0 +1,68 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { render, screen, waitFor } from '@testing-library/react'
+import { describe, expect, test, vi } from 'vitest'
+import IndicatorLogs from './IndicatorLogs'
+import { botsApi } from '../services/api'
+
+vi.mock('../services/api', () => ({
+  botsApi: {
+    getIndicatorLogs: vi.fn(),
+  },
+}))
+
+function renderWithQueryClient() {
+  const queryClient = new QueryClient({
+    defaultOptions: {
+      queries: { retry: false },
+    },
+  })
+
+  return render(
+    <QueryClientProvider client={queryClient}>
+      <IndicatorLogs botId={47} isOpen onClose={() => {}} />
+    </QueryClientProvider>,
+  )
+}
+
+describe('IndicatorLogs', () => {
+  test('does not show a candle timeframe for live spread conditions', async () => {
+    vi.mocked(botsApi.getIndicatorLogs).mockResolvedValue([
+      {
+        id: 1,
+        bot_id: 47,
+        timestamp: '2026-07-09T20:00:00Z',
+        product_id: 'BTC-USD',
+        phase: 'base_order',
+        conditions_met: false,
+        current_price: 100000,
+        indicators_snapshot: null,
+        conditions_detail: [
+          {
+            type: 'spread_pct',
+            timeframe: 'FIFTEEN_MINUTE',
+            operator: 'less_than',
+            threshold: 0.5,
+            actual_value: 0.12,
+            result: true,
+          },
+          {
+            type: 'rsi',
+            timeframe: 'FIFTEEN_MINUTE',
+            operator: 'greater_than',
+            threshold: 50,
+            actual_value: 57,
+            result: true,
+          },
+        ],
+      },
+    ])
+
+    renderWithQueryClient()
+
+    await waitFor(() => expect(screen.getByText('Spread %')).toBeInTheDocument())
+
+    expect(screen.queryByText('(FIFTEEN MINUTE)')).toBeInTheDocument()
+    const spreadLabel = screen.getByText('Spread %')
+    expect(spreadLabel.parentElement).not.toHaveTextContent('FIFTEEN MINUTE')
+  })
+})
