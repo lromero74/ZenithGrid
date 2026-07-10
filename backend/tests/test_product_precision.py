@@ -378,3 +378,20 @@ class TestFormatAmountRoundsDown:
     def test_shorter_value_padded(self):
         pp._PRECISION_CACHE = {"TEST-BTC": {"base_increment": "0.000001"}}
         assert pp.format_base_amount_for_product(0.0001, "TEST-BTC") == "0.00010000"
+
+
+class TestFloorToPrecision:
+    """floor_to_precision() — the single pre-submit flooring implementation."""
+
+    def test_floors_never_rounds_up(self):
+        from app.product_precision import floor_to_precision
+        assert floor_to_precision(0.123456789, 8) == pytest.approx(0.12345678)
+        assert floor_to_precision(1.999999999, 8) == pytest.approx(1.99999999)
+
+    def test_zero_precision_floors_to_whole_units(self):
+        from app.product_precision import floor_to_precision
+        assert floor_to_precision(5.99, 0) == 5.0
+
+    def test_exact_value_unchanged(self):
+        from app.product_precision import floor_to_precision
+        assert floor_to_precision(0.5, 8) == pytest.approx(0.5)

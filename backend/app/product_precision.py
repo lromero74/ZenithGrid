@@ -10,6 +10,7 @@ calls are served from the file without a network round-trip.
 """
 
 import json
+import math
 import logging
 import os
 from decimal import ROUND_DOWN, Decimal
@@ -116,6 +117,17 @@ def get_base_precision(product_id: str) -> int:
 
     # Default: 8 decimals for crypto
     return 8
+
+
+def floor_to_precision(amount: float, precision: int) -> float:
+    """Floor an amount to N decimal places (never rounds up).
+
+    The single implementation of the executors' pre-submit flooring — floor,
+    not round, so we never submit more base than the wallet can cover
+    (INSUFFICIENT_FUND) or record more than was actually filled.
+    """
+    factor = 10 ** precision
+    return math.floor(amount * factor) / factor
 
 
 def format_quote_amount_for_product(amount: float, product_id: str) -> str:

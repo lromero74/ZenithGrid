@@ -115,3 +115,17 @@ async def get_bot_rebalancer_group(
     group = result.scalar_one_or_none()
     _group_cache[cache_key] = (group, time.monotonic())
     return group
+
+
+def bot_overweight_actual_pct(bot, utilization: Optional[float]) -> Optional[float]:
+    """Convert sleeve utilization (%) into the account-share percentage the
+    bot-rebalancer target is expressed in. None in → None out (unknown =
+    soft fail-open, never gate). Single formula for BOTH entry paths — a bot
+    must get the same gate decision from the standard scanner and bull-flag.
+    """
+    if utilization is None:
+        return None
+    return (
+        float(utilization) * (bot.budget_percentage / 100.0)
+        if bot.budget_percentage and bot.budget_percentage > 0 else 0.0
+    )

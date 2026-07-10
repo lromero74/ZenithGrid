@@ -1907,6 +1907,7 @@
     "classes": {},
     "functions": [
       "ensure_product_precision",
+      "floor_to_precision",
       "format_base_amount_for_product",
       "format_quote_amount_for_product",
       "get_base_precision",
@@ -3496,6 +3497,7 @@
   "backend/app/services/rebalancer_gates.py": {
     "classes": {},
     "functions": [
+      "bot_overweight_actual_pct",
       "clear_gated",
       "clear_overweight",
       "clear_rebalancer_gates_for_account",
@@ -4264,8 +4266,10 @@
   "backend/app/trading_engine/execution_mode.py": {
     "classes": {},
     "functions": [
+      "mid_price",
       "passive_limit_price",
-      "resolve_execution_type"
+      "resolve_execution_type",
+      "ticker_spread_pct"
     ]
   },
   "backend/app/trading_engine/fill_reconciler.py": {
@@ -4280,6 +4284,14 @@
       "_bot_uses_ai_indicators",
       "log_order_to_history",
       "save_ai_log"
+    ]
+  },
+  "backend/app/trading_engine/order_submit.py": {
+    "classes": {},
+    "functions": [
+      "build_pending_order",
+      "extract_order_id",
+      "propguard_block_reason"
     ]
   },
   "backend/app/trading_engine/perps_executor.py": {
@@ -4307,6 +4319,7 @@
   "backend/app/trading_engine/position_quote.py": {
     "classes": {},
     "functions": [
+      "compute_budget_utilization",
       "deployed_quote"
     ]
   },
@@ -4316,7 +4329,8 @@
       "_close_sell_position_as_dust",
       "_create_sell_trade_record",
       "_handle_unconfirmed_close",
-      "_post_sell_operations"
+      "_post_sell_operations",
+      "record_unconfirmed_fill"
     ]
   },
   "backend/app/trading_engine/sell_executor.py": {

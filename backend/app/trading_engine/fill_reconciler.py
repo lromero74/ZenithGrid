@@ -8,11 +8,10 @@ from the exchange after placing orders.
 
 import asyncio
 import logging
-import math
 from dataclasses import dataclass
 from typing import Optional
 
-from app.product_precision import get_base_precision
+from app.product_precision import floor_to_precision, get_base_precision
 
 logger = logging.getLogger(__name__)
 
@@ -131,7 +130,7 @@ async def reconcile_order_fill(
         if round_base_to_precision and actual_base > 0:
             precision = get_base_precision(product_id)
             actual_base_raw = actual_base
-            actual_base = math.floor(actual_base * (10 ** precision)) / (10 ** precision)
+            actual_base = floor_to_precision(actual_base, precision)
             if actual_base_raw != actual_base:
                 logger.info(
                     f"Rounded base amount to increment: raw={actual_base_raw:.8f}, "

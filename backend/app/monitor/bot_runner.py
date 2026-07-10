@@ -75,46 +75,15 @@ class BotRunnerMixin:
             open_positions = list(open_pos_result.scalars().all())
             pairs_with_positions = {p.product_id for p in open_positions if p.product_id}
 
-            # Feed bot-rebalancer gate: util of reserved capital from open positions.
-            # Reserved must use the same SSOT as the rest of the app (budget_percentage
-            # × aggregate via get_reserved_balance), not only legacy reserved_* columns.
+            # Feed bot-rebalancer gate: util of reserved capital from open positions
+            # (compute_budget_utilization is the single formula — None = unknown,
+            # soft fail-open in the overweight gate).
             if getattr(bot, "bot_rebalancer_enabled", False):
-                from app.trading_engine.position_quote import deployed_quote
+                from app.trading_engine.position_quote import compute_budget_utilization
 
-                quote = bot.get_quote_currency() if hasattr(bot, "get_quote_currency") else "USD"
-                reserved = None
-                try:
-                    exchange = self.exchange
-                    if exchange is not None and hasattr(exchange, "calculate_market_budget"):
-                        aggregate = await exchange.calculate_market_budget(quote)
-                        if hasattr(bot, "get_reserved_balance"):
-                            reserved = bot.get_reserved_balance(aggregate)
-                        else:
-                            bot_pct = float(getattr(bot, "budget_percentage", 0) or 0)
-                            if bot_pct > 0 and aggregate is not None:
-                                reserved = float(aggregate) * (bot_pct / 100.0)
-                    if reserved is None or float(reserved or 0) <= 0:
-                        # Fallback to legacy columns when aggregate unavailable
-                        col = (
-                            (bot.reserved_btc_balance or 0.0)
-                            if quote == "BTC"
-                            else (bot.reserved_usd_balance or 0.0)
-                        )
-                        if col and float(col) > 0:
-                            reserved = float(col)
-                except Exception as e:
-                    logger.warning(
-                        "Bot rebalancer: could not compute reserved for %s: %s",
-                        bot.name, e,
-                    )
-                    reserved = None
-
-                if reserved is not None and float(reserved) > 0:
-                    total_spent = sum(deployed_quote(p) for p in open_positions)
-                    bot._monitor_budget_utilization = (total_spent / float(reserved)) * 100.0
-                else:
-                    # Truly unknown → soft fail-open in the overweight gate
-                    bot._monitor_budget_utilization = None
+                bot._monitor_budget_utilization = await compute_budget_utilization(
+                    self.exchange, bot, open_positions,
+                )
 
             trading_pairs, _early = await self._resolve_scannable_pairs(
                 db, bot, trading_pairs, pairs_with_positions

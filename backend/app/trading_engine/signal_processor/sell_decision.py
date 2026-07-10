@@ -20,6 +20,7 @@ from app.trading_engine.book_depth_guard import check_sell_slippage
 from app.trading_engine.buy_executor_close_short import execute_buy_close_short
 from app.trading_engine.order_logger import save_ai_log
 from app.trading_engine.perps_executor import execute_perps_close
+from app.trading_engine.execution_mode import mid_price
 from app.trading_engine.sell_executor import execute_sell
 from app.trading_engine.signal_processor._shared import (
     _calculate_market_context_with_indicators,
@@ -144,9 +145,7 @@ async def _verify_mark_profit_allows_sell(
 
     try:
         ticker = await exchange.get_ticker(product_id)
-        best_bid = float(ticker.get("best_bid", 0))
-        best_ask = float(ticker.get("best_ask", 0))
-        mark_price = (best_bid + best_ask) / 2 if best_bid > 0 and best_ask > 0 else current_price
+        mark_price = mid_price(ticker) or current_price
 
         # Direction-aware mark profit: a short's basis is the quote it sold
         # (short_total_sold_quote) and its cost is buying the base back at mark — the
