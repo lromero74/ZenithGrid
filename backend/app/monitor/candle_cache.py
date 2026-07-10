@@ -1,0 +1,167 @@
+"""
+Candle fetch + cache mixin for MultiBotMonitor.
+
+Extracted from multi_bot_monitor.py: per-timeframe TTL caching, request
+coalescing, synthetic-timeframe aggregation, and gap-filling. Mixed into
+MultiBotMonitor — methods operate on the monitor's shared cache state
+(``self._candle_cache`` / ``self._candle_fetch_locks``) and ``self.exchange``.
+"""
+
+import asyncio
+import logging
+from typing import Any, Dict, List, Optional
+
+from app.constants import CANDLE_CACHE_DEFAULT_TTL, CANDLE_CACHE_TTL
+from app.utils.candle_utils import (
+    SYNTHETIC_TIMEFRAMES,
+    aggregate_candles,
+    fill_candle_gaps,
+    timeframe_to_seconds,
+)
+from app.utils.timeutil import utcnow
+
+logger = logging.getLogger(__name__)
+
+
+class CandleCacheMixin:
+    """Candle fetching/caching methods shared into MultiBotMonitor."""
+
+    async def get_candles_cached(
+        self, product_id: str, granularity: str, lookback_candles: int = 100
+    ) -> List[Dict[str, Any]]:
+        """
+        Get historical candles with caching
+
+        Args:
+            product_id: Trading pair (e.g., "ETH-BTC")
+            granularity: Candle interval (e.g., "FIVE_MINUTE", "ONE_HOUR", "THREE_MINUTE")
+            lookback_candles: Number of candles to fetch
+
+        Note: THREE_MINUTE is not natively supported by Coinbase, so it's synthesized
+        by aggregating ONE_MINUTE candles.
+
+        Caching: Uses per-timeframe TTL (e.g., 15-min candles cached for 15 minutes).
+        This dramatically reduces API calls since candles don't change until the next
+        candle closes.
+        """
+        # Candle data is public (same for all users/accounts). The cache key includes
+        # lookback_candles so a 200-candle indicator request is never served a cached
+        # 100-candle price fetch (each size is cached/coalesced independently — and a
+        # sparse pair that returns fewer than requested is still cached, not re-fetched
+        # every call).
+        cache_key = f"{product_id}:{granularity}:{lookback_candles}"
+
+        cached = self._cached_candles_if_fresh(cache_key, product_id, granularity)
+        if cached is not None:
+            return cached
+
+        # Coalesce concurrent misses for the same key into ONE fetch — pairs
+        # are processed concurrently, and duplicate fetches burn exchange
+        # rate budget for identical public data.
+        lock = self._candle_fetch_locks.setdefault(cache_key, asyncio.Lock())
+        async with lock:
+            cached = self._cached_candles_if_fresh(cache_key, product_id, granularity)
+            if cached is not None:
+                return cached
+            return await self._fetch_candles(cache_key, product_id, granularity, lookback_candles)
+
+    def _cached_candles_if_fresh(
+        self, cache_key: str, product_id: str, granularity: str
+    ) -> Optional[List[Dict[str, Any]]]:
+        """Return cached candles if present and within their TTL, else None.
+
+        (Distinct lookback sizes are kept under distinct cache keys, so this no longer
+        needs a length check — a given key always holds the size it was fetched for.)"""
+        if cache_key not in self._candle_cache:
+            return None
+        now = utcnow().timestamp()
+        cached_time, cached_candles = self._candle_cache[cache_key]
+        # Get TTL for this specific timeframe (falls back to default for unknown timeframes)
+        cache_ttl = CANDLE_CACHE_TTL.get(granularity, CANDLE_CACHE_DEFAULT_TTL)
+        age_seconds = now - cached_time
+        if age_seconds >= cache_ttl:
+            return None
+        # Cache hit - log occasionally for monitoring (every ~5 minutes)
+        if int(now) % 300 < 10:  # Log for 10 seconds every 5 minutes
+            logger.debug(
+                f"📦 Cache hit: {product_id} {granularity} (age: {int(age_seconds)}s, TTL: {cache_ttl}s)"
+            )
+        return cached_candles
+
+    async def _fetch_candles(
+        self, cache_key: str, product_id: str, granularity: str, lookback_candles: int
+    ) -> List[Dict[str, Any]]:
+        """Fetch candles from the exchange (or aggregate a synthetic timeframe) and cache them."""
+        now = utcnow().timestamp()
+        try:
+            import time
+
+            # Check if this is a synthetic timeframe that needs aggregation
+            if granularity in SYNTHETIC_TIMEFRAMES:
+                base_timeframe, aggregation_factor = SYNTHETIC_TIMEFRAMES[granularity]
+
+                # Need N x base candles to create the requested number of synthetic candles
+                # Coinbase API limit is 300 candles max per request, so we cap accordingly
+                base_candles_needed = min(lookback_candles * aggregation_factor, 300)
+                base_candles = await self.get_candles_cached(
+                    product_id, base_timeframe, base_candles_needed
+                )
+                if base_candles:
+                    # Gap-fill the base candles first (for sparse BTC pairs)
+                    # This ensures continuous data like charting platforms show
+                    base_interval_seconds = timeframe_to_seconds(base_timeframe)
+                    original_count = len(base_candles)
+                    base_candles = fill_candle_gaps(base_candles, base_interval_seconds, base_candles_needed)
+                    filled_count = len(base_candles)
+
+                    candles = aggregate_candles(base_candles, aggregation_factor)
+                    if filled_count > original_count:
+                        logger.info(
+                            f"  📊 Gap-filled {product_id}: {original_count}→{filled_count} {base_timeframe}, "
+                            f"aggregated to {len(candles)} {granularity}"
+                        )
+                    else:
+                        logger.debug(
+                            f"Aggregated {len(base_candles)} {base_timeframe} into "
+                            f"{len(candles)} {granularity} for {product_id}"
+                        )
+                    # Cache the aggregated result
+                    self._candle_cache[cache_key] = (now, candles)
+                    return candles
+                logger.debug(f"No {base_timeframe} candles for {product_id}, {granularity} empty")
+                return []
+
+            # Calculate time range based on granularity
+            granularity_seconds = timeframe_to_seconds(granularity)
+            end_time = int(time.time())
+            start_time = end_time - (lookback_candles * granularity_seconds)
+
+            candles = await self.exchange.get_candles(
+                product_id=product_id, start=start_time, end=end_time, granularity=granularity
+            )
+
+            # All exchange adapters now return candles oldest-first (chronological)
+
+            # Gap-fill sparse candles (BTC pairs often have low volume)
+            # This ensures indicators have continuous data like charting platforms
+            if candles and len(candles) > 0:
+                original_count = len(candles)
+                candles = fill_candle_gaps(candles, granularity_seconds, lookback_candles)
+                if len(candles) > original_count:
+                    logger.info(
+                        f"  📊 Gap-filled {product_id} {granularity}: {original_count}→{len(candles)} candles"
+                    )
+                # Cache successful results only. An empty exchange response can
+                # be transient; caching it suppresses indicator checks until TTL.
+                self._candle_cache[cache_key] = (now, candles)
+            else:
+                logger.warning(
+                    "Empty candle response for %s %s (%s requested); not caching",
+                    product_id, granularity, lookback_candles,
+                )
+
+            return candles
+
+        except Exception as e:
+            logger.error(f"Error fetching candles for {product_id} ({granularity}): {e}")
+            return []

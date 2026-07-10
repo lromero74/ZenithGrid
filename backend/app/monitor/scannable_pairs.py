@@ -1,0 +1,244 @@
+"""
+Scannable-pair resolution mixin for MultiBotMonitor.
+
+Extracted from multi_bot_monitor.py: narrowing a bot's configured pairs to
+what should actually be scanned this cycle (delisted/stable/category filters,
+stopped-bot and rebalancer/overweight gates) plus the wide-bot fair slice.
+"""
+
+import logging
+from typing import Any, Dict, List, Optional, Tuple
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.constants import BOT_PAIR_SLICE_MAX
+from app.models import Bot
+from app.monitor.pair_filters import (
+    filter_pairs_by_allowed_categories,
+    get_available_trading_products,
+)
+from app.services.rebalance_monitor import (
+    get_account_gate_data as _get_account_gate_data,
+    quote_is_overweight as _quote_is_overweight,
+)
+from app.services.rebalancer_gates import (
+    clear_gated,
+    clear_overweight,
+    get_bot_rebalancer_group,
+    mark_gated,
+    mark_overweight,
+)
+
+logger = logging.getLogger(__name__)
+
+
+class ScannablePairsMixin:
+    """Pair-narrowing/gating methods shared into MultiBotMonitor."""
+
+    def _slice_new_entry_pairs(
+        self,
+        bot_id: int,
+        trading_pairs: List[str],
+        pairs_with_positions: set,
+        max_new_pairs: int = BOT_PAIR_SLICE_MAX,
+    ) -> Tuple[List[str], Dict[str, Any]]:
+        """Return open-position pairs plus a rotating slice of new-entry pairs.
+
+        Wide scanner bots can have hundreds of configured products. This keeps
+        each monitor pass bounded while preserving risk-management checks for
+        pairs that already have open positions.
+        """
+        if max_new_pairs <= 0:
+            max_new_pairs = 1
+
+        open_pairs = [p for p in trading_pairs if p in pairs_with_positions]
+        new_pairs = [p for p in trading_pairs if p not in pairs_with_positions]
+
+        if len(new_pairs) <= max_new_pairs:
+            self._bot_pair_scan_cursor[bot_id] = 0
+            result = open_pairs + list(new_pairs)
+            return result, {
+                "pairs_total": len(trading_pairs),
+                "open_position_pairs": len(open_pairs),
+                "new_pairs_total": len(new_pairs),
+                "new_pairs_processed": len(new_pairs),
+                "pairs_processed": len(result),
+                "pairs_deferred": 0,
+                "cursor_next": 0,
+            }
+
+        start = self._bot_pair_scan_cursor.get(bot_id, 0) % len(new_pairs)
+        end = min(start + max_new_pairs, len(new_pairs))
+        new_slice = new_pairs[start:end]
+        cursor_next = 0 if end >= len(new_pairs) else end
+        self._bot_pair_scan_cursor[bot_id] = cursor_next
+
+        result = open_pairs + list(new_slice)
+        return result, {
+            "pairs_total": len(trading_pairs),
+            "open_position_pairs": len(open_pairs),
+            "new_pairs_total": len(new_pairs),
+            "new_pairs_processed": len(new_slice),
+            "pairs_processed": len(result),
+            "pairs_deferred": len(new_pairs) - len(new_slice),
+            "cursor_next": cursor_next,
+        }
+
+    async def _resolve_scannable_pairs(
+        self, db: AsyncSession, bot: Bot, trading_pairs: list, pairs_with_positions: set,
+    ) -> Tuple[list, Optional[Dict[str, Any]]]:
+        """Narrow a bot's trading pairs to those that should be scanned this
+        cycle: drop delisted/stable/disallowed pairs (keeping pairs with open
+        positions), then apply the stopped-bot and rebalancer/overweight gates.
+
+        Returns (trading_pairs, early_result); when early_result is not None the
+        caller returns it immediately (nothing to scan).
+        """
+        # Skip configured products Coinbase no longer lists before reaching candle
+        # fetches. Existing positions are preserved so they can still be managed.
+        available_products = await get_available_trading_products(db)
+        if available_products:
+            before_count = len(trading_pairs)
+            trading_pairs = [
+                p for p in trading_pairs
+                if p in available_products or p in pairs_with_positions
+            ]
+            skipped = before_count - len(trading_pairs)
+            if skipped:
+                logger.warning(
+                    "  Skipped %d unavailable/delisted configured pair(s) for %s",
+                    skipped, bot.name,
+                )
+            if not trading_pairs:
+                logger.info("  No listed trading pairs to scan after availability filter")
+                return trading_pairs, {"action": "skip", "reason": "No listed trading pairs to scan"}
+
+        # Filter out stable/pegged pairs if bot config says to skip them
+        skip_stable = bot.strategy_config.get("skip_stable_pairs", True) if bot.strategy_config else True
+        if skip_stable:
+            from app.services.delisted_pair_monitor import is_stable_pair
+            before_count = len(trading_pairs)
+            trading_pairs = [
+                p for p in trading_pairs
+                if not is_stable_pair(p) or p in pairs_with_positions
+            ]
+            skipped = before_count - len(trading_pairs)
+            if skipped:
+                logger.info(f"  Skipped {skipped} stable/pegged pairs")
+
+        # Filter pairs by allowed categories (bot-level control)
+        # BUT always include pairs with existing positions
+        allowed_categories = bot.strategy_config.get("allowed_categories") if bot.strategy_config else None
+        if allowed_categories:
+            filtered_pairs = await filter_pairs_by_allowed_categories(
+                db, trading_pairs, allowed_categories, user_id=bot.user_id
+            )
+            # Add back any pairs with open positions (must monitor existing positions!)
+            trading_pairs = list(set(filtered_pairs) | pairs_with_positions)
+            logger.debug(f"After category filter: {len(trading_pairs)} trading pairs: {trading_pairs}")
+            if pairs_with_positions - set(filtered_pairs):
+                extra = len(pairs_with_positions - set(filtered_pairs))
+                logger.info(
+                    f"  Including {extra} pairs with open positions"
+                    " despite category filter"
+                )
+
+        logger.info(
+            f"Processing bot: {bot.name} with {len(trading_pairs)} pair(s): {trading_pairs} ({bot.strategy_type})"
+        )
+
+        # If bot is stopped, filter to only pairs with open positions (for DCA/exit)
+        if not bot.is_active:
+            trading_pairs = [p for p in trading_pairs if p in pairs_with_positions]
+            logger.info(f"  ⏸️  Bot is STOPPED - filtered to {len(trading_pairs)} pairs with open positions")
+            if len(trading_pairs) == 0:
+                logger.info("  ℹ️  No open positions to manage - skipping analysis")
+                return trading_pairs, {"action": "skip", "reason": "Bot stopped with no open positions"}
+
+        # Rebalancer gate: if the account is rebalancing and this bot's quote
+        # currency is overweight, block new base orders by restricting to pairs
+        # with existing positions only (DCA safety orders + take-profits still run).
+        # Grid bots are exempt — their entry range is planned at creation time.
+        if (bot.strategy_type != "grid"
+                and bot.account_id is not None
+                and trading_pairs):
+            # Extract quote currency from the first trading pair (e.g. "BTC-USDC" → "USDC")
+            _first_pair = trading_pairs[0] if trading_pairs else ""
+            _parts = _first_pair.split("-")
+            _quote_cur = _parts[1] if len(_parts) == 2 else None
+            # Only act when fresh allocation data is available from the rebalancer.
+            # If the cache has expired (e.g., between check intervals), leave the
+            # gated state unchanged rather than failing open and dropping the badge.
+            _gate_data = _get_account_gate_data(bot.account_id) if _quote_cur else None
+            if _gate_data is not None and _quote_cur:
+                if _quote_is_overweight(bot.account_id, _quote_cur):
+                    before = len(trading_pairs)
+                    trading_pairs = [p for p in trading_pairs if p in pairs_with_positions]
+                    mark_gated(bot.id)
+                    if len(trading_pairs) < before:
+                        logger.info(
+                            f"  ⏸ Rebalancer gate: {bot.name} — {_quote_cur} is overweight, "
+                            f"blocking new base orders ({before - len(trading_pairs)} pair(s) held back)"
+                        )
+                        # Write a scanner log entry so the user can see gate activity
+                        from app.models import ScannerLog
+                        db.add(ScannerLog(
+                            bot_id=bot.id,
+                            product_id=_quote_cur,
+                            scan_type="rebalancer_gate",
+                            decision="blocked",
+                            reason=f"{_quote_cur} overweight — new base orders blocked until rebalanced",
+                        ))
+                        await db.flush()
+                    if not trading_pairs:
+                        return trading_pairs, {
+                            "action": "skip",
+                            "reason": "Rebalancer gate: no open positions to manage",
+                        }
+                else:
+                    # Fresh data says not overweight — clear the gate
+                    clear_gated(bot.id)
+
+        # Bot-level rebalancer overweight gate
+        # Blocks new base orders when this bot's actual deployed capital exceeds
+        # its target allocation + tolerance.  Grid bots and bots with no target are exempt.
+        if (bot.bot_rebalancer_enabled
+                and bot.strategy_type != "grid"
+                and bot.bot_rebalancer_target_pct > 0
+                and bot.account_id is not None):
+            _group = await get_bot_rebalancer_group(
+                db, bot.account_id, bot.get_quote_currency()
+            )
+            _tolerance = _group.overweight_tolerance_pct if _group else 5.0
+            # Utilization is set by process_bot from open positions / reserved.
+            # None = unknown (API blip / no reserved) → soft fail-open for this
+            # cycle: do not mark overweight permanently; leave pairs unscanned
+            # for new-base gate only when util is known and overweight.
+            _budget_util = getattr(bot, "_monitor_budget_utilization", None)
+            if _budget_util is None:
+                logger.warning(
+                    f"  ⚠ Bot rebalancer: {bot.name} — utilization unknown, "
+                    f"soft fail-open (not blocking new base orders this cycle)"
+                )
+            else:
+                _actual_pct = (
+                    float(_budget_util) * (bot.budget_percentage / 100.0)
+                    if bot.budget_percentage > 0 else 0.0
+                )
+                if _actual_pct > bot.bot_rebalancer_target_pct + _tolerance:
+                    mark_overweight(bot.id)
+                    trading_pairs = [p for p in trading_pairs if p in pairs_with_positions]
+                    logger.info(
+                        f"  ⏸ Bot rebalancer: {bot.name} is overweight "
+                        f"({_actual_pct:.1f}% > target {bot.bot_rebalancer_target_pct:.1f}%"
+                        f" + tolerance {_tolerance:.1f}%), blocking new base orders"
+                    )
+                    if not trading_pairs:
+                        return trading_pairs, {
+                            "action": "skip",
+                            "reason": "Bot rebalancer: overweight — awaiting position wind-down",
+                        }
+                else:
+                    clear_overweight(bot.id)
+
+        return trading_pairs, None

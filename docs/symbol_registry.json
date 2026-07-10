@@ -1558,6 +1558,17 @@
       "process_bot_batch"
     ]
   },
+  "backend/app/monitor/bot_runner.py": {
+    "classes": {
+      "BotRunnerMixin": [
+        "_process_single_bot",
+        "execute_trading_logic",
+        "log_ai_decision",
+        "process_bot"
+      ]
+    },
+    "functions": []
+  },
   "backend/app/monitor/bull_flag_processor.py": {
     "classes": {},
     "functions": [
@@ -1570,6 +1581,16 @@
       "_scan_bull_flag_pairs",
       "process_bull_flag_bot"
     ]
+  },
+  "backend/app/monitor/candle_cache.py": {
+    "classes": {
+      "CandleCacheMixin": [
+        "_cached_candles_if_fresh",
+        "_fetch_candles",
+        "get_candles_cached"
+      ]
+    },
+    "functions": []
   },
   "backend/app/monitor/pair_filters.py": {
     "classes": {},
@@ -1595,25 +1616,28 @@
       "process_bot_pair"
     ]
   },
+  "backend/app/monitor/scannable_pairs.py": {
+    "classes": {
+      "ScannablePairsMixin": [
+        "_resolve_scannable_pairs",
+        "_slice_new_entry_pairs"
+      ]
+    },
+    "functions": []
+  },
   "backend/app/multi_bot_monitor.py": {
     "classes": {
       "MultiBotMonitor": [
         "__init__",
-        "_cached_candles_if_fresh",
-        "_fetch_candles",
-        "_process_single_bot",
-        "_resolve_scannable_pairs",
-        "_slice_new_entry_pairs",
+        "_collect_due_bots",
+        "_prune_monitor_caches",
+        "_run_bot_wave",
         "cleanup_caches",
         "exchange",
-        "execute_trading_logic",
         "get_active_bots",
-        "get_candles_cached",
         "get_exchange_for_bot",
         "get_status",
-        "log_ai_decision",
         "monitor_loop",
-        "process_bot",
         "start",
         "start_async",
         "stop"
