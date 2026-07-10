@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { botsApi, type BotLogEntry, type IndicatorConditionDetail } from '../../services/api'
 import { Brain, TrendingUp, TrendingDown, Clock, Target, CircleDot } from 'lucide-react'
 import { formatDateTime } from '../../utils/dateFormat'
+import { formatConditionTimeframe } from '../../utils/indicatorConditions'
 
 interface AIBotLogsProps {
   botId: number
@@ -241,6 +242,7 @@ function AIBotLogs({ botId, isOpen, onClose }: AIBotLogsProps) {
                           const conditionMet = cond.result !== undefined ? cond.result : cond.met
                           const thresholdValue = cond.threshold !== undefined ? cond.threshold : cond.value
                           const actualValue = cond.actual_value !== undefined ? cond.actual_value : cond.actual
+                          const conditionTimeframe = formatConditionTimeframe(cond.type || cond.indicator, cond.timeframe)
 
                           return (
                             <div key={idx} className="text-xs text-slate-300 flex items-center space-x-2">
@@ -248,8 +250,8 @@ function AIBotLogs({ botId, isOpen, onClose }: AIBotLogsProps) {
                                 {conditionMet ? '✓' : '✗'}
                               </span>
                               <span className="font-mono">{cond.indicator || cond.type}</span>
-                              {cond.timeframe && cond.timeframe !== 'required' && (
-                                <span className="text-slate-600 text-[10px]">[{cond.timeframe}]</span>
+                              {conditionTimeframe && (
+                                <span className="text-slate-600 text-[10px]">[{conditionTimeframe}]</span>
                               )}
                               <span className="text-slate-500">{cond.operator}</span>
                               <span className="text-slate-400">

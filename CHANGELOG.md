@@ -5,6 +5,11 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.33.27] - 2026-07-09
+
+### Fixed
+- **Spread condition log labels** — live spread checks no longer display a candle timeframe in indicator logs, because bid/ask spread is measured from ticker/order-book data rather than a timeframe candle.
+
 ## [v3.33.26] - 2026-07-09
 
 ### Fixed

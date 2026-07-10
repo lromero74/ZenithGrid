@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { botsApi, positionsApi, type BotLogEntry, type IndicatorConditionDetail } from '../../services/api'
 import { Brain, TrendingUp, TrendingDown, CircleDot, Clock, Target, X, BarChart3, CheckCircle, XCircle, Coins } from 'lucide-react'
 import { formatDateTime, formatDateTimeCompact } from '../../utils/dateFormat'
+import { formatConditionTimeframe } from '../../utils/indicatorConditions'
 import { buildOrderEvents, type OrderEvent } from './orderEvents'
 
 interface PositionLogsModalProps {
@@ -348,26 +349,30 @@ function PositionLogsModal({ botId, productId, positionId, positionOpenedAt, isO
                     {/* Indicator Conditions */}
                     <div className="bg-slate-900/50 rounded p-3 border border-slate-700 space-y-2">
                       <p className="text-sm font-medium text-blue-300 mb-2">📊 Indicator Conditions:</p>
-                      {log.conditions_detail && log.conditions_detail.map((condition: IndicatorConditionDetail, idx: number) => (
-                        <div key={idx} className="flex items-start space-x-2 text-xs">
-                          {condition.result ? (
-                            <CheckCircle className="w-4 h-4 text-green-400 flex-shrink-0 mt-0.5" />
-                          ) : (
-                            <XCircle className="w-4 h-4 text-red-400 flex-shrink-0 mt-0.5" />
-                          )}
-                          <div className="flex-1">
-                            <span className="text-slate-300 font-medium">
-                              {condition.type.toUpperCase()} ({condition.timeframe})
-                            </span>
-                            <span className="text-slate-400">
-                              {' '}{(condition.operator || '').replace('_', ' ')} {condition.threshold}
-                            </span>
-                            <span className={condition.result ? 'text-green-400' : 'text-red-400'}>
-                              {' '}→ {typeof condition.actual_value === 'number' ? condition.actual_value.toFixed(2) : condition.actual_value}
-                            </span>
+                      {log.conditions_detail && log.conditions_detail.map((condition: IndicatorConditionDetail, idx: number) => {
+                        const conditionTimeframe = formatConditionTimeframe(condition.type, condition.timeframe)
+                        return (
+                          <div key={idx} className="flex items-start space-x-2 text-xs">
+                            {condition.result ? (
+                              <CheckCircle className="w-4 h-4 text-green-400 flex-shrink-0 mt-0.5" />
+                            ) : (
+                              <XCircle className="w-4 h-4 text-red-400 flex-shrink-0 mt-0.5" />
+                            )}
+                            <div className="flex-1">
+                              <span className="text-slate-300 font-medium">
+                                {condition.type.toUpperCase()}
+                                {conditionTimeframe ? ` (${conditionTimeframe})` : ''}
+                              </span>
+                              <span className="text-slate-400">
+                                {' '}{(condition.operator || '').replace('_', ' ')} {condition.threshold}
+                              </span>
+                              <span className={condition.result ? 'text-green-400' : 'text-red-400'}>
+                                {' '}→ {typeof condition.actual_value === 'number' ? condition.actual_value.toFixed(2) : condition.actual_value}
+                              </span>
+                            </div>
                           </div>
-                        </div>
-                      ))}
+                        )
+                      })}
                     </div>
 
                     {/* Indicator Snapshot (collapsible) */}
