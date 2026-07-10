@@ -15,12 +15,12 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 from app.trading_engine.sell_executor import (
     execute_sell,
-    execute_limit_sell,
     clamp_sell_base_amount,
     _resolve_real_close_amount,
-    _close_sell_position_as_dust,
     SELL_BALANCE_HAIRCUT,
 )
+from app.trading_engine.sell_executor_limit import execute_limit_sell
+from app.trading_engine.sell_bookkeeping import _close_sell_position_as_dust
 from app.trading_engine.sell_executor_short import execute_sell_short, _reconcile_short_sell_fill
 
 
@@ -131,7 +131,6 @@ def _patch_externals():
 
     with (
         patch("app.trading_engine.sell_executor.shutdown_manager", sm),
-        patch("app.trading_engine.sell_executor.broadcast_backend", AsyncMock()),
         patch("app.trading_engine.sell_executor.log_order_to_history", new_callable=AsyncMock),
         patch("app.trading_engine.sell_executor.get_base_precision", return_value=8),
         # Short functions were extracted to sell_executor_short; patch their module
@@ -140,6 +139,11 @@ def _patch_externals():
         patch("app.trading_engine.sell_executor_short.broadcast_backend", AsyncMock()),
         patch("app.trading_engine.sell_executor_short.log_order_to_history", new_callable=AsyncMock),
         patch("app.trading_engine.sell_executor_short.get_base_precision", return_value=8),
+        # Limit-close + bookkeeping were extracted to sibling modules; patch the
+        # same externals in their namespaces too.
+        patch("app.trading_engine.sell_executor_limit.get_base_precision", return_value=8),
+        patch("app.trading_engine.sell_bookkeeping.broadcast_backend", AsyncMock()),
+        patch("app.trading_engine.sell_bookkeeping.log_order_to_history", new_callable=AsyncMock),
     ):
         yield sm
 
@@ -1155,7 +1159,7 @@ class TestDustClose:
             total_base_acquired=1.0,      # recorded (drifted above wallet)
             total_quote_spent=2000.0,
         )
-        with patch("app.trading_engine.sell_executor.record_exit_provenance"):
+        with patch("app.trading_engine.sell_bookkeeping.record_exit_provenance"):
             trade, profit, pct = await _close_sell_position_as_dust(
                 db, exchange, bot, "ETH-USD", position, 3000.0,
                 available_base=0.0001,    # what the wallet actually holds
@@ -1178,7 +1182,7 @@ class TestDustClose:
             total_base_acquired=0.000001,
             total_quote_spent=0.002,
         )
-        with patch("app.trading_engine.sell_executor.record_exit_provenance"):
+        with patch("app.trading_engine.sell_bookkeeping.record_exit_provenance"):
             trade, profit, pct = await _close_sell_position_as_dust(
                 db, exchange, bot, "ETH-USD", position, 3000.0,
             )
