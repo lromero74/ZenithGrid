@@ -12,7 +12,7 @@ from app.utils.timeutil import utcnow
 @pytest.mark.asyncio
 async def test_get_account_balances_uses_selected_account_client(db_session: AsyncSession):
     """Non-default account must not use get_coinbase_from_db(default)."""
-    from app.services.portfolio_service import get_account_balances
+    from app.services.portfolio_aggregate_service import get_account_balances
 
     user = User(
         email="iso@example.com", hashed_password="x", is_active=True,
@@ -47,7 +47,7 @@ async def test_get_account_balances_uses_selected_account_client(db_session: Asy
 
     with (
         patch(
-            "app.services.portfolio_service.get_exchange_client_for_account",
+            "app.services.portfolio_aggregate_service.get_exchange_client_for_account",
             new_callable=AsyncMock,
             return_value=mock_client,
         ) as mock_get_acct,
@@ -145,7 +145,7 @@ async def test_ai_trade_history_scopes_to_account(db_session: AsyncSession):
 
 
 def test_merge_account_portfolios_sums_holdings():
-    from app.services.portfolio_service import _merge_account_portfolios
+    from app.services.portfolio_aggregate_service import _merge_account_portfolios
 
     a = {
         "account_id": 1,

@@ -232,7 +232,7 @@ class TestGetBalances:
 
         user, paper_account = user_with_paper_account
 
-        # Patch the deferred imports used inside portfolio_service.get_account_balances
+        # Patch the deferred imports used inside portfolio_aggregate_service.get_account_balances
         with patch(
             "app.coinbase_api.public_market_data.get_current_price",
             new_callable=AsyncMock, return_value=0.035
@@ -254,7 +254,7 @@ class TestGetBalances:
 
     @pytest.mark.asyncio
     @patch(
-        "app.services.portfolio_service.get_exchange_client_for_account",
+        "app.services.portfolio_aggregate_service.get_exchange_client_for_account",
         new_callable=AsyncMock,
     )
     async def test_available_usd_excludes_open_position_spend(

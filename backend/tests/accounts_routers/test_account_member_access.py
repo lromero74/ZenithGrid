@@ -239,7 +239,7 @@ class TestGetAccountBalancesAccess:
     @pytest.mark.asyncio
     async def test_owner_can_get_balances(self, db_session):
         """Account owner can always read balances (paper account)."""
-        from app.services.portfolio_service import get_account_balances
+        from app.services.portfolio_aggregate_service import get_account_balances
 
         owner = await _make_user(db_session, "owner_bal@example.com")
         acct = await _make_paper_account(db_session, owner)
@@ -256,7 +256,7 @@ class TestGetAccountBalancesAccess:
     @pytest.mark.asyncio
     async def test_member_can_get_balances(self, db_session):
         """Observer member can read account balances (paper account)."""
-        from app.services.portfolio_service import get_account_balances
+        from app.services.portfolio_aggregate_service import get_account_balances
 
         owner = await _make_user(db_session, "owner_bmem@example.com")
         member = await _make_user(db_session, "member_bmem@example.com")
@@ -274,7 +274,7 @@ class TestGetAccountBalancesAccess:
     @pytest.mark.asyncio
     async def test_non_member_cannot_get_balances(self, db_session):
         """Stranger cannot read another user's account balances."""
-        from app.services.portfolio_service import get_account_balances
+        from app.services.portfolio_aggregate_service import get_account_balances
 
         owner = await _make_user(db_session, "owner_bnm@example.com")
         stranger = await _make_user(db_session, "stranger_bnm@example.com")

@@ -191,7 +191,7 @@ class TestTrendChartPdfNoneHandling:
 
     def test_target_endpoint_with_none_does_not_crash(self):
         """Edge case: PDF renderer handles None current_value."""
-        from app.services.reports.report_generator_service.pdf_generator import (
+        from app.services.reports.report_generator_service.chart_pdf_renderer import (
             _render_pdf_trend_chart,
         )
         from fpdf import FPDF
@@ -213,7 +213,7 @@ class TestTrendChartPdfNoneHandling:
 
     def test_all_none_actual_returns_early(self):
         """Edge case: all None actual values doesn't crash PDF."""
-        from app.services.reports.report_generator_service.pdf_generator import (
+        from app.services.reports.report_generator_service.chart_pdf_renderer import (
             _render_pdf_trend_chart,
         )
         from fpdf import FPDF

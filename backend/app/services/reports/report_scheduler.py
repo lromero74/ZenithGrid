@@ -256,7 +256,7 @@ async def generate_report_for_schedule(
             finished report. The row is flipped to ``generation_status='complete'``.
     """
     from app.services.reports.report_ai_service import generate_report_summary
-    from app.services.reports.report_data_service import (
+    from app.services.reports.report_data_gathering import (
         gather_report_data,
         get_prior_period_data,
     )

@@ -6,9 +6,9 @@ import pytest
 
 from app.models import User
 from app.models.social import ChatChannelMember
+from app.services.chat.chat_message_service import send_message
 from app.services.chat.chat_service import (
     get_or_create_admin_dm,
-    send_message,
     get_channel_members,
 )
 from sqlalchemy import select

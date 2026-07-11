@@ -1535,14 +1535,10 @@
     "functions": [
       "_cancel_task",
       "_lifespan",
-      "_wire_event_bus_subscribers",
       "app_error_handler",
       "override_get_price_monitor",
       "parse_cli_args",
       "register_multi_user_only_routers",
-      "run_limit_order_monitor",
-      "run_missing_order_detector",
-      "run_order_reconciliation_monitor",
       "shutdown_event",
       "startup_event",
       "unhandled_exception_handler",
@@ -2778,36 +2774,41 @@
       "validate_bidirectional_budget"
     ]
   },
-  "backend/app/services/chat/chat_service.py": {
+  "backend/app/services/chat/chat_message_service.py": {
     "classes": {},
     "functions": [
       "_aggregate_reactions",
       "_batch_aggregate_reactions",
       "_batch_build_message_dicts",
       "_build_message_dict",
+      "delete_message",
+      "edit_message",
+      "get_messages",
+      "get_pinned_messages",
+      "search_messages",
+      "send_message",
+      "toggle_pin",
+      "toggle_reaction"
+    ]
+  },
+  "backend/app/services/chat/chat_service.py": {
+    "classes": {},
+    "functions": [
       "_validate_membership",
       "add_member",
       "create_channel",
       "create_group",
       "delete_channel",
-      "delete_message",
-      "edit_message",
       "get_channel_member_ids",
       "get_channel_member_ids_excluding_blockers",
       "get_channel_members",
-      "get_messages",
       "get_or_create_admin_dm",
       "get_or_create_dm",
-      "get_pinned_messages",
       "get_unread_counts",
       "get_user_channels",
       "mark_read",
       "remove_member",
       "rename_channel",
-      "search_messages",
-      "send_message",
-      "toggle_pin",
-      "toggle_reaction",
       "update_member_role"
     ]
   },
@@ -3249,6 +3250,10 @@
         "check_single_position_limit_order"
       ]
     },
+    "functions": []
+  },
+  "backend/app/services/monitors/limit_order_snapshot.py": {
+    "classes": {},
     "functions": [
       "_apply_polled_limit_order",
       "_check_all_pending_limit_orders_scoped",
@@ -3404,6 +3409,14 @@
       "resolve_btc_usd_price"
     ]
   },
+  "backend/app/services/portfolio_aggregate_service.py": {
+    "classes": {},
+    "functions": [
+      "_merge_account_portfolios",
+      "get_account_balances",
+      "get_account_portfolio_data"
+    ]
+  },
   "backend/app/services/portfolio_calculations.py": {
     "classes": {},
     "functions": [
@@ -3427,19 +3440,21 @@
       "update_task_progress"
     ]
   },
-  "backend/app/services/portfolio_service.py": {
+  "backend/app/services/portfolio_fetch_service.py": {
     "classes": {},
     "functions": [
       "_get_paper_portfolio",
-      "_merge_account_portfolios",
+      "get_cex_portfolio",
+      "get_dex_portfolio",
+      "get_generic_cex_portfolio"
+    ]
+  },
+  "backend/app/services/portfolio_service.py": {
+    "classes": {},
+    "functions": [
       "_query_closed_pnl",
       "available_from_wallet",
-      "get_account_balances",
-      "get_account_portfolio_data",
-      "get_cex_portfolio",
       "get_coinbase_from_db",
-      "get_dex_portfolio",
-      "get_generic_cex_portfolio",
       "get_user_paper_account"
     ]
   },
@@ -3560,27 +3575,26 @@
       "get_report_ai_provider_options"
     ]
   },
-  "backend/app/services/reports/report_data_service.py": {
+  "backend/app/services/reports/report_data_gathering.py": {
     "classes": {},
     "functions": [
       "_aligned_window_boundary",
-      "_compute_expenses_goal_progress",
-      "_compute_income_goal_progress",
       "_compute_native_accounting",
-      "_compute_pace_catchup_deposit",
       "_enrich_snapshot_data",
-      "_expense_trajectory_on_track",
       "_gather_bot_strategies",
       "_gather_post_window_deposits",
       "_gather_trade_stats",
       "_gather_transfer_data",
       "_get_account_value_at",
-      "_lookback_realized_income",
-      "compute_goal_progress",
-      "compute_monthly_growth_rate",
       "gather_report_data",
+      "get_prior_period_data"
+    ]
+  },
+  "backend/app/services/reports/report_data_service.py": {
+    "classes": {},
+    "functions": [
+      "compute_monthly_growth_rate",
       "get_annual_return_pct",
-      "get_prior_period_data",
       "get_user_trading_metrics"
     ]
   },
@@ -3669,26 +3683,57 @@
   "backend/app/services/reports/report_generator_service/pdf_generator.py": {
     "classes": {},
     "functions": [
+      "generate_pdf"
+    ]
+  },
+  "backend/app/services/reports/report_generator_service/pdf_sections_capital.py": {
+    "classes": {},
+    "functions": [
       "_build_pdf_ai_section",
       "_build_pdf_capital_movement",
-      "_build_pdf_comparison",
+      "_build_pdf_comparison"
+    ]
+  },
+  "backend/app/services/reports/report_generator_service/pdf_sections_expenses.py": {
+    "classes": {},
+    "functions": [
       "_build_pdf_coverage_table",
       "_build_pdf_deposit_hints",
       "_build_pdf_expense_goal",
       "_build_pdf_expense_projections",
+      "_build_pdf_savings_targets",
+      "_build_pdf_schedule_tables",
+      "_render_expense_changes_pdf"
+    ]
+  },
+  "backend/app/services/reports/report_generator_service/pdf_sections_summary.py": {
+    "classes": {},
+    "functions": [
       "_build_pdf_footer",
       "_build_pdf_goals_section",
       "_build_pdf_header",
       "_build_pdf_metadata",
-      "_build_pdf_metrics_table",
-      "_build_pdf_savings_targets",
-      "_build_pdf_schedule_tables",
-      "_render_expense_changes_pdf",
+      "_build_pdf_metrics_table"
+    ]
+  },
+  "backend/app/services/reports/report_generator_service/pdf_text.py": {
+    "classes": {},
+    "functions": [
       "_render_pdf_markdown",
       "_render_pdf_tiers",
       "_sanitize_for_pdf",
-      "_truncate_to_width",
-      "generate_pdf"
+      "_truncate_to_width"
+    ]
+  },
+  "backend/app/services/reports/report_goal_progress.py": {
+    "classes": {},
+    "functions": [
+      "_compute_expenses_goal_progress",
+      "_compute_income_goal_progress",
+      "_compute_pace_catchup_deposit",
+      "_expense_trajectory_on_track",
+      "_lookback_realized_income",
+      "compute_goal_progress"
     ]
   },
   "backend/app/services/reports/report_schedule_service.py": {
@@ -3960,6 +4005,15 @@
       ]
     },
     "functions": []
+  },
+  "backend/app/startup_tasks.py": {
+    "classes": {},
+    "functions": [
+      "_wire_event_bus_subscribers",
+      "run_limit_order_monitor",
+      "run_missing_order_detector",
+      "run_order_reconciliation_monitor"
+    ]
   },
   "backend/app/static_cache.py": {
     "classes": {
