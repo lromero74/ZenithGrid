@@ -194,8 +194,8 @@ class TestGetOrCreateTTSUsesExecutor:
         mock_filepath.exists.return_value = True
         mock_filepath.read_bytes.return_value = b"mp3_data"
 
-        with patch("app.routers.news_tts_router.async_session_maker") as mock_sm, \
-             patch("app.routers.news_tts_router.TTS_CACHE_DIR") as mock_dir:
+        with patch("app.news_routers.news_tts_router.async_session_maker") as mock_sm, \
+             patch("app.news_routers.news_tts_router.TTS_CACHE_DIR") as mock_dir:
             mock_sm.return_value.__aenter__ = AsyncMock(return_value=mock_db)
             mock_sm.return_value.__aexit__ = AsyncMock(return_value=None)
             mock_dir.__truediv__ = MagicMock(return_value=mock_filepath)
@@ -203,7 +203,7 @@ class TestGetOrCreateTTSUsesExecutor:
 
             loop = asyncio.get_running_loop()
             with patch.object(loop, "run_in_executor", side_effect=fake_run_in_executor) as mock_run:
-                from app.routers.news_tts_router import _get_or_create_tts
+                from app.news_routers.news_tts_router import _get_or_create_tts
                 audio, words = await _get_or_create_tts(
                     article_id=1, voice="aria", text="hello world",
                     rate="+0%", user_id=1, audio_needed=True,
@@ -238,9 +238,9 @@ class TestGetOrCreateTTSUsesExecutor:
             executor_calls.append(func.__name__ if hasattr(func, "__name__") else str(func))
             return None
 
-        with patch("app.routers.news_tts_router.async_session_maker") as mock_sm, \
-             patch("app.routers.news_tts_router._generate_tts", new_callable=AsyncMock) as mock_gen, \
-             patch("app.routers.news_tts_router.TTS_CACHE_DIR") as mock_cache_dir:
+        with patch("app.news_routers.news_tts_router.async_session_maker") as mock_sm, \
+             patch("app.news_routers.news_tts_router._generate_tts", new_callable=AsyncMock) as mock_gen, \
+             patch("app.news_routers.news_tts_router.TTS_CACHE_DIR") as mock_cache_dir:
             mock_sm.return_value.__aenter__ = AsyncMock(return_value=mock_db)
             mock_sm.return_value.__aexit__ = AsyncMock(return_value=None)
             mock_gen.return_value = (b"generated_audio", [])
@@ -249,7 +249,7 @@ class TestGetOrCreateTTSUsesExecutor:
 
             loop = asyncio.get_running_loop()
             with patch.object(loop, "run_in_executor", side_effect=fake_run_in_executor) as mock_run:
-                from app.routers.news_tts_router import _get_or_create_tts
+                from app.news_routers.news_tts_router import _get_or_create_tts
                 await _get_or_create_tts(
                     article_id=99, voice="aria", text="fresh text",
                     rate="+0%", user_id=1, audio_needed=False,
@@ -274,12 +274,12 @@ class TestTTSEndpointErrorHandling:
         return user
 
     @pytest.mark.asyncio
-    @patch("app.routers.news_tts_router._get_or_create_tts", new_callable=AsyncMock)
+    @patch("app.news_routers.news_tts_router._get_or_create_tts", new_callable=AsyncMock)
     async def test_executor_io_error_returns_500(self, mock_tts, test_user):
         """Failure: OSError in file I/O propagates as HTTP 500."""
         mock_tts.side_effect = OSError("Disk full")
 
-        from app.routers.news_tts_router import text_to_speech_with_sync, TTSSyncRequest
+        from app.news_routers.news_tts_router import text_to_speech_with_sync, TTSSyncRequest
         body = TTSSyncRequest(text="Hello world", voice="aria", article_id=1)
         mock_request = MagicMock()
         mock_request.is_disconnected = AsyncMock(return_value=False)
@@ -291,12 +291,12 @@ class TestTTSEndpointErrorHandling:
         assert exc_info.value.status_code == 500
 
     @pytest.mark.asyncio
-    @patch("app.routers.news_tts_router._get_or_create_tts", new_callable=AsyncMock)
+    @patch("app.news_routers.news_tts_router._get_or_create_tts", new_callable=AsyncMock)
     async def test_edge_tts_network_error_returns_500(self, mock_tts, test_user):
         """Failure: edge_tts network failure propagates as HTTP 500."""
         mock_tts.side_effect = Exception("edge_tts connection refused")
 
-        from app.routers.news_tts_router import text_to_speech_with_sync, TTSSyncRequest
+        from app.news_routers.news_tts_router import text_to_speech_with_sync, TTSSyncRequest
         body = TTSSyncRequest(text="Hello world", voice="aria", article_id=1)
         mock_request = MagicMock()
         mock_request.is_disconnected = AsyncMock(return_value=False)
