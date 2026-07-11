@@ -1,4 +1,5 @@
 """Smoke tests for the GUI web installer's local server (installer/web_server.py)."""
+import contextlib
 import json
 import pathlib
 import sys
@@ -12,10 +13,21 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2]))  # repo roo
 from installer import web_server  # noqa: E402
 
 
-def _start():
+@contextlib.contextmanager
+def _serve():
+    """Run the installer server on an ephemeral port for the duration of a test.
+
+    shutdown() alone leaves the listening socket open (it only stops the
+    serve_forever loop) — server_close() is required, or the socket's GC
+    finalizer surfaces as a PytestUnraisableExceptionWarning under -W error.
+    """
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), web_server.Handler)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
-    return httpd, httpd.server_address[1]
+    try:
+        yield httpd.server_address[1]
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
 
 
 def _post(port, path, body):
@@ -26,73 +38,66 @@ def _post(port, path, body):
         method="POST",
     )
     try:
-        r = urllib.request.urlopen(req, timeout=5)
-        return r.status, json.loads(r.read())
+        with urllib.request.urlopen(req, timeout=5) as r:
+            return r.status, json.loads(r.read())
     except urllib.error.HTTPError as e:
-        return e.code, json.loads(e.read())
+        with e:
+            return e.code, json.loads(e.read())
 
 
 def test_wizard_served_with_token_injected():
-    httpd, port = _start()
-    try:
-        html = urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=5).read().decode()
+    with _serve() as port:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=5) as r:
+            html = r.read().decode()
         assert "ZenithGrid" in html
         assert "__SETUP_TOKEN__" not in html          # placeholder substituted
         assert web_server.TOKEN in html               # real token injected
-    finally:
-        httpd.shutdown()
 
 
 def test_api_requires_token():
-    httpd, port = _start()
-    try:
+    with _serve() as port:
         try:
-            urllib.request.urlopen(f"http://127.0.0.1:{port}/api/check", timeout=5)
+            urllib.request.urlopen(f"http://127.0.0.1:{port}/api/check", timeout=5).close()
             assert False, "expected 403 without token"
         except urllib.error.HTTPError as e:
-            assert e.code == 403
-        r = urllib.request.urlopen(f"http://127.0.0.1:{port}/api/check?token={web_server.TOKEN}", timeout=5)
-        data = json.loads(r.read())
+            with e:
+                assert e.code == 403
+        with urllib.request.urlopen(
+            f"http://127.0.0.1:{port}/api/check?token={web_server.TOKEN}", timeout=5
+        ) as r:
+            data = json.loads(r.read())
         assert "python_ok" in data and "venv_exists" in data
         assert "os" in data and "homebrew_installed" in data
-    finally:
-        httpd.shutdown()
 
 
 def test_api_check_os_and_homebrew_fields():
-    httpd, port = _start()
-    try:
-        r = urllib.request.urlopen(
+    with _serve() as port:
+        with urllib.request.urlopen(
             f"http://127.0.0.1:{port}/api/check?token={web_server.TOKEN}", timeout=5
-        )
-        data = json.loads(r.read())
+        ) as r:
+            data = json.loads(r.read())
         assert data["os"] in ("darwin", "linux", "windows")
         assert isinstance(data["homebrew_installed"], bool)
         if data["os"] != "darwin":
             assert data["homebrew_installed"] is True  # always True on non-mac
-    finally:
-        httpd.shutdown()
 
 
 def test_api_state_requires_token():
-    httpd, port = _start()
-    try:
+    with _serve() as port:
         try:
-            urllib.request.urlopen(f"http://127.0.0.1:{port}/api/state", timeout=5)
+            urllib.request.urlopen(f"http://127.0.0.1:{port}/api/state", timeout=5).close()
             assert False, "expected 403 without token"
         except urllib.error.HTTPError as e:
-            assert e.code == 403
-    finally:
-        httpd.shutdown()
+            with e:
+                assert e.code == 403
 
 
 def test_api_state_returns_fields():
-    httpd, port = _start()
-    try:
-        r = urllib.request.urlopen(
+    with _serve() as port:
+        with urllib.request.urlopen(
             f"http://127.0.0.1:{port}/api/state?token={web_server.TOKEN}", timeout=10
-        )
-        data = json.loads(r.read())
+        ) as r:
+            data = json.loads(r.read())
         for field in (
             "venv_exists", "deps_installed", "node_modules", "env_exists", "db_exists",
             "homebrew_installed", "binary_mode",
@@ -102,8 +107,6 @@ def test_api_state_returns_fields():
         assert isinstance(data["env_exists"], bool)
         assert isinstance(data["homebrew_installed"], bool)
         assert data["binary_mode"] is False  # no zenithgrid binary in this test env
-    finally:
-        httpd.shutdown()
 
 
 class TestZenithgridBinaryDetection:
@@ -202,17 +205,14 @@ def test_api_install_homebrew_rejects_on_linux():
     import platform
     if platform.system().lower() == "darwin":
         return  # only testable on Linux in CI
-    httpd, port = _start()
-    try:
+    with _serve() as port:
         # The endpoint streams SSE — just confirm it doesn't 403 and returns 200
-        r = urllib.request.urlopen(
+        with urllib.request.urlopen(
             f"http://127.0.0.1:{port}/api/install-homebrew?token={web_server.TOKEN}", timeout=5
-        )
-        assert r.status == 200
-        body = r.read().decode()
+        ) as r:
+            assert r.status == 200
+            body = r.read().decode()
         assert "macOS-only" in body or "error" in body
-    finally:
-        httpd.shutdown()
 
 
 class TestBinaryModeRouting:
@@ -224,8 +224,7 @@ class TestBinaryModeRouting:
     def test_configure_routes_through_zenithgrid_cli(self, tmp_path):
         fake_binary = tmp_path / "zenithgrid"
         fake_binary.touch()
-        httpd, port = _start()
-        try:
+        with _serve() as port:
             with patch.object(web_server, "_zenithgrid_binary_path", return_value=fake_binary), \
                     patch("setup.ensure_redis_available", return_value=True), \
                     patch("setup.generate_env_file", return_value=None), \
@@ -237,8 +236,6 @@ class TestBinaryModeRouting:
             assert status == 200
             assert data["ok"] is True
             mock_cli.assert_called_once_with(fake_binary, ["--init-db"])
-        finally:
-            httpd.shutdown()
 
     def test_configure_sets_single_user_mode_true_in_binary_mode(self, tmp_path):
         """The binary distribution is a single-person local trading tool, not
@@ -247,8 +244,7 @@ class TestBinaryModeRouting:
         docs/PRPs/executable-licensing.md's "Product Scope Decision")."""
         fake_binary = tmp_path / "zenithgrid"
         fake_binary.touch()
-        httpd, port = _start()
-        try:
+        with _serve() as port:
             with patch.object(web_server, "_zenithgrid_binary_path", return_value=fake_binary), \
                     patch("setup.ensure_redis_available", return_value=True), \
                     patch("setup.generate_env_file", return_value=None) as mock_gen, \
@@ -259,12 +255,9 @@ class TestBinaryModeRouting:
                 _post(port, "/api/configure", {"db_backend": "sqlite"})
             args, _ = mock_gen.call_args
             assert args[1]["single_user_mode"] is True
-        finally:
-            httpd.shutdown()
 
     def test_configure_does_not_set_single_user_mode_when_not_binary_mode(self, tmp_path):
-        httpd, port = _start()
-        try:
+        with _serve() as port:
             with patch.object(web_server, "_zenithgrid_binary_path", return_value=None), \
                     patch.object(web_server, "_ensure_python_dependencies_installed", return_value=None), \
                     patch("setup.ensure_redis_available", return_value=True), \
@@ -273,12 +266,9 @@ class TestBinaryModeRouting:
                 _post(port, "/api/configure", {"db_backend": "sqlite"})
             args, _ = mock_gen.call_args
             assert "single_user_mode" not in args[1]
-        finally:
-            httpd.shutdown()
 
     def test_configure_uses_setup_initialize_database_when_not_binary_mode(self, tmp_path):
-        httpd, port = _start()
-        try:
+        with _serve() as port:
             with patch.object(web_server, "_zenithgrid_binary_path", return_value=None), \
                     patch.object(web_server, "_ensure_python_dependencies_installed", return_value=None), \
                     patch("setup.ensure_redis_available", return_value=True), \
@@ -290,14 +280,11 @@ class TestBinaryModeRouting:
             assert data["ok"] is True
             mock_init.assert_called_once()
             mock_cli.assert_not_called()
-        finally:
-            httpd.shutdown()
 
     def test_admin_routes_through_zenithgrid_cli(self, tmp_path):
         fake_binary = tmp_path / "zenithgrid"
         fake_binary.touch()
-        httpd, port = _start()
-        try:
+        with _serve() as port:
             with patch.object(web_server, "_zenithgrid_binary_path", return_value=fake_binary), \
                     patch.object(web_server, "_run_zenithgrid_cli") as mock_cli, \
                     patch("setup.seed_rbac_defaults", return_value=True), \
@@ -316,15 +303,12 @@ class TestBinaryModeRouting:
             assert args[0] == fake_binary
             assert "--create-admin" in args[1]
             assert "--email=a@b.com" in args[1]
-        finally:
-            httpd.shutdown()
 
     def test_install_services_routes_to_launchd_binary_variant_on_macos(self, tmp_path):
         fake_binary = tmp_path / "zenithgrid" / "zenithgrid"
         fake_binary.parent.mkdir()
         fake_binary.touch()
-        httpd, port = _start()
-        try:
+        with _serve() as port:
             with patch.object(web_server, "_zenithgrid_binary_path", return_value=fake_binary), \
                     patch.object(web_server.platform, "system", return_value="Darwin"), \
                     patch("setup.create_launchd_plist_binary", return_value=True) as mock_create, \
@@ -338,8 +322,6 @@ class TestBinaryModeRouting:
             assert args[1] == fake_binary
             mock_install.assert_called_once()
             mock_source_create.assert_not_called()
-        finally:
-            httpd.shutdown()
 
     def test_install_services_routes_to_systemd_binary_variant_on_linux(self, tmp_path):
         """Linux needs sudo for /etc/systemd/system -- matches the existing
@@ -349,8 +331,7 @@ class TestBinaryModeRouting:
         fake_binary = tmp_path / "zenithgrid" / "zenithgrid"
         fake_binary.parent.mkdir()
         fake_binary.touch()
-        httpd, port = _start()
-        try:
+        with _serve() as port:
             with patch.object(web_server, "_zenithgrid_binary_path", return_value=fake_binary), \
                     patch.object(web_server.platform, "system", return_value="Linux"), \
                     patch("setup.create_systemd_service_binary", return_value=True) as mock_create, \
@@ -364,42 +345,31 @@ class TestBinaryModeRouting:
             assert args[1] == fake_binary
             mock_install.assert_not_called()
             mock_source_create.assert_not_called()
-        finally:
-            httpd.shutdown()
 
     def test_install_services_reports_creation_failure_in_binary_mode(self, tmp_path):
         fake_binary = tmp_path / "zenithgrid" / "zenithgrid"
         fake_binary.parent.mkdir()
         fake_binary.touch()
-        httpd, port = _start()
-        try:
+        with _serve() as port:
             with patch.object(web_server, "_zenithgrid_binary_path", return_value=fake_binary), \
                     patch.object(web_server.platform, "system", return_value="Darwin"), \
                     patch("setup.create_launchd_plist_binary", return_value=False):
                 status, data = _post(port, "/api/install-services", {})
             assert status == 500
             assert data["ok"] is False
-        finally:
-            httpd.shutdown()
 
     def test_finish_url_points_at_binary_port_in_binary_mode(self, tmp_path):
         fake_binary = tmp_path / "zenithgrid"
         fake_binary.touch()
-        httpd, port = _start()
-        try:
+        with _serve() as port:
             with patch.object(web_server, "_zenithgrid_binary_path", return_value=fake_binary):
                 status, data = _post(port, "/api/finish", {})
             assert status == 200
             assert data["url"] == "http://localhost:8100"
-        finally:
-            httpd.shutdown()
 
     def test_finish_url_points_at_vite_dev_server_when_not_binary_mode(self):
-        httpd, port = _start()
-        try:
+        with _serve() as port:
             with patch.object(web_server, "_zenithgrid_binary_path", return_value=None):
                 status, data = _post(port, "/api/finish", {})
             assert status == 200
             assert data["url"] == "http://localhost:5173"
-        finally:
-            httpd.shutdown()
