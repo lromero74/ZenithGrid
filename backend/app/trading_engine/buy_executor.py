@@ -25,7 +25,7 @@ from app.trading_engine.cancel_safe import buy_budget_exhausted, run_order_final
 from app.trading_engine.order_submit import build_pending_order, propguard_block_reason
 from app.services.websocket_manager import OrderFillEvent
 from app.services.broadcast_backend import broadcast_backend
-from app.trading_client import TradingClient
+from app.exchange_clients.trading_client import TradingClient
 from app.trading_engine.fill_reconciler import reconcile_order_fill
 from app.trading_engine.order_logger import log_order_to_history, OrderLogEntry
 

@@ -1,5 +1,5 @@
 """
-Tests for backend/app/trading_client.py
+Tests for backend/app/exchange_clients/trading_client.py
 
 TradingClient is a currency-agnostic wrapper around ExchangeClient that
 routes buy/sell/balance operations based on the quote currency of a product_id.
@@ -8,7 +8,7 @@ routes buy/sell/balance operations based on the quote currency of a product_id.
 import pytest
 from unittest.mock import AsyncMock, MagicMock
 
-from app.trading_client import TradingClient
+from app.exchange_clients.trading_client import TradingClient
 
 
 # ---------------------------------------------------------------------------

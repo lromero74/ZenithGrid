@@ -19,7 +19,7 @@ from app.product_precision import ensure_product_precision, floor_to_precision, 
 from app.services.pnl_service import fee_adjusted_tp_floor
 from app.trading_engine.cancel_safe import run_order_finalize
 from app.trading_engine.order_submit import build_pending_order, propguard_block_reason
-from app.trading_client import TradingClient
+from app.exchange_clients.trading_client import TradingClient
 
 logger = logging.getLogger(__name__)
 

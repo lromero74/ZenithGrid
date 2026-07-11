@@ -367,7 +367,7 @@ class SafetyOrderMonitor:
                 trade_type=pending_order.trade_type,
             )
         else:  # BUY → long add
-            from app.trading_client import TradingClient
+            from app.exchange_clients.trading_client import TradingClient
             from app.trading_engine.buy_executor import _post_buy_operations
             await _post_buy_operations(
                 db=self.db, exchange=self.exchange,
