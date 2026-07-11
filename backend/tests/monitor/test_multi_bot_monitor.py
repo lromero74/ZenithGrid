@@ -108,6 +108,7 @@ class TestMultiBotMonitorInit:
         assert monitor.running is False
         assert monitor.task is None
         assert monitor._candle_cache == {}
+        assert monitor._cycle_market_data_cache == {}
         assert monitor._exchange_cache == {}
 
     def test_init_sets_active_instance(self):
@@ -279,7 +280,17 @@ class TestCandleWarmup:
     async def test_warm_candle_cache_for_cycle_prefetches_requests(self, db_session):
         monitor = MultiBotMonitor()
         monitor._fallback_exchange = _make_exchange()
-        monitor.get_candles_cached = AsyncMock(return_value=[{"close": 1.0}])
+
+        async def _warm_side_effect(product_id, granularity, lookback_candles):
+            candles = [{"close": 1.0}]
+            monitor._candle_cache[f"{product_id}:{granularity}"] = (
+                utcnow().timestamp(),
+                candles,
+                lookback_candles,
+            )
+            return candles
+
+        monitor.get_candles_cached = AsyncMock(side_effect=_warm_side_effect)
         bot = _make_bot(product_ids=["ETH-BTC"])
         warmup_requests = {
             ("ETH-BTC", "FIVE_MINUTE"): 100,
@@ -299,6 +310,10 @@ class TestCandleWarmup:
             granularity="ONE_MINUTE",
             lookback_candles=200,
         )
+        assert "ETH-BTC" in monitor._cycle_market_data_cache
+        snapshot = monitor._cycle_market_data_cache["ETH-BTC"]
+        assert snapshot["current_price"] == 1.0
+        assert snapshot["candles_by_timeframe"]["ONE_MINUTE"] == [{"close": 1.0}]
 
 
 # ===========================================================================
