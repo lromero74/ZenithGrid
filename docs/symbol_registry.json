@@ -2783,7 +2783,7 @@
       "validate_bidirectional_budget"
     ]
   },
-  "backend/app/services/chat_service.py": {
+  "backend/app/services/chat/chat_service.py": {
     "classes": {},
     "functions": [
       "_aggregate_reactions",
@@ -2816,7 +2816,7 @@
       "update_member_role"
     ]
   },
-  "backend/app/services/chat_ws_handler.py": {
+  "backend/app/services/chat/chat_ws_handler.py": {
     "classes": {},
     "functions": [
       "_broadcast_to_members",
@@ -2833,6 +2833,66 @@
       "_prune_typing_cooldowns",
       "handle_chat_message",
       "prune_all_stale"
+    ]
+  },
+  "backend/app/services/chat/game_room_manager.py": {
+    "classes": {
+      "GameRoom": [
+        "all_ready",
+        "max_players"
+      ],
+      "GameRoomManager": [
+        "__init__",
+        "cleanup_stale_rooms",
+        "close_room",
+        "create_room",
+        "expire_disconnected_players",
+        "finish_game",
+        "get_pending_rejoin",
+        "get_room",
+        "get_rooms_for_player",
+        "get_user_room",
+        "join_room",
+        "leave_room",
+        "list_rooms",
+        "mark_disconnected",
+        "mid_join_room",
+        "reconnect_player",
+        "record_action",
+        "reset_to_lobby",
+        "set_ready",
+        "start_game",
+        "update_state"
+      ]
+    },
+    "functions": []
+  },
+  "backend/app/services/chat/game_ws_handler.py": {
+    "classes": {},
+    "functions": [
+      "_build_player_names",
+      "_check_game_rate",
+      "_clean_stale_user_room",
+      "_handle_action",
+      "_handle_back_to_lobby",
+      "_handle_chat",
+      "_handle_check_room",
+      "_handle_create",
+      "_handle_forfeit",
+      "_handle_invite",
+      "_handle_join",
+      "_handle_join_friend",
+      "_handle_leave",
+      "_handle_mid_join",
+      "_handle_ready",
+      "_handle_rejoin",
+      "_handle_start",
+      "_handle_state_update",
+      "_handle_update_config",
+      "_send_existing_room",
+      "handle_game_message",
+      "handle_player_disconnect",
+      "prune_game_rate_timestamps"
     ]
   },
   "backend/app/services/coin_review_service.py": {
@@ -3032,66 +3092,6 @@
       "broadcast_friend_online",
       "broadcast_user_presence",
       "notify_friend_request_accepted"
-    ]
-  },
-  "backend/app/services/game_room_manager.py": {
-    "classes": {
-      "GameRoom": [
-        "all_ready",
-        "max_players"
-      ],
-      "GameRoomManager": [
-        "__init__",
-        "cleanup_stale_rooms",
-        "close_room",
-        "create_room",
-        "expire_disconnected_players",
-        "finish_game",
-        "get_pending_rejoin",
-        "get_room",
-        "get_rooms_for_player",
-        "get_user_room",
-        "join_room",
-        "leave_room",
-        "list_rooms",
-        "mark_disconnected",
-        "mid_join_room",
-        "reconnect_player",
-        "record_action",
-        "reset_to_lobby",
-        "set_ready",
-        "start_game",
-        "update_state"
-      ]
-    },
-    "functions": []
-  },
-  "backend/app/services/game_ws_handler.py": {
-    "classes": {},
-    "functions": [
-      "_build_player_names",
-      "_check_game_rate",
-      "_clean_stale_user_room",
-      "_handle_action",
-      "_handle_back_to_lobby",
-      "_handle_chat",
-      "_handle_check_room",
-      "_handle_create",
-      "_handle_forfeit",
-      "_handle_invite",
-      "_handle_join",
-      "_handle_join_friend",
-      "_handle_leave",
-      "_handle_mid_join",
-      "_handle_ready",
-      "_handle_rejoin",
-      "_handle_start",
-      "_handle_state_update",
-      "_handle_update_config",
-      "_send_existing_room",
-      "handle_game_message",
-      "handle_player_disconnect",
-      "prune_game_rate_timestamps"
     ]
   },
   "backend/app/services/goal_snapshot_service.py": {

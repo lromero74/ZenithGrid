@@ -360,11 +360,11 @@ async def cleanup_in_memory_caches():
         price_evicted = prune_price_cache()
 
         # --- Chat rate-limit dicts ---
-        from app.services.chat_ws_handler import prune_all_stale
+        from app.services.chat.chat_ws_handler import prune_all_stale
         prune_all_stale()
 
         # --- Game rooms (already has cleanup_stale_rooms) ---
-        from app.services.game_room_manager import game_room_manager
+        from app.services.chat.game_room_manager import game_room_manager
         rooms_cleaned = game_room_manager.cleanup_stale_rooms()
 
         # --- Multi-bot monitor caches ---
@@ -406,7 +406,7 @@ async def cleanup_in_memory_caches():
         }
 
         # --- Game WS rate-limit dicts ---
-        from app.services.game_ws_handler import prune_game_rate_timestamps
+        from app.services.chat.game_ws_handler import prune_game_rate_timestamps
         prune_game_rate_timestamps()
 
         # --- Public endpoint rate limiter ---

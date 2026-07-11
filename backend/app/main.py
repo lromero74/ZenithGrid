@@ -944,13 +944,13 @@ async def websocket_endpoint(websocket: WebSocket, token: str = None):
 
             # Route game messages to game room handler
             if msg_type.startswith("game:"):
-                from app.services.game_ws_handler import handle_game_message
+                from app.services.chat.game_ws_handler import handle_game_message
                 await handle_game_message(
                     ws_manager, websocket, user_id, msg,
                     user_permissions, display_name,
                 )
             elif msg_type.startswith("chat:"):
-                from app.services.chat_ws_handler import handle_chat_message
+                from app.services.chat.chat_ws_handler import handle_chat_message
                 await handle_chat_message(
                     ws_manager, websocket, user_id, msg,
                     user_permissions, display_name,
@@ -961,12 +961,12 @@ async def websocket_endpoint(websocket: WebSocket, token: str = None):
         pass
     finally:
         # Notify other players of disconnect (abend — not a forfeit/loss)
-        from app.services.game_ws_handler import handle_player_disconnect
+        from app.services.chat.game_ws_handler import handle_player_disconnect
         await handle_player_disconnect(ws_manager, user_id)
 
         # Clean up game room on disconnect — but NOT if game is in progress
         # (disconnected players get a reconnect window before being removed)
-        from app.services.game_room_manager import game_room_manager
+        from app.services.chat.game_room_manager import game_room_manager
         room_id = game_room_manager.get_user_room(user_id)
         if room_id:
             room = game_room_manager.get_room(room_id)

@@ -1,5 +1,5 @@
 """
-Tests for backend/app/services/game_room_manager.py
+Tests for backend/app/services/chat/game_room_manager.py
 
 Covers room lifecycle, player management, message routing,
 game state management, TTL cleanup, and room ID format.
@@ -11,7 +11,7 @@ from app.utils.timeutil import utcnow
 import pytest
 from unittest.mock import AsyncMock
 
-from app.services.game_room_manager import (
+from app.services.chat.game_room_manager import (
     GameRoomManager, GameRoom, ROOM_TTL_SECONDS, RECONNECT_WINDOW_SECONDS,
 )
 

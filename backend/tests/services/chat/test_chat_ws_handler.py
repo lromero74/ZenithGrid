@@ -1,5 +1,5 @@
 """
-Tests for backend/app/services/chat_ws_handler.py
+Tests for backend/app/services/chat/chat_ws_handler.py
 
 Covers RBAC enforcement, message routing, typing indicators with debouncing,
 read receipts, message editing/deletion, reactions, pinning, rate limiting,
@@ -11,8 +11,8 @@ import time
 import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
 
-import app.services.chat_ws_handler as ws_mod
-from app.services.chat_ws_handler import (
+import app.services.chat.chat_ws_handler as ws_mod
+from app.services.chat.chat_ws_handler import (
     _check_send_rate,
     _parse_int_field,
     _prune_typing_cooldowns,
