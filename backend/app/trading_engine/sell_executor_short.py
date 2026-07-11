@@ -21,7 +21,7 @@ from app.services.shutdown_manager import shutdown_manager
 from app.trading_engine.cancel_safe import buy_budget_exhausted, run_order_finalize
 from app.services.websocket_manager import OrderFillEvent
 from app.services.broadcast_backend import broadcast_backend
-from app.trading_client import TradingClient
+from app.exchange_clients.trading_client import TradingClient
 from app.trading_engine.fill_reconciler import reconcile_order_fill
 from app.trading_engine.order_submit import build_pending_order, extract_order_id, propguard_block_reason
 from app.trading_engine.order_logger import log_order_to_history, OrderLogEntry
@@ -332,7 +332,7 @@ async def execute_sell_short(
     Returns:
         Trade record (for market orders only; limit orders return None)
     """
-    from app.order_validation import validate_order_size
+    from app.services.order_validation import validate_order_size
 
     # Check if shutdown is in progress - reject new orders
     if shutdown_manager.is_shutting_down:
@@ -501,7 +501,7 @@ async def execute_limit_sell_safety(
     Returns:
         PendingOrder record (status="pending")
     """
-    from app.order_validation import validate_order_size
+    from app.services.order_validation import validate_order_size
 
     # Round base down to exchange precision (floor to avoid INSUFFICIENT_FUND)
     await ensure_product_precision(product_id)

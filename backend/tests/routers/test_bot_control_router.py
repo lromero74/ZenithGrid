@@ -619,7 +619,7 @@ class TestSellAllPositions:
         assert "No open positions" in exc_info.value.detail
 
     @pytest.mark.asyncio
-    @patch("app.trading_engine_v2.StrategyTradingEngine")
+    @patch("app.trading_engine.trading_engine_v2.StrategyTradingEngine")
     @patch("app.strategies.StrategyRegistry.get_strategy")
     @patch("app.services.exchange_service.get_exchange_client_for_account", new_callable=AsyncMock)
     async def test_sell_all_positions_success(
@@ -660,7 +660,7 @@ class TestSellAllPositions:
         assert call_kwargs.get("force_market") is True
 
     @pytest.mark.asyncio
-    @patch("app.trading_engine_v2.StrategyTradingEngine")
+    @patch("app.trading_engine.trading_engine_v2.StrategyTradingEngine")
     @patch("app.strategies.StrategyRegistry.get_strategy")
     @patch("app.services.exchange_service.get_exchange_client_for_account", new_callable=AsyncMock)
     async def test_sell_all_cancels_limit_close_before_market(
@@ -702,7 +702,7 @@ class TestSellAllPositions:
         assert sold_pos.limit_close_order_id is None
 
     @pytest.mark.asyncio
-    @patch("app.trading_engine_v2.StrategyTradingEngine")
+    @patch("app.trading_engine.trading_engine_v2.StrategyTradingEngine")
     @patch("app.strategies.StrategyRegistry.get_strategy")
     @patch("app.services.exchange_service.get_exchange_client_for_account", new_callable=AsyncMock)
     async def test_sell_all_positions_partial_failure(

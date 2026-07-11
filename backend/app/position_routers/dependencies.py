@@ -8,7 +8,7 @@ from fastapi import Depends
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.coinbase_unified_client import CoinbaseClient
+from app.exchange_clients.coinbase_unified_client import CoinbaseClient
 from app.database import get_db
 from app.models import User
 from app.auth.dependencies import get_current_user

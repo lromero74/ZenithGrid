@@ -6,7 +6,7 @@ import asyncio
 from sqlalchemy import delete
 from app.database import async_session_maker
 from app.models import Position, Trade, PendingOrder
-from app.coinbase_unified_client import CoinbaseClient
+from app.exchange_clients.coinbase_unified_client import CoinbaseClient
 import os
 
 # List of coins to attempt selling

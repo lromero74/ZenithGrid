@@ -19,7 +19,7 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.coinbase_unified_client import CoinbaseClient
+from app.exchange_clients.coinbase_unified_client import CoinbaseClient
 from app.encryption import decrypt_value, is_encrypted
 from app.exchange_clients.factory import (
     CoinbaseCredentials,
@@ -27,7 +27,7 @@ from app.exchange_clients.factory import (
     create_exchange_client,
 )
 from app.models import Account
-from app.services.account_access import accessible_accounts_filter
+from app.services.account.account_access import accessible_accounts_filter
 
 
 async def resolve_user_coinbase_client(

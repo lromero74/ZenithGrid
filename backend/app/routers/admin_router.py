@@ -95,7 +95,7 @@ async def list_users(
     """List all users with group memberships, MFA status, and online indicator."""
     from app.services.websocket_manager import ws_manager
     from app.models.auth import ActiveSession
-    from app.services.ban_monitor import _lookup_ip_geo_batch
+    from app.services.monitors.ban_monitor import _lookup_ip_geo_batch
     import asyncio
 
     query = (
@@ -682,7 +682,7 @@ async def get_banned_ips(
     current_user: User = Depends(require_permission(Perm.ADMIN_USERS)),
 ):
     """Return cached fail2ban ban snapshot (updated daily)."""
-    from app.services.ban_monitor import get_ban_snapshot
+    from app.services.monitors.ban_monitor import get_ban_snapshot
 
     snapshot = get_ban_snapshot()
     return _format_ban_snapshot(snapshot)
@@ -697,7 +697,7 @@ async def refresh_bans(
     if time.time() - _last_ban_refresh < 10:
         raise HTTPException(status_code=429, detail="Refresh rate limited — wait 10 seconds between refreshes")
 
-    from app.services.ban_monitor import refresh_ban_snapshot
+    from app.services.monitors.ban_monitor import refresh_ban_snapshot
 
     snapshot = await refresh_ban_snapshot()
     _last_ban_refresh = time.time()
@@ -757,7 +757,7 @@ async def unban_ip(
         pass
 
     # Refresh the cached snapshot
-    from app.services.ban_monitor import refresh_ban_snapshot
+    from app.services.monitors.ban_monitor import refresh_ban_snapshot
     await refresh_ban_snapshot()
 
     logger.info(f"Admin {current_user.email} unbanned IP {ip} from jails: {unbanned_jails}")

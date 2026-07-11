@@ -982,7 +982,7 @@ class TestComputeMonthlyGrowthRate:
 
     def test_positive_annual_return(self):
         """Converts annual return % to monthly growth rate."""
-        from app.services.report_data_service import compute_monthly_growth_rate
+        from app.services.reports.report_data_service import compute_monthly_growth_rate
 
         annual_pct = 44.0
         expected = math.pow(1 + annual_pct / 100, 1 / 12) - 1
@@ -991,14 +991,14 @@ class TestComputeMonthlyGrowthRate:
 
     def test_zero_annual_return(self):
         """Zero annual return gives zero monthly rate."""
-        from app.services.report_data_service import compute_monthly_growth_rate
+        from app.services.reports.report_data_service import compute_monthly_growth_rate
 
         result = compute_monthly_growth_rate(0.0)
         assert result == 0.0
 
     def test_negative_annual_return(self):
         """Negative annual return gives zero monthly rate."""
-        from app.services.report_data_service import compute_monthly_growth_rate
+        from app.services.reports.report_data_service import compute_monthly_growth_rate
 
         result = compute_monthly_growth_rate(-10.0)
         assert result == 0.0

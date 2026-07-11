@@ -17,7 +17,7 @@ logger = logging.getLogger(__name__)
 
 async def get_available_trading_products(db: AsyncSession) -> set[str]:
     """Return currently listed products, using the delisted-pair monitor cache."""
-    from app.services.delisted_pair_monitor import trading_pair_monitor
+    from app.services.monitors.delisted_pair_monitor import trading_pair_monitor
 
     cached = getattr(trading_pair_monitor, "_available_products", set()) or set()
     if cached:

@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.exceptions import ExchangeUnavailableError, ValidationError
 
-from app.coinbase_unified_client import CoinbaseClient
+from app.exchange_clients.coinbase_unified_client import CoinbaseClient
 from app.encryption import decrypt_value, is_encrypted
 from app.exchange_clients.base import ExchangeClient
 from app.exchange_clients.factory import (
@@ -103,7 +103,7 @@ def clear_exchange_client_cache(account_id: Optional[int] = None):
 
     # Also clear the monitor's per-account exchange cache
     try:
-        from app.multi_bot_monitor import clear_monitor_exchange_cache
+        from app.monitor.multi_bot_monitor import clear_monitor_exchange_cache
         clear_monitor_exchange_cache(account_id)
     except ImportError:
         pass

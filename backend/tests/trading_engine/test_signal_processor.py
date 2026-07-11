@@ -488,12 +488,12 @@ class TestProcessSignal:
                 return_value=mock_trade,
             ),
             patch(
-                "app.order_validation.api_cache.get",
+                "app.services.order_validation.api_cache.get",
                 new_callable=AsyncMock,
                 return_value=None,  # cache miss → falls through to exchange.get_product
             ),
             patch(
-                "app.order_validation.api_cache.set",
+                "app.services.order_validation.api_cache.set",
                 new_callable=AsyncMock,
                 return_value=None,
             ),

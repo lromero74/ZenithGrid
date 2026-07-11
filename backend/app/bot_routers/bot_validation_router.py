@@ -19,7 +19,7 @@ from app.auth.dependencies import get_current_user
 from app.encryption import decrypt_value, is_encrypted
 from app.exchange_clients.factory import create_exchange_client, ExchangeClientConfig, CoinbaseCredentials
 from app.exchange_clients.paper_trading_client import PaperTradingClient
-from app.order_validation import calculate_minimum_budget_percentage
+from app.services.order_validation import calculate_minimum_budget_percentage
 from app.bot_routers.schemas import (
     ValidateBotConfigRequest, ValidateBotConfigResponse, ValidationWarning,
 )
@@ -106,7 +106,7 @@ async def get_worst_case_minimum(
     max_min_quote = 0.0
     for product_id in request.product_ids:
         try:
-            from app.order_validation import get_product_minimums
+            from app.services.order_validation import get_product_minimums
             min_info = await get_product_minimums(client, product_id)
             min_quote = float(min_info.get("quote_min_size", 0.0001))
             if min_quote > max_min_quote:

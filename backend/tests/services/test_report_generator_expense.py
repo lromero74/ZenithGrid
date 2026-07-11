@@ -4,7 +4,7 @@ Tests for biweekly and every_n_days due date helpers in report_generator_service
 
 from datetime import datetime
 
-from app.services.report_generator_service import (
+from app.services.reports.report_generator_service import (
     _get_upcoming_items,
     _next_biweekly_date,
     _next_every_n_days_date,

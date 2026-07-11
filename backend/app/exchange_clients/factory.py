@@ -108,7 +108,7 @@ def create_exchange_client(config: ExchangeClientConfig) -> Optional[ExchangeCli
             if not config.coinbase.key_name or not config.coinbase.private_key:
                 return None
 
-            from app.coinbase_unified_client import CoinbaseClient
+            from app.exchange_clients.coinbase_unified_client import CoinbaseClient
             from app.exchange_clients.coinbase_adapter import CoinbaseAdapter
             coinbase = CoinbaseClient(
                 key_name=config.coinbase.key_name,

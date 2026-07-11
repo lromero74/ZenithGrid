@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Purge an account's trading history (trades, orders, positions, snapshots).
 
-The authoritative, tested path is app.services.account_purge.purge_account_history;
+The authoritative, tested path is app.services.account.account_purge.purge_account_history;
 this CLI is a thin wrapper around it. It does NOT sell holdings — liquidate first
 if you want the wallet flat. Bots and the account survive; only history is wiped,
 so the account can start fresh.
@@ -20,7 +20,7 @@ import sys
 
 async def _main(account_id: int, confirm: bool) -> int:
     from app.database import async_session_maker
-    from app.services.account_purge import count_account_history, purge_account_history
+    from app.services.account.account_purge import count_account_history, purge_account_history
 
     async with async_session_maker() as db:
         counts = await count_account_history(db, account_id)

@@ -616,7 +616,8 @@ class PaperTradingClient(ExchangeClient):
     def _is_known_unresolvable(currency: str) -> bool:
         """Return True if the daily pair-sync has flagged this coin as having no tradeable pair."""
         try:
-            from app.services.delisted_pair_monitor import _unresolvable_paper_coins
+            # local import: breaks cycle with app.services.monitors.delisted_pair_monitor — do NOT lift to top-level
+            from app.services.monitors.delisted_pair_monitor import _unresolvable_paper_coins
             return currency in _unresolvable_paper_coins
         except ImportError:
             return False

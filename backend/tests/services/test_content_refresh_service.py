@@ -1,7 +1,7 @@
 """
 Tests for backend/app/services/content_refresh_service.py
 
-Scheduling is driven by APScheduler (see app/scheduler.py) — this module no
+Scheduling is driven by APScheduler (see app/monitor/scheduler.py) — this module no
 longer owns its own start/stop lifecycle. Tests focus on:
 - refresh_news / refresh_videos delegate to the fetch helpers with the
   injected session maker

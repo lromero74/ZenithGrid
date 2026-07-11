@@ -77,12 +77,14 @@ async def _execute_bull_flag_exit(
     reason: str,
 ) -> Tuple[bool, Optional[float], Optional[float]]:
     """Market-close via shared sell executor. Returns (closed, profit_quote, profit_pct)."""
+    # local import: breaks cycle with app.services.pending_order_cancel — do NOT lift to top-level
     from app.services.pending_order_cancel import (
         cancel_pending_orders_on_exchange,
         cancel_position_limit_close,
     )
     from app.strategies import StrategyRegistry
-    from app.trading_engine_v2 import StrategyTradingEngine
+    # local import: breaks cycle with app.trading_engine.trading_engine_v2 — do NOT lift to top-level
+    from app.trading_engine.trading_engine_v2 import StrategyTradingEngine
 
     try:
         await cancel_pending_orders_on_exchange(
@@ -300,11 +302,12 @@ async def _bull_flag_entry_gates(
     # as MultiBotMonitor._resolve_scannable_pairs for other strategies.
     if bot.account_id is not None:
         try:
-            from app.services.rebalance_monitor import (
+            # local import: breaks cycle with app.services.rebalance.rebalance_monitor — do NOT lift to top-level
+            from app.services.rebalance.rebalance_monitor import (
                 get_account_gate_data,
                 quote_is_overweight,
             )
-            from app.services.rebalancer_gates import clear_gated, mark_gated
+            from app.services.rebalance.rebalancer_gates import clear_gated, mark_gated
 
             quote = bot.get_quote_currency() if hasattr(bot, "get_quote_currency") else None
             # Only the bot's own quote sleeve (usd_pct / usdc_pct / …) —
@@ -329,7 +332,7 @@ async def _bull_flag_entry_gates(
     # scanner path — a bot must get the same gate decision on both entry paths.
     if getattr(bot, "bot_rebalancer_enabled", False) and bot.account_id is not None:
         try:
-            from app.services.rebalancer_gates import (
+            from app.services.rebalance.rebalancer_gates import (
                 bot_overweight_actual_pct,
                 get_bot_rebalancer_group,
             )

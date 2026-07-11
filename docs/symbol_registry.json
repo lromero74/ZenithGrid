@@ -1,14 +1,78 @@
 {
-  "backend/app/ai_service.py": {
-    "classes": {
-      "GeminiClientWrapper": [
-        "GenerativeModel",
-        "__init__"
-      ]
-    },
+  "backend/app/accounts_routers/account_router.py": {
+    "classes": {},
     "functions": [
-      "get_ai_analysis",
-      "get_ai_client"
+      "_build_aggregate_response",
+      "_empty_aggregate_response",
+      "get_aggregate_value",
+      "get_balances",
+      "get_conversion_status",
+      "get_portfolio",
+      "sell_portfolio_to_base_currency"
+    ]
+  },
+  "backend/app/accounts_routers/account_sharing_router.py": {
+    "classes": {},
+    "functions": [
+      "accept_invitation",
+      "decline_invitation",
+      "invite_member",
+      "list_members",
+      "list_outbound_invitations",
+      "list_pending_invitations",
+      "preview_invitation",
+      "remove_member",
+      "revoke_invitation",
+      "update_member_role"
+    ]
+  },
+  "backend/app/accounts_routers/account_value_router.py": {
+    "classes": {},
+    "functions": [
+      "_resolve_snapshot_user_id",
+      "capture_snapshots",
+      "get_account_value_history",
+      "get_bidirectional_reservations",
+      "get_daily_activity",
+      "get_latest_snapshot"
+    ]
+  },
+  "backend/app/accounts_routers/accounts_mutation_router.py": {
+    "classes": {},
+    "functions": [
+      "apply_speculative_weights_proposal",
+      "create_account",
+      "delete_account",
+      "dismiss_speculative_calibration_alert",
+      "link_perps_portfolio",
+      "reset_trade_history",
+      "set_default_account",
+      "sweep_dust",
+      "update_account",
+      "update_auto_buy_settings",
+      "update_dust_sweep_settings",
+      "update_rebalance_settings"
+    ]
+  },
+  "backend/app/accounts_routers/accounts_query_router.py": {
+    "classes": {},
+    "functions": [
+      "_compute_allocation",
+      "get_account",
+      "get_account_bots",
+      "get_account_fee_summary",
+      "get_account_portfolio",
+      "get_account_value_summary_route",
+      "get_auto_buy_settings",
+      "get_default_account",
+      "get_dust_sweep_settings",
+      "get_perps_portfolio_status",
+      "get_public_prices",
+      "get_rebalance_settings",
+      "get_rebalance_status",
+      "get_speculative_bucket_route",
+      "list_accounts",
+      "list_speculative_weights_proposals"
     ]
   },
   "backend/app/ai_team/agent_memory.py": {
@@ -239,7 +303,11 @@
         "record_attempt"
       ]
     },
-    "functions": []
+    "functions": [
+      "_db_cleanup",
+      "_db_count",
+      "_db_record"
+    ]
   },
   "backend/app/auth_routers/rate_limiters.py": {
     "classes": {},
@@ -251,9 +319,6 @@
       "_check_rate_limit",
       "_check_resend_rate_limit",
       "_check_signup_rate_limit",
-      "_db_cleanup",
-      "_db_count",
-      "_db_record",
       "_fire_and_forget",
       "_get_rate_limit_backend",
       "_is_forgot_pw_email_rate_limited",
@@ -579,78 +644,6 @@
       "get_transactions"
     ]
   },
-  "backend/app/coinbase_unified_client.py": {
-    "classes": {
-      "CircuitBreaker": [
-        "__init__",
-        "can_execute",
-        "record_failure",
-        "record_success"
-      ],
-      "CoinbaseClient": [
-        "__init__",
-        "_audit_order",
-        "_request",
-        "buy_eth_with_btc",
-        "buy_with_usd",
-        "calculate_aggregate_btc_value",
-        "calculate_aggregate_usd_value",
-        "calculate_market_budget",
-        "cancel_order",
-        "cancel_orders",
-        "close_perps_position",
-        "convert_currency",
-        "create_limit_order",
-        "create_market_order",
-        "create_perps_order",
-        "edit_order",
-        "edit_order_preview",
-        "get_account",
-        "get_accounts",
-        "get_btc_balance",
-        "get_btc_usd_price",
-        "get_candles",
-        "get_current_price",
-        "get_deposit_withdrawals",
-        "get_eth_balance",
-        "get_eth_usd_price",
-        "get_order",
-        "get_perps_balances",
-        "get_perps_portfolio_summary",
-        "get_perps_position",
-        "get_portfolio_breakdown",
-        "get_portfolios",
-        "get_product",
-        "get_product_book",
-        "get_product_stats",
-        "get_ticker",
-        "get_transaction_summary",
-        "get_usd_balance",
-        "get_usdc_balance",
-        "get_usdt_balance",
-        "invalidate_balance_cache",
-        "list_orders",
-        "list_perps_positions",
-        "list_perps_products",
-        "list_products",
-        "sell_eth_for_btc",
-        "sell_for_usd",
-        "test_connection"
-      ]
-    },
-    "functions": []
-  },
-  "backend/app/conditions.py": {
-    "classes": {
-      "ConditionEvaluator": [
-        "__init__",
-        "_get_indicator_value",
-        "evaluate_condition",
-        "evaluate_group"
-      ]
-    },
-    "functions": []
-  },
   "backend/app/config.py": {
     "classes": {
       "Settings": [
@@ -944,6 +937,67 @@
     },
     "functions": []
   },
+  "backend/app/exchange_clients/coinbase_unified_client.py": {
+    "classes": {
+      "CircuitBreaker": [
+        "__init__",
+        "can_execute",
+        "record_failure",
+        "record_success"
+      ],
+      "CoinbaseClient": [
+        "__init__",
+        "_audit_order",
+        "_request",
+        "buy_eth_with_btc",
+        "buy_with_usd",
+        "calculate_aggregate_btc_value",
+        "calculate_aggregate_usd_value",
+        "calculate_market_budget",
+        "cancel_order",
+        "cancel_orders",
+        "close_perps_position",
+        "convert_currency",
+        "create_limit_order",
+        "create_market_order",
+        "create_perps_order",
+        "edit_order",
+        "edit_order_preview",
+        "get_account",
+        "get_accounts",
+        "get_btc_balance",
+        "get_btc_usd_price",
+        "get_candles",
+        "get_current_price",
+        "get_deposit_withdrawals",
+        "get_eth_balance",
+        "get_eth_usd_price",
+        "get_order",
+        "get_perps_balances",
+        "get_perps_portfolio_summary",
+        "get_perps_position",
+        "get_portfolio_breakdown",
+        "get_portfolios",
+        "get_product",
+        "get_product_book",
+        "get_product_stats",
+        "get_ticker",
+        "get_transaction_summary",
+        "get_usd_balance",
+        "get_usdc_balance",
+        "get_usdt_balance",
+        "invalidate_balance_cache",
+        "list_orders",
+        "list_perps_positions",
+        "list_perps_products",
+        "list_products",
+        "sell_eth_for_btc",
+        "sell_for_usd",
+        "test_connection"
+      ]
+    },
+    "functions": []
+  },
   "backend/app/exchange_clients/dex_client.py": {
     "classes": {
       "DEXClient": [
@@ -1161,35 +1215,20 @@
       "should_reset_daily"
     ]
   },
-  "backend/app/indicator_calculator.py": {
+  "backend/app/exchange_clients/trading_client.py": {
     "classes": {
-      "IndicatorCalculator": [
+      "TradingClient": [
         "__init__",
-        "_get_indicator_key",
-        "calculate_all_indicators",
-        "calculate_bollinger_bands",
-        "calculate_ema",
-        "calculate_macd",
-        "calculate_rsi",
-        "calculate_sma",
-        "calculate_stochastic",
-        "calculate_vwap",
-        "extract_required_indicators"
-      ]
-    },
-    "functions": []
-  },
-  "backend/app/indicators.py": {
-    "classes": {
-      "MACDCalculator": [
-        "__init__",
-        "add_market_data",
-        "calculate_ema",
-        "calculate_from_prices",
-        "calculate_macd",
-        "check_for_signal",
-        "detect_crossover",
-        "get_recent_market_data"
+        "buy",
+        "buy_limit",
+        "cancel_order",
+        "get_balance",
+        "get_btc_usd_price",
+        "get_order",
+        "get_quote_balance",
+        "invalidate_balance_cache",
+        "sell",
+        "sell_limit"
       ]
     },
     "functions": []
@@ -1358,6 +1397,17 @@
       "evaluate_bull_flag_indicator_with_details"
     ]
   },
+  "backend/app/indicators/conditions.py": {
+    "classes": {
+      "ConditionEvaluator": [
+        "__init__",
+        "_get_indicator_value",
+        "evaluate_condition",
+        "evaluate_group"
+      ]
+    },
+    "functions": []
+  },
   "backend/app/indicators/fear_greed_indicator.py": {
     "classes": {
       "FearGreedIndicatorEvaluator": [
@@ -1372,6 +1422,45 @@
       "_classify",
       "clear_fear_greed_cache"
     ]
+  },
+  "backend/app/indicators/indicator_calculator.py": {
+    "classes": {
+      "IndicatorCalculator": [
+        "__init__",
+        "_get_indicator_key",
+        "calculate_all_indicators",
+        "calculate_bollinger_bands",
+        "calculate_ema",
+        "calculate_macd",
+        "calculate_rsi",
+        "calculate_sma",
+        "calculate_stochastic",
+        "calculate_vwap",
+        "extract_required_indicators"
+      ]
+    },
+    "functions": []
+  },
+  "backend/app/indicators/phase_conditions.py": {
+    "classes": {
+      "PhaseConditionEvaluator": [
+        "__init__",
+        "_evaluate_crossing",
+        "_evaluate_direction_change",
+        "_evaluate_group",
+        "_evaluate_grouped_expression",
+        "_evaluate_single_condition",
+        "_get_indicator_value",
+        "_get_previous_indicator_value",
+        "_substitute_crossing_operators",
+        "evaluate_expression",
+        "evaluate_expression_as_state",
+        "evaluate_phase_conditions",
+        "get_required_indicators",
+        "get_required_indicators_from_expression"
+      ]
+    },
+    "functions": []
   },
   "backend/app/indicators/qfl_indicator.py": {
     "classes": {
@@ -1592,6 +1681,28 @@
     },
     "functions": []
   },
+  "backend/app/monitor/multi_bot_monitor.py": {
+    "classes": {
+      "MultiBotMonitor": [
+        "__init__",
+        "_collect_due_bots",
+        "_prune_monitor_caches",
+        "_run_bot_wave",
+        "cleanup_caches",
+        "exchange",
+        "get_active_bots",
+        "get_exchange_for_bot",
+        "get_status",
+        "monitor_loop",
+        "start",
+        "start_async",
+        "stop"
+      ]
+    },
+    "functions": [
+      "clear_monitor_exchange_cache"
+    ]
+  },
   "backend/app/monitor/pair_filters.py": {
     "classes": {},
     "functions": [
@@ -1625,26 +1736,11 @@
     },
     "functions": []
   },
-  "backend/app/multi_bot_monitor.py": {
-    "classes": {
-      "MultiBotMonitor": [
-        "__init__",
-        "_collect_due_bots",
-        "_prune_monitor_caches",
-        "_run_bot_wave",
-        "cleanup_caches",
-        "exchange",
-        "get_active_bots",
-        "get_exchange_for_bot",
-        "get_status",
-        "monitor_loop",
-        "start",
-        "start_async",
-        "stop"
-      ]
-    },
+  "backend/app/monitor/scheduler.py": {
+    "classes": {},
     "functions": [
-      "clear_monitor_exchange_cache"
+      "_job_error_handler",
+      "register_jobs"
     ]
   },
   "backend/app/news_data/news_cache.py": {
@@ -1683,13 +1779,66 @@
       "save_video_cache"
     ]
   },
-  "backend/app/order_validation.py": {
+  "backend/app/news_routers/news_metrics_router.py": {
     "classes": {},
     "functions": [
-      "_load_product_precision",
-      "calculate_minimum_budget_percentage",
-      "get_product_minimums",
-      "validate_order_size"
+      "get_altseason_index",
+      "get_ath",
+      "get_btc_block_height",
+      "get_btc_dominance",
+      "get_btc_rsi",
+      "get_btc_supply",
+      "get_debt_ceiling_history",
+      "get_fear_greed",
+      "get_hash_rate",
+      "get_lightning_stats",
+      "get_mempool_stats",
+      "get_metric_history",
+      "get_stablecoin_mcap",
+      "get_total_market_cap",
+      "get_us_debt"
+    ]
+  },
+  "backend/app/news_routers/news_router.py": {
+    "classes": {},
+    "functions": [
+      "bulk_mark_content_seen",
+      "cleanup_cache",
+      "get_article_content",
+      "get_article_image",
+      "get_cache_stats",
+      "get_categories",
+      "get_news",
+      "get_sources",
+      "get_video_sources",
+      "get_videos",
+      "get_videos_for_user",
+      "get_videos_from_db",
+      "get_videos_from_db_list",
+      "mark_article_issue",
+      "mark_content_seen",
+      "video_to_item"
+    ]
+  },
+  "backend/app/news_routers/news_tts_router.py": {
+    "classes": {},
+    "functions": [
+      "_generate_tts",
+      "_get_generation_lock",
+      "_get_or_create_tts",
+      "_get_tts_executor",
+      "_get_user_tts_semaphore",
+      "_update_tts_history",
+      "_write_tts_file",
+      "cleanup_tts_for_articles",
+      "get_cached_voices_for_article",
+      "get_tts_history_for_article",
+      "get_tts_voices",
+      "get_voice_subscriptions",
+      "prepare_tts",
+      "serve_tts_audio",
+      "text_to_speech_with_sync",
+      "update_voice_subscriptions"
     ]
   },
   "backend/app/performance_metrics.py": {
@@ -1702,27 +1851,6 @@
       "record_client_timings",
       "record_server_timing"
     ]
-  },
-  "backend/app/phase_conditions.py": {
-    "classes": {
-      "PhaseConditionEvaluator": [
-        "__init__",
-        "_evaluate_crossing",
-        "_evaluate_direction_change",
-        "_evaluate_group",
-        "_evaluate_grouped_expression",
-        "_evaluate_single_condition",
-        "_get_indicator_value",
-        "_get_previous_indicator_value",
-        "_substitute_crossing_operators",
-        "evaluate_expression",
-        "evaluate_expression_as_state",
-        "evaluate_phase_conditions",
-        "get_required_indicators",
-        "get_required_indicators_from_expression"
-      ]
-    },
-    "functions": []
   },
   "backend/app/position_routers/dependencies.py": {
     "classes": {},
@@ -1928,82 +2056,6 @@
     "classes": {},
     "functions": [
       "get_registry"
-    ]
-  },
-  "backend/app/routers/account_router.py": {
-    "classes": {},
-    "functions": [
-      "_build_aggregate_response",
-      "_empty_aggregate_response",
-      "get_aggregate_value",
-      "get_balances",
-      "get_conversion_status",
-      "get_portfolio",
-      "sell_portfolio_to_base_currency"
-    ]
-  },
-  "backend/app/routers/account_sharing_router.py": {
-    "classes": {},
-    "functions": [
-      "accept_invitation",
-      "decline_invitation",
-      "invite_member",
-      "list_members",
-      "list_outbound_invitations",
-      "list_pending_invitations",
-      "preview_invitation",
-      "remove_member",
-      "revoke_invitation",
-      "update_member_role"
-    ]
-  },
-  "backend/app/routers/account_value_router.py": {
-    "classes": {},
-    "functions": [
-      "_resolve_snapshot_user_id",
-      "capture_snapshots",
-      "get_account_value_history",
-      "get_bidirectional_reservations",
-      "get_daily_activity",
-      "get_latest_snapshot"
-    ]
-  },
-  "backend/app/routers/accounts_mutation_router.py": {
-    "classes": {},
-    "functions": [
-      "apply_speculative_weights_proposal",
-      "create_account",
-      "delete_account",
-      "dismiss_speculative_calibration_alert",
-      "link_perps_portfolio",
-      "reset_trade_history",
-      "set_default_account",
-      "sweep_dust",
-      "update_account",
-      "update_auto_buy_settings",
-      "update_dust_sweep_settings",
-      "update_rebalance_settings"
-    ]
-  },
-  "backend/app/routers/accounts_query_router.py": {
-    "classes": {},
-    "functions": [
-      "_compute_allocation",
-      "get_account",
-      "get_account_bots",
-      "get_account_fee_summary",
-      "get_account_portfolio",
-      "get_account_value_summary_route",
-      "get_auto_buy_settings",
-      "get_default_account",
-      "get_dust_sweep_settings",
-      "get_perps_portfolio_status",
-      "get_public_prices",
-      "get_rebalance_settings",
-      "get_rebalance_status",
-      "get_speculative_bucket_route",
-      "list_accounts",
-      "list_speculative_weights_proposals"
     ]
   },
   "backend/app/routers/admin_router.py": {
@@ -2212,68 +2264,6 @@
       "get_products",
       "get_ticker",
       "get_unique_coins"
-    ]
-  },
-  "backend/app/routers/news_metrics_router.py": {
-    "classes": {},
-    "functions": [
-      "get_altseason_index",
-      "get_ath",
-      "get_btc_block_height",
-      "get_btc_dominance",
-      "get_btc_rsi",
-      "get_btc_supply",
-      "get_debt_ceiling_history",
-      "get_fear_greed",
-      "get_hash_rate",
-      "get_lightning_stats",
-      "get_mempool_stats",
-      "get_metric_history",
-      "get_stablecoin_mcap",
-      "get_total_market_cap",
-      "get_us_debt"
-    ]
-  },
-  "backend/app/routers/news_router.py": {
-    "classes": {},
-    "functions": [
-      "bulk_mark_content_seen",
-      "cleanup_cache",
-      "get_article_content",
-      "get_article_image",
-      "get_cache_stats",
-      "get_categories",
-      "get_news",
-      "get_sources",
-      "get_video_sources",
-      "get_videos",
-      "get_videos_for_user",
-      "get_videos_from_db",
-      "get_videos_from_db_list",
-      "mark_article_issue",
-      "mark_content_seen",
-      "video_to_item"
-    ]
-  },
-  "backend/app/routers/news_tts_router.py": {
-    "classes": {},
-    "functions": [
-      "_generate_tts",
-      "_get_generation_lock",
-      "_get_or_create_tts",
-      "_get_tts_executor",
-      "_get_user_tts_semaphore",
-      "_update_tts_history",
-      "_write_tts_file",
-      "cleanup_tts_for_articles",
-      "get_cached_voices_for_article",
-      "get_tts_history_for_article",
-      "get_tts_voices",
-      "get_voice_subscriptions",
-      "prepare_tts",
-      "serve_tts_audio",
-      "text_to_speech_with_sync",
-      "update_voice_subscriptions"
     ]
   },
   "backend/app/routers/order_history.py": {
@@ -2522,13 +2512,6 @@
       "tradingview_webhook"
     ]
   },
-  "backend/app/scheduler.py": {
-    "classes": {},
-    "functions": [
-      "_job_error_handler",
-      "register_jobs"
-    ]
-  },
   "backend/app/schemas/position.py": {
     "classes": {
       "PendingOrderSummary": [
@@ -2575,7 +2558,7 @@
       "get_resource_plan"
     ]
   },
-  "backend/app/services/account_access.py": {
+  "backend/app/services/account/account_access.py": {
     "classes": {},
     "functions": [
       "_active_membership_clauses",
@@ -2587,20 +2570,20 @@
       "wealth_account_ids"
     ]
   },
-  "backend/app/services/account_purge.py": {
+  "backend/app/services/account/account_purge.py": {
     "classes": {},
     "functions": [
       "count_account_history",
       "purge_account_history"
     ]
   },
-  "backend/app/services/account_responses.py": {
+  "backend/app/services/account/account_responses.py": {
     "classes": {},
     "functions": [
       "build_rebalance_settings_response"
     ]
   },
-  "backend/app/services/account_service.py": {
+  "backend/app/services/account/account_service.py": {
     "classes": {},
     "functions": [
       "_build_paper_portfolio",
@@ -2609,7 +2592,7 @@
       "validate_prop_firm_config"
     ]
   },
-  "backend/app/services/account_sharing_service.py": {
+  "backend/app/services/account/account_sharing_service.py": {
     "classes": {},
     "functions": [
       "_assert_email_match",
@@ -2627,7 +2610,7 @@
       "update_member_role"
     ]
   },
-  "backend/app/services/account_snapshot_service.py": {
+  "backend/app/services/account/account_snapshot_service.py": {
     "classes": {},
     "functions": [
       "_fetch_position_prices",
@@ -2639,7 +2622,7 @@
       "run_account_snapshot_once"
     ]
   },
-  "backend/app/services/account_value_summary_service.py": {
+  "backend/app/services/account/account_value_summary_service.py": {
     "classes": {},
     "functions": [
       "_build_live_paper_account_value_summary",
@@ -2671,6 +2654,18 @@
       "run_ai_grid_optimization"
     ]
   },
+  "backend/app/services/ai_service.py": {
+    "classes": {
+      "GeminiClientWrapper": [
+        "GenerativeModel",
+        "__init__"
+      ]
+    },
+    "functions": [
+      "get_ai_analysis",
+      "get_ai_client"
+    ]
+  },
   "backend/app/services/alert_rules_service.py": {
     "classes": {},
     "functions": [
@@ -2697,36 +2692,6 @@
       "get_user_by_email",
       "hash_password",
       "verify_password"
-    ]
-  },
-  "backend/app/services/auto_buy_monitor.py": {
-    "classes": {
-      "AutoBuyMonitor": [
-        "__init__",
-        "_calculate_reserved_usd",
-        "_check_accounts",
-        "_check_and_buy",
-        "_check_pending_orders",
-        "_process_account",
-        "_reprice_order",
-        "_should_check_account",
-        "cleanup_stale_entries",
-        "run_once"
-      ]
-    },
-    "functions": []
-  },
-  "backend/app/services/ban_monitor.py": {
-    "classes": {},
-    "functions": [
-      "_lookup_ip_geo_batch",
-      "_merge_snapshots",
-      "_query_bans",
-      "_query_cloudflare",
-      "_query_fail2ban",
-      "get_ban_snapshot",
-      "refresh_ban_snapshot",
-      "run_ban_monitor_once"
     ]
   },
   "backend/app/services/bot_lifecycle.py": {
@@ -2813,7 +2778,7 @@
       "validate_bidirectional_budget"
     ]
   },
-  "backend/app/services/chat_service.py": {
+  "backend/app/services/chat/chat_service.py": {
     "classes": {},
     "functions": [
       "_aggregate_reactions",
@@ -2846,7 +2811,7 @@
       "update_member_role"
     ]
   },
-  "backend/app/services/chat_ws_handler.py": {
+  "backend/app/services/chat/chat_ws_handler.py": {
     "classes": {},
     "functions": [
       "_broadcast_to_members",
@@ -2863,6 +2828,66 @@
       "_prune_typing_cooldowns",
       "handle_chat_message",
       "prune_all_stale"
+    ]
+  },
+  "backend/app/services/chat/game_room_manager.py": {
+    "classes": {
+      "GameRoom": [
+        "all_ready",
+        "max_players"
+      ],
+      "GameRoomManager": [
+        "__init__",
+        "cleanup_stale_rooms",
+        "close_room",
+        "create_room",
+        "expire_disconnected_players",
+        "finish_game",
+        "get_pending_rejoin",
+        "get_room",
+        "get_rooms_for_player",
+        "get_user_room",
+        "join_room",
+        "leave_room",
+        "list_rooms",
+        "mark_disconnected",
+        "mid_join_room",
+        "reconnect_player",
+        "record_action",
+        "reset_to_lobby",
+        "set_ready",
+        "start_game",
+        "update_state"
+      ]
+    },
+    "functions": []
+  },
+  "backend/app/services/chat/game_ws_handler.py": {
+    "classes": {},
+    "functions": [
+      "_build_player_names",
+      "_check_game_rate",
+      "_clean_stale_user_room",
+      "_handle_action",
+      "_handle_back_to_lobby",
+      "_handle_chat",
+      "_handle_check_room",
+      "_handle_create",
+      "_handle_forfeit",
+      "_handle_invite",
+      "_handle_join",
+      "_handle_join_friend",
+      "_handle_leave",
+      "_handle_mid_join",
+      "_handle_ready",
+      "_handle_rejoin",
+      "_handle_start",
+      "_handle_state_update",
+      "_handle_update_config",
+      "_send_existing_room",
+      "handle_game_message",
+      "handle_player_disconnect",
+      "prune_game_rate_timestamps"
     ]
   },
   "backend/app/services/coin_review_service.py": {
@@ -2918,20 +2943,6 @@
     },
     "functions": []
   },
-  "backend/app/services/debt_ceiling_monitor.py": {
-    "classes": {
-      "DebtCeilingMonitor": [
-        "__init__",
-        "_ai_check_debt_ceiling",
-        "_check_for_updates",
-        "_load_cache",
-        "_save_cache",
-        "run_once",
-        "status"
-      ]
-    },
-    "functions": []
-  },
   "backend/app/services/delist_risk/classifier.py": {
     "classes": {},
     "functions": [
@@ -2946,26 +2957,6 @@
     "functions": [
       "compute_coin_metrics",
       "is_metric_candidate"
-    ]
-  },
-  "backend/app/services/delisted_pair_monitor.py": {
-    "classes": {
-      "TradingPairMonitor": [
-        "__init__",
-        "_filter_auto_add_pairs_by_entry_history",
-        "_get_quote_currency",
-        "_get_unresolvable_coins",
-        "_is_stable_candidate_by_price",
-        "_verify_stable_with_candles",
-        "check_and_sync_pairs",
-        "detect_stable_pairs",
-        "get_available_products",
-        "get_status",
-        "run_once"
-      ]
-    },
-    "functions": [
-      "is_stable_pair"
     ]
   },
   "backend/app/services/dex_wallet_service.py": {
@@ -3098,66 +3089,6 @@
       "notify_friend_request_accepted"
     ]
   },
-  "backend/app/services/game_room_manager.py": {
-    "classes": {
-      "GameRoom": [
-        "all_ready",
-        "max_players"
-      ],
-      "GameRoomManager": [
-        "__init__",
-        "cleanup_stale_rooms",
-        "close_room",
-        "create_room",
-        "expire_disconnected_players",
-        "finish_game",
-        "get_pending_rejoin",
-        "get_room",
-        "get_rooms_for_player",
-        "get_user_room",
-        "join_room",
-        "leave_room",
-        "list_rooms",
-        "mark_disconnected",
-        "mid_join_room",
-        "reconnect_player",
-        "record_action",
-        "reset_to_lobby",
-        "set_ready",
-        "start_game",
-        "update_state"
-      ]
-    },
-    "functions": []
-  },
-  "backend/app/services/game_ws_handler.py": {
-    "classes": {},
-    "functions": [
-      "_build_player_names",
-      "_check_game_rate",
-      "_clean_stale_user_room",
-      "_handle_action",
-      "_handle_back_to_lobby",
-      "_handle_chat",
-      "_handle_check_room",
-      "_handle_create",
-      "_handle_forfeit",
-      "_handle_invite",
-      "_handle_join",
-      "_handle_join_friend",
-      "_handle_leave",
-      "_handle_mid_join",
-      "_handle_ready",
-      "_handle_rejoin",
-      "_handle_start",
-      "_handle_state_update",
-      "_handle_update_config",
-      "_send_existing_room",
-      "handle_game_message",
-      "handle_player_disconnect",
-      "prune_game_rate_timestamps"
-    ]
-  },
   "backend/app/services/goal_snapshot_service.py": {
     "classes": {},
     "functions": [
@@ -3213,28 +3144,6 @@
       "place_limit_close"
     ]
   },
-  "backend/app/services/limit_order_monitor.py": {
-    "classes": {
-      "LimitOrderMonitor": [
-        "__init__",
-        "_cancel_and_replace_order",
-        "_check_bid_fallback",
-        "_check_post_only_reprice",
-        "_get_bot_name",
-        "_process_order_completion",
-        "_process_partial_fills",
-        "check_single_position_limit_order"
-      ]
-    },
-    "functions": [
-      "_apply_polled_limit_order",
-      "_check_all_pending_limit_orders_scoped",
-      "_poll_limit_order_without_db",
-      "_snapshot_pending_limit_orders",
-      "check_all_pending_limit_orders",
-      "sweep_orphaned_pending_orders"
-    ]
-  },
   "backend/app/services/manual_trade_service.py": {
     "classes": {},
     "functions": [
@@ -3261,6 +3170,151 @@
       "get_shared_session",
       "prune_old_snapshots",
       "record_metric_snapshot"
+    ]
+  },
+  "backend/app/services/monitors/auto_buy_monitor.py": {
+    "classes": {
+      "AutoBuyMonitor": [
+        "__init__",
+        "_calculate_reserved_usd",
+        "_check_accounts",
+        "_check_and_buy",
+        "_check_pending_orders",
+        "_process_account",
+        "_reprice_order",
+        "_should_check_account",
+        "cleanup_stale_entries",
+        "run_once"
+      ]
+    },
+    "functions": []
+  },
+  "backend/app/services/monitors/ban_monitor.py": {
+    "classes": {},
+    "functions": [
+      "_lookup_ip_geo_batch",
+      "_merge_snapshots",
+      "_query_bans",
+      "_query_cloudflare",
+      "_query_fail2ban",
+      "get_ban_snapshot",
+      "refresh_ban_snapshot",
+      "run_ban_monitor_once"
+    ]
+  },
+  "backend/app/services/monitors/debt_ceiling_monitor.py": {
+    "classes": {
+      "DebtCeilingMonitor": [
+        "__init__",
+        "_ai_check_debt_ceiling",
+        "_check_for_updates",
+        "_load_cache",
+        "_save_cache",
+        "run_once",
+        "status"
+      ]
+    },
+    "functions": []
+  },
+  "backend/app/services/monitors/delisted_pair_monitor.py": {
+    "classes": {
+      "TradingPairMonitor": [
+        "__init__",
+        "_filter_auto_add_pairs_by_entry_history",
+        "_get_quote_currency",
+        "_get_unresolvable_coins",
+        "_is_stable_candidate_by_price",
+        "_verify_stable_with_candles",
+        "check_and_sync_pairs",
+        "detect_stable_pairs",
+        "get_available_products",
+        "get_status",
+        "run_once"
+      ]
+    },
+    "functions": [
+      "is_stable_pair"
+    ]
+  },
+  "backend/app/services/monitors/limit_order_monitor.py": {
+    "classes": {
+      "LimitOrderMonitor": [
+        "__init__",
+        "_cancel_and_replace_order",
+        "_check_bid_fallback",
+        "_check_post_only_reprice",
+        "_get_bot_name",
+        "_process_order_completion",
+        "_process_partial_fills",
+        "check_single_position_limit_order"
+      ]
+    },
+    "functions": [
+      "_apply_polled_limit_order",
+      "_check_all_pending_limit_orders_scoped",
+      "_poll_limit_order_without_db",
+      "_snapshot_pending_limit_orders",
+      "check_all_pending_limit_orders",
+      "sweep_orphaned_pending_orders"
+    ]
+  },
+  "backend/app/services/monitors/order_reconciliation_monitor.py": {
+    "classes": {
+      "MissingOrderDetector": [
+        "__init__",
+        "check_for_missing_orders"
+      ],
+      "OrderReconciliationMonitor": [
+        "__init__",
+        "_reconcile_position",
+        "check_and_fix_orphaned_positions"
+      ]
+    },
+    "functions": []
+  },
+  "backend/app/services/monitors/perps_monitor.py": {
+    "classes": {
+      "PerpsMonitor": [
+        "__init__",
+        "_check_bracket_fill",
+        "_monitor_loop",
+        "_sync_account_positions",
+        "_sync_positions",
+        "_sync_single_position",
+        "start",
+        "stop"
+      ]
+    },
+    "functions": []
+  },
+  "backend/app/services/monitors/prop_guard_monitor.py": {
+    "classes": {},
+    "functions": [
+      "_check_account",
+      "_check_all_prop_accounts",
+      "_ensure_ws_manager",
+      "_get_account_equity",
+      "_kill_account",
+      "_monitor_loop",
+      "start_prop_guard_monitor",
+      "stop_prop_guard_monitor"
+    ]
+  },
+  "backend/app/services/monitors/safety_order_monitor.py": {
+    "classes": {
+      "SafetyOrderMonitor": [
+        "__init__",
+        "_apply_new_fill",
+        "_run_post_fill_ops",
+        "process_pending_safety_order"
+      ]
+    },
+    "functions": [
+      "_apply_polled_safety_order",
+      "_check_all_pending_safety_orders_scoped",
+      "_poll_safety_order_without_db",
+      "_snapshot_pending_safety_orders",
+      "check_all_pending_safety_orders"
     ]
   },
   "backend/app/services/news_fetch_service.py": {
@@ -3308,19 +3362,14 @@
       "get_seen_content_ids"
     ]
   },
-  "backend/app/services/order_reconciliation_monitor.py": {
-    "classes": {
-      "MissingOrderDetector": [
-        "__init__",
-        "check_for_missing_orders"
-      ],
-      "OrderReconciliationMonitor": [
-        "__init__",
-        "_reconcile_position",
-        "check_and_fix_orphaned_positions"
-      ]
-    },
-    "functions": []
+  "backend/app/services/order_validation.py": {
+    "classes": {},
+    "functions": [
+      "_load_product_precision",
+      "calculate_minimum_budget_percentage",
+      "get_product_minimums",
+      "validate_order_size"
+    ]
   },
   "backend/app/services/paper_valuation_service.py": {
     "classes": {},
@@ -3343,21 +3392,6 @@
       "cancel_position_limit_close",
       "clear_limit_closes_for_bot"
     ]
-  },
-  "backend/app/services/perps_monitor.py": {
-    "classes": {
-      "PerpsMonitor": [
-        "__init__",
-        "_check_bracket_fill",
-        "_monitor_loop",
-        "_sync_account_positions",
-        "_sync_positions",
-        "_sync_single_position",
-        "start",
-        "stop"
-      ]
-    },
-    "functions": []
   },
   "backend/app/services/pnl_service.py": {
     "classes": {},
@@ -3422,19 +3456,6 @@
       "stop_position_coin_audit_monitor"
     ]
   },
-  "backend/app/services/prop_guard_monitor.py": {
-    "classes": {},
-    "functions": [
-      "_check_account",
-      "_check_all_prop_accounts",
-      "_ensure_ws_manager",
-      "_get_account_equity",
-      "_kill_account",
-      "_monitor_loop",
-      "start_prop_guard_monitor",
-      "stop_prop_guard_monitor"
-    ]
-  },
   "backend/app/services/realmoney_audit.py": {
     "classes": {},
     "functions": [
@@ -3448,7 +3469,7 @@
       "subsystem"
     ]
   },
-  "backend/app/services/rebalance_monitor.py": {
+  "backend/app/services/rebalance/rebalance_monitor.py": {
     "classes": {
       "RebalanceMonitor": [
         "__init__",
@@ -3471,7 +3492,7 @@
       "set_account_gate_data"
     ]
   },
-  "backend/app/services/rebalance_planning.py": {
+  "backend/app/services/rebalance/rebalance_planning.py": {
     "classes": {},
     "functions": [
       "_get_trade_params",
@@ -3487,7 +3508,7 @@
       "sum_locked_base_amounts"
     ]
   },
-  "backend/app/services/rebalance_service.py": {
+  "backend/app/services/rebalance/rebalance_service.py": {
     "classes": {},
     "functions": [
       "_compute_live_balances",
@@ -3499,7 +3520,7 @@
       "get_public_prices"
     ]
   },
-  "backend/app/services/rebalancer_gates.py": {
+  "backend/app/services/rebalance/rebalancer_gates.py": {
     "classes": {},
     "functions": [
       "bot_overweight_actual_pct",
@@ -3513,7 +3534,7 @@
       "mark_overweight"
     ]
   },
-  "backend/app/services/report_access.py": {
+  "backend/app/services/reports/report_access.py": {
     "classes": {},
     "functions": [
       "get_accessible_goal",
@@ -3522,7 +3543,7 @@
       "report_to_dict"
     ]
   },
-  "backend/app/services/report_ai_service.py": {
+  "backend/app/services/reports/report_ai_service.py": {
     "classes": {},
     "functions": [
       "_ai_transfer_label",
@@ -3539,7 +3560,7 @@
       "get_report_ai_provider_options"
     ]
   },
-  "backend/app/services/report_data_service.py": {
+  "backend/app/services/reports/report_data_service.py": {
     "classes": {},
     "functions": [
       "_aligned_window_boundary",
@@ -3563,7 +3584,7 @@
       "get_user_trading_metrics"
     ]
   },
-  "backend/app/services/report_generator_service/chart_pdf_renderer.py": {
+  "backend/app/services/reports/report_generator_service/chart_pdf_renderer.py": {
     "classes": {},
     "functions": [
       "_hex_to_rgb",
@@ -3571,14 +3592,14 @@
       "_render_pdf_trend_chart"
     ]
   },
-  "backend/app/services/report_generator_service/chart_renderer.py": {
+  "backend/app/services/reports/report_generator_service/chart_renderer.py": {
     "classes": {},
     "functions": [
       "_load_chart_font",
       "_render_trend_chart_png"
     ]
   },
-  "backend/app/services/report_generator_service/expense_card.py": {
+  "backend/app/services/reports/report_generator_service/expense_card.py": {
     "classes": {},
     "functions": [
       "_build_expense_card_css_tabs",
@@ -3586,7 +3607,7 @@
       "_build_expenses_goal_card"
     ]
   },
-  "backend/app/services/report_generator_service/expense_schedule.py": {
+  "backend/app/services/reports/report_generator_service/expense_schedule.py": {
     "classes": {},
     "functions": [
       "_fmt_coverage_pct",
@@ -3598,7 +3619,7 @@
       "_ordinal_day"
     ]
   },
-  "backend/app/services/report_generator_service/expense_sections.py": {
+  "backend/app/services/reports/report_generator_service/expense_sections.py": {
     "classes": {},
     "functions": [
       "_badge_span",
@@ -3615,7 +3636,7 @@
       "_spend_line"
     ]
   },
-  "backend/app/services/report_generator_service/html_builder.py": {
+  "backend/app/services/reports/report_generator_service/html_builder.py": {
     "classes": {},
     "functions": [
       "_apply_clean_theme",
@@ -3637,7 +3658,7 @@
       "build_report_html"
     ]
   },
-  "backend/app/services/report_generator_service/html_charts.py": {
+  "backend/app/services/reports/report_generator_service/html_charts.py": {
     "classes": {},
     "functions": [
       "_build_minimap_svg",
@@ -3645,7 +3666,7 @@
       "_format_chart_value"
     ]
   },
-  "backend/app/services/report_generator_service/pdf_generator.py": {
+  "backend/app/services/reports/report_generator_service/pdf_generator.py": {
     "classes": {},
     "functions": [
       "_build_pdf_ai_section",
@@ -3670,7 +3691,7 @@
       "generate_pdf"
     ]
   },
-  "backend/app/services/report_schedule_service.py": {
+  "backend/app/services/reports/report_schedule_service.py": {
     "classes": {},
     "functions": [
       "apply_retention",
@@ -3679,7 +3700,7 @@
       "update_schedule_record"
     ]
   },
-  "backend/app/services/report_schedule_timing.py": {
+  "backend/app/services/reports/report_schedule_timing.py": {
     "classes": {},
     "functions": [
       "_at_run_time",
@@ -3699,7 +3720,7 @@
       "compute_period_bounds_flexible"
     ]
   },
-  "backend/app/services/report_scheduler.py": {
+  "backend/app/services/reports/report_scheduler.py": {
     "classes": {},
     "functions": [
       "_advance_schedule_timing",
@@ -3717,23 +3738,6 @@
       "generate_report_for_schedule",
       "run_report_scheduler_once",
       "start_manual_report_generation"
-    ]
-  },
-  "backend/app/services/safety_order_monitor.py": {
-    "classes": {
-      "SafetyOrderMonitor": [
-        "__init__",
-        "_apply_new_fill",
-        "_run_post_fill_ops",
-        "process_pending_safety_order"
-      ]
-    },
-    "functions": [
-      "_apply_polled_safety_order",
-      "_check_all_pending_safety_orders_scoped",
-      "_poll_safety_order_without_db",
-      "_snapshot_pending_safety_orders",
-      "check_all_pending_safety_orders"
     ]
   },
   "backend/app/services/season_detector.py": {
@@ -3825,7 +3829,7 @@
     },
     "functions": []
   },
-  "backend/app/services/speculative_bucket_service.py": {
+  "backend/app/services/speculative/speculative_bucket_service.py": {
     "classes": {},
     "functions": [
       "_build_bucket_warnings",
@@ -3839,7 +3843,7 @@
       "validate_speculative_entry"
     ]
   },
-  "backend/app/services/speculative_calibration_apply_token.py": {
+  "backend/app/services/speculative/speculative_calibration_apply_token.py": {
     "classes": {},
     "functions": [
       "build_apply_proposal_url",
@@ -3847,7 +3851,7 @@
       "decode_apply_proposal_token"
     ]
   },
-  "backend/app/services/speculative_calibration_monitor.py": {
+  "backend/app/services/speculative/speculative_calibration_monitor.py": {
     "classes": {},
     "functions": [
       "_account_for_speculative_user",
@@ -3861,7 +3865,7 @@
       "stop_speculative_calibration_monitor"
     ]
   },
-  "backend/app/services/speculative_calibration_token.py": {
+  "backend/app/services/speculative/speculative_calibration_token.py": {
     "classes": {},
     "functions": [
       "build_dismiss_url",
@@ -3869,7 +3873,7 @@
       "decode_dismiss_token"
     ]
   },
-  "backend/app/services/speculative_weights_cache.py": {
+  "backend/app/services/speculative/speculative_weights_cache.py": {
     "classes": {},
     "functions": [
       "_parse_weights",
@@ -3877,7 +3881,7 @@
       "invalidate_weights_cache"
     ]
   },
-  "backend/app/services/speculative_weights_tuner.py": {
+  "backend/app/services/speculative/speculative_weights_tuner.py": {
     "classes": {},
     "functions": [
       "_integer_round_preserving_sum",
@@ -4210,24 +4214,6 @@
     },
     "functions": []
   },
-  "backend/app/trading_client.py": {
-    "classes": {
-      "TradingClient": [
-        "__init__",
-        "buy",
-        "buy_limit",
-        "cancel_order",
-        "get_balance",
-        "get_btc_usd_price",
-        "get_order",
-        "get_quote_balance",
-        "invalidate_balance_cache",
-        "sell",
-        "sell_limit"
-      ]
-    },
-    "functions": []
-  },
   "backend/app/trading_engine/book_depth_guard.py": {
     "classes": {},
     "functions": [
@@ -4422,19 +4408,7 @@
       "is_soft_ceiling_enabled"
     ]
   },
-  "backend/app/trading_engine/trailing_stops.py": {
-    "classes": {},
-    "functions": [
-      "check_bull_flag_exit_conditions",
-      "setup_bull_flag_position_stops",
-      "step_check_bull_flag_exit",
-      "step_update_trailing_stop_loss",
-      "step_update_trailing_take_profit",
-      "update_trailing_stop_loss",
-      "update_trailing_take_profit"
-    ]
-  },
-  "backend/app/trading_engine_v2.py": {
+  "backend/app/trading_engine/trading_engine_v2.py": {
     "classes": {
       "StrategyTradingEngine": [
         "__init__",
@@ -4451,6 +4425,18 @@
       ]
     },
     "functions": []
+  },
+  "backend/app/trading_engine/trailing_stops.py": {
+    "classes": {},
+    "functions": [
+      "check_bull_flag_exit_conditions",
+      "setup_bull_flag_position_stops",
+      "step_check_bull_flag_exit",
+      "step_update_trailing_stop_loss",
+      "step_update_trailing_take_profit",
+      "update_trailing_stop_loss",
+      "update_trailing_take_profit"
+    ]
   },
   "backend/app/utils/ai_credentials.py": {
     "classes": {},

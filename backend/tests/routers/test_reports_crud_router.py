@@ -59,7 +59,7 @@ from app.routers.reports_crud_router import (
     list_schedules,
     update_goal,
 )
-from app.services.report_access import (
+from app.services.reports.report_access import (
     get_accessible_goal,
     get_writable_goal,
     get_writable_schedule,

@@ -19,7 +19,7 @@ class TestRateLimitLockType:
 
     def test_rate_limit_lock_is_threading_lock(self):
         """Happy path: newly created client uses threading.Lock."""
-        from app.coinbase_unified_client import CoinbaseClient
+        from app.exchange_clients.coinbase_unified_client import CoinbaseClient
 
         client = CoinbaseClient(api_key="test_key", api_secret="test_secret")
         assert type(client._rate_limit_lock) is _THREADING_LOCK_TYPE, (
@@ -28,7 +28,7 @@ class TestRateLimitLockType:
 
     def test_rate_limit_lock_is_not_asyncio_lock(self):
         """Edge case: asyncio.Lock must NOT be used (it binds to first event loop)."""
-        from app.coinbase_unified_client import CoinbaseClient
+        from app.exchange_clients.coinbase_unified_client import CoinbaseClient
 
         client = CoinbaseClient(api_key="test_key", api_secret="test_secret")
         assert not isinstance(client._rate_limit_lock, asyncio.Lock), (
@@ -41,7 +41,7 @@ class TestRateLimitFunctionality:
 
     def test_rate_limiter_reserves_slot_before_sleep(self):
         """Happy path: _last_request_time is updated atomically before sleep."""
-        from app.coinbase_unified_client import CoinbaseClient
+        from app.exchange_clients.coinbase_unified_client import CoinbaseClient
 
         client = CoinbaseClient(api_key="test_key", api_secret="test_secret")
         # Mark a very recent request so next call will need to wait
@@ -55,7 +55,7 @@ class TestRateLimitFunctionality:
 
     def test_rate_limit_lock_acquirable_from_multiple_threads(self):
         """Edge case: threading.Lock can be acquired sequentially from different threads."""
-        from app.coinbase_unified_client import CoinbaseClient
+        from app.exchange_clients.coinbase_unified_client import CoinbaseClient
 
         client = CoinbaseClient(api_key="test_key", api_secret="test_secret")
         results = []
@@ -82,7 +82,7 @@ class TestRateLimitCrossLoop:
 
     def test_lock_is_context_manager_from_thread(self):
         """Failure case: threading.Lock supports 'with' from any thread; asyncio.Lock does not."""
-        from app.coinbase_unified_client import CoinbaseClient
+        from app.exchange_clients.coinbase_unified_client import CoinbaseClient
 
         client = CoinbaseClient(api_key="test_key", api_secret="test_secret")
         errors = []

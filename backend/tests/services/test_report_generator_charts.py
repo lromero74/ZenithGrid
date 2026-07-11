@@ -5,7 +5,7 @@ Tests for report generator chart functions (SVG, PNG, and PDF trend charts).
 from PIL import Image
 import io
 
-from app.services.report_generator_service import (
+from app.services.reports.report_generator_service import (
     _build_standard_goal_card,
     _build_trend_chart_svg,
     _format_chart_value,

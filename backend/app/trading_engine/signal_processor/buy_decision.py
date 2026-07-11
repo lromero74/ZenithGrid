@@ -25,7 +25,7 @@ from app.trading_engine.order_logger import OrderLogEntry, log_order_to_history
 from app.trading_engine.perps_executor import execute_perps_open
 from app.trading_engine.position_manager import create_position, get_open_positions_count
 from app.trading_engine.sell_executor_short import execute_sell_short
-from app.order_validation import get_product_minimums, validate_order_size
+from app.services.order_validation import get_product_minimums, validate_order_size
 from app.trading_engine.signal_processor._shared import (
     _is_duplicate_failed_order,
     _record_signal,
@@ -144,7 +144,7 @@ async def _run_new_position_preflight(
     # Skip stable/pegged pairs (layer-2 safety check)
     skip_stable = bot.strategy_config.get("skip_stable_pairs", True) if bot.strategy_config else True
     if skip_stable:
-        from app.services.delisted_pair_monitor import is_stable_pair
+        from app.services.monitors.delisted_pair_monitor import is_stable_pair
         if is_stable_pair(product_id):
             return True, f"{product_id} is a stable/pegged pair (skipped)", open_positions_count
 
@@ -204,7 +204,7 @@ async def _run_new_position_preflight(
     # into a shared cost-basis envelope capped by Account.speculative_allocation_pct.
     # See PRPs/high-risk-doubling-preset.md §Recommended Design §6.
     if bot.strategy_config and str(bot.strategy_config.get("is_speculative", "")).lower() == "true":
-        from app.services.speculative_bucket_service import validate_speculative_entry
+        from app.services.speculative.speculative_bucket_service import validate_speculative_entry
         intended_cost_basis = float(strategy.config.get("base_order_size", 0.0) or 0.0)
         # Use USD aggregate when available; for BTC-quote bots the preflight
         # runs before the quote-conversion step so we pass 0 for btc_usd_price

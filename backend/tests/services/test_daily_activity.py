@@ -17,7 +17,7 @@ from app.utils.timeutil import utcnow
 import pytest
 
 from app.models import Account, AccountTransfer, AccountValueSnapshot, Position, User
-from app.services.account_snapshot_service import get_daily_activity
+from app.services.account.account_snapshot_service import get_daily_activity
 
 
 # ---------------------------------------------------------------------------

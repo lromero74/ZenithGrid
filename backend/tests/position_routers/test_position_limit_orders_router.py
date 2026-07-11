@@ -120,7 +120,7 @@ class TestLimitClosePosition:
     """Tests for limit_close_position endpoint."""
 
     @pytest.mark.asyncio
-    @patch("app.order_validation.get_product_minimums", new_callable=AsyncMock)
+    @patch("app.services.order_validation.get_product_minimums", new_callable=AsyncMock)
     async def test_limit_close_succeeds(self, mock_minimums, db_session):
         """Happy path: creating a limit close order works."""
         from app.position_routers.position_limit_orders_router import limit_close_position
@@ -156,7 +156,7 @@ class TestLimitClosePosition:
         assert pos.limit_close_order_id == "order-abc-123"
 
     @pytest.mark.asyncio
-    @patch("app.order_validation.get_product_minimums", new_callable=AsyncMock)
+    @patch("app.services.order_validation.get_product_minimums", new_callable=AsyncMock)
     async def test_limit_close_already_closing_returns_400(self, mock_minimums, db_session):
         """Failure: position already has a pending limit close order."""
         from app.position_routers.position_limit_orders_router import limit_close_position
@@ -184,7 +184,7 @@ class TestLimitClosePosition:
         assert "already has a pending limit close" in exc_info.value.detail
 
     @pytest.mark.asyncio
-    @patch("app.order_validation.get_product_minimums", new_callable=AsyncMock)
+    @patch("app.services.order_validation.get_product_minimums", new_callable=AsyncMock)
     async def test_limit_close_gtd_without_end_time_returns_400(self, mock_minimums, db_session):
         """Failure: GTD order without end_time returns 400."""
         from app.position_routers.position_limit_orders_router import limit_close_position
@@ -211,7 +211,7 @@ class TestLimitClosePosition:
         assert "end_time is required" in exc_info.value.detail
 
     @pytest.mark.asyncio
-    @patch("app.order_validation.get_product_minimums", new_callable=AsyncMock)
+    @patch("app.services.order_validation.get_product_minimums", new_callable=AsyncMock)
     async def test_limit_close_exchange_failure_returns_500(self, mock_minimums, db_session):
         """Failure: exchange returns error response for limit order creation."""
         from app.position_routers.position_limit_orders_router import limit_close_position
@@ -793,7 +793,7 @@ class TestLimitOrdersManagerAccess:
         return owner, manager_user, account, bot, pos
 
     @pytest.mark.asyncio
-    @patch("app.order_validation.get_product_minimums", new_callable=AsyncMock)
+    @patch("app.services.order_validation.get_product_minimums", new_callable=AsyncMock)
     async def test_manager_can_limit_close_shared_account_position(self, mock_minimums, db_session):
         """Happy path: manager of shared account can place a limit close order."""
         from app.position_routers.position_limit_orders_router import limit_close_position
@@ -837,7 +837,7 @@ class TestLimitOrdersManagerAccess:
         assert exc_info.value.status_code == 404
 
     @pytest.mark.asyncio
-    @patch("app.order_validation.get_product_minimums", new_callable=AsyncMock)
+    @patch("app.services.order_validation.get_product_minimums", new_callable=AsyncMock)
     async def test_manager_limit_close_resolves_exchange_from_position_account(
         self, mock_minimums, db_session,
     ):

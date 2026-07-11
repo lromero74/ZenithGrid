@@ -774,7 +774,7 @@ class TestCheckAndRunAiOptimization:
         bot.strategy_config = {"enable_ai_optimization": True}
 
         with patch(
-            "app.services.ai_grid_optimizer.run_ai_grid_optimization",
+            "app.services.grid_trading_service.run_ai_grid_optimization",
             new_callable=AsyncMock,
             return_value={"adjusted": True},
         ):
@@ -796,7 +796,7 @@ class TestCheckAndRunAiOptimization:
         bot.strategy_config = {"enable_ai_optimization": True}
 
         with patch(
-            "app.services.ai_grid_optimizer.run_ai_grid_optimization",
+            "app.services.grid_trading_service.run_ai_grid_optimization",
             new_callable=AsyncMock,
             side_effect=Exception("AI provider down"),
         ):

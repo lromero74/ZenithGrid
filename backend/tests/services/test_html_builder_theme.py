@@ -8,7 +8,7 @@ Tests cover:
 - Clean theme does not break HTML structure
 """
 
-from app.services.report_generator_service.html_builder import (
+from app.services.reports.report_generator_service.html_builder import (
     BuildReportHtmlParams,
     _apply_clean_theme,
     build_report_html,

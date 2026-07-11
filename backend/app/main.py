@@ -20,14 +20,14 @@ from app.middleware.intrusion_detect import IntrusionDetector
 from app.config import settings
 from app.utils.resource_paths import get_backend_root, get_frontend_dist_path
 from app.database import init_db
-from app.multi_bot_monitor import MultiBotMonitor
+from app.monitor.multi_bot_monitor import MultiBotMonitor
 from app.performance_metrics import record_server_timing
 from app.utils.db_corruption import is_db_corruption_error
 from app.position_routers import perps_router
-from app.routers import account_value_router  # Account value history tracking
-from app.routers import account_sharing_router  # Account co-management & invitations
-from app.routers import accounts_query_router  # Multi-account queries (GET)
-from app.routers import accounts_mutation_router  # Multi-account mutations (POST/PUT/DELETE)
+from app.accounts_routers import account_value_router  # Account value history tracking
+from app.accounts_routers import account_sharing_router  # Account co-management & invitations
+from app.accounts_routers import accounts_query_router  # Multi-account queries (GET)
+from app.accounts_routers import accounts_mutation_router  # Multi-account mutations (POST/PUT/DELETE)
 from app.routers import ai_cost_router  # AI usage/cost summary (Phase F)
 from app.routers import ai_credentials_router  # Per-user AI provider keys
 from app.routers import auth_router  # User authentication
@@ -36,11 +36,11 @@ from app.routers import paper_trading_router  # Paper trading account management
 from app.routers import seasonality_router  # Seasonality-based bot management
 from app.routers import sources_router  # Content source subscriptions
 from app.routers import trading_router  # Manual trading operations
+from app.accounts_routers import account_router
+from app.news_routers import news_router
 from app.routers import (
-    account_router,
     blacklist_router,
     market_data_router,
-    news_router,
     positions_router,
     settings_router,
     strategies_router,
@@ -72,15 +72,15 @@ from app.routers.system_router import (
     get_latest_git_tag_cached,
     set_trading_pair_monitor,
 )
-from app.services.delisted_pair_monitor import trading_pair_monitor
-from app.services.limit_order_monitor import LimitOrderMonitor
-from app.services.perps_monitor import PerpsMonitor
+from app.services.monitors.delisted_pair_monitor import trading_pair_monitor
+from app.services.monitors.limit_order_monitor import LimitOrderMonitor
+from app.services.monitors.perps_monitor import PerpsMonitor
 from app.services.position_coin_audit import (
     start_position_coin_audit_monitor,
     stop_position_coin_audit_monitor,
 )
-from app.services.prop_guard_monitor import start_prop_guard_monitor, stop_prop_guard_monitor
-from app.services.speculative_calibration_monitor import (
+from app.services.monitors.prop_guard_monitor import start_prop_guard_monitor, stop_prop_guard_monitor
+from app.services.speculative.speculative_calibration_monitor import (
     start_speculative_calibration_monitor,
     stop_speculative_calibration_monitor,
 )
@@ -313,11 +313,11 @@ async def run_limit_order_monitor():
     from app.database import async_session_maker
     from app.models import Position
     from app.services.exchange_service import get_exchange_client_for_account
-    from app.services.limit_order_monitor import (
+    from app.services.monitors.limit_order_monitor import (
         check_all_pending_limit_orders,
         sweep_orphaned_pending_orders,
     )
-    from app.services.safety_order_monitor import check_all_pending_safety_orders
+    from app.services.monitors.safety_order_monitor import check_all_pending_safety_orders
 
     # Run startup reconciliation once
     logger.info("Running startup reconciliation for limit orders...")
@@ -421,7 +421,7 @@ async def run_order_reconciliation_monitor():
     from app.database import async_session_maker
     from app.models import Position
     from app.services.exchange_service import get_exchange_client_for_account
-    from app.services.order_reconciliation_monitor import OrderReconciliationMonitor
+    from app.services.monitors.order_reconciliation_monitor import OrderReconciliationMonitor
 
     first_run = True
     while True:
@@ -476,7 +476,7 @@ async def run_missing_order_detector():
     from app.database import async_session_maker
     from app.models import Account
     from app.services.exchange_service import get_exchange_client_for_account
-    from app.services.order_reconciliation_monitor import MissingOrderDetector
+    from app.services.monitors.order_reconciliation_monitor import MissingOrderDetector
 
     # Wait 2 minutes after startup before first check
     await asyncio.sleep(120)
@@ -528,7 +528,7 @@ def _wire_event_bus_subscribers() -> None:
         notify_order_filled, notify_position_opened,
         notify_position_closed, notify_bot_started, notify_bot_stopped,
     )
-    from app.scheduler import scheduler as _scheduler
+    from app.monitor.scheduler import scheduler as _scheduler
 
     async def _on_order_filled(payload) -> None:
         """Trigger auto-buy and rebalance monitors immediately after any fill.
@@ -731,7 +731,7 @@ async def startup_event():
     logger.info("Tier 1 monitors started")
 
     # ── APScheduler: Tier 2 & 3 background jobs ───────────────────────────────
-    from app.scheduler import scheduler, register_jobs
+    from app.monitor.scheduler import scheduler, register_jobs
     startup_time = utcnow()
     register_jobs(startup_time)
     scheduler.start()
@@ -787,7 +787,7 @@ async def shutdown_event():
     # ── Stop APScheduler (Tier 2/3 jobs) ─────────────────────────────────────
     if trading_started:
         logger.info("🛑 Stopping APScheduler...")
-        from app.scheduler import scheduler
+        from app.monitor.scheduler import scheduler
         scheduler.shutdown(wait=False)
         logger.info("🛑 APScheduler stopped")
 
@@ -944,13 +944,13 @@ async def websocket_endpoint(websocket: WebSocket, token: str = None):
 
             # Route game messages to game room handler
             if msg_type.startswith("game:"):
-                from app.services.game_ws_handler import handle_game_message
+                from app.services.chat.game_ws_handler import handle_game_message
                 await handle_game_message(
                     ws_manager, websocket, user_id, msg,
                     user_permissions, display_name,
                 )
             elif msg_type.startswith("chat:"):
-                from app.services.chat_ws_handler import handle_chat_message
+                from app.services.chat.chat_ws_handler import handle_chat_message
                 await handle_chat_message(
                     ws_manager, websocket, user_id, msg,
                     user_permissions, display_name,
@@ -961,12 +961,12 @@ async def websocket_endpoint(websocket: WebSocket, token: str = None):
         pass
     finally:
         # Notify other players of disconnect (abend — not a forfeit/loss)
-        from app.services.game_ws_handler import handle_player_disconnect
+        from app.services.chat.game_ws_handler import handle_player_disconnect
         await handle_player_disconnect(ws_manager, user_id)
 
         # Clean up game room on disconnect — but NOT if game is in progress
         # (disconnected players get a reconnect window before being removed)
-        from app.services.game_room_manager import game_room_manager
+        from app.services.chat.game_room_manager import game_room_manager
         room_id = game_room_manager.get_user_room(user_id)
         if room_id:
             room = game_room_manager.get_room(room_id)

@@ -22,7 +22,7 @@ from app.services.pnl_service import calculate_realized_short_profit
 from app.services.shutdown_manager import shutdown_manager
 from app.services.websocket_manager import OrderFillEvent
 from app.services.broadcast_backend import broadcast_backend
-from app.trading_client import TradingClient
+from app.exchange_clients.trading_client import TradingClient
 from app.trading_engine.cancel_safe import run_order_finalize
 from app.trading_engine.order_submit import propguard_block_reason
 from app.trading_engine.fill_reconciler import reconcile_order_fill

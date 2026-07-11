@@ -1,12 +1,12 @@
 """
-Tests for backend/app/services/report_generator_service/expense_sections.py
+Tests for backend/app/services/reports/report_generator_service/expense_sections.py
 
 Covers _build_deposit_hints_html's deposit-suggestion lines, including the
 "catch up to ideal pace" hint shown when a must-pay-expenses goal is behind
 the ideal linear trend line.
 """
 
-from app.services.report_generator_service.expense_sections import (
+from app.services.reports.report_generator_service.expense_sections import (
     _build_deposit_hints_html,
 )
 
