@@ -23,7 +23,7 @@ from app.database import get_db
 from app.models import Account, Position, User
 from app.position_routers.dependencies import get_coinbase
 from app.auth.dependencies import get_current_user, require_permission, Perm
-from app.services.account_access import accessible_account_ids, manager_account_ids
+from app.services.account.account_access import accessible_account_ids, manager_account_ids
 from app.services.exchange_service import get_exchange_client_for_account
 
 logger = logging.getLogger(__name__)

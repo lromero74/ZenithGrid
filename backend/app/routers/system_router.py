@@ -41,7 +41,7 @@ from app.schemas import (
     SignalResponse,
     TradeResponse,
 )
-from app.services.account_access import accessible_account_ids as _acc_ids
+from app.services.account.account_access import accessible_account_ids as _acc_ids
 from app.services.shutdown_manager import shutdown_manager
 from app.utils.resource_paths import get_repo_root
 

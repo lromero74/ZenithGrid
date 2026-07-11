@@ -84,7 +84,7 @@ def register_jobs(startup_time: datetime, scheduler: AsyncIOScheduler = schedule
         next_run_time=startup_time + timedelta(minutes=20),
     )
 
-    from app.services.account_snapshot_service import run_account_snapshot_once
+    from app.services.account.account_snapshot_service import run_account_snapshot_once
     scheduler.add_job(
         run_account_snapshot_once,
         IntervalTrigger(hours=24),

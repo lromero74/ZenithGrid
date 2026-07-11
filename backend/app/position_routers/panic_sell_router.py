@@ -22,7 +22,7 @@ from app.auth.mfa_verification import verify_mfa
 from app.database import get_db
 from app.models.auth import User
 from app.models.trading import Account, Bot, BotRebalancerGroup, Position
-from app.services.account_access import manager_account_ids
+from app.services.account.account_access import manager_account_ids
 from app.services.exchange_service import get_exchange_client_for_account
 from app.services.portfolio_conversion_service import (
     SUPPORTED_TARGET_CURRENCIES,

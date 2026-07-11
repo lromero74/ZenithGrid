@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.database import get_db
 from app.auth.dependencies import get_current_user, require_account_access
 from app.models import User
-from app.services import account_sharing_service as svc
+from app.services.account import account_sharing_service as svc
 from app.services.email_service import send_invitation_email
 from app.services.user_rate_limit import check_user_rate_limit
 from app.config import settings

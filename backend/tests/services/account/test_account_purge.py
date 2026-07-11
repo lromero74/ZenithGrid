@@ -9,7 +9,7 @@ from app.models import (
     AIOpinionLog,
 )
 from app.models.reporting import AccountValueSnapshot
-from app.services.account_purge import purge_account_history, count_account_history
+from app.services.account.account_purge import purge_account_history, count_account_history
 
 
 async def _seed_account(db, account_id, user_id=1):

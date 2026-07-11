@@ -1,6 +1,6 @@
 """
 Tests for backend/app/routers/account_sharing_router.py
-and backend/app/services/account_sharing_service.py
+and backend/app/services/account/account_sharing_service.py
 
 TDD: these tests were written before the implementation.
 
@@ -170,7 +170,7 @@ class TestCreateInvitation:
     @pytest.mark.asyncio
     async def test_create_invitation_happy_path(self, db_session, shared_account, owner):
         """Happy path: owner creates a valid invitation for a new email."""
-        from app.services.account_sharing_service import create_invitation
+        from app.services.account.account_sharing_service import create_invitation
 
         inv = await create_invitation(db_session, shared_account.id, "newuser@example.com", "manager", owner)
         await db_session.flush()
@@ -186,7 +186,7 @@ class TestCreateInvitation:
     @pytest.mark.asyncio
     async def test_create_invitation_shadow_role(self, db_session, shared_account, owner):
         """Happy path: can invite as shadow."""
-        from app.services.account_sharing_service import create_invitation
+        from app.services.account.account_sharing_service import create_invitation
 
         inv = await create_invitation(db_session, shared_account.id, "watcher@example.com", "shadow", owner)
         assert inv.role == "shadow"
@@ -194,7 +194,7 @@ class TestCreateInvitation:
     @pytest.mark.asyncio
     async def test_create_invitation_self_raises(self, db_session, shared_account, owner):
         """Failure: cannot invite yourself."""
-        from app.services.account_sharing_service import create_invitation
+        from app.services.account.account_sharing_service import create_invitation
 
         with pytest.raises(ValueError, match="cannot invite yourself"):
             await create_invitation(db_session, shared_account.id, owner.email, "manager", owner)
@@ -202,7 +202,7 @@ class TestCreateInvitation:
     @pytest.mark.asyncio
     async def test_create_invitation_invalid_role_raises(self, db_session, shared_account, owner):
         """Failure: invalid role raises ValueError."""
-        from app.services.account_sharing_service import create_invitation
+        from app.services.account.account_sharing_service import create_invitation
 
         with pytest.raises(ValueError, match="Invalid role"):
             await create_invitation(db_session, shared_account.id, "x@example.com", "owner", owner)
@@ -212,7 +212,7 @@ class TestCreateInvitation:
         self, db_session, shared_account, owner, member_user, manager_membership
     ):
         """Failure: cannot invite someone already a member."""
-        from app.services.account_sharing_service import create_invitation
+        from app.services.account.account_sharing_service import create_invitation
 
         with pytest.raises(ValueError, match="already a member"):
             await create_invitation(db_session, shared_account.id, member_user.email, "shadow", owner)
@@ -222,7 +222,7 @@ class TestCreateInvitation:
         self, db_session, shared_account, owner, pending_invitation
     ):
         """Failure: cannot create a second pending invitation for the same email."""
-        from app.services.account_sharing_service import create_invitation
+        from app.services.account.account_sharing_service import create_invitation
 
         with pytest.raises(ValueError, match="pending invitation"):
             await create_invitation(db_session, shared_account.id, "member@example.com", "shadow", owner)
@@ -232,7 +232,7 @@ class TestCreateInvitation:
         self, db_session, shared_account, owner
     ):
         """Edge case: email is stored lowercase regardless of input case."""
-        from app.services.account_sharing_service import create_invitation
+        from app.services.account.account_sharing_service import create_invitation
 
         inv = await create_invitation(db_session, shared_account.id, "NewUser@Example.COM", "manager", owner)
         assert inv.invited_email == "newuser@example.com"
@@ -241,7 +241,7 @@ class TestCreateInvitation:
     async def test_create_invitation_logs_audit_event(self, db_session, shared_account, owner):
         """Happy path: creates an audit event of type 'invited'."""
         from sqlalchemy import select
-        from app.services.account_sharing_service import create_invitation
+        from app.services.account.account_sharing_service import create_invitation
 
         await create_invitation(db_session, shared_account.id, "audit@example.com", "manager", owner)
         await db_session.flush()
@@ -271,7 +271,7 @@ class TestPreviewInvitation:
         self, db_session, shared_account, owner, member_user, pending_invitation
     ):
         """Happy path: member_user previews their own invitation."""
-        from app.services.account_sharing_service import preview_invitation
+        from app.services.account.account_sharing_service import preview_invitation
 
         result = await preview_invitation(db_session, pending_invitation.token, member_user)
 
@@ -284,7 +284,7 @@ class TestPreviewInvitation:
         self, db_session, outsider, pending_invitation
     ):
         """Failure: user with wrong email gets PermissionError."""
-        from app.services.account_sharing_service import preview_invitation
+        from app.services.account.account_sharing_service import preview_invitation
 
         with pytest.raises(PermissionError, match="different email"):
             await preview_invitation(db_session, pending_invitation.token, outsider)
@@ -294,7 +294,7 @@ class TestPreviewInvitation:
         self, db_session, member_user, expired_invitation
     ):
         """Failure: expired invitation raises ValueError."""
-        from app.services.account_sharing_service import preview_invitation
+        from app.services.account.account_sharing_service import preview_invitation
 
         with pytest.raises(ValueError, match="expired"):
             await preview_invitation(db_session, expired_invitation.token, member_user)
@@ -302,7 +302,7 @@ class TestPreviewInvitation:
     @pytest.mark.asyncio
     async def test_preview_nonexistent_token_raises(self, db_session, member_user):
         """Failure: unknown token raises ValueError."""
-        from app.services.account_sharing_service import preview_invitation
+        from app.services.account.account_sharing_service import preview_invitation
 
         with pytest.raises(ValueError, match="Invalid"):
             await preview_invitation(db_session, "doesnotexist", member_user)
@@ -321,7 +321,7 @@ class TestAcceptInvitation:
         self, db_session, shared_account, member_user, pending_invitation
     ):
         """Happy path: accepting creates an AccountMembership record."""
-        from app.services.account_sharing_service import accept_invitation
+        from app.services.account.account_sharing_service import accept_invitation
 
         membership = await accept_invitation(db_session, pending_invitation.token, member_user)
         await db_session.flush()
@@ -335,7 +335,7 @@ class TestAcceptInvitation:
         self, db_session, member_user, pending_invitation
     ):
         """Happy path: invitation.accepted_at is set after accept."""
-        from app.services.account_sharing_service import accept_invitation
+        from app.services.account.account_sharing_service import accept_invitation
 
         await accept_invitation(db_session, pending_invitation.token, member_user)
         await db_session.flush()
@@ -348,7 +348,7 @@ class TestAcceptInvitation:
         self, db_session, outsider, pending_invitation
     ):
         """Security: user with non-matching email cannot accept."""
-        from app.services.account_sharing_service import accept_invitation
+        from app.services.account.account_sharing_service import accept_invitation
 
         with pytest.raises(PermissionError, match="different email"):
             await accept_invitation(db_session, pending_invitation.token, outsider)
@@ -358,7 +358,7 @@ class TestAcceptInvitation:
         self, db_session, member_user, expired_invitation
     ):
         """Failure: cannot accept expired invitation."""
-        from app.services.account_sharing_service import accept_invitation
+        from app.services.account.account_sharing_service import accept_invitation
 
         with pytest.raises(ValueError, match="expired"):
             await accept_invitation(db_session, expired_invitation.token, member_user)
@@ -368,7 +368,7 @@ class TestAcceptInvitation:
         self, db_session, member_user, pending_invitation
     ):
         """Failure: double-accept raises ValueError."""
-        from app.services.account_sharing_service import accept_invitation
+        from app.services.account.account_sharing_service import accept_invitation
 
         await accept_invitation(db_session, pending_invitation.token, member_user)
         await db_session.flush()
@@ -381,7 +381,7 @@ class TestAcceptInvitation:
         self, db_session, shared_account, owner, member_user
     ):
         """Failure: cannot accept a revoked invitation."""
-        from app.services.account_sharing_service import accept_invitation
+        from app.services.account.account_sharing_service import accept_invitation
 
         inv = AccountInvitation(
             account_id=shared_account.id,
@@ -404,7 +404,7 @@ class TestAcceptInvitation:
     ):
         """Happy path: accept creates an 'accepted' audit event."""
         from sqlalchemy import select
-        from app.services.account_sharing_service import accept_invitation
+        from app.services.account.account_sharing_service import accept_invitation
 
         await accept_invitation(db_session, pending_invitation.token, member_user)
         await db_session.flush()
@@ -431,7 +431,7 @@ class TestDeclineInvitation:
         self, db_session, member_user, pending_invitation
     ):
         """Happy path: declined_at is set and is_pending becomes False."""
-        from app.services.account_sharing_service import decline_invitation
+        from app.services.account.account_sharing_service import decline_invitation
 
         await decline_invitation(db_session, pending_invitation.token, member_user)
         await db_session.flush()
@@ -444,7 +444,7 @@ class TestDeclineInvitation:
         self, db_session, outsider, pending_invitation
     ):
         """Security: wrong email cannot decline."""
-        from app.services.account_sharing_service import decline_invitation
+        from app.services.account.account_sharing_service import decline_invitation
 
         with pytest.raises(PermissionError, match="different email"):
             await decline_invitation(db_session, pending_invitation.token, outsider)
@@ -463,7 +463,7 @@ class TestRevokeInvitation:
         self, db_session, shared_account, owner, pending_invitation
     ):
         """Happy path: owner can revoke a pending invitation."""
-        from app.services.account_sharing_service import revoke_invitation
+        from app.services.account.account_sharing_service import revoke_invitation
 
         await revoke_invitation(db_session, pending_invitation.id, shared_account.id, owner)
         await db_session.flush()
@@ -474,7 +474,7 @@ class TestRevokeInvitation:
     @pytest.mark.asyncio
     async def test_revoke_nonexistent_raises(self, db_session, shared_account, owner):
         """Failure: revoking nonexistent invitation raises ValueError."""
-        from app.services.account_sharing_service import revoke_invitation
+        from app.services.account.account_sharing_service import revoke_invitation
 
         with pytest.raises(ValueError, match="not found"):
             await revoke_invitation(db_session, 99999, shared_account.id, owner)
@@ -484,7 +484,7 @@ class TestRevokeInvitation:
         self, db_session, shared_account, owner, member_user, pending_invitation
     ):
         """Failure: cannot revoke an already-accepted invitation."""
-        from app.services.account_sharing_service import (
+        from app.services.account.account_sharing_service import (
             accept_invitation, revoke_invitation,
         )
 
@@ -508,7 +508,7 @@ class TestListMembers:
         self, db_session, shared_account, manager_membership, member_user
     ):
         """Happy path: returns members with correct fields."""
-        from app.services.account_sharing_service import list_members
+        from app.services.account.account_sharing_service import list_members
 
         members = await list_members(db_session, shared_account.id)
 
@@ -522,7 +522,7 @@ class TestListMembers:
         self, db_session, shared_account, owner, member_user
     ):
         """Edge case: expired memberships are excluded from the list."""
-        from app.services.account_sharing_service import list_members
+        from app.services.account.account_sharing_service import list_members
 
         expired = AccountMembership(
             account_id=shared_account.id,
@@ -540,7 +540,7 @@ class TestListMembers:
     @pytest.mark.asyncio
     async def test_list_members_empty_account(self, db_session, shared_account):
         """Edge case: account with no members returns empty list."""
-        from app.services.account_sharing_service import list_members
+        from app.services.account.account_sharing_service import list_members
 
         members = await list_members(db_session, shared_account.id)
         assert members == []
@@ -550,7 +550,7 @@ class TestListMembers:
         self, db_session, shared_account, manager_membership, member_user
     ):
         """Privacy: non-owner callers see display_name only; email is null."""
-        from app.services.account_sharing_service import list_members
+        from app.services.account.account_sharing_service import list_members
 
         members = await list_members(
             db_session, shared_account.id, caller_role="shadow"
@@ -567,7 +567,7 @@ class TestListMembers:
         self, db_session, shared_account, manager_membership, member_user
     ):
         """Happy path: owner caller sees the full email field (default role="owner")."""
-        from app.services.account_sharing_service import list_members
+        from app.services.account.account_sharing_service import list_members
 
         members = await list_members(
             db_session, shared_account.id, caller_role="owner"
@@ -589,7 +589,7 @@ class TestUpdateMemberRole:
         self, db_session, shared_account, owner, member_user, manager_membership
     ):
         """Happy path: owner can change manager to shadow."""
-        from app.services.account_sharing_service import update_member_role
+        from app.services.account.account_sharing_service import update_member_role
 
         updated = await update_member_role(
             db_session, shared_account.id, member_user.id, "shadow", owner
@@ -603,7 +603,7 @@ class TestUpdateMemberRole:
         self, db_session, shared_account, owner, member_user, manager_membership
     ):
         """Failure: invalid role string raises ValueError."""
-        from app.services.account_sharing_service import update_member_role
+        from app.services.account.account_sharing_service import update_member_role
 
         with pytest.raises(ValueError, match="Invalid role"):
             await update_member_role(
@@ -615,7 +615,7 @@ class TestUpdateMemberRole:
         self, db_session, shared_account, owner
     ):
         """Failure: membership not found raises ValueError."""
-        from app.services.account_sharing_service import update_member_role
+        from app.services.account.account_sharing_service import update_member_role
 
         with pytest.raises(ValueError, match="not found"):
             await update_member_role(db_session, shared_account.id, 99999, "shadow", owner)
@@ -626,7 +626,7 @@ class TestUpdateMemberRole:
     ):
         """Happy path: role change creates audit event."""
         from sqlalchemy import select
-        from app.services.account_sharing_service import update_member_role
+        from app.services.account.account_sharing_service import update_member_role
 
         await update_member_role(db_session, shared_account.id, member_user.id, "shadow", owner)
         await db_session.flush()
@@ -657,7 +657,7 @@ class TestRemoveMember:
     ):
         """Happy path: owner removes a member successfully."""
         from sqlalchemy import select
-        from app.services.account_sharing_service import remove_member
+        from app.services.account.account_sharing_service import remove_member
 
         await remove_member(db_session, shared_account.id, member_user.id, owner)
         await db_session.flush()
@@ -676,7 +676,7 @@ class TestRemoveMember:
     ):
         """Happy path: a member can leave by removing themselves."""
         from sqlalchemy import select
-        from app.services.account_sharing_service import remove_member
+        from app.services.account.account_sharing_service import remove_member
 
         await remove_member(db_session, shared_account.id, member_user.id, member_user)
         await db_session.flush()
@@ -694,7 +694,7 @@ class TestRemoveMember:
         self, db_session, shared_account, owner, member_user, manager_membership
     ):
         """Security: cannot remove the account owner (account.user_id)."""
-        from app.services.account_sharing_service import remove_member
+        from app.services.account.account_sharing_service import remove_member
 
         with pytest.raises(ValueError, match="owner cannot be removed"):
             await remove_member(db_session, shared_account.id, owner.id, owner)
@@ -704,7 +704,7 @@ class TestRemoveMember:
         self, db_session, shared_account, owner
     ):
         """Failure: removing a non-member raises ValueError."""
-        from app.services.account_sharing_service import remove_member
+        from app.services.account.account_sharing_service import remove_member
 
         with pytest.raises(ValueError, match="not found"):
             await remove_member(db_session, shared_account.id, 99999, owner)
@@ -715,7 +715,7 @@ class TestRemoveMember:
     ):
         """Happy path: self-removal logs event_type='left'."""
         from sqlalchemy import select
-        from app.services.account_sharing_service import remove_member
+        from app.services.account.account_sharing_service import remove_member
 
         await remove_member(db_session, shared_account.id, member_user.id, member_user)
         await db_session.flush()
@@ -734,7 +734,7 @@ class TestRemoveMember:
     ):
         """Happy path: owner removing a member logs event_type='removed'."""
         from sqlalchemy import select
-        from app.services.account_sharing_service import remove_member
+        from app.services.account.account_sharing_service import remove_member
 
         await remove_member(db_session, shared_account.id, member_user.id, owner)
         await db_session.flush()
@@ -836,7 +836,7 @@ class TestAccessControl:
         self, db_session, member_user, shared_account, pending_invitation
     ):
         """Happy path: user can see their inbound pending invitations."""
-        from app.services.account_sharing_service import list_pending_invitations_for_user
+        from app.services.account.account_sharing_service import list_pending_invitations_for_user
 
         results = await list_pending_invitations_for_user(db_session, member_user.email)
 
@@ -849,7 +849,7 @@ class TestAccessControl:
         self, db_session, member_user, shared_account, expired_invitation
     ):
         """Edge case: expired invitations don't appear as pending."""
-        from app.services.account_sharing_service import list_pending_invitations_for_user
+        from app.services.account.account_sharing_service import list_pending_invitations_for_user
 
         results = await list_pending_invitations_for_user(db_session, member_user.email)
         assert results == []
@@ -859,7 +859,7 @@ class TestAccessControl:
         self, db_session, shared_account, pending_invitation
     ):
         """Happy path: owner sees outbound pending invitations for account."""
-        from app.services.account_sharing_service import list_pending_invitations_for_account
+        from app.services.account.account_sharing_service import list_pending_invitations_for_account
 
         results = await list_pending_invitations_for_account(db_session, shared_account.id)
 
@@ -871,7 +871,7 @@ class TestAccessControl:
         self, db_session, shared_account, member_user, pending_invitation
     ):
         """Edge case: accepted invitations don't appear in pending list."""
-        from app.services.account_sharing_service import (
+        from app.services.account.account_sharing_service import (
             accept_invitation, list_pending_invitations_for_account,
         )
 

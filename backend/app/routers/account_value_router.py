@@ -16,8 +16,8 @@ from app.exceptions import AppError
 from app.database import get_db, get_read_db
 from app.auth.dependencies import get_current_user
 from app.models import Account, User
-from app.services import account_snapshot_service
-from app.services.account_access import accessible_accounts_filter
+from app.services.account import account_snapshot_service
+from app.services.account.account_access import accessible_accounts_filter
 
 logger = logging.getLogger(__name__)
 
@@ -162,7 +162,7 @@ async def get_bidirectional_reservations(
 
     try:
         # Verify account is accessible to user (owner or active member)
-        from app.services.account_access import accessible_accounts_filter
+        from app.services.account.account_access import accessible_accounts_filter
         account_query = select(Account).where(
             Account.id == account_id,
             accessible_accounts_filter(current_user.id)

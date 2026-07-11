@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.models import Account, Report, ReportGoal, ReportSchedule, User
-from app.services.account_access import accessible_accounts_filter, manager_account_ids
+from app.services.account.account_access import accessible_accounts_filter, manager_account_ids
 
 
 async def get_accessible_goal(

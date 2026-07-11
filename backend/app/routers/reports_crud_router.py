@@ -29,7 +29,7 @@ from app.models import (
     ReportSchedule,
     User,
 )
-from app.services.account_access import accessible_accounts_filter, manager_accounts_filter
+from app.services.account.account_access import accessible_accounts_filter, manager_accounts_filter
 from app.services.reports.report_access import (
     get_writable_goal,
     get_writable_schedule,
