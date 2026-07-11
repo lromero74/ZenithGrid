@@ -1535,14 +1535,10 @@
     "functions": [
       "_cancel_task",
       "_lifespan",
-      "_wire_event_bus_subscribers",
       "app_error_handler",
       "override_get_price_monitor",
       "parse_cli_args",
       "register_multi_user_only_routers",
-      "run_limit_order_monitor",
-      "run_missing_order_detector",
-      "run_order_reconciliation_monitor",
       "shutdown_event",
       "startup_event",
       "unhandled_exception_handler",
@@ -3990,6 +3986,15 @@
       ]
     },
     "functions": []
+  },
+  "backend/app/startup_tasks.py": {
+    "classes": {},
+    "functions": [
+      "_wire_event_bus_subscribers",
+      "run_limit_order_monitor",
+      "run_missing_order_detector",
+      "run_order_reconciliation_monitor"
+    ]
   },
   "backend/app/static_cache.py": {
     "classes": {
