@@ -82,7 +82,7 @@ async def _execute_bull_flag_exit(
         cancel_position_limit_close,
     )
     from app.strategies import StrategyRegistry
-    from app.trading_engine_v2 import StrategyTradingEngine
+    from app.trading_engine.trading_engine_v2 import StrategyTradingEngine
 
     try:
         await cancel_pending_orders_on_exchange(

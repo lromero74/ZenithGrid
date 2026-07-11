@@ -21,7 +21,7 @@ from app.services.account.account_access import manager_account_ids
 from app.services.exchange_service import get_exchange_client_for_account
 from app.services.limit_close_service import place_limit_close
 
-from app.trading_engine_v2 import StrategyTradingEngine
+from app.trading_engine.trading_engine_v2 import StrategyTradingEngine
 
 logger = logging.getLogger(__name__)
 router = APIRouter()

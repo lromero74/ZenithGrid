@@ -28,7 +28,7 @@ from app.strategies.safety_order_calculator import (
     effective_max_safety_orders,
     entry_trades_for_position,
 )
-from app.trading_engine_v2 import StrategyTradingEngine
+from app.trading_engine.trading_engine_v2 import StrategyTradingEngine
 from app.utils.candle_utils import get_timeframes_for_phases
 
 logger = logging.getLogger(__name__)

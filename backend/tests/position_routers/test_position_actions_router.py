@@ -341,7 +341,7 @@ class TestForceClosePosition:
             )
 
     @pytest.mark.asyncio
-    @patch("app.order_validation.get_product_minimums", new_callable=AsyncMock)
+    @patch("app.services.order_validation.get_product_minimums", new_callable=AsyncMock)
     @patch("app.position_routers.position_actions_router.StrategyTradingEngine")
     @patch("app.strategies.StrategyRegistry")
     @patch("app.position_routers.position_actions_router.get_exchange_client_for_account")

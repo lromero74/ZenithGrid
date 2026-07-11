@@ -1,5 +1,5 @@
 """
-Tests for backend/app/ai_service.py
+Tests for backend/app/services/ai_service.py
 
 Covers get_ai_client() credential resolution, provider instantiation,
 GeminiClientWrapper, and get_ai_analysis() dispatch.
@@ -14,7 +14,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import google.generativeai  # noqa: F401 -- imported so patch("google.generativeai") works
 
-from app.ai_service import get_ai_client, get_ai_analysis, GeminiClientWrapper
+from app.services.ai_service import get_ai_client, get_ai_analysis, GeminiClientWrapper
 
 
 # ---------------------------------------------------------------------------

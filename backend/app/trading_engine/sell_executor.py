@@ -555,7 +555,7 @@ async def _prepare_market_sell_amount(
     # If the wallet balance forced a clamp, the remaining base may now sit below
     # the exchange minimum — close as dust rather than submit a doomed order.
     if clamped:
-        from app.order_validation import validate_order_size
+        from app.services.order_validation import validate_order_size
         is_valid, _vmsg = await validate_order_size(
             exchange, product_id, base_amount=base_amount
         )

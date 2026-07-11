@@ -31,7 +31,9 @@ class TestAllocationCache:
         assert get_account_gate_data(99999) is None
 
     def test_cache_expires_after_ttl(self):
-        from app.services.rebalance.rebalance_monitor import set_account_gate_data, get_account_gate_data, _CACHE_TTL_SECONDS
+        from app.services.rebalance.rebalance_monitor import (
+            set_account_gate_data, get_account_gate_data, _CACHE_TTL_SECONDS,
+        )
         payload = {"agg_current": {}, "targets": {}, "threshold": 5.0}
         set_account_gate_data(2, payload)
         # Artificially age the cache entry past the TTL

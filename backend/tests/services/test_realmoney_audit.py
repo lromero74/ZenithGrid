@@ -125,7 +125,7 @@ class TestRecordEvent:
 class TestClientAuditWiring:
     async def test_create_market_order_audits_without_raising(self):
         # The client wrapper must tag the order and return the raw result intact.
-        from app.coinbase_unified_client import CoinbaseClient
+        from app.exchange_clients.coinbase_unified_client import CoinbaseClient
         client = CoinbaseClient.__new__(CoinbaseClient)
         client.account_id = 7
 

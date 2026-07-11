@@ -1,6 +1,6 @@
 """Sell all altcoins to BTC - simple version using actual account list"""
 import asyncio
-from app.coinbase_unified_client import CoinbaseClient
+from app.exchange_clients.coinbase_unified_client import CoinbaseClient
 from app.currency_utils import format_base_amount
 import os
 

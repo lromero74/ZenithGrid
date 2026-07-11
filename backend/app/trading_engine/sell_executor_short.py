@@ -332,7 +332,7 @@ async def execute_sell_short(
     Returns:
         Trade record (for market orders only; limit orders return None)
     """
-    from app.order_validation import validate_order_size
+    from app.services.order_validation import validate_order_size
 
     # Check if shutdown is in progress - reject new orders
     if shutdown_manager.is_shutting_down:
@@ -501,7 +501,7 @@ async def execute_limit_sell_safety(
     Returns:
         PendingOrder record (status="pending")
     """
-    from app.order_validation import validate_order_size
+    from app.services.order_validation import validate_order_size
 
     # Round base down to exchange precision (floor to avoid INSUFFICIENT_FUND)
     await ensure_product_precision(product_id)

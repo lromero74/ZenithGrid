@@ -1,16 +1,4 @@
 {
-  "backend/app/ai_service.py": {
-    "classes": {
-      "GeminiClientWrapper": [
-        "GenerativeModel",
-        "__init__"
-      ]
-    },
-    "functions": [
-      "get_ai_analysis",
-      "get_ai_client"
-    ]
-  },
   "backend/app/ai_team/agent_memory.py": {
     "classes": {
       "AgentMemory": [
@@ -579,78 +567,6 @@
       "get_transactions"
     ]
   },
-  "backend/app/coinbase_unified_client.py": {
-    "classes": {
-      "CircuitBreaker": [
-        "__init__",
-        "can_execute",
-        "record_failure",
-        "record_success"
-      ],
-      "CoinbaseClient": [
-        "__init__",
-        "_audit_order",
-        "_request",
-        "buy_eth_with_btc",
-        "buy_with_usd",
-        "calculate_aggregate_btc_value",
-        "calculate_aggregate_usd_value",
-        "calculate_market_budget",
-        "cancel_order",
-        "cancel_orders",
-        "close_perps_position",
-        "convert_currency",
-        "create_limit_order",
-        "create_market_order",
-        "create_perps_order",
-        "edit_order",
-        "edit_order_preview",
-        "get_account",
-        "get_accounts",
-        "get_btc_balance",
-        "get_btc_usd_price",
-        "get_candles",
-        "get_current_price",
-        "get_deposit_withdrawals",
-        "get_eth_balance",
-        "get_eth_usd_price",
-        "get_order",
-        "get_perps_balances",
-        "get_perps_portfolio_summary",
-        "get_perps_position",
-        "get_portfolio_breakdown",
-        "get_portfolios",
-        "get_product",
-        "get_product_book",
-        "get_product_stats",
-        "get_ticker",
-        "get_transaction_summary",
-        "get_usd_balance",
-        "get_usdc_balance",
-        "get_usdt_balance",
-        "invalidate_balance_cache",
-        "list_orders",
-        "list_perps_positions",
-        "list_perps_products",
-        "list_products",
-        "sell_eth_for_btc",
-        "sell_for_usd",
-        "test_connection"
-      ]
-    },
-    "functions": []
-  },
-  "backend/app/conditions.py": {
-    "classes": {
-      "ConditionEvaluator": [
-        "__init__",
-        "_get_indicator_value",
-        "evaluate_condition",
-        "evaluate_group"
-      ]
-    },
-    "functions": []
-  },
   "backend/app/config.py": {
     "classes": {
       "Settings": [
@@ -944,6 +860,67 @@
     },
     "functions": []
   },
+  "backend/app/exchange_clients/coinbase_unified_client.py": {
+    "classes": {
+      "CircuitBreaker": [
+        "__init__",
+        "can_execute",
+        "record_failure",
+        "record_success"
+      ],
+      "CoinbaseClient": [
+        "__init__",
+        "_audit_order",
+        "_request",
+        "buy_eth_with_btc",
+        "buy_with_usd",
+        "calculate_aggregate_btc_value",
+        "calculate_aggregate_usd_value",
+        "calculate_market_budget",
+        "cancel_order",
+        "cancel_orders",
+        "close_perps_position",
+        "convert_currency",
+        "create_limit_order",
+        "create_market_order",
+        "create_perps_order",
+        "edit_order",
+        "edit_order_preview",
+        "get_account",
+        "get_accounts",
+        "get_btc_balance",
+        "get_btc_usd_price",
+        "get_candles",
+        "get_current_price",
+        "get_deposit_withdrawals",
+        "get_eth_balance",
+        "get_eth_usd_price",
+        "get_order",
+        "get_perps_balances",
+        "get_perps_portfolio_summary",
+        "get_perps_position",
+        "get_portfolio_breakdown",
+        "get_portfolios",
+        "get_product",
+        "get_product_book",
+        "get_product_stats",
+        "get_ticker",
+        "get_transaction_summary",
+        "get_usd_balance",
+        "get_usdc_balance",
+        "get_usdt_balance",
+        "invalidate_balance_cache",
+        "list_orders",
+        "list_perps_positions",
+        "list_perps_products",
+        "list_products",
+        "sell_eth_for_btc",
+        "sell_for_usd",
+        "test_connection"
+      ]
+    },
+    "functions": []
+  },
   "backend/app/exchange_clients/dex_client.py": {
     "classes": {
       "DEXClient": [
@@ -1161,39 +1138,6 @@
       "should_reset_daily"
     ]
   },
-  "backend/app/indicator_calculator.py": {
-    "classes": {
-      "IndicatorCalculator": [
-        "__init__",
-        "_get_indicator_key",
-        "calculate_all_indicators",
-        "calculate_bollinger_bands",
-        "calculate_ema",
-        "calculate_macd",
-        "calculate_rsi",
-        "calculate_sma",
-        "calculate_stochastic",
-        "calculate_vwap",
-        "extract_required_indicators"
-      ]
-    },
-    "functions": []
-  },
-  "backend/app/indicators.py": {
-    "classes": {
-      "MACDCalculator": [
-        "__init__",
-        "add_market_data",
-        "calculate_ema",
-        "calculate_from_prices",
-        "calculate_macd",
-        "check_for_signal",
-        "detect_crossover",
-        "get_recent_market_data"
-      ]
-    },
-    "functions": []
-  },
   "backend/app/indicators/ai_opinion_logger.py": {
     "classes": {},
     "functions": [
@@ -1358,6 +1302,17 @@
       "evaluate_bull_flag_indicator_with_details"
     ]
   },
+  "backend/app/indicators/conditions.py": {
+    "classes": {
+      "ConditionEvaluator": [
+        "__init__",
+        "_get_indicator_value",
+        "evaluate_condition",
+        "evaluate_group"
+      ]
+    },
+    "functions": []
+  },
   "backend/app/indicators/fear_greed_indicator.py": {
     "classes": {
       "FearGreedIndicatorEvaluator": [
@@ -1372,6 +1327,45 @@
       "_classify",
       "clear_fear_greed_cache"
     ]
+  },
+  "backend/app/indicators/indicator_calculator.py": {
+    "classes": {
+      "IndicatorCalculator": [
+        "__init__",
+        "_get_indicator_key",
+        "calculate_all_indicators",
+        "calculate_bollinger_bands",
+        "calculate_ema",
+        "calculate_macd",
+        "calculate_rsi",
+        "calculate_sma",
+        "calculate_stochastic",
+        "calculate_vwap",
+        "extract_required_indicators"
+      ]
+    },
+    "functions": []
+  },
+  "backend/app/indicators/phase_conditions.py": {
+    "classes": {
+      "PhaseConditionEvaluator": [
+        "__init__",
+        "_evaluate_crossing",
+        "_evaluate_direction_change",
+        "_evaluate_group",
+        "_evaluate_grouped_expression",
+        "_evaluate_single_condition",
+        "_get_indicator_value",
+        "_get_previous_indicator_value",
+        "_substitute_crossing_operators",
+        "evaluate_expression",
+        "evaluate_expression_as_state",
+        "evaluate_phase_conditions",
+        "get_required_indicators",
+        "get_required_indicators_from_expression"
+      ]
+    },
+    "functions": []
   },
   "backend/app/indicators/qfl_indicator.py": {
     "classes": {
@@ -1625,6 +1619,13 @@
     },
     "functions": []
   },
+  "backend/app/monitor/scheduler.py": {
+    "classes": {},
+    "functions": [
+      "_job_error_handler",
+      "register_jobs"
+    ]
+  },
   "backend/app/multi_bot_monitor.py": {
     "classes": {
       "MultiBotMonitor": [
@@ -1683,15 +1684,6 @@
       "save_video_cache"
     ]
   },
-  "backend/app/order_validation.py": {
-    "classes": {},
-    "functions": [
-      "_load_product_precision",
-      "calculate_minimum_budget_percentage",
-      "get_product_minimums",
-      "validate_order_size"
-    ]
-  },
   "backend/app/performance_metrics.py": {
     "classes": {},
     "functions": [
@@ -1702,27 +1694,6 @@
       "record_client_timings",
       "record_server_timing"
     ]
-  },
-  "backend/app/phase_conditions.py": {
-    "classes": {
-      "PhaseConditionEvaluator": [
-        "__init__",
-        "_evaluate_crossing",
-        "_evaluate_direction_change",
-        "_evaluate_group",
-        "_evaluate_grouped_expression",
-        "_evaluate_single_condition",
-        "_get_indicator_value",
-        "_get_previous_indicator_value",
-        "_substitute_crossing_operators",
-        "evaluate_expression",
-        "evaluate_expression_as_state",
-        "evaluate_phase_conditions",
-        "get_required_indicators",
-        "get_required_indicators_from_expression"
-      ]
-    },
-    "functions": []
   },
   "backend/app/position_routers/dependencies.py": {
     "classes": {},
@@ -2522,13 +2493,6 @@
       "tradingview_webhook"
     ]
   },
-  "backend/app/scheduler.py": {
-    "classes": {},
-    "functions": [
-      "_job_error_handler",
-      "register_jobs"
-    ]
-  },
   "backend/app/schemas/position.py": {
     "classes": {
       "PendingOrderSummary": [
@@ -2669,6 +2633,18 @@
       "calculate_market_metrics",
       "get_ai_grid_recommendations",
       "run_ai_grid_optimization"
+    ]
+  },
+  "backend/app/services/ai_service.py": {
+    "classes": {
+      "GeminiClientWrapper": [
+        "GenerativeModel",
+        "__init__"
+      ]
+    },
+    "functions": [
+      "get_ai_analysis",
+      "get_ai_client"
     ]
   },
   "backend/app/services/alert_rules_service.py": {
@@ -3365,6 +3341,15 @@
       "get_articles_from_db",
       "get_news_from_db",
       "get_seen_content_ids"
+    ]
+  },
+  "backend/app/services/order_validation.py": {
+    "classes": {},
+    "functions": [
+      "_load_product_precision",
+      "calculate_minimum_budget_percentage",
+      "get_product_minimums",
+      "validate_order_size"
     ]
   },
   "backend/app/services/paper_valuation_service.py": {
@@ -4422,19 +4407,7 @@
       "is_soft_ceiling_enabled"
     ]
   },
-  "backend/app/trading_engine/trailing_stops.py": {
-    "classes": {},
-    "functions": [
-      "check_bull_flag_exit_conditions",
-      "setup_bull_flag_position_stops",
-      "step_check_bull_flag_exit",
-      "step_update_trailing_stop_loss",
-      "step_update_trailing_take_profit",
-      "update_trailing_stop_loss",
-      "update_trailing_take_profit"
-    ]
-  },
-  "backend/app/trading_engine_v2.py": {
+  "backend/app/trading_engine/trading_engine_v2.py": {
     "classes": {
       "StrategyTradingEngine": [
         "__init__",
@@ -4451,6 +4424,18 @@
       ]
     },
     "functions": []
+  },
+  "backend/app/trading_engine/trailing_stops.py": {
+    "classes": {},
+    "functions": [
+      "check_bull_flag_exit_conditions",
+      "setup_bull_flag_position_stops",
+      "step_check_bull_flag_exit",
+      "step_update_trailing_stop_loss",
+      "step_update_trailing_take_profit",
+      "update_trailing_stop_loss",
+      "update_trailing_take_profit"
+    ]
   },
   "backend/app/utils/ai_credentials.py": {
     "classes": {},

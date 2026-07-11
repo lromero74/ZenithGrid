@@ -17,7 +17,7 @@ from sqlalchemy import select
 from app.exceptions import AppError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.coinbase_unified_client import CoinbaseClient
+from app.exchange_clients.coinbase_unified_client import CoinbaseClient
 from app.config import settings
 from app.database import get_db
 from app.models import Settings, User

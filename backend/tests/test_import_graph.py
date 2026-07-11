@@ -57,7 +57,7 @@ PINNED_DEFERRED_SCCS = (
         "app.trading_engine.signal_processor._shared",
         "app.trading_engine.signal_processor.buy_decision",
         "app.trading_engine.signal_processor.sell_decision",
-        "app.trading_engine_v2",
+        "app.trading_engine.trading_engine_v2",
     }),
     # database ↔ models ↔ seeds bootstrap (runs once at startup; conventional).
     frozenset({
@@ -81,7 +81,7 @@ PINNED_DEFERRED_SCCS = (
         "app.main",
         "app.routers.news_router",
         "app.routers.news_tts_router",
-        "app.scheduler",
+        "app.monitor.scheduler",
     }),
     # AI-provider factory/registry pattern.
     frozenset({

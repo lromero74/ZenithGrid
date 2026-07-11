@@ -9,7 +9,7 @@ from typing import Optional, Tuple
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.coinbase_unified_client import CoinbaseClient
+from app.exchange_clients.coinbase_unified_client import CoinbaseClient
 from app.models import Bot, Position, Trade
 from app.services.shutdown_manager import shutdown_manager
 

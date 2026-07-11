@@ -1,7 +1,7 @@
 """
 Tests for APScheduler configuration.
 
-TDD: Written before implementing app/scheduler.py
+TDD: Written before implementing app/monitor/scheduler.py
 """
 
 from datetime import timedelta
@@ -27,7 +27,7 @@ class TestSchedulerSetup:
 
     def test_register_jobs_adds_expected_job_count(self):
         """register_jobs() registers the expected number of jobs."""
-        from app.scheduler import register_jobs
+        from app.monitor.scheduler import register_jobs
 
         sched = AsyncIOScheduler()
         startup_time = utcnow()
@@ -46,7 +46,7 @@ class TestSchedulerSetup:
 
     def test_job_ids_are_unique(self):
         """All registered job IDs are unique strings."""
-        from app.scheduler import register_jobs
+        from app.monitor.scheduler import register_jobs
 
         sched = AsyncIOScheduler()
         startup_time = utcnow()
@@ -57,7 +57,7 @@ class TestSchedulerSetup:
 
     def test_interval_trigger_seconds_for_auto_buy(self):
         """auto_buy_monitor job uses IntervalTrigger with seconds=10."""
-        from app.scheduler import register_jobs
+        from app.monitor.scheduler import register_jobs
 
         sched = AsyncIOScheduler()
         startup_time = utcnow()
@@ -70,7 +70,7 @@ class TestSchedulerSetup:
 
     def test_interval_trigger_seconds_for_rebalance(self):
         """rebalance_monitor job uses IntervalTrigger with seconds=30."""
-        from app.scheduler import register_jobs
+        from app.monitor.scheduler import register_jobs
 
         sched = AsyncIOScheduler()
         startup_time = utcnow()
@@ -83,7 +83,7 @@ class TestSchedulerSetup:
 
     def test_cleanup_jobs_have_max_instances_1(self):
         """All cleanup jobs have max_instances=1 to prevent overlapping."""
-        from app.scheduler import register_jobs
+        from app.monitor.scheduler import register_jobs
 
         sched = AsyncIOScheduler()
         startup_time = utcnow()
@@ -102,7 +102,7 @@ class TestSchedulerSetup:
 
     def test_startup_delay_applied_for_snapshot_job(self):
         """account_snapshot job fires at startup + 5 minutes (not immediately)."""
-        from app.scheduler import register_jobs
+        from app.monitor.scheduler import register_jobs
 
         sched = AsyncIOScheduler()
         startup_time = utcnow()
@@ -123,7 +123,7 @@ class TestSchedulerSetup:
 
     def test_register_jobs_single_call_produces_unique_ids(self):
         """A single register_jobs() call produces no duplicate job IDs."""
-        from app.scheduler import register_jobs
+        from app.monitor.scheduler import register_jobs
 
         sched = AsyncIOScheduler()
         startup_time = utcnow()
@@ -135,7 +135,7 @@ class TestSchedulerSetup:
 
     def test_trading_pair_monitor_runs_shortly_after_startup(self):
         """Delisted configured pairs are pruned soon after app startup."""
-        from app.scheduler import register_jobs
+        from app.monitor.scheduler import register_jobs
 
         sched = AsyncIOScheduler()
         startup_time = utcnow()
@@ -158,14 +158,14 @@ class TestErrorListener:
 
     def test_error_listener_logs_on_job_exception(self):
         """Error listener logs to logger.error when a job raises."""
-        from app.scheduler import _job_error_handler
+        from app.monitor.scheduler import _job_error_handler
 
         mock_event = mock.MagicMock()
         mock_event.exception = ValueError("test error")
         mock_event.job_id = "test_job"
         mock_event.traceback = None
 
-        with mock.patch("app.scheduler.logger") as mock_logger:
+        with mock.patch("app.monitor.scheduler.logger") as mock_logger:
             _job_error_handler(mock_event)
             mock_logger.error.assert_called_once()
             call_args = mock_logger.error.call_args[0][0]
@@ -174,26 +174,26 @@ class TestErrorListener:
 
     def test_error_listener_silent_when_no_exception(self):
         """Error listener does nothing when event.exception is None/falsy."""
-        from app.scheduler import _job_error_handler
+        from app.monitor.scheduler import _job_error_handler
 
         mock_event = mock.MagicMock()
         mock_event.exception = None
 
-        with mock.patch("app.scheduler.logger") as mock_logger:
+        with mock.patch("app.monitor.scheduler.logger") as mock_logger:
             _job_error_handler(mock_event)
             mock_logger.error.assert_not_called()
 
     def test_error_listener_ignores_cancelled_shutdown_jobs(self):
         """Cancelled jobs during service shutdown should not log noisy tracebacks."""
         import asyncio
-        from app.scheduler import _job_error_handler
+        from app.monitor.scheduler import _job_error_handler
 
         mock_event = mock.MagicMock()
         mock_event.exception = asyncio.CancelledError()
         mock_event.job_id = "auto_buy_monitor"
         mock_event.traceback = "cancelled while shutting down"
 
-        with mock.patch("app.scheduler.logger") as mock_logger:
+        with mock.patch("app.monitor.scheduler.logger") as mock_logger:
             _job_error_handler(mock_event)
             mock_logger.error.assert_not_called()
             mock_logger.debug.assert_called_once()

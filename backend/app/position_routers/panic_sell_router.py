@@ -515,7 +515,7 @@ async def _close_positions_by_sell(
     positions_acted = 0
     positions_failed = 0
     from app.strategies import StrategyRegistry
-    from app.trading_engine_v2 import StrategyTradingEngine
+    from app.trading_engine.trading_engine_v2 import StrategyTradingEngine
     from app.services.pending_order_cancel import (
         cancel_pending_orders_on_exchange,
         cancel_position_limit_close,

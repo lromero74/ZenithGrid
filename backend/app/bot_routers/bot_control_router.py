@@ -237,7 +237,7 @@ async def sell_all_positions(
     # Get exchange client for this bot's account
     from app.services.exchange_service import get_exchange_client_for_account
     from app.strategies import StrategyRegistry
-    from app.trading_engine_v2 import StrategyTradingEngine
+    from app.trading_engine.trading_engine_v2 import StrategyTradingEngine
 
     exchange = await get_exchange_client_for_account(db, bot.account_id)
     if not exchange:

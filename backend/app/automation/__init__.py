@@ -207,7 +207,7 @@ async def execute_sell_all_positions(
         cancel_position_limit_close,
     )
     from app.strategies import StrategyRegistry
-    from app.trading_engine_v2 import StrategyTradingEngine
+    from app.trading_engine.trading_engine_v2 import StrategyTradingEngine
 
     config = rule.action_config or {}
     bot_id = config.get("bot_id")
