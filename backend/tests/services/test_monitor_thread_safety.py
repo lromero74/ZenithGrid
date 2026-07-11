@@ -79,7 +79,7 @@ class TestRebalanceMonitorThreadSafety:
 
     def test_rebalance_monitor_has_account_timers_lock(self):
         """Happy path: RebalanceMonitor.__init__ creates _account_timers_lock."""
-        from app.services.rebalance_monitor import RebalanceMonitor
+        from app.services.rebalance.rebalance_monitor import RebalanceMonitor
 
         monitor = RebalanceMonitor()
         assert hasattr(monitor, "_account_timers_lock"), (
@@ -88,7 +88,7 @@ class TestRebalanceMonitorThreadSafety:
 
     def test_rebalance_monitor_account_timers_lock_is_threading_lock(self):
         """Happy path: _account_timers_lock must be threading.Lock."""
-        from app.services.rebalance_monitor import RebalanceMonitor
+        from app.services.rebalance.rebalance_monitor import RebalanceMonitor
 
         monitor = RebalanceMonitor()
         assert type(monitor._account_timers_lock) is _THREADING_LOCK_TYPE, (
@@ -97,7 +97,7 @@ class TestRebalanceMonitorThreadSafety:
 
     def test_rebalance_cleanup_stale_entries_is_thread_safe(self):
         """Edge case: cleanup_stale_entries can be called from a different thread."""
-        from app.services.rebalance_monitor import RebalanceMonitor
+        from app.services.rebalance.rebalance_monitor import RebalanceMonitor
 
         monitor = RebalanceMonitor()
         monitor._account_timers[10] = utcnow()

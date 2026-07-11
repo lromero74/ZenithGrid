@@ -300,11 +300,11 @@ async def _bull_flag_entry_gates(
     # as MultiBotMonitor._resolve_scannable_pairs for other strategies.
     if bot.account_id is not None:
         try:
-            from app.services.rebalance_monitor import (
+            from app.services.rebalance.rebalance_monitor import (
                 get_account_gate_data,
                 quote_is_overweight,
             )
-            from app.services.rebalancer_gates import clear_gated, mark_gated
+            from app.services.rebalance.rebalancer_gates import clear_gated, mark_gated
 
             quote = bot.get_quote_currency() if hasattr(bot, "get_quote_currency") else None
             # Only the bot's own quote sleeve (usd_pct / usdc_pct / …) —
@@ -329,7 +329,7 @@ async def _bull_flag_entry_gates(
     # scanner path — a bot must get the same gate decision on both entry paths.
     if getattr(bot, "bot_rebalancer_enabled", False) and bot.account_id is not None:
         try:
-            from app.services.rebalancer_gates import (
+            from app.services.rebalance.rebalancer_gates import (
                 bot_overweight_actual_pct,
                 get_bot_rebalancer_group,
             )

@@ -33,7 +33,7 @@ class TestRebalanceMonitorInjection:
 
     def test_rebalance_monitor_uses_injected_session_maker(self):
         """Happy path: set_session_maker() is returned by _get_sm()."""
-        from app.services.rebalance_monitor import RebalanceMonitor
+        from app.services.rebalance.rebalance_monitor import RebalanceMonitor
 
         mock_sm = object()
         monitor = RebalanceMonitor()
@@ -43,7 +43,7 @@ class TestRebalanceMonitorInjection:
     def test_rebalance_monitor_falls_back_to_default_session_maker(self):
         """Edge case: _get_sm() returns default when no injected SM."""
         from app.database import async_session_maker
-        from app.services.rebalance_monitor import RebalanceMonitor
+        from app.services.rebalance.rebalance_monitor import RebalanceMonitor
 
         monitor = RebalanceMonitor()
         assert monitor._get_sm() is async_session_maker

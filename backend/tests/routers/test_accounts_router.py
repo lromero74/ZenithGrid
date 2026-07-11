@@ -1031,7 +1031,7 @@ class TestRebalanceSettings:
         """
         from app.routers.accounts_mutation_router import update_rebalance_settings
         from app.schemas.accounts import RebalanceSettingsUpdate
-        from app.services import rebalance_monitor
+        from app.services.rebalance import rebalance_monitor
 
         # Pre-seed the gate cache for this account (as if a rebalancer
         # cycle had just run and reported the account as overweight).
@@ -1070,7 +1070,7 @@ class TestRebalanceSettings:
         """
         from app.routers.accounts_mutation_router import update_rebalance_settings
         from app.schemas.accounts import RebalanceSettingsUpdate
-        from app.services import rebalancer_gates
+        from app.services.rebalance import rebalancer_gates
 
         # Create two bots on this account and mark them gated.
         bot_a = Bot(
@@ -1118,7 +1118,7 @@ class TestRebalanceSettings:
         """
         from app.routers.accounts_mutation_router import update_rebalance_settings
         from app.schemas.accounts import RebalanceSettingsUpdate
-        from app.services import rebalance_monitor
+        from app.services.rebalance import rebalance_monitor
 
         rebalance_monitor.set_account_gate_data(
             test_account.id,
@@ -1177,7 +1177,7 @@ class TestRebalanceStatus:
         from app.routers.accounts_query_router import get_rebalance_status
 
         # Mock the public price API — no exchange credentials needed
-        with patch("app.services.rebalance_service.get_public_prices", new_callable=AsyncMock) as mock_prices:
+        with patch("app.services.rebalance.rebalance_service.get_public_prices", new_callable=AsyncMock) as mock_prices:
             mock_prices.return_value = {"BTC-USD": 90000.0, "ETH-USD": 3000.0, "USDC-USD": 1.0}
             result = await get_rebalance_status(
                 account_id=paper_account.id, db=db_session, current_user=test_user,
@@ -1210,7 +1210,7 @@ class TestRebalanceStatus:
         db_session.add(account)
         await db_session.flush()
 
-        with patch("app.services.rebalance_service.get_public_prices", new_callable=AsyncMock) as mock_prices:
+        with patch("app.services.rebalance.rebalance_service.get_public_prices", new_callable=AsyncMock) as mock_prices:
             mock_prices.return_value = {"BTC-USD": 90000.0, "ETH-USD": 3000.0, "USDC-USD": 1.0}
             result = await get_rebalance_status(
                 account_id=account.id, db=db_session, current_user=test_user,
@@ -1307,7 +1307,7 @@ class TestRebalanceStatus:
             "BTC-USD": 50000.0, "ETH-USD": 3000.0, "USDC-USD": 1.0,
             "SOL-USD": 200.0,
         })
-        with patch("app.services.rebalance_service.get_public_prices", new_callable=AsyncMock) as mock_prices, \
+        with patch("app.services.rebalance.rebalance_service.get_public_prices", new_callable=AsyncMock) as mock_prices, \
              patch("app.coinbase_api.public_market_data.list_products", new_callable=AsyncMock, return_value=bulk):
             mock_prices.return_value = {"BTC-USD": 50000.0, "ETH-USD": 3000.0, "USDC-USD": 1.0}
 
@@ -1360,7 +1360,7 @@ class TestRebalanceStatus:
             "BTC-USD": 50000.0, "ETH-USD": 3000.0, "USDC-USD": 1.0,
             "RUNE-BTC": 0.000030,
         })
-        with patch("app.services.rebalance_service.get_public_prices", new_callable=AsyncMock) as mock_prices, \
+        with patch("app.services.rebalance.rebalance_service.get_public_prices", new_callable=AsyncMock) as mock_prices, \
              patch("app.coinbase_api.public_market_data.list_products", new_callable=AsyncMock, return_value=bulk):
             mock_prices.return_value = {"BTC-USD": 50000.0, "ETH-USD": 3000.0, "USDC-USD": 1.0}
 
@@ -1696,7 +1696,7 @@ class TestRebalanceReserveDeployable:
         db_session.add(account)
         await db_session.flush()
 
-        with patch("app.services.rebalance_service.get_public_prices", new_callable=AsyncMock) as mock_prices:
+        with patch("app.services.rebalance.rebalance_service.get_public_prices", new_callable=AsyncMock) as mock_prices:
             mock_prices.return_value = {"BTC-USD": 50000.0, "ETH-USD": 3000.0, "USDC-USD": 1.0, "USDT-USD": 1.0}
             result = await get_rebalance_status(
                 account_id=account.id, db=db_session, current_user=test_user,
@@ -1725,7 +1725,7 @@ class TestRebalanceReserveDeployable:
         db_session.add(account)
         await db_session.flush()
 
-        with patch("app.services.rebalance_service.get_public_prices", new_callable=AsyncMock) as mock_prices:
+        with patch("app.services.rebalance.rebalance_service.get_public_prices", new_callable=AsyncMock) as mock_prices:
             mock_prices.return_value = {"BTC-USD": 50000.0, "ETH-USD": 3000.0, "USDC-USD": 1.0, "USDT-USD": 1.0}
             result = await get_rebalance_status(
                 account_id=account.id, db=db_session, current_user=test_user,
@@ -1756,7 +1756,7 @@ class TestRebalanceReserveDeployable:
         db_session.add(account)
         await db_session.flush()
 
-        with patch("app.services.rebalance_service.get_public_prices", new_callable=AsyncMock) as mock_prices:
+        with patch("app.services.rebalance.rebalance_service.get_public_prices", new_callable=AsyncMock) as mock_prices:
             mock_prices.return_value = {"BTC-USD": 50000.0, "ETH-USD": 3000.0, "USDC-USD": 1.0, "USDT-USD": 1.0}
             result = await get_rebalance_status(
                 account_id=account.id, db=db_session, current_user=test_user,
@@ -2060,7 +2060,7 @@ class TestSweepDust:
         "app.routers.accounts_mutation_router.get_coinbase_for_account",
         new_callable=AsyncMock,
     )
-    @patch("app.services.rebalance_monitor.execute_dust_sweep", new_callable=AsyncMock)
+    @patch("app.services.rebalance.rebalance_monitor.execute_dust_sweep", new_callable=AsyncMock)
     async def test_sweep_success_returns_summary(
         self, mock_sweep, mock_coinbase, db_session, test_user, test_account,
     ):
@@ -2213,7 +2213,7 @@ class TestRebalanceStatusTTLCache:
 
         cached_payload = {"account_id": test_account.id, "total_value_usd": 123.0}
         with patch(
-            "app.services.rebalance_service.compute_rebalance_status",
+            "app.services.rebalance.rebalance_service.compute_rebalance_status",
             new_callable=AsyncMock,
             return_value=cached_payload,
         ) as mock_compute:
@@ -2245,7 +2245,7 @@ class TestRebalanceStatusTTLCache:
 
         fresh = {"account_id": test_account.id, "total_value_usd": 999.0}
         with patch(
-            "app.services.rebalance_service.compute_rebalance_status",
+            "app.services.rebalance.rebalance_service.compute_rebalance_status",
             new_callable=AsyncMock,
             return_value=fresh,
         ) as mock_compute:
@@ -2272,7 +2272,7 @@ class TestRebalanceStatusTTLCache:
 
         payload = {"account_id": account.id, "total_value_usd": 0.0}
         with patch(
-            "app.services.rebalance_service.compute_rebalance_status",
+            "app.services.rebalance.rebalance_service.compute_rebalance_status",
             new_callable=AsyncMock,
             return_value=payload,
         ) as mock_compute:

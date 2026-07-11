@@ -1,4 +1,4 @@
-"""Tests for app/services/rebalancer_gates.py — in-memory rebalancer gate
+"""Tests for app/services/rebalance/rebalancer_gates.py — in-memory rebalancer gate
 state, the mark_*/clear_* mutators, and the bot-rebalancer-group cache."""
 import pytest
 from unittest.mock import AsyncMock, MagicMock
@@ -13,13 +13,13 @@ class TestRebalancerFlags:
     """Tests for is_rebalancer_gated() and is_rebalancer_bot_overweight()."""
 
     def test_is_rebalancer_gated_false_by_default(self):
-        from app.services.rebalancer_gates import is_rebalancer_gated
+        from app.services.rebalance.rebalancer_gates import is_rebalancer_gated
         # Use a bot_id unlikely to be set by prior tests
         assert is_rebalancer_gated(98765) is False
 
     def test_is_rebalancer_gated_true_when_added(self):
-        import app.services.rebalancer_gates as mod
-        from app.services.rebalancer_gates import is_rebalancer_gated
+        import app.services.rebalance.rebalancer_gates as mod
+        from app.services.rebalance.rebalancer_gates import is_rebalancer_gated
         mod._gated_bots.add(99)
         try:
             assert is_rebalancer_gated(99) is True
@@ -27,12 +27,12 @@ class TestRebalancerFlags:
             mod._gated_bots.discard(99)
 
     def test_is_rebalancer_bot_overweight_false_by_default(self):
-        from app.services.rebalancer_gates import is_rebalancer_bot_overweight
+        from app.services.rebalance.rebalancer_gates import is_rebalancer_bot_overweight
         assert is_rebalancer_bot_overweight(98765) is False
 
     def test_is_rebalancer_bot_overweight_true_when_added(self):
-        import app.services.rebalancer_gates as mod
-        from app.services.rebalancer_gates import is_rebalancer_bot_overweight
+        import app.services.rebalance.rebalancer_gates as mod
+        from app.services.rebalance.rebalancer_gates import is_rebalancer_bot_overweight
         mod._overweight_bots.add(77)
         try:
             assert is_rebalancer_bot_overweight(77) is True
@@ -51,10 +51,10 @@ class TestGetBotRebalancerGroup:
     @pytest.mark.asyncio
     async def test_fetches_from_db_on_cache_miss(self, db_session):
         """Happy path: DB query runs on cache miss."""
-        import app.services.rebalancer_gates as mod
+        import app.services.rebalance.rebalancer_gates as mod
         mod._group_cache.clear()
 
-        from app.services.rebalancer_gates import get_bot_rebalancer_group
+        from app.services.rebalance.rebalancer_gates import get_bot_rebalancer_group
 
         # Mock the DB query path: return a fake group
         fake_group = MagicMock()
@@ -73,13 +73,13 @@ class TestGetBotRebalancerGroup:
     async def test_returns_cached_when_fresh(self, db_session):
         """Edge case: cached value returned without DB hit."""
         import time
-        import app.services.rebalancer_gates as mod
+        import app.services.rebalance.rebalancer_gates as mod
         mod._group_cache.clear()
 
         cached_group = MagicMock()
         mod._group_cache[(42, "USD")] = (cached_group, time.monotonic())
 
-        from app.services.rebalancer_gates import get_bot_rebalancer_group
+        from app.services.rebalance.rebalancer_gates import get_bot_rebalancer_group
         db = MagicMock()
         db.execute = AsyncMock(side_effect=RuntimeError("should not be called"))
 
@@ -90,7 +90,7 @@ class TestGetBotRebalancerGroup:
     @pytest.mark.asyncio
     async def test_refetches_when_cache_expired(self, db_session):
         """Edge case: expired cache triggers re-fetch."""
-        import app.services.rebalancer_gates as mod
+        import app.services.rebalance.rebalancer_gates as mod
         mod._group_cache.clear()
 
         # Seed with a very old cache entry
@@ -103,7 +103,7 @@ class TestGetBotRebalancerGroup:
         db = MagicMock()
         db.execute = AsyncMock(return_value=mock_result)
 
-        from app.services.rebalancer_gates import get_bot_rebalancer_group
+        from app.services.rebalance.rebalancer_gates import get_bot_rebalancer_group
         result = await get_bot_rebalancer_group(db, 42, "USD")
         assert result is fresh_group
 
@@ -114,7 +114,7 @@ class TestClearFlushesGroupCache:
 
     @pytest.mark.asyncio
     async def test_flushes_only_target_accounts_group_cache(self):
-        import app.services.rebalancer_gates as mod
+        import app.services.rebalance.rebalancer_gates as mod
         mod._group_cache.clear()
         mod._group_cache[(42, "USD")] = ("group42", 123.0)
         mod._group_cache[(99, "USD")] = ("group99", 123.0)  # other account — must remain
@@ -141,18 +141,18 @@ class TestBotOverweightActualPct:
         return bot
 
     def test_converts_utilization_by_budget_share(self):
-        from app.services.rebalancer_gates import bot_overweight_actual_pct
+        from app.services.rebalance.rebalancer_gates import bot_overweight_actual_pct
         # 80% of a 25%-of-account sleeve = 20% of the account
         assert bot_overweight_actual_pct(self._bot(25.0), 80.0) == pytest.approx(20.0)
 
     def test_unknown_utilization_is_none(self):
         """None in → None out: unknown must soft fail-open, never gate."""
-        from app.services.rebalancer_gates import bot_overweight_actual_pct
+        from app.services.rebalance.rebalancer_gates import bot_overweight_actual_pct
         assert bot_overweight_actual_pct(self._bot(25.0), None) is None
 
     def test_no_budget_percentage_is_not_computable(self):
         """Without a budget share the account-share is 0 (never gates) — the
         standard-scanner semantics, now also used by the bull-flag path."""
-        from app.services.rebalancer_gates import bot_overweight_actual_pct
+        from app.services.rebalance.rebalancer_gates import bot_overweight_actual_pct
         assert bot_overweight_actual_pct(self._bot(0), 80.0) == 0.0
         assert bot_overweight_actual_pct(self._bot(None), 80.0) == 0.0

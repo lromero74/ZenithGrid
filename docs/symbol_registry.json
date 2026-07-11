@@ -3465,7 +3465,7 @@
       "subsystem"
     ]
   },
-  "backend/app/services/rebalance_monitor.py": {
+  "backend/app/services/rebalance/rebalance_monitor.py": {
     "classes": {
       "RebalanceMonitor": [
         "__init__",
@@ -3488,7 +3488,7 @@
       "set_account_gate_data"
     ]
   },
-  "backend/app/services/rebalance_planning.py": {
+  "backend/app/services/rebalance/rebalance_planning.py": {
     "classes": {},
     "functions": [
       "_get_trade_params",
@@ -3504,7 +3504,7 @@
       "sum_locked_base_amounts"
     ]
   },
-  "backend/app/services/rebalance_service.py": {
+  "backend/app/services/rebalance/rebalance_service.py": {
     "classes": {},
     "functions": [
       "_compute_live_balances",
@@ -3516,7 +3516,7 @@
       "get_public_prices"
     ]
   },
-  "backend/app/services/rebalancer_gates.py": {
+  "backend/app/services/rebalance/rebalancer_gates.py": {
     "classes": {},
     "functions": [
       "bot_overweight_actual_pct",

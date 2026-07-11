@@ -53,7 +53,7 @@ def register_jobs(startup_time: datetime, scheduler: AsyncIOScheduler = schedule
         replace_existing=True,
     )
 
-    from app.services.rebalance_monitor import rebalance_monitor
+    from app.services.rebalance.rebalance_monitor import rebalance_monitor
     scheduler.add_job(
         rebalance_monitor.run_once,
         IntervalTrigger(seconds=30),
