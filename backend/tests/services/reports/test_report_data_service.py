@@ -1,5 +1,5 @@
 """
-Tests for backend/app/services/report_data_service.py
+Tests for backend/app/services/reports/report_data_service.py
 
 Covers:
 - gather_report_data: main aggregation (positions, transfers, goals)
@@ -16,7 +16,7 @@ from app.models import (
     Account, AccountTransfer, AccountValueSnapshot, Bot, GoalProgressSnapshot,
     Position, Report, ReportGoal, User,
 )
-from app.services.report_data_service import (
+from app.services.reports.report_data_service import (
     gather_report_data,
     get_prior_period_data,
     compute_goal_progress,
@@ -741,7 +741,7 @@ class TestComputeGoalProgress:
         goal = _make_goal(target_type="balance", target_value=10000.0)
         # Goal: start_date=2024-01-01, target_date=2026-01-01 (2 years)
         # Mock utcnow to mid-point (50% time elapsed)
-        with patch("app.services.report_data_service.utcnow", return_value=datetime(2025, 1, 1)):
+        with patch("app.services.reports.report_data_service.utcnow", return_value=datetime(2025, 1, 1)):
             result = await compute_goal_progress(
                 db_session, goal,
                 current_usd=6000.0, current_btc=0.1,

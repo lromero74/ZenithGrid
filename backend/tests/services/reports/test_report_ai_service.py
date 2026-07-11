@@ -4,7 +4,7 @@ Tests for report_ai_service — AI summary generation with provider fallback.
 import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from app.services.report_ai_service import (
+from app.services.reports.report_ai_service import (
     generate_report_summary,
     _build_summary_prompt,
     _call_ai,

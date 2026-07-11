@@ -28,7 +28,7 @@ from app.models import (
     User,
 )
 
-from app.services.report_schedule_timing import (
+from app.services.reports.report_schedule_timing import (
     compute_next_run_flexible,
     compute_period_bounds_flexible,
     _compute_next_run_legacy,
@@ -255,12 +255,12 @@ async def generate_report_for_schedule(
             generation so the row that was returned to the client becomes the
             finished report. The row is flipped to ``generation_status='complete'``.
     """
-    from app.services.report_ai_service import generate_report_summary
-    from app.services.report_data_service import (
+    from app.services.reports.report_ai_service import generate_report_summary
+    from app.services.reports.report_data_service import (
         gather_report_data,
         get_prior_period_data,
     )
-    from app.services.report_generator_service import (
+    from app.services.reports.report_generator_service import (
         BuildReportHtmlParams,
         build_report_html,
         generate_pdf,
@@ -411,7 +411,7 @@ async def generate_report_for_schedule(
         if save and schedule.id and (
             schedule.retention_count is not None or schedule.retention_days is not None
         ):
-            from app.services.report_schedule_service import apply_retention
+            from app.services.reports.report_schedule_service import apply_retention
             deleted = await apply_retention(schedule, db)
             if deleted:
                 logger.info(
@@ -567,7 +567,7 @@ async def _deliver_report(params: DeliverReportParams) -> tuple[bool, str | None
 
     from app.services.brand_service import get_brand
     from app.services.email_service import send_report_email
-    from app.services.report_generator_service import BuildReportHtmlParams, build_report_html
+    from app.services.reports.report_generator_service import BuildReportHtmlParams, build_report_html
 
     b = get_brand()
 

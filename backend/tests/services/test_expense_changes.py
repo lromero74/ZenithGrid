@@ -2,8 +2,8 @@
 
 import pytest
 
-from app.services.report_scheduler import _compute_expense_changes
-from app.services.report_generator_service.expense_sections import (
+from app.services.reports.report_scheduler import _compute_expense_changes
+from app.services.reports.report_generator_service.expense_sections import (
     _build_expense_changes_html,
 )
 

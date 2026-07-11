@@ -1,5 +1,5 @@
 """
-Tests for backend/app/services/report_schedule_service.py
+Tests for backend/app/services/reports/report_schedule_service.py
 
 Covers:
 - compute_next_run_for_new_schedule: datetime computation from body params
@@ -15,7 +15,7 @@ import pytest
 
 from app.exceptions import NotFoundError, ValidationError
 from app.models import ReportGoal, ReportSchedule, User
-from app.services.report_schedule_service import (
+from app.services.reports.report_schedule_service import (
     compute_next_run_for_new_schedule,
     create_schedule_record,
     update_schedule_record,
@@ -73,7 +73,7 @@ class TestComputeNextRunForNewSchedule:
         body = _make_body(schedule_type="daily", schedule_days=None)
 
         with patch(
-            "app.services.report_schedule_service.compute_next_run_flexible",
+            "app.services.reports.report_schedule_service.compute_next_run_flexible",
             return_value=datetime(2026, 3, 1, 8, 0, 0),
         ):
             result = compute_next_run_for_new_schedule(body)
@@ -86,7 +86,7 @@ class TestComputeNextRunForNewSchedule:
         body = _make_body(schedule_type="weekly", schedule_days=[0, 4])  # Mon, Fri
 
         with patch(
-            "app.services.report_schedule_service.compute_next_run_flexible",
+            "app.services.reports.report_schedule_service.compute_next_run_flexible",
             return_value=datetime(2026, 3, 2, 0, 0, 0),
         ) as mock_compute:
             compute_next_run_for_new_schedule(body)
@@ -106,7 +106,7 @@ class TestComputeNextRunForNewSchedule:
         )
 
         with patch(
-            "app.services.report_schedule_service.compute_next_run_flexible",
+            "app.services.reports.report_schedule_service.compute_next_run_flexible",
             return_value=datetime(2026, 4, 1, 0, 0, 0),
         ) as mock_compute:
             compute_next_run_for_new_schedule(body)
@@ -125,7 +125,7 @@ class TestComputeNextRunForNewSchedule:
         )
 
         with patch(
-            "app.services.report_schedule_service.compute_next_run_flexible",
+            "app.services.reports.report_schedule_service.compute_next_run_flexible",
             return_value=datetime(2026, 3, 1, 0, 0, 0),
         ) as mock_compute:
             compute_next_run_for_new_schedule(body)
@@ -171,10 +171,10 @@ class TestCreateScheduleRecord:
         body = _make_body(goal_ids=[goal.id])
 
         with patch(
-            "app.services.report_schedule_service.compute_next_run_flexible",
+            "app.services.reports.report_schedule_service.compute_next_run_flexible",
             return_value=datetime(2026, 3, 5, 0, 0, 0),
         ), patch(
-            "app.services.report_schedule_service.build_periodicity_label",
+            "app.services.reports.report_schedule_service.build_periodicity_label",
             return_value="Weekly on Mon",
         ):
             result = await create_schedule_record(db_session, user.id, body)
@@ -200,10 +200,10 @@ class TestCreateScheduleRecord:
         body = _make_body(goal_ids=[99999])
 
         with patch(
-            "app.services.report_schedule_service.compute_next_run_flexible",
+            "app.services.reports.report_schedule_service.compute_next_run_flexible",
             return_value=datetime(2026, 3, 5, 0, 0, 0),
         ), patch(
-            "app.services.report_schedule_service.build_periodicity_label",
+            "app.services.reports.report_schedule_service.build_periodicity_label",
             return_value="Weekly",
         ):
             with pytest.raises(ValidationError, match="Invalid goal IDs"):
@@ -224,10 +224,10 @@ class TestCreateScheduleRecord:
         body = _make_body(goal_ids=[])
 
         with patch(
-            "app.services.report_schedule_service.compute_next_run_flexible",
+            "app.services.reports.report_schedule_service.compute_next_run_flexible",
             return_value=datetime(2026, 3, 5, 0, 0, 0),
         ), patch(
-            "app.services.report_schedule_service.build_periodicity_label",
+            "app.services.reports.report_schedule_service.build_periodicity_label",
             return_value="Daily",
         ):
             result = await create_schedule_record(db_session, user.id, body)
@@ -250,10 +250,10 @@ class TestCreateScheduleRecord:
         body = _make_body(goal_ids=[], periodicity="Custom Label")
 
         with patch(
-            "app.services.report_schedule_service.compute_next_run_flexible",
+            "app.services.reports.report_schedule_service.compute_next_run_flexible",
             return_value=datetime(2026, 3, 5, 0, 0, 0),
         ), patch(
-            "app.services.report_schedule_service.build_periodicity_label",
+            "app.services.reports.report_schedule_service.build_periodicity_label",
             return_value="Should Not Use This",
         ):
             result = await create_schedule_record(db_session, user.id, body)
@@ -281,10 +281,10 @@ class TestCreateScheduleRecord:
         body = _make_body(goal_ids=[], recipients=[r1, r2])
 
         with patch(
-            "app.services.report_schedule_service.compute_next_run_flexible",
+            "app.services.reports.report_schedule_service.compute_next_run_flexible",
             return_value=datetime(2026, 3, 5, 0, 0, 0),
         ), patch(
-            "app.services.report_schedule_service.build_periodicity_label",
+            "app.services.reports.report_schedule_service.build_periodicity_label",
             return_value="Daily",
         ):
             result = await create_schedule_record(db_session, user.id, body)
@@ -377,10 +377,10 @@ class TestUpdateScheduleRecord:
         body.model_dump.return_value = {"schedule_type": "weekly"}
 
         with patch(
-            "app.services.report_schedule_service.build_periodicity_label",
+            "app.services.reports.report_schedule_service.build_periodicity_label",
             return_value="Weekly on Mon",
         ), patch(
-            "app.services.report_schedule_service.compute_next_run_flexible",
+            "app.services.reports.report_schedule_service.compute_next_run_flexible",
             return_value=datetime(2026, 3, 8, 0, 0, 0),
         ):
             result = await update_schedule_record(db_session, user.id, schedule.id, body)
@@ -482,7 +482,7 @@ class TestApplyRetention:
     @pytest.mark.asyncio
     async def test_no_retention_keeps_all(self):
         """Both limits null — no deletion."""
-        from app.services.report_schedule_service import apply_retention
+        from app.services.reports.report_schedule_service import apply_retention
         schedule = self._make_schedule()
         db = AsyncMock()
         deleted = await apply_retention(schedule, db)
@@ -492,7 +492,7 @@ class TestApplyRetention:
     @pytest.mark.asyncio
     async def test_count_only_keeps_last_n(self):
         """retention_count=2 with 5 reports — oldest 3 deleted."""
-        from app.services.report_schedule_service import apply_retention
+        from app.services.reports.report_schedule_service import apply_retention
 
         schedule = self._make_schedule(retention_count=2)
         reports = [self._make_report(i, days_old=50 - i * 5) for i in range(5)]
@@ -512,7 +512,7 @@ class TestApplyRetention:
     @pytest.mark.asyncio
     async def test_count_only_no_excess(self):
         """retention_count=10 with 3 reports — nothing deleted."""
-        from app.services.report_schedule_service import apply_retention
+        from app.services.reports.report_schedule_service import apply_retention
 
         schedule = self._make_schedule(retention_count=10)
         reports = [self._make_report(i, days_old=10 - i) for i in range(3)]
@@ -528,7 +528,7 @@ class TestApplyRetention:
     @pytest.mark.asyncio
     async def test_days_only_deletes_old(self):
         """retention_days=30 — reports older than 30 days deleted."""
-        from app.services.report_schedule_service import apply_retention
+        from app.services.reports.report_schedule_service import apply_retention
 
         schedule = self._make_schedule(retention_days=30)
         reports = [
@@ -549,7 +549,7 @@ class TestApplyRetention:
     @pytest.mark.asyncio
     async def test_both_limits_and_logic(self):
         """Both limits set: delete only when BOTH are exceeded (more permissive)."""
-        from app.services.report_schedule_service import apply_retention
+        from app.services.reports.report_schedule_service import apply_retention
 
         # retention_count=3, retention_days=10
         # Report that exceeds count but NOT age should be kept
@@ -578,7 +578,7 @@ class TestApplyRetention:
     @pytest.mark.asyncio
     async def test_empty_reports_no_error(self):
         """Edge case: no reports at all — no crash, 0 deleted."""
-        from app.services.report_schedule_service import apply_retention
+        from app.services.reports.report_schedule_service import apply_retention
         schedule = self._make_schedule(retention_count=5)
         db = AsyncMock()
         mock_result = MagicMock()

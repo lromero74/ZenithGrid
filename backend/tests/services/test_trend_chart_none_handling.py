@@ -11,7 +11,7 @@ Tests cover:
 - Failure case: uses last real data point for on_track, not projected endpoint
 """
 
-from app.services.report_generator_service.html_charts import (
+from app.services.reports.report_generator_service.html_charts import (
     _build_trend_chart_svg,
 )
 
@@ -167,7 +167,7 @@ class TestTrendChartPngNoneHandling:
 
     def test_target_endpoint_with_none_does_not_crash(self):
         """Edge case: PNG renderer handles None current_value."""
-        from app.services.report_generator_service.chart_renderer import (
+        from app.services.reports.report_generator_service.chart_renderer import (
             _render_trend_chart_png,
         )
         points = [
@@ -191,7 +191,7 @@ class TestTrendChartPdfNoneHandling:
 
     def test_target_endpoint_with_none_does_not_crash(self):
         """Edge case: PDF renderer handles None current_value."""
-        from app.services.report_generator_service.pdf_generator import (
+        from app.services.reports.report_generator_service.pdf_generator import (
             _render_pdf_trend_chart,
         )
         from fpdf import FPDF
@@ -213,7 +213,7 @@ class TestTrendChartPdfNoneHandling:
 
     def test_all_none_actual_returns_early(self):
         """Edge case: all None actual values doesn't crash PDF."""
-        from app.services.report_generator_service.pdf_generator import (
+        from app.services.reports.report_generator_service.pdf_generator import (
             _render_pdf_trend_chart,
         )
         from fpdf import FPDF

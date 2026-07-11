@@ -117,7 +117,7 @@ def register_jobs(startup_time: datetime, scheduler: AsyncIOScheduler = schedule
         next_run_time=startup_time + timedelta(seconds=30),
     )
 
-    from app.services.report_scheduler import run_report_scheduler_once
+    from app.services.reports.report_scheduler import run_report_scheduler_once
     scheduler.add_job(
         run_report_scheduler_once,
         IntervalTrigger(minutes=15),

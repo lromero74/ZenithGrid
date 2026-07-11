@@ -1,5 +1,5 @@
 """
-Tests for backend/app/services/report_scheduler.py
+Tests for backend/app/services/reports/report_scheduler.py
 
 Covers:
 - compute_next_run_flexible: next-run calculation for all schedule types
@@ -23,8 +23,8 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.models import (
     ReportGoal, ReportSchedule, ReportScheduleGoal, User,
 )
-from app.services.report_scheduler import _fetch_schedule_goals, _normalize_recipient
-from app.services.report_schedule_timing import (
+from app.services.reports.report_scheduler import _fetch_schedule_goals, _normalize_recipient
+from app.services.reports.report_schedule_timing import (
     compute_next_run_flexible,
     compute_period_bounds_flexible,
     compute_next_run_at,
@@ -786,7 +786,7 @@ class TestDeliverReport:
     @pytest.mark.asyncio
     async def test_happy_path_sends_email(self):
         """Happy path: sends email to recipients and returns True."""
-        from app.services.report_scheduler import _deliver_report, DeliverReportParams
+        from app.services.reports.report_scheduler import _deliver_report, DeliverReportParams
 
         report = MagicMock()
         report.period_end = datetime(2026, 3, 15)
@@ -795,7 +795,8 @@ class TestDeliverReport:
         mock_brand = {"shortName": "TestBot", "colors": {"primary": "#123456"}}
         with patch("app.services.brand_service.get_brand", return_value=mock_brand), \
                 patch("app.services.email_service.send_report_email", return_value=True) as mock_send, \
-                patch("app.services.report_generator_service.build_report_html", return_value="<html>test</html>"):
+                patch("app.services.reports.report_generator_service.build_report_html",
+                      return_value="<html>test</html>"):
             result = await _deliver_report(DeliverReportParams(
                 report=report,
                 recipients=[{"email": "a@b.com", "color_scheme": "dark"}],
@@ -815,7 +816,7 @@ class TestDeliverReport:
     @pytest.mark.asyncio
     async def test_empty_recipients_returns_false(self):
         """Edge case: empty recipients list returns (False, reason) immediately."""
-        from app.services.report_scheduler import _deliver_report, DeliverReportParams
+        from app.services.reports.report_scheduler import _deliver_report, DeliverReportParams
 
         report = MagicMock()
         report.period_end = datetime(2026, 3, 15)
@@ -838,7 +839,7 @@ class TestDeliverReport:
         """Failure: a propagated SES ClientError is captured as the real
         delivery error (code + message), not a generic string."""
         from botocore.exceptions import ClientError
-        from app.services.report_scheduler import _deliver_report, DeliverReportParams
+        from app.services.reports.report_scheduler import _deliver_report, DeliverReportParams
 
         report = MagicMock()
         report.period_end = datetime(2026, 3, 15)
@@ -851,7 +852,7 @@ class TestDeliverReport:
         mock_brand = {"shortName": "TestBot", "colors": {"primary": "#123456"}}
         with patch("app.services.brand_service.get_brand", return_value=mock_brand), \
                 patch("app.services.email_service.send_report_email", side_effect=client_error), \
-                patch("app.services.report_generator_service.build_report_html", return_value="<html>x</html>"):
+                patch("app.services.reports.report_generator_service.build_report_html", return_value="<html>x</html>"):
             any_sent, error = await _deliver_report(DeliverReportParams(
                 report=report,
                 recipients=[{"email": "a@b.com", "color_scheme": "dark"}],

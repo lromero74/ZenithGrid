@@ -360,7 +360,7 @@ class TestListExpenseItemsAccess:
     @pytest.mark.asyncio
     async def test_owner_can_list_expenses(self, db_session):
         """Goal owner can list expense items."""
-        from app.services.report_access import get_accessible_goal
+        from app.services.reports.report_access import get_accessible_goal
 
         owner = await _make_user(db_session, "owner_exp_lst@example.com")
         goal = await _make_goal(db_session, owner)
@@ -372,7 +372,7 @@ class TestListExpenseItemsAccess:
     @pytest.mark.asyncio
     async def test_observer_can_list_expenses_on_shared_account(self, db_session):
         """Observer can fetch expense goal when they have membership on owner's account."""
-        from app.services.report_access import get_accessible_goal
+        from app.services.reports.report_access import get_accessible_goal
 
         owner = await _make_user(db_session, "owner_exp_obs@example.com")
         observer = await _make_user(db_session, "observer_exp_obs@example.com")
@@ -388,7 +388,7 @@ class TestListExpenseItemsAccess:
     async def test_stranger_cannot_access_goal(self, db_session):
         """User with no membership gets 404 on another user's goal."""
         from fastapi import HTTPException
-        from app.services.report_access import get_accessible_goal
+        from app.services.reports.report_access import get_accessible_goal
 
         owner = await _make_user(db_session, "owner_exp_str@example.com")
         stranger = await _make_user(db_session, "stranger_exp_str@example.com")
