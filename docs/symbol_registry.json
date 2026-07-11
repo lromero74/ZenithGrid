@@ -3250,6 +3250,10 @@
         "check_single_position_limit_order"
       ]
     },
+    "functions": []
+  },
+  "backend/app/services/monitors/limit_order_snapshot.py": {
+    "classes": {},
     "functions": [
       "_apply_polled_limit_order",
       "_check_all_pending_limit_orders_scoped",
@@ -3405,6 +3409,14 @@
       "resolve_btc_usd_price"
     ]
   },
+  "backend/app/services/portfolio_aggregate_service.py": {
+    "classes": {},
+    "functions": [
+      "_merge_account_portfolios",
+      "get_account_balances",
+      "get_account_portfolio_data"
+    ]
+  },
   "backend/app/services/portfolio_calculations.py": {
     "classes": {},
     "functions": [
@@ -3428,19 +3440,21 @@
       "update_task_progress"
     ]
   },
-  "backend/app/services/portfolio_service.py": {
+  "backend/app/services/portfolio_fetch_service.py": {
     "classes": {},
     "functions": [
       "_get_paper_portfolio",
-      "_merge_account_portfolios",
+      "get_cex_portfolio",
+      "get_dex_portfolio",
+      "get_generic_cex_portfolio"
+    ]
+  },
+  "backend/app/services/portfolio_service.py": {
+    "classes": {},
+    "functions": [
       "_query_closed_pnl",
       "available_from_wallet",
-      "get_account_balances",
-      "get_account_portfolio_data",
-      "get_cex_portfolio",
       "get_coinbase_from_db",
-      "get_dex_portfolio",
-      "get_generic_cex_portfolio",
       "get_user_paper_account"
     ]
   },
