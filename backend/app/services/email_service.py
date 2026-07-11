@@ -709,7 +709,7 @@ def send_speculative_calibration_email(
     """Send the calibration alert email.
 
     `analysis` is the dict returned by
-    app.services.speculative_bucket_service.analyze_speculative_calibration.
+    app.services.speculative.speculative_bucket_service.analyze_speculative_calibration.
 
     `proposal` / `apply_url` are Phase 1 auto-calibration extras. When
     `proposal is None` the email body is byte-identical to the

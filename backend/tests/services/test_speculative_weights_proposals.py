@@ -21,8 +21,8 @@ from sqlalchemy import select
 
 from app.indicators.speculative_signals import DEFAULT_WEIGHTS
 from app.models import Account, Bot, SpeculativeWeightsProposal, User
-from app.services import speculative_calibration_monitor as monitor
-from app.services.speculative_weights_cache import invalidate_weights_cache
+from app.services.speculative import speculative_calibration_monitor as monitor
+from app.services.speculative.speculative_weights_cache import invalidate_weights_cache
 
 
 @pytest.fixture(autouse=True)
@@ -200,7 +200,7 @@ class TestProposalCreation:
         await db_session.flush()
 
         # Invalidate cache so the monitor query sees the applied row.
-        from app.services.speculative_weights_cache import invalidate_weights_cache
+        from app.services.speculative.speculative_weights_cache import invalidate_weights_cache
         invalidate_weights_cache()
 
         with patch.object(

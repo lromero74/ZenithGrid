@@ -1,5 +1,5 @@
 """
-Tests for app.services.speculative_weights_cache.
+Tests for app.services.speculative.speculative_weights_cache.
 
 Resolves a user's currently-effective scorer weights. Falls back through:
   in-process cache → latest applied proposal → DEFAULT_WEIGHTS.
@@ -12,7 +12,7 @@ import pytest
 
 from app.indicators.speculative_signals import DEFAULT_WEIGHTS
 from app.models import SpeculativeWeightsProposal, User
-from app.services.speculative_weights_cache import (
+from app.services.speculative.speculative_weights_cache import (
     get_effective_weights,
     invalidate_weights_cache,
 )
@@ -157,7 +157,7 @@ class TestParseWeights:
     same int-valued dict so the scorer sees consistent types."""
 
     def test_parses_dict_input(self):
-        from app.services.speculative_weights_cache import _parse_weights
+        from app.services.speculative.speculative_weights_cache import _parse_weights
         raw = {"volume_surge": 25, "correlation_break": 10}
         assert _parse_weights(raw) == {"volume_surge": 25, "correlation_break": 10}
 
@@ -165,14 +165,14 @@ class TestParseWeights:
         """SQLite TEXT fallback: the column stores the JSON as a string.
         String values inside the JSON (e.g. from a migration quirk) must
         be coerced to int so the scorer's arithmetic stays pure-int."""
-        from app.services.speculative_weights_cache import _parse_weights
+        from app.services.speculative.speculative_weights_cache import _parse_weights
         raw = '{"volume_surge": "25", "correlation_break": 10}'
         result = _parse_weights(raw)
         assert result == {"volume_surge": 25, "correlation_break": 10}
         assert all(isinstance(v, int) for v in result.values())
 
     def test_none_input_returns_defaults(self):
-        from app.services.speculative_weights_cache import _parse_weights
+        from app.services.speculative.speculative_weights_cache import _parse_weights
         assert _parse_weights(None) == DEFAULT_WEIGHTS
 
 

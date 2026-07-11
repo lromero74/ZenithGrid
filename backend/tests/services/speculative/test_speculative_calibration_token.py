@@ -9,7 +9,7 @@ import pytest
 from jose import jwt
 
 from app.config import settings
-from app.services.speculative_calibration_token import (
+from app.services.speculative.speculative_calibration_token import (
     build_dismiss_url,
     create_dismiss_token,
     decode_dismiss_token,

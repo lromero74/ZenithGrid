@@ -204,7 +204,7 @@ async def _run_new_position_preflight(
     # into a shared cost-basis envelope capped by Account.speculative_allocation_pct.
     # See PRPs/high-risk-doubling-preset.md §Recommended Design §6.
     if bot.strategy_config and str(bot.strategy_config.get("is_speculative", "")).lower() == "true":
-        from app.services.speculative_bucket_service import validate_speculative_entry
+        from app.services.speculative.speculative_bucket_service import validate_speculative_entry
         intended_cost_basis = float(strategy.config.get("base_order_size", 0.0) or 0.0)
         # Use USD aggregate when available; for BTC-quote bots the preflight
         # runs before the quote-conversion step so we pass 0 for btc_usd_price

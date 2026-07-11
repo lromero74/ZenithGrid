@@ -1,5 +1,5 @@
 """
-Tests for backend/app/services/speculative_calibration_monitor.py
+Tests for backend/app/services/speculative/speculative_calibration_monitor.py
 
 The monitor loops once per day and:
 - Finds users with at least one speculative-tagged bot.
@@ -20,7 +20,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from app.models import Account, Bot, User
-from app.services import speculative_calibration_monitor as monitor
+from app.services.speculative import speculative_calibration_monitor as monitor
 
 
 async def _user(db, email="u@t.com"):

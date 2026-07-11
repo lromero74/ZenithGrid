@@ -1,5 +1,5 @@
 """
-Tests for backend/app/services/speculative_bucket_service.py
+Tests for backend/app/services/speculative/speculative_bucket_service.py
 
 Cost-basis accounting for the account-level speculative bucket. Follows
 the query+fixture pattern used in test_budget_calculator.py.
@@ -8,7 +8,7 @@ the query+fixture pattern used in test_budget_calculator.py.
 import pytest
 
 from app.models import Account, Bot, Position, User
-from app.services.speculative_bucket_service import (
+from app.services.speculative.speculative_bucket_service import (
     get_speculative_bucket_info,
     validate_speculative_entry,
 )

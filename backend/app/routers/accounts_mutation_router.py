@@ -309,7 +309,7 @@ async def dismiss_speculative_calibration_alert(
     Only the account owner can dismiss — non-owners hit 404 so shared
     users cannot silence an alert the owner needs to see.
     """
-    from app.services.speculative_calibration_token import decode_dismiss_token
+    from app.services.speculative.speculative_calibration_token import decode_dismiss_token
 
     query = select(Account).where(
         Account.id == account_id, Account.user_id == current_user.id,
@@ -354,10 +354,10 @@ async def apply_speculative_weights_proposal(
     See PRPs/speculative-weights-auto-calibration.md §Task F8.
     """
     from app.models import ProposalStatus, SpeculativeWeightsProposal
-    from app.services.speculative_calibration_apply_token import (
+    from app.services.speculative.speculative_calibration_apply_token import (
         decode_apply_proposal_token,
     )
-    from app.services.speculative_weights_cache import invalidate_weights_cache
+    from app.services.speculative.speculative_weights_cache import invalidate_weights_cache
 
     # Ownership check — same 404-on-foreign-account pattern as dismiss.
     query = select(Account).where(

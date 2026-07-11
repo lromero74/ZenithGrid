@@ -1,5 +1,5 @@
 """
-Tests for app.services.speculative_calibration_apply_token.
+Tests for app.services.speculative.speculative_calibration_apply_token.
 """
 
 from datetime import timedelta
@@ -8,7 +8,7 @@ from app.utils.timeutil import utcnow
 from jose import jwt
 
 from app.config import settings
-from app.services.speculative_calibration_apply_token import (
+from app.services.speculative.speculative_calibration_apply_token import (
     build_apply_proposal_url,
     create_apply_proposal_token,
     decode_apply_proposal_token,

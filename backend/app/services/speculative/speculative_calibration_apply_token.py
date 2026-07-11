@@ -20,7 +20,7 @@ from urllib.parse import quote
 from jose import JWTError, jwt
 
 from app.config import settings
-from app.services.speculative_calibration_token import (
+from app.services.speculative.speculative_calibration_token import (
     CALIBRATION_EMAIL_LINK_TTL_DAYS,
 )
 

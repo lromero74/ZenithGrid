@@ -111,7 +111,7 @@ class TestSpeculativePreflight:
             _patch_preflight_baseline(stack)
             spec_validator = stack.enter_context(
                 patch(
-                    "app.services.speculative_bucket_service.validate_speculative_entry",
+                    "app.services.speculative.speculative_bucket_service.validate_speculative_entry",
                     new_callable=AsyncMock,
                     return_value=(True, ""),
                 )
@@ -137,7 +137,7 @@ class TestSpeculativePreflight:
             _patch_preflight_baseline(stack)
             spec_validator = stack.enter_context(
                 patch(
-                    "app.services.speculative_bucket_service.validate_speculative_entry",
+                    "app.services.speculative.speculative_bucket_service.validate_speculative_entry",
                     new_callable=AsyncMock,
                     return_value=(True, ""),
                 )
@@ -163,7 +163,7 @@ class TestSpeculativePreflight:
             _patch_preflight_baseline(stack)
             stack.enter_context(
                 patch(
-                    "app.services.speculative_bucket_service.validate_speculative_entry",
+                    "app.services.speculative.speculative_bucket_service.validate_speculative_entry",
                     new_callable=AsyncMock,
                     return_value=(False, "Speculative bucket full: need $100 but only $20 available"),
                 )
@@ -188,7 +188,7 @@ class TestSpeculativePreflight:
             _patch_preflight_baseline(stack)
             stack.enter_context(
                 patch(
-                    "app.services.speculative_bucket_service.validate_speculative_entry",
+                    "app.services.speculative.speculative_bucket_service.validate_speculative_entry",
                     new_callable=AsyncMock,
                     return_value=(False, "Speculative bucket not configured for this account"),
                 )
@@ -212,7 +212,7 @@ class TestSpeculativePreflight:
             _patch_preflight_baseline(stack)
             spec_validator = stack.enter_context(
                 patch(
-                    "app.services.speculative_bucket_service.validate_speculative_entry",
+                    "app.services.speculative.speculative_bucket_service.validate_speculative_entry",
                     new_callable=AsyncMock,
                     return_value=(True, ""),
                 )
