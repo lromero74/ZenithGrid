@@ -5,6 +5,15 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.33.37] - 2026-07-11
+
+### Fixed
+- **Multi-bot monitor now warms the shared candle cache once per cycle before fan-out.** Due bots collect a deduped candle plan up front, so common timeframes are fetched once and reused across every bot task.
+- **Fast scanners stretch further when the machine has room.** The fair new-entry slice now scales with pair concurrency for short-timeframe bots, increasing breadth without sacrificing the throttle guardrails.
+
+### Changed
+- **Monitor cycle logs now include scan breadth and cache reuse.** Each cycle reports bots scanned, pairs requested versus processed, deferred pairs, and candle cache hits, misses, fresh fills, and slice reuse.
+
 ## [v3.33.36] - 2026-07-11
 
 ### Fixed
