@@ -5,6 +5,14 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.33.39] - 2026-07-11
+
+### Added
+- **Monitor cycles now prime a reusable market snapshot per product.** Once the shared candle warm-up finishes, the monitor caches the exact candles and current price for each product so pair scans can reuse them without repeating candle assembly inside the pair timeout.
+
+### Changed
+- **Pair processing prefers the cycle snapshot before falling back to fresh candle fetches.** That trims more work out of the 120s pair budget and helps the scanner cover more candidates before timeouts cut it short.
+
 ## [v3.33.38] - 2026-07-11
 
 ### Added

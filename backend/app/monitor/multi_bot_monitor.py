@@ -175,6 +175,8 @@ class MultiBotMonitor(CandleCacheMixin, ScannablePairsMixin, BotRunnerMixin):
         self._monitor_cycle_metrics: Dict[str, int] = self._empty_monitor_cycle_metrics()
         self._last_monitor_cycle_summary: Dict[str, Any] = {}
         self._last_monitor_cycle_finished_at: Optional[str] = None
+        # Per-cycle snapshot of prefetched candle bundles keyed by product_id.
+        self._cycle_market_data_cache: Dict[str, Dict[str, Any]] = {}
 
     def cleanup_caches(self) -> dict:
         """Evict expired/stale entries from all in-memory caches. Returns counts."""
@@ -661,6 +663,7 @@ class MultiBotMonitor(CandleCacheMixin, ScannablePairsMixin, BotRunnerMixin):
             logger.debug("Skipping candle warm-up: no exchange client available")
             return
 
+        self._cycle_market_data_cache = {}
         warmup_concurrency = max(1, min(8, self._pair_concurrency * 2))
         warmup_semaphore = asyncio.Semaphore(warmup_concurrency)
         requests = list(warmup_requests.items())
@@ -687,6 +690,62 @@ class MultiBotMonitor(CandleCacheMixin, ScannablePairsMixin, BotRunnerMixin):
                 _warm_request(product_id, granularity, lookback)
                 for (product_id, granularity), lookback in requests
             ], return_exceptions=True)
+            product_requests: Dict[str, List[tuple[str, int]]] = {}
+            for (product_id, granularity), lookback in requests:
+                product_requests.setdefault(product_id, []).append((granularity, lookback))
+
+            candle_priority = (
+                "ONE_MINUTE",
+                "THREE_MINUTE",
+                "FIVE_MINUTE",
+                "TEN_MINUTE",
+                "FIFTEEN_MINUTE",
+                "THIRTY_MINUTE",
+                "ONE_HOUR",
+                "TWO_HOUR",
+                "FOUR_HOUR",
+                "SIX_HOUR",
+                "ONE_DAY",
+            )
+            for product_id, granularity_requests in product_requests.items():
+                candles_by_timeframe: Dict[str, Any] = {}
+                current_price = 0.0
+                primary_candles: List[Dict[str, Any]] = []
+                for granularity, _lookback in granularity_requests:
+                    cache_key = f"{product_id}:{granularity}"
+                    cached_entry = self._candle_cache.get(cache_key)
+                    if not cached_entry:
+                        continue
+                    cached_candles = cached_entry[1]
+                    if not cached_candles:
+                        continue
+                    candles_by_timeframe[granularity] = cached_candles
+                    if not primary_candles:
+                        primary_candles = cached_candles
+                for granularity in candle_priority:
+                    tf_candles = candles_by_timeframe.get(granularity)
+                    if not tf_candles:
+                        continue
+                    last = tf_candles[-1]
+                    try:
+                        if isinstance(last, dict):
+                            current_price = float(last.get("close", 0) or 0)
+                        elif len(last) > 4:
+                            current_price = float(last[4])
+                    except (TypeError, ValueError, IndexError):
+                        current_price = 0.0
+                    if current_price > 0:
+                        break
+                if candles_by_timeframe:
+                    self._cycle_market_data_cache[product_id] = {
+                        "current_price": current_price,
+                        "candles": primary_candles or next(iter(candles_by_timeframe.values())),
+                        "candles_by_timeframe": candles_by_timeframe,
+                    }
+            logger.info(
+                "Primed cycle market data for %s product(s)",
+                len(self._cycle_market_data_cache),
+            )
         finally:
             self._current_exchange = previous_exchange
 
