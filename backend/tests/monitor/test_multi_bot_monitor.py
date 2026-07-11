@@ -1296,6 +1296,22 @@ class TestGetStatus:
 
         monitor = MultiBotMonitor()
         monitor.running = True
+        monitor._monitor_cycle_metrics["bots_due"] = 3
+        monitor._monitor_cycle_metrics["pair_scans_requested"] = 42
+        monitor._last_monitor_cycle_summary = {
+            "bots_due": 3,
+            "bots_scanned": 2,
+            "pair_scans_requested": 42,
+            "pair_scans_processed": 18,
+            "pair_scans_deferred": 24,
+            "candle_cache_hits": 9,
+            "candle_cache_misses": 3,
+            "candle_cache_fresh_fetches": 2,
+            "candle_cache_slice_hits": 7,
+            "bots_processed": 2,
+            "finished_at": "2024-01-01T00:00:00Z",
+        }
+        monitor._last_monitor_cycle_finished_at = "2024-01-01T00:00:00Z"
 
         with patch("app.monitor.multi_bot_monitor.async_session_maker") as mock_sm:
             mock_sm.return_value.__aenter__ = AsyncMock(return_value=db_session)
@@ -1303,7 +1319,13 @@ class TestGetStatus:
             result = await monitor.get_status()
 
         assert result["running"] is True
+        assert result["bot_concurrency"] >= 1
+        assert result["pair_concurrency"] >= 1
         assert result["active_bots"] >= 1
+        assert result["cycle_metrics"]["bots_due"] == 3
+        assert result["cycle_metrics"]["pair_scans_requested"] == 42
+        assert result["last_cycle_summary"]["pair_scans_processed"] == 18
+        assert result["last_cycle_finished_at"] == "2024-01-01T00:00:00Z"
         assert any(b["name"] == "StatusBot" for b in result["bots"])
 
     @pytest.mark.asyncio
