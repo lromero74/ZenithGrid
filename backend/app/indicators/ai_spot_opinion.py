@@ -586,7 +586,7 @@ class AISpotOpinionEvaluator:
             from app.indicators.speculative_signals import (
                 score_speculative_setup, summarize_components_for_prompt,
             )
-            from app.services.speculative_weights_cache import (
+            from app.services.speculative.speculative_weights_cache import (
                 get_effective_weights,
             )
             # Resolve this user's calibrated weights — falls back to

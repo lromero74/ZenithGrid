@@ -3825,7 +3825,7 @@
     },
     "functions": []
   },
-  "backend/app/services/speculative_bucket_service.py": {
+  "backend/app/services/speculative/speculative_bucket_service.py": {
     "classes": {},
     "functions": [
       "_build_bucket_warnings",
@@ -3839,7 +3839,7 @@
       "validate_speculative_entry"
     ]
   },
-  "backend/app/services/speculative_calibration_apply_token.py": {
+  "backend/app/services/speculative/speculative_calibration_apply_token.py": {
     "classes": {},
     "functions": [
       "build_apply_proposal_url",
@@ -3847,7 +3847,7 @@
       "decode_apply_proposal_token"
     ]
   },
-  "backend/app/services/speculative_calibration_monitor.py": {
+  "backend/app/services/speculative/speculative_calibration_monitor.py": {
     "classes": {},
     "functions": [
       "_account_for_speculative_user",
@@ -3861,7 +3861,7 @@
       "stop_speculative_calibration_monitor"
     ]
   },
-  "backend/app/services/speculative_calibration_token.py": {
+  "backend/app/services/speculative/speculative_calibration_token.py": {
     "classes": {},
     "functions": [
       "build_dismiss_url",
@@ -3869,7 +3869,7 @@
       "decode_dismiss_token"
     ]
   },
-  "backend/app/services/speculative_weights_cache.py": {
+  "backend/app/services/speculative/speculative_weights_cache.py": {
     "classes": {},
     "functions": [
       "_parse_weights",
@@ -3877,7 +3877,7 @@
       "invalidate_weights_cache"
     ]
   },
-  "backend/app/services/speculative_weights_tuner.py": {
+  "backend/app/services/speculative/speculative_weights_tuner.py": {
     "classes": {},
     "functions": [
       "_integer_round_preserving_sum",

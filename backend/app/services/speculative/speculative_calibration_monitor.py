@@ -40,16 +40,16 @@ from sqlalchemy import select, update
 from app.config import settings
 from app.models import Account, Bot, ProposalStatus, SpeculativeWeightsProposal, User
 from app.services.email_service import send_speculative_calibration_email
-from app.services.speculative_bucket_service import (
+from app.services.speculative.speculative_bucket_service import (
     _speculative_bot_filter,
     analyze_speculative_calibration,
 )
-from app.services.speculative_calibration_apply_token import (
+from app.services.speculative.speculative_calibration_apply_token import (
     build_apply_proposal_url,
 )
-from app.services.speculative_calibration_token import build_dismiss_url
-from app.services.speculative_weights_cache import get_effective_weights
-from app.services.speculative_weights_tuner import (
+from app.services.speculative.speculative_calibration_token import build_dismiss_url
+from app.services.speculative.speculative_weights_cache import get_effective_weights
+from app.services.speculative.speculative_weights_tuner import (
     ALGORITHM_NAME,
     PROPOSAL_MIN_SAMPLE_SIZE,
     propose_weights,

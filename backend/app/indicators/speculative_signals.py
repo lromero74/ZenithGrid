@@ -33,7 +33,7 @@ logger = logging.getLogger(__name__)
 # Default component weights. Used when a user has never applied a
 # calibration proposal. Once a user applies a proposal via the auto-tuner
 # (speculative_weights_auto_calibration feature), their effective weights
-# come from that row via app.services.speculative_weights_cache.
+# come from that row via app.services.speculative.speculative_weights_cache.
 #
 # Sum MUST equal 100 so the returned score is a clean percentage.
 DEFAULT_WEIGHTS: Dict[str, int] = {

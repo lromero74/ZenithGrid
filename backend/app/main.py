@@ -80,7 +80,7 @@ from app.services.position_coin_audit import (
     stop_position_coin_audit_monitor,
 )
 from app.services.monitors.prop_guard_monitor import start_prop_guard_monitor, stop_prop_guard_monitor
-from app.services.speculative_calibration_monitor import (
+from app.services.speculative.speculative_calibration_monitor import (
     start_speculative_calibration_monitor,
     stop_speculative_calibration_monitor,
 )

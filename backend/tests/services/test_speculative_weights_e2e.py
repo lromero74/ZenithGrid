@@ -19,11 +19,11 @@ from app.models import Account, Bot, SpeculativeWeightsProposal, User
 from app.routers.accounts_mutation_router import (
     apply_speculative_weights_proposal,
 )
-from app.services import speculative_calibration_monitor as monitor
-from app.services.speculative_calibration_apply_token import (
+from app.services.speculative import speculative_calibration_monitor as monitor
+from app.services.speculative.speculative_calibration_apply_token import (
     create_apply_proposal_token,
 )
-from app.services.speculative_weights_cache import (
+from app.services.speculative.speculative_weights_cache import (
     get_effective_weights,
     invalidate_weights_cache,
 )

@@ -20,7 +20,7 @@ from app.models import Account, User
 from app.routers.accounts_mutation_router import (
     dismiss_speculative_calibration_alert,
 )
-from app.services.speculative_calibration_token import create_dismiss_token
+from app.services.speculative.speculative_calibration_token import create_dismiss_token
 
 
 @pytest.fixture

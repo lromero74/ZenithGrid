@@ -495,7 +495,7 @@ async def get_speculative_bucket_route(
     """Return the account-level speculative bucket snapshot.
 
     Shape documented in
-    app.services.speculative_bucket_service.get_speculative_bucket_info.
+    app.services.speculative.speculative_bucket_service.get_speculative_bucket_info.
     Scoped to accounts the caller can access (owner + shared members).
     Read-only — no cooldown-timestamp mutation here.
 
@@ -528,7 +528,7 @@ async def get_speculative_bucket_route(
             account_id, e,
         )
 
-    from app.services.speculative_bucket_service import get_speculative_bucket_info
+    from app.services.speculative.speculative_bucket_service import get_speculative_bucket_info
     return await get_speculative_bucket_info(
         db, account_id,
         aggregate_usd_value=aggregate_usd,

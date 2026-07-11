@@ -1,5 +1,5 @@
 """
-Tests for app.services.speculative_weights_tuner.
+Tests for app.services.speculative.speculative_weights_tuner.
 
 The tuner is a pure function. Given current weights + per-component
 outcome stats, it returns proposed new weights that:
@@ -12,7 +12,7 @@ outcome stats, it returns proposed new weights that:
 
 import pytest
 
-from app.services.speculative_weights_tuner import (
+from app.services.speculative.speculative_weights_tuner import (
     MAX_WEIGHT_CHANGE_PER_CYCLE,
     WEIGHT_CEILING,
     WEIGHT_FLOOR,
