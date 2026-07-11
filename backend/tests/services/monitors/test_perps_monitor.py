@@ -1,5 +1,5 @@
 """
-Tests for backend/app/services/perps_monitor.py
+Tests for backend/app/services/monitors/perps_monitor.py
 
 Tests the PerpsMonitor service that syncs open perpetual futures
 positions with exchange state, detects TP/SL bracket fills, and
@@ -9,7 +9,7 @@ updates unrealized PnL.
 import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from app.services.perps_monitor import PerpsMonitor
+from app.services.monitors.perps_monitor import PerpsMonitor
 
 
 # ---------------------------------------------------------------------------
@@ -149,7 +149,7 @@ class TestCheckBracketFill:
     """Tests for PerpsMonitor._check_bracket_fill()."""
 
     @pytest.mark.asyncio
-    @patch('app.services.perps_monitor.ws_manager', create=True)
+    @patch('app.services.monitors.perps_monitor.ws_manager', create=True)
     async def test_tp_filled_closes_long_position(self, mock_ws):
         """Happy path: TP order filled, long position closed with profit."""
         monitor = PerpsMonitor()
@@ -171,7 +171,7 @@ class TestCheckBracketFill:
             sl_order_id="sl-order-1",
         )
 
-        with patch('app.services.perps_monitor.ws_manager', create=True) as mock_ws_mod:
+        with patch('app.services.monitors.perps_monitor.ws_manager', create=True) as mock_ws_mod:
             mock_ws_mod.broadcast = AsyncMock()
             await monitor._check_bracket_fill(db, position, coinbase_client)
 
@@ -190,7 +190,7 @@ class TestCheckBracketFill:
         assert getattr(trade_arg, "trade_type", None) == "sell"
 
     @pytest.mark.asyncio
-    @patch('app.services.perps_monitor.ws_manager', create=True)
+    @patch('app.services.monitors.perps_monitor.ws_manager', create=True)
     async def test_sl_filled_closes_short_position(self, mock_ws):
         """Happy path: SL order filled on short position."""
         monitor = PerpsMonitor()
@@ -214,7 +214,7 @@ class TestCheckBracketFill:
             sl_order_id="sl-order-short",
         )
 
-        with patch('app.services.perps_monitor.ws_manager', create=True) as mock_ws_mod:
+        with patch('app.services.monitors.perps_monitor.ws_manager', create=True) as mock_ws_mod:
             mock_ws_mod.broadcast = AsyncMock()
             await monitor._check_bracket_fill(db, position, coinbase_client)
 

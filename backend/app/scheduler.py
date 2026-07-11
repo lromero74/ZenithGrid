@@ -43,7 +43,7 @@ def register_jobs(startup_time: datetime, scheduler: AsyncIOScheduler = schedule
 
     # --- Tier 2: Near-real-time ---
 
-    from app.services.auto_buy_monitor import auto_buy_monitor
+    from app.services.monitors.auto_buy_monitor import auto_buy_monitor
     scheduler.add_job(
         auto_buy_monitor.run_once,
         IntervalTrigger(seconds=10),
@@ -106,7 +106,7 @@ def register_jobs(startup_time: datetime, scheduler: AsyncIOScheduler = schedule
         next_run_time=startup_time + timedelta(minutes=30),
     )
 
-    from app.services.ban_monitor import run_ban_monitor_once
+    from app.services.monitors.ban_monitor import run_ban_monitor_once
     scheduler.add_job(
         run_ban_monitor_once,
         IntervalTrigger(hours=24),
@@ -157,7 +157,7 @@ def register_jobs(startup_time: datetime, scheduler: AsyncIOScheduler = schedule
         replace_existing=True,
     )
 
-    from app.services.debt_ceiling_monitor import debt_ceiling_monitor
+    from app.services.monitors.debt_ceiling_monitor import debt_ceiling_monitor
     scheduler.add_job(
         debt_ceiling_monitor.run_once,
         IntervalTrigger(weeks=1),
@@ -178,7 +178,7 @@ def register_jobs(startup_time: datetime, scheduler: AsyncIOScheduler = schedule
         next_run_time=startup_time + timedelta(minutes=60),
     )
 
-    from app.services.delisted_pair_monitor import trading_pair_monitor
+    from app.services.monitors.delisted_pair_monitor import trading_pair_monitor
     scheduler.add_job(
         trading_pair_monitor.run_once,
         IntervalTrigger(hours=24),

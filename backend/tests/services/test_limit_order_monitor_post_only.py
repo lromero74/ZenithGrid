@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from app.services.limit_order_monitor import LimitOrderMonitor
+from app.services.monitors.limit_order_monitor import LimitOrderMonitor
 from app.utils.timeutil import utcnow
 
 

@@ -1,4 +1,4 @@
-"""Tests for the safety-order reconciler (backend/app/services/safety_order_monitor.py).
+"""Tests for the safety-order reconciler (backend/app/services/monitors/safety_order_monitor.py).
 
 A filled limit DCA safety order must ADD to its position (grow base/quote,
 recompute average entry) and NEVER mark the position closed or book P&L —
@@ -119,7 +119,7 @@ class TestSafetyOrderReconciler:
 
     @pytest.mark.asyncio
     async def test_filled_sell_grows_short_and_never_closes(self):
-        from app.services.safety_order_monitor import SafetyOrderMonitor
+        from app.services.monitors.safety_order_monitor import SafetyOrderMonitor
         db = _make_db()
         ex = _exchange({
             "status": "FILLED", "filled_size": "0.3", "filled_value": "14400.0",
@@ -143,7 +143,7 @@ class TestSafetyOrderReconciler:
 
     @pytest.mark.asyncio
     async def test_filled_buy_grows_long(self):
-        from app.services.safety_order_monitor import SafetyOrderMonitor
+        from app.services.monitors.safety_order_monitor import SafetyOrderMonitor
         db = _make_db()
         ex = _exchange({
             "status": "FILLED", "filled_size": "0.5", "filled_value": "900.0",
@@ -162,7 +162,7 @@ class TestSafetyOrderReconciler:
 
     @pytest.mark.asyncio
     async def test_partial_then_full_applies_only_deltas(self):
-        from app.services.safety_order_monitor import SafetyOrderMonitor
+        from app.services.monitors.safety_order_monitor import SafetyOrderMonitor
         db = _make_db()
         pos = _short_position()
         po = _pending("SELL", base_amount=0.3)
@@ -185,7 +185,7 @@ class TestSafetyOrderReconciler:
 
     @pytest.mark.asyncio
     async def test_idempotent_on_repeat_filled(self):
-        from app.services.safety_order_monitor import SafetyOrderMonitor
+        from app.services.monitors.safety_order_monitor import SafetyOrderMonitor
         db = _make_db()
         pos = _short_position()
         po = _pending("SELL", base_amount=0.3)
@@ -202,7 +202,7 @@ class TestSafetyOrderReconciler:
 
     @pytest.mark.asyncio
     async def test_cancelled_leaves_position_untouched(self):
-        from app.services.safety_order_monitor import SafetyOrderMonitor
+        from app.services.monitors.safety_order_monitor import SafetyOrderMonitor
         db = _make_db()
         pos = _short_position()
         po = _pending("SELL", base_amount=0.3)
@@ -218,7 +218,7 @@ class TestSafetyOrderReconciler:
     async def test_fill_runs_post_ops_for_history_and_notifications(self, _patch_post_ops):
         """A reconciled fill must run the post-fill ops (order-history log + WS
         notification) — the same observability the market path provides."""
-        from app.services.safety_order_monitor import SafetyOrderMonitor
+        from app.services.monitors.safety_order_monitor import SafetyOrderMonitor
         db = _make_db()
         ex = _exchange({"status": "FILLED", "filled_size": "0.3", "filled_value": "14400.0"})
         pos = _short_position()
@@ -236,7 +236,7 @@ class TestSafetyOrderReconciler:
     @pytest.mark.asyncio
     async def test_cancelled_does_not_run_post_ops(self, _patch_post_ops):
         """A cancelled order applies no fill → no post-ops notification."""
-        from app.services.safety_order_monitor import SafetyOrderMonitor
+        from app.services.monitors.safety_order_monitor import SafetyOrderMonitor
         db = _make_db()
         pos = _short_position()
         po = _pending("SELL", base_amount=0.3)
@@ -245,7 +245,7 @@ class TestSafetyOrderReconciler:
 
     @pytest.mark.asyncio
     async def test_paper_order_auto_resolves_as_filled(self):
-        from app.services.safety_order_monitor import SafetyOrderMonitor
+        from app.services.monitors.safety_order_monitor import SafetyOrderMonitor
         db = _make_db()
         pos = _short_position()
         po = _pending("SELL", order_id="paper-xyz", base_amount=0.3, limit_price=48000.0)
@@ -269,7 +269,7 @@ class TestSafetyOrderReconciler:
 class TestSafetyOrderQueryScope:
     @pytest.mark.asyncio
     async def test_only_open_safety_orders_are_processed(self, db_session):
-        from app.services import safety_order_monitor as som
+        from app.services.monitors import safety_order_monitor as som
         from app.models import Position, PendingOrder
 
         # open position with a SAFETY sell order → should be processed
@@ -317,7 +317,7 @@ class TestSafetyOrderQueryScope:
     @pytest.mark.asyncio
     async def test_scoped_path_polls_exchange_after_read_session_exits(self):
         """Session-scoped safety monitor closes the snapshot transaction before exchange polling."""
-        from app.services import safety_order_monitor as som
+        from app.services.monitors import safety_order_monitor as som
 
         state = {"read_exited": False}
 
@@ -367,7 +367,7 @@ class TestSafetyOrderQueryScope:
     async def test_scoped_path_records_cycle_timing_when_orders_present(self):
         """Ops visibility: cycle timing recorded when at least one safety order."""
         from unittest.mock import AsyncMock, MagicMock, patch
-        from app.services import safety_order_monitor as som
+        from app.services.monitors import safety_order_monitor as som
 
         class SessionCtx:
             def __init__(self, session):
@@ -412,7 +412,7 @@ class TestSafetyOrderQueryScope:
         """Multiple safety orders → concurrent get_order under semaphore."""
         import asyncio
         from unittest.mock import AsyncMock, MagicMock
-        from app.services import safety_order_monitor as som
+        from app.services.monitors import safety_order_monitor as som
 
         class SessionCtx:
             def __init__(self, session):
@@ -471,7 +471,7 @@ class TestSafetyOrderQueryScope:
     async def test_scoped_path_one_safety_poll_failure_still_applies_others(self):
         """One get_order failure must not skip successful safety polls."""
         from unittest.mock import AsyncMock, MagicMock
-        from app.services import safety_order_monitor as som
+        from app.services.monitors import safety_order_monitor as som
 
         class SessionCtx:
             def __init__(self, session):
@@ -518,7 +518,7 @@ class TestSafetyOrderQueryScope:
     @pytest.mark.asyncio
     async def test_apply_polled_safety_order_refreshes_paper_exchange_in_write_session(self):
         """Paper clients hold DB session refs, so write phase must re-resolve them."""
-        from app.services import safety_order_monitor as som
+        from app.services.monitors import safety_order_monitor as som
 
         snapshot = som.PendingSafetyOrderSnapshot(
             pending_order_id=7, position_id=1, account_id=10,

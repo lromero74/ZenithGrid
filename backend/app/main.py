@@ -72,14 +72,14 @@ from app.routers.system_router import (
     get_latest_git_tag_cached,
     set_trading_pair_monitor,
 )
-from app.services.delisted_pair_monitor import trading_pair_monitor
-from app.services.limit_order_monitor import LimitOrderMonitor
-from app.services.perps_monitor import PerpsMonitor
+from app.services.monitors.delisted_pair_monitor import trading_pair_monitor
+from app.services.monitors.limit_order_monitor import LimitOrderMonitor
+from app.services.monitors.perps_monitor import PerpsMonitor
 from app.services.position_coin_audit import (
     start_position_coin_audit_monitor,
     stop_position_coin_audit_monitor,
 )
-from app.services.prop_guard_monitor import start_prop_guard_monitor, stop_prop_guard_monitor
+from app.services.monitors.prop_guard_monitor import start_prop_guard_monitor, stop_prop_guard_monitor
 from app.services.speculative_calibration_monitor import (
     start_speculative_calibration_monitor,
     stop_speculative_calibration_monitor,
@@ -313,11 +313,11 @@ async def run_limit_order_monitor():
     from app.database import async_session_maker
     from app.models import Position
     from app.services.exchange_service import get_exchange_client_for_account
-    from app.services.limit_order_monitor import (
+    from app.services.monitors.limit_order_monitor import (
         check_all_pending_limit_orders,
         sweep_orphaned_pending_orders,
     )
-    from app.services.safety_order_monitor import check_all_pending_safety_orders
+    from app.services.monitors.safety_order_monitor import check_all_pending_safety_orders
 
     # Run startup reconciliation once
     logger.info("Running startup reconciliation for limit orders...")
@@ -421,7 +421,7 @@ async def run_order_reconciliation_monitor():
     from app.database import async_session_maker
     from app.models import Position
     from app.services.exchange_service import get_exchange_client_for_account
-    from app.services.order_reconciliation_monitor import OrderReconciliationMonitor
+    from app.services.monitors.order_reconciliation_monitor import OrderReconciliationMonitor
 
     first_run = True
     while True:
@@ -476,7 +476,7 @@ async def run_missing_order_detector():
     from app.database import async_session_maker
     from app.models import Account
     from app.services.exchange_service import get_exchange_client_for_account
-    from app.services.order_reconciliation_monitor import MissingOrderDetector
+    from app.services.monitors.order_reconciliation_monitor import MissingOrderDetector
 
     # Wait 2 minutes after startup before first check
     await asyncio.sleep(120)

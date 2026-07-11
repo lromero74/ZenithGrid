@@ -46,7 +46,7 @@ PINNED_DEFERRED_SCCS = (
         "app.monitor.scannable_pairs",
         "app.multi_bot_monitor",
         "app.services.bot_lifecycle",
-        "app.services.delisted_pair_monitor",
+        "app.services.monitors.delisted_pair_monitor",
         "app.services.exchange_service",
         "app.services.pending_order_cancel",
         "app.services.rebalance_monitor",

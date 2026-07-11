@@ -73,7 +73,7 @@ def _patch_preflight_baseline(enter_stack):
     """
     patches = {
         "is_stable_pair": patch(
-            "app.services.delisted_pair_monitor.is_stable_pair",
+            "app.services.monitors.delisted_pair_monitor.is_stable_pair",
             return_value=False,
         ),
         "get_open_positions_count": patch(

@@ -1,5 +1,5 @@
 """
-Tests for backend/app/services/limit_order_monitor.py
+Tests for backend/app/services/monitors/limit_order_monitor.py
 
 Tests the LimitOrderMonitor service that monitors pending limit orders
 and updates positions when they fill.
@@ -10,7 +10,7 @@ from app.utils.timeutil import utcnow
 from datetime import timedelta
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from app.services.limit_order_monitor import LimitOrderMonitor
+from app.services.monitors.limit_order_monitor import LimitOrderMonitor
 
 
 # ---------------------------------------------------------------------------
@@ -75,8 +75,8 @@ class TestCheckAllPendingLimitOrders:
     @pytest.mark.asyncio
     async def test_one_client_lookup_per_account(self):
         """Happy path: 3 orders on 2 accounts → 2 client lookups, 3 applies."""
-        from app.services import limit_order_monitor as lom
-        from app.services.limit_order_monitor import check_all_pending_limit_orders
+        from app.services.monitors import limit_order_monitor as lom
+        from app.services.monitors.limit_order_monitor import check_all_pending_limit_orders
 
         class SessionCtx:
             def __init__(self, session):
@@ -123,8 +123,8 @@ class TestCheckAllPendingLimitOrders:
     @pytest.mark.asyncio
     async def test_positions_without_account_are_skipped(self):
         """Edge case: snapshot rows with no account_id never enter the poll map."""
-        from app.services import limit_order_monitor as lom
-        from app.services.limit_order_monitor import check_all_pending_limit_orders
+        from app.services.monitors import limit_order_monitor as lom
+        from app.services.monitors.limit_order_monitor import check_all_pending_limit_orders
 
         # account_id falsy → filtered out in _snapshot_pending_limit_orders
         snapshot_result = MagicMock()
@@ -142,8 +142,8 @@ class TestCheckAllPendingLimitOrders:
     @pytest.mark.asyncio
     async def test_account_without_client_skips_its_positions(self):
         """Failure case: no exchange client for an account → its orders skipped."""
-        from app.services import limit_order_monitor as lom
-        from app.services.limit_order_monitor import check_all_pending_limit_orders
+        from app.services.monitors import limit_order_monitor as lom
+        from app.services.monitors.limit_order_monitor import check_all_pending_limit_orders
 
         rows = [
             (1, 10, "o1", 1.0, 0.01),
@@ -173,8 +173,8 @@ class TestCheckAllPendingLimitOrders:
     @pytest.mark.asyncio
     async def test_scoped_path_polls_exchange_after_read_session_exits(self):
         """Session-scoped path closes the snapshot transaction before polling exchange."""
-        from app.services import limit_order_monitor as lom
-        from app.services.limit_order_monitor import check_all_pending_limit_orders
+        from app.services.monitors import limit_order_monitor as lom
+        from app.services.monitors.limit_order_monitor import check_all_pending_limit_orders
 
         state = {"read_exited": False}
 
@@ -221,8 +221,8 @@ class TestCheckAllPendingLimitOrders:
     async def test_scoped_path_polls_multiple_orders_in_parallel(self):
         """Multiple pending limit closes → N get_order calls; poll overlap > 1."""
         import asyncio
-        from app.services import limit_order_monitor as lom
-        from app.services.limit_order_monitor import check_all_pending_limit_orders
+        from app.services.monitors import limit_order_monitor as lom
+        from app.services.monitors.limit_order_monitor import check_all_pending_limit_orders
 
         class SessionCtx:
             def __init__(self, session):
@@ -278,8 +278,8 @@ class TestCheckAllPendingLimitOrders:
     @pytest.mark.asyncio
     async def test_scoped_path_one_get_order_failure_still_applies_others(self):
         """One exchange poll failure must not block apply for successful polls."""
-        from app.services import limit_order_monitor as lom
-        from app.services.limit_order_monitor import check_all_pending_limit_orders
+        from app.services.monitors import limit_order_monitor as lom
+        from app.services.monitors.limit_order_monitor import check_all_pending_limit_orders
 
         class SessionCtx:
             def __init__(self, session):
@@ -323,8 +323,8 @@ class TestCheckAllPendingLimitOrders:
     @pytest.mark.asyncio
     async def test_scoped_path_paper_orders_skip_exchange_get_order(self):
         """paper-* limit closes synthesize fill data without exchange.get_order."""
-        from app.services import limit_order_monitor as lom
-        from app.services.limit_order_monitor import check_all_pending_limit_orders
+        from app.services.monitors import limit_order_monitor as lom
+        from app.services.monitors.limit_order_monitor import check_all_pending_limit_orders
 
         class SessionCtx:
             def __init__(self, session):
@@ -361,7 +361,7 @@ class TestCheckAllPendingLimitOrders:
     @pytest.mark.asyncio
     async def test_apply_polled_limit_order_refreshes_paper_exchange_in_write_session(self):
         """Paper clients hold DB session refs, so write phase must re-resolve them."""
-        from app.services import limit_order_monitor as lom
+        from app.services.monitors import limit_order_monitor as lom
 
         snapshot = lom.PendingLimitOrderSnapshot(
             position_id=1, account_id=10, order_id="paper-abc", base_amount=5.0, limit_price=0.002,
@@ -565,7 +565,7 @@ class TestProcessPartialFills:
     """Tests for LimitOrderMonitor._process_partial_fills()."""
 
     @pytest.mark.asyncio
-    @patch('app.services.limit_order_monitor.broadcast_backend')
+    @patch('app.services.monitors.limit_order_monitor.broadcast_backend')
     async def test_new_partial_fill_creates_trade(self, mock_ws):
         """Happy path: new partial fill detected, trade created."""
         db = AsyncMock()
@@ -606,7 +606,7 @@ class TestProcessPartialFills:
         db.commit.assert_awaited_once()
 
     @pytest.mark.asyncio
-    @patch('app.services.limit_order_monitor.broadcast_backend')
+    @patch('app.services.monitors.limit_order_monitor.broadcast_backend')
     async def test_no_new_fills_does_not_create_trade(self, mock_ws):
         """Edge case: filled_size unchanged from previous check."""
         db = AsyncMock()
@@ -632,7 +632,7 @@ class TestProcessPartialFills:
         db.add.assert_not_called()
 
     @pytest.mark.asyncio
-    @patch('app.services.limit_order_monitor.broadcast_backend')
+    @patch('app.services.monitors.limit_order_monitor.broadcast_backend')
     async def test_zero_filled_size_does_nothing(self, mock_ws):
         """Edge case: zero filled size, no action taken."""
         db = AsyncMock()
@@ -766,7 +766,7 @@ class TestProcessOrderCompletion:
     """Tests for LimitOrderMonitor._process_order_completion()."""
 
     @pytest.mark.asyncio
-    @patch('app.services.limit_order_monitor.broadcast_backend')
+    @patch('app.services.monitors.limit_order_monitor.broadcast_backend')
     async def test_filled_order_closes_position(self, mock_ws):
         """Happy path: FILLED order closes position and calculates profit."""
         db = AsyncMock()
@@ -808,7 +808,7 @@ class TestProcessOrderCompletion:
         db.commit.assert_awaited()
 
     @pytest.mark.asyncio
-    @patch('app.services.limit_order_monitor.broadcast_backend')
+    @patch('app.services.monitors.limit_order_monitor.broadcast_backend')
     async def test_filled_usd_pair_sets_profit_usd(self, mock_ws):
         """USD/USDC limit-close must set profit_usd (= profit_quote) so the close
         is counted by win-rate stats — previously only BTC pairs set it."""
@@ -843,7 +843,7 @@ class TestProcessOrderCompletion:
         exchange.get_btc_usd_price.assert_not_called()
 
     @pytest.mark.asyncio
-    @patch('app.services.limit_order_monitor.broadcast_backend')
+    @patch('app.services.monitors.limit_order_monitor.broadcast_backend')
     async def test_cancelled_order_resets_position_flags(self, mock_ws):
         """Happy path: CANCELLED order resets closing flags."""
         db = AsyncMock()
@@ -866,7 +866,7 @@ class TestProcessOrderCompletion:
         db.commit.assert_awaited()
 
     @pytest.mark.asyncio
-    @patch('app.services.limit_order_monitor.broadcast_backend')
+    @patch('app.services.monitors.limit_order_monitor.broadcast_backend')
     async def test_expired_order_resets_position_flags(self, mock_ws):
         """Happy path: EXPIRED order also resets flags."""
         db = AsyncMock()
@@ -995,7 +995,7 @@ class TestPaperOrderAutoResolution:
     """Tests for automatic resolution of paper trading orders."""
 
     @pytest.mark.asyncio
-    @patch('app.services.limit_order_monitor.broadcast_backend')
+    @patch('app.services.monitors.limit_order_monitor.broadcast_backend')
     async def test_paper_order_auto_resolved_as_filled(self, mock_ws):
         """Happy path: paper order detected and auto-resolved via _process_order_completion."""
         db = AsyncMock()
@@ -1072,7 +1072,7 @@ class TestPaperOrderAutoResolution:
             exchange.get_order.assert_awaited_once_with("real-order-123")
 
     @pytest.mark.asyncio
-    @patch('app.services.limit_order_monitor.broadcast_backend')
+    @patch('app.services.monitors.limit_order_monitor.broadcast_backend')
     async def test_paper_order_uses_limit_price_for_fill(self, mock_ws):
         """Paper order auto-resolution uses limit_price * base_amount as fill value."""
         db = AsyncMock()
@@ -1138,7 +1138,7 @@ class TestSweepOrphanedPendingOrders:
     @pytest.mark.asyncio
     async def test_sweep_marks_orphaned_records(self):
         """Happy path: pending orders with closed positions get marked orphaned."""
-        from app.services.limit_order_monitor import sweep_orphaned_pending_orders
+        from app.services.monitors.limit_order_monitor import sweep_orphaned_pending_orders
 
         po1 = _make_pending_order(order_id="order-1", status="pending")
         po2 = _make_pending_order(order_id="order-2", status="pending")
@@ -1160,7 +1160,7 @@ class TestSweepOrphanedPendingOrders:
     @pytest.mark.asyncio
     async def test_sweep_no_orphans_found(self):
         """Edge case: no orphaned records, nothing to clean up."""
-        from app.services.limit_order_monitor import sweep_orphaned_pending_orders
+        from app.services.monitors.limit_order_monitor import sweep_orphaned_pending_orders
 
         db = AsyncMock()
         db.add = MagicMock()  # .add is sync — AsyncMock leaks an unawaited coroutine
@@ -1176,7 +1176,7 @@ class TestSweepOrphanedPendingOrders:
     @pytest.mark.asyncio
     async def test_sweep_handles_db_error(self):
         """Failure: DB error is caught and logged, does not raise."""
-        from app.services.limit_order_monitor import sweep_orphaned_pending_orders
+        from app.services.monitors.limit_order_monitor import sweep_orphaned_pending_orders
 
         db = AsyncMock()
         db.add = MagicMock()  # .add is sync — AsyncMock leaks an unawaited coroutine

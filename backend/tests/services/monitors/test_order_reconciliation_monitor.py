@@ -1,5 +1,5 @@
 """
-Tests for backend/app/services/order_reconciliation_monitor.py
+Tests for backend/app/services/monitors/order_reconciliation_monitor.py
 
 Tests the OrderReconciliationMonitor and MissingOrderDetector services
 that detect and fix positions with missing fill data.
@@ -9,7 +9,7 @@ import pytest
 from app.utils.timeutil import utcnow
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from app.services.order_reconciliation_monitor import (
+from app.services.monitors.order_reconciliation_monitor import (
     OrderReconciliationMonitor,
     MissingOrderDetector,
 )

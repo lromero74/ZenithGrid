@@ -1,5 +1,5 @@
 """
-Tests for backend/app/services/ban_monitor.py
+Tests for backend/app/services/monitors/ban_monitor.py
 
 Covers BannedIP/BanSnapshot dataclasses, fail2ban query parsing, IP geo lookup,
 snapshot caching, error handling for subprocess failures. All subprocess calls
@@ -12,7 +12,7 @@ import time
 import pytest
 from unittest.mock import MagicMock, patch
 
-from app.services.ban_monitor import (
+from app.services.monitors.ban_monitor import (
     BannedIP,
     BanSnapshot,
     get_ban_snapshot,
@@ -20,7 +20,7 @@ from app.services.ban_monitor import (
     _lookup_ip_geo_batch,
     _query_fail2ban,
 )
-import app.services.ban_monitor as ban_mod
+import app.services.monitors.ban_monitor as ban_mod
 
 
 # ---------------------------------------------------------------------------

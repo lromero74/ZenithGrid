@@ -2699,36 +2699,6 @@
       "verify_password"
     ]
   },
-  "backend/app/services/auto_buy_monitor.py": {
-    "classes": {
-      "AutoBuyMonitor": [
-        "__init__",
-        "_calculate_reserved_usd",
-        "_check_accounts",
-        "_check_and_buy",
-        "_check_pending_orders",
-        "_process_account",
-        "_reprice_order",
-        "_should_check_account",
-        "cleanup_stale_entries",
-        "run_once"
-      ]
-    },
-    "functions": []
-  },
-  "backend/app/services/ban_monitor.py": {
-    "classes": {},
-    "functions": [
-      "_lookup_ip_geo_batch",
-      "_merge_snapshots",
-      "_query_bans",
-      "_query_cloudflare",
-      "_query_fail2ban",
-      "get_ban_snapshot",
-      "refresh_ban_snapshot",
-      "run_ban_monitor_once"
-    ]
-  },
   "backend/app/services/bot_lifecycle.py": {
     "classes": {
       "BotStartBlocked": [
@@ -2918,20 +2888,6 @@
     },
     "functions": []
   },
-  "backend/app/services/debt_ceiling_monitor.py": {
-    "classes": {
-      "DebtCeilingMonitor": [
-        "__init__",
-        "_ai_check_debt_ceiling",
-        "_check_for_updates",
-        "_load_cache",
-        "_save_cache",
-        "run_once",
-        "status"
-      ]
-    },
-    "functions": []
-  },
   "backend/app/services/delist_risk/classifier.py": {
     "classes": {},
     "functions": [
@@ -2946,26 +2902,6 @@
     "functions": [
       "compute_coin_metrics",
       "is_metric_candidate"
-    ]
-  },
-  "backend/app/services/delisted_pair_monitor.py": {
-    "classes": {
-      "TradingPairMonitor": [
-        "__init__",
-        "_filter_auto_add_pairs_by_entry_history",
-        "_get_quote_currency",
-        "_get_unresolvable_coins",
-        "_is_stable_candidate_by_price",
-        "_verify_stable_with_candles",
-        "check_and_sync_pairs",
-        "detect_stable_pairs",
-        "get_available_products",
-        "get_status",
-        "run_once"
-      ]
-    },
-    "functions": [
-      "is_stable_pair"
     ]
   },
   "backend/app/services/dex_wallet_service.py": {
@@ -3213,28 +3149,6 @@
       "place_limit_close"
     ]
   },
-  "backend/app/services/limit_order_monitor.py": {
-    "classes": {
-      "LimitOrderMonitor": [
-        "__init__",
-        "_cancel_and_replace_order",
-        "_check_bid_fallback",
-        "_check_post_only_reprice",
-        "_get_bot_name",
-        "_process_order_completion",
-        "_process_partial_fills",
-        "check_single_position_limit_order"
-      ]
-    },
-    "functions": [
-      "_apply_polled_limit_order",
-      "_check_all_pending_limit_orders_scoped",
-      "_poll_limit_order_without_db",
-      "_snapshot_pending_limit_orders",
-      "check_all_pending_limit_orders",
-      "sweep_orphaned_pending_orders"
-    ]
-  },
   "backend/app/services/manual_trade_service.py": {
     "classes": {},
     "functions": [
@@ -3261,6 +3175,151 @@
       "get_shared_session",
       "prune_old_snapshots",
       "record_metric_snapshot"
+    ]
+  },
+  "backend/app/services/monitors/auto_buy_monitor.py": {
+    "classes": {
+      "AutoBuyMonitor": [
+        "__init__",
+        "_calculate_reserved_usd",
+        "_check_accounts",
+        "_check_and_buy",
+        "_check_pending_orders",
+        "_process_account",
+        "_reprice_order",
+        "_should_check_account",
+        "cleanup_stale_entries",
+        "run_once"
+      ]
+    },
+    "functions": []
+  },
+  "backend/app/services/monitors/ban_monitor.py": {
+    "classes": {},
+    "functions": [
+      "_lookup_ip_geo_batch",
+      "_merge_snapshots",
+      "_query_bans",
+      "_query_cloudflare",
+      "_query_fail2ban",
+      "get_ban_snapshot",
+      "refresh_ban_snapshot",
+      "run_ban_monitor_once"
+    ]
+  },
+  "backend/app/services/monitors/debt_ceiling_monitor.py": {
+    "classes": {
+      "DebtCeilingMonitor": [
+        "__init__",
+        "_ai_check_debt_ceiling",
+        "_check_for_updates",
+        "_load_cache",
+        "_save_cache",
+        "run_once",
+        "status"
+      ]
+    },
+    "functions": []
+  },
+  "backend/app/services/monitors/delisted_pair_monitor.py": {
+    "classes": {
+      "TradingPairMonitor": [
+        "__init__",
+        "_filter_auto_add_pairs_by_entry_history",
+        "_get_quote_currency",
+        "_get_unresolvable_coins",
+        "_is_stable_candidate_by_price",
+        "_verify_stable_with_candles",
+        "check_and_sync_pairs",
+        "detect_stable_pairs",
+        "get_available_products",
+        "get_status",
+        "run_once"
+      ]
+    },
+    "functions": [
+      "is_stable_pair"
+    ]
+  },
+  "backend/app/services/monitors/limit_order_monitor.py": {
+    "classes": {
+      "LimitOrderMonitor": [
+        "__init__",
+        "_cancel_and_replace_order",
+        "_check_bid_fallback",
+        "_check_post_only_reprice",
+        "_get_bot_name",
+        "_process_order_completion",
+        "_process_partial_fills",
+        "check_single_position_limit_order"
+      ]
+    },
+    "functions": [
+      "_apply_polled_limit_order",
+      "_check_all_pending_limit_orders_scoped",
+      "_poll_limit_order_without_db",
+      "_snapshot_pending_limit_orders",
+      "check_all_pending_limit_orders",
+      "sweep_orphaned_pending_orders"
+    ]
+  },
+  "backend/app/services/monitors/order_reconciliation_monitor.py": {
+    "classes": {
+      "MissingOrderDetector": [
+        "__init__",
+        "check_for_missing_orders"
+      ],
+      "OrderReconciliationMonitor": [
+        "__init__",
+        "_reconcile_position",
+        "check_and_fix_orphaned_positions"
+      ]
+    },
+    "functions": []
+  },
+  "backend/app/services/monitors/perps_monitor.py": {
+    "classes": {
+      "PerpsMonitor": [
+        "__init__",
+        "_check_bracket_fill",
+        "_monitor_loop",
+        "_sync_account_positions",
+        "_sync_positions",
+        "_sync_single_position",
+        "start",
+        "stop"
+      ]
+    },
+    "functions": []
+  },
+  "backend/app/services/monitors/prop_guard_monitor.py": {
+    "classes": {},
+    "functions": [
+      "_check_account",
+      "_check_all_prop_accounts",
+      "_ensure_ws_manager",
+      "_get_account_equity",
+      "_kill_account",
+      "_monitor_loop",
+      "start_prop_guard_monitor",
+      "stop_prop_guard_monitor"
+    ]
+  },
+  "backend/app/services/monitors/safety_order_monitor.py": {
+    "classes": {
+      "SafetyOrderMonitor": [
+        "__init__",
+        "_apply_new_fill",
+        "_run_post_fill_ops",
+        "process_pending_safety_order"
+      ]
+    },
+    "functions": [
+      "_apply_polled_safety_order",
+      "_check_all_pending_safety_orders_scoped",
+      "_poll_safety_order_without_db",
+      "_snapshot_pending_safety_orders",
+      "check_all_pending_safety_orders"
     ]
   },
   "backend/app/services/news_fetch_service.py": {
@@ -3308,20 +3367,6 @@
       "get_seen_content_ids"
     ]
   },
-  "backend/app/services/order_reconciliation_monitor.py": {
-    "classes": {
-      "MissingOrderDetector": [
-        "__init__",
-        "check_for_missing_orders"
-      ],
-      "OrderReconciliationMonitor": [
-        "__init__",
-        "_reconcile_position",
-        "check_and_fix_orphaned_positions"
-      ]
-    },
-    "functions": []
-  },
   "backend/app/services/paper_valuation_service.py": {
     "classes": {},
     "functions": [
@@ -3343,21 +3388,6 @@
       "cancel_position_limit_close",
       "clear_limit_closes_for_bot"
     ]
-  },
-  "backend/app/services/perps_monitor.py": {
-    "classes": {
-      "PerpsMonitor": [
-        "__init__",
-        "_check_bracket_fill",
-        "_monitor_loop",
-        "_sync_account_positions",
-        "_sync_positions",
-        "_sync_single_position",
-        "start",
-        "stop"
-      ]
-    },
-    "functions": []
   },
   "backend/app/services/pnl_service.py": {
     "classes": {},
@@ -3420,19 +3450,6 @@
       "run_position_coin_audit",
       "start_position_coin_audit_monitor",
       "stop_position_coin_audit_monitor"
-    ]
-  },
-  "backend/app/services/prop_guard_monitor.py": {
-    "classes": {},
-    "functions": [
-      "_check_account",
-      "_check_all_prop_accounts",
-      "_ensure_ws_manager",
-      "_get_account_equity",
-      "_kill_account",
-      "_monitor_loop",
-      "start_prop_guard_monitor",
-      "stop_prop_guard_monitor"
     ]
   },
   "backend/app/services/realmoney_audit.py": {
@@ -3717,23 +3734,6 @@
       "generate_report_for_schedule",
       "run_report_scheduler_once",
       "start_manual_report_generation"
-    ]
-  },
-  "backend/app/services/safety_order_monitor.py": {
-    "classes": {
-      "SafetyOrderMonitor": [
-        "__init__",
-        "_apply_new_fill",
-        "_run_post_fill_ops",
-        "process_pending_safety_order"
-      ]
-    },
-    "functions": [
-      "_apply_polled_safety_order",
-      "_check_all_pending_safety_orders_scoped",
-      "_poll_safety_order_without_db",
-      "_snapshot_pending_safety_orders",
-      "check_all_pending_safety_orders"
     ]
   },
   "backend/app/services/season_detector.py": {
