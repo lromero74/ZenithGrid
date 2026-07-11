@@ -76,12 +76,15 @@ PINNED_DEFERRED_SCCS = (
         "app.seeds.content_sources",
     }),
     # App-assembly ring: main/scheduler/cleanup_jobs + news router pair.
+    # startup_tasks is main's extracted background-loop code (size-control
+    # pass 2) — same ring, not new tangle.
     frozenset({
         "app.cleanup_jobs",
         "app.main",
         "app.news_routers.news_router",
         "app.news_routers.news_tts_router",
         "app.monitor.scheduler",
+        "app.startup_tasks",
     }),
     # AI-provider factory/registry pattern.
     frozenset({
