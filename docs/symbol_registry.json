@@ -3560,27 +3560,26 @@
       "get_report_ai_provider_options"
     ]
   },
-  "backend/app/services/reports/report_data_service.py": {
+  "backend/app/services/reports/report_data_gathering.py": {
     "classes": {},
     "functions": [
       "_aligned_window_boundary",
-      "_compute_expenses_goal_progress",
-      "_compute_income_goal_progress",
       "_compute_native_accounting",
-      "_compute_pace_catchup_deposit",
       "_enrich_snapshot_data",
-      "_expense_trajectory_on_track",
       "_gather_bot_strategies",
       "_gather_post_window_deposits",
       "_gather_trade_stats",
       "_gather_transfer_data",
       "_get_account_value_at",
-      "_lookback_realized_income",
-      "compute_goal_progress",
-      "compute_monthly_growth_rate",
       "gather_report_data",
+      "get_prior_period_data"
+    ]
+  },
+  "backend/app/services/reports/report_data_service.py": {
+    "classes": {},
+    "functions": [
+      "compute_monthly_growth_rate",
       "get_annual_return_pct",
-      "get_prior_period_data",
       "get_user_trading_metrics"
     ]
   },
@@ -3709,6 +3708,17 @@
       "_render_pdf_tiers",
       "_sanitize_for_pdf",
       "_truncate_to_width"
+    ]
+  },
+  "backend/app/services/reports/report_goal_progress.py": {
+    "classes": {},
+    "functions": [
+      "_compute_expenses_goal_progress",
+      "_compute_income_goal_progress",
+      "_compute_pace_catchup_deposit",
+      "_expense_trajectory_on_track",
+      "_lookback_realized_income",
+      "compute_goal_progress"
     ]
   },
   "backend/app/services/reports/report_schedule_service.py": {

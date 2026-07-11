@@ -152,9 +152,9 @@ class TestGenerateFillsExistingRow:
         ), patch.object(rs, "_fetch_schedule_goals", new=AsyncMock(return_value=[])), \
                 patch.object(rs, "_attach_goal_trend_data", new=AsyncMock()), \
                 patch.object(rs, "_fetch_account_name", new=AsyncMock(return_value=None)), \
-                patch("app.services.reports.report_data_service.gather_report_data",
+                patch("app.services.reports.report_data_gathering.gather_report_data",
                       new=AsyncMock(return_value={"x": 1})), \
-                patch("app.services.reports.report_data_service.get_prior_period_data",
+                patch("app.services.reports.report_data_gathering.get_prior_period_data",
                       new=AsyncMock(return_value=None)), \
                 patch("app.services.reports.report_generator_service.build_report_html",
                       new=MagicMock(return_value="<html>ok</html>")), \
