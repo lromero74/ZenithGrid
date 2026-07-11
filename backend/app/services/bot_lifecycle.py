@@ -46,6 +46,7 @@ async def check_seasonality_allows_bot(
     status = await get_seasonality_status()
     quote_currency = bot.get_quote_currency()
 
+    # local import: breaks cycle with app.services.seasonality_service — do NOT lift to top-level
     from app.services.seasonality_service import _quote_is_btc, _quote_is_usd_like
 
     if _quote_is_btc(quote_currency) and not status.btc_bots_allowed:
@@ -127,6 +128,7 @@ async def deactivate_bot(
     client = exchange
     if client is None and resolve_exchange and bot.account_id is not None:
         try:
+            # local import: breaks cycle with app.services.exchange_service — do NOT lift to top-level
             from app.services.exchange_service import get_exchange_client_for_account
             client = await get_exchange_client_for_account(db, bot.account_id)
         except Exception as e:
@@ -139,6 +141,7 @@ async def deactivate_bot(
         return
 
     try:
+        # local import: breaks cycle with app.services.pending_order_cancel — do NOT lift to top-level
         from app.services.pending_order_cancel import (
             cancel_pending_orders_on_exchange,
             clear_limit_closes_for_bot,
