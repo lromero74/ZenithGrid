@@ -5,6 +5,14 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.33.35] - 2026-07-11
+
+### Changed
+- **Six oversized backend modules decomposed — no behavior change.** The PDF report generator, report data service, application entrypoint, chat service, portfolio service, and limit-order monitor were each split into focused modules along their natural seams (all were within ~150 lines of the 1200-line file cap). Every move is a verified verbatim relocation; the full test suite (8,100+ tests) passes unchanged after every step.
+
+### Added
+- **File- and function-size guard test** — the suite now fails if any application module exceeds the size cap (ratcheted down to 1130 lines after these splits) or any single function exceeds 300 lines, so oversized files can no longer creep back in.
+
 ## [v3.33.34] - 2026-07-11
 
 ### Fixed
