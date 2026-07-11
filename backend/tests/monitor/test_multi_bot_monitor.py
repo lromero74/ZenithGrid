@@ -12,7 +12,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from app.multi_bot_monitor import (
+from app.monitor.multi_bot_monitor import (
     MultiBotMonitor,
     clear_monitor_exchange_cache,
 )
@@ -113,7 +113,7 @@ class TestMultiBotMonitorInit:
     def test_init_sets_active_instance(self):
         exchange = _make_exchange()
         monitor = MultiBotMonitor(exchange=exchange)
-        from app.multi_bot_monitor import _active_monitor_instance
+        from app.monitor.multi_bot_monitor import _active_monitor_instance
         assert _active_monitor_instance is monitor
 
     def test_init_with_fallback_exchange(self):
@@ -218,7 +218,7 @@ class TestClearMonitorExchangeCache:
 
     def test_clear_all_when_no_monitor(self):
         """No-op when no active monitor instance exists."""
-        import app.multi_bot_monitor as mod
+        import app.monitor.multi_bot_monitor as mod
         original = mod._active_monitor_instance
         mod._active_monitor_instance = None
         try:
@@ -559,7 +559,7 @@ class TestProcessBot:
             new_callable=AsyncMock,
             return_value={"action": "none"},
         ) as mock_pair, patch(
-            "app.multi_bot_monitor.asyncio.sleep",
+            "app.monitor.multi_bot_monitor.asyncio.sleep",
             new_callable=AsyncMock,
         ):
             result = await monitor.process_bot(db_session, bot)
@@ -596,10 +596,10 @@ class TestProcessBot:
             "app.monitor.bot_runner._process_bot_pair",
             side_effect=fake_pair,
         ), patch(
-            "app.multi_bot_monitor.asyncio.sleep",
+            "app.monitor.multi_bot_monitor.asyncio.sleep",
             new_callable=AsyncMock,
         ), patch(
-            "app.multi_bot_monitor.async_session_maker"
+            "app.monitor.multi_bot_monitor.async_session_maker"
         ) as mock_session_maker:
             mock_session_maker.return_value.__aenter__ = AsyncMock(return_value=db_session)
             mock_session_maker.return_value.__aexit__ = AsyncMock(return_value=False)
@@ -631,7 +631,7 @@ class TestProcessBot:
             new_callable=AsyncMock,
             return_value={"action": "none"},
         ) as mock_pair, patch(
-            "app.multi_bot_monitor.asyncio.sleep",
+            "app.monitor.multi_bot_monitor.asyncio.sleep",
             new_callable=AsyncMock,
         ):
             await monitor.process_bot(db_session, bot)
@@ -685,10 +685,10 @@ class TestProcessBot:
             "app.monitor.bot_runner._process_bot_pair",
             side_effect=fake_pair,
         ), patch(
-            "app.multi_bot_monitor.asyncio.sleep",
+            "app.monitor.multi_bot_monitor.asyncio.sleep",
             new_callable=AsyncMock,
         ), patch(
-            "app.multi_bot_monitor.async_session_maker"
+            "app.monitor.multi_bot_monitor.async_session_maker"
         ) as mock_session_maker:
             mock_session_maker.return_value.__aenter__ = AsyncMock(return_value=db_session)
             mock_session_maker.return_value.__aexit__ = AsyncMock(return_value=False)
@@ -730,10 +730,10 @@ class TestProcessBot:
             "app.monitor.bot_runner._process_bot_pair",
             side_effect=fake_pair,
         ), patch(
-            "app.multi_bot_monitor.asyncio.sleep",
+            "app.monitor.multi_bot_monitor.asyncio.sleep",
             new_callable=AsyncMock,
         ), patch(
-            "app.multi_bot_monitor.async_session_maker"
+            "app.monitor.multi_bot_monitor.async_session_maker"
         ) as mock_session_maker:
             mock_session_maker.return_value.__aenter__ = AsyncMock(return_value=db_session)
             mock_session_maker.return_value.__aexit__ = AsyncMock(return_value=False)
@@ -778,7 +778,7 @@ class TestProcessBot:
             new_callable=AsyncMock,
             return_value={"action": "hold"},
         ) as mock_pair, patch(
-            "app.multi_bot_monitor.asyncio.sleep",
+            "app.monitor.multi_bot_monitor.asyncio.sleep",
             new_callable=AsyncMock,
         ):
             await monitor.process_bot(db_session, bot)
@@ -863,14 +863,14 @@ class TestStartStop:
         # monitor_loop must not produce a real coroutine here — create_task is
         # mocked, so the coroutine would never be awaited
         monitor.monitor_loop = MagicMock()
-        with patch("app.multi_bot_monitor.asyncio.create_task"):
+        with patch("app.monitor.multi_bot_monitor.asyncio.create_task"):
             monitor.start()
         assert monitor.running is True
 
     def test_start_ignores_duplicate(self):
         monitor = MultiBotMonitor()
         monitor.running = True
-        with patch("app.multi_bot_monitor.asyncio.create_task") as mock_create:
+        with patch("app.monitor.multi_bot_monitor.asyncio.create_task") as mock_create:
             monitor.start()
         mock_create.assert_not_called()
 
@@ -940,8 +940,8 @@ class TestConcurrentPairProcessing:
 
         with patch("app.monitor.bot_runner.StrategyRegistry.get_strategy", return_value=mock_strategy), \
              patch("app.monitor.bot_runner._process_bot_pair", side_effect=fake_pair), \
-             patch("app.multi_bot_monitor.asyncio.sleep", new_callable=AsyncMock), \
-             patch("app.multi_bot_monitor.async_session_maker") as mock_session_maker:
+             patch("app.monitor.multi_bot_monitor.asyncio.sleep", new_callable=AsyncMock), \
+             patch("app.monitor.multi_bot_monitor.async_session_maker") as mock_session_maker:
             # Each pair call to async_session_maker yields a usable session context manager
             mock_session_maker.return_value.__aenter__ = AsyncMock(return_value=db_session)
             mock_session_maker.return_value.__aexit__ = AsyncMock(return_value=False)
@@ -991,7 +991,7 @@ class TestConcurrentPairProcessing:
         with patch("app.monitor.bot_runner.StrategyRegistry.get_strategy", return_value=mock_strategy), \
              patch("app.monitor.bot_runner._process_bot_pair", side_effect=fake_pair), \
              patch("app.monitor.bot_runner.compute_pair_processing_delay", return_value=0), \
-             patch("app.multi_bot_monitor.async_session_maker") as mock_session_maker:
+             patch("app.monitor.multi_bot_monitor.async_session_maker") as mock_session_maker:
             mock_session_maker.return_value.__aenter__ = AsyncMock(return_value=db_session)
             mock_session_maker.return_value.__aexit__ = AsyncMock(return_value=False)
 
@@ -1027,8 +1027,8 @@ class TestConcurrentPairProcessing:
 
         with patch("app.monitor.bot_runner.StrategyRegistry.get_strategy", return_value=mock_strategy), \
              patch("app.monitor.bot_runner._process_bot_pair", side_effect=fake_pair), \
-             patch("app.multi_bot_monitor.asyncio.sleep", new_callable=AsyncMock), \
-             patch("app.multi_bot_monitor.async_session_maker") as mock_session_maker:
+             patch("app.monitor.multi_bot_monitor.asyncio.sleep", new_callable=AsyncMock), \
+             patch("app.monitor.multi_bot_monitor.async_session_maker") as mock_session_maker:
             mock_session_maker.return_value.__aenter__ = AsyncMock(return_value=db_session)
             mock_session_maker.return_value.__aexit__ = AsyncMock(return_value=False)
 
@@ -1064,8 +1064,8 @@ class TestConcurrentPairProcessing:
         with patch("app.monitor.bot_runner.PAIR_TASK_TIMEOUT_SECONDS", 0.5), \
              patch("app.monitor.bot_runner.StrategyRegistry.get_strategy", return_value=mock_strategy), \
              patch("app.monitor.bot_runner._process_bot_pair", side_effect=fake_pair), \
-             patch("app.multi_bot_monitor.asyncio.sleep", new_callable=AsyncMock), \
-             patch("app.multi_bot_monitor.async_session_maker") as mock_session_maker:
+             patch("app.monitor.multi_bot_monitor.asyncio.sleep", new_callable=AsyncMock), \
+             patch("app.monitor.multi_bot_monitor.async_session_maker") as mock_session_maker:
             mock_session_maker.return_value.__aenter__ = AsyncMock(return_value=db_session)
             mock_session_maker.return_value.__aexit__ = AsyncMock(return_value=False)
 
@@ -1182,7 +1182,7 @@ class TestGetStatus:
         monitor = MultiBotMonitor()
         monitor.running = True
 
-        with patch("app.multi_bot_monitor.async_session_maker") as mock_sm:
+        with patch("app.monitor.multi_bot_monitor.async_session_maker") as mock_sm:
             mock_sm.return_value.__aenter__ = AsyncMock(return_value=db_session)
             mock_sm.return_value.__aexit__ = AsyncMock(return_value=False)
             result = await monitor.get_status()
@@ -1200,7 +1200,7 @@ class TestGetStatus:
         broken_sm.return_value.__aenter__ = AsyncMock(side_effect=RuntimeError("DB down"))
         broken_sm.return_value.__aexit__ = AsyncMock(return_value=False)
 
-        with patch("app.multi_bot_monitor.async_session_maker", broken_sm):
+        with patch("app.monitor.multi_bot_monitor.async_session_maker", broken_sm):
             # Should not raise
             result = await monitor.get_status()
         # Method returns None on exception (logger.error path); assert it didn't raise
@@ -1232,7 +1232,7 @@ class TestProcessSingleBot:
         await db_session.flush()
 
         with patch.object(monitor, "get_exchange_for_bot", new_callable=AsyncMock, return_value=None), \
-             patch("app.multi_bot_monitor.async_session_maker") as mock_sm:
+             patch("app.monitor.multi_bot_monitor.async_session_maker") as mock_sm:
             mock_sm.return_value.__aenter__ = AsyncMock(return_value=db_session)
             mock_sm.return_value.__aexit__ = AsyncMock(return_value=False)
             # Should not raise despite missing exchange
@@ -1247,7 +1247,7 @@ class TestProcessSingleBot:
 
         with patch.object(monitor, "get_exchange_for_bot", new_callable=AsyncMock, return_value=exchange), \
              patch.object(monitor, "process_bot", new_callable=AsyncMock, side_effect=RuntimeError("boom")), \
-             patch("app.multi_bot_monitor.async_session_maker") as mock_sm:
+             patch("app.monitor.multi_bot_monitor.async_session_maker") as mock_sm:
             mock_sm.return_value.__aenter__ = AsyncMock(return_value=db_session)
             mock_sm.return_value.__aexit__ = AsyncMock(return_value=False)
 
@@ -1301,9 +1301,9 @@ class TestMonitorLoop:
             monitor.running = False
             return []
 
-        with patch("app.multi_bot_monitor.async_session_maker") as mock_sm, \
+        with patch("app.monitor.multi_bot_monitor.async_session_maker") as mock_sm, \
              patch.object(monitor, "get_active_bots", side_effect=_get_bots_then_stop), \
-             patch("app.multi_bot_monitor.asyncio.sleep", new=self._noop_sleep):
+             patch("app.monitor.multi_bot_monitor.asyncio.sleep", new=self._noop_sleep):
             self._mock_session_maker(mock_sm, db_session)
             await monitor.monitor_loop()
 
@@ -1335,10 +1335,10 @@ class TestMonitorLoop:
             monitor.running = False
             return [due_bot, not_due_bot]
 
-        with patch("app.multi_bot_monitor.async_session_maker") as mock_sm, \
+        with patch("app.monitor.multi_bot_monitor.async_session_maker") as mock_sm, \
              patch.object(monitor, "get_active_bots", side_effect=_get_bots_then_stop), \
              patch.object(monitor, "_process_single_bot", side_effect=_track_process), \
-             patch("app.multi_bot_monitor.asyncio.sleep", new=self._noop_sleep):
+             patch("app.monitor.multi_bot_monitor.asyncio.sleep", new=self._noop_sleep):
             self._mock_session_maker(mock_sm, db_session)
             await monitor.monitor_loop()
 
@@ -1367,10 +1367,10 @@ class TestMonitorLoop:
             session_exited["value"] = True
             return False
 
-        with patch("app.multi_bot_monitor.async_session_maker") as mock_sm, \
+        with patch("app.monitor.multi_bot_monitor.async_session_maker") as mock_sm, \
              patch.object(monitor, "get_active_bots", side_effect=_get_bots_then_stop), \
              patch.object(monitor, "_process_single_bot", side_effect=_track_process), \
-             patch("app.multi_bot_monitor.asyncio.sleep", new=self._noop_sleep):
+             patch("app.monitor.multi_bot_monitor.asyncio.sleep", new=self._noop_sleep):
             mock_sm.return_value.__aenter__ = AsyncMock(return_value=db_session)
             mock_sm.return_value.__aexit__ = AsyncMock(side_effect=_exit)
             await monitor.monitor_loop()
@@ -1391,10 +1391,10 @@ class TestMonitorLoop:
             monitor.running = False
             return bots
 
-        with patch("app.multi_bot_monitor.async_session_maker") as mock_sm, \
+        with patch("app.monitor.multi_bot_monitor.async_session_maker") as mock_sm, \
              patch.object(monitor, "get_active_bots", side_effect=_get_bots_then_stop), \
              patch.object(monitor, "_process_single_bot", new_callable=AsyncMock), \
-             patch("app.multi_bot_monitor.asyncio.sleep", new=self._noop_sleep):
+             patch("app.monitor.multi_bot_monitor.asyncio.sleep", new=self._noop_sleep):
             self._mock_session_maker(mock_sm, db_session)
             await monitor.monitor_loop()
 
@@ -1421,10 +1421,10 @@ class TestMonitorLoop:
             monitor.running = False
             return []
 
-        with patch("app.multi_bot_monitor.async_session_maker") as mock_sm, \
+        with patch("app.monitor.multi_bot_monitor.async_session_maker") as mock_sm, \
              patch.object(monitor, "get_active_bots", side_effect=_get_bots_then_stop), \
-             patch("app.multi_bot_monitor.compute_dynamic_concurrency", return_value=(7, 9)), \
-             patch("app.multi_bot_monitor.asyncio.sleep", new=self._noop_sleep):
+             patch("app.monitor.multi_bot_monitor.compute_dynamic_concurrency", return_value=(7, 9)), \
+             patch("app.monitor.multi_bot_monitor.asyncio.sleep", new=self._noop_sleep):
             self._mock_session_maker(mock_sm, db_session)
             await monitor.monitor_loop()
 
@@ -1456,10 +1456,10 @@ class TestMonitorLoop:
             monitor.running = False
             return [good_bot, bad_bot]
 
-        with patch("app.multi_bot_monitor.async_session_maker") as mock_sm, \
+        with patch("app.monitor.multi_bot_monitor.async_session_maker") as mock_sm, \
              patch.object(monitor, "get_active_bots", side_effect=_get_bots_then_stop), \
              patch.object(monitor, "_process_single_bot", side_effect=_track_process), \
-             patch("app.multi_bot_monitor.asyncio.sleep", new=self._noop_sleep):
+             patch("app.monitor.multi_bot_monitor.asyncio.sleep", new=self._noop_sleep):
             self._mock_session_maker(mock_sm, db_session)
             await monitor.monitor_loop()
 
@@ -1517,14 +1517,14 @@ class TestMonitorLoop:
             if delay < 1:
                 await real_sleep(delay)
 
-        with patch("app.multi_bot_monitor.async_session_maker") as mock_sm, \
+        with patch("app.monitor.multi_bot_monitor.async_session_maker") as mock_sm, \
              patch("app.monitor.bot_runner.async_session_maker") as mock_runner_sm, \
-             patch("app.multi_bot_monitor.compute_dynamic_concurrency", return_value=(1, 1)), \
-             patch("app.multi_bot_monitor.compute_bot_task_timeout", return_value=0.02), \
+             patch("app.monitor.multi_bot_monitor.compute_dynamic_concurrency", return_value=(1, 1)), \
+             patch("app.monitor.multi_bot_monitor.compute_bot_task_timeout", return_value=0.02), \
              patch.object(monitor, "get_active_bots", side_effect=_get_bots_then_stop), \
              patch.object(monitor, "get_exchange_for_bot", new_callable=AsyncMock, return_value=_make_exchange()), \
              patch.object(monitor, "process_bot", side_effect=_process_bot), \
-             patch("app.multi_bot_monitor.asyncio.sleep", side_effect=_sleep):
+             patch("app.monitor.multi_bot_monitor.asyncio.sleep", side_effect=_sleep):
             self._mock_session_maker(mock_sm, db_session)
             self._mock_session_maker(mock_runner_sm, db_session)
             await monitor.monitor_loop()
@@ -1581,13 +1581,13 @@ class TestMonitorLoop:
             if delay < 1:
                 await real_sleep(delay)
 
-        with patch("app.multi_bot_monitor.async_session_maker") as mock_sm, \
-             patch("app.multi_bot_monitor.compute_dynamic_concurrency", return_value=(1, 2)), \
-             patch("app.multi_bot_monitor.compute_bot_task_timeout", return_value=333) as mock_budget, \
+        with patch("app.monitor.multi_bot_monitor.async_session_maker") as mock_sm, \
+             patch("app.monitor.multi_bot_monitor.compute_dynamic_concurrency", return_value=(1, 2)), \
+             patch("app.monitor.multi_bot_monitor.compute_bot_task_timeout", return_value=333) as mock_budget, \
              patch.object(monitor, "get_active_bots", side_effect=_get_bots_then_stop), \
              patch.object(monitor, "get_exchange_for_bot", new_callable=AsyncMock, return_value=_make_exchange()), \
              patch.object(monitor, "process_bot", new_callable=AsyncMock, return_value={"action": "hold"}), \
-             patch("app.multi_bot_monitor.asyncio.sleep", side_effect=_sleep):
+             patch("app.monitor.multi_bot_monitor.asyncio.sleep", side_effect=_sleep):
             self._mock_session_maker(mock_sm, db_session)
             await monitor.monitor_loop()
 
@@ -1625,10 +1625,10 @@ class TestMonitorLoop:
             monitor.running = False
             return [active_bot]
 
-        with patch("app.multi_bot_monitor.async_session_maker") as mock_sm, \
+        with patch("app.monitor.multi_bot_monitor.async_session_maker") as mock_sm, \
              patch.object(monitor, "get_active_bots", side_effect=_get_bots_then_stop), \
              patch.object(monitor, "_process_single_bot", new_callable=AsyncMock), \
-             patch("app.multi_bot_monitor.asyncio.sleep", new=self._noop_sleep):
+             patch("app.monitor.multi_bot_monitor.asyncio.sleep", new=self._noop_sleep):
             self._mock_session_maker(mock_sm, db_session)
             await monitor.monitor_loop()
 
@@ -1660,9 +1660,9 @@ class TestMonitorLoop:
             ctx.__aexit__ = AsyncMock(return_value=False)
             return ctx
 
-        with patch("app.multi_bot_monitor.async_session_maker", side_effect=_flaky_session_maker), \
+        with patch("app.monitor.multi_bot_monitor.async_session_maker", side_effect=_flaky_session_maker), \
              patch.object(monitor, "get_active_bots", new_callable=AsyncMock, return_value=[]), \
-             patch("app.multi_bot_monitor.asyncio.sleep", new=self._noop_sleep):
+             patch("app.monitor.multi_bot_monitor.asyncio.sleep", new=self._noop_sleep):
             await monitor.monitor_loop()
 
         # Reached iteration 2 → outer except branch worked
@@ -1864,7 +1864,7 @@ class TestBotRebalancerUtil:
             new_callable=AsyncMock,
             return_value={"action": "none"},
         ), patch(
-            "app.multi_bot_monitor.asyncio.sleep",
+            "app.monitor.multi_bot_monitor.asyncio.sleep",
             new_callable=AsyncMock,
         ), patch(
             "app.monitor.scannable_pairs.get_available_trading_products",
@@ -1911,7 +1911,7 @@ class TestBotRebalancerUtil:
             new_callable=AsyncMock,
             return_value={"action": "none"},
         ), patch(
-            "app.multi_bot_monitor.asyncio.sleep",
+            "app.monitor.multi_bot_monitor.asyncio.sleep",
             new_callable=AsyncMock,
         ), patch(
             "app.monitor.scannable_pairs.get_available_trading_products",

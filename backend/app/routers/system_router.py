@@ -29,7 +29,7 @@ from app.exchange_clients.coinbase_unified_client import CoinbaseClient
 from app.config import settings, AI_PROVIDER_BILLING_URLS
 from app.database import get_db, get_pool_capacity_snapshot
 from app.models import MarketData, Position, Signal, Trade, User
-from app.multi_bot_monitor import MultiBotMonitor
+from app.monitor.multi_bot_monitor import MultiBotMonitor
 from app.services.coinbase_resolver import resolve_user_coinbase_client
 from app.auth.dependencies import get_current_user, require_permission, require_superuser, Perm
 from app.performance_metrics import get_performance_snapshot, record_client_timings

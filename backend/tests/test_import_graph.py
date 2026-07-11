@@ -44,7 +44,7 @@ PINNED_DEFERRED_SCCS = (
         "app.monitor.pair_filters",
         "app.monitor.pair_processor",
         "app.monitor.scannable_pairs",
-        "app.multi_bot_monitor",
+        "app.monitor.multi_bot_monitor",
         "app.services.bot_lifecycle",
         "app.services.monitors.delisted_pair_monitor",
         "app.services.exchange_service",
