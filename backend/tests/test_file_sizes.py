@@ -15,7 +15,10 @@ from pathlib import Path
 
 APP_DIR = Path(__file__).resolve().parents[1] / "app"
 
-MAX_FILE_LINES = 1200
+# Ratcheted from 1200 after size-control pass-2 release 1: the worst
+# non-exempt module is strategies/indicator_based.py at 1096 (deliberately
+# unsplit — single cohesive class). Ratchet further as decomposition lands.
+MAX_FILE_LINES = 1130
 MAX_FUNCTION_LINES = 300
 
 # Pure-data modules (tables/constants, no logic) — exempt from the file cap.
