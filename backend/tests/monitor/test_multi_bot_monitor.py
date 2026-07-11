@@ -207,6 +207,99 @@ class TestPairSlicing:
         assert meta["open_position_pairs"] == 2
         assert meta["new_pairs_processed"] == 5
 
+    def test_apply_fair_pair_slice_records_cycle_metrics(self):
+        monitor = MultiBotMonitor()
+        pairs = [f"COIN{i}-USD" for i in range(100)]
+        open_pairs = {"COIN50-USD", "COIN99-USD"}
+        bot = _make_bot(product_ids=pairs)
+
+        from app.monitor.bot_runner import _apply_fair_pair_slice
+
+        result = _apply_fair_pair_slice(monitor, bot, pairs, open_pairs)
+
+        assert result[:2] == [pairs[50], pairs[99]]
+        assert monitor._monitor_cycle_metrics["bots_scanned"] == 1
+        assert monitor._monitor_cycle_metrics["pair_scans_requested"] == 100
+        assert monitor._monitor_cycle_metrics["pair_scans_processed"] == 8
+        assert monitor._monitor_cycle_metrics["pair_scans_deferred"] == 92
+        assert monitor._monitor_cycle_metrics["pair_scans_open_position"] == 2
+
+    def test_fast_one_minute_bots_get_a_wider_slice_when_pair_capacity_is_available(self):
+        monitor = MultiBotMonitor()
+        monitor._pair_concurrency = 4
+        pairs = [f"COIN{i}-USD" for i in range(100)]
+        bot = _make_bot(
+            product_ids=pairs,
+            strategy_config={"indicators": {"rsi": {"timeframe": "ONE_MINUTE"}}},
+        )
+
+        from app.monitor.bot_runner import _apply_fair_pair_slice
+
+        with patch("app.monitor.bot_runner.get_timeframes_for_phases", return_value=["ONE_MINUTE"]):
+            result = _apply_fair_pair_slice(monitor, bot, pairs, set())
+
+        assert len(result) == 16
+        assert monitor._monitor_cycle_metrics["pair_scans_processed"] == 16
+        assert monitor._monitor_cycle_metrics["pair_scans_deferred"] == 84
+
+
+# ===========================================================================
+# Class: TestCandleWarmup
+# ===========================================================================
+
+
+class TestCandleWarmup:
+    """Tests for cycle-level candle warm-up planning and execution."""
+
+    def test_build_candle_warmup_requests_expands_batch_timeframes(self):
+        bot = _make_bot(
+            product_ids=["ETH-BTC", "SOL-BTC"],
+            strategy_type="ai_autonomous",
+            strategy_config={},
+        )
+
+        class _BatchStrategy:
+            def analyze_multiple_pairs_batch(self, *_args, **_kwargs):
+                return {}
+
+        from app.monitor.multi_bot_monitor import _build_candle_warmup_requests
+
+        with patch(
+            "app.monitor.multi_bot_monitor.StrategyRegistry.get_strategy",
+            return_value=_BatchStrategy(),
+        ):
+            requests = _build_candle_warmup_requests(bot, bot.get_trading_pairs())
+
+        assert len(requests) == 14
+        assert requests[("ETH-BTC", "ONE_MINUTE")] == 300
+        assert requests[("ETH-BTC", "FOUR_HOUR")] == 100
+        assert requests[("SOL-BTC", "TEN_MINUTE")] == 100
+
+    @pytest.mark.asyncio
+    async def test_warm_candle_cache_for_cycle_prefetches_requests(self, db_session):
+        monitor = MultiBotMonitor()
+        monitor._fallback_exchange = _make_exchange()
+        monitor.get_candles_cached = AsyncMock(return_value=[{"close": 1.0}])
+        bot = _make_bot(product_ids=["ETH-BTC"])
+        warmup_requests = {
+            ("ETH-BTC", "FIVE_MINUTE"): 100,
+            ("ETH-BTC", "ONE_MINUTE"): 200,
+        }
+
+        await monitor._warm_candle_cache_for_cycle(db_session, [bot], warmup_requests)
+
+        assert monitor.get_candles_cached.await_count == 2
+        monitor.get_candles_cached.assert_any_await(
+            product_id="ETH-BTC",
+            granularity="FIVE_MINUTE",
+            lookback_candles=100,
+        )
+        monitor.get_candles_cached.assert_any_await(
+            product_id="ETH-BTC",
+            granularity="ONE_MINUTE",
+            lookback_candles=200,
+        )
+
 
 # ===========================================================================
 # Class: TestClearMonitorExchangeCache
@@ -343,6 +436,8 @@ class TestGetCandlesCached:
         assert "ETH-BTC:FIVE_MINUTE" in monitor._candle_cache
         cached_entry = monitor._candle_cache["ETH-BTC:FIVE_MINUTE"]
         assert cached_entry[2] == 100
+        assert monitor._monitor_cycle_metrics["candle_cache_misses"] == 1
+        assert monitor._monitor_cycle_metrics["candle_cache_fresh_fetches"] == 1
 
     @pytest.mark.asyncio
     async def test_cache_hit_returns_cached(self):
@@ -356,6 +451,8 @@ class TestGetCandlesCached:
         assert result is cached
         # Should not have called exchange
         exchange.get_candles.assert_not_called()
+        assert monitor._monitor_cycle_metrics["candle_cache_hits"] == 1
+        assert monitor._monitor_cycle_metrics["candle_cache_slice_hits"] == 0
 
     @pytest.mark.asyncio
     async def test_larger_lookback_not_served_from_smaller_cache(self):
@@ -373,6 +470,8 @@ class TestGetCandlesCached:
 
         assert len(result) == 200            # got the larger set, not the cached 100
         exchange.get_candles.assert_awaited()  # a real fetch happened for the 200 key
+        assert monitor._monitor_cycle_metrics["candle_cache_misses"] == 1
+        assert monitor._monitor_cycle_metrics["candle_cache_fresh_fetches"] == 1
 
     @pytest.mark.asyncio
     async def test_smaller_lookback_reuses_larger_cache(self):
@@ -387,6 +486,8 @@ class TestGetCandlesCached:
         assert len(result) == 100
         assert result == large[-100:]
         exchange.get_candles.assert_not_called()
+        assert monitor._monitor_cycle_metrics["candle_cache_hits"] == 1
+        assert monitor._monitor_cycle_metrics["candle_cache_slice_hits"] == 1
 
     @pytest.mark.asyncio
     async def test_cache_expired_fetches_new(self):
