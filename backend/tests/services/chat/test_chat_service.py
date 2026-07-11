@@ -1,5 +1,5 @@
 """
-Tests for backend/app/services/chat_service.py
+Tests for backend/app/services/chat/chat_service.py
 
 Covers channel creation (DM, group, channel), message CRUD with permission
 checks, membership management, read tracking, unread counts, and retention cleanup.
@@ -11,7 +11,7 @@ from app.models import User
 from app.models.social import (
     BlockedUser, ChatChannelMember, Friendship,
 )
-from app.services import chat_service
+from app.services.chat import chat_service
 
 
 # =============================================================================

@@ -17,7 +17,7 @@ from app.auth.dependencies import require_permission, Perm
 from app.config import settings
 from app.database import get_db
 from app.models import User
-from app.services import chat_service
+from app.services.chat import chat_service
 
 logger = logging.getLogger(__name__)
 

@@ -480,7 +480,7 @@ async def get_online_friends(
 ) -> list[OnlineFriendInfo]:
     """Return online friends with optional game room info (game they're in)."""
     from app.services.websocket_manager import ws_manager
-    from app.services.game_room_manager import game_room_manager
+    from app.services.chat.game_room_manager import game_room_manager
 
     # Get friend IDs
     result = await db.execute(

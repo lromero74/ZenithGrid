@@ -12,7 +12,7 @@ import time
 from fastapi import WebSocket
 
 from app.services.broadcast_backend import broadcast_backend
-from app.services.game_room_manager import game_room_manager
+from app.services.chat.game_room_manager import game_room_manager
 
 logger = logging.getLogger(__name__)
 
@@ -448,7 +448,7 @@ async def handle_player_disconnect(ws_manager, user_id: int):
     Connection loss is NOT a loss — the player is given a reconnect window
     (RECONNECT_WINDOW_SECONDS) to rejoin. The game is paused for remaining players.
     """
-    from app.services.game_room_manager import RECONNECT_WINDOW_SECONDS
+    from app.services.chat.game_room_manager import RECONNECT_WINDOW_SECONDS
 
     for room in game_room_manager.get_rooms_for_player(user_id):
         if room.status != "playing":

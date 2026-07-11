@@ -14,7 +14,7 @@ import time
 from fastapi import WebSocket
 
 from app.database import async_session_maker as _default_session_maker
-from app.services import chat_service
+from app.services.chat import chat_service
 from app.services.broadcast_backend import broadcast_backend
 
 logger = logging.getLogger(__name__)

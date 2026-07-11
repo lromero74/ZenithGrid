@@ -1,5 +1,5 @@
 """
-Tests for backend/app/services/game_ws_handler.py
+Tests for backend/app/services/chat/game_ws_handler.py
 
 Covers message routing, display name propagation, RBAC checks,
 and game invite functionality.
@@ -8,8 +8,8 @@ and game invite functionality.
 import pytest
 from unittest.mock import AsyncMock
 
-from app.services.game_ws_handler import handle_game_message
-from app.services.game_room_manager import game_room_manager
+from app.services.chat.game_ws_handler import handle_game_message
+from app.services.chat.game_room_manager import game_room_manager
 
 
 # =============================================================================
@@ -35,7 +35,7 @@ def patched_broadcast_backend(monkeypatch):
     The handler module was refactored to call broadcast_backend directly
     instead of the passed-in ws_manager, so tests must inspect the singleton.
     """
-    from app.services import game_ws_handler as gwh
+    from app.services.chat import game_ws_handler as gwh
 
     mock_backend = AsyncMock()
     mock_backend.send_to_room = AsyncMock()
@@ -53,7 +53,7 @@ def make_ws_manager():
     """
     # The autouse fixture patches broadcast_backend; return a reference
     # pointed at the same mock so tests can assert via `mgr`.
-    from app.services import game_ws_handler as gwh
+    from app.services.chat import game_ws_handler as gwh
     return gwh.broadcast_backend
 
 
