@@ -46,8 +46,8 @@ from app.schemas.accounts import (
 )
 from app.services.account.account_cache import _TTL_REBALANCE_STATUS
 from app.services.account.account_responses import RebalanceSettingsResponse, build_rebalance_settings_response
-from app.services import rebalance_monitor
-from app.services import rebalancer_gates
+from app.services.rebalance import rebalance_monitor
+from app.services.rebalance import rebalancer_gates
 
 logger = logging.getLogger(__name__)
 
@@ -741,7 +741,7 @@ async def sweep_dust(
     try:
         client = await get_coinbase_for_account(account)
 
-        from app.services.rebalance_monitor import execute_dust_sweep
+        from app.services.rebalance.rebalance_monitor import execute_dust_sweep
         results = await execute_dust_sweep(account, client, db)
 
         successes = [r for r in results if r.get("status") == "success"]

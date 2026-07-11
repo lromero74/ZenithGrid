@@ -28,8 +28,8 @@ from app.services.portfolio_conversion_service import (
     SUPPORTED_TARGET_CURRENCIES,
     run_portfolio_conversion,
 )
-from app.services import rebalance_monitor
-from app.services import rebalancer_gates
+from app.services.rebalance import rebalance_monitor
+from app.services.rebalance import rebalancer_gates
 
 logger = logging.getLogger(__name__)
 router = APIRouter()

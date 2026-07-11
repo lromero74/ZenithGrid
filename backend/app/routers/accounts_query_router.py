@@ -53,7 +53,7 @@ async def get_public_prices() -> dict:
 
     Delegates to rebalance_service.get_public_prices.
     """
-    from app.services.rebalance_service import get_public_prices as _get_public_prices
+    from app.services.rebalance.rebalance_service import get_public_prices as _get_public_prices
     return await _get_public_prices()
 
 
@@ -63,7 +63,7 @@ def _compute_allocation(balances: dict, prices: dict, total_override: float | No
     Delegates to rebalance_service.compute_allocation. Kept here as a thin
     wrapper so existing callers and tests continue to work unchanged.
     """
-    from app.services.rebalance_service import compute_allocation
+    from app.services.rebalance.rebalance_service import compute_allocation
     return compute_allocation(balances, prices, total_override)
 
 
@@ -689,7 +689,7 @@ async def get_rebalance_status(
     current_user: User = Depends(get_current_user),
 ):
     """Get current portfolio allocation vs targets for an account."""
-    from app.services.rebalance_service import compute_rebalance_status
+    from app.services.rebalance.rebalance_service import compute_rebalance_status
 
     query = select(Account).where(
         Account.id == account_id, accessible_accounts_filter(current_user.id)
@@ -780,7 +780,7 @@ async def get_dust_sweep_settings(
                 balances = {}
 
         # Subtract amounts locked in open positions
-        from app.services.rebalance_planning import (
+        from app.services.rebalance.rebalance_planning import (
             get_position_locked_amounts, subtract_locked_amounts,
         )
         locked = await get_position_locked_amounts(db, account.id)

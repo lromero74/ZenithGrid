@@ -49,7 +49,7 @@ PINNED_DEFERRED_SCCS = (
         "app.services.monitors.delisted_pair_monitor",
         "app.services.exchange_service",
         "app.services.pending_order_cancel",
-        "app.services.rebalance_monitor",
+        "app.services.rebalance.rebalance_monitor",
         "app.services.seasonality_service",
         "app.trading_engine.sell_executor",
         "app.trading_engine.sell_executor_short",

@@ -1,5 +1,5 @@
 """
-Tests for backend/app/services/rebalance_monitor.py
+Tests for backend/app/services/rebalance/rebalance_monitor.py
 
 Tests allocation calculation, drift detection, trade planning,
 and the rebalance monitor lifecycle.
@@ -50,7 +50,7 @@ class TestCalculateCurrentAllocations:
 
     def test_happy_path_three_currencies(self):
         """Happy path: USD/BTC/ETH balances converted to allocation percentages."""
-        from app.services.rebalance_monitor import calculate_current_allocations
+        from app.services.rebalance.rebalance_monitor import calculate_current_allocations
 
         # free_balances: {currency: amount}, prices: {pair: price}
         free_balances = {"USD": 5000.0, "BTC": 0.05, "ETH": 2.0}
@@ -67,7 +67,7 @@ class TestCalculateCurrentAllocations:
 
     def test_zero_total_returns_zero_pcts(self):
         """Edge case: all zero balances returns 0% for each."""
-        from app.services.rebalance_monitor import calculate_current_allocations
+        from app.services.rebalance.rebalance_monitor import calculate_current_allocations
 
         free_balances = {"USD": 0.0, "BTC": 0.0, "ETH": 0.0}
         prices = {"BTC-USD": 100000.0, "ETH-USD": 2500.0}
@@ -81,7 +81,7 @@ class TestCalculateCurrentAllocations:
 
     def test_single_currency_100_pct(self):
         """Edge case: only USD held returns 100% USD."""
-        from app.services.rebalance_monitor import calculate_current_allocations
+        from app.services.rebalance.rebalance_monitor import calculate_current_allocations
 
         free_balances = {"USD": 10000.0, "BTC": 0.0, "ETH": 0.0}
         prices = {"BTC-USD": 100000.0, "ETH-USD": 2500.0}
@@ -103,7 +103,7 @@ class TestNeedsRebalance:
 
     def test_within_threshold_returns_false(self):
         """Happy path: all currencies within ±5% drift — no rebalance needed."""
-        from app.services.rebalance_monitor import needs_rebalance
+        from app.services.rebalance.rebalance_monitor import needs_rebalance
 
         current = {"usd_pct": 36.0, "btc_pct": 31.0, "eth_pct": 33.0, "usdc_pct": 0.0}
         targets = {"usd_pct": 34.0, "btc_pct": 33.0, "eth_pct": 33.0, "usdc_pct": 0.0}
@@ -112,7 +112,7 @@ class TestNeedsRebalance:
 
     def test_exceeds_threshold_returns_true(self):
         """Happy path: one currency drifts beyond ±5% — rebalance needed."""
-        from app.services.rebalance_monitor import needs_rebalance
+        from app.services.rebalance.rebalance_monitor import needs_rebalance
 
         current = {"usd_pct": 45.0, "btc_pct": 30.0, "eth_pct": 25.0}
         targets = {"usd_pct": 34.0, "btc_pct": 33.0, "eth_pct": 33.0}
@@ -121,7 +121,7 @@ class TestNeedsRebalance:
 
     def test_exact_match_returns_false(self):
         """Edge case: allocations exactly match targets."""
-        from app.services.rebalance_monitor import needs_rebalance
+        from app.services.rebalance.rebalance_monitor import needs_rebalance
 
         current = {"usd_pct": 50.0, "btc_pct": 30.0, "eth_pct": 20.0, "usdc_pct": 0.0}
         targets = {"usd_pct": 50.0, "btc_pct": 30.0, "eth_pct": 20.0, "usdc_pct": 0.0}
@@ -130,7 +130,7 @@ class TestNeedsRebalance:
 
     def test_boundary_at_threshold_returns_false(self):
         """Edge case: drift exactly at threshold — no rebalance (must exceed)."""
-        from app.services.rebalance_monitor import needs_rebalance
+        from app.services.rebalance.rebalance_monitor import needs_rebalance
 
         current = {"usd_pct": 39.0, "btc_pct": 33.0, "eth_pct": 28.0, "usdc_pct": 0.0}
         targets = {"usd_pct": 34.0, "btc_pct": 33.0, "eth_pct": 33.0, "usdc_pct": 0.0}
@@ -149,7 +149,7 @@ class TestPlanTrades:
 
     def test_sell_overweight_buy_underweight(self):
         """Happy path: sells overweight currency and buys underweight."""
-        from app.services.rebalance_monitor import plan_trades
+        from app.services.rebalance.rebalance_monitor import plan_trades
 
         free_balances = {"USD": 10000.0, "BTC": 0.0, "ETH": 0.0}
         targets = {"usd_pct": 50.0, "btc_pct": 30.0, "eth_pct": 20.0, "usdc_pct": 0.0}
@@ -172,7 +172,7 @@ class TestPlanTrades:
 
     def test_respects_min_trade_pct(self):
         """Edge case: trades below min_trade_pct of portfolio are skipped."""
-        from app.services.rebalance_monitor import plan_trades
+        from app.services.rebalance.rebalance_monitor import plan_trades
 
         # Small portfolio — 5% of $190 = $9.50, below exchange floor of $10
         free_balances = {"USD": 100.0, "BTC": 0.00045, "ETH": 0.018}
@@ -191,7 +191,7 @@ class TestPlanTrades:
 
     def test_custom_min_trade_pct(self):
         """Edge case: custom min trade pct scales with portfolio."""
-        from app.services.rebalance_monitor import plan_trades
+        from app.services.rebalance.rebalance_monitor import plan_trades
 
         free_balances = {"USD": 10000.0, "BTC": 0.0, "ETH": 0.0}
         targets = {"usd_pct": 50.0, "btc_pct": 30.0, "eth_pct": 20.0, "usdc_pct": 0.0}
@@ -209,7 +209,7 @@ class TestPlanTrades:
 
     def test_skips_when_no_free_balance(self):
         """Edge case: zero free balances produces no trades."""
-        from app.services.rebalance_monitor import plan_trades
+        from app.services.rebalance.rebalance_monitor import plan_trades
 
         free_balances = {"USD": 0.0, "BTC": 0.0, "ETH": 0.0}
         targets = {"usd_pct": 34.0, "btc_pct": 33.0, "eth_pct": 33.0, "usdc_pct": 0.0}
@@ -220,7 +220,7 @@ class TestPlanTrades:
 
     def test_three_way_rebalance(self):
         """Happy path: rebalance among all three currencies."""
-        from app.services.rebalance_monitor import plan_trades
+        from app.services.rebalance.rebalance_monitor import plan_trades
 
         # Heavy BTC, light USD and ETH
         free_balances = {"USD": 1000.0, "BTC": 0.08, "ETH": 0.4}
@@ -241,7 +241,7 @@ class TestPlanTrades:
 
     def test_sell_capped_to_free_balance(self):
         """Edge case: sell amount capped to available free balance."""
-        from app.services.rebalance_monitor import plan_trades
+        from app.services.rebalance.rebalance_monitor import plan_trades
 
         # Target says sell lots of USD, but only $200 free
         free_balances = {"USD": 200.0, "BTC": 0.0, "ETH": 0.0}
@@ -262,7 +262,7 @@ class TestPlanTrades:
         Without aggregate, plan_trades would SELL BTC (wrong direction).
         With aggregate, it correctly BUYs BTC and SELLs overweight USDC.
         """
-        from app.services.rebalance_monitor import plan_trades
+        from app.services.rebalance.rebalance_monitor import plan_trades
 
         BTC_PRICE = 100_000.0
 
@@ -318,7 +318,7 @@ class TestPlanTrades:
         """Edge case: aggregate says sell $50K of USDC but only $10K is free.
         Should sell only $10K (what's actually available).
         """
-        from app.services.rebalance_monitor import plan_trades
+        from app.services.rebalance.rebalance_monitor import plan_trades
 
         aggregate = {"USD": 0.0, "BTC": 0.0, "ETH": 0.0, "USDC": 58_000.0}
         free_balances = {"USD": 0.0, "BTC": 0.0, "ETH": 0.0, "USDC": 10_000.0}
@@ -332,7 +332,7 @@ class TestPlanTrades:
 
     def test_without_aggregate_backward_compat(self):
         """Backward compat: aggregate=None falls back to free-balance-only mode (existing behavior)."""
-        from app.services.rebalance_monitor import plan_trades
+        from app.services.rebalance.rebalance_monitor import plan_trades
 
         free_balances = {"USD": 10_000.0, "BTC": 0.0, "ETH": 0.0, "USDC": 0.0}
         targets = {"usd_pct": 50.0, "btc_pct": 30.0, "eth_pct": 20.0, "usdc_pct": 0.0}
@@ -369,7 +369,7 @@ class TestPortfolioCompositionView:
         open positions grouped by quote currency. This matches the UI view.
         With BTC=58% (overweight vs 50% target) the rebalancer must SELL BTC.
         """
-        from app.services.rebalance_monitor import RebalanceMonitor
+        from app.services.rebalance.rebalance_monitor import RebalanceMonitor
         from unittest.mock import MagicMock
 
         monitor = RebalanceMonitor()
@@ -434,7 +434,7 @@ class TestPortfolioCompositionView:
         db.execute = AsyncMock(return_value=mock_result)
 
         with patch(
-            "app.services.rebalance_monitor.get_exchange_client_for_account",
+            "app.services.rebalance.rebalance_monitor.get_exchange_client_for_account",
             return_value=mock_client
         ):
             await monitor._process_account(account, db)
@@ -470,7 +470,7 @@ class TestPortfolioCompositionView:
     @pytest.mark.asyncio
     async def test_portfolio_composition_with_no_open_positions(self):
         """When no open positions exist, portfolio_balances == free_balances."""
-        from app.services.rebalance_monitor import RebalanceMonitor
+        from app.services.rebalance.rebalance_monitor import RebalanceMonitor
 
         monitor = RebalanceMonitor()
 
@@ -516,7 +516,7 @@ class TestPortfolioCompositionView:
         db.execute = AsyncMock(return_value=mock_result)
 
         with patch(
-            "app.services.rebalance_monitor.get_exchange_client_for_account",
+            "app.services.rebalance.rebalance_monitor.get_exchange_client_for_account",
             return_value=mock_client
         ):
             await monitor._process_account(account, db)
@@ -534,7 +534,7 @@ class TestPortfolioCompositionView:
         should apply to (total - $50), not to total — so BTC and USDC each
         aim for 50% of ~$655, not 50% of ~$705.
         """
-        from app.services.rebalance_monitor import (
+        from app.services.rebalance.rebalance_monitor import (
             plan_trades,
         )
 
@@ -605,7 +605,7 @@ class TestRebalanceMonitorProcess:
     @pytest.mark.asyncio
     async def test_disabled_account_skipped(self):
         """Failure: account with rebalance_enabled=False is not processed."""
-        from app.services.rebalance_monitor import RebalanceMonitor
+        from app.services.rebalance.rebalance_monitor import RebalanceMonitor
 
         monitor = RebalanceMonitor()
 
@@ -617,7 +617,7 @@ class TestRebalanceMonitorProcess:
 
         # Mock the query to return an account with rebalance disabled
         with patch(
-            "app.services.rebalance_monitor.get_exchange_client_for_account"
+            "app.services.rebalance.rebalance_monitor.get_exchange_client_for_account"
         ) as mock_get_client:
             await monitor._process_account(account, db)
             # Should not attempt to get exchange client
@@ -626,7 +626,7 @@ class TestRebalanceMonitorProcess:
     @pytest.mark.asyncio
     async def test_process_account_executes_trades(self):
         """Happy path: processes account and executes planned trades."""
-        from app.services.rebalance_monitor import RebalanceMonitor
+        from app.services.rebalance.rebalance_monitor import RebalanceMonitor
 
         monitor = RebalanceMonitor()
 
@@ -672,7 +672,7 @@ class TestRebalanceMonitorProcess:
         })
 
         with patch(
-            "app.services.rebalance_monitor.get_exchange_client_for_account",
+            "app.services.rebalance.rebalance_monitor.get_exchange_client_for_account",
             return_value=mock_client
         ):
             await monitor._process_account(account, db)
@@ -683,7 +683,7 @@ class TestRebalanceMonitorProcess:
     @pytest.mark.asyncio
     async def test_no_trades_within_threshold(self):
         """Edge case: balanced account within threshold triggers no trades."""
-        from app.services.rebalance_monitor import RebalanceMonitor
+        from app.services.rebalance.rebalance_monitor import RebalanceMonitor
 
         monitor = RebalanceMonitor()
 
@@ -725,7 +725,7 @@ class TestRebalanceMonitorProcess:
         mock_client.get_usdc_balance = AsyncMock(return_value=0.0)
 
         with patch(
-            "app.services.rebalance_monitor.get_exchange_client_for_account",
+            "app.services.rebalance.rebalance_monitor.get_exchange_client_for_account",
             return_value=mock_client
         ):
             await monitor._process_account(account, db)
@@ -738,7 +738,7 @@ class TestRebalanceMonitorProcess:
     @pytest.mark.asyncio
     async def test_zero_pct_targets_not_treated_as_defaults(self):
         """Bug fix: 0.0 targets must not fall back to defaults via `or` operator."""
-        from app.services.rebalance_monitor import RebalanceMonitor
+        from app.services.rebalance.rebalance_monitor import RebalanceMonitor
 
         monitor = RebalanceMonitor()
 
@@ -780,7 +780,7 @@ class TestRebalanceMonitorProcess:
         })
 
         with patch(
-            "app.services.rebalance_monitor.get_exchange_client_for_account",
+            "app.services.rebalance.rebalance_monitor.get_exchange_client_for_account",
             return_value=mock_client
         ):
             await monitor._process_account(account, db)
@@ -805,7 +805,7 @@ class TestPlanTopupTrades:
 
     def test_no_deficit_no_trades(self):
         """Happy path: all currencies above minimum — no top-up trades needed."""
-        from app.services.rebalance_monitor import plan_topup_trades
+        from app.services.rebalance.rebalance_monitor import plan_topup_trades
 
         free_balances = {"USD": 1000.0, "BTC": 0.1, "ETH": 2.0, "USDC": 500.0}
         min_balances = {"USD": 500.0, "BTC": 0.05, "ETH": 1.0, "USDC": 200.0}
@@ -816,7 +816,7 @@ class TestPlanTopupTrades:
 
     def test_single_currency_below_minimum(self):
         """Happy path: USDC below minimum, buy from all available donors."""
-        from app.services.rebalance_monitor import plan_topup_trades
+        from app.services.rebalance.rebalance_monitor import plan_topup_trades
 
         # USDC has $300, minimum is $500 → deficit of $200
         # USD=$500, BTC=0.003*100000=$300, ETH=0.08*2500=$200 → donors total $1000
@@ -837,7 +837,7 @@ class TestPlanTopupTrades:
     def test_sources_largest_donor_first(self):
         """Funds are sourced largest-donor-first so each order clears the exchange
         minimum (rather than split proportionally into sub-minimum pieces)."""
-        from app.services.rebalance_monitor import plan_topup_trades
+        from app.services.rebalance.rebalance_monitor import plan_topup_trades
 
         # USDC deficit = $200; donors USD=$500 (largest), BTC=$300, ETH=$200.
         free_balances = {"USD": 500.0, "BTC": 0.003, "ETH": 0.08, "USDC": 300.0}
@@ -854,7 +854,7 @@ class TestPlanTopupTrades:
 
     def test_deficit_larger_than_available(self):
         """Edge case: deficit exceeds total available — trades capped to what's available."""
-        from app.services.rebalance_monitor import plan_topup_trades
+        from app.services.rebalance.rebalance_monitor import plan_topup_trades
 
         # USDC deficit = $900 (need 1000, have 100)
         # Others: USD=$200, BTC=$100, ETH=$0 → total only $300
@@ -870,7 +870,7 @@ class TestPlanTopupTrades:
 
     def test_multiple_currencies_below_minimum(self):
         """Edge case: two currencies below minimum — both get top-up trades."""
-        from app.services.rebalance_monitor import plan_topup_trades
+        from app.services.rebalance.rebalance_monitor import plan_topup_trades
 
         # USD deficit=$200 (need 500, have 300), USDC deficit=$100 (need 200, have 100)
         # Available donors: BTC=$5000, ETH=$2500
@@ -888,7 +888,7 @@ class TestPlanTopupTrades:
     def test_sub_minimum_shortfall_rounds_up_to_exchange_min(self):
         """A 'minimum reserve' is honored even when the exact shortfall is below
         the exchange minimum: the top-up rounds UP to $1 and slightly overshoots."""
-        from app.services.rebalance_monitor import plan_topup_trades
+        from app.services.rebalance.rebalance_monitor import plan_topup_trades
 
         # USDC reserve 500.50, hold 500 → $0.50 short (below the $1 minimum).
         free_balances = {"USD": 1000.0, "BTC": 0.1, "ETH": 2.0, "USDC": 500.0}
@@ -904,7 +904,7 @@ class TestPlanTopupTrades:
     def test_no_topup_when_cannot_afford_exchange_min(self):
         """Safety: if donor funds can't cover even one minimum order, do nothing —
         never drain the account chasing a reserve it can't reach."""
-        from app.services.rebalance_monitor import plan_topup_trades
+        from app.services.rebalance.rebalance_monitor import plan_topup_trades
 
         # USDC short by $0.70, but only $0.40 of spendable USD exists.
         free_balances = {"USD": 0.40, "BTC": 0.0, "ETH": 0.0, "USDC": 4.30}
@@ -917,7 +917,7 @@ class TestPlanTopupTrades:
     def test_card_reserve_topup_after_spending(self):
         """Use case: a USDC card-spend reserve ($20) drawn down to $15 is topped
         back up to the reserve from USD within the rebalance window."""
-        from app.services.rebalance_monitor import plan_topup_trades
+        from app.services.rebalance.rebalance_monitor import plan_topup_trades
 
         free_balances = {"USD": 200.0, "BTC": 0.0, "ETH": 0.0, "USDC": 15.0}
         min_balances = {"USD": 0.0, "BTC": 0.0, "ETH": 0.0, "USDC": 20.0}
@@ -932,7 +932,7 @@ class TestPlanTopupTrades:
 
     def test_all_zeros_no_trades(self):
         """Edge case: all minimums at zero — no top-up needed."""
-        from app.services.rebalance_monitor import plan_topup_trades
+        from app.services.rebalance.rebalance_monitor import plan_topup_trades
 
         free_balances = {"USD": 100.0, "BTC": 0.001, "ETH": 0.04, "USDC": 50.0}
         min_balances = {"USD": 0.0, "BTC": 0.0, "ETH": 0.0, "USDC": 0.0}
@@ -943,7 +943,7 @@ class TestPlanTopupTrades:
 
     def test_individual_contribution_below_exchange_min_skipped(self):
         """Edge case: proportional contribution from a currency is below $1 — skip that source."""
-        from app.services.rebalance_monitor import plan_topup_trades
+        from app.services.rebalance.rebalance_monitor import plan_topup_trades
 
         # USDC deficit = $200
         # USD=$5000 (~99.8%), BTC=$0, ETH=$10 (~0.2%)
@@ -971,7 +971,7 @@ class TestPlanDustSweeps:
 
     def test_identifies_coins_above_threshold(self):
         """Happy path: finds sweepable dust coins above the USD threshold."""
-        from app.services.rebalance_monitor import plan_dust_sweeps
+        from app.services.rebalance.rebalance_monitor import plan_dust_sweeps
 
         all_balances = {
             "USD": 5000.0, "BTC": 0.05, "ETH": 2.0, "USDC": 500.0,
@@ -996,7 +996,7 @@ class TestPlanDustSweeps:
 
     def test_skips_below_threshold(self):
         """Edge case: coins below threshold are skipped."""
-        from app.services.rebalance_monitor import plan_dust_sweeps
+        from app.services.rebalance.rebalance_monitor import plan_dust_sweeps
 
         all_balances = {
             "USD": 5000.0, "BTC": 0.05, "ETH": 2.0, "USDC": 500.0,
@@ -1018,7 +1018,7 @@ class TestPlanDustSweeps:
 
     def test_targets_underweight_currency(self):
         """Happy path: sells dust into the most underweight target currency."""
-        from app.services.rebalance_monitor import plan_dust_sweeps
+        from app.services.rebalance.rebalance_monitor import plan_dust_sweeps
 
         # ETH is most underweight: current 10% vs target 33%
         all_balances = {
@@ -1044,7 +1044,7 @@ class TestPlanDustSweeps:
 
     def test_skips_untradable_coins(self):
         """Edge case: coins with no available trading pair are skipped."""
-        from app.services.rebalance_monitor import plan_dust_sweeps
+        from app.services.rebalance.rebalance_monitor import plan_dust_sweeps
 
         all_balances = {
             "USD": 5000.0, "BTC": 0.05, "ETH": 2.0, "USDC": 500.0,
@@ -1065,7 +1065,7 @@ class TestPlanDustSweeps:
 
     def test_empty_balances_returns_empty(self):
         """Edge case: no non-target currencies in balances."""
-        from app.services.rebalance_monitor import plan_dust_sweeps
+        from app.services.rebalance.rebalance_monitor import plan_dust_sweeps
 
         all_balances = {"USD": 5000.0, "BTC": 0.05, "ETH": 2.0, "USDC": 500.0}
         prices = {"BTC-USD": 100000.0, "ETH-USD": 2500.0, "USDC-USD": 1.0}
@@ -1080,7 +1080,7 @@ class TestPlanDustSweeps:
 
     def test_prefers_direct_pair_to_underweight_currency(self):
         """Happy path: uses direct pair to underweight currency if available."""
-        from app.services.rebalance_monitor import plan_dust_sweeps
+        from app.services.rebalance.rebalance_monitor import plan_dust_sweeps
 
         # BTC is most underweight
         all_balances = {
@@ -1118,14 +1118,14 @@ class TestDustSweepCadence:
 
     def test_should_sweep_never_swept(self):
         """Happy path: account that has never been swept should be swept."""
-        from app.services.rebalance_monitor import should_dust_sweep
+        from app.services.rebalance.rebalance_monitor import should_dust_sweep
 
         assert should_dust_sweep(None) is True
 
     def test_should_sweep_after_30_days(self):
         """Happy path: sweep if last sweep was >30 days ago."""
         from datetime import timedelta
-        from app.services.rebalance_monitor import should_dust_sweep
+        from app.services.rebalance.rebalance_monitor import should_dust_sweep
 
         last_sweep = utcnow() - timedelta(days=31)
         assert should_dust_sweep(last_sweep) is True
@@ -1133,7 +1133,7 @@ class TestDustSweepCadence:
     def test_should_not_sweep_within_30_days(self):
         """Edge case: skip sweep if last sweep was <30 days ago."""
         from datetime import timedelta
-        from app.services.rebalance_monitor import should_dust_sweep
+        from app.services.rebalance.rebalance_monitor import should_dust_sweep
 
         last_sweep = utcnow() - timedelta(days=15)
         assert should_dust_sweep(last_sweep) is False
@@ -1141,7 +1141,7 @@ class TestDustSweepCadence:
     def test_should_sweep_exactly_30_days(self):
         """Edge case: sweep at exactly 30 days."""
         from datetime import timedelta
-        from app.services.rebalance_monitor import should_dust_sweep
+        from app.services.rebalance.rebalance_monitor import should_dust_sweep
 
         last_sweep = utcnow() - timedelta(days=30)
         assert should_dust_sweep(last_sweep) is True
@@ -1157,7 +1157,7 @@ class TestSubtractLockedAmounts:
 
     def test_subtracts_locked_from_balances(self):
         """Happy path: locked amounts are subtracted from total balances."""
-        from app.services.rebalance_monitor import subtract_locked_amounts
+        from app.services.rebalance.rebalance_monitor import subtract_locked_amounts
 
         balances = {"USD": 5000, "ADA": 100.0, "SOL": 5.0}
         locked = {"ADA": 60.0}  # 60 ADA in open positions
@@ -1170,7 +1170,7 @@ class TestSubtractLockedAmounts:
 
     def test_fully_locked_coin_excluded(self):
         """Edge case: coin fully locked in positions is excluded entirely."""
-        from app.services.rebalance_monitor import subtract_locked_amounts
+        from app.services.rebalance.rebalance_monitor import subtract_locked_amounts
 
         balances = {"ADA": 50.0, "SOL": 2.0}
         locked = {"ADA": 50.0}  # All ADA in positions
@@ -1182,7 +1182,7 @@ class TestSubtractLockedAmounts:
 
     def test_no_locked_returns_original(self):
         """Edge case: no locked positions returns original balances."""
-        from app.services.rebalance_monitor import subtract_locked_amounts
+        from app.services.rebalance.rebalance_monitor import subtract_locked_amounts
 
         balances = {"ADA": 100.0, "SOL": 5.0}
         free = subtract_locked_amounts(balances, {})
@@ -1191,7 +1191,7 @@ class TestSubtractLockedAmounts:
 
     def test_locked_more_than_balance_excluded(self):
         """Edge case: locked > balance (shouldn't happen, but handle gracefully)."""
-        from app.services.rebalance_monitor import subtract_locked_amounts
+        from app.services.rebalance.rebalance_monitor import subtract_locked_amounts
 
         balances = {"ADA": 30.0}
         locked = {"ADA": 50.0}  # Over-locked
@@ -1211,7 +1211,7 @@ class TestSweepDustFailureReporting:
     @pytest.mark.asyncio
     async def test_failed_order_included_in_results(self):
         """When Coinbase returns an error response, it should appear in results."""
-        from app.services.rebalance_monitor import RebalanceMonitor
+        from app.services.rebalance.rebalance_monitor import RebalanceMonitor
 
         monitor = RebalanceMonitor()
 
@@ -1248,7 +1248,7 @@ class TestSweepDustFailureReporting:
         db = AsyncMock()
 
         with patch(
-            "app.services.rebalance_monitor.get_position_locked_amounts",
+            "app.services.rebalance.rebalance_monitor.get_position_locked_amounts",
             return_value={},
         ):
             results = await monitor._sweep_dust(
@@ -1265,7 +1265,7 @@ class TestSweepDustFailureReporting:
     @pytest.mark.asyncio
     async def test_successful_order_has_success_status(self):
         """Successful orders should have status='success'."""
-        from app.services.rebalance_monitor import RebalanceMonitor
+        from app.services.rebalance.rebalance_monitor import RebalanceMonitor
 
         monitor = RebalanceMonitor()
 
@@ -1300,7 +1300,7 @@ class TestSweepDustFailureReporting:
         db = AsyncMock()
 
         with patch(
-            "app.services.rebalance_monitor.get_position_locked_amounts",
+            "app.services.rebalance.rebalance_monitor.get_position_locked_amounts",
             return_value={},
         ):
             results = await monitor._sweep_dust(
@@ -1317,7 +1317,7 @@ class TestSweepDustFailureReporting:
     @pytest.mark.asyncio
     async def test_exception_during_order_included_as_failure(self):
         """If create_market_order raises, it should appear as a failure."""
-        from app.services.rebalance_monitor import RebalanceMonitor
+        from app.services.rebalance.rebalance_monitor import RebalanceMonitor
 
         monitor = RebalanceMonitor()
 
@@ -1350,7 +1350,7 @@ class TestSweepDustFailureReporting:
         db = AsyncMock()
 
         with patch(
-            "app.services.rebalance_monitor.get_position_locked_amounts",
+            "app.services.rebalance.rebalance_monitor.get_position_locked_amounts",
             return_value={},
         ):
             results = await monitor._sweep_dust(
@@ -1376,7 +1376,7 @@ class TestConvertCurrency:
     @pytest.mark.asyncio
     async def test_execute_trade_usd_to_usdc_uses_btc_intermediary(self):
         """Happy path: USD→USDC goes USD→BTC→USDC (no direct market pair)."""
-        from app.services.rebalance_monitor import RebalanceMonitor
+        from app.services.rebalance.rebalance_monitor import RebalanceMonitor
 
         monitor = RebalanceMonitor()
         client = AsyncMock()
@@ -1408,7 +1408,7 @@ class TestConvertCurrency:
     @pytest.mark.asyncio
     async def test_execute_trade_usdc_to_usd_uses_btc_intermediary(self):
         """Happy path: USDC→USD goes USDC→BTC→USD (no direct market pair)."""
-        from app.services.rebalance_monitor import RebalanceMonitor
+        from app.services.rebalance.rebalance_monitor import RebalanceMonitor
 
         monitor = RebalanceMonitor()
         client = AsyncMock()
@@ -1440,7 +1440,7 @@ class TestConvertCurrency:
     @pytest.mark.asyncio
     async def test_usd_to_usdc_first_leg_failure_aborts(self):
         """Failure case: if USD→BTC step fails, USDC leg is not attempted."""
-        from app.services.rebalance_monitor import RebalanceMonitor
+        from app.services.rebalance.rebalance_monitor import RebalanceMonitor
 
         monitor = RebalanceMonitor()
         client = AsyncMock()
@@ -1468,7 +1468,7 @@ class TestConvertCurrency:
 
     def test_plan_topup_usd_donates_to_usdc(self):
         """Happy path: USD is a valid donor for USDC top-ups (via convert)."""
-        from app.services.rebalance_monitor import plan_topup_trades
+        from app.services.rebalance.rebalance_monitor import plan_topup_trades
 
         # Only USD has funds, USDC needs top-up
         free_balances = {"USD": 1000.0, "BTC": 0.0, "ETH": 0.0, "USDC": 0.0}
@@ -1484,7 +1484,7 @@ class TestConvertCurrency:
 
     def test_plan_trades_usd_usdc_pair_included(self):
         """Happy path: plan_trades generates USD→USDC when USDC is underweight."""
-        from app.services.rebalance_monitor import plan_trades
+        from app.services.rebalance.rebalance_monitor import plan_trades
 
         # USD is 100% of portfolio, target is 50% USD / 50% USDC
         free_balances = {"USD": 1000.0, "BTC": 0.0, "ETH": 0.0, "USDC": 0.0}
@@ -1578,7 +1578,7 @@ class TestSumLockedBaseAmounts:
 
         BTC bought via BTC-USD and BTC-ETH both lock BTC; ETH-USDC locks ETH.
         """
-        from app.services.rebalance_monitor import sum_locked_base_amounts
+        from app.services.rebalance.rebalance_monitor import sum_locked_base_amounts
 
         positions = [
             _pos("BTC-USD", base=0.4),
@@ -1590,7 +1590,7 @@ class TestSumLockedBaseAmounts:
 
     def test_ignores_zero_and_none_base(self):
         """Edge: zero / None / missing product_id contribute nothing."""
-        from app.services.rebalance_monitor import sum_locked_base_amounts
+        from app.services.rebalance.rebalance_monitor import sum_locked_base_amounts
 
         positions = [
             _pos("BTC-USD", base=0.0),
@@ -1603,14 +1603,14 @@ class TestSumLockedBaseAmounts:
 
     def test_empty_positions_returns_empty(self):
         """Edge: no positions -> nothing locked."""
-        from app.services.rebalance_monitor import sum_locked_base_amounts
+        from app.services.rebalance.rebalance_monitor import sum_locked_base_amounts
 
         assert sum_locked_base_amounts([]) == {}
 
     def test_adjustment_protects_each_quote_market_base(self):
         """The free-balance adjustment (as _process_account applies it) subtracts
         each position's base coin while leaving coins with no position untouched."""
-        from app.services.rebalance_monitor import sum_locked_base_amounts
+        from app.services.rebalance.rebalance_monitor import sum_locked_base_amounts
 
         free = {"USD": 100.0, "BTC": 1.0, "ETH": 5.0, "USDC": 0.0}
         locked = sum_locked_base_amounts([
@@ -1694,7 +1694,7 @@ class TestRebalancerProtectsPositionCoins:
     async def test_position_held_btc_not_sold_toward_usd_target(self):
         """Regression: 1.0 BTC in wallet but 0.9 locked in an open BTC-USD
         position; target 100% USD. Only the 0.1 free BTC may be sold."""
-        from app.services.rebalance_monitor import RebalanceMonitor
+        from app.services.rebalance.rebalance_monitor import RebalanceMonitor
 
         monitor = RebalanceMonitor()
         account = self._account()
@@ -1703,7 +1703,7 @@ class TestRebalancerProtectsPositionCoins:
         db = self._db([_pos("BTC-USD", base=0.9, quote_spent=90_000.0)])
 
         with patch(
-            "app.services.rebalance_monitor.get_exchange_client_for_account",
+            "app.services.rebalance.rebalance_monitor.get_exchange_client_for_account",
             return_value=client,
         ):
             await monitor._process_account(account, db)
@@ -1723,7 +1723,7 @@ class TestRebalancerProtectsPositionCoins:
     async def test_fully_committed_btc_not_sold_and_no_error(self):
         """Edge: all 0.9 wallet BTC is locked in a position -> nothing free to
         sell; the cycle completes without error and sells no BTC."""
-        from app.services.rebalance_monitor import RebalanceMonitor
+        from app.services.rebalance.rebalance_monitor import RebalanceMonitor
 
         monitor = RebalanceMonitor()
         account = self._account()
@@ -1731,7 +1731,7 @@ class TestRebalancerProtectsPositionCoins:
         db = self._db([_pos("BTC-USD", base=0.9, quote_spent=90_000.0)])
 
         with patch(
-            "app.services.rebalance_monitor.get_exchange_client_for_account",
+            "app.services.rebalance.rebalance_monitor.get_exchange_client_for_account",
             return_value=client,
         ):
             await monitor._process_account(account, db)
@@ -1744,7 +1744,7 @@ class TestPriceDustCoins:
 
     async def test_happy_populates_prices(self):
         """Each priceable coin gets a {coin}-USD entry from the client."""
-        from app.services.rebalance_monitor import RebalanceMonitor
+        from app.services.rebalance.rebalance_monitor import RebalanceMonitor
 
         client = MagicMock()
         client.get_current_price = AsyncMock(side_effect=lambda pid: {
@@ -1757,7 +1757,7 @@ class TestPriceDustCoins:
 
     async def test_failure_skips_unpriceable_coin(self):
         """A coin whose price lookup raises is skipped; others still land."""
-        from app.services.rebalance_monitor import RebalanceMonitor
+        from app.services.rebalance.rebalance_monitor import RebalanceMonitor
 
         async def _price(pid):
             if pid == "BADCOIN-USD":
@@ -1773,7 +1773,7 @@ class TestPriceDustCoins:
 
     async def test_empty_makes_no_calls(self):
         """Edge: no coins -> no API calls, prices untouched."""
-        from app.services.rebalance_monitor import RebalanceMonitor
+        from app.services.rebalance.rebalance_monitor import RebalanceMonitor
 
         client = MagicMock()
         client.get_current_price = AsyncMock()
@@ -1786,7 +1786,7 @@ class TestPriceDustCoins:
     async def test_concurrency_is_bounded(self):
         """Concurrency never exceeds DUST_PRICE_CONCURRENCY even with many coins."""
         import asyncio
-        from app.services import rebalance_monitor as rm
+        from app.services.rebalance import rebalance_monitor as rm
 
         active = 0
         max_active = 0
@@ -1815,7 +1815,7 @@ class TestGetMinUsdByCurrency:
     @pytest.mark.asyncio
     async def test_floors_at_exchange_min(self):
         """A sub-floor exchange quote_min_size is raised to EXCHANGE_MIN_USD."""
-        from app.services.rebalance_monitor import get_min_usd_by_currency, EXCHANGE_MIN_USD
+        from app.services.rebalance.rebalance_monitor import get_min_usd_by_currency, EXCHANGE_MIN_USD
 
         tiny = {"quote_min_size": "0.00000001", "base_min_size": "0.00000001",
                 "quote_currency": "USD", "base_currency": "BTC"}
@@ -1827,7 +1827,7 @@ class TestGetMinUsdByCurrency:
     @pytest.mark.asyncio
     async def test_uses_higher_real_min_when_present(self):
         """A genuinely higher per-product minimum is respected over the floor."""
-        from app.services.rebalance_monitor import get_min_usd_by_currency
+        from app.services.rebalance.rebalance_monitor import get_min_usd_by_currency
 
         big = {"quote_min_size": "3.00", "base_min_size": "0.001",
                "quote_currency": "USD", "base_currency": "BTC"}
@@ -1838,7 +1838,7 @@ class TestGetMinUsdByCurrency:
     @pytest.mark.asyncio
     async def test_client_error_falls_back_to_floor(self):
         """A lookup failure leaves that currency at the safety floor, not crashing."""
-        from app.services.rebalance_monitor import get_min_usd_by_currency, EXCHANGE_MIN_USD
+        from app.services.rebalance.rebalance_monitor import get_min_usd_by_currency, EXCHANGE_MIN_USD
 
         with patch("app.order_validation.get_product_minimums",
                    AsyncMock(side_effect=RuntimeError("boom"))):
@@ -1857,7 +1857,7 @@ class TestPlanTradesRealMinimums:
 
     def test_sells_small_holding_above_real_min(self):
         """$6.35 BTC and $4.30 USDC sell when the real min is ~$1 (2% churn ≈ $1.02)."""
-        from app.services.rebalance_monitor import plan_trades
+        from app.services.rebalance.rebalance_monitor import plan_trades
 
         trades = plan_trades(
             self.BALANCES, self.TARGETS, self.PRICES,
@@ -1870,7 +1870,7 @@ class TestPlanTradesRealMinimums:
 
     def test_skips_holding_below_real_min(self):
         """If the exchange genuinely required $10 for BTC, the $6.35 would be skipped."""
-        from app.services.rebalance_monitor import plan_trades
+        from app.services.rebalance.rebalance_monitor import plan_trades
 
         trades = plan_trades(
             self.BALANCES, self.TARGETS, self.PRICES,
@@ -1889,7 +1889,7 @@ class TestDustSweepFloor:
 
     def test_sweeps_coin_above_exchange_minimum(self):
         """A $2 free coin — left behind by the old $5 threshold — now sweeps."""
-        from app.services.rebalance_monitor import plan_dust_sweeps
+        from app.services.rebalance.rebalance_monitor import plan_dust_sweeps
 
         sweeps = plan_dust_sweeps(
             {"USD": 100.0, "ADA": 4.0}, self.TARGETS,   # ADA $2 at $0.50
@@ -1899,7 +1899,7 @@ class TestDustSweepFloor:
 
     def test_skips_coin_below_exchange_minimum(self):
         """A coin worth under the floor isn't swept (can't place the order)."""
-        from app.services.rebalance_monitor import plan_dust_sweeps
+        from app.services.rebalance.rebalance_monitor import plan_dust_sweeps
 
         sweeps = plan_dust_sweeps(
             {"USD": 100.0, "ADA": 1.0}, self.TARGETS,   # ADA $0.50
@@ -1915,7 +1915,7 @@ class TestDustSweepRespectsReserves:
     async def test_reserved_usdt_not_swept_but_free_dust_is(self):
         """A fully-reserved USDT balance is left untouched; an unreserved altcoin
         still gets swept."""
-        from app.services.rebalance_monitor import RebalanceMonitor
+        from app.services.rebalance.rebalance_monitor import RebalanceMonitor
 
         account = MagicMock()
         account.id = 1
@@ -1948,7 +1948,7 @@ class TestDustSweepRespectsReserves:
 
         db = AsyncMock()
         with patch(
-            "app.services.rebalance_monitor.get_position_locked_amounts",
+            "app.services.rebalance.rebalance_monitor.get_position_locked_amounts",
             return_value={},
         ):
             results = await RebalanceMonitor()._sweep_dust(
@@ -1974,7 +1974,7 @@ class TestDustSweepRespectsOpenPositions:
 
     @pytest.mark.asyncio
     async def test_fully_held_position_coin_not_swept(self):
-        from app.services.rebalance_monitor import RebalanceMonitor
+        from app.services.rebalance.rebalance_monitor import RebalanceMonitor
 
         account = MagicMock()
         account.id = 1
@@ -2005,7 +2005,7 @@ class TestDustSweepRespectsOpenPositions:
 
         db = AsyncMock()
         with patch(
-            "app.services.rebalance_monitor.get_position_locked_amounts",
+            "app.services.rebalance.rebalance_monitor.get_position_locked_amounts",
             return_value={"FOX": 865.8},   # the open position holds all of it
         ):
             results = await RebalanceMonitor()._sweep_dust(
@@ -2022,7 +2022,7 @@ class TestDustSweepRespectsOpenPositions:
 
     @pytest.mark.asyncio
     async def test_only_surplus_above_position_is_swept(self):
-        from app.services.rebalance_monitor import RebalanceMonitor
+        from app.services.rebalance.rebalance_monitor import RebalanceMonitor
 
         account = MagicMock()
         account.id = 1
@@ -2053,7 +2053,7 @@ class TestDustSweepRespectsOpenPositions:
 
         db = AsyncMock()
         with patch(
-            "app.services.rebalance_monitor.get_position_locked_amounts",
+            "app.services.rebalance.rebalance_monitor.get_position_locked_amounts",
             return_value={"GRT": 900.0},
         ):
             results = await RebalanceMonitor()._sweep_dust(
@@ -2080,7 +2080,7 @@ class TestRebalancerRespectsOpenPositions:
 
     @pytest.mark.asyncio
     async def test_position_held_btc_not_sold_under_drift(self):
-        from app.services.rebalance_monitor import RebalanceMonitor
+        from app.services.rebalance.rebalance_monitor import RebalanceMonitor
 
         account = MagicMock()
         account.id = 1
@@ -2136,7 +2136,7 @@ class TestRebalancerRespectsOpenPositions:
             planned.append(trade)
 
         with patch(
-            "app.services.rebalance_monitor.get_exchange_client_for_account",
+            "app.services.rebalance.rebalance_monitor.get_exchange_client_for_account",
             return_value=client,
         ), patch.object(
             RebalanceMonitor, "_execute_trade", _spy_execute_trade,

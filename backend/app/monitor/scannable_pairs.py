@@ -17,11 +17,11 @@ from app.monitor.pair_filters import (
     filter_pairs_by_allowed_categories,
     get_available_trading_products,
 )
-from app.services.rebalance_monitor import (
+from app.services.rebalance.rebalance_monitor import (
     get_account_gate_data as _get_account_gate_data,
     quote_is_overweight as _quote_is_overweight,
 )
-from app.services.rebalancer_gates import (
+from app.services.rebalance.rebalancer_gates import (
     bot_overweight_actual_pct,
     clear_gated,
     clear_overweight,

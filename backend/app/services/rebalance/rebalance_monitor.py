@@ -30,7 +30,7 @@ from app.services.realmoney_audit import set_subsystem
 from app.services.exchange_service import get_exchange_client_for_account
 from app.services.session_maker_mixin import SessionMakerMixin
 from app.trading_engine.sell_executor import SELL_BALANCE_HAIRCUT
-from app.services.rebalance_planning import (
+from app.services.rebalance.rebalance_planning import (
     EXCHANGE_MIN_USD, DEFAULT_MIN_TRADE_PCT, TARGET_CURRENCIES,
     calculate_current_allocations, needs_rebalance, plan_topup_trades,
     get_min_usd_by_currency, plan_trades, sum_locked_base_amounts,

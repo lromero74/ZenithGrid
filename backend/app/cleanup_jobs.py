@@ -394,7 +394,7 @@ async def cleanup_in_memory_caches():
         # ran — letting _pending_orders / _account_timers grow unbounded. Import
         # them directly.
         from app.services.monitors.auto_buy_monitor import auto_buy_monitor as _auto_buy
-        from app.services.rebalance_monitor import rebalance_monitor as _rebalance
+        from app.services.rebalance.rebalance_monitor import rebalance_monitor as _rebalance
         async with _default_session_maker() as _db:
             _res = await _db.execute(
                 select(Account.id).where(Account.is_active.is_(True))

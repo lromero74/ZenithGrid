@@ -1,5 +1,5 @@
 """
-Tests for backend/app/services/rebalance_planning.py
+Tests for backend/app/services/rebalance/rebalance_planning.py
 
 Covers the pure helper functions that compute allocation drift,
 top-up trades, and dust-sweep plans — no DB or async needed.
@@ -8,7 +8,7 @@ top-up trades, and dust-sweep plans — no DB or async needed.
 from datetime import timedelta
 
 from app.utils.timeutil import utcnow
-from app.services.rebalance_planning import (
+from app.services.rebalance.rebalance_planning import (
     calculate_current_allocations,
     needs_rebalance,
     sum_locked_base_amounts,
@@ -149,7 +149,7 @@ class TestShouldDustSweep:
 
     def test_old_sweep_returns_true(self):
         # DUST_SWEEP_INTERVAL_DAYS — check what it is
-        from app.services.rebalance_planning import DUST_SWEEP_INTERVAL_DAYS
+        from app.services.rebalance.rebalance_planning import DUST_SWEEP_INTERVAL_DAYS
         old = utcnow() - timedelta(days=DUST_SWEEP_INTERVAL_DAYS + 1)
         assert should_dust_sweep(old) is True
 
