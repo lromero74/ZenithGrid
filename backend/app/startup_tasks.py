@@ -20,7 +20,7 @@ async def run_limit_order_monitor():
     from app.database import async_session_maker
     from app.models import Position
     from app.services.exchange_service import get_exchange_client_for_account
-    from app.services.monitors.limit_order_monitor import (
+    from app.services.monitors.limit_order_snapshot import (
         check_all_pending_limit_orders,
         sweep_orphaned_pending_orders,
     )
