@@ -193,6 +193,7 @@ class MultiBotMonitor(CandleCacheMixin, ScannablePairsMixin, BotRunnerMixin):
         Returns:
             ExchangeClient or None if no account/credentials configured
         """
+        # local import: breaks cycle with app.services.exchange_service — do NOT lift to top-level
         from app.services.exchange_service import get_exchange_client_for_account
 
         # Fail closed: bots without account_id must not borrow the user's default

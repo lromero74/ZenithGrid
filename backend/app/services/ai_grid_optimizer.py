@@ -7,7 +7,7 @@ Uses AI to continuously analyze grid performance and optimize parameters.
 import logging
 from app.utils.timeutil import utcnow
 from datetime import datetime
-from typing import Any, Dict, Optional
+from typing import Any, Awaitable, Callable, Dict, List, Optional
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -17,6 +17,12 @@ from app.exchange_clients.base import ExchangeClient
 from app.models import Bot, PendingOrder, Position, Trade
 
 logger = logging.getLogger(__name__)
+
+# Callback the caller (grid_trading_service) supplies to perform the actual
+# grid rebalance — inverting the call keeps this module from importing
+# grid_trading_service (which imports us), which would be a cycle.
+# Signature: rebalance(current_price, new_levels, new_upper, new_lower)
+RebalanceCallback = Callable[[float, List[float], float, float], Awaitable[Any]]
 
 
 async def analyze_grid_performance(
@@ -274,10 +280,14 @@ async def apply_ai_recommendations(
     position: Position,
     recommendations: Dict[str, Any],
     exchange_client: ExchangeClient,
-    db: AsyncSession
+    db: AsyncSession,
+    rebalance: RebalanceCallback,
 ) -> bool:
     """
     Apply AI-recommended adjustments to the grid.
+
+    `rebalance(current_price, new_levels, new_upper, new_lower)` performs the
+    actual order rebalance (supplied by grid_trading_service).
 
     Returns True if adjustments were applied successfully.
     """
@@ -317,10 +327,8 @@ async def apply_ai_recommendations(
 
     bot.strategy_config["grid_state"] = grid_state
 
-    # Trigger grid rebalance to apply new parameters
-    # This will cancel old orders and place new ones with updated config
-    from app.services.grid_trading_service import GridRebalanceParams, rebalance_grid_on_breakout
-
+    # Trigger grid rebalance to apply new parameters via the caller-supplied
+    # callback (cancels old orders and places new ones with updated config)
     current_price = await exchange_client.get_current_price(bot.product_id)
 
     # Calculate new levels with updated config
@@ -337,12 +345,7 @@ async def apply_ai_recommendations(
         new_levels = calculate_geometric_levels(lower, upper, num_levels)
 
     # Rebalance with new parameters
-    await rebalance_grid_on_breakout(GridRebalanceParams(
-        bot=bot, position=position, exchange_client=exchange_client,
-        db=db, breakout_direction="ai_optimization",
-        current_price=current_price, new_levels=new_levels,
-        new_upper=upper, new_lower=lower,
-    ))
+    await rebalance(current_price, new_levels, upper, lower)
 
     await db.commit()
 
@@ -355,12 +358,14 @@ async def run_ai_grid_optimization(
     bot: Bot,
     position: Position,
     exchange_client: ExchangeClient,
-    db: AsyncSession
+    db: AsyncSession,
+    rebalance: RebalanceCallback,
 ) -> Optional[Dict[str, Any]]:
     """
     Main function to run AI grid optimization.
 
-    Called periodically by the bot monitoring system.
+    Called periodically by the bot monitoring system. `rebalance` is forwarded
+    to apply_ai_recommendations (see RebalanceCallback).
     Returns AI recommendations if any were made.
     """
     if not bot.strategy_config.get("enable_ai_optimization", False):
@@ -405,7 +410,7 @@ async def run_ai_grid_optimization(
 
     # Apply recommendations if confidence is high enough
     applied = await apply_ai_recommendations(
-        bot, position, recommendations, exchange_client, db
+        bot, position, recommendations, exchange_client, db, rebalance
     )
 
     # Update last check time

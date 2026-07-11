@@ -90,15 +90,6 @@ PINNED_DEFERRED_SCCS = (
         "app.indicators.ai_providers.gemini_provider",
         "app.indicators.ai_providers.openai_provider",
     }),
-    # Small pairs slated for breaking in this PRP's item D3.
-    frozenset({
-        "app.auth_routers.rate_limit_backend",
-        "app.auth_routers.rate_limiters",
-    }),
-    frozenset({
-        "app.services.ai_grid_optimizer",
-        "app.services.grid_trading_service",
-    }),
 )
 
 

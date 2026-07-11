@@ -498,6 +498,7 @@ class TradingPairMonitor(SessionMakerMixin):
                             bot.product_id = None
                             # Runtime + cancel pending/limit-close via shared helper
                             try:
+                                # local import: breaks cycle with app.services.bot_lifecycle — do NOT lift to top-level
                                 from app.services.bot_lifecycle import deactivate_bot
                                 await deactivate_bot(
                                     db, bot, cancel_orders=True, resolve_exchange=True,
@@ -596,6 +597,8 @@ class TradingPairMonitor(SessionMakerMixin):
                         # Cancel resting orders so delisted products do not keep
                         # filling while the bot config no longer tracks them.
                         try:
+                            # local import: breaks cycle with
+                            # app.services.pending_order_cancel — do NOT lift to top-level
                             from app.services.pending_order_cancel import (
                                 cancel_pending_for_bots,
                             )
@@ -611,6 +614,7 @@ class TradingPairMonitor(SessionMakerMixin):
                         if not remaining_pairs:
                             was_active = bool(bot.is_active)
                             try:
+                                # local import: breaks cycle with app.services.bot_lifecycle — do NOT lift to top-level
                                 from app.services.bot_lifecycle import deactivate_bot
                                 # Pending already cancelled above; runtime only
                                 await deactivate_bot(db, bot, cancel_orders=False)

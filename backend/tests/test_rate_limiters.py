@@ -31,8 +31,8 @@ from app.auth_routers.rate_limiters import (
     _record_resend_attempt,
     _record_signup_attempt,
     _CATEGORY_STORE,
-    _LIMITS,
 )
+from app.auth_routers.rate_limit_backend import _LIMITS
 import app.auth_routers.rate_limiters as rl_module
 
 
@@ -417,13 +417,13 @@ class TestAsyncCheck:
     """Tests for _check() — unified async rate limiter with DB warming."""
 
     @pytest.mark.asyncio
-    @patch("app.auth_routers.rate_limiters._db_count", new_callable=AsyncMock, return_value=0)
+    @patch("app.auth_routers.rate_limit_backend._db_count", new_callable=AsyncMock, return_value=0)
     async def test_check_allows_under_limit(self, mock_db_count):
         """Happy path: no prior attempts allows the request."""
         await _check("login", "10.0.0.1", "Too many login attempts.")
 
     @pytest.mark.asyncio
-    @patch("app.auth_routers.rate_limiters._db_count", new_callable=AsyncMock, return_value=0)
+    @patch("app.auth_routers.rate_limit_backend._db_count", new_callable=AsyncMock, return_value=0)
     async def test_check_blocks_at_limit(self, mock_db_count):
         """Failure: when in-memory count reaches limit, 429 is raised."""
         now = time.time()
@@ -434,7 +434,7 @@ class TestAsyncCheck:
         assert exc_info.value.status_code == 429
 
     @pytest.mark.asyncio
-    @patch("app.auth_routers.rate_limiters._db_count", new_callable=AsyncMock, return_value=4)
+    @patch("app.auth_routers.rate_limit_backend._db_count", new_callable=AsyncMock, return_value=4)
     async def test_check_warms_from_db_on_cold_cache(self, mock_db_count):
         """Happy path: cold cache warms from DB count and backfills memory."""
         await _check("login", "new_ip", "Too many login attempts.")
@@ -445,7 +445,7 @@ class TestAsyncCheck:
         mock_db_count.assert_called_once_with("login", "new_ip", 900)
 
     @pytest.mark.asyncio
-    @patch("app.auth_routers.rate_limiters._db_count", new_callable=AsyncMock, return_value=5)
+    @patch("app.auth_routers.rate_limit_backend._db_count", new_callable=AsyncMock, return_value=5)
     async def test_check_blocks_when_db_count_at_limit(self, mock_db_count):
         """Failure: DB warming reveals we're already at the limit."""
         with pytest.raises(HTTPException) as exc_info:
@@ -453,7 +453,7 @@ class TestAsyncCheck:
         assert exc_info.value.status_code == 429
 
     @pytest.mark.asyncio
-    @patch("app.auth_routers.rate_limiters._db_count", new_callable=AsyncMock, return_value=0)
+    @patch("app.auth_routers.rate_limit_backend._db_count", new_callable=AsyncMock, return_value=0)
     async def test_check_skips_db_when_already_warmed(self, mock_db_count):
         """Edge case: already-warmed keys skip the DB query."""
         rl_module._warmed.add(("login", "10.0.0.1"))
@@ -470,7 +470,7 @@ class TestAsyncRecord:
     """Tests for _record() — async attempt recording."""
 
     @pytest.mark.asyncio
-    @patch("app.auth_routers.rate_limiters._db_record", new_callable=AsyncMock)
+    @patch("app.auth_routers.rate_limit_backend._db_record", new_callable=AsyncMock)
     async def test_record_adds_to_memory_and_calls_db(self, mock_db_record):
         """Happy path: recording adds to memory and persists to DB."""
         await _record("signup", "10.0.0.1")

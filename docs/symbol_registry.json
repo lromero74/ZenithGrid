@@ -303,7 +303,11 @@
         "record_attempt"
       ]
     },
-    "functions": []
+    "functions": [
+      "_db_cleanup",
+      "_db_count",
+      "_db_record"
+    ]
   },
   "backend/app/auth_routers/rate_limiters.py": {
     "classes": {},
@@ -315,9 +319,6 @@
       "_check_rate_limit",
       "_check_resend_rate_limit",
       "_check_signup_rate_limit",
-      "_db_cleanup",
-      "_db_count",
-      "_db_record",
       "_fire_and_forget",
       "_get_rate_limit_backend",
       "_is_forgot_pw_email_rate_limited",
