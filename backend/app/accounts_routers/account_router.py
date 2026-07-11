@@ -24,9 +24,11 @@ from app.auth.mfa_verification import verify_mfa
 from app.services import portfolio_conversion_service as pcs
 from app.services.account.account_access import accessible_accounts_filter
 from app.services.exchange_service import get_exchange_client_for_account
-from app.services.portfolio_service import (
+from app.services.portfolio_aggregate_service import (
     get_account_balances,
     get_account_portfolio_data,
+)
+from app.services.portfolio_service import (
     get_coinbase_from_db,
     get_user_paper_account,
 )

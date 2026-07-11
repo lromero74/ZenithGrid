@@ -50,7 +50,7 @@ async def capture_account_snapshot(db: AsyncSession, account: Account, session_m
     """
     try:
         # Use the same portfolio calculation that the header/dashboard uses
-        from app.services.portfolio_service import get_cex_portfolio, get_dex_portfolio
+        from app.services.portfolio_fetch_service import get_cex_portfolio, get_dex_portfolio
         from app.services.exchange_service import get_coinbase_for_account
 
         usd_portion_usd = None
