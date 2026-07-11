@@ -149,7 +149,11 @@ class RebalanceMonitor(SessionMakerMixin):
         return (now - last_check).total_seconds() >= interval_seconds
 
     async def _process_account(self, account, db: AsyncSession):
-        """Process one account — check allocations and rebalance if needed."""
+        """Process one account — check allocations and rebalance if needed.
+
+        Orchestrates the phases: fetch prices/balances → dust sweep →
+        reserve top-up → drift detection → trade planning → execution.
+        """
         if not account.rebalance_enabled:
             return
 
@@ -165,45 +169,11 @@ class RebalanceMonitor(SessionMakerMixin):
                 )
                 return
 
-            # Fetch current prices
-            prices = {}
-            for product_id in ("BTC-USD", "ETH-USD", "USDC-USD"):
-                try:
-                    price = await client.get_current_price(product_id)
-                    prices[product_id] = float(price)
-                except Exception as e:
-                    if product_id == "USDC-USD":
-                        # USDC is pegged ~1:1, safe fallback
-                        prices[product_id] = 1.0
-                        logger.debug(
-                            f"Rebalance: USDC-USD price fetch failed, using 1.0: {e}"
-                        )
-                    else:
-                        logger.error(
-                            f"Rebalance: could not get price for {product_id}: {e}"
-                        )
-                        return  # Can't rebalance without BTC/ETH prices
+            prices = await self._fetch_prices(client)
+            if prices is None:
+                return  # Can't rebalance without BTC/ETH prices
 
-            # Free balances — needed for both top-up and rebalancing
-            free_balances = {}
-            balance_methods = {
-                "USD": client.get_usd_balance,
-                "BTC": client.get_btc_balance,
-                "ETH": client.get_eth_balance,
-                "USDC": client.get_usdc_balance,
-            }
-            for currency, method in balance_methods.items():
-                try:
-                    free_balances[currency] = float(await method())
-                except Exception as e:
-                    # Skip this currency entirely rather than setting 0.0.
-                    # Setting 0.0 would make the rebalancer see it as
-                    # severely underweight and buy it — causing unnecessary
-                    # trades and fees when the real balance is substantial.
-                    logger.warning(
-                        f"Rebalance: could not get free {currency} "
-                        f"for account {account.id}: {e} — skipping currency"
-                    )
+            free_balances = await self._fetch_free_balances(client, account)
 
             # Phase 0: Dust sweep (monthly or on-demand)
             if (account.dust_sweep_enabled
@@ -230,66 +200,23 @@ class RebalanceMonitor(SessionMakerMixin):
             min_usd_by_currency = await get_min_usd_by_currency(client)
 
             # Phase 1: Top-up currencies below their minimum reserve.
-            # This runs BEFORE drift detection — reserves must be
-            # maintained even when the portfolio is within threshold.
-            topup_trades = plan_topup_trades(
-                free_balances, min_balances, prices,
-                min_usd_by_currency=min_usd_by_currency,
+            topped_up = await self._run_topup_phase(
+                client, account, free_balances, min_balances, prices,
+                min_usd_by_currency,
             )
-            if topup_trades:
-                logger.info(
-                    f"Rebalance: executing {len(topup_trades)} top-up "
-                    f"trade(s) for account {account.name}"
-                )
-                for trade in topup_trades:
-                    await self._execute_trade(
-                        client, account, trade, prices
-                    )
+            if topped_up:
                 # Skip normal rebalancing this cycle — balances are stale
                 # after top-up trades. Next cycle will rebalance if needed.
                 self._account_timers[account.id] = utcnow()
                 return
 
-            # Phase 2: Build portfolio-composition view — free_balances +
-            # capital locked in open positions (grouped by quote currency).
-            # This matches the UI rebalance-status display and the portfolio
-            # breakdown from the Coinbase API.
-            # Do NOT use calculate_market_budget: it returns the accounts-API
-            # available_balance which diverges significantly from the portfolio
-            # breakdown value (e.g., $59 vs $411 for BTC with open positions).
-            pos_result = await db.execute(
-                select(Position).where(
-                    Position.account_id == account.id,
-                    Position.status == "open",
+            # Phase 2: Build the drift views (portfolio composition, reserve-
+            # adjusted rebalanceable balances).
+            rebalanceable, rebalanceable_agg, portfolio_balances = (
+                await self._build_rebalance_views(
+                    db, account, free_balances, min_balances,
                 )
             )
-            open_positions_list = pos_result.scalars().all()
-
-            # Coins acquired by open positions sit in the spot wallet as
-            # spendable balance (the exchange holds nothing on filled coins), so
-            # the exchange "free" balance includes them. Subtract them here,
-            # before BOTH the drift view and the sell caps are built, so the
-            # rebalancer can never liquidate coins a bot is actively holding.
-            # Their deployed cost is still counted toward the position's QUOTE
-            # currency below (total_quote_spent), so e.g. a USD bot's BTC counts
-            # as USD-at-cost, not as sellable BTC. (Top-up/dust phases above run
-            # on the raw wallet balance and return early, so they're unaffected.)
-            locked_base = sum_locked_base_amounts(open_positions_list)
-            free_balances = {
-                c: max(0.0, free_balances[c] - locked_base.get(c, 0.0))
-                for c in free_balances
-            }
-
-            portfolio_balances: Dict[str, float] = dict(free_balances)
-            for pos in open_positions_list:
-                pid = pos.product_id or ""
-                parts = pid.split("-")
-                if len(parts) != 2:
-                    continue
-                _, quote_cur = parts
-                if quote_cur not in portfolio_balances:
-                    continue
-                portfolio_balances[quote_cur] += pos.total_quote_spent or 0.0
 
             targets = {
                 "usd_pct": account.rebalance_target_usd_pct if account.rebalance_target_usd_pct is not None else 34.0,
@@ -299,22 +226,6 @@ class RebalanceMonitor(SessionMakerMixin):
             }
             drift_thresh = account.rebalance_drift_threshold_pct
             threshold = drift_thresh if drift_thresh is not None else 5.0
-
-            # Subtract reserves from free balances (what's actually tradeable)
-            rebalanceable = {
-                c: max(0.0, free_balances[c] - min_balances[c])
-                for c in free_balances
-            }
-
-            # Reserve-adjusted portfolio for direction/magnitude reference.
-            # Targets apply to the investable portion only (portfolio minus reserves).
-            # Drift detection uses this too — reserve balances don't count as driftable
-            # allocation, so comparing full-portfolio % against targets would produce
-            # false positives when a reserve is held in an "untargeted" currency.
-            rebalanceable_agg: Dict[str, float] = {
-                c: max(0.0, portfolio_balances.get(c, 0.0) - min_balances.get(c, 0.0))
-                for c in portfolio_balances
-            }
 
             agg_current = calculate_current_allocations(rebalanceable_agg, prices)
 
@@ -388,12 +299,146 @@ class RebalanceMonitor(SessionMakerMixin):
         finally:
             self._processing.discard(account.id)
 
+    async def _fetch_prices(self, client) -> Optional[Dict[str, float]]:
+        """Fetch BTC/ETH/USDC prices. Returns None if BTC or ETH is unavailable."""
+        prices: Dict[str, float] = {}
+        for product_id in ("BTC-USD", "ETH-USD", "USDC-USD"):
+            try:
+                price = await client.get_current_price(product_id)
+                prices[product_id] = float(price)
+            except Exception as e:
+                if product_id == "USDC-USD":
+                    # USDC is pegged ~1:1, safe fallback
+                    prices[product_id] = 1.0
+                    logger.debug(
+                        f"Rebalance: USDC-USD price fetch failed, using 1.0: {e}"
+                    )
+                else:
+                    logger.error(
+                        f"Rebalance: could not get price for {product_id}: {e}"
+                    )
+                    return None  # Can't rebalance without BTC/ETH prices
+        return prices
+
+    async def _fetch_free_balances(self, client, account) -> Dict[str, float]:
+        """Fetch free balances per currency; unfetchable currencies are omitted."""
+        free_balances: Dict[str, float] = {}
+        balance_methods = {
+            "USD": client.get_usd_balance,
+            "BTC": client.get_btc_balance,
+            "ETH": client.get_eth_balance,
+            "USDC": client.get_usdc_balance,
+        }
+        for currency, method in balance_methods.items():
+            try:
+                free_balances[currency] = float(await method())
+            except Exception as e:
+                # Skip this currency entirely rather than setting 0.0.
+                # Setting 0.0 would make the rebalancer see it as
+                # severely underweight and buy it — causing unnecessary
+                # trades and fees when the real balance is substantial.
+                logger.warning(
+                    f"Rebalance: could not get free {currency} "
+                    f"for account {account.id}: {e} — skipping currency"
+                )
+        return free_balances
+
+    async def _run_topup_phase(
+        self, client, account, free_balances, min_balances, prices,
+        min_usd_by_currency,
+    ) -> bool:
+        """Top up currencies below their minimum reserve.
+
+        Runs BEFORE drift detection — reserves must be maintained even when
+        the portfolio is within threshold. Returns True if trades executed.
+        """
+        topup_trades = plan_topup_trades(
+            free_balances, min_balances, prices,
+            min_usd_by_currency=min_usd_by_currency,
+        )
+        if not topup_trades:
+            return False
+        logger.info(
+            f"Rebalance: executing {len(topup_trades)} top-up "
+            f"trade(s) for account {account.name}"
+        )
+        for trade in topup_trades:
+            await self._execute_trade(
+                client, account, trade, prices
+            )
+        return True
+
+    async def _build_rebalance_views(
+        self, db: AsyncSession, account, free_balances, min_balances,
+    ):
+        """Build the portfolio-composition and reserve-adjusted drift views.
+
+        Portfolio view = free_balances + capital locked in open positions
+        (grouped by quote currency). This matches the UI rebalance-status
+        display and the portfolio breakdown from the Coinbase API.
+        Do NOT use calculate_market_budget: it returns the accounts-API
+        available_balance which diverges significantly from the portfolio
+        breakdown value (e.g., $59 vs $411 for BTC with open positions).
+
+        Returns (rebalanceable, rebalanceable_agg, portfolio_balances).
+        """
+        pos_result = await db.execute(
+            select(Position).where(
+                Position.account_id == account.id,
+                Position.status == "open",
+            )
+        )
+        open_positions_list = pos_result.scalars().all()
+
+        # Coins acquired by open positions sit in the spot wallet as
+        # spendable balance (the exchange holds nothing on filled coins), so
+        # the exchange "free" balance includes them. Subtract them here,
+        # before BOTH the drift view and the sell caps are built, so the
+        # rebalancer can never liquidate coins a bot is actively holding.
+        # Their deployed cost is still counted toward the position's QUOTE
+        # currency below (total_quote_spent), so e.g. a USD bot's BTC counts
+        # as USD-at-cost, not as sellable BTC. (Top-up/dust phases above run
+        # on the raw wallet balance and return early, so they're unaffected.)
+        locked_base = sum_locked_base_amounts(open_positions_list)
+        free_balances = {
+            c: max(0.0, free_balances[c] - locked_base.get(c, 0.0))
+            for c in free_balances
+        }
+
+        portfolio_balances: Dict[str, float] = dict(free_balances)
+        for pos in open_positions_list:
+            pid = pos.product_id or ""
+            parts = pid.split("-")
+            if len(parts) != 2:
+                continue
+            _, quote_cur = parts
+            if quote_cur not in portfolio_balances:
+                continue
+            portfolio_balances[quote_cur] += pos.total_quote_spent or 0.0
+
+        # Subtract reserves from free balances (what's actually tradeable)
+        rebalanceable = {
+            c: max(0.0, free_balances[c] - min_balances[c])
+            for c in free_balances
+        }
+
+        # Reserve-adjusted portfolio for direction/magnitude reference.
+        # Targets apply to the investable portion only (portfolio minus reserves).
+        # Drift detection uses this too — reserve balances don't count as driftable
+        # allocation, so comparing full-portfolio % against targets would produce
+        # false positives when a reserve is held in an "untargeted" currency.
+        rebalanceable_agg: Dict[str, float] = {
+            c: max(0.0, portfolio_balances.get(c, 0.0) - min_balances.get(c, 0.0))
+            for c in portfolio_balances
+        }
+
+        return rebalanceable, rebalanceable_agg, portfolio_balances
+
     async def _execute_trade(self, client, account, trade: dict, prices: dict):
-        """Execute a single rebalance trade."""
+        """Execute a single rebalance trade — validate, route, dispatch."""
         try:
             set_subsystem("rebalancer")
             product_id = trade["product_id"]
-            side = trade["side"]
             usd_amount = trade["usd_amount"]
 
             # Reserve 1% for fees (same as auto-buy)
@@ -426,150 +471,16 @@ class RebalanceMonitor(SessionMakerMixin):
             # The Coinbase convert endpoint is unreliable for fiat↔stablecoin;
             # USD→BTC and BTC→USDC are both proven market-order paths.
             if {from_curr, to_curr} == {"USD", "USDC"}:
-                btc_price = prices.get("BTC-USD", 0.0)
-                if btc_price <= 0:
-                    logger.warning(
-                        f"Rebalance: {from_curr}→{to_curr} skipped — "
-                        f"no BTC-USD price available for intermediary route"
-                    )
-                    return
-                btc_amount = round(usd_amount / btc_price, 8)
-                if from_curr == "USD":
-                    # USD → BTC → USDC
-                    r1 = await client.buy_with_usd(usd_amount, "BTC-USD")
-                    self._log_trade_result(r1, {**trade, "to_currency": "BTC"}, account)
-                    if not r1.get("success_response"):
-                        return
-                    try:
-                        result = await client.create_market_order(
-                            product_id="BTC-USDC",
-                            side="SELL",
-                            size=f"{btc_amount:.8f}",
-                        )
-                    except Exception:
-                        logger.error(
-                            "Rebalance: USD→USDC second leg (BTC→USDC sell) failed — "
-                            "portfolio left in intermediate state (BTC). "
-                            "Attempting rollback: selling BTC back to USD.",
-                            exc_info=True,
-                        )
-                        # Attempt rollback: sell the BTC back to USD
-                        try:
-                            rollback = await client.sell_for_usd(btc_amount, "BTC-USD")
-                            self._log_trade_result(
-                                rollback,
-                                {**trade, "from_currency": "BTC", "to_currency": "USD"},
-                                account,
-                            )
-                            logger.warning(
-                                "Rebalance: USD→USDC rollback completed — "
-                                "BTC sold back to USD, portfolio restored"
-                            )
-                        except Exception:
-                            logger.error(
-                                "Rebalance: USD→USDC rollback ALSO failed — "
-                                "portfolio stuck in BTC. Manual intervention required.",
-                                exc_info=True,
-                            )
-                        return
-                else:
-                    # USDC → BTC → USD
-                    r1 = await client.create_market_order(
-                        product_id="BTC-USDC",
-                        side="BUY",
-                        funds=f"{usd_amount:.2f}",
-                    )
-                    self._log_trade_result(r1, {**trade, "from_currency": "USDC", "to_currency": "BTC"}, account)
-                    if not r1.get("success_response"):
-                        return
-                    try:
-                        result = await client.sell_for_usd(btc_amount, "BTC-USD")
-                    except Exception:
-                        logger.error(
-                            "Rebalance: USDC→USD second leg (BTC→USD sell) failed — "
-                            "portfolio left in intermediate state (BTC). "
-                            "Attempting rollback: buying USDC back with BTC.",
-                            exc_info=True,
-                        )
-                        # Attempt rollback: buy USDC back with the BTC
-                        try:
-                            rollback = await client.create_market_order(
-                                product_id="BTC-USDC",
-                                side="BUY",
-                                funds=f"{usd_amount:.2f}",
-                            )
-                            self._log_trade_result(
-                                rollback,
-                                {**trade, "from_currency": "BTC", "to_currency": "USDC"},
-                                account,
-                            )
-                            logger.warning(
-                                "Rebalance: USDC→USD rollback completed — "
-                                "USDC bought back, portfolio restored"
-                            )
-                        except Exception:
-                            logger.error(
-                                "Rebalance: USDC→USD rollback ALSO failed — "
-                                "portfolio stuck in BTC. Manual intervention required.",
-                                exc_info=True,
-                            )
-                        return
-                self._log_trade_result(result, trade, account)
+                await self._execute_usd_usdc_route(
+                    client, account, trade, usd_amount, prices
+                )
                 return
 
-            if side == "BUY" and from_curr == "USD":
-                # Buying BTC or ETH with USD
-                result = await client.buy_with_usd(usd_amount, product_id)
-            elif side == "SELL" and to_curr == "USD":
-                # Selling BTC or ETH for USD
-                price = prices.get(product_id, 0)
-                if price <= 0:
-                    return
-                base_amount = usd_amount / price
-                result = await client.sell_for_usd(base_amount, product_id)
-            elif product_id in ("BTC-USDC", "ETH-USDC"):
-                # BTC↔USDC or ETH↔USDC via market order
-                if side == "BUY":
-                    # Buying BTC/ETH with USDC (funds in USDC)
-                    result = await client.create_market_order(
-                        product_id=product_id,
-                        side="BUY",
-                        funds=f"{usd_amount:.2f}",
-                    )
-                else:
-                    # Selling BTC/ETH for USDC
-                    base = product_id.split("-")[0]  # BTC or ETH
-                    base_price = prices.get(f"{base}-USD", 0)
-                    if base_price <= 0:
-                        return
-                    base_amount = usd_amount / base_price
-                    result = await client.create_market_order(
-                        product_id=product_id,
-                        side="SELL",
-                        size=f"{base_amount:.8f}",
-                    )
-            else:
-                # BTC↔ETH via ETH-BTC pair
-                if side == "BUY":
-                    # Buying ETH with BTC
-                    btc_price = prices.get("BTC-USD", FALLBACK_BTC_USD_PRICE)
-                    btc_amount = usd_amount / btc_price
-                    result = await client.create_market_order(
-                        product_id=product_id,
-                        side="BUY",
-                        funds=f"{btc_amount:.8f}",
-                    )
-                else:
-                    # Selling ETH for BTC
-                    eth_price = prices.get("ETH-USD", 2500.0)
-                    eth_amount = usd_amount / eth_price
-                    result = await client.create_market_order(
-                        product_id=product_id,
-                        side="SELL",
-                        size=f"{eth_amount:.8f}",
-                    )
-
-            self._log_trade_result(result, trade, account)
+            result = await self._execute_direct_trade(
+                client, trade, usd_amount, prices
+            )
+            if result is not None:
+                self._log_trade_result(result, trade, account)
 
         except Exception as e:
             logger.error(
@@ -577,6 +488,164 @@ class RebalanceMonitor(SessionMakerMixin):
                 f"{account.name}: {e}",
                 exc_info=True,
             )
+
+    async def _execute_usd_usdc_route(
+        self, client, account, trade: dict, usd_amount: float, prices: dict,
+    ):
+        """USD↔USDC via BTC intermediary, with rollback on second-leg failure."""
+        from_curr = trade["from_currency"]
+        to_curr = trade["to_currency"]
+        btc_price = prices.get("BTC-USD", 0.0)
+        if btc_price <= 0:
+            logger.warning(
+                f"Rebalance: {from_curr}→{to_curr} skipped — "
+                f"no BTC-USD price available for intermediary route"
+            )
+            return
+        btc_amount = round(usd_amount / btc_price, 8)
+        if from_curr == "USD":
+            # USD → BTC → USDC
+            r1 = await client.buy_with_usd(usd_amount, "BTC-USD")
+            self._log_trade_result(r1, {**trade, "to_currency": "BTC"}, account)
+            if not r1.get("success_response"):
+                return
+            try:
+                result = await client.create_market_order(
+                    product_id="BTC-USDC",
+                    side="SELL",
+                    size=f"{btc_amount:.8f}",
+                )
+            except Exception:
+                logger.error(
+                    "Rebalance: USD→USDC second leg (BTC→USDC sell) failed — "
+                    "portfolio left in intermediate state (BTC). "
+                    "Attempting rollback: selling BTC back to USD.",
+                    exc_info=True,
+                )
+                # Attempt rollback: sell the BTC back to USD
+                try:
+                    rollback = await client.sell_for_usd(btc_amount, "BTC-USD")
+                    self._log_trade_result(
+                        rollback,
+                        {**trade, "from_currency": "BTC", "to_currency": "USD"},
+                        account,
+                    )
+                    logger.warning(
+                        "Rebalance: USD→USDC rollback completed — "
+                        "BTC sold back to USD, portfolio restored"
+                    )
+                except Exception:
+                    logger.error(
+                        "Rebalance: USD→USDC rollback ALSO failed — "
+                        "portfolio stuck in BTC. Manual intervention required.",
+                        exc_info=True,
+                    )
+                return
+        else:
+            # USDC → BTC → USD
+            r1 = await client.create_market_order(
+                product_id="BTC-USDC",
+                side="BUY",
+                funds=f"{usd_amount:.2f}",
+            )
+            self._log_trade_result(r1, {**trade, "from_currency": "USDC", "to_currency": "BTC"}, account)
+            if not r1.get("success_response"):
+                return
+            try:
+                result = await client.sell_for_usd(btc_amount, "BTC-USD")
+            except Exception:
+                logger.error(
+                    "Rebalance: USDC→USD second leg (BTC→USD sell) failed — "
+                    "portfolio left in intermediate state (BTC). "
+                    "Attempting rollback: buying USDC back with BTC.",
+                    exc_info=True,
+                )
+                # Attempt rollback: buy USDC back with the BTC
+                try:
+                    rollback = await client.create_market_order(
+                        product_id="BTC-USDC",
+                        side="BUY",
+                        funds=f"{usd_amount:.2f}",
+                    )
+                    self._log_trade_result(
+                        rollback,
+                        {**trade, "from_currency": "BTC", "to_currency": "USDC"},
+                        account,
+                    )
+                    logger.warning(
+                        "Rebalance: USDC→USD rollback completed — "
+                        "USDC bought back, portfolio restored"
+                    )
+                except Exception:
+                    logger.error(
+                        "Rebalance: USDC→USD rollback ALSO failed — "
+                        "portfolio stuck in BTC. Manual intervention required.",
+                        exc_info=True,
+                    )
+                return
+        self._log_trade_result(result, trade, account)
+
+    async def _execute_direct_trade(
+        self, client, trade: dict, usd_amount: float, prices: dict,
+    ) -> Optional[dict]:
+        """Dispatch a direct-pair market order. Returns the order result,
+        or None if a required price was unavailable (order skipped)."""
+        product_id = trade["product_id"]
+        side = trade["side"]
+        from_curr = trade["from_currency"]
+        to_curr = trade["to_currency"]
+
+        if side == "BUY" and from_curr == "USD":
+            # Buying BTC or ETH with USD
+            return await client.buy_with_usd(usd_amount, product_id)
+        elif side == "SELL" and to_curr == "USD":
+            # Selling BTC or ETH for USD
+            price = prices.get(product_id, 0)
+            if price <= 0:
+                return None
+            base_amount = usd_amount / price
+            return await client.sell_for_usd(base_amount, product_id)
+        elif product_id in ("BTC-USDC", "ETH-USDC"):
+            # BTC↔USDC or ETH↔USDC via market order
+            if side == "BUY":
+                # Buying BTC/ETH with USDC (funds in USDC)
+                return await client.create_market_order(
+                    product_id=product_id,
+                    side="BUY",
+                    funds=f"{usd_amount:.2f}",
+                )
+            else:
+                # Selling BTC/ETH for USDC
+                base = product_id.split("-")[0]  # BTC or ETH
+                base_price = prices.get(f"{base}-USD", 0)
+                if base_price <= 0:
+                    return None
+                base_amount = usd_amount / base_price
+                return await client.create_market_order(
+                    product_id=product_id,
+                    side="SELL",
+                    size=f"{base_amount:.8f}",
+                )
+        else:
+            # BTC↔ETH via ETH-BTC pair
+            if side == "BUY":
+                # Buying ETH with BTC
+                btc_price = prices.get("BTC-USD", FALLBACK_BTC_USD_PRICE)
+                btc_amount = usd_amount / btc_price
+                return await client.create_market_order(
+                    product_id=product_id,
+                    side="BUY",
+                    funds=f"{btc_amount:.8f}",
+                )
+            else:
+                # Selling ETH for BTC
+                eth_price = prices.get("ETH-USD", 2500.0)
+                eth_amount = usd_amount / eth_price
+                return await client.create_market_order(
+                    product_id=product_id,
+                    side="SELL",
+                    size=f"{eth_amount:.8f}",
+                )
 
     def _log_trade_result(self, result: dict, trade: dict, account):
         """Log success or failure for a rebalance trade/convert."""
