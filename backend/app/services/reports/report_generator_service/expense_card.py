@@ -6,10 +6,10 @@ Part of the report_generator_service package.
 
 from typing import Any, Dict, List, Optional, Tuple
 
-from app.services.report_generator_service.expense_schedule import (
+from app.services.reports.report_generator_service.expense_schedule import (
     _fmt_coverage_pct,
 )
-from app.services.report_generator_service.expense_sections import (
+from app.services.reports.report_generator_service.expense_sections import (
     _build_expense_coverage_html,
     _build_expense_projection_html,
     _build_expense_upcoming_html,
@@ -52,10 +52,10 @@ def _build_expense_card_header(
 
     trend_data = g.get("trend_data")
     if trend_data:
-        from app.services.report_generator_service.html_charts import (
+        from app.services.reports.report_generator_service.html_charts import (
             _build_trend_chart_svg,
         )
-        from app.services.report_generator_service.chart_renderer import (
+        from app.services.reports.report_generator_service.chart_renderer import (
             _render_trend_chart_png,
         )
         if email_mode and inline_images is not None:
@@ -80,7 +80,7 @@ def _build_expense_card_header(
     chart_settings = g.get("chart_settings", {})
     if chart_settings.get("show_minimap") and trend_data:
         try:
-            from app.services.report_generator_service.html_charts import (
+            from app.services.reports.report_generator_service.html_charts import (
                 _build_minimap_svg,
             )
             minimap_html = _build_minimap_svg(

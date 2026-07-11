@@ -12,10 +12,10 @@ from typing import Any, Dict, List, Optional, Tuple, Union
 import markdown as _md
 
 from app.services.brand_service import get_brand
-from app.services.report_generator_service.expense_card import (
+from app.services.reports.report_generator_service.expense_card import (
     _build_expenses_goal_card,
 )
-from app.services.report_generator_service.html_charts import (
+from app.services.reports.report_generator_service.html_charts import (
     _build_minimap_svg,
     _build_trend_chart_svg,
 )
@@ -774,7 +774,7 @@ def _build_standard_goal_card(
     trend_data = g.get("trend_data")
     if trend_data:
         if email_mode and inline_images is not None:
-            from app.services.report_generator_service.chart_renderer import _render_trend_chart_png
+            from app.services.reports.report_generator_service.chart_renderer import _render_trend_chart_png
             png_bytes = _render_trend_chart_png(trend_data, brand_color, currency)
             if png_bytes:
                 goal_id = g.get("id", id(g))

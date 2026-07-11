@@ -1,7 +1,7 @@
 """Tests for expense goal lookahead feature."""
 from datetime import datetime
 
-from app.services.report_generator_service import (
+from app.services.reports.report_generator_service import (
     _get_upcoming_items,
     _get_lookahead_items,
     LOOKAHEAD_DAYS,

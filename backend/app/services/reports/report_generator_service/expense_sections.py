@@ -8,7 +8,7 @@ from datetime import datetime
 from app.utils.timeutil import utcnow
 from typing import Any, Dict, Optional
 
-from app.services.report_generator_service.expense_schedule import (
+from app.services.reports.report_generator_service.expense_schedule import (
     _MONTH_ABBREVS,
     _fmt_coverage_pct,
     _format_due_label,

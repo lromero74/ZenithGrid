@@ -3530,7 +3530,7 @@
       "mark_overweight"
     ]
   },
-  "backend/app/services/report_access.py": {
+  "backend/app/services/reports/report_access.py": {
     "classes": {},
     "functions": [
       "get_accessible_goal",
@@ -3539,7 +3539,7 @@
       "report_to_dict"
     ]
   },
-  "backend/app/services/report_ai_service.py": {
+  "backend/app/services/reports/report_ai_service.py": {
     "classes": {},
     "functions": [
       "_ai_transfer_label",
@@ -3556,7 +3556,7 @@
       "get_report_ai_provider_options"
     ]
   },
-  "backend/app/services/report_data_service.py": {
+  "backend/app/services/reports/report_data_service.py": {
     "classes": {},
     "functions": [
       "_aligned_window_boundary",
@@ -3580,7 +3580,7 @@
       "get_user_trading_metrics"
     ]
   },
-  "backend/app/services/report_generator_service/chart_pdf_renderer.py": {
+  "backend/app/services/reports/report_generator_service/chart_pdf_renderer.py": {
     "classes": {},
     "functions": [
       "_hex_to_rgb",
@@ -3588,14 +3588,14 @@
       "_render_pdf_trend_chart"
     ]
   },
-  "backend/app/services/report_generator_service/chart_renderer.py": {
+  "backend/app/services/reports/report_generator_service/chart_renderer.py": {
     "classes": {},
     "functions": [
       "_load_chart_font",
       "_render_trend_chart_png"
     ]
   },
-  "backend/app/services/report_generator_service/expense_card.py": {
+  "backend/app/services/reports/report_generator_service/expense_card.py": {
     "classes": {},
     "functions": [
       "_build_expense_card_css_tabs",
@@ -3603,7 +3603,7 @@
       "_build_expenses_goal_card"
     ]
   },
-  "backend/app/services/report_generator_service/expense_schedule.py": {
+  "backend/app/services/reports/report_generator_service/expense_schedule.py": {
     "classes": {},
     "functions": [
       "_fmt_coverage_pct",
@@ -3615,7 +3615,7 @@
       "_ordinal_day"
     ]
   },
-  "backend/app/services/report_generator_service/expense_sections.py": {
+  "backend/app/services/reports/report_generator_service/expense_sections.py": {
     "classes": {},
     "functions": [
       "_badge_span",
@@ -3632,7 +3632,7 @@
       "_spend_line"
     ]
   },
-  "backend/app/services/report_generator_service/html_builder.py": {
+  "backend/app/services/reports/report_generator_service/html_builder.py": {
     "classes": {},
     "functions": [
       "_apply_clean_theme",
@@ -3654,7 +3654,7 @@
       "build_report_html"
     ]
   },
-  "backend/app/services/report_generator_service/html_charts.py": {
+  "backend/app/services/reports/report_generator_service/html_charts.py": {
     "classes": {},
     "functions": [
       "_build_minimap_svg",
@@ -3662,7 +3662,7 @@
       "_format_chart_value"
     ]
   },
-  "backend/app/services/report_generator_service/pdf_generator.py": {
+  "backend/app/services/reports/report_generator_service/pdf_generator.py": {
     "classes": {},
     "functions": [
       "_build_pdf_ai_section",
@@ -3687,7 +3687,7 @@
       "generate_pdf"
     ]
   },
-  "backend/app/services/report_schedule_service.py": {
+  "backend/app/services/reports/report_schedule_service.py": {
     "classes": {},
     "functions": [
       "apply_retention",
@@ -3696,7 +3696,7 @@
       "update_schedule_record"
     ]
   },
-  "backend/app/services/report_schedule_timing.py": {
+  "backend/app/services/reports/report_schedule_timing.py": {
     "classes": {},
     "functions": [
       "_at_run_time",
@@ -3716,7 +3716,7 @@
       "compute_period_bounds_flexible"
     ]
   },
-  "backend/app/services/report_scheduler.py": {
+  "backend/app/services/reports/report_scheduler.py": {
     "classes": {},
     "functions": [
       "_advance_schedule_timing",

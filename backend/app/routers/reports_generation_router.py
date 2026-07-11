@@ -22,7 +22,7 @@ from app.models import (
     GoalProgressSnapshot,
     User,
 )
-from app.services.report_access import (
+from app.services.reports.report_access import (
     get_accessible_goal,
     get_writable_goal,
     get_writable_schedule,
@@ -131,13 +131,13 @@ async def _get_user_trading_metrics(
     db: AsyncSession, user_id: int, is_btc: bool = False, account_id: int = None
 ) -> tuple:
     """Delegate to report_data_service.get_user_trading_metrics."""
-    from app.services.report_data_service import get_user_trading_metrics
+    from app.services.reports.report_data_service import get_user_trading_metrics
     return await get_user_trading_metrics(db, user_id, is_btc=is_btc, account_id=account_id)
 
 
 async def _get_user_annual_return_pct(db: AsyncSession, user_id: int, is_btc: bool = False) -> float:
     """Delegate to report_data_service.get_annual_return_pct."""
-    from app.services.report_data_service import get_annual_return_pct
+    from app.services.reports.report_data_service import get_annual_return_pct
     return await get_annual_return_pct(db, user_id, is_btc=is_btc)
 
 
@@ -342,7 +342,7 @@ async def list_expense_items(
     )
 
     # Compute projected monthly income from account balance and growth rate
-    from app.services.report_data_service import compute_monthly_growth_rate
+    from app.services.reports.report_data_service import compute_monthly_growth_rate
     monthly_rate = compute_monthly_growth_rate(annual_return_pct)
     if account_balance > 0 and monthly_rate > 0:
         projected_monthly = account_balance * monthly_rate
@@ -589,7 +589,7 @@ async def generate_report(
     schedule, _uid = await get_writable_schedule(db, body.schedule_id, current_user)
 
     # Kick off async generation (ad-hoc — don't advance schedule timing)
-    from app.services.report_scheduler import start_manual_report_generation
+    from app.services.reports.report_scheduler import start_manual_report_generation
     report = await start_manual_report_generation(db, schedule, current_user)
 
     return report_to_dict(report, include_html=True)
@@ -604,7 +604,7 @@ async def preview_report(
     """Preview a report without saving or emailing."""
     schedule, _uid = await get_writable_schedule(db, body.schedule_id, current_user)
 
-    from app.services.report_scheduler import generate_report_for_schedule
+    from app.services.reports.report_scheduler import generate_report_for_schedule
     report = await generate_report_for_schedule(
         db, schedule, current_user, save=False, send_email=False
     )

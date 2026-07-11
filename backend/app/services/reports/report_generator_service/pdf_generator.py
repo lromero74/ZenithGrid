@@ -10,7 +10,7 @@ import re as _re
 from typing import Dict, Optional
 
 from app.services.brand_service import get_brand
-from app.services.report_generator_service.expense_schedule import (
+from app.services.reports.report_generator_service.expense_schedule import (
     _MONTH_ABBREVS,
     _fmt_coverage_pct,
     _format_due_label,
@@ -18,7 +18,7 @@ from app.services.report_generator_service.expense_schedule import (
     _get_upcoming_items,
     _ordinal_day,
 )
-from app.services.report_generator_service.html_builder import (
+from app.services.reports.report_generator_service.html_builder import (
     _TIER_LABELS,
     _normalize_ai_summary,
     _transfer_label,
@@ -1189,7 +1189,7 @@ def _render_pdf_tiers(pdf, tiered: dict, br: int, bg: int, bb: int):
         _render_pdf_markdown(pdf, text, br, bg, bb)
 
 
-from app.services.report_generator_service.chart_pdf_renderer import (  # noqa: E402
+from app.services.reports.report_generator_service.chart_pdf_renderer import (  # noqa: E402
     _hex_to_rgb,
     _render_pdf_minimap,
     _render_pdf_trend_chart,
