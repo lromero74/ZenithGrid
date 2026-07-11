@@ -5,6 +5,14 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.33.38] - 2026-07-11
+
+### Added
+- **Live monitor status now exposes scan breadth and cache reuse.** The pair-monitor status payload includes the current bot/pair concurrency plus the latest cycle metrics and last completed cycle summary, so we can inspect breadth directly without relying on journal luck.
+
+### Changed
+- **Prod monitor logging now announces cycle prep and bot-wave breadth.** Each cycle logs how many bots are due, how many warm-up requests were queued, and the active bot/pair concurrency before the wave runs.
+
 ## [v3.33.37] - 2026-07-11
 
 ### Fixed

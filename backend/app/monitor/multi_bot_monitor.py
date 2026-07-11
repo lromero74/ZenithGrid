@@ -173,6 +173,8 @@ class MultiBotMonitor(CandleCacheMixin, ScannablePairsMixin, BotRunnerMixin):
 
         # Per-cycle observability for scan fairness and candle cache behavior.
         self._monitor_cycle_metrics: Dict[str, int] = self._empty_monitor_cycle_metrics()
+        self._last_monitor_cycle_summary: Dict[str, Any] = {}
+        self._last_monitor_cycle_finished_at: Optional[str] = None
 
     def cleanup_caches(self) -> dict:
         """Evict expired/stale entries from all in-memory caches. Returns counts."""
@@ -295,6 +297,13 @@ class MultiBotMonitor(CandleCacheMixin, ScannablePairsMixin, BotRunnerMixin):
         stats = getattr(self, "_monitor_cycle_metrics", None)
         if not isinstance(stats, dict):
             return
+        finished_at = utcnow().isoformat()
+        self._last_monitor_cycle_summary = {
+            **stats,
+            "bots_processed": max(0, bots_processed),
+            "finished_at": finished_at,
+        }
+        self._last_monitor_cycle_finished_at = finished_at
         logger.info(
             "  📊 Cycle summary: bots=%s/%s scanned, pairs=%s requested -> %s processed"
             " (%s open-position, %s deferred), candle cache=%s hits / %s misses"
@@ -479,22 +488,29 @@ class MultiBotMonitor(CandleCacheMixin, ScannablePairsMixin, BotRunnerMixin):
                 # Determine which bots are due for processing. Build a
                 # scalar work list so the parent DB session can close
                 # before the expensive per-bot/pair tasks run.
-                        bots_to_process, candle_warmup_requests = await self._collect_due_bots(db, bots)
+                bots_to_process, candle_warmup_requests = await self._collect_due_bots(db, bots)
+                logger.info(
+                    "  🧭 Monitor cycle prep: due_bots=%s warmup_requests=%s pair_concurrency=%s bot_concurrency=%s",
+                    len(bots_to_process),
+                    len(candle_warmup_requests),
+                    self._pair_concurrency,
+                    self._bot_concurrency,
+                )
 
-                        if candle_warmup_requests:
-                            await self._warm_candle_cache_for_cycle(
-                                db,
-                                bots,
-                                candle_warmup_requests,
-                            )
+                if candle_warmup_requests:
+                    await self._warm_candle_cache_for_cycle(
+                        db,
+                        bots,
+                        candle_warmup_requests,
+                    )
 
-                        # Snapshot active IDs/pairs while ORM relationships are
-                        # still attached; pruning happens after the session closes.
-                        active_bot_ids = {b.id for b in bots}
-                        for b in bots:
-                            for p in b.get_trading_pairs():
-                                active_pairs.add((b.id, p))
-                                all_active_pairs.add(p)
+                # Snapshot active IDs/pairs while ORM relationships are
+                # still attached; pruning happens after the session closes.
+                active_bot_ids = {b.id for b in bots}
+                for b in bots:
+                    for p in b.get_trading_pairs():
+                        active_pairs.add((b.id, p))
+                        all_active_pairs.add(p)
 
                 # Process bots concurrently only after the scheduler's parent
                 # session has closed. Each bot task opens its own short-lived
@@ -682,6 +698,12 @@ class MultiBotMonitor(CandleCacheMixin, ScannablePairsMixin, BotRunnerMixin):
             f"Processing {len(bots_to_process)} bot(s) concurrently "
             f"(max {self._bot_concurrency} parallel)"
         )
+        logger.info(
+            "  🚦 Running bot wave: due_bots=%s bot_concurrency=%s pair_concurrency=%s",
+            len(bots_to_process),
+            self._bot_concurrency,
+            self._pair_concurrency,
+        )
 
         async def _run_bot_task(bot_id, bot_name, needs_ai, bot_check_interval, task_timeout):
             async with self._bot_semaphore:
@@ -813,7 +835,12 @@ class MultiBotMonitor(CandleCacheMixin, ScannablePairsMixin, BotRunnerMixin):
                 return {
                     "running": self.running,
                     "interval_seconds": self.interval_seconds,
+                    "bot_concurrency": self._bot_concurrency,
+                    "pair_concurrency": self._pair_concurrency,
                     "active_bots": len(bots),
+                    "cycle_metrics": dict(getattr(self, "_monitor_cycle_metrics", {}) or {}),
+                    "last_cycle_summary": dict(getattr(self, "_last_monitor_cycle_summary", {}) or {}),
+                    "last_cycle_finished_at": self._last_monitor_cycle_finished_at,
                     "bots": [
                         {
                             "id": bot.id,
