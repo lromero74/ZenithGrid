@@ -107,24 +107,55 @@ async def _fetch_market_data(
     candles = None
     candles_by_timeframe = {}
 
-    temp_candles = await monitor.get_candles_cached(product_id, "FIVE_MINUTE", 100)
-    if temp_candles and len(temp_candles) > 0:
-        current_price = float(temp_candles[-1].get("close", 0))
-        logger.info(f"    Current {product_id} price (from candles): {current_price:.8f}")
-    else:
-        logger.warning(f"    No candles available for {product_id}, using fallback ticker")
-        current_price = await monitor.exchange.get_current_price(product_id)
-        logger.info(f"    Current {product_id} price (from ticker): {current_price:.8f}")
-
     # For indicator-based strategies, fetch candles per-timeframe based on needed phases
     if bot.strategy_type in ("conditional_dca", "indicator_based"):
         candles, candles_by_timeframe = await _fetch_indicator_candles(
             monitor, bot, product_id, existing_position, all_pair_positions, strategy_config,
         )
     else:
+        temp_candles = await monitor.get_candles_cached(product_id, "FIVE_MINUTE", 100)
+        if temp_candles and len(temp_candles) > 0:
+            current_price = float(temp_candles[-1].get("close", 0))
+            logger.info(f"    Current {product_id} price (from candles): {current_price:.8f}")
+        else:
+            logger.warning(f"    No candles available for {product_id}, using fallback ticker")
+            current_price = await monitor.exchange.get_current_price(product_id)
+            logger.info(f"    Current {product_id} price (from ticker): {current_price:.8f}")
         candles, candles_by_timeframe = await _fetch_legacy_candles(
             monitor, bot, product_id, candles, candles_by_timeframe, pair_data,
         )
+
+    if bot.strategy_type in ("conditional_dca", "indicator_based"):
+        current_price = 0.0
+        for timeframe in (
+            "ONE_MINUTE",
+            "THREE_MINUTE",
+            "FIVE_MINUTE",
+            "FIFTEEN_MINUTE",
+            "THIRTY_MINUTE",
+        ):
+            tf_candles = candles_by_timeframe.get(timeframe)
+            if not tf_candles:
+                continue
+            last = tf_candles[-1]
+            if isinstance(last, dict):
+                try:
+                    current_price = float(last.get("close", 0) or 0)
+                except (TypeError, ValueError):
+                    current_price = 0.0
+                if current_price > 0:
+                    break
+            elif len(last) > 4:
+                try:
+                    current_price = float(last[4])
+                except (TypeError, ValueError, IndexError):
+                    current_price = 0.0
+                if current_price > 0:
+                    break
+        if current_price <= 0:
+            logger.warning(f"    No candles available for {product_id}, using fallback ticker")
+            current_price = await monitor.exchange.get_current_price(product_id)
+            logger.info(f"    Current {product_id} price (from ticker): {current_price:.8f}")
 
     return current_price, candles, candles_by_timeframe
 
