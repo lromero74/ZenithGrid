@@ -94,7 +94,7 @@ class MultiBotMonitor(CandleCacheMixin, ScannablePairsMixin, BotRunnerMixin):
         # Cache for candle data (to avoid fetching same data multiple times)
         # Shared across all bots monitoring the same product_id:granularity
         # TTL is per-timeframe (e.g., 15-min candles cached for 15 minutes)
-        self._candle_cache: Dict[str, tuple] = {}  # product_id:granularity -> (timestamp, candles)
+        self._candle_cache: Dict[str, tuple] = {}  # product_id:granularity -> (timestamp, candles, lookback)
         # Per-key fetch locks: concurrent cache misses for the same key share
         # one exchange call (request coalescing) instead of fanning out
         # identical API requests — pairs are processed concurrently.
@@ -124,11 +124,11 @@ class MultiBotMonitor(CandleCacheMixin, ScannablePairsMixin, BotRunnerMixin):
         now = utcnow().timestamp()
 
         # Candle cache — remove expired entries (and their fetch locks). Use the
-        # PER-GRANULARITY TTL (keys are "product:granularity:lookback") to match
-        # _cached_candles_if_fresh; the flat default would prematurely evict still-
-        # valid hourly/daily candles and force needless refetches.
+        # PER-GRANULARITY TTL so still-valid hourly/daily candles are not evicted
+        # early and forced to refetch needlessly.
         stale_candles = []
-        for k, (ts, _) in self._candle_cache.items():
+        for k, cached_entry in self._candle_cache.items():
+            ts = cached_entry[0]
             parts = k.split(":")
             granularity = parts[1] if len(parts) >= 2 else ""
             if now - ts > CANDLE_CACHE_TTL.get(granularity, CANDLE_CACHE_DEFAULT_TTL):

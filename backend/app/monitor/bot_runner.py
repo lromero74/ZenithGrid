@@ -30,7 +30,11 @@ from app.monitor.pair_processor import process_bot_pair as _process_bot_pair
 from app.services.realmoney_audit import set_subsystem
 from app.strategies import StrategyRegistry
 from app.trading_engine.cancel_safe import pair_deadline_ctx
-from app.utils.candle_utils import calculate_bot_check_interval, next_check_time_aligned
+from app.utils.candle_utils import (
+    calculate_bot_check_interval,
+    get_timeframes_for_phases,
+    next_check_time_aligned,
+)
 from app.utils.timeutil import utcnow
 
 logger = logging.getLogger(__name__)
@@ -68,22 +72,9 @@ class BotRunnerMixin:
             trading_pairs = bot.get_trading_pairs()
             logger.debug(f"Got {len(trading_pairs)} trading pairs: {trading_pairs}")
 
-            # Get pairs with open positions (always need to monitor these)
-            from app.models import Position
-            open_pos_query = select(Position).where(Position.bot_id == bot.id, Position.status == "open")
-            open_pos_result = await db.execute(open_pos_query)
-            open_positions = list(open_pos_result.scalars().all())
-            pairs_with_positions = {p.product_id for p in open_positions if p.product_id}
-
-            # Feed bot-rebalancer gate: util of reserved capital from open positions
-            # (compute_budget_utilization is the single formula — None = unknown,
-            # soft fail-open in the overweight gate).
-            if getattr(bot, "bot_rebalancer_enabled", False):
-                from app.trading_engine.position_quote import compute_budget_utilization
-
-                bot._monitor_budget_utilization = await compute_budget_utilization(
-                    self.exchange, bot, open_positions,
-                )
+            open_positions, pairs_with_positions = await _load_positions_and_feed_gate(
+                self, db, bot
+            )
 
             trading_pairs, _early = await self._resolve_scannable_pairs(
                 db, bot, trading_pairs, pairs_with_positions
@@ -91,27 +82,9 @@ class BotRunnerMixin:
             if _early is not None:
                 return _early
 
-            if len(trading_pairs) > BOT_PAIR_SLICE_MAX:
-                original_pair_count = len(trading_pairs)
-                trading_pairs, slice_meta = self._slice_new_entry_pairs(
-                    bot_id=bot.id,
-                    trading_pairs=trading_pairs,
-                    pairs_with_positions=pairs_with_positions,
-                    max_new_pairs=BOT_PAIR_SLICE_MAX,
-                )
-                if slice_meta["pairs_deferred"] > 0:
-                    logger.info(
-                        "  Fair pair slice: bot=%s account=%s processed=%s/%s "
-                        "(open=%s new=%s deferred=%s cursor=%s)",
-                        bot.id,
-                        bot.account_id,
-                        slice_meta["pairs_processed"],
-                        original_pair_count,
-                        slice_meta["open_position_pairs"],
-                        slice_meta["new_pairs_processed"],
-                        slice_meta["pairs_deferred"],
-                        slice_meta["cursor_next"],
-                    )
+            trading_pairs = _apply_fair_pair_slice(
+                self, bot, trading_pairs, pairs_with_positions
+            )
 
             # Check if strategy supports batch analysis (AI strategies)
             # Note: For batch mode, we use bot's current config since batch mode only applies to new analysis
@@ -133,76 +106,9 @@ class BotRunnerMixin:
                 return result
             else:
                 logger.info("Using sequential analysis mode")
-                # Original sequential processing logic
-
-                # Reuse open_positions from above (already fetched at line 429)
-                open_count = len(open_positions)
-                max_concurrent_deals = bot.strategy_config.get("max_concurrent_deals", 1)
-
-                if open_count >= max_concurrent_deals:
-                    # At max capacity - only analyze pairs with open positions (for DCA/exit signals)
-                    pairs_with_positions = {p.product_id for p in open_positions if p.product_id}
-                    original_count = len(trading_pairs)
-                    trading_pairs = [p for p in trading_pairs if p in pairs_with_positions]
-                    logger.info(f"  📊 Bot at max capacity ({open_count}/{max_concurrent_deals} positions)")
-                    logger.info(f"  🎯 Analyzing only {len(trading_pairs)} pairs with open positions")
-                    if original_count > len(trading_pairs):
-                        skipped = original_count - len(trading_pairs)
-                        logger.info(
-                            f"  ⏭️  Skipping {skipped} pairs without"
-                            " positions (no room for new entries)"
-                        )
-                else:
-                    logger.info(f"  📊 Bot below capacity ({open_count}/{max_concurrent_deals} positions)")
-
-                # Process pairs concurrently — each task gets its own DB session.
-                # pair_semaphore is sized from self._pair_concurrency (sigmoid-scaled to RAM),
-                # capped so bot_concurrency × (1 + pair_concurrency) fits within the DB pool.
-                pair_semaphore = asyncio.Semaphore(self._pair_concurrency)
-                logger.info(f"  Processing {len(trading_pairs)} pairs (max {self._pair_concurrency} concurrent)")
-
-                async def _process_pair_task(product_id: str) -> tuple[str, dict]:
-                    async with pair_semaphore:
-                        async with async_session_maker() as pair_db:
-                            try:
-                                # Publish the watchdog deadline task-locally so buy
-                                # paths can defer entries that can't finalize in the
-                                # remaining budget (wait_for's inner task copies this
-                                # context at creation). Sells never defer.
-                                pair_deadline_ctx.set(
-                                    asyncio.get_running_loop().time() + PAIR_TASK_TIMEOUT_SECONDS
-                                )
-                                result = await asyncio.wait_for(
-                                    _process_bot_pair(
-                                        self, pair_db, bot, product_id,
-                                        skip_ai_analysis=skip_ai_analysis,
-                                        open_positions_count=open_count,
-                                    ),
-                                    timeout=PAIR_TASK_TIMEOUT_SECONDS,
-                                )
-                            except asyncio.TimeoutError:
-                                logger.warning(
-                                    f"  ⏱ Pair task timed out after {PAIR_TASK_TIMEOUT_SECONDS}s: {product_id}"
-                                )
-                                result = {"error": f"pair task timed out after {PAIR_TASK_TIMEOUT_SECONDS}s"}
-                            except Exception as e:
-                                logger.error(f"  Error processing {product_id}: {e}")
-                                result = {"error": str(e)}
-                            await asyncio.sleep(compute_pair_processing_delay())
-                            return product_id, result
-
-                task_list = [_process_pair_task(pid) for pid in trading_pairs]
-                pair_results = await asyncio.gather(*task_list, return_exceptions=True)
-
-                results = {}
-                for item in pair_results:
-                    if isinstance(item, Exception):
-                        logger.error(f"  Pair task raised unexpected exception: {item}")
-                    else:
-                        product_id, result = item
-                        results[product_id] = result
-
-                return results
+                return await _process_pairs_sequentially(
+                    self, bot, trading_pairs, open_positions, skip_ai_analysis
+                )
 
         except Exception as e:
             logger.error(f"Error processing bot {bot.name}: {e}", exc_info=True)
@@ -341,3 +247,159 @@ class BotRunnerMixin:
 
             except Exception as e:
                 logger.error(f"Error processing bot {bot_name}: {e}", exc_info=True)
+
+
+async def _load_positions_and_feed_gate(runner, db: AsyncSession, bot: Bot):
+    """Load the bot's open positions and feed the bot-rebalancer gate.
+
+    Returns (open_positions, pairs_with_positions).
+    """
+    # Get pairs with open positions (always need to monitor these)
+    from app.models import Position
+    open_pos_query = select(Position).where(Position.bot_id == bot.id, Position.status == "open")
+    open_pos_result = await db.execute(open_pos_query)
+    open_positions = list(open_pos_result.scalars().all())
+    pairs_with_positions = {p.product_id for p in open_positions if p.product_id}
+
+    # Feed bot-rebalancer gate: util of reserved capital from open positions
+    # (compute_budget_utilization is the single formula — None = unknown,
+    # soft fail-open in the overweight gate).
+    if getattr(bot, "bot_rebalancer_enabled", False):
+        from app.trading_engine.position_quote import compute_budget_utilization
+
+        bot._monitor_budget_utilization = await compute_budget_utilization(
+            runner.exchange, bot, open_positions,
+        )
+
+    return open_positions, pairs_with_positions
+
+
+def _apply_fair_pair_slice(runner, bot: Bot, trading_pairs, pairs_with_positions):
+    """Cap new-entry pairs per cycle so large bots can't starve others."""
+    if len(trading_pairs) <= BOT_PAIR_SLICE_MAX:
+        return trading_pairs
+
+    configured_slice = (bot.strategy_config or {}).get("max_new_pairs_per_cycle")
+    if configured_slice is not None:
+        try:
+            max_new_pairs = max(1, int(configured_slice))
+        except (TypeError, ValueError):
+            max_new_pairs = BOT_PAIR_SLICE_MAX
+    else:
+        bot_check_interval = calculate_bot_check_interval(bot.strategy_config or {})
+        config = bot.strategy_config or {}
+        has_explicit_timeframes = any(config.get(phase) for phase in (
+            "base_order_conditions",
+            "safety_order_conditions",
+            "take_profit_conditions",
+        )) or bool(config.get("indicators"))
+        timeframes = get_timeframes_for_phases(
+            config,
+            ["base_order_conditions", "safety_order_conditions", "take_profit_conditions"],
+        )
+        if has_explicit_timeframes and any(tf in {"ONE_MINUTE", "THREE_MINUTE"} for tf in timeframes):
+            max_new_pairs = max(BOT_PAIR_SLICE_MAX, 12)
+        elif has_explicit_timeframes and any(tf in {"FIVE_MINUTE", "TEN_MINUTE"} for tf in timeframes):
+            max_new_pairs = max(BOT_PAIR_SLICE_MAX, 10)
+        elif has_explicit_timeframes and bot_check_interval <= 900:
+            max_new_pairs = max(BOT_PAIR_SLICE_MAX, 8)
+        else:
+            max_new_pairs = BOT_PAIR_SLICE_MAX
+
+    if len(trading_pairs) <= max_new_pairs:
+        return trading_pairs
+
+    original_pair_count = len(trading_pairs)
+    trading_pairs, slice_meta = runner._slice_new_entry_pairs(
+        bot_id=bot.id,
+        trading_pairs=trading_pairs,
+        pairs_with_positions=pairs_with_positions,
+        max_new_pairs=max_new_pairs,
+    )
+    if slice_meta["pairs_deferred"] > 0:
+        logger.info(
+            "  Fair pair slice: bot=%s account=%s processed=%s/%s "
+            "(open=%s new=%s deferred=%s cursor=%s)",
+            bot.id,
+            bot.account_id,
+            slice_meta["pairs_processed"],
+            original_pair_count,
+            slice_meta["open_position_pairs"],
+            slice_meta["new_pairs_processed"],
+            slice_meta["pairs_deferred"],
+            slice_meta["cursor_next"],
+        )
+    return trading_pairs
+
+
+async def _process_pairs_sequentially(
+    runner, bot: Bot, trading_pairs, open_positions, skip_ai_analysis: bool,
+) -> Dict[str, Any]:
+    """Sequential (non-batch) pair processing with bounded concurrency."""
+    open_count = len(open_positions)
+    max_concurrent_deals = bot.strategy_config.get("max_concurrent_deals", 1)
+
+    if open_count >= max_concurrent_deals:
+        # At max capacity - only analyze pairs with open positions (for DCA/exit signals)
+        pairs_with_positions = {p.product_id for p in open_positions if p.product_id}
+        original_count = len(trading_pairs)
+        trading_pairs = [p for p in trading_pairs if p in pairs_with_positions]
+        logger.info(f"  📊 Bot at max capacity ({open_count}/{max_concurrent_deals} positions)")
+        logger.info(f"  🎯 Analyzing only {len(trading_pairs)} pairs with open positions")
+        if original_count > len(trading_pairs):
+            skipped = original_count - len(trading_pairs)
+            logger.info(
+                f"  ⏭️  Skipping {skipped} pairs without"
+                " positions (no room for new entries)"
+            )
+    else:
+        logger.info(f"  📊 Bot below capacity ({open_count}/{max_concurrent_deals} positions)")
+
+    # Process pairs concurrently — each task gets its own DB session.
+    # pair_semaphore is sized from runner._pair_concurrency (sigmoid-scaled to RAM),
+    # capped so bot_concurrency × (1 + pair_concurrency) fits within the DB pool.
+    pair_semaphore = asyncio.Semaphore(runner._pair_concurrency)
+    logger.info(f"  Processing {len(trading_pairs)} pairs (max {runner._pair_concurrency} concurrent)")
+
+    async def _process_pair_task(product_id: str) -> tuple[str, dict]:
+        async with pair_semaphore:
+            async with async_session_maker() as pair_db:
+                try:
+                    # Publish the watchdog deadline task-locally so buy
+                    # paths can defer entries that can't finalize in the
+                    # remaining budget (wait_for's inner task copies this
+                    # context at creation). Sells never defer.
+                    pair_deadline_ctx.set(
+                        asyncio.get_running_loop().time() + PAIR_TASK_TIMEOUT_SECONDS
+                    )
+                    result = await asyncio.wait_for(
+                        _process_bot_pair(
+                            runner, pair_db, bot, product_id,
+                            skip_ai_analysis=skip_ai_analysis,
+                            open_positions_count=open_count,
+                        ),
+                        timeout=PAIR_TASK_TIMEOUT_SECONDS,
+                    )
+                except asyncio.TimeoutError:
+                    logger.warning(
+                        f"  ⏱ Pair task timed out after {PAIR_TASK_TIMEOUT_SECONDS}s: {product_id}"
+                    )
+                    result = {"error": f"pair task timed out after {PAIR_TASK_TIMEOUT_SECONDS}s"}
+                except Exception as e:
+                    logger.error(f"  Error processing {product_id}: {e}")
+                    result = {"error": str(e)}
+                await asyncio.sleep(compute_pair_processing_delay())
+                return product_id, result
+
+    task_list = [_process_pair_task(pid) for pid in trading_pairs]
+    pair_results = await asyncio.gather(*task_list, return_exceptions=True)
+
+    results = {}
+    for item in pair_results:
+        if isinstance(item, Exception):
+            logger.error(f"  Pair task raised unexpected exception: {item}")
+        else:
+            product_id, result = item
+            results[product_id] = result
+
+    return results

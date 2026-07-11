@@ -44,14 +44,12 @@ class CandleCacheMixin:
         This dramatically reduces API calls since candles don't change until the next
         candle closes.
         """
-        # Candle data is public (same for all users/accounts). The cache key includes
-        # lookback_candles so a 200-candle indicator request is never served a cached
-        # 100-candle price fetch (each size is cached/coalesced independently — and a
-        # sparse pair that returns fewer than requested is still cached, not re-fetched
-        # every call).
-        cache_key = f"{product_id}:{granularity}:{lookback_candles}"
+        # Candle data is public (same for all users/accounts). Use one canonical
+        # cache entry per product/timeframe so the freshest candle history can
+        # serve multiple lookback sizes without duplicating exchange calls.
+        cache_key = f"{product_id}:{granularity}"
 
-        cached = self._cached_candles_if_fresh(cache_key, product_id, granularity)
+        cached = self._cached_candles_if_fresh(cache_key, product_id, granularity, lookback_candles)
         if cached is not None:
             return cached
 
@@ -60,32 +58,40 @@ class CandleCacheMixin:
         # rate budget for identical public data.
         lock = self._candle_fetch_locks.setdefault(cache_key, asyncio.Lock())
         async with lock:
-            cached = self._cached_candles_if_fresh(cache_key, product_id, granularity)
+            cached = self._cached_candles_if_fresh(cache_key, product_id, granularity, lookback_candles)
             if cached is not None:
                 return cached
             return await self._fetch_candles(cache_key, product_id, granularity, lookback_candles)
 
     def _cached_candles_if_fresh(
-        self, cache_key: str, product_id: str, granularity: str
+        self, cache_key: str, product_id: str, granularity: str, lookback_candles: int
     ) -> Optional[List[Dict[str, Any]]]:
         """Return cached candles if present and within their TTL, else None.
 
-        (Distinct lookback sizes are kept under distinct cache keys, so this no longer
-        needs a length check — a given key always holds the size it was fetched for.)"""
+        A cache hit is only valid when the cached history is at least as long as
+        the requested lookback. When the cached history is longer, return a tail
+        slice so smaller callers can reuse the same fresh data."""
         if cache_key not in self._candle_cache:
             return None
         now = utcnow().timestamp()
-        cached_time, cached_candles = self._candle_cache[cache_key]
+        cached_entry = self._candle_cache[cache_key]
+        cached_time = cached_entry[0]
+        cached_candles = cached_entry[1]
+        cached_lookback = cached_entry[2] if len(cached_entry) >= 3 else len(cached_candles)
         # Get TTL for this specific timeframe (falls back to default for unknown timeframes)
         cache_ttl = CANDLE_CACHE_TTL.get(granularity, CANDLE_CACHE_DEFAULT_TTL)
         age_seconds = now - cached_time
         if age_seconds >= cache_ttl:
+            return None
+        if cached_lookback < lookback_candles:
             return None
         # Cache hit - log occasionally for monitoring (every ~5 minutes)
         if int(now) % 300 < 10:  # Log for 10 seconds every 5 minutes
             logger.debug(
                 f"📦 Cache hit: {product_id} {granularity} (age: {int(age_seconds)}s, TTL: {cache_ttl}s)"
             )
+        if len(cached_candles) > lookback_candles:
+            return cached_candles[-lookback_candles:]
         return cached_candles
 
     async def _fetch_candles(
@@ -126,7 +132,7 @@ class CandleCacheMixin:
                             f"{len(candles)} {granularity} for {product_id}"
                         )
                     # Cache the aggregated result
-                    self._candle_cache[cache_key] = (now, candles)
+                    self._candle_cache[cache_key] = (now, candles, lookback_candles)
                     return candles
                 logger.debug(f"No {base_timeframe} candles for {product_id}, {granularity} empty")
                 return []
@@ -153,7 +159,7 @@ class CandleCacheMixin:
                     )
                 # Cache successful results only. An empty exchange response can
                 # be transient; caching it suppresses indicator checks until TTL.
-                self._candle_cache[cache_key] = (now, candles)
+                self._candle_cache[cache_key] = (now, candles, lookback_candles)
             else:
                 logger.warning(
                     "Empty candle response for %s %s (%s requested); not caching",
