@@ -2774,36 +2774,41 @@
       "validate_bidirectional_budget"
     ]
   },
-  "backend/app/services/chat/chat_service.py": {
+  "backend/app/services/chat/chat_message_service.py": {
     "classes": {},
     "functions": [
       "_aggregate_reactions",
       "_batch_aggregate_reactions",
       "_batch_build_message_dicts",
       "_build_message_dict",
+      "delete_message",
+      "edit_message",
+      "get_messages",
+      "get_pinned_messages",
+      "search_messages",
+      "send_message",
+      "toggle_pin",
+      "toggle_reaction"
+    ]
+  },
+  "backend/app/services/chat/chat_service.py": {
+    "classes": {},
+    "functions": [
       "_validate_membership",
       "add_member",
       "create_channel",
       "create_group",
       "delete_channel",
-      "delete_message",
-      "edit_message",
       "get_channel_member_ids",
       "get_channel_member_ids_excluding_blockers",
       "get_channel_members",
-      "get_messages",
       "get_or_create_admin_dm",
       "get_or_create_dm",
-      "get_pinned_messages",
       "get_unread_counts",
       "get_user_channels",
       "mark_read",
       "remove_member",
       "rename_channel",
-      "search_messages",
-      "send_message",
-      "toggle_pin",
-      "toggle_reaction",
       "update_member_role"
     ]
   },

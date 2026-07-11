@@ -283,7 +283,7 @@ class TestSendMessageEndpoint:
 
         Empty content alone is allowed by the schema so that media-only messages
         (content="", media_url=...) can be sent. The cross-field rule
-        "content OR media_url required" is enforced in chat_service.send_message,
+        "content OR media_url required" is enforced in chat_message_service.send_message,
         which raises ValueError → 400.
         """
         override_current_user(app, alice)

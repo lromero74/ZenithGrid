@@ -334,7 +334,7 @@ class TestHandleSend:
         message_data = {"id": 1, "content": "Hello!", "channel_id": 10, "user_id": 1}
 
         with patch.object(ws_mod, '_default_session_maker', return_value=mock_cm), \
-             patch.object(ws_mod.chat_service, 'send_message', new_callable=AsyncMock,
+             patch.object(ws_mod.chat_message_service, 'send_message', new_callable=AsyncMock,
                           return_value=message_data), \
              patch.object(ws_mod.chat_service, 'get_channel_member_ids_excluding_blockers',
                           new_callable=AsyncMock, return_value=[1, 2, 3]):
@@ -396,7 +396,7 @@ class TestHandleSend:
         mock_db, mock_cm = mock_db_context
 
         with patch.object(ws_mod, '_default_session_maker', return_value=mock_cm), \
-             patch.object(ws_mod.chat_service, 'send_message', new_callable=AsyncMock,
+             patch.object(ws_mod.chat_message_service, 'send_message', new_callable=AsyncMock,
                           side_effect=ValueError("You are not a member of this channel")):
             await handle_chat_message(
                 mock_ws_manager, mock_ws, user_id=1,
@@ -485,7 +485,7 @@ class TestHandleEdit:
         edit_result = {"id": 5, "channel_id": 10, "content": "Edited content"}
 
         with patch.object(ws_mod, '_default_session_maker', return_value=mock_cm), \
-             patch.object(ws_mod.chat_service, 'edit_message', new_callable=AsyncMock,
+             patch.object(ws_mod.chat_message_service, 'edit_message', new_callable=AsyncMock,
                           return_value=edit_result), \
              patch.object(ws_mod.chat_service, 'get_channel_member_ids',
                           new_callable=AsyncMock, return_value=[1, 2]):
@@ -540,7 +540,7 @@ class TestHandleDelete:
         delete_result = {"id": 5, "channel_id": 10}
 
         with patch.object(ws_mod, '_default_session_maker', return_value=mock_cm), \
-             patch.object(ws_mod.chat_service, 'delete_message', new_callable=AsyncMock,
+             patch.object(ws_mod.chat_message_service, 'delete_message', new_callable=AsyncMock,
                           return_value=delete_result), \
              patch.object(ws_mod.chat_service, 'get_channel_member_ids',
                           new_callable=AsyncMock, return_value=[1, 2]):
@@ -582,7 +582,7 @@ class TestHandleReact:
         react_result = {"message_id": 5, "channel_id": 10, "reactions": {"thumbsup": [1]}}
 
         with patch.object(ws_mod, '_default_session_maker', return_value=mock_cm), \
-             patch.object(ws_mod.chat_service, 'toggle_reaction', new_callable=AsyncMock,
+             patch.object(ws_mod.chat_message_service, 'toggle_reaction', new_callable=AsyncMock,
                           return_value=react_result), \
              patch.object(ws_mod.chat_service, 'get_channel_member_ids',
                           new_callable=AsyncMock, return_value=[1, 2]):
@@ -636,7 +636,7 @@ class TestHandlePin:
         pin_result = {"message_id": 5, "channel_id": 10, "is_pinned": True}
 
         with patch.object(ws_mod, '_default_session_maker', return_value=mock_cm), \
-             patch.object(ws_mod.chat_service, 'toggle_pin', new_callable=AsyncMock,
+             patch.object(ws_mod.chat_message_service, 'toggle_pin', new_callable=AsyncMock,
                           return_value=pin_result), \
              patch.object(ws_mod.chat_service, 'get_channel_member_ids',
                           new_callable=AsyncMock, return_value=[1, 2]):
@@ -677,7 +677,7 @@ class TestHandleChatMessageErrorHandling:
         mock_db, mock_cm = mock_db_context
 
         with patch.object(ws_mod, '_default_session_maker', return_value=mock_cm), \
-             patch.object(ws_mod.chat_service, 'send_message', new_callable=AsyncMock,
+             patch.object(ws_mod.chat_message_service, 'send_message', new_callable=AsyncMock,
                           side_effect=RuntimeError("DB connection lost")):
             await handle_chat_message(
                 mock_ws_manager, mock_ws, user_id=1,
