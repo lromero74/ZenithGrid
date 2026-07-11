@@ -281,7 +281,7 @@ async def get_open_position_products(
     """
     # All accounts the user can access (owned + shared/managed) — not just owned,
     # so positions on shared accounts also get their prices prefetched.
-    from app.services.account_access import accessible_account_ids
+    from app.services.account.account_access import accessible_account_ids
     user_account_ids = await accessible_account_ids(db, user_id)
 
     all_open_query = select(Position).where(

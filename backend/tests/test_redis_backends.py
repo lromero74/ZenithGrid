@@ -337,9 +337,9 @@ class TestSchedulerJobstore:
         fails when those objects hold threading.Lock attributes (all monitors do).
         MemoryJobStore never pickles — jobs run fresh each restart.
         """
-        from app.scheduler import scheduler
+        from app.monitor.scheduler import scheduler
         # RedisJobStore import should not appear in the scheduler module
-        import app.scheduler as _sched_module
+        import app.monitor.scheduler as _sched_module
         assert not hasattr(_sched_module, "RedisJobStore"), (
             "RedisJobStore must not be imported in scheduler.py"
         )
@@ -350,6 +350,6 @@ class TestSchedulerJobstore:
 
     def test_scheduler_is_asyncio_scheduler(self):
         """Edge case: scheduler must be AsyncIOScheduler to share the FastAPI loop."""
-        from app.scheduler import scheduler
+        from app.monitor.scheduler import scheduler
         from apscheduler.schedulers.asyncio import AsyncIOScheduler
         assert isinstance(scheduler, AsyncIOScheduler)

@@ -339,7 +339,7 @@ class TestPanicSellCancel:
 
         exchange.cancel_order = AsyncMock(side_effect=_track_cancel)
 
-        with patch("app.trading_engine_v2.StrategyTradingEngine") as MockEngine:
+        with patch("app.trading_engine.trading_engine_v2.StrategyTradingEngine") as MockEngine:
             instance = MagicMock()
 
             async def _fake_sell(**kwargs):
@@ -961,7 +961,7 @@ class TestPanicSellForceMarket:
 
         with patch("app.position_routers.panic_sell_router.get_exchange_client_for_account",
                    new_callable=AsyncMock, return_value=mock_exchange):
-            with patch("app.trading_engine_v2.StrategyTradingEngine",
+            with patch("app.trading_engine.trading_engine_v2.StrategyTradingEngine",
                        return_value=mock_engine):
                 with patch("app.strategies.StrategyRegistry"):
                     with patch("app.position_routers.panic_sell_router.run_portfolio_conversion",
@@ -1012,7 +1012,7 @@ class TestPanicSellForceMarket:
 
         with patch("app.position_routers.panic_sell_router.get_exchange_client_for_account",
                    new_callable=AsyncMock, return_value=mock_exchange):
-            with patch("app.trading_engine_v2.StrategyTradingEngine",
+            with patch("app.trading_engine.trading_engine_v2.StrategyTradingEngine",
                        return_value=mock_engine):
                 with patch("app.strategies.StrategyRegistry"):
                     await _execute_panic_sell(

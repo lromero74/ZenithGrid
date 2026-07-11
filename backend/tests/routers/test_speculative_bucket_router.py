@@ -13,7 +13,7 @@ from unittest.mock import AsyncMock, patch
 from fastapi import HTTPException
 
 from app.models import Account, User
-from app.routers.accounts_query_router import get_speculative_bucket_route
+from app.accounts_routers.accounts_query_router import get_speculative_bucket_route
 
 
 @pytest.fixture
@@ -51,7 +51,7 @@ class TestSpeculativeBucketEndpoint:
         user, account = owner_user_account
 
         with patch(
-            "app.routers.accounts_query_router.get_account_value_summary",
+            "app.accounts_routers.accounts_query_router.get_account_value_summary",
             new_callable=AsyncMock,
             return_value={
                 "total_usd_value": 10_000.0,
@@ -100,7 +100,7 @@ class TestSpeculativeBucketEndpoint:
         user, account = owner_user_account
 
         with patch(
-            "app.routers.accounts_query_router.get_account_value_summary",
+            "app.accounts_routers.accounts_query_router.get_account_value_summary",
             new_callable=AsyncMock,
             side_effect=RuntimeError("exchange down"),
         ):

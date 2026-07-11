@@ -17,11 +17,11 @@ from app.monitor.pair_filters import (
     filter_pairs_by_allowed_categories,
     get_available_trading_products,
 )
-from app.services.rebalance_monitor import (
+from app.services.rebalance.rebalance_monitor import (
     get_account_gate_data as _get_account_gate_data,
     quote_is_overweight as _quote_is_overweight,
 )
-from app.services.rebalancer_gates import (
+from app.services.rebalance.rebalancer_gates import (
     bot_overweight_actual_pct,
     clear_gated,
     clear_overweight,
@@ -117,7 +117,7 @@ class ScannablePairsMixin:
         # Filter out stable/pegged pairs if bot config says to skip them
         skip_stable = bot.strategy_config.get("skip_stable_pairs", True) if bot.strategy_config else True
         if skip_stable:
-            from app.services.delisted_pair_monitor import is_stable_pair
+            from app.services.monitors.delisted_pair_monitor import is_stable_pair
             before_count = len(trading_pairs)
             trading_pairs = [
                 p for p in trading_pairs

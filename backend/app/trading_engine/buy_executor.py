@@ -18,14 +18,14 @@ from app.trading_engine.execution_mode import (
     resolve_execution_type,
 )
 from app.models import Bot, PendingOrder, Position, Trade
-from app.order_validation import validate_order_size
+from app.services.order_validation import validate_order_size
 from app.services.exchange_paper import exchange_is_paper
 from app.services.shutdown_manager import shutdown_manager
 from app.trading_engine.cancel_safe import buy_budget_exhausted, run_order_finalize
 from app.trading_engine.order_submit import build_pending_order, propguard_block_reason
 from app.services.websocket_manager import OrderFillEvent
 from app.services.broadcast_backend import broadcast_backend
-from app.trading_client import TradingClient
+from app.exchange_clients.trading_client import TradingClient
 from app.trading_engine.fill_reconciler import reconcile_order_fill
 from app.trading_engine.order_logger import log_order_to_history, OrderLogEntry
 

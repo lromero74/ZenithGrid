@@ -22,7 +22,7 @@ from app.services.websocket_manager import OrderFillEvent
 from app.services.broadcast_backend import broadcast_backend
 from app.services.pnl_service import calculate_realized_spot_profit
 from app.services.exit_provenance import record_exit_provenance
-from app.trading_client import TradingClient
+from app.exchange_clients.trading_client import TradingClient
 from app.trading_engine.order_logger import log_order_to_history, OrderLogEntry
 
 logger = logging.getLogger(__name__)

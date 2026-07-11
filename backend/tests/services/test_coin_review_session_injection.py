@@ -102,7 +102,7 @@ class TestRunCoinReviewOnceInjection:
     """run_coin_review_once() threads session_maker to inner functions.
 
     Note: the old run_coin_review_scheduler loop was replaced by an APScheduler
-    job that calls run_coin_review_once() directly (see app/scheduler.py).
+    job that calls run_coin_review_once() directly (see app/monitor/scheduler.py).
     """
 
     @pytest.mark.asyncio

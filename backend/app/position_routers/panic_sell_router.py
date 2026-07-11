@@ -22,14 +22,14 @@ from app.auth.mfa_verification import verify_mfa
 from app.database import get_db
 from app.models.auth import User
 from app.models.trading import Account, Bot, BotRebalancerGroup, Position
-from app.services.account_access import manager_account_ids
+from app.services.account.account_access import manager_account_ids
 from app.services.exchange_service import get_exchange_client_for_account
 from app.services.portfolio_conversion_service import (
     SUPPORTED_TARGET_CURRENCIES,
     run_portfolio_conversion,
 )
-from app.services import rebalance_monitor
-from app.services import rebalancer_gates
+from app.services.rebalance import rebalance_monitor
+from app.services.rebalance import rebalancer_gates
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -515,7 +515,7 @@ async def _close_positions_by_sell(
     positions_acted = 0
     positions_failed = 0
     from app.strategies import StrategyRegistry
-    from app.trading_engine_v2 import StrategyTradingEngine
+    from app.trading_engine.trading_engine_v2 import StrategyTradingEngine
     from app.services.pending_order_cancel import (
         cancel_pending_orders_on_exchange,
         cancel_position_limit_close,

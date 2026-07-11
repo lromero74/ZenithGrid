@@ -11,7 +11,7 @@ from typing import Optional
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import order_validation
+from app.services import order_validation
 from app.exchange_clients.base import ExchangeClient
 from app.models import PendingOrder, Position
 

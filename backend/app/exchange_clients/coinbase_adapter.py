@@ -11,7 +11,7 @@ All methods simply delegate to the underlying CoinbaseClient instance.
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
-from app.coinbase_unified_client import CoinbaseClient
+from app.exchange_clients.coinbase_unified_client import CoinbaseClient
 from app.exchange_clients.base import ExchangeClient
 
 

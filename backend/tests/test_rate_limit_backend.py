@@ -20,7 +20,7 @@ from unittest.mock import AsyncMock, patch
 class TestPostgresRateLimitBackend:
 
     @pytest.mark.asyncio
-    @patch('app.auth_routers.rate_limiters._db_record', new_callable=AsyncMock)
+    @patch('app.auth_routers.rate_limit_backend._db_record', new_callable=AsyncMock)
     async def test_record_attempt_delegates_to_db_record(self, mock_db_record):
         """Happy path: record_attempt(category, key) delegates to _db_record."""
         from app.auth_routers.rate_limit_backend import PostgresRateLimitBackend
@@ -29,7 +29,7 @@ class TestPostgresRateLimitBackend:
         mock_db_record.assert_awaited_once_with("login", "1.2.3.4")
 
     @pytest.mark.asyncio
-    @patch('app.auth_routers.rate_limiters._db_count', new_callable=AsyncMock, return_value=3)
+    @patch('app.auth_routers.rate_limit_backend._db_count', new_callable=AsyncMock, return_value=3)
     async def test_count_recent_delegates_and_returns_value(self, mock_db_count):
         """Happy path: count_recent delegates to _db_count and returns its result."""
         from app.auth_routers.rate_limit_backend import PostgresRateLimitBackend
@@ -39,7 +39,7 @@ class TestPostgresRateLimitBackend:
         mock_db_count.assert_awaited_once_with("signup", "10.0.0.1", 3600)
 
     @pytest.mark.asyncio
-    @patch('app.auth_routers.rate_limiters._db_count', new_callable=AsyncMock, return_value=0)
+    @patch('app.auth_routers.rate_limit_backend._db_count', new_callable=AsyncMock, return_value=0)
     async def test_count_recent_returns_zero_when_none(self, mock_db_count):
         """Edge case: count_recent returns 0 when no attempts recorded."""
         from app.auth_routers.rate_limit_backend import PostgresRateLimitBackend
@@ -48,7 +48,7 @@ class TestPostgresRateLimitBackend:
         assert result == 0
 
     @pytest.mark.asyncio
-    @patch('app.auth_routers.rate_limiters._db_cleanup', new_callable=AsyncMock)
+    @patch('app.auth_routers.rate_limit_backend._db_cleanup', new_callable=AsyncMock)
     async def test_cleanup_delegates_to_db_cleanup(self, mock_db_cleanup):
         """Happy path: cleanup() delegates to _db_cleanup()."""
         from app.auth_routers.rate_limit_backend import PostgresRateLimitBackend

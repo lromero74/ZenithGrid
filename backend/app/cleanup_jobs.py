@@ -360,15 +360,15 @@ async def cleanup_in_memory_caches():
         price_evicted = prune_price_cache()
 
         # --- Chat rate-limit dicts ---
-        from app.services.chat_ws_handler import prune_all_stale
+        from app.services.chat.chat_ws_handler import prune_all_stale
         prune_all_stale()
 
         # --- Game rooms (already has cleanup_stale_rooms) ---
-        from app.services.game_room_manager import game_room_manager
+        from app.services.chat.game_room_manager import game_room_manager
         rooms_cleaned = game_room_manager.cleanup_stale_rooms()
 
         # --- Multi-bot monitor caches ---
-        from app.multi_bot_monitor import MultiBotMonitor
+        from app.monitor.multi_bot_monitor import MultiBotMonitor
         from app import main as main_module
         monitor = getattr(main_module, 'price_monitor', None)
         monitor_stats = {}
@@ -393,8 +393,8 @@ async def cleanup_in_memory_caches():
         # old getattr(main_module, ...) always returned None and the prune never
         # ran — letting _pending_orders / _account_timers grow unbounded. Import
         # them directly.
-        from app.services.auto_buy_monitor import auto_buy_monitor as _auto_buy
-        from app.services.rebalance_monitor import rebalance_monitor as _rebalance
+        from app.services.monitors.auto_buy_monitor import auto_buy_monitor as _auto_buy
+        from app.services.rebalance.rebalance_monitor import rebalance_monitor as _rebalance
         async with _default_session_maker() as _db:
             _res = await _db.execute(
                 select(Account.id).where(Account.is_active.is_(True))
@@ -406,7 +406,7 @@ async def cleanup_in_memory_caches():
         }
 
         # --- Game WS rate-limit dicts ---
-        from app.services.game_ws_handler import prune_game_rate_timestamps
+        from app.services.chat.game_ws_handler import prune_game_rate_timestamps
         prune_game_rate_timestamps()
 
         # --- Public endpoint rate limiter ---

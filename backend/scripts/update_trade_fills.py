@@ -5,7 +5,7 @@ import asyncio
 from sqlalchemy import select
 from app.database import async_session_maker
 from app.models import Trade, Position
-from app.coinbase_unified_client import CoinbaseClient
+from app.exchange_clients.coinbase_unified_client import CoinbaseClient
 import os
 
 async def update_trade_fills():

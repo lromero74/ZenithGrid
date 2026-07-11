@@ -485,7 +485,8 @@ class TestApplyAiRecommendations:
         }
 
         result = await apply_ai_recommendations(
-            bot, position, recommendations, mock_exchange_client, db_session
+            bot, position, recommendations, mock_exchange_client, db_session,
+            AsyncMock(),
         )
 
         assert result is False
@@ -503,7 +504,8 @@ class TestApplyAiRecommendations:
         }
 
         result = await apply_ai_recommendations(
-            bot, position, recommendations, mock_exchange_client, db_session
+            bot, position, recommendations, mock_exchange_client, db_session,
+            AsyncMock(),
         )
 
         assert result is False
@@ -531,15 +533,14 @@ class TestApplyAiRecommendations:
         mock_exchange_client.get_current_price = AsyncMock(return_value=50000.0)
         db_session.commit = AsyncMock()
 
+        mock_rebalance = AsyncMock()
         with patch(
-            "app.services.grid_trading_service.rebalance_grid_on_breakout",
-            new_callable=AsyncMock,
-        ) as mock_rebalance, patch(
             "app.strategies.grid_trading.calculate_arithmetic_levels",
             return_value=[45000 + i * 345 for i in range(30)],
         ):
             result = await apply_ai_recommendations(
-                bot, position, recommendations, mock_exchange_client, db_session
+                bot, position, recommendations, mock_exchange_client, db_session,
+                mock_rebalance,
             )
 
         assert result is True
@@ -572,14 +573,12 @@ class TestApplyAiRecommendations:
         db_session.commit = AsyncMock()
 
         with patch(
-            "app.services.grid_trading_service.rebalance_grid_on_breakout",
-            new_callable=AsyncMock,
-        ), patch(
             "app.strategies.grid_trading.calculate_geometric_levels",
             return_value=[45000 + i * 500 for i in range(20)],
         ) as mock_geo:
             result = await apply_ai_recommendations(
-                bot, position, recommendations, mock_exchange_client, db_session
+                bot, position, recommendations, mock_exchange_client, db_session,
+                AsyncMock(),
             )
 
         assert result is True
@@ -597,7 +596,8 @@ class TestApplyAiRecommendations:
         recommendations = {"confidence": 90, "adjustments": {}}
 
         result = await apply_ai_recommendations(
-            bot, position, recommendations, mock_exchange_client, db_session
+            bot, position, recommendations, mock_exchange_client, db_session,
+            AsyncMock(),
         )
 
         assert result is False
@@ -620,7 +620,7 @@ class TestRunAiGridOptimization:
         position = _make_position()
 
         result = await run_ai_grid_optimization(
-            bot, position, mock_exchange_client, db_session
+            bot, position, mock_exchange_client, db_session, AsyncMock()
         )
 
         assert result is None
@@ -642,7 +642,7 @@ class TestRunAiGridOptimization:
         position = _make_position()
 
         result = await run_ai_grid_optimization(
-            bot, position, mock_exchange_client, db_session
+            bot, position, mock_exchange_client, db_session, AsyncMock()
         )
 
         assert result is None
@@ -706,7 +706,7 @@ class TestRunAiGridOptimization:
             return_value=[45000 + i * 400 for i in range(25)],
         ):
             result = await run_ai_grid_optimization(
-                bot, position, mock_exchange_client, db_session
+                bot, position, mock_exchange_client, db_session, AsyncMock()
             )
 
         assert result is not None
@@ -743,7 +743,7 @@ class TestRunAiGridOptimization:
             return_value=None,
         ):
             result = await run_ai_grid_optimization(
-                bot, position, mock_exchange_client, db_session
+                bot, position, mock_exchange_client, db_session, AsyncMock()
             )
 
         assert result is None
@@ -791,7 +791,7 @@ class TestRunAiGridOptimization:
             return_value=low_conf,
         ):
             result = await run_ai_grid_optimization(
-                bot, position, mock_exchange_client, db_session
+                bot, position, mock_exchange_client, db_session, AsyncMock()
             )
 
         # Low confidence → apply returns False → orchestrator returns None
@@ -825,7 +825,7 @@ class TestRunAiGridOptimization:
             return_value=None,
         ) as mock_recs:
             await run_ai_grid_optimization(
-                bot, position, mock_exchange_client, db_session
+                bot, position, mock_exchange_client, db_session, AsyncMock()
             )
 
         # Should have proceeded to call get_ai_grid_recommendations

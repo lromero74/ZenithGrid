@@ -25,7 +25,7 @@ from app.exceptions import ExchangeUnavailableError
 from sqlalchemy import delete, select
 
 from app.database import async_session_maker, read_async_session_maker
-from app.indicator_calculator import IndicatorCalculator
+from app.indicators.indicator_calculator import IndicatorCalculator
 from app.models import MetricSnapshot
 from app.news_data import (
     FEAR_GREED_CACHE_MINUTES,

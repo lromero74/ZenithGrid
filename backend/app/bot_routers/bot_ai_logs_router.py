@@ -18,7 +18,7 @@ from app.database import get_db
 from app.models import AIBotLog, IndicatorLog, Bot, User
 from app.bot_routers.schemas import AIBotLogCreate, AIBotLogResponse
 from app.auth.dependencies import get_current_user
-from app.services.account_access import accessible_account_ids
+from app.services.account.account_access import accessible_account_ids
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -33,7 +33,7 @@ async def create_ai_bot_log(
 ):
     """Save AI bot reasoning/thinking log"""
     # Write op: user must own this bot OR have manager (write) access to its account
-    from app.services.account_access import manager_account_ids
+    from app.services.account.account_access import manager_account_ids
     _acc_ids = await manager_account_ids(db, current_user.id)
     bot_query = select(Bot).where(
         Bot.id == bot_id,

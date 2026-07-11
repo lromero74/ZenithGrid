@@ -10,35 +10,15 @@ Categories: login, signup, forgot_pw, resend, mfa
 """
 
 import logging
-from app.utils.timeutil import utcnow
 import time
 from collections import defaultdict
-from datetime import timedelta
 
 from fastapi import HTTPException
-from sqlalchemy import delete, func, select
 
-from app.database import async_session_maker
+import app.auth_routers.rate_limit_backend as rate_limit_backend_mod
+from app.auth_routers.rate_limit_backend import _LIMITS
 
 logger = logging.getLogger(__name__)
-
-# ---------------------------------------------------------------------------
-# Configuration
-# ---------------------------------------------------------------------------
-
-_LIMITS = {
-    #  category           max   window_seconds
-    "login":             (5,    900),    # 5 per 15 min
-    "login_user":        (5,    900),    # per-username
-    "signup":            (3,    3600),   # 3 per hour
-    "forgot_pw":         (3,    3600),
-    "forgot_pw_email":   (3,    3600),
-    "resend":            (3,    3600),
-    "mfa":               (5,    300),    # 5 per 5 min
-    "disposable_email":  (2,    86400),  # 2 attempts per 24h — IP jail for throwaway emails
-    "refresh":           (60,   3600),   # 60 per hour per user
-    "change_pw":         (5,    900),    # 5 per 15 min per user
-}
 
 # ---------------------------------------------------------------------------
 # In-memory cache (fast path — identical to the original implementation)
@@ -81,61 +61,9 @@ _pending_db_tasks: set = set()
 _MAX_PENDING_DB_TASKS = 100
 
 # ---------------------------------------------------------------------------
-# DB helpers (fire-and-forget writes, blocking reads only on cold cache)
-# ---------------------------------------------------------------------------
-
-
-async def _db_record(category: str, key: str):
-    """Persist an attempt to the database (non-blocking best-effort)."""
-    try:
-        from app.models.auth import RateLimitAttempt
-        async with async_session_maker() as db:
-            db.add(RateLimitAttempt(
-                category=category, key=key, attempted_at=utcnow(),
-            ))
-            await db.commit()
-    except Exception as e:
-        logger.warning(f"rate_limiter: failed to persist attempt ({category}/{key}): {e}")
-
-
-async def _db_count(category: str, key: str, window_seconds: int) -> int:
-    """Count recent attempts from DB for a key (used to warm cold cache)."""
-    try:
-        from app.models.auth import RateLimitAttempt
-        cutoff = utcnow() - timedelta(seconds=window_seconds)
-        async with async_session_maker() as db:
-            result = await db.execute(
-                select(func.count()).where(
-                    RateLimitAttempt.category == category,
-                    RateLimitAttempt.key == key,
-                    RateLimitAttempt.attempted_at >= cutoff,
-                )
-            )
-            return result.scalar() or 0
-    except Exception as e:
-        logger.warning(f"rate_limiter: DB count failed ({category}/{key}): {e}")
-        return 0
-
-
-async def _db_cleanup():
-    """Delete attempts older than the largest window (1 hour)."""
-    try:
-        from app.models.auth import RateLimitAttempt
-        cutoff = utcnow() - timedelta(hours=1)
-        async with async_session_maker() as db:
-            await db.execute(
-                delete(RateLimitAttempt).where(
-                    RateLimitAttempt.attempted_at < cutoff
-                )
-            )
-            await db.commit()
-    except Exception as e:
-        logger.warning(f"rate_limiter: DB cleanup failed: {e}")
-
-
-# ---------------------------------------------------------------------------
 # Core helpers
 # ---------------------------------------------------------------------------
+
 
 def _fire_and_forget(coro):
     """Schedule a coroutine as a tracked task. Drops under backpressure.
@@ -189,8 +117,7 @@ def _mem_count(store: dict, key: str, window: int) -> tuple[int, list]:
 
 def _get_rate_limit_backend():
     """Return the current rate_limit_backend singleton (always reads the live module attr)."""
-    from app.auth_routers.rate_limit_backend import rate_limit_backend as _backend
-    return _backend
+    return rate_limit_backend_mod.rate_limit_backend
 
 
 async def _check(category: str, key: str, error_msg: str):

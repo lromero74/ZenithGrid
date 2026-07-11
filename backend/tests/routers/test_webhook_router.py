@@ -259,7 +259,7 @@ async def test_valid_webhook_calls_process_signal(webhook_setup, db_session):
         "app.strategies.StrategyRegistry.get_strategy",
         return_value=MagicMock(),
     ), patch(
-        "app.trading_engine_v2.StrategyTradingEngine"
+        "app.trading_engine.trading_engine_v2.StrategyTradingEngine"
     ) as MockEngine:
         mock_engine_instance = MockEngine.return_value
         mock_engine_instance.process_signal = AsyncMock(return_value=mock_result)

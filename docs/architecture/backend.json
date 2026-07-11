@@ -1,24 +1,24 @@
 {
   "routers": [
     {
-      "file": "routers/account_router.py",
+      "file": "accounts_routers/account_router.py",
       "prefix": "/api/account",
       "purpose": "Account balances, aggregate value, portfolio operations; target_currency validation uses SUPPORTED_TARGET_CURRENCIES from portfolio_conversion_service (BTC, USD, USDC, USDT, ETH). v2.167.9: GET /api/account/aggregate-value accepts an optional account_id query param; when supplied, ownership is verified via accessible_accounts_filter and the aggregate/market-budget buckets are scoped strictly to that account; without it, legacy default applies (paper-only \u2192 paper account, else first CEX). Response building is handled by two module-level helpers: _build_aggregate_response(client) and _empty_aggregate_response()."
     },
     {
-      "file": "routers/account_value_router.py",
+      "file": "accounts_routers/account_value_router.py",
       "prefix": "/api/account-value",
       "purpose": "Historical account value snapshots for charting, daily activity markers (trades, deposits, withdrawals)"
     },
     {
-      "file": "routers/accounts_query_router.py",
+      "file": "accounts_routers/accounts_query_router.py",
       "prefix": "/api/accounts",
-      "purpose": "Read-only endpoints for trading accounts: listings, individual retrieval, portfolio/balance/bot queries, settings reads (auto-buy, rebalance, dust sweep, perps). v2.164.6 adds GET /{account_id}/account-value-summary (fast totals for the dashboard/header, backed by account_value_summary_service) and an include_details query flag on GET /{account_id}/portfolio that returns totals only when false. v2.165.0 adds GET /{account_id}/speculative-bucket returning the speculative bucket snapshot (bucket_usd, used_usd, remaining_usd, utilization_pct, open_speculative_positions, speculative_allocation_pct) via speculative_bucket_service.get_speculative_bucket_info for the dashboard bucket card. v2.166.0 adds GET /{account_id}/speculative-weights/proposals (owner-only) which returns the user's SpeculativeWeightsProposal history in reverse-chronological order, capped at 200 rows, powering the Settings weights-history table. Request/response schemas come from app.schemas.accounts; TTL caches for live Coinbase API calls come from app.services.account_cache (both extracted from this file in v2.164.2 to break the cross-router import). v3.26.0 adds GET /{account_id}/fee-summary (auth via get_current_user, scoped via accessible_accounts_filter) returning {available, volume_30d, fees_30d, tier, maker_rate, taker_rate} from fee_summary_service.get_fee_summary_for_account, backing the Coinbase account exchange-fees badge."
+      "purpose": "Read-only endpoints for trading accounts: listings, individual retrieval, portfolio/balance/bot queries, settings reads (auto-buy, rebalance, dust sweep, perps). v2.164.6 adds GET /{account_id}/account-value-summary (fast totals for the dashboard/header, backed by account_value_summary_service) and an include_details query flag on GET /{account_id}/portfolio that returns totals only when false. v2.165.0 adds GET /{account_id}/speculative-bucket returning the speculative bucket snapshot (bucket_usd, used_usd, remaining_usd, utilization_pct, open_speculative_positions, speculative_allocation_pct) via speculative_bucket_service.get_speculative_bucket_info for the dashboard bucket card. v2.166.0 adds GET /{account_id}/speculative-weights/proposals (owner-only) which returns the user's SpeculativeWeightsProposal history in reverse-chronological order, capped at 200 rows, powering the Settings weights-history table. Request/response schemas come from app.schemas.accounts; TTL caches for live Coinbase API calls come from app.services.account.account_cache (both extracted from this file in v2.164.2 to break the cross-router import). v3.26.0 adds GET /{account_id}/fee-summary (auth via get_current_user, scoped via accessible_accounts_filter) returning {available, volume_30d, fees_30d, tier, maker_rate, taker_rate} from fee_summary_service.get_fee_summary_for_account, backing the Coinbase account exchange-fees badge."
     },
     {
-      "file": "routers/accounts_mutation_router.py",
+      "file": "accounts_routers/accounts_mutation_router.py",
       "prefix": "/api/accounts",
-      "purpose": "Write endpoints for trading accounts: creation, update, deletion (MFA-gated), default account selection, settings updates (auto-buy, rebalance, dust sweep), perps portfolio linking, dust sweep execution. Imports Pydantic schemas from app.schemas.accounts and the shared TTL cache dict from app.services.account_cache; no longer reaches into accounts_query_router. v2.165.0 adds POST /{account_id}/speculative-calibration/dismiss which validates a JWT dismiss-token (speculative_calibration_token.decode_dismiss_token) from the calibration alert email and writes speculative_calibration_last_alerted_at to stamp the 30-day cooldown; AccountUpdate also accepts speculative_allocation_pct (0-50% cap enforced in the schema). v2.166.0 adds POST /{account_id}/speculative-weights/apply-proposal (owner-only) which accepts apply_token + proposal_id query params, validates the JWT via speculative_calibration_apply_token.decode_apply_proposal_token (403 on any axis mismatch, 409 if the proposal is no longer pending), flips the SpeculativeWeightsProposal to applied, and calls speculative_weights_cache.invalidate_weights_cache(user_id) so the next scorer call picks up the new weights. v2.167.0 makes PUT /{account_id}/rebalance-settings invalidate the rebalancer gate cache and clear the in-memory _rebalancer_gated_bots / _rebalancer_bot_overweight sets for the account when enabled flips from true to false, so disabling portfolio rebalancing actually un-pauses the affected bots."
+      "purpose": "Write endpoints for trading accounts: creation, update, deletion (MFA-gated), default account selection, settings updates (auto-buy, rebalance, dust sweep), perps portfolio linking, dust sweep execution. Imports Pydantic schemas from app.schemas.accounts and the shared TTL cache dict from app.services.account.account_cache; no longer reaches into accounts_query_router. v2.165.0 adds POST /{account_id}/speculative-calibration/dismiss which validates a JWT dismiss-token (speculative_calibration_token.decode_dismiss_token) from the calibration alert email and writes speculative_calibration_last_alerted_at to stamp the 30-day cooldown; AccountUpdate also accepts speculative_allocation_pct (0-50% cap enforced in the schema). v2.166.0 adds POST /{account_id}/speculative-weights/apply-proposal (owner-only) which accepts apply_token + proposal_id query params, validates the JWT via speculative_calibration_apply_token.decode_apply_proposal_token (403 on any axis mismatch, 409 if the proposal is no longer pending), flips the SpeculativeWeightsProposal to applied, and calls speculative_weights_cache.invalidate_weights_cache(user_id) so the next scorer call picks up the new weights. v2.167.0 makes PUT /{account_id}/rebalance-settings invalidate the rebalancer gate cache and clear the in-memory _rebalancer_gated_bots / _rebalancer_bot_overweight sets for the account when enabled flips from true to false, so disabling portfolio rebalancing actually un-pauses the affected bots."
     },
     {
       "file": "routers/admin_router.py",
@@ -81,17 +81,17 @@
       "purpose": "Current prices, OHLCV candles (cached), product listings; GET /api/products account ownership check uses accessible_accounts_filter (owner OR active member) and runs outside the broad try/except so HTTPException(404) is not swallowed as 500"
     },
     {
-      "file": "routers/news_router.py",
+      "file": "news_routers/news_router.py",
       "prefix": "/api/news",
       "purpose": "Aggregated crypto news, video feeds, article content, source management"
     },
     {
-      "file": "routers/news_metrics_router.py",
+      "file": "news_routers/news_metrics_router.py",
       "prefix": "/api/news",
       "purpose": "Market sentiment & blockchain metrics endpoints (Fear & Greed, BTC dominance, etc.); all 10+ handlers use try/except with stale cache fallback so a live-fetch failure returns the last cached value rather than a 500"
     },
     {
-      "file": "routers/news_tts_router.py",
+      "file": "news_routers/news_tts_router.py",
       "prefix": "/api/news",
       "purpose": "Text-to-speech generation, audio caching, voice subscriptions; voices include Microsoft Edge TTS Neural/Multilingual Neural readers plus curated global accented voices for article narration"
     },
@@ -163,7 +163,7 @@
     {
       "file": "routers/transfers_router.py",
       "prefix": "/api/transfers",
-      "purpose": "Deposit/withdrawal tracking: sync transfers from Coinbase, list with filtering, manual entry, summary stats. GET /api/transfers/summary and GET /api/transfers/recent-summary now aggregate in SQL (GROUP BY + SUM) instead of loading all rows into Python. v2.168.10: the GET read endpoints use accessible_account_ids from app.services.account_access so shared-account members (manager and shadow roles) can view transfer history, summary, and the dashboard recent-transfers widget for accounts shared with them, not just the account owner."
+      "purpose": "Deposit/withdrawal tracking: sync transfers from Coinbase, list with filtering, manual entry, summary stats. GET /api/transfers/summary and GET /api/transfers/recent-summary now aggregate in SQL (GROUP BY + SUM) instead of loading all rows into Python. v2.168.10: the GET read endpoints use accessible_account_ids from app.services.account.account_access so shared-account members (manager and shadow roles) can view transfer history, summary, and the dashboard recent-transfers widget for accounts shared with them, not just the account owner."
     },
     {
       "file": "routers/alert_rules_router.py",
@@ -206,9 +206,9 @@
       "purpose": "Active session listing and termination (S08 IDOR fix applied)"
     },
     {
-      "file": "routers/account_sharing_router.py",
+      "file": "accounts_routers/account_sharing_router.py",
       "prefix": "/api/accounts, /api/invitations",
-      "purpose": "Account sharing / co-management: invite members (manager or shadow role), list members, update member role, remove member, leave account, resend invite, cancel invite; user-scoped inbound invitation endpoints (list/accept/decline). Invitations are gated by InviteRequest(email, role) where role is 'manager' or 'shadow'. Hardened in v2.164.0: rate-limited via user_rate_limit (invite: 10/hr per account + 30/hr per inviter; token actions: 30/hr per user) and invitation-token error responses collapsed to a single generic 'Invalid or expired invitation.' to prevent token-state enumeration. Delegates to services.account_sharing_service for business logic."
+      "purpose": "Account sharing / co-management: invite members (manager or shadow role), list members, update member role, remove member, leave account, resend invite, cancel invite; user-scoped inbound invitation endpoints (list/accept/decline). Invitations are gated by InviteRequest(email, role) where role is 'manager' or 'shadow'. Hardened in v2.164.0: rate-limited via user_rate_limit (invite: 10/hr per account + 30/hr per inviter; token actions: 30/hr per user) and invitation-token error responses collapsed to a single generic 'Invalid or expired invitation.' to prevent token-state enumeration. Delegates to services.account.account_sharing_service for business logic."
     },
     {
       "path": "/api/bots/rebalancer",
@@ -217,7 +217,7 @@
       "dependencies": [
         "app.bot_routers.schemas",
         "app.models.trading",
-        "app.multi_bot_monitor"
+        "app.monitor.multi_bot_monitor"
       ],
       "tags": [
         "bot-rebalancer"
@@ -334,7 +334,11 @@
       },
       {
         "file": "auth_routers/rate_limiters.py",
-        "purpose": "In-memory rate limiting for login, signup, forgot-password, resend verification, MFA verification"
+        "purpose": "In-memory rate limiting (fast path) for login, signup, forgot-password, resend verification, MFA verification. Imports rate_limit_backend.py for category config (_LIMITS) and DB persistence; rate_limit_backend must never import this module (one-directional, breaks a prior deferred-import cycle between the two). Guarded by the CI import-graph test backend/tests/test_import_graph.py."
+      },
+      {
+        "file": "auth_routers/rate_limit_backend.py",
+        "purpose": "RateLimitBackend abstraction (scalability roadmap Phase 2.6): owns the rate-limit category configuration (_LIMITS: max attempts + window per category — login, login_user, signup, forgot_pw, forgot_pw_email, resend, mfa, disposable_email, refresh, change_pw) and the DB persistence helpers (fire-and-forget attempt recording, count_recent, cleanup) behind a protocol so a future Redis-backed implementation can swap in without touching call sites. Extracted from rate_limiters.py to break a deferred-import cycle between the two modules; guarded by backend/tests/test_import_graph.py."
       },
       {
         "file": "auth_routers/auth_core_router.py",
@@ -727,7 +731,7 @@
         "is_post_only",
         "reprice_count"
       ],
-      "purpose": "v3.27.0 adds is_post_only (Boolean, default False) marking an order placed with the exchange's post-only maker flag, and reprice_count (Integer, default 0) tracking how many times services.limit_order_monitor._check_post_only_reprice has cancelled and re-placed the order at a fresh touch price, capped at the bot's post_only_max_reprices config."
+      "purpose": "v3.27.0 adds is_post_only (Boolean, default False) marking an order placed with the exchange's post-only maker flag, and reprice_count (Integer, default 0) tracking how many times services.monitors.limit_order_monitor._check_post_only_reprice has cancelled and re-placed the order at a fresh touch price, capped at the bot's post_only_max_reprices config."
     },
     {
       "name": "OrderHistory",
@@ -1302,42 +1306,42 @@
   "models_note": "Models are split into domain files under backend/app/models/: auth.py, trading.py, reporting.py, social.py, content.py, donations.py, system.py. All tables live in named PostgreSQL schemas matching their domain (auth, trading, reporting, social, content, system) as of migration 068_domain_schemas.py. Foreign keys across schemas use fully-qualified strings (e.g. 'auth.users.id').",
   "services": [
     {
-      "file": "services/account_access.py",
+      "file": "services/account/account_access.py",
       "purpose": "Shared filter utilities for multi-user account access \u2014 SQLAlchemy filter clauses and helper functions that check both ownership (account.user_id) and active membership (AccountMembership with non-expired expires_at). Supports 'manager' (read+write) and 'shadow' (read-only) roles. Used across routers and services to enforce tenant isolation + shared-access semantics consistently.",
       "type": "infrastructure"
     },
     {
-      "file": "services/account_cache.py",
+      "file": "services/account/account_cache.py",
       "purpose": "In-memory TTL caches keyed by account_id for live-exchange endpoints (_TTL_REBALANCE_STATUS 30s, _TTL_DUST_SWEEP 60s). Shared by both accounts routers \u2014 the query router populates and serves; the mutation router invalidates on settings change. Protects the account owner's Coinbase API rate quota when multiple members of a shared account hit the same live endpoint. Extracted from accounts_query_router in v2.164.2 to break the cross-router import from accounts_mutation_router.",
       "type": "infrastructure"
     },
     {
-      "file": "services/account_purge.py",
+      "file": "services/account/account_purge.py",
       "purpose": "FK-safe account history purge in dependency order: trades -> signals -> pending_orders -> order_history -> ai_opinion_log -> snapshots -> positions (one transaction; preserves account + bots). Zeroes all bot capital reservations (reserved_btc/usd, bidirectional reserved_usd_for_longs / reserved_btc_for_shorts, soft_ceiling_effective_max). Optional reset_bot_runtime stops bots and clears runtime stats for product Reset Trade History. Single source of truth \u2014 consumed by scripts/purge_account.py and POST /accounts/{id}/reset-trade-history. Does NOT liquidate holdings or cancel exchange orders; callers that need exchange cleanup use pending_order_cancel first.",
       "type": "infrastructure"
     },
     {
-      "file": "services/account_responses.py",
-      "purpose": "Shared response schemas and builders for account endpoints: RebalanceSettingsResponse pydantic DTO and build_rebalance_settings_response(account) factory (renamed from build_rebalance_response to avoid confusion with services.rebalance_service.build_rebalance_response, a distinct function computing full allocation/reserve math). Used by both accounts_query_router and accounts_mutation_router; extracted from accounts_query_router in Phase 5.3 so neither router has to reach into the other's private helpers.",
+      "file": "services/account/account_responses.py",
+      "purpose": "Shared response schemas and builders for account endpoints: RebalanceSettingsResponse pydantic DTO and build_rebalance_settings_response(account) factory (renamed from build_rebalance_response to avoid confusion with services.rebalance.rebalance_service.build_rebalance_response, a distinct function computing full allocation/reserve math). Used by both accounts_query_router and accounts_mutation_router; extracted from accounts_query_router in Phase 5.3 so neither router has to reach into the other's private helpers.",
       "type": "infrastructure"
     },
     {
-      "file": "services/account_service.py",
+      "file": "services/account/account_service.py",
       "purpose": "Account business logic: prop firm config validation, exchange account creation with credential encryption and connectivity testing, per-account portfolio retrieval. get_portfolio_for_account() accepts include_details=False to skip per-asset holdings expansion and CEX paper-portfolio price fanouts were moved to paper_valuation_service in v2.164.6 (module trimmed to the orchestration path only).",
       "type": "infrastructure"
     },
     {
-      "file": "services/account_sharing_service.py",
+      "file": "services/account/account_sharing_service.py",
       "purpose": "Business logic for account co-management: creating/validating invitations (7-day TTL), accepting/declining/revoking invitations (single-use tokens, email match enforcement), managing memberships (add, change role, remove), and audit event logging via AccountMembershipEvent. Enforces role whitelist ('manager'/'shadow' only, never 'owner') and prevents account owner removal via membership delete. v2.164.4: list_members takes caller_role and redacts peer emails (and inviter email fallback) unless the caller is the owner, so sharing the account doesn't leak members' emails to each other.",
       "type": "infrastructure"
     },
     {
-      "file": "services/account_snapshot_service.py",
+      "file": "services/account/account_snapshot_service.py",
       "purpose": "Captures daily account value snapshots for historical charting; triggers goal progress snapshot capture. get_daily_activity() now aggregates closed trades and transfers in SQL (GROUP BY date) instead of loading all rows into Python, reducing memory overhead for accounts with large trade histories.",
       "type": "background"
     },
     {
-      "file": "services/account_value_summary_service.py",
+      "file": "services/account/account_value_summary_service.py",
       "purpose": "Fast dashboard/header value totals per account (get_account_value_summary) \u2014 60s api_cache with force_fresh bypass. Paper accounts prefer the most recent AccountValueSnapshot (returned with is_stale=true) while a bounded-concurrency live rebuild runs in the background via _schedule_paper_summary_refresh / _refresh_paper_summary_cache; CEX accounts call get_cex_portfolio(include_details=False); other backends fall back to get_portfolio_for_account. Introduced in v2.164.6 so first-paint doesn't block on the full portfolio payload.",
       "type": "infrastructure"
     },
@@ -1358,7 +1362,7 @@
     },
     {
       "file": "services/ai_grid_optimizer.py",
-      "purpose": "AI-powered grid parameter optimization",
+      "purpose": "AI-powered grid parameter optimization. run_ai_grid_optimization(bot, position, exchange_client, db, rebalance) takes a rebalance: RebalanceCallback parameter (Callable[[float, List[float], float, float], Awaitable[Any]]) that it forwards to apply_ai_recommendations, rather than importing grid_trading_service.apply_grid_rebalance directly — this callback inversion breaks a deferred-import cycle where grid_trading_service also imports run_ai_grid_optimization from this module. Guarded by backend/tests/test_import_graph.py.",
       "type": "analysis"
     },
     {
@@ -1372,12 +1376,12 @@
       "type": "background"
     },
     {
-      "file": "services/auto_buy_monitor.py",
+      "file": "services/monitors/auto_buy_monitor.py",
       "purpose": "Auto-converts stablecoins to BTC when balances exceed minimums",
       "type": "background"
     },
     {
-      "file": "services/ban_monitor.py",
+      "file": "services/monitors/ban_monitor.py",
       "purpose": "Banned IP monitoring via fail2ban with geo-lookup enrichment using ip-api.com batch endpoint (free, 100 IPs/request, full country names returned directly); daily snapshot via APScheduler; geo results cached per-IP to avoid re-lookups across refreshes",
       "type": "background"
     },
@@ -1412,12 +1416,12 @@
       "type": "trading"
     },
     {
-      "file": "services/chat_service.py",
+      "file": "services/chat/chat_service.py",
       "purpose": "Chat business logic: channel creation/management, message lifecycle (send, edit, soft delete), read tracking, membership with roles (owner/admin/member), emoji reactions, pinned messages, message search",
       "type": "infrastructure"
     },
     {
-      "file": "services/chat_ws_handler.py",
+      "file": "services/chat/chat_ws_handler.py",
       "purpose": "Real-time WebSocket chat routing: send, typing indicator (debounced), read receipt, message edit/delete, emoji reactions, pin toggle; accepts session_maker injection; uses registry.broadcast for fan-out",
       "type": "infrastructure"
     },
@@ -1442,7 +1446,7 @@
       "type": "infrastructure"
     },
     {
-      "file": "services/debt_ceiling_monitor.py",
+      "file": "services/monitors/debt_ceiling_monitor.py",
       "purpose": "Weekly check for US debt ceiling legislation changes",
       "type": "background"
     },
@@ -1457,7 +1461,7 @@
       "type": "analysis"
     },
     {
-      "file": "services/delisted_pair_monitor.py",
+      "file": "services/monitors/delisted_pair_monitor.py",
       "purpose": "Daily sync of trading pairs; removes delisted pairs from bots (checks both product_ids list and legacy product_id field); detects unresolvable paper-account coin balances via _get_unresolvable_coins() and publishes the result to the module-level _unresolvable_paper_coins set so paper_trading_client can suppress repeated 404 pricing requests; v3.13.24 auto-add skips candidates when a bot requires ONE_DAY entry indicators but the candidate lacks enough daily candle history",
       "type": "background"
     },
@@ -1512,12 +1516,12 @@
       "type": "infrastructure"
     },
     {
-      "file": "services/game_room_manager.py",
+      "file": "services/chat/game_room_manager.py",
       "purpose": "In-memory game room state for multiplayer sessions",
       "type": "infrastructure"
     },
     {
-      "file": "services/game_ws_handler.py",
+      "file": "services/chat/game_ws_handler.py",
       "purpose": "WebSocket handler for multiplayer game messages",
       "type": "infrastructure"
     },
@@ -1533,7 +1537,7 @@
     },
     {
       "file": "services/grid_trading_service.py",
-      "purpose": "Grid bot lifecycle: initialization, level management, order placement; GridRebalanceParams dataclass used for parameterizing rebalance operations",
+      "purpose": "Grid bot lifecycle: initialization, level management, order placement; GridRebalanceParams dataclass used for parameterizing rebalance operations. Calls ai_grid_optimizer.run_ai_grid_optimization(..., rebalance=_rebalance), passing a local async closure as the RebalanceCallback rather than having ai_grid_optimizer import back into this module — breaks a deferred-import cycle between the two services (grid_trading_service -> ai_grid_optimizer only, never the reverse). Guarded by backend/tests/test_import_graph.py.",
       "type": "trading"
     },
     {
@@ -1547,7 +1551,7 @@
       "type": "trading"
     },
     {
-      "file": "services/limit_order_monitor.py",
+      "file": "services/monitors/limit_order_monitor.py",
       "purpose": "Monitors pending limit-close orders and updates positions on fill. v3.13.20: production check_all_pending_limit_orders() uses a session_maker-scoped read-poll-write path: snapshot pending position/order IDs in a short read session, close it, poll exchange order status outside any DB transaction, then reopen a short write session to apply fill/cancel updates. Legacy check_all_pending_limit_orders(db) remains for direct callers/tests. Groups positions by account so the exchange client is resolved once per account; bot display names for fill notifications are cached per monitor instance. v3.27.0 adds _check_post_only_reprice(pending_order, ticker): when a resting post-only limit order has not filled within the bot-config post_only_timeout_seconds window, cancels and reprices it at the current best bid/ask (execution_mode.passive_limit_price), incrementing PendingOrder.reprice_count up to post_only_max_reprices \u2014 the reprice never crosses the spread to become a taker order; once the cap is reached the order is left resting (or, for closes, may fall back per bot config). v3.33.17: scoped path polls get_order concurrently per account (ORDER_STATUS_POLL_CONCURRENCY, default 8) then applies fills sequentially; logs cycle n_orders/poll_ms/apply_ms. v3.33.18: serial legacy loop removed \u2014 bare db is BoundSessionMaker; metrics key MONITOR limit_order_cycle. v3.33.19: all paper checks use services.exchange_paper.exchange_is_paper (sync/async).",
       "type": "background"
     },
@@ -1577,7 +1581,7 @@
       "type": "infrastructure"
     },
     {
-      "file": "services/order_reconciliation_monitor.py",
+      "file": "services/monitors/order_reconciliation_monitor.py",
       "purpose": "Detects and fixes positions with missing fill data; includes MissingOrderDetector",
       "type": "background"
     },
@@ -1592,7 +1596,7 @@
       "type": "infrastructure"
     },
     {
-      "file": "services/perps_monitor.py",
+      "file": "services/monitors/perps_monitor.py",
       "purpose": "Syncs perpetual futures positions with Coinbase INTX state; accepts session_maker injection for testability",
       "type": "background"
     },
@@ -1622,7 +1626,7 @@
       "type": "background"
     },
     {
-      "file": "services/prop_guard_monitor.py",
+      "file": "services/monitors/prop_guard_monitor.py",
       "purpose": "Background equity monitoring for prop firm accounts every 30s",
       "type": "background"
     },
@@ -1632,62 +1636,62 @@
       "type": "infrastructure"
     },
     {
-      "file": "services/rebalance_monitor.py",
+      "file": "services/rebalance/rebalance_monitor.py",
       "purpose": "Portfolio rebalance trigger monitoring; 30s APScheduler interval. Maintains an in-memory _allocation_cache (6h TTL) keyed by account_id that stores the latest allocation snapshot; the multi_bot_monitor reads it to decide whether to gate each bot. v2.167.0 adds clear_account_gate_data(account_id) which the accounts mutation router calls when rebalancing is disabled, so the monitor stops blocking bots on stale data. v2.168.12: sum_locked_base_amounts(positions) is the single source of truth for per-base-coin totals held in open positions; _process_account subtracts these from free wallet balances before drift detection and sell caps so the rebalancer never sells coins a bot is holding (a position's capital still counts toward its quote currency at cost). v2.168.17: adds _price_dust_coins() method that prices dust-candidate coins with bounded concurrency. v2.168.19: EXCHANGE_MIN_USD lowered from 10.0 to 1.0 (the old value was the Coinbase perps notional, wrong for spot); DEFAULT_MIN_TRADE_PCT lowered from 5.0 to 2.0. Adds module-level get_min_usd_by_currency(client, currencies) which fetches each X-USD product's real minimum order size via order_validation.get_product_minimums and floors at EXCHANGE_MIN_USD; plan_trades() now accepts a min_usd_by_currency parameter and applies max(churn-guard, real per-product min) as the per-trade floor; _execute_trade calls order_validation.validate_order_size as an execution-time backstop. v2.168.20: plan_topup_trades() now accepts min_usd_by_currency (fetched once in _process_account and shared with plan_trades); shortfalls below the exchange minimum are rounded UP to that minimum so the reserve is honored even for tiny deficits; funds are sourced largest-donor-first (not proportionally) so every resulting order clears the exchange minimum; if available funds can't cover even one minimum order, no top-up is attempted. v2.168.21: _sweep_dust() now subtracts min_balance_* reserves (USD/BTC/ETH/USDC/USDT) before evaluating sweep candidates so a reserved coin (e.g. a USDT spending reserve) is never swept; the sweep threshold is floored at EXCHANGE_MIN_USD so all sellable free non-target coins down to ~$1 are swept \u2014 Account.dust_sweep_threshold_usd now acts only as an optional HIGHER floor (set above the minimum to deliberately keep some dust unswept).",
       "type": "background"
     },
     {
-      "file": "services/rebalance_planning.py",
+      "file": "services/rebalance/rebalance_planning.py",
       "purpose": "Stateless rebalance trade-planning functions extracted from rebalance_monitor.py. Exports plan_topup_trades(), plan_rebalance_trades(), plan_dust_sweep_trades(), and reconcile_locked_balances() plus shared module-level constants (EXCHANGE_MIN_USD, DEFAULT_MIN_TRADE_PCT). Extracted to keep rebalance_monitor.py under the 1200-LOC cap; rebalance_monitor._process_account delegates all planning math here.",
       "type": "trading"
     },
     {
-      "file": "services/rebalance_service.py",
+      "file": "services/rebalance/rebalance_service.py",
       "purpose": "Pure business logic for computing portfolio allocation percentages, reserve values, and deployable pools; uses bulk list_products() pricing (cached 1hr) instead of per-asset ticker calls; extracted from accounts_router.py",
       "type": "trading"
     },
     {
-      "file": "services/rebalancer_gates.py",
+      "file": "services/rebalance/rebalancer_gates.py",
       "purpose": "In-memory rebalancer gate state and bot-rebalancer-group cache, extracted from multi_bot_monitor.py in v3.14.12. Public API: is_rebalancer_gated, is_rebalancer_bot_overweight, mark_gated, clear_gated, mark_overweight, clear_overweight, clear_rebalancer_gates_for_account, get_bot_rebalancer_group. v3.33.31 adds bot_overweight_actual_pct(bot, utilization) — pure helper returning the bot's actual overweight percentage given a computed budget utilization, consolidating a calculation previously duplicated at call sites.",
       "type": "infrastructure"
     },
     {
-      "file": "services/report_access.py",
+      "file": "services/reports/report_access.py",
       "purpose": "Shared access-control helpers for report goals, schedules, and reports: get_accessible_goal (owner or observer/manager), get_writable_goal (owner or manager), get_writable_schedule, report_to_dict. Used by both reports_crud_router and reports_generation_router; extracted from reports_crud_router in Phase 5.3. v3.14.0: report_to_dict now includes generation_status and generation_error so list/detail responses expose async generation state.",
       "type": "infrastructure"
     },
     {
-      "file": "services/report_ai_service.py",
+      "file": "services/reports/report_ai_service.py",
       "purpose": "Generates AI-powered summaries for performance reports using per-user AI credentials; tiered output (beginner/comfortable/experienced); includes trading activity context in prompts; v3.13.27 supports Claude, OpenAI, Gemini, xAI Grok, and Groq in the shared fallback order and aligns Claude with the shared current model id",
       "type": "analysis"
     },
     {
-      "file": "services/report_data_service.py",
+      "file": "services/reports/report_data_service.py",
       "purpose": "Gathers metrics for report generation: account value snapshots, closed positions, profit calculations, goal progress, trade summary stats, prior period comparisons; financial helper functions extracted into this service",
       "type": "analysis"
     },
     {
-      "file": "services/report_generator_service/",
+      "file": "services/reports/report_generator_service/",
       "purpose": "Report generation package. Modules (after Phase 5 split): html_builder.py (HTML report assembly + AI summaries), html_charts.py (SVG trend chart + minimap + value formatting, extracted from html_builder in Phase 5), chart_renderer.py + chart_pdf_renderer.py (chart rendering entry points), expense_schedule.py (date math + lookahead/upcoming helpers, extracted in Phase 5), expense_sections.py (HTML sections: coverage, savings, changes; savings target spend-line breakdown showing Spend \u00b7 Tax \u00b7 Hold \u2192 accumulate, Ready badge when fully funded; deposit hints also show a \"catch up to ideal pace\" line via deposit_pace_catchup when a goal's actual coverage is behind the linear-pace trend), expense_card.py (goal-card header + tab assembly + render entry, extracted in Phase 5), pdf_generator.py (PDF generation with fpdf2, savings targets section via _build_pdf_savings_targets()). Package __init__.py re-exports the public surface. The former expense_builder.py was split into the three expense_* modules in Phase 5.",
       "type": "analysis"
     },
     {
-      "file": "services/report_schedule_service.py",
+      "file": "services/reports/report_schedule_service.py",
       "purpose": "Report schedule CRUD business logic: create and update report schedules with goal associations; extracted from reports_router.py",
       "type": "infrastructure"
     },
     {
-      "file": "services/report_schedule_timing.py",
+      "file": "services/reports/report_schedule_timing.py",
       "purpose": "Pure schedule timing math extracted from report_scheduler.py (v3.14.11; scheduler dropped from 1317 to 748 lines after extraction). Public functions: compute_next_run_flexible, compute_period_bounds_flexible, compute_next_run_at, compute_period_bounds, build_periodicity_label. No I/O \u2014 consumed by report_scheduler.py and report_schedule_service.py.",
       "type": "analysis"
     },
     {
-      "file": "services/report_scheduler.py",
+      "file": "services/reports/report_scheduler.py",
       "purpose": "Background task that checks for due report schedules and generates reports; also provides manual trigger function; DeliverReportParams dataclass used for report delivery parameterization. v3.14.0: adds start_manual_report_generation (creates a pending Report row + schedules background render, returns immediately), _run_manual_generation_bg (background worker that fills the pending row), _mark_report_failed (records error and flips status to failed), _reap_orphaned_pending_reports (cleans up stuck pending rows on startup), and _compute_report_period (shared period derivation). generate_report_for_schedule now accepts an optional report= arg to fill an existing pending row in place.",
       "type": "background"
     },
     {
-      "file": "services/safety_order_monitor.py",
+      "file": "services/monitors/safety_order_monitor.py",
       "purpose": "Reconciles filled limit DCA safety orders into their parent positions as ADD fills (the counterpart to limit_order_monitor's CLOSE handling). SafetyOrderMonitor class exposes check_all_pending_safety_orders() as its per-cycle entry point (wired into the main.py monitor loop alongside check_all_pending_limit_orders). v3.13.20: production path snapshots pending safety order IDs in a short read session, closes the transaction, polls exchange order status outside any DB transaction, then opens a short write session to apply fill/cancel updates. Queries pending/partially_filled PendingOrders whose order_type matches 'safety_order%' on OPEN positions, groups them per account so the exchange client is resolved once per account, then on fill applies the delta via _create_buy_trade_record (BUY side \u2192 long add) or _create_short_sell_trade_record (SELL side \u2192 short add). The position is updated but never closed. Post-fill ops mirror limit_order_monitor: order-history log entry + WebSocket notification. Handles partial fills, cancel/expire state transitions, and paper orders. Idempotent \u2014 delta-based so re-running on an already-processed fill is safe. v3.33.17: scoped path polls get_order concurrently per account (ORDER_STATUS_POLL_CONCURRENCY) then applies fills sequentially. v3.33.18: serial legacy loop removed; filters on PendingOrder.trade_type (safety_order%), not order_type. v3.33.19: cycle timing logs + record_server_timing(MONITOR, safety_order_cycle); uses shared exchange_is_paper.",
       "type": "background"
     },
@@ -1727,32 +1731,32 @@
       "type": "infrastructure"
     },
     {
-      "file": "services/speculative_bucket_service.py",
+      "file": "services/speculative/speculative_bucket_service.py",
       "purpose": "Speculative bucket math and calibration analysis for the high-risk doubling preset. get_speculative_bucket_info(account) returns bucket_usd (account_value * speculative_allocation_pct), used_usd (sum of open speculative-bucket position cost basis), remaining_usd, utilization_pct, and open_speculative_positions. validate_speculative_entry(account, proposed_notional_usd) is the preflight bucket check wired into trading_engine.signal_processor.buy_decision so a new speculative position cannot exceed the configured cap. analyze_speculative_calibration(account) aggregates closed speculative trades to produce the win-rate vs target-multiple-hit stats and recommended allocation used by the daily calibration monitor. _build_bucket_warnings() emits the 'rebalance_floor_too_low' warning only when the rebalancer can actually drain USD \u2014 suppressed when non-USD rebalance targets sum to 0 (i.e. ~100% USD target), because in that configuration the rebalancer only converts INTO USD and cannot starve the speculative bucket.",
       "type": "trading"
     },
     {
-      "file": "services/speculative_calibration_apply_token.py",
+      "file": "services/speculative/speculative_calibration_apply_token.py",
       "purpose": "JWT helpers for the one-click apply link in the calibration alert email (v2.166.0). Token type is 'speculative_calibration_apply_proposal' \u2014 distinct from the dismiss-token type so the two deep links cannot be cross-used. create_apply_proposal_token(account_id, user_id, proposal_id) issues a short-lived signed token, decode_apply_proposal_token(token) validates it for POST /api/accounts/{id}/speculative-weights/apply-proposal, and build_apply_proposal_url(account_id, user_id, proposal_id) produces the Settings deep link embedded in the email body.",
       "type": "infrastructure"
     },
     {
-      "file": "services/speculative_calibration_monitor.py",
+      "file": "services/speculative/speculative_calibration_monitor.py",
       "purpose": "Daily periodic task (24h interval) that runs analyze_speculative_calibration for every account with speculative_allocation_pct > 0, compares actual vs target hit-rate, and emails a calibration alert (via email_service.send_speculative_calibration_email) when the allocation should be adjusted. Enforces a 30-day per-user cooldown via Account.speculative_calibration_last_alerted_at so users aren't spammed. Also broadcasts a 'speculative_calibration_alert' WebSocket event to the account owner so the frontend can show a persistent toast with a 'Review in email' CTA. Wired into main.py startup/shutdown via start_speculative_calibration_monitor / stop_speculative_calibration_monitor. v2.166.0: when analyze_speculative_calibration returns a result AND total_closed >= speculative_weights_tuner.PROPOSAL_MIN_SAMPLE_SIZE, calls _create_proposal(db, user_id, account_id, analysis) which runs the tuner and persists a pending SpeculativeWeightsProposal, superseding any prior pending row for the same user; the analysis + apply_url are threaded into send_speculative_calibration_email so the alert includes the one-click apply link. Proposal failures are logged but do NOT block the email send.",
       "type": "background"
     },
     {
-      "file": "services/speculative_calibration_token.py",
+      "file": "services/speculative/speculative_calibration_token.py",
       "purpose": "JWT dismiss-token helpers for the speculative calibration alert email. create_dismiss_token(account_id, user_id) issues a short-lived signed token, decode_dismiss_token(token) validates it for the POST /api/accounts/{id}/speculative-calibration/dismiss endpoint, and build_dismiss_url(account_id, user_id) produces the Settings deep link embedded in the email body (frontend reads ?dismiss_token=&account_id= on mount and posts back to dismiss).",
       "type": "infrastructure"
     },
     {
-      "file": "services/speculative_weights_cache.py",
+      "file": "services/speculative/speculative_weights_cache.py",
       "purpose": "Per-user effective speculative-signals weights lookup (v2.166.0). get_effective_weights(db, user_id) returns the user's latest applied SpeculativeWeightsProposal.proposed_weights, falling back to indicators.speculative_signals.DEFAULT_WEIGHTS when no applied proposal exists. 60-second TTL cache keyed by user_id; invalidate_weights_cache(user_id) is called by the apply-proposal endpoint so the next scorer call picks up the new weights immediately.",
       "type": "trading"
     },
     {
-      "file": "services/speculative_weights_tuner.py",
+      "file": "services/speculative/speculative_weights_tuner.py",
       "purpose": "Pure-function auto-calibration algorithm for the speculative_signals component weights (v2.166.0). propose_weights(analysis) implements proportional-to-alpha with clamp-and-normalize using module constants LEARNING_RATE=0.3, MAX_WEIGHT_CHANGE_PER_CYCLE=5, WEIGHT_FLOOR=5, WEIGHT_CEILING=40, PROPOSAL_MIN_SAMPLE_SIZE=500, ALGORITHM_NAME='proportional-alpha-v1'. Helpers _normalize_to_sum() and _integer_round_preserving_sum() keep the proposed weight vector as integers summing to 100. No I/O \u2014 consumed by speculative_calibration_monitor._create_proposal.",
       "type": "trading"
     },
@@ -1783,8 +1787,12 @@
     }
   ],
   "trading_engine": {
-    "coordinators_note": "Top-level coordinators (trading_engine_v2.py, trading_client.py, multi_bot_monitor.py, order_validation.py, precision.py, product_precision.py) are listed in core_modules",
+    "coordinators_note": "Top-level coordinators: trading_engine/trading_engine_v2.py and exchange_clients/trading_client.py are listed under trading_engine.modules / exchange_clients respectively; monitor/multi_bot_monitor.py and monitor/scheduler.py are listed under trading_engine.monitor_modules; services/order_validation.py is listed under services. precision.py and product_precision.py remain in core_modules. (Package-reorganization refactor, 2026-07: these were previously flat files in app/ root.)",
     "modules": [
+      {
+        "file": "trading_engine/trading_engine_v2.py",
+        "purpose": "Strategy-based trading engine coordinator (StrategyTradingEngine) wrapping all trading engine modules; execute_sell() accepts force_market: bool = False and forwards it to sell_executor.execute_sell() to bypass the market-fallback profit check (used by panic sell). Moved from app/ root into trading_engine/ during the package-reorganization refactor."
+      },
       {
         "file": "trading_engine/signal_processor/",
         "purpose": "Signal processing and trading decision orchestration (Phase 5 package, split from a 1308-LOC monolith). __init__.py exports process_signal() orchestrator; _shared.py holds context/budget/indicator/signal-log helpers; buy_decision.py holds _decide_buy + _execute_buy_trade (Phase 5.2 helpers: _log_budget_blocker_if_applicable, _run_new_position_preflight, _evaluate_blacklist_category, new/DCA/stopped path handlers) and v2.165.0 adds a speculative-bucket preflight check via speculative_bucket_service.validate_speculative_entry so new speculative-preset entries cannot exceed the per-account speculative cap; sell_decision.py holds _decide_and_execute_sell (Phase 5.2 helpers: _build_market_context, _resolve_take_profit_mode, _verify_mark_profit_allows_sell, _execute_position_close); v3.27.0: sell_decision.py's take-profit gates call execution_mode.resolve_execution_type to honor a position's per-deal execution_override (market vs. post-only limit) instead of only reading the bot-config snapshot. v2.167.11: _decide_buy (new-position path) passes effective_max_deals=bot.soft_ceiling_effective_max into strategy.should_buy when soft ceiling is enabled, so IndicatorBasedStrategy._calculate_bidirectional_order_amount divides by the effective ceiling rather than the raw configured max_concurrent_deals. v3.11.0: _shared.py DCA budget path calls position_manager.compute_grace_expanded_budget and expands max_quote_allowed just-in-time when a deal enters grace safety order territory."
@@ -1819,7 +1827,7 @@
       },
       {
         "file": "trading_engine/position_quote.py",
-        "purpose": "Single source of truth for a position's direction-aware 'deployed quote' (deployed_quote): longs use total_quote_spent, shorts use short_total_sold_quote (their total_quote_spent stays 0). Consumed by batch_analyzer's budget gate and signal_processor/_shared's per-position remainder; the pair-level SQL aggregate mirrors it with a CASE (parity-tested). v3.13.4 (sweep #4, rule 13). v3.33.31 adds compute_budget_utilization(exchange, bot, open_positions) — async helper computing a bot's budget utilization percentage from live open positions, consolidating a calculation previously duplicated across callers (feeds services.rebalancer_gates.bot_overweight_actual_pct)."
+        "purpose": "Single source of truth for a position's direction-aware 'deployed quote' (deployed_quote): longs use total_quote_spent, shorts use short_total_sold_quote (their total_quote_spent stays 0). Consumed by batch_analyzer's budget gate and signal_processor/_shared's per-position remainder; the pair-level SQL aggregate mirrors it with a CASE (parity-tested). v3.13.4 (sweep #4, rule 13). v3.33.31 adds compute_budget_utilization(exchange, bot, open_positions) — async helper computing a bot's budget utilization percentage from live open positions, consolidating a calculation previously duplicated across callers (feeds services.rebalance.rebalancer_gates.bot_overweight_actual_pct)."
       },
       {
         "file": "trading_engine/order_logger.py",
@@ -1848,6 +1856,14 @@
     ],
     "monitor_modules": [
       {
+        "file": "monitor/multi_bot_monitor.py",
+        "purpose": "Monitors prices for all active bots and dispatches strategy signals; scheduler closes the parent bot-discovery DB session before launching concurrent per-bot work, each bot reloads in its own session, and concurrent per-pair processing uses isolated per-pair DB sessions. v3.14.12: in-memory rebalancer gate state extracted to services/rebalance/rebalancer_gates.py and pair-filter helpers (get_available_trading_products, filter_pairs_by_allowed_categories) extracted to monitor/pair_filters.py. v3.33.30: candle fetch/cache, scannable-pair resolution, and per-bot dispatch further extracted into three mixins — monitor/candle_cache.py (CandleCacheMixin), monitor/scannable_pairs.py (ScannablePairsMixin), monitor/bot_runner.py (BotRunnerMixin, which also owns the task-local exchange contextvar previously module-level in multi_bot_monitor.py) — all mixed into `class MultiBotMonitor(CandleCacheMixin, ScannablePairsMixin, BotRunnerMixin)`; the file itself is now 635 lines holding only the monitor loop/scheduling glue. Moved from app/ root into monitor/ during the package-reorganization refactor."
+      },
+      {
+        "file": "monitor/scheduler.py",
+        "purpose": "APScheduler AsyncIOScheduler managing all non-realtime background jobs (replaced hand-rolled loops at v2.126.0). v3.17.0 adds job id 'alert_rules_evaluator' (10-minute IntervalTrigger) calling alert_rules_service.evaluate_alert_rules. v3.30.0 adds job id 'delist_risk_classifier' (24-hour IntervalTrigger) calling services.delist_risk.classifier.run_delist_risk_classifier_once. Moved from app/ root into monitor/ during the package-reorganization refactor."
+      },
+      {
         "file": "monitor/batch_analyzer.py",
         "purpose": "Batch analysis of multiple trading pairs using AI batch analysis (single API call); extracted from MultiBotMonitor.process_bot_batch()"
       },
@@ -1869,7 +1885,7 @@
       },
       {
         "file": "monitor/scannable_pairs.py",
-        "purpose": "v3.33.30: ScannablePairsMixin extracted from multi_bot_monitor.py — narrows a bot's configured pairs to what should actually be scanned this cycle (delisted/stable/category filters via monitor/pair_filters.py, stopped-bot and rebalancer/overweight gates via services/rebalancer_gates.py and services/rebalance_monitor.py) plus the wide-bot fair slice."
+        "purpose": "v3.33.30: ScannablePairsMixin extracted from multi_bot_monitor.py — narrows a bot's configured pairs to what should actually be scanned this cycle (delisted/stable/category filters via monitor/pair_filters.py, stopped-bot and rebalancer/overweight gates via services/rebalance/rebalancer_gates.py and services/rebalance/rebalance_monitor.py) plus the wide-bot fair slice."
       },
       {
         "file": "monitor/bot_runner.py",
@@ -1922,6 +1938,7 @@
       }
     ],
     "factory": "exchange_clients/factory.py",
+    "trading_client": "exchange_clients/trading_client.py (quote-currency agnostic buy/sell wrapper that auto-detects quote currency and calls appropriate ExchangeClient methods; v3.27.0: buy_limit/sell_limit accept post_only: bool = False and forward it to the resolved ExchangeClient's limit-order methods). Moved from app/ root into exchange_clients/ during the package-reorganization refactor.",
     "coinbase_modules": [
       {
         "file": "coinbase_api/auth.py",
@@ -1948,7 +1965,7 @@
         "purpose": "Public (no-auth) market data endpoints for paper trading and fallback; includes PublicMarketDataClient"
       }
     ],
-    "unified_client": "coinbase_unified_client.py (CoinbaseClient wrapper coordinating all API modules with CircuitBreaker). v3.26.0 adds get_transaction_summary() calling Coinbase Advanced Trade GET /api/v3/brokerage/transaction_summary for the account fee-tier badge. v3.27.0: limit order methods accept and forward post_only: bool = False to coinbase_api/order_api.py."
+    "unified_client": "exchange_clients/coinbase_unified_client.py (CoinbaseClient wrapper coordinating all API modules with CircuitBreaker). v3.26.0 adds get_transaction_summary() calling Coinbase Advanced Trade GET /api/v3/brokerage/transaction_summary for the account fee-tier badge. v3.27.0: limit order methods accept and forward post_only: bool = False to coinbase_api/order_api.py. Moved from app/ root into exchange_clients/ during the package-reorganization refactor."
   },
   "strategies": [
     {
@@ -2009,7 +2026,7 @@
     {
       "file": "strategies/indicator_params.py",
       "class": "N/A (config schema)",
-      "purpose": "Strategy parameter schema for indicator-based bots. v3.11.0: adds grace_safety_orders (int, default 0) \u2014 the number of additional safety orders permitted beyond max_safety_orders when a deal crosses into grace territory. v3.27.0 adds post_only_timeout_seconds and post_only_max_reprices \u2014 govern how long a resting post-only limit order waits before services.limit_order_monitor._check_post_only_reprice cancels and reprices it at the fresh touch, and the cap on reprice attempts before the order is left resting."
+      "purpose": "Strategy parameter schema for indicator-based bots. v3.11.0: adds grace_safety_orders (int, default 0) \u2014 the number of additional safety orders permitted beyond max_safety_orders when a deal crosses into grace territory. v3.27.0 adds post_only_timeout_seconds and post_only_max_reprices \u2014 govern how long a resting post-only limit order waits before services.monitors.limit_order_monitor._check_post_only_reprice cancels and reprices it at the fresh touch, and the cap on reprice attempts before the order is left resting."
     }
   ],
   "backtesting": [
@@ -2028,8 +2045,8 @@
       "purpose": "FastAPI application entry point, startup/shutdown events, background task orchestration. v2.165.0 wires start_speculative_calibration_monitor / stop_speculative_calibration_monitor into the startup/shutdown hooks for the daily speculative-bucket calibration loop. v2.168.0 adds check_all_pending_safety_orders (from safety_order_monitor) to the monitor loop, called alongside check_all_pending_limit_orders each cycle. v3.3.0 wires start_position_coin_audit_monitor / stop_position_coin_audit_monitor into startup/shutdown (called after the speculative calibration monitor) for the hourly coin-coverage safety audit. v3.13.20 calls the limit/safety order monitors through their session_maker-scoped path so exchange polling happens outside the parent monitor transaction. v3.17.0 includes alert_rules_router.router. Slice 2 of docs/PRPs/executable-licensing.md: the `if __name__ == \"__main__\":` entrypoint gained one-shot CLI bootstrap modes, dispatched by a small pure `parse_cli_args(argv)` function (no argparse framework, kept testable) rather than the normal uvicorn serve path \u2014 `--init-db` calls the existing init_db() and exits; `--create-admin --email=... --password=... [--display-name=...]` calls services.admin_bootstrap.create_admin_user(if_exists=\"return_existing\") and exits. No flags falls through to the unchanged normal uvicorn serve behavior. These modes exist so the compiled Nuitka binary (which has no venv/setup.py) can be bootstrapped by the installer via subprocess calls into the binary itself. Phase 2/Slice 3 of the same PRP adds a third one-shot mode, `--fingerprint`, parsed by parse_cli_args into `{\"mode\": \"fingerprint\"}`: the dispatch block calls licensing.get_hardware_fingerprint(), prints the result and exits 0, or on HardwareFingerprintError prints \"Error: ...\" to stderr and exits 1. Not yet wired into any license enforcement \u2014 diagnostic only. v3.25.0 (\"Slice 4\" of the same PRP) adds a fourth one-shot mode, `--activate-license=<key>`, parsed by parse_cli_args into `{\"mode\": \"activate-license\", \"license_key\": <key>}`: the dispatch block calls licensing.activate_license(), prints \"License activated: plan=..., expires_at=...\" and exits 0 on success, or on LicenseActivationError/LicenseInvalidError prints \"Error: ...\" to stderr and exits 1. v3.23.0 (docs/PRPs/executable-licensing.md \"Product Scope Decision\"): a module-level manifest `MULTI_USER_ONLY_ROUTERS` (list of `(router, name)` tuples \u2014 account_sharing_router, friends_router.router, friends_router.search_router, game_history_router.router, tournament_router.router, sessions_router.router, chat_router.router) plus `register_multi_user_only_routers(fastapi_app, single_user_mode)`, called once alongside the other module-level `app.include_router()` calls, skips mounting every router in the manifest when `settings.single_user_mode` is true. This is how the single-person binary distribution hides multi-user/social/multiplayer features (account sharing, friends, chat, games, tournaments) without a separate build \u2014 the routes simply never get mounted. A snapshot test (`backend/tests/test_main_single_user_mode.py::test_module_level_include_router_calls_match_snapshot`) pins every other module-level `include_router()` call so a newly added router must be consciously categorized (multi-user-only or not) or the test fails."
     },
     {
-      "file": "ai_service.py",
-      "purpose": "Unified AI client interface (Anthropic, OpenAI, Google Gemini)"
+      "file": "services/ai_service.py",
+      "purpose": "Unified AI client interface (Anthropic, OpenAI, Google Gemini). Moved from app/ root into services/ during the package-reorganization refactor."
     },
     {
       "file": "cache.py",
@@ -2038,10 +2055,6 @@
     {
       "file": "cleanup_jobs.py",
       "purpose": "Scheduled database and in-memory cleanup: old decision logs, failed orders, noise logs, expired sessions, revoked tokens, rate limit attempts, AI opinion logs (90-day retention via cleanup_old_ai_opinion_logs), and periodic 5-minute in-memory cache sweep (price cache, chat/game rate-limit dicts, game rooms, monitor caches, WebSocket stale connections)"
-    },
-    {
-      "file": "conditions.py",
-      "purpose": "Flexible condition framework (indicator-based) with indicator comparisons"
     },
     {
       "file": "config.py",
@@ -2068,14 +2081,6 @@
       "purpose": "MultiFernet encryption for API keys and credentials at rest; supports comma-separated keys for key rotation (first key encrypts, all keys decrypt)"
     },
     {
-      "file": "indicator_calculator.py",
-      "purpose": "Calculates all technical indicators from candle data for conditions"
-    },
-    {
-      "file": "indicators.py",
-      "purpose": "Technical indicator calculators (MACD, RSI, Bollinger Bands, EMA, SMA)"
-    },
-    {
       "file": "licensing.py",
       "purpose": "First slice of Phase 2, docs/PRPs/executable-licensing.md (\"Slice 3\"): `get_hardware_fingerprint() -> str` derives a stable, cross-platform per-machine identifier. It dispatches on `platform.system()` to one of three private per-OS helpers looked up dynamically by name via `globals()` (not a pre-bound dict) so tests can patch each individually: `_macos_hardware_uuid()` (parses `system_profiler SPHardwareDataType`'s Hardware UUID line), `_linux_machine_id()` (reads `/etc/machine-id`, module constant `_MACHINE_ID_PATH`, falling back to `/sys/class/dmi/id/product_uuid`, module constant `_DMI_PRODUCT_UUID_PATH`), `_windows_hardware_uuid()` (parses `wmic csproduct get uuid`). All three helpers return `str | None` and never raise \u2014 missing command, empty output, or permission error just yield None. `get_hardware_fingerprint()` is the only thing that raises: `HardwareFingerprintError` on an unsupported platform or an empty/None result from the OS-specific helper, so a license bound to an empty fingerprint can never silently accept any machine. Exposed as the `zenithgrid --fingerprint` one-shot CLI mode (main.py), which prints the fingerprint and exits 0, or prints the error to stderr and exits 1. Deliberately NOT wired into any enforcement yet \u2014 no validator, no server call, no signature verification exist (Phase 2 items 2-3 remain design-only per the PRP); this is a standalone diagnostic identifier generator. v3.25.0 (\"Slice 4\", Phase 3 first slice, code-complete but not yet deployed on the RTS server side): adds module constants `ZENITHGRID_LICENSE_PUBLIC_KEY` (a PLACEHOLDER PEM string, hardcoded like `DEFAULT_JWT_SECRET` in app/config.py \u2014 not user-configurable via .env \u2014 MUST be swapped for RTS's real generated ES256 public key before activation works against production), `DEFAULT_RTS_LICENSE_API_URL` (`https://romerotechsolutions.com/api/public/zenithgrid`), and `DEFAULT_LICENSE_CACHE_PATH` (`backend/license_cache.json`, gitignored, computed via `get_backend_root()`). Three new exceptions: `LicenseActivationError` (RTS rejected the activation request, or the network call itself failed), `LicenseNotActivatedError` (no cache file exists yet), `LicenseInvalidError` (the cached token fails local verification \u2014 bad signature, expired, or bound to a different machine's fingerprint). `_post_to_rts(path, payload, base_url) -> dict` POSTs via `httpx`, catching both `httpx.HTTPError` (network failure) and `ValueError` (non-JSON response body \u2014 a real bug caught in manual testing, since a reachable-but-wrong endpoint returns HTML, not JSON) and re-raising both as `LicenseActivationError`. `_verify_token(token) -> dict` verifies an ES256-signed JWT via `python-jose` against `ZENITHGRID_LICENSE_PUBLIC_KEY`, translating any failure (including expiry) into `LicenseInvalidError` rather than letting `python-jose`'s own `JWTError` leak out. `activate_license(license_key, base_url=DEFAULT_RTS_LICENSE_API_URL, cache_path=DEFAULT_LICENSE_CACHE_PATH) -> dict` calls RTS's `/activate` with this machine's hardware fingerprint, verifies the returned token's signature BEFORE persisting it (defense in depth \u2014 a corrupted or downgrade-attack response is never written to disk), and writes `{token, license_id, plan_name, expires_at, activated_at}` as JSON to `cache_path`. `verify_license_locally(cache_path=DEFAULT_LICENSE_CACHE_PATH) -> dict` reads the cache file, verifies the token's signature/expiry, and checks its `hardware_fingerprint` claim against the current machine's `get_hardware_fingerprint()` value, rejecting if the cache file was copied to a different machine. This is the client side only \u2014 the RTS server-side endpoints (`routes/zenithgridLicensing.js`, `routes/admin/zenithgridLicenses.js` in the separate romero-tech-solutions repo) are code-complete but not yet deployed, so `--activate-license` currently fails cleanly against production (server not live, not a client bug)."
     },
@@ -2084,24 +2089,12 @@
       "purpose": "SQLAlchemy ORM model definitions split into domain files: auth.py (users, groups, roles, permissions, sessions, tokens), trading.py (bots, positions, trades, signals, orders), reporting.py (goals, expenses, reports, snapshots, transfers), social.py (friends, chat, games, tournaments), content.py (news, videos, TTS, sources), donations.py, system.py. All tables live in named schemas matching their domain (auth, trading, reporting, social, content, system) as of migration 068_domain_schemas.py. Foreign keys across schemas use fully-qualified strings (e.g. 'auth.users.id')."
     },
     {
-      "file": "phase_conditions.py",
-      "purpose": "Advanced condition grouping with AND/OR/NOT logic (phase-based); v3.13.24 surfaces missing timeframe-history reasons in captured condition details instead of the generic indicator value is None message when available"
-    },
-    {
-      "file": "coinbase_unified_client.py",
-      "purpose": "Unified CoinbaseClient class coordinating all Coinbase API modules with rate limiting (150ms min between requests) and CircuitBreaker for API resilience (5-failure threshold, 60s recovery)"
-    },
-    {
       "file": "seeds/ (package)",
       "purpose": "Seed data loaded by database.init_db() on startup (Phase 5 split from the 1337-LOC database_seeds.py). seeds/content_sources.py holds DEFAULT_CONTENT_SOURCES, DEAD_SOURCES, SOURCE_SCRAPE_POLICIES, and seed_default_sources(). seeds/coin_categories.py holds DEFAULT_COIN_CATEGORIES and seed_default_coins(). seeds/__init__.py re-exposes the public API. The old app/database_seeds.py file was removed."
     },
     {
-      "file": "multi_bot_monitor.py",
-      "purpose": "Monitors prices for all active bots and dispatches strategy signals; scheduler closes the parent bot-discovery DB session before launching concurrent per-bot work, each bot reloads in its own session, and concurrent per-pair processing uses isolated per-pair DB sessions. v3.14.12: in-memory rebalancer gate state extracted to services/rebalancer_gates.py and pair-filter helpers (get_available_trading_products, filter_pairs_by_allowed_categories) extracted to monitor/pair_filters.py. v3.33.30: candle fetch/cache, scannable-pair resolution, and per-bot dispatch further extracted into three mixins — monitor/candle_cache.py (CandleCacheMixin), monitor/scannable_pairs.py (ScannablePairsMixin), monitor/bot_runner.py (BotRunnerMixin, which also owns the task-local exchange contextvar previously module-level in multi_bot_monitor.py) — all mixed into `class MultiBotMonitor(CandleCacheMixin, ScannablePairsMixin, BotRunnerMixin)`; the file itself is now 635 lines holding only the monitor loop/scheduling glue."
-    },
-    {
-      "file": "order_validation.py",
-      "purpose": "Ensures orders meet exchange minimum size requirements before submission using product precision data"
+      "file": "services/order_validation.py",
+      "purpose": "Ensures orders meet exchange minimum size requirements before submission using product precision data. Moved from app/ root into services/ during the package-reorganization refactor."
     },
     {
       "file": "paths.py",
@@ -2116,20 +2109,8 @@
       "purpose": "Per-product increment specification lookup from Coinbase API precision data (JSON-backed, cached); quote amount formatting now emits the product's actual quote decimals (e.g. GNO-USD cents) to avoid Coinbase invalid-precision 400s. v3.33.31 adds floor_to_precision(amount, precision) — pure rounding-down helper shared by callers that need to floor a size to a product's precision without risking a round-up over the true available amount."
     },
     {
-      "file": "trading_client.py",
-      "purpose": "Quote-currency agnostic buy/sell wrapper that auto-detects quote currency and calls appropriate ExchangeClient methods. v3.27.0: buy_limit/sell_limit accept post_only: bool = False and forward it to the resolved ExchangeClient's limit-order methods."
-    },
-    {
-      "file": "trading_engine_v2.py",
-      "purpose": "Strategy-based trading engine coordinator (StrategyTradingEngine) wrapping all trading engine modules; execute_sell() accepts force_market: bool = False and forwards it to sell_executor.execute_sell() to bypass the market-fallback profit check (used by panic sell)"
-    },
-    {
-      "file": "scheduler.py",
-      "purpose": "APScheduler AsyncIOScheduler managing all non-realtime background jobs (replaced hand-rolled loops at v2.126.0). v3.17.0 adds job id 'alert_rules_evaluator' (10-minute IntervalTrigger) calling alert_rules_service.evaluate_alert_rules. v3.30.0 adds job id 'delist_risk_classifier' (24-hour IntervalTrigger) calling services.delist_risk.classifier.run_delist_risk_classifier_once."
-    },
-    {
       "file": "event_bus.py",
-      "purpose": "In-process pub/sub event bus for domain events (order.filled, bot.started, etc.); NATS/Redis swap seam (v2.127.0). Topics include ORDER_FILLED, POSITION_OPENED, POSITION_CLOSED, BOT_STARTED, BOT_STOPPED, GOAL_ACHIEVED. POSITION_CLOSED producers (v2.159.0): services/limit_order_monitor.py, services/perps_monitor.py, monitor/bull_flag_processor.py, trading_engine/buy_executor.py, trading_engine/sell_executor.py, trading_engine/perps_executor.py. Subscriber ai_opinion_logger.on_position_closed backfills outcome/realized_pnl_pct on AIOpinionLog rows tied to the closed position."
+      "purpose": "In-process pub/sub event bus for domain events (order.filled, bot.started, etc.); NATS/Redis swap seam (v2.127.0). Topics include ORDER_FILLED, POSITION_OPENED, POSITION_CLOSED, BOT_STARTED, BOT_STOPPED, GOAL_ACHIEVED. POSITION_CLOSED producers (v2.159.0): services/monitors/limit_order_monitor.py, services/monitors/perps_monitor.py, monitor/bull_flag_processor.py, trading_engine/buy_executor.py, trading_engine/sell_executor.py, trading_engine/perps_executor.py. Subscriber ai_opinion_logger.on_position_closed backfills outcome/realized_pnl_pct on AIOpinionLog rows tied to the closed position."
     },
     {
       "file": "registry.py",
@@ -2186,6 +2167,18 @@
     {
       "file": "indicators/speculative_signals.py",
       "purpose": "Deterministic 0-100 catalyst scorer used as the prefilter for the 'speculative' risk preset. Aggregates 6 weighted components (momentum, volume, volatility expansion, news/social catalysts, relative strength, structural breakout) into a single speculative_score plus a speculative_components breakdown; the output is consumed by ai_spot_opinion (catalyst mode) and persisted on AIOpinionLog for calibration analysis. v2.166.0 renames the module-level WEIGHTS constant to DEFAULT_WEIGHTS (with a back-compat alias WEIGHTS = DEFAULT_WEIGHTS), and score_speculative_setup() now takes an optional weights kwarg so per-user auto-calibrated weights from speculative_weights_cache can override the defaults."
+    },
+    {
+      "file": "indicators/conditions.py",
+      "purpose": "Flexible condition framework (indicator-based) with indicator comparisons. Moved from app/ root into indicators/ during the package-reorganization refactor."
+    },
+    {
+      "file": "indicators/phase_conditions.py",
+      "purpose": "Advanced condition grouping with AND/OR/NOT logic (phase-based); v3.13.24 surfaces missing timeframe-history reasons in captured condition details instead of the generic indicator value is None message when available. Moved from app/ root into indicators/ during the package-reorganization refactor."
+    },
+    {
+      "file": "indicators/indicator_calculator.py",
+      "purpose": "Calculates all technical indicators from candle data for conditions. Moved from app/ root into indicators/ during the package-reorganization refactor. The former app/indicators.py (a separate, shadowed single-file module) was deleted as dead code — indicators/ (this package) was already the live implementation."
     }
   ],
   "ai_tools": {

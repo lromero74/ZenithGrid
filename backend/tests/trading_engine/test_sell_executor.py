@@ -663,7 +663,7 @@ class TestExecuteSellShort:
         )
 
         with patch(
-            "app.order_validation.validate_order_size",
+            "app.services.order_validation.validate_order_size",
             new_callable=AsyncMock,
             return_value=(True, None),
         ):
@@ -711,7 +711,7 @@ class TestExecuteSellShort:
         )
 
         with patch(
-            "app.order_validation.validate_order_size",
+            "app.services.order_validation.validate_order_size",
             new_callable=AsyncMock,
             return_value=(True, None),
         ):
@@ -769,7 +769,7 @@ class TestExecuteSellShort:
         position = _make_position(direction="short")
 
         with patch(
-            "app.order_validation.validate_order_size",
+            "app.services.order_validation.validate_order_size",
             new_callable=AsyncMock,
             return_value=(False, "Order too small"),
         ):
@@ -800,7 +800,7 @@ class TestExecuteSellShort:
         position = _make_position(direction="short")
 
         with patch(
-            "app.order_validation.validate_order_size",
+            "app.services.order_validation.validate_order_size",
             new_callable=AsyncMock,
             return_value=(True, None),
         ):
@@ -832,7 +832,7 @@ class TestExecuteSellShort:
         )
 
         with patch(
-            "app.order_validation.validate_order_size",
+            "app.services.order_validation.validate_order_size",
             new_callable=AsyncMock,
             return_value=(True, None),
         ):
@@ -1218,7 +1218,7 @@ class TestShortSafetyLimitOrders:
         )
 
         with patch(
-            "app.order_validation.validate_order_size",
+            "app.services.order_validation.validate_order_size",
             new_callable=AsyncMock,
             return_value=(True, None),
         ):
@@ -1274,7 +1274,7 @@ class TestShortSafetyLimitOrders:
         )
 
         with patch(
-            "app.order_validation.validate_order_size",
+            "app.services.order_validation.validate_order_size",
             new_callable=AsyncMock, return_value=(True, None),
         ):
             result = await execute_sell_short(
@@ -1305,7 +1305,7 @@ class TestShortSafetyLimitOrders:
         )
 
         with patch(
-            "app.order_validation.validate_order_size",
+            "app.services.order_validation.validate_order_size",
             new_callable=AsyncMock, return_value=(True, None),
         ):
             with pytest.raises(ValueError):
@@ -1462,7 +1462,7 @@ class TestExecuteSellShortUnconfirmed:
         )
 
         with (
-            patch("app.order_validation.validate_order_size", new_callable=AsyncMock,
+            patch("app.services.order_validation.validate_order_size", new_callable=AsyncMock,
                   return_value=(True, None)),
             patch("app.trading_engine.fill_reconciler.asyncio.sleep", new_callable=AsyncMock),
             patch("app.trading_engine.fill_reconciler.asyncio.sleep", new_callable=AsyncMock),
@@ -1497,7 +1497,7 @@ class TestExecuteSellShortUnconfirmed:
         )
 
         with (
-            patch("app.order_validation.validate_order_size", new_callable=AsyncMock,
+            patch("app.services.order_validation.validate_order_size", new_callable=AsyncMock,
                   return_value=(True, None)),
             patch("app.trading_engine.fill_reconciler.asyncio.sleep", new_callable=AsyncMock),
             patch("app.trading_engine.fill_reconciler.asyncio.sleep", new_callable=AsyncMock),
@@ -1753,7 +1753,7 @@ class TestCancelSafeShortSellFinalize:
         exchange.get_order = AsyncMock(side_effect=_slow_get_order)
 
         with patch(
-            "app.order_validation.validate_order_size",
+            "app.services.order_validation.validate_order_size",
             new_callable=AsyncMock,
             return_value=(True, None),
         ):

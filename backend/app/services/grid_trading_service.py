@@ -18,7 +18,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.exchange_clients.base import ExchangeClient
 from app.models import Bot, PendingOrder, Position
-from app.order_validation import validate_order_size
+from app.services.ai_grid_optimizer import run_ai_grid_optimization
+from app.services.order_validation import validate_order_size
 
 logger = logging.getLogger(__name__)
 
@@ -735,13 +736,20 @@ async def check_and_run_ai_optimization(
     logger.info(f"🤖 Running AI optimization for grid bot {bot.id}...")
 
     try:
-        from app.services.ai_grid_optimizer import run_ai_grid_optimization
+        async def _rebalance(current_price, new_levels, new_upper, new_lower):
+            return await rebalance_grid_on_breakout(GridRebalanceParams(
+                bot=bot, position=position, exchange_client=exchange_client,
+                db=db, breakout_direction="ai_optimization",
+                current_price=current_price, new_levels=new_levels,
+                new_upper=new_upper, new_lower=new_lower,
+            ))
 
         recommendations = await run_ai_grid_optimization(
             bot=bot,
             position=position,
             exchange_client=exchange_client,
-            db=db
+            db=db,
+            rebalance=_rebalance,
         )
 
         if recommendations:

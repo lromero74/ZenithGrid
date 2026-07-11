@@ -12,7 +12,7 @@ from fastapi import HTTPException
 
 from app.indicators.speculative_signals import DEFAULT_WEIGHTS
 from app.models import Account, SpeculativeWeightsProposal, User
-from app.routers.accounts_query_router import (
+from app.accounts_routers.accounts_query_router import (
     list_speculative_weights_proposals,
 )
 

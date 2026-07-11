@@ -29,7 +29,7 @@ async def create_scanner_log(
 ):
     """Save scanner/monitor reasoning log"""
     # Write op: user must own this bot OR have manager (write) access to its account
-    from app.services.account_access import manager_account_ids
+    from app.services.account.account_access import manager_account_ids
     _acc_ids = await manager_account_ids(db, current_user.id)
     bot_query = select(Bot).where(
         Bot.id == bot_id,
@@ -86,7 +86,7 @@ async def get_scanner_logs(
         since: Optional filter for logs since this timestamp
     """
     # Verify bot exists and is accessible (owned account or shared account)
-    from app.services.account_access import accessible_account_ids
+    from app.services.account.account_access import accessible_account_ids
     account_ids = await accessible_account_ids(db, current_user.id)
     bot_query = select(Bot).where(
         Bot.id == bot_id,
@@ -141,7 +141,7 @@ async def clear_scanner_logs(
     from datetime import timedelta
 
     # Delete op: user must own this bot OR have manager (write) access to its account
-    from app.services.account_access import manager_account_ids
+    from app.services.account.account_access import manager_account_ids
     _acc_ids = await manager_account_ids(db, current_user.id)
     bot_query = select(Bot).where(
         Bot.id == bot_id,

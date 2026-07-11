@@ -5,6 +5,18 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.33.33] - 2026-07-11
+
+### Changed
+- **Internal package reorganization for maintainability — no behavior change.** The flat services directory (60+ files) is now organized into six domain subpackages (monitors, reports, account, rebalance, speculative, chat); ten modules that had accumulated at the application root moved into their proper packages (trading engine, monitor, indicators, exchange clients, services); and account and news API routers each got a dedicated subpackage mirroring the existing bot-router layout. Every move is a pure rename with all references updated — the full test suite (8,100+ tests) passes unchanged after every step.
+- **Two circular-import knots untangled** — the rate-limiter persistence backend and the AI grid optimizer no longer import their callers; each dependency now points one way.
+
+### Added
+- **Architecture guard test** — a new test builds the backend import graph and fails if anyone introduces a top-level import cycle, an upward layering violation (business logic importing API routers), or grows the known deferred-import cycles. The remaining intentional deferred imports are individually documented in the code.
+
+### Removed
+- **Dead code**: an unreachable duplicate indicator module that had been fully shadowed by the indicators package.
+
 ## [v3.33.32] - 2026-07-10
 
 ### Fixed

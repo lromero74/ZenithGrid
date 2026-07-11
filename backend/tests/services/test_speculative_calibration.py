@@ -18,7 +18,7 @@ from app.utils.timeutil import utcnow
 import pytest
 
 from app.models import Account, AIOpinionLog, Bot, Position, User
-from app.services.speculative_bucket_service import (
+from app.services.speculative.speculative_bucket_service import (
     analyze_speculative_calibration,
 )
 

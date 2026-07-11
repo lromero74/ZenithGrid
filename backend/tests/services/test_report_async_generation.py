@@ -16,7 +16,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.models import Report, ReportSchedule, User
-from app.services import report_scheduler as rs
+from app.services.reports import report_scheduler as rs
 from app.utils.timeutil import utcnow
 
 
@@ -152,13 +152,13 @@ class TestGenerateFillsExistingRow:
         ), patch.object(rs, "_fetch_schedule_goals", new=AsyncMock(return_value=[])), \
                 patch.object(rs, "_attach_goal_trend_data", new=AsyncMock()), \
                 patch.object(rs, "_fetch_account_name", new=AsyncMock(return_value=None)), \
-                patch("app.services.report_data_service.gather_report_data",
+                patch("app.services.reports.report_data_service.gather_report_data",
                       new=AsyncMock(return_value={"x": 1})), \
-                patch("app.services.report_data_service.get_prior_period_data",
+                patch("app.services.reports.report_data_service.get_prior_period_data",
                       new=AsyncMock(return_value=None)), \
-                patch("app.services.report_generator_service.build_report_html",
+                patch("app.services.reports.report_generator_service.build_report_html",
                       new=MagicMock(return_value="<html>ok</html>")), \
-                patch("app.services.report_generator_service.generate_pdf",
+                patch("app.services.reports.report_generator_service.generate_pdf",
                       new=MagicMock(return_value=b"PDF")):
             result = await rs.generate_report_for_schedule(
                 db_session, sched, user, save=True, send_email=False,

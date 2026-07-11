@@ -1,0 +1,1000 @@
+"""
+HTML Builder — HTML report generation, charts, AI summaries, metrics, goals.
+
+Part of the report_generator_service package.
+"""
+
+import json
+from app.utils.timeutil import utcnow
+from dataclasses import dataclass
+from typing import Any, Dict, List, Optional, Tuple, Union
+
+import markdown as _md
+
+from app.services.brand_service import get_brand
+from app.services.reports.report_generator_service.expense_card import (
+    _build_expenses_goal_card,
+)
+from app.services.reports.report_generator_service.html_charts import (
+    _build_minimap_svg,
+    _build_trend_chart_svg,
+)
+
+
+# Tier display labels
+_TIER_LABELS = {
+    "simple": "Summary",
+    "detailed": "Detailed Analysis",
+}
+
+# Clean theme: white background, dark text, minimal color.
+# Applied as post-processing replacements on the dark-theme HTML.
+# Order matters: more specific patterns first to avoid partial matches.
+_CLEAN_THEME_REPLACEMENTS = [
+    # Body / outer background
+    ("background-color: #0f172a", "background-color: #ffffff"),
+    # Card backgrounds
+    ("background-color: #1e293b", "background-color: #f8fafc"),
+    # Borders (various styles)
+    ("border: 1px solid #334155", "border: 1px solid #e2e8f0"),
+    ("border-bottom: 1px solid #334155", "border-bottom: 1px solid #e2e8f0"),
+    ("border-bottom: 2px solid #475569", "border-bottom: 2px solid #d1d5db"),
+    ("border-top: 1px solid #334155", "border-top: 1px solid #e2e8f0"),
+    ("border-top: 1px dashed #334155", "border-top: 1px dashed #e2e8f0"),
+    # Badge backgrounds (expense coverage)
+    ("background-color: #065f46", "background-color: #d1fae5"),
+    ("background-color: #78350f", "background-color: #fef3c7"),
+    ("background-color: #7f1d1d", "background-color: #fee2e2"),
+    # Badge text for clean
+    ("color: #6ee7b7", "color: #065f46"),
+    ("color: #fcd34d", "color: #92400e"),
+    ("color: #fca5a5", "color: #991b1b"),
+    # Primary text (bright white/near-white → dark)
+    ("color: #f1f5f9", "color: #111827"),
+    ("color: #e2e8f0", "color: #1f2937"),
+    # Body text for markdown sections
+    ("color: #cbd5e1", "color: #374151"),
+    # Secondary text (medium gray → darker gray)
+    ("color: #94a3b8", "color: #6b7280"),
+    # Muted text
+    ("color: #64748b", "color: #9ca3af"),
+    ("color: #475569", "color: #9ca3af"),
+    # Semantic colors (slightly adjusted for white background contrast)
+    ("color: #10b981", "color: #059669"),
+    ("color: #ef4444", "color: #dc2626"),
+    ("color: #f59e0b", "color: #d97706"),
+    ("color: #a78bfa", "color: #7c3aed"),
+    # Progress bar backgrounds
+    ("background-color: #334155", "background-color: #e2e8f0"),
+    ("background-color: #10b981", "background-color: #059669"),
+    ("background-color: #f59e0b", "background-color: #d97706"),
+    ("background-color: #ef4444", "background-color: #dc2626"),
+    # Text-decoration color for links
+    ("text-decoration-color: #475569", "text-decoration-color: #d1d5db"),
+]
+
+
+def _apply_clean_theme(html: str) -> str:
+    """Convert dark-theme HTML to clean (light) theme via color replacements."""
+    for dark, clean in _CLEAN_THEME_REPLACEMENTS:
+        html = html.replace(dark, clean)
+    return html
+
+
+def _md_to_styled_html(text: str, brand_color: str) -> str:
+    """Convert markdown text to dark-theme styled HTML for report display.
+
+    Converts markdown → HTML via the markdown library, then applies
+    inline styles for the dark theme (slate backgrounds, light text).
+    Old plain-text summaries pass through fine — plain text gets <p> wrapped.
+    """
+    raw_html = _md.markdown(text.strip(), extensions=["extra"])
+
+    # Apply inline styles via string replacement
+    styled = raw_html
+    # h3 headers → brand color, bold
+    styled = styled.replace(
+        "<h3>",
+        f'<h3 style="color: {brand_color}; font-size: 15px; font-weight: 700; '
+        f'margin: 18px 0 8px 0;">',
+    )
+    # Paragraphs → slate text
+    styled = styled.replace(
+        "<p>",
+        '<p style="color: #cbd5e1; line-height: 1.7; '
+        'margin: 0 0 10px 0; font-size: 14px;">',
+    )
+    # Unordered lists
+    styled = styled.replace(
+        "<ul>",
+        '<ul style="color: #cbd5e1; font-size: 14px; line-height: 1.7; '
+        'margin: 4px 0 10px 0; padding-left: 20px;">',
+    )
+    # List items
+    styled = styled.replace(
+        "<li>",
+        '<li style="margin: 2px 0;">',
+    )
+    # Bold → bright white
+    styled = styled.replace(
+        "<strong>",
+        '<strong style="color: #f1f5f9;">',
+    )
+    # Italic → muted
+    styled = styled.replace(
+        "<em>",
+        '<em style="color: #94a3b8;">',
+    )
+    return styled
+
+
+def _normalize_ai_summary(
+    ai_summary: Union[None, str, dict],
+) -> Optional[dict]:
+    """
+    Normalize ai_summary to a tiered dict with keys: simple, detailed.
+
+    Handles:
+      - None → None
+      - str → {"simple": str, "detailed": None}
+      - dict → pass through (with legacy 3-tier migration)
+      - JSON string of a dict → parsed dict
+    """
+    if ai_summary is None:
+        return None
+
+    if isinstance(ai_summary, dict):
+        return _migrate_legacy_tiers(ai_summary)
+
+    if isinstance(ai_summary, str):
+        # Try to parse as JSON dict (stored in DB as json.dumps)
+        try:
+            parsed = json.loads(ai_summary)
+            if isinstance(parsed, dict):
+                return _migrate_legacy_tiers(parsed)
+        except (json.JSONDecodeError, TypeError):
+            pass
+        # Plain text — wrap as simple tier
+        return {
+            "simple": ai_summary,
+            "detailed": None,
+        }
+
+    return None
+
+
+def _migrate_legacy_tiers(d: dict) -> dict:
+    """Convert old 3-tier (beginner/comfortable/experienced) to 2-tier (simple/detailed)."""
+    if "simple" in d or "detailed" in d:
+        return d
+    # Legacy format — map comfortable→simple, experienced→detailed
+    return {
+        "simple": d.get("comfortable") or d.get("beginner"),
+        "detailed": d.get("experienced"),
+    }
+
+
+@dataclass
+class BuildReportHtmlParams:
+    """Parameters for building an HTML report."""
+    report_data: Dict[str, Any]
+    ai_summary: Union[None, str, dict]
+    user_name: str
+    period_label: str
+    default_level: str = "simple"
+    schedule_name: Optional[str] = None
+    email_mode: bool = False
+    account_name: Optional[str] = None
+    inline_images: Optional[List[Tuple[str, bytes]]] = None
+    color_scheme: str = "dark"
+
+
+def build_report_html(params: BuildReportHtmlParams) -> str:
+    """
+    Build the full HTML report.
+
+    Args:
+        report_data: Metrics dictionary
+        ai_summary: AI-generated summary — dict of tiers, plain string, or None
+        user_name: User's display name or email
+        period_label: e.g. "January 1 - January 7, 2026"
+        default_level: Which tier tab is active by default
+        schedule_name: Optional report schedule name (shown as title)
+        email_mode: If True, show only the default tier (email clients strip JS)
+        inline_images: Mutable list; PNG chart images are appended as (cid, bytes)
+            tuples for CID embedding in email. Only used when email_mode=True.
+        color_scheme: "dark" (default) or "clean" (white bg, dark text)
+
+    Returns:
+        Complete HTML string
+    """
+    b = get_brand()
+    brand_color = b["colors"]["primary"]
+
+    metrics_html = _build_metrics_section(params.report_data)
+    transfers_html = _build_transfers_section(params.report_data)
+
+    # Split goals: expenses goals go right after Capital Movements
+    all_goals = params.report_data.get("goals", [])
+    expense_goals = [g for g in all_goals if g.get("target_type") == "expenses"]
+    other_goals = [g for g in all_goals if g.get("target_type") != "expenses"]
+    schedule_meta = params.report_data.get("_schedule_meta")
+    expense_goals_html = _build_goals_section(
+        expense_goals, brand_color, email_mode=params.email_mode,
+        section_title="Expense Coverage",
+        schedule_meta=schedule_meta,
+        inline_images=params.inline_images,
+    )
+    goals_html = _build_goals_section(
+        other_goals, brand_color, email_mode=params.email_mode,
+        inline_images=params.inline_images,
+    )
+    comparison_html = _build_comparison_section(params.report_data)
+
+    tiered = _normalize_ai_summary(params.ai_summary)
+    ai_html = ""
+    if tiered:
+        if params.email_mode:
+            ai_html = _build_email_ai_section(tiered, params.default_level, brand_color)
+        else:
+            ai_html = _build_tabbed_ai_section(tiered, params.default_level, brand_color)
+    elif isinstance(params.ai_summary, dict) and "_error" in params.ai_summary:
+        ai_html = """
+        <div style="margin: 25px 0; padding: 15px; background-color: #1e293b;
+                    border-radius: 8px; border: 1px solid #334155; text-align: center;">
+            <p style="color: #94a3b8; margin: 0; font-size: 13px;">
+                AI insights temporarily unavailable — provider rate-limited or credits exhausted.
+                Check your AI provider dashboard.</p>
+        </div>"""
+    elif params.ai_summary is None:
+        ai_html = """
+        <div style="margin: 25px 0; padding: 15px; background-color: #1e293b;
+                    border-radius: 8px; border: 1px solid #334155; text-align: center;">
+            <p style="color: #94a3b8; margin: 0; font-size: 13px;">
+                Add AI provider credentials in Settings to enable AI-powered insights.</p>
+        </div>"""
+
+    html = f"""<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{b['shortName']} Performance Report</title>
+    <style>
+        /* Responsive rules for narrow (phone) viewports. Inline styles still apply
+           in email clients that strip <style>; this layer fixes the in-app iframe
+           and PDF, where multi-column tables previously overflowed the screen. */
+        img {{ max-width: 100%; height: auto; }}
+        table {{ width: 100%; max-width: 100%; }}
+        /* Let long category/name text wrap so a table's min-width can't exceed the
+           viewport (the cause of the Status column being pushed off the edge). */
+        td, th {{ overflow-wrap: anywhere; word-break: break-word; }}
+        /* Belt-and-suspenders: any table tagged wide scrolls instead of clipping. */
+        .rpt-scroll {{ overflow-x: auto; -webkit-overflow-scrolling: touch; max-width: 100%; }}
+        @media (max-width: 520px) {{
+            .rpt-body {{ padding: 12px !important; }}
+            table {{ font-size: 11px !important; }}
+        }}
+    </style>
+</head>
+<body style="margin: 0; padding: 0; background-color: #0f172a; color: #e2e8f0;
+             font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;">
+<div class="rpt-body" style="max-width: 700px; margin: 0 auto; padding: 20px;">
+    {_report_header(b, params.user_name, params.period_label, brand_color,
+                    params.schedule_name, params.account_name)}
+    {metrics_html}
+    {goals_html}
+    {expense_goals_html}
+    {transfers_html}
+    {comparison_html}
+    {ai_html}
+    {_report_footer(b)}
+</div>
+</body>
+</html>"""
+
+    if params.color_scheme == "clean":
+        html = _apply_clean_theme(html)
+
+    return html
+
+
+def _build_tabbed_ai_section(
+    ai_summary: dict,
+    default_level: str,
+    brand_color: str,
+) -> str:
+    """
+    Render AI tiers as CSS-only tabbed interface (no JavaScript).
+
+    Uses hidden radio buttons + :checked pseudo-class for tab switching,
+    which works under strict CSP without 'unsafe-inline' in script-src.
+    """
+    tier_order = ["simple", "detailed"]
+    available = [(t, ai_summary.get(t)) for t in tier_order if ai_summary.get(t)]
+
+    if not available:
+        return ""
+
+    if len(available) == 1:
+        # Only one tier — no tabs needed
+        tier, text = available[0]
+        label = _TIER_LABELS.get(tier, tier.capitalize())
+        return _render_single_ai_section(text, label, brand_color)
+
+    # CSS rules for tab states (checked radio → show panel + highlight label)
+    # !important is required to override the inline style="display:none" on panels
+    css_rules = []
+    for tier, _ in available:
+        css_rules.append(
+            f'#ai-tab-{tier}:checked ~ .ai-tab-bar label[for="ai-tab-{tier}"] '
+            f'{{ background-color: #1e293b; color: {brand_color}; '
+            f'border-bottom-color: {brand_color}; }}'
+        )
+        css_rules.append(
+            f'#ai-tab-{tier}:checked ~ #ai-panel-{tier} '
+            f'{{ display: block !important; }}'
+        )
+
+    # Hidden radio inputs (must precede tab-bar and panels as siblings)
+    radios = []
+    for tier, _ in available:
+        checked = " checked" if tier == default_level else ""
+        radios.append(
+            f'<input type="radio" name="ai-tab" id="ai-tab-{tier}" '
+            f'style="display:none"{checked}>'
+        )
+
+    # Tab labels
+    labels = []
+    for tier, _ in available:
+        label = _TIER_LABELS.get(tier, tier.capitalize())
+        labels.append(
+            f'<label for="ai-tab-{tier}" style="padding: 10px 18px; '
+            f'cursor: pointer; font-size: 13px; font-weight: 600; '
+            f'font-family: inherit; border-bottom: 2px solid transparent; '
+            f'color: #64748b; transition: all 0.2s;">{label}</label>'
+        )
+
+    # Content panels (hidden by default, shown via CSS when radio checked)
+    panels = []
+    for tier, text in available:
+        rendered = _md_to_styled_html(text, brand_color)
+        panels.append(
+            f'<div id="ai-panel-{tier}" style="display: none; '
+            f'padding: 20px;">{rendered}</div>'
+        )
+
+    return f"""
+        <style>
+        {chr(10).join(css_rules)}
+        </style>
+        <div style="margin: 25px 0; background-color: #1e293b;
+                    border-radius: 8px; border: 1px solid #334155; overflow: hidden;">
+            {chr(10).join(radios)}
+            <div class="ai-tab-bar" style="display: flex; border-bottom: 1px solid #334155;
+                        background-color: #162032;">
+                {chr(10).join(labels)}
+            </div>
+            {chr(10).join(panels)}
+        </div>"""
+
+
+def _build_email_ai_section(
+    ai_summary: dict,
+    default_level: str,
+    brand_color: str,
+) -> str:
+    """
+    Render only the recipient's tier for email delivery.
+
+    Email clients strip JS, so no tabs. Shows one tier with a note
+    about other perspectives being available in the web report.
+    """
+    text = ai_summary.get(default_level)
+    if not text:
+        # Fallback: try any available tier
+        for tier in ["simple", "detailed"]:
+            text = ai_summary.get(tier)
+            if text:
+                default_level = tier
+                break
+    if not text:
+        return ""
+
+    label = _TIER_LABELS.get(default_level, default_level.capitalize())
+    return _render_single_ai_section(text, label, brand_color)
+
+
+def _render_single_ai_section(text: str, label: str, brand_color: str) -> str:
+    """Render a single AI summary section (used by both email and single-tier)."""
+    rendered = _md_to_styled_html(text, brand_color)
+    return f"""
+        <div style="margin: 25px 0; padding: 20px; background-color: #1e293b;
+                    border-radius: 8px; border: 1px solid #334155;
+                    border-left: 4px solid {brand_color};">
+            <h3 style="color: {brand_color}; margin: 0 0 15px 0; font-size: 16px;">
+                {label}</h3>
+            {rendered}
+        </div>"""
+
+
+def _report_header(
+    brand: dict, user_name: str, period_label: str, brand_color: str,
+    schedule_name: Optional[str] = None, account_name: Optional[str] = None,
+) -> str:
+    """Report header with brand name, report title, account, and period."""
+    title = schedule_name or "Performance Report"
+    prepared_for = user_name
+    if account_name:
+        prepared_for += f" &mdash; {account_name}"
+    return f"""
+    <div style="text-align: center; padding: 25px 0; border-bottom: 1px solid #334155;">
+        <h1 style="color: {brand_color}; margin: 0; font-size: 26px;">{brand['shortName']}</h1>
+        <p style="color: #94a3b8; margin: 5px 0 0 0; font-size: 14px;">
+            {brand['tagline']}</p>
+    </div>
+    <div style="padding: 20px 0 10px 0;">
+        <h2 style="color: #f1f5f9; margin: 0 0 5px 0; font-size: 20px;">
+            {title}</h2>
+        <p style="color: #94a3b8; margin: 0; font-size: 14px;">
+            {period_label} &mdash; Prepared for {prepared_for}</p>
+    </div>"""
+
+
+def _report_footer(brand: dict) -> str:
+    """Report footer with copyright."""
+    return f"""
+    <div style="border-top: 1px solid #334155; padding: 20px 0; text-align: center;
+                margin-top: 30px;">
+        <p style="color: #64748b; font-size: 12px; margin: 0;">
+            &copy; {brand['copyright']}</p>
+        <p style="color: #475569; font-size: 11px; margin: 5px 0 0 0;">
+            Generated on {utcnow().strftime('%B %d, %Y at %H:%M UTC')}</p>
+    </div>"""
+
+
+_TRANSFER_LABELS = {
+    "cardspend": "Card Spend",
+    "fiat_deposit": "Bank Deposit",
+    "fiat_withdrawal": "Bank Withdrawal",
+    "send": "Crypto Transfer",
+    "exchange_deposit": "Exchange Transfer",
+    "exchange_withdrawal": "Exchange Transfer",
+}
+
+
+def _transfer_label(rec: Dict[str, Any]) -> str:
+    """Map original_type to a human-readable label for reports."""
+    ot = rec.get("original_type")
+    if ot and ot in _TRANSFER_LABELS:
+        label = _TRANSFER_LABELS[ot]
+        if ot == "cardspend":
+            label += f" ({rec.get('currency', 'USD')})"
+        return label
+    return rec.get("type", "").capitalize()
+
+
+def _build_transfers_section(data: Dict[str, Any]) -> str:
+    """Render a Capital Movements table with optional trading summary and transfers."""
+    trade_summary = data.get("trade_summary")
+    records = data.get("transfer_records", [])
+    has_trades = trade_summary and trade_summary.get("total_trades", 0) > 0
+
+    if not records and not has_trades:
+        return ""
+
+    # Trading summary row
+    trade_row = ""
+    if has_trades:
+        ts = trade_summary
+        net = ts["net_profit_usd"]
+        color = "#10b981" if net >= 0 else "#ef4444"
+        sign = "+" if net >= 0 else ""
+        w = ts["winning_trades"]
+        lo = ts["losing_trades"]
+        trade_row = f"""
+                <tr>
+                    <td style="padding: 8px; border-bottom: 2px solid #475569;
+                               color: #e2e8f0; font-size: 12px; font-weight: 600;"
+                        colspan="2">Trading Activity &mdash; {ts['total_trades']} trades ({w}W/{lo}L)</td>
+                    <td style="padding: 8px; border-bottom: 2px solid #475569;
+                               color: {color}; font-size: 12px; text-align: right;
+                               font-weight: 700;">{sign}${abs(net):,.2f}</td>
+                </tr>"""
+
+    # Separate staking rewards from other transfers for aggregation
+    staking = [r for r in records if r.get("original_type") == "send" and r.get("type") == "deposit"]
+    other_transfers = [r for r in records if r not in staking]
+
+    # Staking rewards summary row (aggregated like trading activity)
+    staking_row = ""
+    if staking:
+        total_staking = sum(abs(r.get("amount_usd", 0)) for r in staking)
+        staking_row = f"""
+                <tr>
+                    <td style="padding: 8px; border-bottom: 2px solid #475569;
+                               color: #e2e8f0; font-size: 12px; font-weight: 600;"
+                        colspan="2">Staking Rewards &mdash; {len(staking)} deposits</td>
+                    <td style="padding: 8px; border-bottom: 2px solid #475569;
+                               color: #10b981; font-size: 12px; text-align: right;
+                               font-weight: 700;">+${total_staking:,.2f}</td>
+                </tr>"""
+
+    # Individual transfer rows (non-staking)
+    transfer_rows = ""
+    for rec in other_transfers:
+        is_deposit = rec.get("type") == "deposit"
+        color = "#10b981" if is_deposit else "#ef4444"
+        sign = "+" if is_deposit else "-"
+        amt = abs(rec.get("amount_usd", 0))
+        label = _transfer_label(rec)
+        date_str = rec.get("date", "")
+        transfer_rows += f"""
+                <tr>
+                    <td style="padding: 6px 8px; border-bottom: 1px solid #334155;
+                               color: #94a3b8; font-size: 12px;">{date_str}</td>
+                    <td style="padding: 6px 8px; border-bottom: 1px solid #334155;
+                               color: {color}; font-size: 12px;">{label}</td>
+                    <td style="padding: 6px 8px; border-bottom: 1px solid #334155;
+                               color: {color}; font-size: 12px; text-align: right;
+                               font-weight: 600;">{sign}${amt:,.2f}</td>
+                </tr>"""
+
+    return f"""
+    <div style="margin: 20px 0;">
+        <h3 style="color: #94a3b8; font-size: 13px; text-transform: uppercase;
+                   letter-spacing: 1px; margin: 0 0 15px 0;">Capital Movements</h3>
+        <table style="width: 100%; border-collapse: collapse; background-color: #1e293b;
+                      border-radius: 8px; border: 1px solid #334155;">
+            <thead>
+                <tr>
+                    <th style="padding: 8px; text-align: left; color: #64748b;
+                               font-size: 11px; border-bottom: 1px solid #334155;">Date</th>
+                    <th style="padding: 8px; text-align: left; color: #64748b;
+                               font-size: 11px; border-bottom: 1px solid #334155;">Type</th>
+                    <th style="padding: 8px; text-align: right; color: #64748b;
+                               font-size: 11px; border-bottom: 1px solid #334155;">Amount</th>
+                </tr>
+            </thead>
+            <tbody>
+                {trade_row}{staking_row}{transfer_rows}
+            </tbody>
+        </table>
+    </div>"""
+
+
+def _build_metrics_section(data: Dict[str, Any]) -> str:
+    """Key metrics cards grid."""
+    import math as _math
+    value_usd = data.get("account_value_usd", 0)
+    value_btc = data.get("account_value_btc", 0)
+    profit_usd = data.get("period_profit_usd", 0)
+    profit_btc = data.get("period_profit_btc", 0)
+    total_trades = data.get("total_trades", 0)
+    win_rate = data.get("win_rate", 0)
+    winning = data.get("winning_trades", 0)
+    losing = data.get("losing_trades", 0)
+    period_days = data.get("period_days")
+    trades_label = "Total Trades"
+    if period_days:
+        trades_label += f" (last {period_days}d)"
+
+    # Extract projected monthly/annual return from first expenses goal
+    monthly_return_pct = None
+    annual_return_pct_display = None
+    for g in data.get("goals", []):
+        if g.get("goal_type") == "expenses":
+            dr = g.get("daily_return_rate")
+            if dr and dr > 0:
+                monthly_return_pct = (_math.pow(1 + dr, 30) - 1) * 100
+                annual_return_pct_display = (_math.pow(1 + dr, 365) - 1) * 100
+            break
+
+    profit_color = "#10b981" if profit_usd >= 0 else "#ef4444"
+    profit_sign = "+" if profit_usd >= 0 else ""
+
+    # Build deposit/withdrawal row if applicable
+    net_deposits = data.get("net_deposits_usd", 0)
+    adjusted_growth = data.get("adjusted_account_growth_usd")
+    deposit_row = ""
+    if adjusted_growth is not None:
+        dep_sign = "+" if net_deposits >= 0 else ""
+        dep_color = "#3b82f6" if net_deposits >= 0 else "#f59e0b"
+        adj_sign = "+" if adjusted_growth >= 0 else ""
+        adj_color = "#10b981" if adjusted_growth >= 0 else "#ef4444"
+        deposit_row = f"""
+            <tr>
+                <td style="width: 50%; padding: 12px; background-color: #1e293b;
+                           border: 1px solid #334155;">
+                    <p style="color: #94a3b8; font-size: 12px; margin: 0;">Net Deposits</p>
+                    <p style="color: {dep_color}; font-size: 20px; font-weight: 700;
+                             margin: 5px 0 0 0;">{dep_sign}${abs(net_deposits):,.2f}</p>
+                    <p style="color: #94a3b8; font-size: 12px; margin: 3px 0 0 0;">
+                        capital movement</p>
+                </td>
+                <td style="width: 50%; padding: 12px; background-color: #1e293b;
+                           border: 1px solid #334155;">
+                    <p style="color: #94a3b8; font-size: 12px; margin: 0;">Adjusted Growth</p>
+                    <p style="color: {adj_color}; font-size: 20px; font-weight: 700;
+                             margin: 5px 0 0 0;">{adj_sign}${abs(adjusted_growth):,.2f}</p>
+                    <p style="color: #94a3b8; font-size: 12px; margin: 3px 0 0 0;">
+                        excl. deposits</p>
+                </td>
+            </tr>"""
+
+    # Projected return row (only rendered when data available)
+    return_row = ""
+    if monthly_return_pct is not None:
+        return_color = "#10b981" if monthly_return_pct >= 0 else "#ef4444"
+        return_row = f"""
+            <tr>
+                <td style="width: 50%; padding: 12px; background-color: #1e293b;
+                           border: 1px solid #334155;">
+                    <p style="color: #94a3b8; font-size: 12px; margin: 0;">Projected Monthly Return</p>
+                    <p style="color: {return_color}; font-size: 20px; font-weight: 700;
+                             margin: 5px 0 0 0;">+{monthly_return_pct:.2f}%</p>
+                    <p style="color: #94a3b8; font-size: 12px; margin: 3px 0 0 0;">
+                        based on 30-day avg</p>
+                </td>
+                <td style="width: 50%; padding: 12px; background-color: #1e293b;
+                           border: 1px solid #334155;">
+                    <p style="color: #94a3b8; font-size: 12px; margin: 0;">Projected Annual Return</p>
+                    <p style="color: {return_color}; font-size: 20px; font-weight: 700;
+                             margin: 5px 0 0 0;">+{annual_return_pct_display:.1f}%</p>
+                    <p style="color: #94a3b8; font-size: 12px; margin: 3px 0 0 0;">
+                        compound annualized</p>
+                </td>
+            </tr>"""
+
+    html = f"""
+    <div style="margin: 20px 0;">
+        <h3 style="color: #94a3b8; font-size: 13px; text-transform: uppercase;
+                   letter-spacing: 1px; margin: 0 0 15px 0;">Key Metrics</h3>
+        <table style="width: 100%; border-collapse: collapse;">
+            <tr>
+                <td style="width: 50%; padding: 12px; background-color: #1e293b;
+                           border-radius: 8px 0 0 0; border: 1px solid #334155;">
+                    <p style="color: #94a3b8; font-size: 12px; margin: 0;">Account Value</p>
+                    <p style="color: #f1f5f9; font-size: 20px; font-weight: 700;
+                             margin: 5px 0 0 0;">${value_usd:,.2f}</p>
+                    <p style="color: #94a3b8; font-size: 12px; margin: 3px 0 0 0;">
+                        {value_btc:.6f} BTC</p>
+                </td>
+                <td style="width: 50%; padding: 12px; background-color: #1e293b;
+                           border-radius: 0 8px 0 0; border: 1px solid #334155;">
+                    <p style="color: #94a3b8; font-size: 12px; margin: 0;">Period Profit</p>
+                    <p style="color: {profit_color}; font-size: 20px; font-weight: 700;
+                             margin: 5px 0 0 0;">{profit_sign}${abs(profit_usd):,.2f}</p>
+                    <p style="color: #94a3b8; font-size: 12px; margin: 3px 0 0 0;">
+                        {profit_sign}{profit_btc:.8f} BTC</p>
+                </td>
+            </tr>
+            <tr>
+                <td style="width: 50%; padding: 12px; background-color: #1e293b;
+                           border-radius: 0 0 0 8px; border: 1px solid #334155;">
+                    <p style="color: #94a3b8; font-size: 12px; margin: 0;">{trades_label}</p>
+                    <p style="color: #f1f5f9; font-size: 20px; font-weight: 700;
+                             margin: 5px 0 0 0;">{total_trades}</p>
+                    <p style="color: #94a3b8; font-size: 12px; margin: 3px 0 0 0;">
+                        {winning}W / {losing}L</p>
+                </td>
+                <td style="width: 50%; padding: 12px; background-color: #1e293b;
+                           border-radius: 0 0 8px 0; border: 1px solid #334155;">
+                    <p style="color: #94a3b8; font-size: 12px; margin: 0;">Win Rate</p>
+                    <p style="color: {'#10b981' if win_rate >= 50 else '#ef4444'};
+                             font-size: 20px; font-weight: 700;
+                             margin: 5px 0 0 0;">{win_rate:.1f}%</p>
+                    <p style="color: #94a3b8; font-size: 12px; margin: 3px 0 0 0;">
+                        of closed trades</p>
+                </td>
+            </tr>{deposit_row}{return_row}
+        </table>
+    </div>"""
+
+    # Market Value Effect row (appended after the table if available)
+    mve = data.get("market_value_effect_usd")
+    if mve is not None:
+        mve_sign = "+" if mve >= 0 else ""
+        mve_color = "#a78bfa" if mve >= 0 else "#f59e0b"
+        html += f"""
+    <div style="margin: -10px 0 20px 0;">
+        <table style="width: 100%; border-collapse: collapse;">
+            <tr>
+                <td style="width: 100%; padding: 12px; background-color: #1e293b;
+                           border: 1px solid #334155; border-radius: 0 0 8px 8px;">
+                    <p style="color: #94a3b8; font-size: 12px; margin: 0;">
+                        Market Value Effect (BTC price change)</p>
+                    <p style="color: {mve_color}; font-size: 20px; font-weight: 700;
+                             margin: 5px 0 0 0;">{mve_sign}${abs(mve):,.2f}</p>
+                    <p style="color: #94a3b8; font-size: 12px; margin: 3px 0 0 0;">
+                        USD value change from BTC price movement alone</p>
+                </td>
+            </tr>
+        </table>
+    </div>"""
+
+    return html
+
+
+def _build_goals_section(
+    goals: List[Dict[str, Any]], brand_color: str = "#3b82f6",
+    email_mode: bool = False,
+    section_title: str = "Goal Progress",
+    schedule_meta: Optional[Dict[str, Any]] = None,
+    inline_images: Optional[List[Tuple[str, bytes]]] = None,
+) -> str:
+    """Goal progress bars with optional trend charts."""
+    if not goals:
+        return ""
+
+    goal_rows = ""
+    for g in goals:
+        if g.get("target_type") == "income":
+            goal_rows += _build_income_goal_card(g)
+        elif g.get("target_type") == "expenses":
+            goal_rows += _build_expenses_goal_card(
+                g, email_mode=email_mode, schedule_meta=schedule_meta,
+                brand_color=brand_color, inline_images=inline_images,
+            )
+        else:
+            goal_rows += _build_standard_goal_card(
+                g, brand_color, email_mode=email_mode,
+                inline_images=inline_images,
+            )
+
+    return f"""
+    <div style="margin: 25px 0;">
+        <h3 style="color: #94a3b8; font-size: 13px; text-transform: uppercase;
+                   letter-spacing: 1px; margin: 0 0 15px 0;">{section_title}</h3>
+        {goal_rows}
+    </div>"""
+
+
+def _build_standard_goal_card(
+    g: Dict[str, Any],
+    brand_color: str = "#3b82f6",
+    email_mode: bool = False,
+    inline_images: Optional[List[Tuple[str, bytes]]] = None,
+) -> str:
+    """Standard balance/profit/both goal card with progress bar and trend chart."""
+    pct = g.get("progress_pct", 0)
+    bar_color = "#10b981" if g.get("on_track") else "#f59e0b"
+    bar_width = min(pct, 100)
+    currency = g.get("target_currency", "USD")
+    fmt = ".8f" if currency == "BTC" else ",.2f"
+    current = f"{g.get('current_value', 0):{fmt}}"
+    target = f"{g.get('target_value', 0):{fmt}}"
+    prefix = "" if currency == "BTC" else "$"
+    track_label = "On Track" if g.get("on_track") else "Behind"
+    track_color = "#10b981" if g.get("on_track") else "#f59e0b"
+
+    # Trend chart (SVG for web, PNG for email)
+    trend_html = ""
+    trend_data = g.get("trend_data")
+    if trend_data:
+        if email_mode and inline_images is not None:
+            from app.services.reports.report_generator_service.chart_renderer import _render_trend_chart_png
+            png_bytes = _render_trend_chart_png(trend_data, brand_color, currency)
+            if png_bytes:
+                goal_id = g.get("id", id(g))
+                cid = f"goal-chart-{goal_id}"
+                inline_images.append((cid, png_bytes))
+                trend_html = (
+                    '<div style="margin-top: 10px;">'
+                    f'<img src="cid:{cid}" width="660"'
+                    ' style="width:100%;height:auto;display:block;'
+                    'border-radius:6px;" alt="Goal trend chart"/>'
+                    '</div>'
+                )
+        else:
+            trend_html = _build_trend_chart_svg(trend_data, brand_color, currency)
+
+    # Minimap: show full timeline overview when chart doesn't reach target
+    minimap_html = ""
+    chart_settings = g.get("chart_settings", {})
+    if chart_settings.get("show_minimap") and trend_html:
+        try:
+            minimap_html = _build_minimap_svg(
+                full_data_points=chart_settings.get("full_data_points", []),
+                horizon_date=chart_settings.get("horizon_date", ""),
+                target_date=chart_settings["target_date"],
+                brand_color=brand_color,
+                currency=currency,
+            )
+        except (KeyError, ValueError):
+            pass
+
+    return f"""
+        <div style="margin: 0 0 15px 0; padding: 12px; background-color: #1e293b;
+                    border-radius: 8px; border: 1px solid #334155;">
+            <div style="display: flex; justify-content: space-between; align-items: center;
+                        margin: 0 0 8px 0;">
+                <span style="color: #f1f5f9; font-weight: 600; font-size: 14px;">
+                    {g.get('name', '')}</span>
+                <span style="color: {track_color}; font-size: 12px; font-weight: 600;">
+                    {track_label}</span>
+            </div>
+            <div style="background-color: #334155; border-radius: 4px; height: 8px;
+                        overflow: hidden;">
+                <div style="background-color: {bar_color}; width: {bar_width}%;
+                            height: 100%; border-radius: 4px;"></div>
+            </div>
+            <div style="display: flex; justify-content: space-between; margin-top: 6px;">
+                <span style="color: #94a3b8; font-size: 12px;">
+                    {prefix}{current} / {prefix}{target} {currency}</span>
+                <span style="color: #94a3b8; font-size: 12px;">{pct:.1f}%</span>
+            </div>
+            {trend_html}
+            {minimap_html}
+        </div>"""
+
+
+def _build_income_goal_card(g: Dict[str, Any]) -> str:
+    """Income goal card with projection table and deposit advice."""
+    pct = g.get("progress_pct", 0)
+    bar_color = "#10b981" if g.get("on_track") else "#f59e0b"
+    bar_width = min(pct, 100)
+    currency = g.get("target_currency", "USD")
+    fmt = ".8f" if currency == "BTC" else ",.2f"
+    prefix = "" if currency == "BTC" else "$"
+    period = g.get("income_period", "monthly")
+    track_label = "On Track" if g.get("on_track") else "Behind"
+    track_color = "#10b981" if g.get("on_track") else "#f59e0b"
+
+    target = f"{g.get('target_value', 0):{fmt}}"
+    daily = f"{g.get('current_daily_income', 0):{fmt}}"
+    linear = f"{g.get('projected_income_linear', 0):{fmt}}"
+    compound = f"{g.get('projected_income_compound', 0):{fmt}}"
+
+    dep_lin = g.get("deposit_needed_linear")
+    dep_cmp = g.get("deposit_needed_compound")
+    dep_lin_str = f"{prefix}{dep_lin:{fmt}}" if dep_lin is not None else "N/A"
+    dep_cmp_str = f"{prefix}{dep_cmp:{fmt}}" if dep_cmp is not None else "N/A"
+
+    sample = g.get("sample_trades", 0)
+    lookback = g.get("lookback_days_used", 0)
+
+    return f"""
+        <div style="margin: 0 0 15px 0; padding: 12px; background-color: #1e293b;
+                    border-radius: 8px; border: 1px solid #334155;">
+            <div style="display: flex; justify-content: space-between; align-items: center;
+                        margin: 0 0 8px 0;">
+                <span style="color: #f1f5f9; font-weight: 600; font-size: 14px;">
+                    {g.get('name', '')}
+                    <span style="color: #94a3b8; font-weight: 400; font-size: 12px;
+                                 margin-left: 6px;">Income / {period.capitalize()}</span>
+                </span>
+                <span style="color: {track_color}; font-size: 12px; font-weight: 600;">
+                    {track_label}</span>
+            </div>
+            <div style="background-color: #334155; border-radius: 4px; height: 8px;
+                        overflow: hidden; margin-bottom: 10px;">
+                <div style="background-color: {bar_color}; width: {bar_width}%;
+                            height: 100%; border-radius: 4px;"></div>
+            </div>
+            <table style="width: 100%; border-collapse: collapse; font-size: 12px;">
+                <tr>
+                    <td style="padding: 4px 0; color: #94a3b8;">Target</td>
+                    <td style="padding: 4px 0; color: #f1f5f9; text-align: right;">
+                        {prefix}{target} {currency}/{period}</td>
+                </tr>
+                <tr>
+                    <td style="padding: 4px 0; color: #94a3b8;">Daily Avg Income</td>
+                    <td style="padding: 4px 0; color: #f1f5f9; text-align: right;">
+                        {prefix}{daily} {currency}</td>
+                </tr>
+                <tr>
+                    <td style="padding: 4px 0; color: #94a3b8;">Linear Projection</td>
+                    <td style="padding: 4px 0; color: #f1f5f9; text-align: right;">
+                        {prefix}{linear} {currency}/{period}</td>
+                </tr>
+                <tr>
+                    <td style="padding: 4px 0; color: #94a3b8;">Compound Projection</td>
+                    <td style="padding: 4px 0; color: #f1f5f9; text-align: right;">
+                        {prefix}{compound} {currency}/{period}</td>
+                </tr>
+                <tr>
+                    <td style="padding: 4px 0; color: #94a3b8;">Deposit Needed (Linear)</td>
+                    <td style="padding: 4px 0; color: #f1f5f9; text-align: right;">
+                        {dep_lin_str}</td>
+                </tr>
+                <tr>
+                    <td style="padding: 4px 0; color: #94a3b8;">Deposit Needed (Compound)</td>
+                    <td style="padding: 4px 0; color: #f1f5f9; text-align: right;">
+                        {dep_cmp_str}</td>
+                </tr>
+            </table>
+            <p style="color: #64748b; font-size: 11px; margin: 8px 0 0 0;">
+                Based on {sample} trades over {lookback} days</p>
+            <p style="color: #475569; font-size: 10px; font-style: italic; margin: 6px 0 0 0;">
+                Past performance does not guarantee future results. Projections are
+                estimates based on historical data and actual results may vary.</p>
+        </div>"""
+
+
+def _build_comparison_section(data: Dict[str, Any]) -> str:
+    """Period-on-period comparison table."""
+    prior = data.get("prior_period")
+    if not prior:
+        return ""
+
+    period_days = data.get("period_days")
+    trades_label = "Total Trades"
+    if period_days:
+        trades_label += f" (last {period_days}d)"
+
+    rows = [
+        ("Account Value", data.get("account_value_usd", 0),
+         prior.get("account_value_usd", 0), "usd"),
+        ("Period Profit", data.get("period_profit_usd", 0),
+         prior.get("period_profit_usd", 0), "usd"),
+        (trades_label, data.get("total_trades", 0),
+         prior.get("total_trades", 0), "int"),
+        ("Win Rate", data.get("win_rate", 0),
+         prior.get("win_rate", 0), "pct"),
+    ]
+
+    table_rows = ""
+    for label, current, previous, fmt in rows:
+        if fmt == "usd":
+            cur_str = f"${current:,.2f}"
+            prev_str = f"${previous:,.2f}"
+            change = current - previous
+            change_str = f"{'+'if change >= 0 else ''}{change:,.2f}"
+        elif fmt == "int":
+            cur_str = str(int(current))
+            prev_str = str(int(previous))
+            change = current - previous
+            change_str = f"{'+'if change >= 0 else ''}{int(change)}"
+        else:
+            cur_str = f"{current:.1f}%"
+            prev_str = f"{previous:.1f}%"
+            change = current - previous
+            change_str = f"{'+'if change >= 0 else ''}{change:.1f}%"
+
+        change_color = "#10b981" if change >= 0 else "#ef4444"
+
+        table_rows += f"""
+            <tr>
+                <td style="padding: 8px 12px; border-bottom: 1px solid #334155;
+                           color: #94a3b8; font-size: 13px;">{label}</td>
+                <td style="padding: 8px 12px; border-bottom: 1px solid #334155;
+                           color: #f1f5f9; font-size: 13px; text-align: right;">
+                    {cur_str}</td>
+                <td style="padding: 8px 12px; border-bottom: 1px solid #334155;
+                           color: #94a3b8; font-size: 13px; text-align: right;">
+                    {prev_str}</td>
+                <td style="padding: 8px 12px; border-bottom: 1px solid #334155;
+                           color: {change_color}; font-size: 13px; text-align: right;
+                           font-weight: 600;">{change_str}</td>
+            </tr>"""
+
+    return f"""
+    <div style="margin: 25px 0;">
+        <h3 style="color: #94a3b8; font-size: 13px; text-transform: uppercase;
+                   letter-spacing: 1px; margin: 0 0 15px 0;">
+            Period Comparison</h3>
+        <table style="width: 100%; border-collapse: collapse; background-color: #1e293b;
+                      border-radius: 8px; border: 1px solid #334155;">
+            <thead>
+                <tr>
+                    <th style="padding: 10px 12px; text-align: left; color: #64748b;
+                               font-size: 12px; border-bottom: 1px solid #334155;">
+                        Metric</th>
+                    <th style="padding: 10px 12px; text-align: right; color: #64748b;
+                               font-size: 12px; border-bottom: 1px solid #334155;">
+                        Current</th>
+                    <th style="padding: 10px 12px; text-align: right; color: #64748b;
+                               font-size: 12px; border-bottom: 1px solid #334155;">
+                        Previous</th>
+                    <th style="padding: 10px 12px; text-align: right; color: #64748b;
+                               font-size: 12px; border-bottom: 1px solid #334155;">
+                        Change</th>
+                </tr>
+            </thead>
+            <tbody>
+                {table_rows}
+            </tbody>
+        </table>
+    </div>"""

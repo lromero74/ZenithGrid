@@ -1,6 +1,6 @@
 """Check all Coinbase accounts to see what we have"""
 import asyncio
-from app.coinbase_unified_client import CoinbaseClient
+from app.exchange_clients.coinbase_unified_client import CoinbaseClient
 import os
 import json
 

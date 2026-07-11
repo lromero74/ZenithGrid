@@ -18,7 +18,7 @@ from app.database import get_db
 from app.models import Bot, IndicatorLog, User
 from app.bot_routers.schemas import IndicatorLogResponse
 from app.auth.dependencies import get_current_user
-from app.services.account_access import accessible_account_ids
+from app.services.account.account_access import accessible_account_ids
 
 logger = logging.getLogger(__name__)
 router = APIRouter()

@@ -29,7 +29,7 @@ trigger : str
 import logging
 from typing import Any, Dict, List, Optional
 
-from app.indicator_calculator import IndicatorCalculator
+from app.indicators.indicator_calculator import IndicatorCalculator
 from app.strategies import (
     StrategyDefinition,
     StrategyParameter,

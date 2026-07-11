@@ -16,7 +16,7 @@ from sqlalchemy.orm import selectinload
 from app.database import async_session_maker as _default_session_maker
 from app.models import AlertRule, Position, Trade
 from app.models.reporting import AccountValueSnapshot
-from app.services.account_access import owned_account_ids
+from app.services.account.account_access import owned_account_ids
 from app.services.websocket_manager import ws_manager
 from app.strategies.safety_order_calculator import (
     count_deployed_safety_orders,

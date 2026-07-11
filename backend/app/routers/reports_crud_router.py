@@ -29,13 +29,13 @@ from app.models import (
     ReportSchedule,
     User,
 )
-from app.services.account_access import accessible_accounts_filter, manager_accounts_filter
-from app.services.report_access import (
+from app.services.account.account_access import accessible_accounts_filter, manager_accounts_filter
+from app.services.reports.report_access import (
     get_writable_goal,
     get_writable_schedule,
     report_to_dict,
 )
-from app.services.report_ai_service import get_report_ai_provider_options
+from app.services.reports.report_ai_service import get_report_ai_provider_options
 
 logger = logging.getLogger(__name__)
 
@@ -647,7 +647,7 @@ async def create_schedule(
     current_user: User = Depends(require_permission(Perm.REPORTS_WRITE)),
 ) -> dict:
     """Create a new report schedule."""
-    from app.services.report_schedule_service import create_schedule_record
+    from app.services.reports.report_schedule_service import create_schedule_record
     write_uid = await _resolve_write_user_id(db, current_user, body.account_id)
     schedule = await create_schedule_record(db, write_uid, body)
     return _schedule_to_dict(schedule)
@@ -661,7 +661,7 @@ async def update_schedule(
     current_user: User = Depends(require_permission(Perm.REPORTS_WRITE)),
 ) -> dict:
     """Update an existing report schedule."""
-    from app.services.report_schedule_service import update_schedule_record
+    from app.services.reports.report_schedule_service import update_schedule_record
     _schedule, effective_uid = await get_writable_schedule(db, schedule_id, current_user)
     schedule = await update_schedule_record(db, effective_uid, schedule_id, body)
     return _schedule_to_dict(schedule)

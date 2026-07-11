@@ -19,7 +19,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 # ── Imports under test ────────────────────────────────────────────────────────
-from app.services.delisted_pair_monitor import (
+from app.services.monitors.delisted_pair_monitor import (
     TradingPairMonitor,
 )
 
@@ -301,7 +301,7 @@ class TestUnresolvableCoins:
     async def test_check_and_sync_populates_module_cache(self):
         """After check_and_sync_pairs() the module-level _unresolvable_paper_coins set
         must contain RONIN so the paper trading client can skip pricing it."""
-        import app.services.delisted_pair_monitor as monitor_module
+        import app.services.monitors.delisted_pair_monitor as monitor_module
 
         # Reset module cache
         monitor_module._unresolvable_paper_coins.clear()
@@ -365,7 +365,7 @@ class TestPaperClientPricingSkip:
 
     def test_is_known_unresolvable_returns_true_when_in_set(self):
         """_is_known_unresolvable must return True for coins in the module-level set."""
-        import app.services.delisted_pair_monitor as monitor_module
+        import app.services.monitors.delisted_pair_monitor as monitor_module
         from app.exchange_clients.paper_trading_client import PaperTradingClient
 
         monitor_module._unresolvable_paper_coins.clear()
@@ -378,7 +378,7 @@ class TestPaperClientPricingSkip:
 
     def test_is_known_unresolvable_returns_false_when_set_empty(self):
         """When _unresolvable_paper_coins is empty nothing should be flagged."""
-        import app.services.delisted_pair_monitor as monitor_module
+        import app.services.monitors.delisted_pair_monitor as monitor_module
         from app.exchange_clients.paper_trading_client import PaperTradingClient
 
         monitor_module._unresolvable_paper_coins.clear()

@@ -289,6 +289,7 @@ async def cancel_pending_for_bots(
     etc. so ``is_active=False`` does not leave live maker orders on the exchange.
     Also clears position limit-close flags for each bot.
     """
+    # local import: breaks cycle with app.services.exchange_service — do NOT lift to top-level
     from app.services.exchange_service import get_exchange_client_for_account
 
     totals = {"attempted": 0, "cancelled": 0, "failed": 0, "bots": 0, "limit_closes": 0}
