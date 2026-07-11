@@ -12,7 +12,7 @@ from typing import Any, Dict, List, Optional
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.indicator_calculator import IndicatorCalculator
+from app.indicators.indicator_calculator import IndicatorCalculator
 from app.models import OrderHistory, Position, Signal
 from app.trading_engine.position_quote import deployed_quote
 from app.trading_engine.sell_executor import execute_sell
@@ -451,7 +451,7 @@ async def calculate_soft_ceiling(
 
     # 3. Find the largest minimum order size among ALL selected pairs
     # (The 'worst case' coin that dictates our ceiling)
-    from app.order_validation import get_product_minimums
+    from app.services.order_validation import get_product_minimums
     max_min_quote = 0.0
     product_ids = bot.product_ids or [bot.product_id]
 

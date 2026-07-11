@@ -528,7 +528,7 @@ def _wire_event_bus_subscribers() -> None:
         notify_order_filled, notify_position_opened,
         notify_position_closed, notify_bot_started, notify_bot_stopped,
     )
-    from app.scheduler import scheduler as _scheduler
+    from app.monitor.scheduler import scheduler as _scheduler
 
     async def _on_order_filled(payload) -> None:
         """Trigger auto-buy and rebalance monitors immediately after any fill.
@@ -731,7 +731,7 @@ async def startup_event():
     logger.info("Tier 1 monitors started")
 
     # ── APScheduler: Tier 2 & 3 background jobs ───────────────────────────────
-    from app.scheduler import scheduler, register_jobs
+    from app.monitor.scheduler import scheduler, register_jobs
     startup_time = utcnow()
     register_jobs(startup_time)
     scheduler.start()
@@ -787,7 +787,7 @@ async def shutdown_event():
     # ── Stop APScheduler (Tier 2/3 jobs) ─────────────────────────────────────
     if trading_started:
         logger.info("🛑 Stopping APScheduler...")
-        from app.scheduler import scheduler
+        from app.monitor.scheduler import scheduler
         scheduler.shutdown(wait=False)
         logger.info("🛑 APScheduler stopped")
 

@@ -408,7 +408,7 @@ class RebalanceMonitor(SessionMakerMixin):
             # Execution backstop: also honor the product's real exchange minimum.
             # The rebalancer places market orders directly, bypassing the
             # trading-engine validators, so validate the notional here.
-            from app.order_validation import validate_order_size
+            from app.services.order_validation import validate_order_size
             is_valid, err = await validate_order_size(
                 client, product_id, quote_amount=usd_amount
             )

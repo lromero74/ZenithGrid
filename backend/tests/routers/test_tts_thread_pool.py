@@ -142,7 +142,7 @@ class TestTTSExecutorShutdown:
                  patch("app.main.limit_order_monitor_task", None), \
                  patch("app.main.order_reconciliation_monitor_task", None), \
                  patch("app.main.missing_order_detector_task", None), \
-                 patch("app.scheduler.scheduler") as mock_sched, \
+                 patch("app.monitor.scheduler.scheduler") as mock_sched, \
                  patch("app.services.exchange_service.clear_exchange_client_cache"):
                 mock_sm.prepare_shutdown = AsyncMock(
                     return_value={"ready": True, "message": "OK"}

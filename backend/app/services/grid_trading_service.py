@@ -18,7 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.exchange_clients.base import ExchangeClient
 from app.models import Bot, PendingOrder, Position
-from app.order_validation import validate_order_size
+from app.services.order_validation import validate_order_size
 
 logger = logging.getLogger(__name__)
 

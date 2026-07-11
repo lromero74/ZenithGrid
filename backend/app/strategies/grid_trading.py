@@ -758,7 +758,7 @@ class GridTradingStrategy(TradingStrategy):
             Dict with suggested_upper, suggested_lower, reasoning, or None if AI unavailable
         """
         try:
-            from app.ai_service import get_ai_client
+            from app.services.ai_service import get_ai_client
 
             # Get database session and user_id from kwargs
             db = kwargs.get("db")

@@ -1,5 +1,5 @@
 """
-Tests for backend/app/indicator_calculator.py
+Tests for backend/app/indicators/indicator_calculator.py
 
 Covers the IndicatorCalculator class including:
 - calculate_rsi
@@ -15,7 +15,7 @@ Covers the IndicatorCalculator class including:
 
 import pytest
 
-from app.indicator_calculator import IndicatorCalculator
+from app.indicators.indicator_calculator import IndicatorCalculator
 
 
 # ---------------------------------------------------------------------------

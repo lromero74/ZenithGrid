@@ -1,5 +1,5 @@
 """
-Tests for backend/app/coinbase_unified_client.py
+Tests for backend/app/exchange_clients/coinbase_unified_client.py
 
 Covers client initialization (auth detection), rate limiting, and
 delegation to API submodules. All external API calls are mocked.
@@ -11,7 +11,7 @@ import pytest
 from unittest.mock import AsyncMock, patch
 from datetime import datetime
 
-from app.coinbase_unified_client import CoinbaseClient, _MIN_REQUEST_INTERVAL
+from app.exchange_clients.coinbase_unified_client import CoinbaseClient, _MIN_REQUEST_INTERVAL
 
 
 # ---------------------------------------------------------------------------

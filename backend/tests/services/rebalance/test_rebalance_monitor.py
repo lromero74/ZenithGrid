@@ -23,7 +23,7 @@ def _stub_product_minimums():
         "quote_increment": "0.01",
         "base_increment": "0.00000001",
     }
-    with patch("app.order_validation.get_product_minimums", AsyncMock(return_value=fake)):
+    with patch("app.services.order_validation.get_product_minimums", AsyncMock(return_value=fake)):
         yield
 
 
@@ -1819,7 +1819,7 @@ class TestGetMinUsdByCurrency:
 
         tiny = {"quote_min_size": "0.00000001", "base_min_size": "0.00000001",
                 "quote_currency": "USD", "base_currency": "BTC"}
-        with patch("app.order_validation.get_product_minimums", AsyncMock(return_value=tiny)):
+        with patch("app.services.order_validation.get_product_minimums", AsyncMock(return_value=tiny)):
             mins = await get_min_usd_by_currency(AsyncMock())
         assert mins["BTC"] == EXCHANGE_MIN_USD
         assert mins["USD"] == EXCHANGE_MIN_USD
@@ -1831,7 +1831,7 @@ class TestGetMinUsdByCurrency:
 
         big = {"quote_min_size": "3.00", "base_min_size": "0.001",
                "quote_currency": "USD", "base_currency": "BTC"}
-        with patch("app.order_validation.get_product_minimums", AsyncMock(return_value=big)):
+        with patch("app.services.order_validation.get_product_minimums", AsyncMock(return_value=big)):
             mins = await get_min_usd_by_currency(AsyncMock())
         assert mins["BTC"] == 3.0
 
@@ -1840,7 +1840,7 @@ class TestGetMinUsdByCurrency:
         """A lookup failure leaves that currency at the safety floor, not crashing."""
         from app.services.rebalance.rebalance_monitor import get_min_usd_by_currency, EXCHANGE_MIN_USD
 
-        with patch("app.order_validation.get_product_minimums",
+        with patch("app.services.order_validation.get_product_minimums",
                    AsyncMock(side_effect=RuntimeError("boom"))):
             mins = await get_min_usd_by_currency(AsyncMock())
         assert mins["BTC"] == EXCHANGE_MIN_USD

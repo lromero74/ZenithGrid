@@ -25,7 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from fastapi.responses import FileResponse
 
-from app.coinbase_unified_client import CoinbaseClient
+from app.exchange_clients.coinbase_unified_client import CoinbaseClient
 from app.config import settings, AI_PROVIDER_BILLING_URLS
 from app.database import get_db, get_pool_capacity_snapshot
 from app.models import MarketData, Position, Signal, Trade, User

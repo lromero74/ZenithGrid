@@ -58,7 +58,7 @@ class TestGeminiClientWrapperKwargs:
     def test_forward_system_instruction(self):
         """GeminiClientWrapper.GenerativeModel must pass **kwargs to genai."""
         import google.generativeai as genai
-        from app.ai_service import GeminiClientWrapper
+        from app.services.ai_service import GeminiClientWrapper
 
         wrapper = GeminiClientWrapper(api_key="fake-key")
 
@@ -78,7 +78,7 @@ class TestGeminiClientWrapperKwargs:
     def test_forward_no_extra_kwargs(self):
         """Works fine without extra kwargs too."""
         import google.generativeai as genai
-        from app.ai_service import GeminiClientWrapper
+        from app.services.ai_service import GeminiClientWrapper
 
         wrapper = GeminiClientWrapper(api_key="fake-key")
 
@@ -105,7 +105,7 @@ class TestProviderFallback:
         )
         mock_client.GenerativeModel.return_value = mock_model
 
-        with patch("app.ai_service.get_ai_client", new_callable=AsyncMock) as mock_get:
+        with patch("app.services.ai_service.get_ai_client", new_callable=AsyncMock) as mock_get:
             mock_get.return_value = mock_client
 
             result, provider_used = await generate_report_summary(
@@ -141,7 +141,7 @@ class TestProviderFallback:
             return mock_client
 
         with patch(
-            "app.ai_service.get_ai_client",
+            "app.services.ai_service.get_ai_client",
             side_effect=mock_get_client,
         ):
             result, provider_used = await generate_report_summary(
@@ -161,7 +161,7 @@ class TestProviderFallback:
     async def test_all_providers_no_credentials_returns_none(self, mock_db, sample_report_data):
         """When no provider has credentials, returns (None, None)."""
         with patch(
-            "app.ai_service.get_ai_client",
+            "app.services.ai_service.get_ai_client",
             new_callable=AsyncMock,
             side_effect=ValueError("No API key"),
         ):
@@ -186,7 +186,7 @@ class TestProviderFallback:
         )
         mock_client.GenerativeModel.return_value = mock_model
 
-        with patch("app.ai_service.get_ai_client", new_callable=AsyncMock) as mock_get:
+        with patch("app.services.ai_service.get_ai_client", new_callable=AsyncMock) as mock_get:
             mock_get.return_value = mock_client
 
             result, provider_used = await generate_report_summary(
@@ -212,7 +212,7 @@ class TestProviderFallback:
             raise ValueError("No key")
 
         with patch(
-            "app.ai_service.get_ai_client",
+            "app.services.ai_service.get_ai_client",
             side_effect=mock_get_client,
         ):
             await generate_report_summary(
@@ -235,7 +235,7 @@ class TestProviderFallback:
             raise ValueError("No key")
 
         with patch(
-            "app.ai_service.get_ai_client",
+            "app.services.ai_service.get_ai_client",
             side_effect=mock_get_client,
         ):
             await generate_report_summary(

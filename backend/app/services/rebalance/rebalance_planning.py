@@ -184,7 +184,7 @@ async def get_min_usd_by_currency(
     For an ``X-USD`` product the quote currency IS USD, so ``quote_min_size`` is
     already a USD notional. USD itself is held as cash (no market) → the floor.
     """
-    from app.order_validation import get_product_minimums
+    from app.services.order_validation import get_product_minimums
 
     mins = {"USD": EXCHANGE_MIN_USD}
     for currency in currencies:

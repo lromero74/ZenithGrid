@@ -24,7 +24,7 @@ from app.utils.timeutil import utcnow
 from app.services.pnl_service import fee_adjusted_tp_floor
 from typing import Any, Dict, List, Optional, Tuple
 
-from app.indicator_calculator import IndicatorCalculator
+from app.indicators.indicator_calculator import IndicatorCalculator
 from app.indicators import (
     AISpotOpinionEvaluator,
     BullFlagIndicatorEvaluator,
@@ -32,7 +32,7 @@ from app.indicators import (
     QFLIndicatorEvaluator,
     FearGreedIndicatorEvaluator,
 )
-from app.phase_conditions import PhaseConditionEvaluator
+from app.indicators.phase_conditions import PhaseConditionEvaluator
 from app.strategies import (
     StrategyDefinition,
     StrategyParameter,

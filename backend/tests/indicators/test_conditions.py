@@ -1,5 +1,5 @@
 """
-Tests for backend/app/conditions.py
+Tests for backend/app/indicators/conditions.py
 
 Covers the ConditionEvaluator, Condition, ConditionGroup models,
 and the _get_indicator_value helper across all indicator types.
@@ -8,7 +8,7 @@ and the _get_indicator_value helper across all indicator types.
 import pytest
 from unittest.mock import MagicMock
 
-from app.conditions import (
+from app.indicators.conditions import (
     ComparisonOperator,
     Condition,
     ConditionGroup,

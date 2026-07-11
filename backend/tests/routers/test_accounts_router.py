@@ -1307,7 +1307,8 @@ class TestRebalanceStatus:
             "BTC-USD": 50000.0, "ETH-USD": 3000.0, "USDC-USD": 1.0,
             "SOL-USD": 200.0,
         })
-        with patch("app.services.rebalance.rebalance_service.get_public_prices", new_callable=AsyncMock) as mock_prices, \
+        with patch("app.services.rebalance.rebalance_service.get_public_prices",
+                   new_callable=AsyncMock) as mock_prices, \
              patch("app.coinbase_api.public_market_data.list_products", new_callable=AsyncMock, return_value=bulk):
             mock_prices.return_value = {"BTC-USD": 50000.0, "ETH-USD": 3000.0, "USDC-USD": 1.0}
 
@@ -1360,7 +1361,8 @@ class TestRebalanceStatus:
             "BTC-USD": 50000.0, "ETH-USD": 3000.0, "USDC-USD": 1.0,
             "RUNE-BTC": 0.000030,
         })
-        with patch("app.services.rebalance.rebalance_service.get_public_prices", new_callable=AsyncMock) as mock_prices, \
+        with patch("app.services.rebalance.rebalance_service.get_public_prices",
+                   new_callable=AsyncMock) as mock_prices, \
              patch("app.coinbase_api.public_market_data.list_products", new_callable=AsyncMock, return_value=bulk):
             mock_prices.return_value = {"BTC-USD": 50000.0, "ETH-USD": 3000.0, "USDC-USD": 1.0}
 

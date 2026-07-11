@@ -16,7 +16,7 @@ from sqlalchemy import select
 from app.config import settings
 from app.database import async_session_maker as _default_session_maker, init_db
 from app.models import Account, BlacklistedCoin
-from app.coinbase_unified_client import CoinbaseClient
+from app.exchange_clients.coinbase_unified_client import CoinbaseClient
 from app.encryption import decrypt_value, is_encrypted
 from app.exchange_clients.factory import create_exchange_client, ExchangeClientConfig, CoinbaseCredentials
 

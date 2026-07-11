@@ -12,7 +12,7 @@ Example: (RSI < 30 AND MACD > 0) OR (BB% < 20) AND NOT (price_change > 5)
 import logging
 from typing import Any, Dict, List, Optional, Union
 
-from app.indicator_calculator import IndicatorCalculator
+from app.indicators.indicator_calculator import IndicatorCalculator
 
 logger = logging.getLogger(__name__)
 

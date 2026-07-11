@@ -6,7 +6,7 @@ based on configuration. Uses mocks for all exchange client constructors
 to avoid importing real exchange libraries or hitting real APIs.
 
 Note: The factory uses lazy imports inside function bodies, so we must
-patch the source modules (e.g., app.coinbase_unified_client.CoinbaseClient)
+patch the source modules (e.g., app.exchange_clients.coinbase_unified_client.CoinbaseClient)
 rather than app.exchange_clients.factory.CoinbaseClient.
 """
 
@@ -33,7 +33,7 @@ class TestCreateExchangeClient:
     """Tests for create_exchange_client()"""
 
     @patch("app.exchange_clients.coinbase_adapter.CoinbaseAdapter")
-    @patch("app.coinbase_unified_client.CoinbaseClient")
+    @patch("app.exchange_clients.coinbase_unified_client.CoinbaseClient")
     def test_coinbase_client_with_valid_creds(self, mock_cb_client, mock_cb_adapter):
         """Happy path: creates Coinbase client with valid credentials."""
         mock_cb_client.return_value = MagicMock()
@@ -174,7 +174,7 @@ class TestCreateExchangeClient:
             create_exchange_client(ExchangeClientConfig(exchange_type="forex"))
 
     @patch("app.exchange_clients.coinbase_adapter.CoinbaseAdapter")
-    @patch("app.coinbase_unified_client.CoinbaseClient")
+    @patch("app.exchange_clients.coinbase_unified_client.CoinbaseClient")
     def test_default_exchange_name_is_coinbase(self, mock_cb_client, mock_cb_adapter):
         """Edge case: default exchange_name is 'coinbase' for CEX."""
         mock_cb_client.return_value = MagicMock()
@@ -189,7 +189,7 @@ class TestCreateExchangeClient:
         mock_cb_client.assert_called_once()
 
     @patch("app.exchange_clients.coinbase_adapter.CoinbaseAdapter")
-    @patch("app.coinbase_unified_client.CoinbaseClient")
+    @patch("app.exchange_clients.coinbase_unified_client.CoinbaseClient")
     def test_account_id_passed_to_coinbase(self, mock_cb_client, mock_cb_adapter):
         """Happy path: account_id is forwarded to CoinbaseClient."""
         mock_cb_client.return_value = MagicMock()
@@ -219,7 +219,7 @@ class TestCreateExchangeClientFromBotConfig:
     """Tests for create_exchange_client_from_bot_config()"""
 
     @patch("app.exchange_clients.coinbase_adapter.CoinbaseAdapter")
-    @patch("app.coinbase_unified_client.CoinbaseClient")
+    @patch("app.exchange_clients.coinbase_unified_client.CoinbaseClient")
     def test_coinbase_bot_config(self, mock_cb_client, mock_cb_adapter):
         """Happy path: creates Coinbase client from bot config dict."""
         mock_cb_client.return_value = MagicMock()
@@ -277,7 +277,7 @@ class TestCreateExchangeClientFromBotConfig:
             create_exchange_client_from_bot_config(config)
 
     @patch("app.exchange_clients.coinbase_adapter.CoinbaseAdapter")
-    @patch("app.coinbase_unified_client.CoinbaseClient")
+    @patch("app.exchange_clients.coinbase_unified_client.CoinbaseClient")
     def test_defaults_to_cex_coinbase(self, mock_cb_client, mock_cb_adapter):
         """Edge case: missing exchange_type defaults to 'cex', missing exchange_name defaults to 'coinbase'."""
         mock_cb_client.return_value = MagicMock()

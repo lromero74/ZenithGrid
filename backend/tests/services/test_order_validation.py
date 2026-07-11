@@ -1,12 +1,12 @@
-"""Tests for app/order_validation.py"""
+"""Tests for app/services/order_validation.py"""
 
 import json
 
 import pytest
 from unittest.mock import AsyncMock, patch
 
-import app.order_validation as order_validation
-from app.order_validation import validate_order_size, calculate_minimum_budget_percentage
+import app.services.order_validation as order_validation
+from app.services.order_validation import validate_order_size, calculate_minimum_budget_percentage
 
 
 @pytest.fixture(autouse=True)
@@ -59,7 +59,7 @@ class TestValidateOrderSize:
     @pytest.mark.asyncio
     async def test_valid_quote_amount(self):
         exchange = AsyncMock()
-        with patch("app.order_validation.get_product_minimums", new_callable=AsyncMock) as mock_min:
+        with patch("app.services.order_validation.get_product_minimums", new_callable=AsyncMock) as mock_min:
             mock_min.return_value = {
                 "quote_min_size": "0.0001",
                 "base_min_size": "0.00000001",
@@ -75,7 +75,7 @@ class TestValidateOrderSize:
     @pytest.mark.asyncio
     async def test_quote_below_minimum_fails(self):
         exchange = AsyncMock()
-        with patch("app.order_validation.get_product_minimums", new_callable=AsyncMock) as mock_min:
+        with patch("app.services.order_validation.get_product_minimums", new_callable=AsyncMock) as mock_min:
             mock_min.return_value = {
                 "quote_min_size": "0.0001",
                 "base_min_size": "0.00000001",
@@ -91,7 +91,7 @@ class TestValidateOrderSize:
     @pytest.mark.asyncio
     async def test_valid_base_amount(self):
         exchange = AsyncMock()
-        with patch("app.order_validation.get_product_minimums", new_callable=AsyncMock) as mock_min:
+        with patch("app.services.order_validation.get_product_minimums", new_callable=AsyncMock) as mock_min:
             mock_min.return_value = {
                 "quote_min_size": "1.00",
                 "base_min_size": "0.001",
@@ -106,7 +106,7 @@ class TestValidateOrderSize:
     @pytest.mark.asyncio
     async def test_base_below_minimum_fails(self):
         exchange = AsyncMock()
-        with patch("app.order_validation.get_product_minimums", new_callable=AsyncMock) as mock_min:
+        with patch("app.services.order_validation.get_product_minimums", new_callable=AsyncMock) as mock_min:
             mock_min.return_value = {
                 "quote_min_size": "1.00",
                 "base_min_size": "0.001",
@@ -122,7 +122,7 @@ class TestValidateOrderSize:
     @pytest.mark.asyncio
     async def test_no_amounts_provided_passes(self):
         exchange = AsyncMock()
-        with patch("app.order_validation.get_product_minimums", new_callable=AsyncMock) as mock_min:
+        with patch("app.services.order_validation.get_product_minimums", new_callable=AsyncMock) as mock_min:
             mock_min.return_value = {
                 "quote_min_size": "0.0001",
                 "base_min_size": "0.00000001",
@@ -143,7 +143,7 @@ class TestCalculateMinimumBudgetPercentage:
     @pytest.mark.asyncio
     async def test_calculates_min_percentage(self):
         exchange = AsyncMock()
-        with patch("app.order_validation.get_product_minimums", new_callable=AsyncMock) as mock_min:
+        with patch("app.services.order_validation.get_product_minimums", new_callable=AsyncMock) as mock_min:
             mock_min.return_value = {
                 "quote_min_size": "0.0001",
                 "base_min_size": "0.00000001",
@@ -185,7 +185,7 @@ class TestGetProductMinimumsReal:
     @pytest.mark.asyncio
     async def test_happy_path_quote_currency_id_used(self):
         """Happy path: exchange returns product with quote_currency_id -> used in minimums."""
-        from app.order_validation import get_product_minimums
+        from app.services.order_validation import get_product_minimums
         from app.cache import api_cache
 
         # Clear cache so the function actually hits the exchange
@@ -214,7 +214,7 @@ class TestGetProductMinimumsReal:
     @pytest.mark.asyncio
     async def test_fallback_when_exchange_raises_exception(self):
         """Fallback path: exchange raises exception -> uses DEFAULT_MINIMUMS with product_id split."""
-        from app.order_validation import get_product_minimums
+        from app.services.order_validation import get_product_minimums
         from app.cache import api_cache
 
         await api_cache.delete("product_minimums_ETH-USD")
@@ -234,7 +234,7 @@ class TestGetProductMinimumsReal:
     @pytest.mark.asyncio
     async def test_fallback_quote_currency_when_no_id_field(self):
         """Edge case: product has quote_currency but NOT quote_currency_id -> falls back."""
-        from app.order_validation import get_product_minimums
+        from app.services.order_validation import get_product_minimums
         from app.cache import api_cache
 
         await api_cache.delete("product_minimums_SOL-USDT")
@@ -261,7 +261,7 @@ class TestGetProductMinimumsReal:
     @pytest.mark.asyncio
     async def test_fallback_uses_default_btc_for_unknown_quote(self):
         """Edge case: exception path with unknown quote currency uses BTC defaults."""
-        from app.order_validation import get_product_minimums
+        from app.services.order_validation import get_product_minimums
         from app.cache import api_cache
 
         await api_cache.delete("product_minimums_XYZ-EUR")

@@ -832,7 +832,7 @@ class TestGetAiRangeSuggestions:
 """)
 
         with patch(
-            "app.ai_service.get_ai_client",
+            "app.services.ai_service.get_ai_client",
             new_callable=AsyncMock,
             return_value=mock_ai_client,
         ):
@@ -864,7 +864,7 @@ class TestGetAiRangeSuggestions:
 """)
 
         with patch(
-            "app.ai_service.get_ai_client",
+            "app.services.ai_service.get_ai_client",
             new_callable=AsyncMock,
             return_value=mock_ai_client,
         ):
@@ -917,7 +917,7 @@ class TestGetAiRangeSuggestions:
         strategy = _make_strategy()
 
         with patch(
-            "app.ai_service.get_ai_client",
+            "app.services.ai_service.get_ai_client",
             new_callable=AsyncMock,
             side_effect=Exception("AI service down"),
         ):
@@ -945,7 +945,7 @@ class TestGetAiRangeSuggestions:
         )
 
         with patch(
-            "app.ai_service.get_ai_client",
+            "app.services.ai_service.get_ai_client",
             new_callable=AsyncMock,
             return_value=mock_ai_client,
         ):

@@ -1,5 +1,5 @@
 """
-Tests for backend/app/trading_engine_v2.py
+Tests for backend/app/trading_engine/trading_engine_v2.py
 
 StrategyTradingEngine is a wrapper that delegates to focused trading engine
 modules (position_manager, order_logger, buy_executor, sell_executor,
@@ -9,7 +9,7 @@ signal_processor). Tests verify correct initialization and delegation.
 import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from app.trading_engine_v2 import StrategyTradingEngine
+from app.trading_engine.trading_engine_v2 import StrategyTradingEngine
 from app.trading_client import TradingClient
 from app.trading_engine import signal_processor
 from app.trading_engine.order_logger import OrderLogEntry
@@ -129,7 +129,7 @@ class TestSaveAiLog:
     """Tests for StrategyTradingEngine.save_ai_log()"""
 
     @pytest.mark.asyncio
-    @patch("app.trading_engine_v2.order_logger")
+    @patch("app.trading_engine.trading_engine_v2.order_logger")
     async def test_save_ai_log_delegates_correctly(self, mock_logger_mod, engine):
         """Happy path: save_ai_log delegates to order_logger module."""
         mock_logger_mod.save_ai_log = AsyncMock()
@@ -144,7 +144,7 @@ class TestSaveAiLog:
         )
 
     @pytest.mark.asyncio
-    @patch("app.trading_engine_v2.order_logger")
+    @patch("app.trading_engine.trading_engine_v2.order_logger")
     async def test_save_ai_log_with_none_position(self, mock_logger_mod, engine):
         """Edge case: position can be None (no active position)."""
         mock_logger_mod.save_ai_log = AsyncMock()
@@ -166,7 +166,7 @@ class TestGetActivePosition:
     """Tests for StrategyTradingEngine.get_active_position()"""
 
     @pytest.mark.asyncio
-    @patch("app.trading_engine_v2.position_manager")
+    @patch("app.trading_engine.trading_engine_v2.position_manager")
     async def test_get_active_position_delegates(self, mock_pm, engine):
         """Happy path: delegates to position_manager and returns result."""
         mock_position = MagicMock()
@@ -178,7 +178,7 @@ class TestGetActivePosition:
         mock_pm.get_active_position.assert_awaited_once_with(engine.db, engine.bot, engine.product_id)
 
     @pytest.mark.asyncio
-    @patch("app.trading_engine_v2.position_manager")
+    @patch("app.trading_engine.trading_engine_v2.position_manager")
     async def test_get_active_position_returns_none(self, mock_pm, engine):
         """Edge case: no active position returns None."""
         mock_pm.get_active_position = AsyncMock(return_value=None)
@@ -196,7 +196,7 @@ class TestGetOpenPositionsCount:
     """Tests for StrategyTradingEngine.get_open_positions_count()"""
 
     @pytest.mark.asyncio
-    @patch("app.trading_engine_v2.position_manager")
+    @patch("app.trading_engine.trading_engine_v2.position_manager")
     async def test_get_open_positions_count_delegates(self, mock_pm, engine):
         """Happy path: returns count from position_manager."""
         mock_pm.get_open_positions_count = AsyncMock(return_value=3)
@@ -207,7 +207,7 @@ class TestGetOpenPositionsCount:
         mock_pm.get_open_positions_count.assert_awaited_once_with(engine.db, engine.bot)
 
     @pytest.mark.asyncio
-    @patch("app.trading_engine_v2.position_manager")
+    @patch("app.trading_engine.trading_engine_v2.position_manager")
     async def test_get_open_positions_count_zero(self, mock_pm, engine):
         """Edge case: zero open positions."""
         mock_pm.get_open_positions_count = AsyncMock(return_value=0)
@@ -225,7 +225,7 @@ class TestCreatePosition:
     """Tests for StrategyTradingEngine.create_position()"""
 
     @pytest.mark.asyncio
-    @patch("app.trading_engine_v2.position_manager")
+    @patch("app.trading_engine.trading_engine_v2.position_manager")
     async def test_create_position_delegates(self, mock_pm, engine):
         """Happy path: creates position via position_manager."""
         mock_pos = MagicMock()
@@ -240,7 +240,7 @@ class TestCreatePosition:
         )
 
     @pytest.mark.asyncio
-    @patch("app.trading_engine_v2.position_manager")
+    @patch("app.trading_engine.trading_engine_v2.position_manager")
     async def test_create_position_with_pattern_data(self, mock_pm, engine):
         """Edge case: pattern_data is forwarded correctly."""
         mock_pm.create_position = AsyncMock(return_value=MagicMock())
@@ -261,7 +261,7 @@ class TestLogOrderToHistory:
     """Tests for StrategyTradingEngine.log_order_to_history()"""
 
     @pytest.mark.asyncio
-    @patch("app.trading_engine_v2.order_logger")
+    @patch("app.trading_engine.trading_engine_v2.order_logger")
     async def test_log_order_to_history_delegates(self, mock_ol, engine):
         """Happy path: log_order_to_history delegates all args via OrderLogEntry."""
         mock_ol.log_order_to_history = AsyncMock()
@@ -293,7 +293,7 @@ class TestLogOrderToHistory:
         assert entry.status == "filled"
 
     @pytest.mark.asyncio
-    @patch("app.trading_engine_v2.order_logger")
+    @patch("app.trading_engine.trading_engine_v2.order_logger")
     async def test_log_order_to_history_with_kwargs(self, mock_ol, engine):
         """Edge case: extra kwargs are forwarded into OrderLogEntry."""
         mock_ol.log_order_to_history = AsyncMock()
@@ -324,7 +324,7 @@ class TestExecuteBuy:
     """Tests for StrategyTradingEngine.execute_buy()"""
 
     @pytest.mark.asyncio
-    @patch("app.trading_engine_v2.buy_executor")
+    @patch("app.trading_engine.trading_engine_v2.buy_executor")
     async def test_execute_buy_delegates(self, mock_be, engine):
         """Happy path: execute_buy delegates to buy_executor module."""
         mock_trade = MagicMock()
@@ -348,7 +348,7 @@ class TestExecuteBuy:
         )
 
     @pytest.mark.asyncio
-    @patch("app.trading_engine_v2.buy_executor")
+    @patch("app.trading_engine.trading_engine_v2.buy_executor")
     async def test_execute_buy_with_signal_data(self, mock_be, engine):
         """Edge case: signal_data and commit_on_error are forwarded."""
         mock_be.execute_buy = AsyncMock(return_value=None)
@@ -377,7 +377,7 @@ class TestExecuteLimitBuy:
     """Tests for StrategyTradingEngine.execute_limit_buy()"""
 
     @pytest.mark.asyncio
-    @patch("app.trading_engine_v2.buy_executor")
+    @patch("app.trading_engine.trading_engine_v2.buy_executor")
     async def test_execute_limit_buy_delegates(self, mock_be, engine):
         """Happy path: execute_limit_buy delegates to buy_executor module."""
         mock_pending = MagicMock()
@@ -403,7 +403,7 @@ class TestExecuteSell:
     """Tests for StrategyTradingEngine.execute_sell()"""
 
     @pytest.mark.asyncio
-    @patch("app.trading_engine_v2.sell_executor")
+    @patch("app.trading_engine.trading_engine_v2.sell_executor")
     async def test_execute_sell_delegates(self, mock_se, engine):
         """Happy path: execute_sell delegates and returns tuple."""
         mock_trade = MagicMock()
@@ -418,7 +418,7 @@ class TestExecuteSell:
         mock_se.execute_sell.assert_awaited_once()
 
     @pytest.mark.asyncio
-    @patch("app.trading_engine_v2.sell_executor")
+    @patch("app.trading_engine.trading_engine_v2.sell_executor")
     async def test_execute_sell_with_signal_data(self, mock_se, engine):
         """Edge case: signal_data is forwarded."""
         mock_se.execute_sell = AsyncMock(return_value=(None, 0.0, 0.0))
@@ -443,7 +443,7 @@ class TestExecuteLimitSell:
     """Tests for StrategyTradingEngine.execute_limit_sell()"""
 
     @pytest.mark.asyncio
-    @patch("app.trading_engine_v2.sell_executor_limit")
+    @patch("app.trading_engine.trading_engine_v2.sell_executor_limit")
     async def test_execute_limit_sell_delegates(self, mock_se, engine):
         """Happy path: execute_limit_sell delegates to sell_executor_limit module."""
         mock_pending = MagicMock()
@@ -468,7 +468,7 @@ class TestProcessSignal:
     """Tests for StrategyTradingEngine.process_signal()"""
 
     @pytest.mark.asyncio
-    @patch("app.trading_engine_v2.signal_processor")
+    @patch("app.trading_engine.trading_engine_v2.signal_processor")
     async def test_process_signal_delegates(self, mock_sp, engine):
         """Happy path: process_signal delegates to signal_processor module."""
         mock_sp.process_signal = AsyncMock(return_value={"action": "hold"})
@@ -481,7 +481,7 @@ class TestProcessSignal:
         mock_sp.process_signal.assert_awaited_once()
 
     @pytest.mark.asyncio
-    @patch("app.trading_engine_v2.signal_processor")
+    @patch("app.trading_engine.trading_engine_v2.signal_processor")
     async def test_process_signal_with_pre_analyzed(self, mock_sp, engine):
         """Edge case: pre_analyzed_signal is forwarded."""
         mock_sp.process_signal = AsyncMock(return_value={"action": "buy"})
@@ -498,7 +498,7 @@ class TestProcessSignal:
         assert call_args[8] == pre_analyzed  # pre_analyzed_signal
 
     @pytest.mark.asyncio
-    @patch("app.trading_engine_v2.signal_processor")
+    @patch("app.trading_engine.trading_engine_v2.signal_processor")
     async def test_process_signal_with_position_override(self, mock_sp, engine):
         """Edge case: position_override is forwarded when provided."""
         mock_sp.process_signal = AsyncMock(return_value={"action": "sell"})
@@ -515,7 +515,7 @@ class TestProcessSignal:
         assert call_kwargs["position_override"] is mock_pos
 
     @pytest.mark.asyncio
-    @patch("app.trading_engine_v2.signal_processor")
+    @patch("app.trading_engine.trading_engine_v2.signal_processor")
     async def test_process_signal_with_candles_by_timeframe(self, mock_sp, engine):
         """Edge case: candles_by_timeframe dict is forwarded."""
         mock_sp.process_signal = AsyncMock(return_value={"action": "hold"})
@@ -544,7 +544,7 @@ class TestErrorPropagation:
     """Tests verifying errors from delegate modules propagate through the engine."""
 
     @pytest.mark.asyncio
-    @patch("app.trading_engine_v2.order_logger")
+    @patch("app.trading_engine.trading_engine_v2.order_logger")
     async def test_save_ai_log_error_propagates(self, mock_ol, engine):
         """Failure: DB error from save_ai_log propagates."""
         mock_ol.save_ai_log = AsyncMock(side_effect=RuntimeError("DB write failed"))
@@ -552,7 +552,7 @@ class TestErrorPropagation:
             await engine.save_ai_log({"action": "buy"}, "buy", 50000.0, None)
 
     @pytest.mark.asyncio
-    @patch("app.trading_engine_v2.position_manager")
+    @patch("app.trading_engine.trading_engine_v2.position_manager")
     async def test_get_active_position_error_propagates(self, mock_pm, engine):
         """Failure: DB error from get_active_position propagates."""
         mock_pm.get_active_position = AsyncMock(
@@ -562,7 +562,7 @@ class TestErrorPropagation:
             await engine.get_active_position()
 
     @pytest.mark.asyncio
-    @patch("app.trading_engine_v2.position_manager")
+    @patch("app.trading_engine.trading_engine_v2.position_manager")
     async def test_get_open_positions_count_error_propagates(self, mock_pm, engine):
         """Failure: DB error from get_open_positions_count propagates."""
         mock_pm.get_open_positions_count = AsyncMock(
@@ -572,7 +572,7 @@ class TestErrorPropagation:
             await engine.get_open_positions_count()
 
     @pytest.mark.asyncio
-    @patch("app.trading_engine_v2.position_manager")
+    @patch("app.trading_engine.trading_engine_v2.position_manager")
     async def test_create_position_error_propagates(self, mock_pm, engine):
         """Failure: error from create_position propagates."""
         mock_pm.create_position = AsyncMock(
@@ -582,7 +582,7 @@ class TestErrorPropagation:
             await engine.create_position(quote_balance=1.0, quote_amount=-0.1)
 
     @pytest.mark.asyncio
-    @patch("app.trading_engine_v2.order_logger")
+    @patch("app.trading_engine.trading_engine_v2.order_logger")
     async def test_log_order_to_history_error_propagates(self, mock_ol, engine):
         """Failure: error from log_order_to_history propagates."""
         mock_ol.log_order_to_history = AsyncMock(
@@ -596,7 +596,7 @@ class TestErrorPropagation:
             )
 
     @pytest.mark.asyncio
-    @patch("app.trading_engine_v2.buy_executor")
+    @patch("app.trading_engine.trading_engine_v2.buy_executor")
     async def test_execute_buy_error_propagates(self, mock_be, engine):
         """Failure: exchange error from execute_buy propagates."""
         mock_be.execute_buy = AsyncMock(
@@ -609,7 +609,7 @@ class TestErrorPropagation:
             )
 
     @pytest.mark.asyncio
-    @patch("app.trading_engine_v2.buy_executor")
+    @patch("app.trading_engine.trading_engine_v2.buy_executor")
     async def test_execute_limit_buy_error_propagates(self, mock_be, engine):
         """Failure: exchange error from execute_limit_buy propagates."""
         mock_be.execute_limit_buy = AsyncMock(
@@ -622,7 +622,7 @@ class TestErrorPropagation:
             )
 
     @pytest.mark.asyncio
-    @patch("app.trading_engine_v2.sell_executor")
+    @patch("app.trading_engine.trading_engine_v2.sell_executor")
     async def test_execute_sell_error_propagates(self, mock_se, engine):
         """Failure: exchange error from execute_sell propagates."""
         mock_se.execute_sell = AsyncMock(
@@ -634,7 +634,7 @@ class TestErrorPropagation:
             )
 
     @pytest.mark.asyncio
-    @patch("app.trading_engine_v2.sell_executor_limit")
+    @patch("app.trading_engine.trading_engine_v2.sell_executor_limit")
     async def test_execute_limit_sell_error_propagates(self, mock_se, engine):
         """Failure: exchange error from execute_limit_sell propagates."""
         mock_se.execute_limit_sell = AsyncMock(
@@ -646,7 +646,7 @@ class TestErrorPropagation:
             )
 
     @pytest.mark.asyncio
-    @patch("app.trading_engine_v2.signal_processor")
+    @patch("app.trading_engine.trading_engine_v2.signal_processor")
     async def test_process_signal_error_propagates(self, mock_sp, engine):
         """Failure: error from signal_processor propagates."""
         mock_sp.process_signal = AsyncMock(
@@ -666,7 +666,7 @@ class TestAdditionalDelegationEdgeCases:
     """Additional edge case tests for delegation methods."""
 
     @pytest.mark.asyncio
-    @patch("app.trading_engine_v2.buy_executor")
+    @patch("app.trading_engine.trading_engine_v2.buy_executor")
     async def test_execute_limit_buy_with_signal_data(self, mock_be, engine):
         """Edge case: signal_data is forwarded to execute_limit_buy."""
         mock_pending = MagicMock()
@@ -683,7 +683,7 @@ class TestAdditionalDelegationEdgeCases:
         assert call_args[9] == signal  # signal_data is 10th positional arg
 
     @pytest.mark.asyncio
-    @patch("app.trading_engine_v2.sell_executor_limit")
+    @patch("app.trading_engine.trading_engine_v2.sell_executor_limit")
     async def test_execute_limit_sell_with_signal_data(self, mock_se, engine):
         """Edge case: signal_data is forwarded to execute_limit_sell."""
         mock_pending = MagicMock()
@@ -700,7 +700,7 @@ class TestAdditionalDelegationEdgeCases:
         assert call_args[8] == signal  # signal_data is 9th positional arg
 
     @pytest.mark.asyncio
-    @patch("app.trading_engine_v2.buy_executor")
+    @patch("app.trading_engine.trading_engine_v2.buy_executor")
     async def test_execute_buy_returns_none_for_limit_order(self, mock_be, engine):
         """Edge case: execute_buy can return None (when limit order placed)."""
         mock_be.execute_buy = AsyncMock(return_value=None)
@@ -713,7 +713,7 @@ class TestAdditionalDelegationEdgeCases:
         assert result is None
 
     @pytest.mark.asyncio
-    @patch("app.trading_engine_v2.sell_executor")
+    @patch("app.trading_engine.trading_engine_v2.sell_executor")
     async def test_execute_sell_returns_none_tuple_for_limit(self, mock_se, engine):
         """Edge case: execute_sell returns (None, 0.0, 0.0) when limit placed."""
         mock_se.execute_sell = AsyncMock(return_value=(None, 0.0, 0.0))

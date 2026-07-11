@@ -147,7 +147,7 @@ async def generate_report_summary(
     any_client_obtained = False
     for prov in providers_to_try:
         try:
-            from app.ai_service import get_ai_client
+            from app.services.ai_service import get_ai_client
             client = await get_ai_client(
                 provider=_client_provider_name(prov),
                 user_id=user_id,

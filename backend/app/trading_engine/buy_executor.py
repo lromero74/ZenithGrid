@@ -18,7 +18,7 @@ from app.trading_engine.execution_mode import (
     resolve_execution_type,
 )
 from app.models import Bot, PendingOrder, Position, Trade
-from app.order_validation import validate_order_size
+from app.services.order_validation import validate_order_size
 from app.services.exchange_paper import exchange_is_paper
 from app.services.shutdown_manager import shutdown_manager
 from app.trading_engine.cancel_safe import buy_budget_exhausted, run_order_finalize

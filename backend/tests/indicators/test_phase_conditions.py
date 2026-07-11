@@ -1,5 +1,5 @@
 """
-Tests for backend/app/phase_conditions.py
+Tests for backend/app/indicators/phase_conditions.py
 
 Covers the PhaseConditionEvaluator class including:
 - evaluate_expression (both grouped and legacy formats)
@@ -18,8 +18,8 @@ Covers the PhaseConditionEvaluator class including:
 
 import pytest
 
-from app.phase_conditions import PhaseConditionEvaluator
-from app.indicator_calculator import IndicatorCalculator
+from app.indicators.phase_conditions import PhaseConditionEvaluator
+from app.indicators.indicator_calculator import IndicatorCalculator
 
 
 # ---------------------------------------------------------------------------
