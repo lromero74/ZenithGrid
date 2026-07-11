@@ -276,7 +276,14 @@ async def _load_positions_and_feed_gate(runner, db: AsyncSession, bot: Bot):
 
 def _apply_fair_pair_slice(runner, bot: Bot, trading_pairs, pairs_with_positions):
     """Cap new-entry pairs per cycle so large bots can't starve others."""
-    if len(trading_pairs) <= BOT_PAIR_SLICE_MAX:
+    original_pair_count = len(trading_pairs)
+    if original_pair_count <= BOT_PAIR_SLICE_MAX:
+        runner._record_monitor_cycle_metrics(
+            pairs_requested=original_pair_count,
+            pairs_processed=original_pair_count,
+            pairs_deferred=0,
+            open_position_pairs=len([p for p in trading_pairs if p in pairs_with_positions]),
+        )
         return trading_pairs
 
     configured_slice = (bot.strategy_config or {}).get("max_new_pairs_per_cycle")
@@ -297,19 +304,25 @@ def _apply_fair_pair_slice(runner, bot: Bot, trading_pairs, pairs_with_positions
             config,
             ["base_order_conditions", "safety_order_conditions", "take_profit_conditions"],
         )
+        pair_concurrency = max(1, getattr(runner, "_pair_concurrency", 1))
         if has_explicit_timeframes and any(tf in {"ONE_MINUTE", "THREE_MINUTE"} for tf in timeframes):
-            max_new_pairs = max(BOT_PAIR_SLICE_MAX, 12)
+            max_new_pairs = max(BOT_PAIR_SLICE_MAX, min(24, pair_concurrency * 4))
         elif has_explicit_timeframes and any(tf in {"FIVE_MINUTE", "TEN_MINUTE"} for tf in timeframes):
-            max_new_pairs = max(BOT_PAIR_SLICE_MAX, 10)
+            max_new_pairs = max(BOT_PAIR_SLICE_MAX, min(18, pair_concurrency * 3))
         elif has_explicit_timeframes and bot_check_interval <= 900:
-            max_new_pairs = max(BOT_PAIR_SLICE_MAX, 8)
+            max_new_pairs = max(BOT_PAIR_SLICE_MAX, min(12, pair_concurrency * 2))
         else:
             max_new_pairs = BOT_PAIR_SLICE_MAX
 
     if len(trading_pairs) <= max_new_pairs:
+        runner._record_monitor_cycle_metrics(
+            pairs_requested=original_pair_count,
+            pairs_processed=len(trading_pairs),
+            pairs_deferred=0,
+            open_position_pairs=len([p for p in trading_pairs if p in pairs_with_positions]),
+        )
         return trading_pairs
 
-    original_pair_count = len(trading_pairs)
     trading_pairs, slice_meta = runner._slice_new_entry_pairs(
         bot_id=bot.id,
         trading_pairs=trading_pairs,
@@ -328,7 +341,13 @@ def _apply_fair_pair_slice(runner, bot: Bot, trading_pairs, pairs_with_positions
             slice_meta["new_pairs_processed"],
             slice_meta["pairs_deferred"],
             slice_meta["cursor_next"],
-        )
+            )
+    runner._record_monitor_cycle_metrics(
+        pairs_requested=original_pair_count,
+        pairs_processed=slice_meta["pairs_processed"],
+        pairs_deferred=slice_meta["pairs_deferred"],
+        open_position_pairs=slice_meta["open_position_pairs"],
+    )
     return trading_pairs
 
 

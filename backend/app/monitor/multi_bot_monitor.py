@@ -34,11 +34,13 @@ from app.database import async_session_maker
 from app.exchange_clients.base import ExchangeClient
 from app.models import Bot, Position
 from app.monitor.bot_runner import BotRunnerMixin, _ctx_exchange
+from app.monitor.batch_analyzer import _BATCH_TIMEFRAMES
 from app.monitor.candle_cache import CandleCacheMixin
 from app.monitor.scannable_pairs import ScannablePairsMixin
 from app.performance_metrics import record_server_timing
 from app.services.exchange_paper import exchange_is_paper
-from app.utils.candle_utils import calculate_bot_check_interval
+from app.strategies import StrategyRegistry
+from app.utils.candle_utils import calculate_bot_check_interval, get_timeframes_for_phases
 
 logger = logging.getLogger(__name__)
 
@@ -54,6 +56,56 @@ def clear_monitor_exchange_cache(account_id: Optional[int] = None):
         _active_monitor_instance._exchange_cache.pop(account_id, None)
     else:
         _active_monitor_instance._exchange_cache.clear()
+
+
+_INDICATOR_WARMUP_LOOKBACKS: Dict[str, int] = {
+    "ONE_MINUTE": 200,
+    "THREE_MINUTE": 200,
+    "FIVE_MINUTE": 200,
+    "TEN_MINUTE": 150,
+    "FIFTEEN_MINUTE": 150,
+    "THIRTY_MINUTE": 100,
+    "ONE_HOUR": 100,
+    "TWO_HOUR": 100,
+    "FOUR_HOUR": 100,
+    "SIX_HOUR": 100,
+    "ONE_DAY": 100,
+}
+
+
+def _build_candle_warmup_requests(bot: Bot, trading_pairs: List[str]) -> Dict[tuple[str, str], int]:
+    """Return deduped candle warm-up requests for a due bot."""
+    if bot.strategy_type == "bull_flag" or not trading_pairs:
+        return {}
+
+    config = bot.strategy_config or {}
+    strategy = StrategyRegistry.get_strategy(bot.strategy_type, {**config, "user_id": bot.user_id})
+    requests: Dict[tuple[str, str], int] = {}
+
+    def _add_timeframe(product_id: str, granularity: str, lookback: int) -> None:
+        key = (product_id, granularity)
+        requests[key] = max(requests.get(key, 0), lookback)
+
+    def _add_for_pairs(timeframes: List[str], lookback_map: Dict[str, int], fallback_lookback: int = 100) -> None:
+        for product_id in trading_pairs:
+            for granularity in timeframes:
+                _add_timeframe(product_id, granularity, lookback_map.get(granularity, fallback_lookback))
+
+    if hasattr(strategy, "analyze_multiple_pairs_batch") and len(trading_pairs) > 1:
+        _add_for_pairs([granularity for granularity, _lookback in _BATCH_TIMEFRAMES], dict(_BATCH_TIMEFRAMES))
+        return requests
+
+    phases = ["base_order_conditions", "safety_order_conditions", "take_profit_conditions"]
+    phase_timeframes = get_timeframes_for_phases(config, phases)
+    if config.get("indicators") or any(config.get(phase) for phase in phases):
+        if not phase_timeframes and config.get("timeframe"):
+            phase_timeframes = [config["timeframe"]]
+        _add_for_pairs(phase_timeframes, _INDICATOR_WARMUP_LOOKBACKS)
+        return requests
+
+    legacy_timeframe = config.get("timeframe", "FIVE_MINUTE")
+    _add_for_pairs([legacy_timeframe], {})
+    return requests
 
 
 class MultiBotMonitor(CandleCacheMixin, ScannablePairsMixin, BotRunnerMixin):
@@ -119,6 +171,9 @@ class MultiBotMonitor(CandleCacheMixin, ScannablePairsMixin, BotRunnerMixin):
         # of new-entry pairs per monitor cycle so they yield slots promptly.
         self._bot_pair_scan_cursor: Dict[int, int] = {}
 
+        # Per-cycle observability for scan fairness and candle cache behavior.
+        self._monitor_cycle_metrics: Dict[str, int] = self._empty_monitor_cycle_metrics()
+
     def cleanup_caches(self) -> dict:
         """Evict expired/stale entries from all in-memory caches. Returns counts."""
         now = utcnow().timestamp()
@@ -181,6 +236,80 @@ class MultiBotMonitor(CandleCacheMixin, ScannablePairsMixin, BotRunnerMixin):
             "exchange_remaining": len(self._exchange_cache),
             "bot_next_check": len(self._bot_next_check),
         }
+
+    def _empty_monitor_cycle_metrics(self) -> Dict[str, int]:
+        return {
+            "bots_due": 0,
+            "bots_scanned": 0,
+            "pair_scans_requested": 0,
+            "pair_scans_processed": 0,
+            "pair_scans_deferred": 0,
+            "pair_scans_open_position": 0,
+            "candle_cache_hits": 0,
+            "candle_cache_slice_hits": 0,
+            "candle_cache_misses": 0,
+            "candle_cache_fresh_fetches": 0,
+        }
+
+    def _reset_monitor_cycle_metrics(self, bots_due: int) -> None:
+        self._monitor_cycle_metrics = self._empty_monitor_cycle_metrics()
+        self._monitor_cycle_metrics["bots_due"] = max(0, bots_due)
+
+    def _record_monitor_cycle_metrics(
+        self,
+        *,
+        pairs_requested: int,
+        pairs_processed: int,
+        pairs_deferred: int,
+        open_position_pairs: int,
+    ) -> None:
+        stats = getattr(self, "_monitor_cycle_metrics", None)
+        if not isinstance(stats, dict):
+            return
+        stats["bots_scanned"] += 1
+        stats["pair_scans_requested"] += max(0, pairs_requested)
+        stats["pair_scans_processed"] += max(0, pairs_processed)
+        stats["pair_scans_deferred"] += max(0, pairs_deferred)
+        stats["pair_scans_open_position"] += max(0, open_position_pairs)
+
+    def _record_monitor_cycle_candle_cache(
+        self,
+        *,
+        hit: bool | None = None,
+        slice_hit: bool = False,
+        fresh_fetch: bool = False,
+    ) -> None:
+        stats = getattr(self, "_monitor_cycle_metrics", None)
+        if not isinstance(stats, dict):
+            return
+        if hit is True:
+            stats["candle_cache_hits"] += 1
+        elif hit is False:
+            stats["candle_cache_misses"] += 1
+        if slice_hit:
+            stats["candle_cache_slice_hits"] += 1
+        if fresh_fetch:
+            stats["candle_cache_fresh_fetches"] += 1
+
+    def _log_monitor_cycle_metrics(self, bots_processed: int) -> None:
+        stats = getattr(self, "_monitor_cycle_metrics", None)
+        if not isinstance(stats, dict):
+            return
+        logger.info(
+            "  📊 Cycle summary: bots=%s/%s scanned, pairs=%s requested -> %s processed"
+            " (%s open-position, %s deferred), candle cache=%s hits / %s misses"
+            " / %s fresh fills / %s slice reuses",
+            bots_processed,
+            stats.get("bots_due", 0),
+            stats.get("pair_scans_requested", 0),
+            stats.get("pair_scans_processed", 0),
+            stats.get("pair_scans_open_position", 0),
+            stats.get("pair_scans_deferred", 0),
+            stats.get("candle_cache_hits", 0),
+            stats.get("candle_cache_misses", 0),
+            stats.get("candle_cache_fresh_fetches", 0),
+            stats.get("candle_cache_slice_hits", 0),
+        )
 
     async def get_exchange_for_bot(self, db: AsyncSession, bot: Bot) -> Optional[ExchangeClient]:
         """
@@ -347,10 +476,17 @@ class MultiBotMonitor(CandleCacheMixin, ScannablePairsMixin, BotRunnerMixin):
                                 f"{(len(bots) // 5) * 2}s to reduce startup DB contention"
                             )
 
-                        # Determine which bots are due for processing. Build a
-                        # scalar work list so the parent DB session can close
-                        # before the expensive per-bot/pair tasks run.
-                        bots_to_process = await self._collect_due_bots(db, bots)
+                # Determine which bots are due for processing. Build a
+                # scalar work list so the parent DB session can close
+                # before the expensive per-bot/pair tasks run.
+                        bots_to_process, candle_warmup_requests = await self._collect_due_bots(db, bots)
+
+                        if candle_warmup_requests:
+                            await self._warm_candle_cache_for_cycle(
+                                db,
+                                bots,
+                                candle_warmup_requests,
+                            )
 
                         # Snapshot active IDs/pairs while ORM relationships are
                         # still attached; pruning happens after the session closes.
@@ -390,10 +526,13 @@ class MultiBotMonitor(CandleCacheMixin, ScannablePairsMixin, BotRunnerMixin):
         logger.info("Multi-bot monitor loop EXITED")
         logger.info("Multi-bot monitor stopped")
 
-    async def _collect_due_bots(self, db: AsyncSession, bots: List[Bot]) -> List[tuple]:
+    async def _collect_due_bots(
+        self, db: AsyncSession, bots: List[Bot]
+    ) -> tuple[List[tuple], Dict[tuple[str, str], int]]:
         """Build the (bot_id, name, needs_ai, interval, timeout) work list of bots
         due this cycle — scalars only, so the parent session can close first."""
         bots_to_process: List[tuple] = []
+        warmup_requests: Dict[tuple[str, str], int] = {}
         bot_ids = [bot.id for bot in bots]
         account_ids = [bot.account_id for bot in bots if bot.account_id is not None]
         open_position_pairs_by_bot_account: dict[tuple[int, int], set[str]] = {}
@@ -473,14 +612,72 @@ class MultiBotMonitor(CandleCacheMixin, ScannablePairsMixin, BotRunnerMixin):
                 bots_to_process.append(
                     (bot.id, bot.name, needs_ai_analysis, bot_check_interval, task_timeout)
                 )
+                bot_open_pairs = open_position_pairs_by_bot_account.get((bot.id, bot.account_id), set())
+                bot_pairs = bot.get_trading_pairs()
+                if bot_open_pairs or bot_pairs:
+                    bot_warmup_requests = _build_candle_warmup_requests(bot, bot_pairs)
+                    for key, lookback in bot_warmup_requests.items():
+                        warmup_requests[key] = max(warmup_requests.get(key, 0), lookback)
             except Exception as e:
                 logger.error(f"Error scheduling bot {bot.name}: {e}")
                 continue
-        return bots_to_process
+        return bots_to_process, warmup_requests
+
+    async def _warm_candle_cache_for_cycle(
+        self,
+        db: AsyncSession,
+        bots: List[Bot],
+        warmup_requests: Dict[tuple[str, str], int],
+    ) -> None:
+        """Preload shared candle cache entries needed by due bots."""
+        if not warmup_requests:
+            return
+
+        exchange = self._fallback_exchange or self._current_exchange
+        if exchange is None:
+            for bot in bots:
+                if bot.account_id is None:
+                    continue
+                exchange = await self.get_exchange_for_bot(db, bot)
+                if exchange is not None:
+                    break
+        if exchange is None:
+            logger.debug("Skipping candle warm-up: no exchange client available")
+            return
+
+        warmup_concurrency = max(1, min(8, self._pair_concurrency * 2))
+        warmup_semaphore = asyncio.Semaphore(warmup_concurrency)
+        requests = list(warmup_requests.items())
+        logger.info(
+            "Warming shared candle cache for %s unique request(s) across %s bot(s) "
+            "(max %s concurrent)",
+            len(requests),
+            len(bots),
+            warmup_concurrency,
+        )
+
+        previous_exchange = self._current_exchange
+        self._current_exchange = exchange
+        try:
+            async def _warm_request(product_id: str, granularity: str, lookback_candles: int) -> None:
+                async with warmup_semaphore:
+                    await self.get_candles_cached(
+                        product_id=product_id,
+                        granularity=granularity,
+                        lookback_candles=lookback_candles,
+                    )
+
+            await asyncio.gather(*[
+                _warm_request(product_id, granularity, lookback)
+                for (product_id, granularity), lookback in requests
+            ], return_exceptions=True)
+        finally:
+            self._current_exchange = previous_exchange
 
     async def _run_bot_wave(self, bots_to_process: List[tuple]) -> None:
         """Dispatch the due bots concurrently under the bot semaphore, budgeting
         each task's wall clock only after its slot is acquired."""
+        self._reset_monitor_cycle_metrics(len(bots_to_process))
         logger.debug(
             f"Processing {len(bots_to_process)} bot(s) concurrently "
             f"(max {self._bot_concurrency} parallel)"
@@ -512,6 +709,7 @@ class MultiBotMonitor(CandleCacheMixin, ScannablePairsMixin, BotRunnerMixin):
             for bot_id, bot_name, needs_ai, bot_check_interval, task_timeout in bots_to_process
         ]
         await asyncio.gather(*tasks, return_exceptions=True)
+        self._log_monitor_cycle_metrics(len(bots_to_process))
         logger.debug(f"Finished processing {len(bots_to_process)} bot(s)")
 
     def _prune_monitor_caches(self, active_bot_ids, active_pairs, all_active_pairs) -> None:
@@ -543,12 +741,9 @@ class MultiBotMonitor(CandleCacheMixin, ScannablePairsMixin, BotRunnerMixin):
         for bid in stale_pair_cursor_keys:
             del self._bot_pair_scan_cursor[bid]
 
-        # Prune _candle_cache for pairs no longer tracked by any bot
-        # Cache keys are "product:granularity:lookback"; the
-        # product id is the FIRST segment. (rsplit(":",1)[0] left
-        # "product:granularity", which never matched the bare
-        # product in all_active_pairs, so the cache was pruned
-        # entirely every cycle → a fresh fetch per pair per tick.)
+        # Prune _candle_cache for pairs no longer tracked by any bot.
+        # Cache keys are "product:granularity"; the product id is the
+        # first segment.
         stale_candle_keys = [
             k for k in self._candle_cache
             if k.split(":", 1)[0] not in all_active_pairs

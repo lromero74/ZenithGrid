@@ -1652,7 +1652,11 @@
         "process_bot"
       ]
     },
-    "functions": []
+    "functions": [
+      "_apply_fair_pair_slice",
+      "_load_positions_and_feed_gate",
+      "_process_pairs_sequentially"
+    ]
   },
   "backend/app/monitor/bull_flag_processor.py": {
     "classes": {},
@@ -1682,8 +1686,14 @@
       "MultiBotMonitor": [
         "__init__",
         "_collect_due_bots",
+        "_empty_monitor_cycle_metrics",
+        "_log_monitor_cycle_metrics",
         "_prune_monitor_caches",
+        "_record_monitor_cycle_candle_cache",
+        "_record_monitor_cycle_metrics",
+        "_reset_monitor_cycle_metrics",
         "_run_bot_wave",
+        "_warm_candle_cache_for_cycle",
         "cleanup_caches",
         "exchange",
         "get_active_bots",
@@ -1696,6 +1706,7 @@
       ]
     },
     "functions": [
+      "_build_candle_warmup_requests",
       "clear_monitor_exchange_cache"
     ]
   },
