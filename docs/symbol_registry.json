@@ -3488,11 +3488,17 @@
     "classes": {
       "RebalanceMonitor": [
         "__init__",
+        "_build_rebalance_views",
         "_check_accounts",
+        "_execute_direct_trade",
         "_execute_trade",
+        "_execute_usd_usdc_route",
+        "_fetch_free_balances",
+        "_fetch_prices",
         "_log_trade_result",
         "_price_dust_coins",
         "_process_account",
+        "_run_topup_phase",
         "_should_check_account",
         "_sweep_dust",
         "cleanup_stale_entries",
