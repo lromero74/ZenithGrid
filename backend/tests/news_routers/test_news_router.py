@@ -1,5 +1,5 @@
 """
-Tests for backend/app/routers/news_router.py
+Tests for backend/app/news_routers/news_router.py
 
 Covers news article list/filter/read endpoints, pagination,
 user-specific read state, article content extraction, video endpoints,
@@ -124,7 +124,7 @@ class TestGetNews:
     """Tests for the get_news endpoint."""
 
     @pytest.mark.asyncio
-    @patch("app.routers.news_router.get_news_from_db", new_callable=AsyncMock)
+    @patch("app.news_routers.news_router.get_news_from_db", new_callable=AsyncMock)
     async def test_get_news_success(self, mock_get, db_session, test_user):
         """Happy path: returns paginated news from database."""
         mock_get.return_value = {
@@ -142,7 +142,7 @@ class TestGetNews:
             "total_pages": 1,
             "retention_days": 7,
         }
-        from app.routers.news_router import get_news
+        from app.news_routers.news_router import get_news
         result = await get_news(
             force_refresh=False, page=1, page_size=50,
             category=None, current_user=test_user,
@@ -152,7 +152,7 @@ class TestGetNews:
     @pytest.mark.asyncio
     async def test_get_news_negative_page_size_raises_400(self, test_user):
         """Failure case: negative page_size raises 400."""
-        from app.routers.news_router import get_news
+        from app.news_routers.news_router import get_news
         with pytest.raises(HTTPException) as exc_info:
             await get_news(
                 force_refresh=False, page=1, page_size=-1,
@@ -161,9 +161,9 @@ class TestGetNews:
         assert exc_info.value.status_code == 400
 
     @pytest.mark.asyncio
-    @patch("app.routers.news_router.get_news_from_db", new_callable=AsyncMock)
-    @patch("app.routers.news_router.CACHE_FILE")
-    @patch("app.routers.news_router.get_last_news_refresh", return_value=None)
+    @patch("app.news_routers.news_router.get_news_from_db", new_callable=AsyncMock)
+    @patch("app.news_routers.news_router.CACHE_FILE")
+    @patch("app.news_routers.news_router.get_last_news_refresh", return_value=None)
     async def test_get_news_503_when_no_data(
         self, mock_refresh, mock_cache_file, mock_get, test_user,
     ):
@@ -171,7 +171,7 @@ class TestGetNews:
         mock_get.return_value = {"news": [], "total_items": 0}
         mock_cache_file.exists.return_value = False
 
-        from app.routers.news_router import get_news
+        from app.news_routers.news_router import get_news
         with pytest.raises(HTTPException) as exc_info:
             await get_news(
                 force_refresh=False, page=1, page_size=50,
@@ -191,7 +191,7 @@ class TestGetCategories:
     @pytest.mark.asyncio
     async def test_get_categories_returns_list(self, test_user):
         """Happy path: returns available categories."""
-        from app.routers.news_router import get_categories
+        from app.news_routers.news_router import get_categories
         result = await get_categories(current_user=test_user)
         assert "categories" in result
         assert isinstance(result["categories"], list)
@@ -207,7 +207,7 @@ class TestMarkContentSeen:
     """Tests for seen/unseen endpoints."""
 
     @pytest.mark.asyncio
-    @patch("app.routers.news_router.async_session_maker")
+    @patch("app.news_routers.news_router.async_session_maker")
     async def test_mark_seen_success(self, mock_session_maker, test_user):
         """Happy path: marks article as seen."""
         mock_db = AsyncMock()
@@ -218,7 +218,7 @@ class TestMarkContentSeen:
         mock_session_maker.return_value.__aenter__ = AsyncMock(return_value=mock_db)
         mock_session_maker.return_value.__aexit__ = AsyncMock(return_value=None)
 
-        from app.routers.news_router import mark_content_seen
+        from app.news_routers.news_router import mark_content_seen
         result = await mark_content_seen(
             payload={"content_type": "article", "content_id": 1, "seen": True},
             current_user=test_user,
@@ -228,7 +228,7 @@ class TestMarkContentSeen:
     @pytest.mark.asyncio
     async def test_mark_seen_invalid_type(self, test_user):
         """Failure case: invalid content_type raises 400."""
-        from app.routers.news_router import mark_content_seen
+        from app.news_routers.news_router import mark_content_seen
         with pytest.raises(HTTPException) as exc_info:
             await mark_content_seen(
                 payload={"content_type": "podcast", "content_id": 1},
@@ -239,7 +239,7 @@ class TestMarkContentSeen:
     @pytest.mark.asyncio
     async def test_mark_seen_invalid_id(self, test_user):
         """Failure case: non-integer content_id raises 400."""
-        from app.routers.news_router import mark_content_seen
+        from app.news_routers.news_router import mark_content_seen
         with pytest.raises(HTTPException) as exc_info:
             await mark_content_seen(
                 payload={"content_type": "article", "content_id": "abc"},
@@ -259,7 +259,7 @@ class TestBulkMarkContentSeen:
     @pytest.mark.asyncio
     async def test_bulk_mark_invalid_type(self, test_user):
         """Failure case: invalid content_type raises 400."""
-        from app.routers.news_router import bulk_mark_content_seen
+        from app.news_routers.news_router import bulk_mark_content_seen
         with pytest.raises(HTTPException) as exc_info:
             await bulk_mark_content_seen(
                 payload={"content_type": "podcast", "content_ids": [1, 2]},
@@ -270,7 +270,7 @@ class TestBulkMarkContentSeen:
     @pytest.mark.asyncio
     async def test_bulk_mark_empty_ids(self, test_user):
         """Failure case: empty content_ids raises 400."""
-        from app.routers.news_router import bulk_mark_content_seen
+        from app.news_routers.news_router import bulk_mark_content_seen
         with pytest.raises(HTTPException) as exc_info:
             await bulk_mark_content_seen(
                 payload={"content_type": "article", "content_ids": []},
@@ -290,7 +290,7 @@ class TestMarkArticleIssue:
     @pytest.mark.asyncio
     async def test_mark_issue_invalid_id(self, admin_user):
         """Failure case: non-integer article_id raises 400."""
-        from app.routers.news_router import mark_article_issue
+        from app.news_routers.news_router import mark_article_issue
         with pytest.raises(HTTPException) as exc_info:
             await mark_article_issue(
                 payload={"article_id": "abc"},
@@ -308,7 +308,7 @@ class TestGetSources:
     """Tests for get_sources endpoint."""
 
     @pytest.mark.asyncio
-    @patch("app.routers.news_router.get_news_sources_from_db", new_callable=AsyncMock)
+    @patch("app.news_routers.news_router.get_news_sources_from_db", new_callable=AsyncMock)
     async def test_get_sources_returns_list(self, mock_db_sources, test_user):
         """Happy path: returns formatted source list."""
         mock_db_sources.return_value = {
@@ -317,7 +317,7 @@ class TestGetSources:
                 "type": "rss",
             },
         }
-        from app.routers.news_router import get_sources
+        from app.news_routers.news_router import get_sources
         result = await get_sources(current_user=test_user)
         assert len(result["sources"]) == 1
         assert result["sources"][0]["name"] == "CoinDesk"
@@ -334,7 +334,7 @@ class TestVideoToItem:
     @pytest.mark.asyncio
     async def test_video_to_item_basic(self, db_session, sample_video):
         """Happy path: converts VideoArticle to dict."""
-        from app.routers.news_router import video_to_item
+        from app.news_routers.news_router import video_to_item
         result = video_to_item(sample_video)
         assert result["id"] == 1
         assert result["title"] == "Weekly Crypto Update"
@@ -344,7 +344,7 @@ class TestVideoToItem:
     @pytest.mark.asyncio
     async def test_video_to_item_with_seen(self, db_session, sample_video):
         """Edge case: marks video as seen."""
-        from app.routers.news_router import video_to_item
+        from app.news_routers.news_router import video_to_item
         result = video_to_item(sample_video, seen_ids={1})
         assert result["is_seen"] is True
 
@@ -526,7 +526,7 @@ class TestGetArticleImage:
     """Tests for GET /api/news/image/{article_id}."""
 
     @pytest.mark.asyncio
-    @patch("app.routers.news_router.async_session_maker")
+    @patch("app.news_routers.news_router.async_session_maker")
     async def test_get_image_article_not_found_raises_404(self, mock_session_maker):
         """Failure case: no article row returns 404."""
         mock_db = AsyncMock()
@@ -537,14 +537,14 @@ class TestGetArticleImage:
         result_obj.first = lambda: None
         mock_db.execute = AsyncMock(return_value=result_obj)
 
-        from app.routers.news_router import get_article_image
+        from app.news_routers.news_router import get_article_image
         with pytest.raises(HTTPException) as exc_info:
             await get_article_image(article_id=9999)
         assert exc_info.value.status_code == 404
         assert "Image not found" in exc_info.value.detail
 
     @pytest.mark.asyncio
-    @patch("app.routers.news_router.async_session_maker")
+    @patch("app.news_routers.news_router.async_session_maker")
     async def test_get_image_null_path_raises_404(self, mock_session_maker):
         """Edge case: article exists but cached_thumbnail_path is null."""
         mock_db = AsyncMock()
@@ -555,13 +555,13 @@ class TestGetArticleImage:
         result_obj.first = lambda: (None,)
         mock_db.execute = AsyncMock(return_value=result_obj)
 
-        from app.routers.news_router import get_article_image
+        from app.news_routers.news_router import get_article_image
         with pytest.raises(HTTPException) as exc_info:
             await get_article_image(article_id=1)
         assert exc_info.value.status_code == 404
 
     @pytest.mark.asyncio
-    @patch("app.routers.news_router.async_session_maker")
+    @patch("app.news_routers.news_router.async_session_maker")
     async def test_get_image_missing_file_raises_404(self, mock_session_maker, tmp_path):
         """Failure case: path exists in DB but file is missing on disk."""
         mock_db = AsyncMock()
@@ -573,14 +573,14 @@ class TestGetArticleImage:
         mock_db.execute = AsyncMock(return_value=result_obj)
 
         with patch("app.services.news_image_cache.NEWS_IMAGES_DIR", tmp_path):
-            from app.routers.news_router import get_article_image
+            from app.news_routers.news_router import get_article_image
             with pytest.raises(HTTPException) as exc_info:
                 await get_article_image(article_id=1)
             assert exc_info.value.status_code == 404
             assert "Image file missing" in exc_info.value.detail
 
     @pytest.mark.asyncio
-    @patch("app.routers.news_router.async_session_maker")
+    @patch("app.news_routers.news_router.async_session_maker")
     async def test_get_image_path_traversal_raises_400(self, mock_session_maker, tmp_path):
         """Failure case: path traversal attempt is rejected with 400."""
         mock_db = AsyncMock()
@@ -593,13 +593,13 @@ class TestGetArticleImage:
         mock_db.execute = AsyncMock(return_value=result_obj)
 
         with patch("app.services.news_image_cache.NEWS_IMAGES_DIR", tmp_path):
-            from app.routers.news_router import get_article_image
+            from app.news_routers.news_router import get_article_image
             with pytest.raises(HTTPException) as exc_info:
                 await get_article_image(article_id=1)
             assert exc_info.value.status_code == 400
 
     @pytest.mark.asyncio
-    @patch("app.routers.news_router.async_session_maker")
+    @patch("app.news_routers.news_router.async_session_maker")
     async def test_get_image_success_returns_bytes(self, mock_session_maker, tmp_path):
         """Happy path: returns image bytes with proper headers."""
         # Write a fake image file
@@ -615,7 +615,7 @@ class TestGetArticleImage:
         mock_db.execute = AsyncMock(return_value=result_obj)
 
         with patch("app.services.news_image_cache.NEWS_IMAGES_DIR", tmp_path):
-            from app.routers.news_router import get_article_image
+            from app.news_routers.news_router import get_article_image
             response = await get_article_image(article_id=42)
             assert response.body == b"fakeimagedata"
             assert response.media_type == "image/webp"
@@ -623,7 +623,7 @@ class TestGetArticleImage:
             assert response.headers["ETag"] == '"42"'
 
     @pytest.mark.asyncio
-    @patch("app.routers.news_router.async_session_maker")
+    @patch("app.news_routers.news_router.async_session_maker")
     async def test_get_image_jpg_returns_correct_mime(self, mock_session_maker, tmp_path):
         """Edge case: .jpg extension maps to image/jpeg mime."""
         image_file = tmp_path / "thumb.jpg"
@@ -638,7 +638,7 @@ class TestGetArticleImage:
         mock_db.execute = AsyncMock(return_value=result_obj)
 
         with patch("app.services.news_image_cache.NEWS_IMAGES_DIR", tmp_path):
-            from app.routers.news_router import get_article_image
+            from app.news_routers.news_router import get_article_image
             response = await get_article_image(article_id=5)
             assert response.media_type == "image/jpeg"
 
@@ -652,8 +652,8 @@ class TestGetCacheStats:
     """Tests for GET /api/news/cache-stats."""
 
     @pytest.mark.asyncio
-    @patch("app.routers.news_router.get_last_news_refresh")
-    @patch("app.routers.news_router.async_session_maker")
+    @patch("app.news_routers.news_router.get_last_news_refresh")
+    @patch("app.news_routers.news_router.async_session_maker")
     async def test_cache_stats_returns_counts(
         self, mock_session_maker, mock_last_refresh, test_user,
     ):
@@ -674,7 +674,7 @@ class TestGetCacheStats:
 
         mock_db.execute = fake_execute
 
-        from app.routers.news_router import get_cache_stats
+        from app.news_routers.news_router import get_cache_stats
         result = await get_cache_stats(current_user=test_user)
 
         assert result["database"]["article_count"] == 42
@@ -684,8 +684,8 @@ class TestGetCacheStats:
         assert "max_age_days" in result
 
     @pytest.mark.asyncio
-    @patch("app.routers.news_router.get_last_news_refresh")
-    @patch("app.routers.news_router.async_session_maker")
+    @patch("app.news_routers.news_router.get_last_news_refresh")
+    @patch("app.news_routers.news_router.async_session_maker")
     async def test_cache_stats_no_refresh_returns_none(
         self, mock_session_maker, mock_last_refresh, test_user,
     ):
@@ -703,7 +703,7 @@ class TestGetCacheStats:
 
         mock_db.execute = fake_execute
 
-        from app.routers.news_router import get_cache_stats
+        from app.news_routers.news_router import get_cache_stats
         result = await get_cache_stats(current_user=test_user)
         assert result["last_refresh"] is None
         assert result["database"]["article_count"] == 0
@@ -718,9 +718,9 @@ class TestCleanupCache:
     """Tests for POST /api/news/cleanup."""
 
     @pytest.mark.asyncio
-    @patch("app.routers.news_router.cleanup_old_videos", new_callable=AsyncMock)
-    @patch("app.routers.news_router.cleanup_articles_with_images", new_callable=AsyncMock)
-    @patch("app.routers.news_router.async_session_maker")
+    @patch("app.news_routers.news_router.cleanup_old_videos", new_callable=AsyncMock)
+    @patch("app.news_routers.news_router.cleanup_articles_with_images", new_callable=AsyncMock)
+    @patch("app.news_routers.news_router.async_session_maker")
     async def test_cleanup_success_returns_summary(
         self, mock_session_maker, mock_articles, mock_videos, admin_user,
     ):
@@ -732,7 +732,7 @@ class TestCleanupCache:
         mock_session_maker.return_value.__aenter__ = AsyncMock(return_value=mock_db)
         mock_session_maker.return_value.__aexit__ = AsyncMock(return_value=None)
 
-        from app.routers.news_router import cleanup_cache
+        from app.news_routers.news_router import cleanup_cache
         result = await cleanup_cache(current_user=admin_user)
 
         assert result["articles_deleted"] == 5
@@ -742,9 +742,9 @@ class TestCleanupCache:
         assert "7 videos" in result["message"]
 
     @pytest.mark.asyncio
-    @patch("app.routers.news_router.cleanup_old_videos", new_callable=AsyncMock)
-    @patch("app.routers.news_router.cleanup_articles_with_images", new_callable=AsyncMock)
-    @patch("app.routers.news_router.async_session_maker")
+    @patch("app.news_routers.news_router.cleanup_old_videos", new_callable=AsyncMock)
+    @patch("app.news_routers.news_router.cleanup_articles_with_images", new_callable=AsyncMock)
+    @patch("app.news_routers.news_router.async_session_maker")
     async def test_cleanup_zero_deletions(
         self, mock_session_maker, mock_articles, mock_videos, admin_user,
     ):
@@ -756,7 +756,7 @@ class TestCleanupCache:
         mock_session_maker.return_value.__aenter__ = AsyncMock(return_value=mock_db)
         mock_session_maker.return_value.__aexit__ = AsyncMock(return_value=None)
 
-        from app.routers.news_router import cleanup_cache
+        from app.news_routers.news_router import cleanup_cache
         result = await cleanup_cache(current_user=admin_user)
         assert result["articles_deleted"] == 0
         assert result["videos_deleted"] == 0
@@ -772,7 +772,7 @@ class TestGetVideoSources:
     """Tests for GET /api/news/video-sources."""
 
     @pytest.mark.asyncio
-    @patch("app.routers.news_router.get_video_sources_from_db", new_callable=AsyncMock)
+    @patch("app.news_routers.news_router.get_video_sources_from_db", new_callable=AsyncMock)
     async def test_returns_db_sources(self, mock_db_sources, test_user):
         """Happy path: returns formatted YouTube source list."""
         mock_db_sources.return_value = {
@@ -782,7 +782,7 @@ class TestGetVideoSources:
                 "description": "Crypto education",
             },
         }
-        from app.routers.news_router import get_video_sources
+        from app.news_routers.news_router import get_video_sources
         result = await get_video_sources(current_user=test_user)
         assert len(result["sources"]) == 1
         assert result["sources"][0]["name"] == "Coin Bureau"
@@ -790,7 +790,7 @@ class TestGetVideoSources:
         assert "note" in result
 
     @pytest.mark.asyncio
-    @patch("app.routers.news_router.get_video_sources_from_db", new_callable=AsyncMock)
+    @patch("app.news_routers.news_router.get_video_sources_from_db", new_callable=AsyncMock)
     async def test_missing_description_defaults_to_empty(self, mock_db_sources, test_user):
         """Edge case: source without description defaults to empty string."""
         mock_db_sources.return_value = {
@@ -800,19 +800,19 @@ class TestGetVideoSources:
                 # no description key
             },
         }
-        from app.routers.news_router import get_video_sources
+        from app.news_routers.news_router import get_video_sources
         result = await get_video_sources(current_user=test_user)
         assert result["sources"][0]["description"] == ""
 
     @pytest.mark.asyncio
-    @patch("app.routers.news_router.VIDEO_SOURCES", {"fallback": {
+    @patch("app.news_routers.news_router.VIDEO_SOURCES", {"fallback": {
         "name": "Fallback", "website": "https://example.com", "description": "",
     }})
-    @patch("app.routers.news_router.get_video_sources_from_db", new_callable=AsyncMock)
+    @patch("app.news_routers.news_router.get_video_sources_from_db", new_callable=AsyncMock)
     async def test_empty_db_falls_back_to_defaults(self, mock_db_sources, test_user):
         """Edge case: empty DB sources fall back to hardcoded VIDEO_SOURCES."""
         mock_db_sources.return_value = {}
-        from app.routers.news_router import get_video_sources
+        from app.news_routers.news_router import get_video_sources
         result = await get_video_sources(current_user=test_user)
         # Should use the fallback dict (or actual VIDEO_SOURCES if patch didn't apply)
         assert isinstance(result["sources"], list)
@@ -827,7 +827,7 @@ class TestGetVideos:
     """Tests for GET /api/news/videos."""
 
     @pytest.mark.asyncio
-    @patch("app.routers.news_router.get_videos_from_db", new_callable=AsyncMock)
+    @patch("app.news_routers.news_router.get_videos_from_db", new_callable=AsyncMock)
     async def test_get_videos_success(self, mock_get, test_user):
         """Happy path: returns videos from DB wrapped in VideoResponse."""
         mock_get.return_value = {
@@ -842,14 +842,14 @@ class TestGetVideos:
             "sources": [], "cached_at": "2026-01-01T00:00:00Z",
             "cache_expires_at": "2026-01-01T01:00:00Z", "total_items": 1,
         }
-        from app.routers.news_router import get_videos
+        from app.news_routers.news_router import get_videos
         resp = await get_videos(current_user=test_user)
         assert resp.total_items == 1
         assert len(resp.videos) == 1
 
     @pytest.mark.asyncio
-    @patch("app.routers.news_router.load_video_cache")
-    @patch("app.routers.news_router.get_videos_from_db", new_callable=AsyncMock)
+    @patch("app.news_routers.news_router.load_video_cache")
+    @patch("app.news_routers.news_router.get_videos_from_db", new_callable=AsyncMock)
     async def test_get_videos_falls_back_to_json_cache(
         self, mock_get_db, mock_cache, test_user,
     ):
@@ -870,14 +870,14 @@ class TestGetVideos:
             "cache_expires_at": "2026-01-01T01:00:00Z",
             "total_items": 1,
         }
-        from app.routers.news_router import get_videos
+        from app.news_routers.news_router import get_videos
         resp = await get_videos(current_user=test_user)
         assert resp.total_items == 1
 
     @pytest.mark.asyncio
-    @patch("app.routers.news_router.get_last_video_refresh")
-    @patch("app.routers.news_router.load_video_cache")
-    @patch("app.routers.news_router.get_videos_from_db", new_callable=AsyncMock)
+    @patch("app.news_routers.news_router.get_last_video_refresh")
+    @patch("app.news_routers.news_router.load_video_cache")
+    @patch("app.news_routers.news_router.get_videos_from_db", new_callable=AsyncMock)
     async def test_get_videos_503_when_no_data(
         self, mock_get_db, mock_cache, mock_refresh, test_user,
     ):
@@ -887,7 +887,7 @@ class TestGetVideos:
                                     "total_items": 0}
         mock_cache.return_value = None
         mock_refresh.return_value = None
-        from app.routers.news_router import get_videos
+        from app.news_routers.news_router import get_videos
         with pytest.raises(HTTPException) as exc_info:
             await get_videos(current_user=test_user)
         assert exc_info.value.status_code == 503
@@ -910,7 +910,7 @@ class TestGetArticleContent:
             new_callable=AsyncMock,
         ) as mock_fetch:
             mock_fetch.return_value = sentinel
-            from app.routers.news_router import get_article_content
+            from app.news_routers.news_router import get_article_content
             result = await get_article_content(
                 url="https://example.com/article",
                 current_user=test_user,
@@ -930,9 +930,9 @@ class TestGetNewsFallbacks:
     """Tests for force-refresh + JSON cache fallback branches of get_news."""
 
     @pytest.mark.asyncio
-    @patch("app.routers.news_router.get_last_news_refresh")
-    @patch("app.routers.news_router.CACHE_FILE")
-    @patch("app.routers.news_router.get_news_from_db", new_callable=AsyncMock)
+    @patch("app.news_routers.news_router.get_last_news_refresh")
+    @patch("app.news_routers.news_router.CACHE_FILE")
+    @patch("app.news_routers.news_router.get_news_from_db", new_callable=AsyncMock)
     async def test_service_error_falls_through_to_503_when_no_cache(
         self, mock_get_db, mock_cache_file, mock_refresh, test_user,
     ):
@@ -941,14 +941,14 @@ class TestGetNewsFallbacks:
         mock_cache_file.exists = lambda: False
         mock_refresh.return_value = None
 
-        from app.routers.news_router import get_news
+        from app.news_routers.news_router import get_news
         with pytest.raises(HTTPException) as exc_info:
             await get_news(current_user=test_user)
         assert exc_info.value.status_code == 503
 
     @pytest.mark.asyncio
-    @patch("app.routers.news_router.fetch_all_news", new_callable=AsyncMock)
-    @patch("app.routers.news_router.get_news_from_db", new_callable=AsyncMock)
+    @patch("app.news_routers.news_router.fetch_all_news", new_callable=AsyncMock)
+    @patch("app.news_routers.news_router.get_news_from_db", new_callable=AsyncMock)
     async def test_force_refresh_triggers_fetch_task(
         self, mock_get_db, mock_fetch, test_user,
     ):
@@ -959,10 +959,10 @@ class TestGetNewsFallbacks:
             "page": 1, "page_size": 50,
         }
         # When news is empty and no cache, should 503 — but fetch task should fire
-        with patch("app.routers.news_router.CACHE_FILE") as mock_cf, \
-             patch("app.routers.news_router.get_last_news_refresh", return_value=True):
+        with patch("app.news_routers.news_router.CACHE_FILE") as mock_cf, \
+             patch("app.news_routers.news_router.get_last_news_refresh", return_value=True):
             mock_cf.exists = lambda: False
-            from app.routers.news_router import get_news
+            from app.news_routers.news_router import get_news
             with pytest.raises(HTTPException):
                 await get_news(force_refresh=True, current_user=test_user)
 
@@ -978,11 +978,11 @@ class TestGetNewsFallbacks:
     async def test_page_size_clamped_to_200(self, test_user):
         """Edge case: page_size > 200 is clamped to 200 before calling service."""
         with patch(
-            "app.routers.news_router.get_news_from_db", new_callable=AsyncMock,
+            "app.news_routers.news_router.get_news_from_db", new_callable=AsyncMock,
         ) as mock_get_db, patch(
-            "app.routers.news_router.CACHE_FILE",
+            "app.news_routers.news_router.CACHE_FILE",
         ) as mock_cf, patch(
-            "app.routers.news_router.get_last_news_refresh", return_value=True,
+            "app.news_routers.news_router.get_last_news_refresh", return_value=True,
         ):
             # Empty result triggers the 503 branch — but the service is still
             # invoked first with the clamped page_size.
@@ -992,7 +992,7 @@ class TestGetNewsFallbacks:
                 "page": 1, "page_size": 200,
             }
             mock_cf.exists = lambda: False
-            from app.routers.news_router import get_news
+            from app.news_routers.news_router import get_news
             with pytest.raises(HTTPException):
                 await get_news(page_size=500, current_user=test_user)
             kwargs = mock_get_db.call_args.kwargs
@@ -1002,11 +1002,11 @@ class TestGetNewsFallbacks:
     async def test_page_clamped_to_minimum_1(self, test_user):
         """Edge case: page < 1 is clamped to 1."""
         with patch(
-            "app.routers.news_router.get_news_from_db", new_callable=AsyncMock,
+            "app.news_routers.news_router.get_news_from_db", new_callable=AsyncMock,
         ) as mock_get_db, patch(
-            "app.routers.news_router.CACHE_FILE",
+            "app.news_routers.news_router.CACHE_FILE",
         ) as mock_cf, patch(
-            "app.routers.news_router.get_last_news_refresh", return_value=True,
+            "app.news_routers.news_router.get_last_news_refresh", return_value=True,
         ):
             mock_get_db.return_value = {
                 "news": [], "sources": [], "cached_at": "x",
@@ -1014,7 +1014,7 @@ class TestGetNewsFallbacks:
                 "page": 1, "page_size": 50,
             }
             mock_cf.exists = lambda: False
-            from app.routers.news_router import get_news
+            from app.news_routers.news_router import get_news
             with pytest.raises(HTTPException):
                 await get_news(page=0, current_user=test_user)
             kwargs = mock_get_db.call_args.kwargs
@@ -1030,8 +1030,8 @@ class TestGetVideosFromDbRouter:
     """Tests for get_videos_from_db helper in news_router."""
 
     @pytest.mark.asyncio
-    @patch("app.routers.news_router.async_session_maker")
-    @patch("app.routers.news_router.get_video_sources_from_db", new_callable=AsyncMock)
+    @patch("app.news_routers.news_router.async_session_maker")
+    @patch("app.news_routers.news_router.get_video_sources_from_db", new_callable=AsyncMock)
     async def test_no_user_returns_legacy_list(
         self, mock_db_sources, mock_session_maker,
     ):
@@ -1051,7 +1051,7 @@ class TestGetVideosFromDbRouter:
         result_obj.scalars = lambda: scalars
         mock_db.execute = AsyncMock(return_value=result_obj)
 
-        from app.routers.news_router import get_videos_from_db
+        from app.news_routers.news_router import get_videos_from_db
         result = await get_videos_from_db(user_id=None)
         assert result["total_items"] == 0
         assert result["videos"] == []
@@ -1092,7 +1092,7 @@ class TestGetVideosForUserPostgresDialect:
         result_obj.all = lambda: [(video_a, 7), (video_b, None)]
         mock_db.execute = AsyncMock(return_value=result_obj)
 
-        from app.routers.news_router import get_videos_for_user
+        from app.news_routers.news_router import get_videos_for_user
         result = await get_videos_for_user(mock_db, user_id=1)
 
         assert result == [video_a, video_b]
@@ -1111,7 +1111,7 @@ class TestGetVideosForUserPostgresDialect:
         result_obj.all = lambda: []
         mock_db.execute = AsyncMock(return_value=result_obj)
 
-        from app.routers.news_router import get_videos_for_user
+        from app.news_routers.news_router import get_videos_for_user
         result = await get_videos_for_user(mock_db, user_id=1, category="crypto")
 
         assert result == []
@@ -1148,7 +1148,7 @@ class TestGetVideosForUserPostgresDialect:
         ]
         mock_db.execute = AsyncMock(return_value=result_obj)
 
-        from app.routers.news_router import get_videos_for_user
+        from app.news_routers.news_router import get_videos_for_user
         result = await get_videos_for_user(mock_db, user_id=1)
 
         assert fresh in result
@@ -1172,7 +1172,7 @@ class TestGetVideosForUserPostgresDialect:
         result_obj.all = lambda: [(video, None)]
         mock_db.execute = AsyncMock(return_value=result_obj)
 
-        from app.routers.news_router import get_videos_for_user
+        from app.news_routers.news_router import get_videos_for_user
         result = await get_videos_for_user(mock_db, user_id=1)
 
         assert result == [video]

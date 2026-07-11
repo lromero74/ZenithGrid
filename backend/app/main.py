@@ -37,10 +37,10 @@ from app.routers import seasonality_router  # Seasonality-based bot management
 from app.routers import sources_router  # Content source subscriptions
 from app.routers import trading_router  # Manual trading operations
 from app.accounts_routers import account_router
+from app.news_routers import news_router
 from app.routers import (
     blacklist_router,
     market_data_router,
-    news_router,
     positions_router,
     settings_router,
     strategies_router,

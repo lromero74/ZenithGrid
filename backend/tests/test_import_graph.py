@@ -79,8 +79,8 @@ PINNED_DEFERRED_SCCS = (
     frozenset({
         "app.cleanup_jobs",
         "app.main",
-        "app.routers.news_router",
-        "app.routers.news_tts_router",
+        "app.news_routers.news_router",
+        "app.news_routers.news_tts_router",
         "app.monitor.scheduler",
     }),
     # AI-provider factory/registry pattern.

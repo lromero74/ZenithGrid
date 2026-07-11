@@ -45,8 +45,8 @@ from app.news_data import (
     VideoResponse,
     load_video_cache,
 )
-from app.routers.news_metrics_router import router as metrics_router
-from app.routers.news_tts_router import router as tts_router
+from app.news_routers.news_metrics_router import router as metrics_router
+from app.news_routers.news_tts_router import router as tts_router
 from app.services.news_service import (
     get_news_from_db,
     get_seen_content_ids,

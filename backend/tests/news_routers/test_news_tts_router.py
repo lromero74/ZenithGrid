@@ -1,5 +1,5 @@
 """
-Tests for backend/app/routers/news_tts_router.py
+Tests for backend/app/news_routers/news_tts_router.py
 
 Covers TTS endpoints: _generate_tts, _get_or_create_tts, text_to_speech_with_sync,
 serve_tts_audio, voice subscriptions, TTS voices, history, and prepare_tts.
@@ -43,7 +43,7 @@ class TestGenerateTTS:
     """Tests for _generate_tts helper function."""
 
     @pytest.mark.asyncio
-    @patch("app.routers.news_tts_router.edge_tts")
+    @patch("app.news_routers.news_tts_router.edge_tts")
     async def test_generate_tts_returns_audio_and_words(self, mock_edge):
         """Happy path: generates audio bytes and word boundaries."""
         mock_communicate = MagicMock()
@@ -59,7 +59,7 @@ class TestGenerateTTS:
         mock_communicate.stream = fake_stream
         mock_edge.Communicate.return_value = mock_communicate
 
-        from app.routers.news_tts_router import _generate_tts
+        from app.news_routers.news_tts_router import _generate_tts
         audio, words = await _generate_tts(
             "Hello world", "en-US-AriaNeural", "+0%",
         )
@@ -68,7 +68,7 @@ class TestGenerateTTS:
         assert words[0]["text"] == "Hello"
 
     @pytest.mark.asyncio
-    @patch("app.routers.news_tts_router.edge_tts")
+    @patch("app.news_routers.news_tts_router.edge_tts")
     async def test_generate_tts_disconnect_cancels(self, mock_edge):
         """Edge case: client disconnect cancels generation."""
         mock_communicate = MagicMock()
@@ -86,7 +86,7 @@ class TestGenerateTTS:
         async def _check_disconnect():
             return True  # Always disconnected
 
-        from app.routers.news_tts_router import _generate_tts
+        from app.news_routers.news_tts_router import _generate_tts
         with pytest.raises(asyncio.CancelledError):
             await _generate_tts(
                 "Hello world", "en-US-AriaNeural", "+0%",
@@ -105,7 +105,7 @@ class TestTTSVoices:
     @pytest.mark.asyncio
     async def test_get_tts_voices(self, test_user):
         """Happy path: returns voice list."""
-        from app.routers.news_tts_router import get_tts_voices
+        from app.news_routers.news_tts_router import get_tts_voices
         result = await get_tts_voices(current_user=test_user)
         assert "voices" in result
         assert isinstance(result["voices"], list)
@@ -115,7 +115,7 @@ class TestTTSVoices:
     @pytest.mark.asyncio
     async def test_voices_have_required_fields(self, test_user):
         """Edge case: each voice has id, name, gender, style, desc."""
-        from app.routers.news_tts_router import get_tts_voices
+        from app.news_routers.news_tts_router import get_tts_voices
         result = await get_tts_voices(current_user=test_user)
         for voice in result["voices"]:
             assert "id" in voice
@@ -124,7 +124,7 @@ class TestTTSVoices:
 
     def test_tts_voice_map_includes_global_news_anchors(self):
         """Happy path: curated global article voices map to live Edge neural voice names."""
-        from app.routers.news_tts_router import TTS_VOICES
+        from app.news_routers.news_tts_router import TTS_VOICES
 
         assert TTS_VOICES["william"] == "en-AU-WilliamMultilingualNeural"
         assert TTS_VOICES["neerja-expressive"] == "en-IN-NeerjaExpressiveNeural"
@@ -144,7 +144,7 @@ class TestTextToSpeechWithSync:
     @pytest.mark.asyncio
     async def test_tts_sync_unknown_voice_raises_400(self, test_user):
         """Failure case: unknown voice raises 400."""
-        from app.routers.news_tts_router import (
+        from app.news_routers.news_tts_router import (
             text_to_speech_with_sync, TTSSyncRequest,
         )
         body = TTSSyncRequest(text="Hello", voice="nonexistent_voice")
@@ -157,15 +157,15 @@ class TestTextToSpeechWithSync:
         assert exc_info.value.status_code == 400
 
     @pytest.mark.asyncio
-    @patch("app.routers.news_tts_router._get_or_create_tts", new_callable=AsyncMock)
-    @patch("app.routers.news_tts_router._update_tts_history", new_callable=AsyncMock)
+    @patch("app.news_routers.news_tts_router._get_or_create_tts", new_callable=AsyncMock)
+    @patch("app.news_routers.news_tts_router._update_tts_history", new_callable=AsyncMock)
     async def test_tts_sync_with_article_id_returns_url(
         self, mock_history, mock_tts, test_user,
     ):
         """Happy path: with article_id returns audio_url instead of base64."""
         mock_tts.return_value = (None, [{"text": "Hello", "startTime": 0, "endTime": 0.5}])
 
-        from app.routers.news_tts_router import (
+        from app.news_routers.news_tts_router import (
             text_to_speech_with_sync, TTSSyncRequest,
         )
         body = TTSSyncRequest(text="Hello", voice="aria", article_id=42)
@@ -180,14 +180,14 @@ class TestTextToSpeechWithSync:
         assert result["words"][0]["text"] == "Hello"
 
     @pytest.mark.asyncio
-    @patch("app.routers.news_tts_router._generate_tts", new_callable=AsyncMock)
+    @patch("app.news_routers.news_tts_router._generate_tts", new_callable=AsyncMock)
     async def test_tts_sync_without_article_id_returns_base64(
         self, mock_gen, test_user,
     ):
         """Happy path: without article_id returns base64 audio."""
         mock_gen.return_value = (b"fake_audio_data", [])
 
-        from app.routers.news_tts_router import (
+        from app.news_routers.news_tts_router import (
             text_to_speech_with_sync, TTSSyncRequest,
         )
         body = TTSSyncRequest(text="Hello world", voice="aria")
@@ -210,7 +210,7 @@ class TestServeTTSAudio:
     """Tests for serve_tts_audio endpoint."""
 
     @pytest.mark.asyncio
-    @patch("app.routers.news_tts_router.async_session_maker")
+    @patch("app.news_routers.news_tts_router.async_session_maker")
     async def test_serve_audio_not_found_raises_404(
         self, mock_session_maker, test_user,
     ):
@@ -222,7 +222,7 @@ class TestServeTTSAudio:
         mock_session_maker.return_value.__aenter__ = AsyncMock(return_value=mock_db)
         mock_session_maker.return_value.__aexit__ = AsyncMock(return_value=None)
 
-        from app.routers.news_tts_router import serve_tts_audio
+        from app.news_routers.news_tts_router import serve_tts_audio
         with pytest.raises(HTTPException) as exc_info:
             await serve_tts_audio(
                 article_id=999, voice_id="aria", current_user=test_user,
@@ -230,8 +230,8 @@ class TestServeTTSAudio:
         assert exc_info.value.status_code == 404
 
     @pytest.mark.asyncio
-    @patch("app.routers.news_tts_router.TTS_CACHE_DIR")
-    @patch("app.routers.news_tts_router.async_session_maker")
+    @patch("app.news_routers.news_tts_router.TTS_CACHE_DIR")
+    @patch("app.news_routers.news_tts_router.async_session_maker")
     async def test_serve_audio_file_missing_raises_404(
         self, mock_session_maker, mock_cache_dir, test_user,
     ):
@@ -252,7 +252,7 @@ class TestServeTTSAudio:
         mock_cache_dir.__truediv__ = MagicMock(return_value=mock_filepath)
         mock_cache_dir.resolve.return_value = Path("/fake/cache")
 
-        from app.routers.news_tts_router import serve_tts_audio
+        from app.news_routers.news_tts_router import serve_tts_audio
         with pytest.raises(HTTPException) as exc_info:
             await serve_tts_audio(
                 article_id=1, voice_id="aria", current_user=test_user,
@@ -271,7 +271,7 @@ class TestVoiceSubscriptions:
     @pytest.mark.asyncio
     async def test_get_voice_subscriptions_empty(self, db_session, test_user):
         """Edge case: no subscriptions returns empty voices dict."""
-        from app.routers.news_tts_router import get_voice_subscriptions
+        from app.news_routers.news_tts_router import get_voice_subscriptions
         result = await get_voice_subscriptions(
             current_user=test_user, db=db_session,
         )
@@ -286,7 +286,7 @@ class TestVoiceSubscriptions:
         db_session.add(sub)
         await db_session.flush()
 
-        from app.routers.news_tts_router import get_voice_subscriptions
+        from app.news_routers.news_tts_router import get_voice_subscriptions
         result = await get_voice_subscriptions(
             current_user=test_user, db=db_session,
         )
@@ -295,7 +295,7 @@ class TestVoiceSubscriptions:
     @pytest.mark.asyncio
     async def test_update_voice_subscriptions(self, db_session, test_user):
         """Happy path: creates/updates voice subscription preferences."""
-        from app.routers.news_tts_router import (
+        from app.news_routers.news_tts_router import (
             update_voice_subscriptions, VoiceSubscriptionUpdate,
         )
         body = VoiceSubscriptionUpdate(voices={"aria": True, "guy": False})
@@ -307,7 +307,7 @@ class TestVoiceSubscriptions:
     @pytest.mark.asyncio
     async def test_update_voice_subscriptions_ignores_invalid(self, db_session, test_user):
         """Edge case: invalid voice IDs are silently skipped."""
-        from app.routers.news_tts_router import (
+        from app.news_routers.news_tts_router import (
             update_voice_subscriptions, VoiceSubscriptionUpdate,
         )
         body = VoiceSubscriptionUpdate(voices={"invalid_voice_id": True})
@@ -326,7 +326,7 @@ class TestTTSHistory:
     """Tests for get_tts_history_for_article endpoint."""
 
     @pytest.mark.asyncio
-    @patch("app.routers.news_tts_router.async_session_maker")
+    @patch("app.news_routers.news_tts_router.async_session_maker")
     async def test_history_no_record(self, mock_session_maker, test_user):
         """Edge case: no history returns last_voice_id=None."""
         mock_db = AsyncMock()
@@ -336,14 +336,14 @@ class TestTTSHistory:
         mock_session_maker.return_value.__aenter__ = AsyncMock(return_value=mock_db)
         mock_session_maker.return_value.__aexit__ = AsyncMock(return_value=None)
 
-        from app.routers.news_tts_router import get_tts_history_for_article
+        from app.news_routers.news_tts_router import get_tts_history_for_article
         result = await get_tts_history_for_article(
             article_id=1, current_user=test_user,
         )
         assert result["last_voice_id"] is None
 
     @pytest.mark.asyncio
-    @patch("app.routers.news_tts_router.async_session_maker")
+    @patch("app.news_routers.news_tts_router.async_session_maker")
     async def test_history_with_record(self, mock_session_maker, test_user):
         """Happy path: returns last used voice."""
         mock_history = MagicMock()
@@ -357,7 +357,7 @@ class TestTTSHistory:
         mock_session_maker.return_value.__aenter__ = AsyncMock(return_value=mock_db)
         mock_session_maker.return_value.__aexit__ = AsyncMock(return_value=None)
 
-        from app.routers.news_tts_router import get_tts_history_for_article
+        from app.news_routers.news_tts_router import get_tts_history_for_article
         result = await get_tts_history_for_article(
             article_id=1, current_user=test_user,
         )
@@ -373,7 +373,7 @@ class TestCachedVoicesForArticle:
     """Tests for get_cached_voices_for_article endpoint."""
 
     @pytest.mark.asyncio
-    @patch("app.routers.news_tts_router.async_session_maker")
+    @patch("app.news_routers.news_tts_router.async_session_maker")
     async def test_cached_voices_empty(self, mock_session_maker, test_user):
         """Edge case: no cached TTS for article returns empty list."""
         mock_db = AsyncMock()
@@ -383,7 +383,7 @@ class TestCachedVoicesForArticle:
         mock_session_maker.return_value.__aenter__ = AsyncMock(return_value=mock_db)
         mock_session_maker.return_value.__aexit__ = AsyncMock(return_value=None)
 
-        from app.routers.news_tts_router import get_cached_voices_for_article
+        from app.news_routers.news_tts_router import get_cached_voices_for_article
         result = await get_cached_voices_for_article(
             article_id=999, current_user=test_user,
         )
@@ -400,13 +400,13 @@ class TestUserTTSSemaphore:
 
     def test_get_user_semaphore_creates_new(self):
         """Happy path: creates a new semaphore for a new user."""
-        from app.routers.news_tts_router import _get_user_tts_semaphore
+        from app.news_routers.news_tts_router import _get_user_tts_semaphore
         sem = _get_user_tts_semaphore(99999)
         assert isinstance(sem, asyncio.Semaphore)
 
     def test_get_user_semaphore_returns_same(self):
         """Edge case: returns same semaphore for same user."""
-        from app.routers.news_tts_router import _get_user_tts_semaphore
+        from app.news_routers.news_tts_router import _get_user_tts_semaphore
         sem1 = _get_user_tts_semaphore(88888)
         sem2 = _get_user_tts_semaphore(88888)
         assert sem1 is sem2

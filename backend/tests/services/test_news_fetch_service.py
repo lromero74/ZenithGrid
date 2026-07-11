@@ -62,7 +62,7 @@ class TestFetchAllNews:
         mock_aio_session.__aenter__ = AsyncMock(return_value=mock_aio_session)
         mock_aio_session.__aexit__ = AsyncMock(return_value=False)
 
-        with patch.dict("sys.modules", {"app.routers.news_router": mock_nr}), \
+        with patch.dict("sys.modules", {"app.news_routers.news_router": mock_nr}), \
              patch("app.services.news_fetch_service._default_session_maker", return_value=mock_session_ctx), \
              patch("app.services.news_fetch_service.aiohttp.TCPConnector"), \
              patch("app.services.news_fetch_service.aiohttp.ClientSession", return_value=mock_aio_session), \
@@ -139,7 +139,7 @@ class TestFetchAllVideos:
         mock_aio_session.__aenter__ = AsyncMock(return_value=mock_aio_session)
         mock_aio_session.__aexit__ = AsyncMock(return_value=False)
 
-        with patch.dict("sys.modules", {"app.routers.news_router": mock_nr}), \
+        with patch.dict("sys.modules", {"app.news_routers.news_router": mock_nr}), \
              patch("app.services.news_fetch_service._default_session_maker", return_value=mock_session_ctx), \
              patch("app.services.news_fetch_service.aiohttp.ClientSession", return_value=mock_aio_session), \
              patch("app.services.news_fetch_service.load_video_cache", return_value={"videos": []}), \

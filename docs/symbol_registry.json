@@ -1778,6 +1778,68 @@
       "save_video_cache"
     ]
   },
+  "backend/app/news_routers/news_metrics_router.py": {
+    "classes": {},
+    "functions": [
+      "get_altseason_index",
+      "get_ath",
+      "get_btc_block_height",
+      "get_btc_dominance",
+      "get_btc_rsi",
+      "get_btc_supply",
+      "get_debt_ceiling_history",
+      "get_fear_greed",
+      "get_hash_rate",
+      "get_lightning_stats",
+      "get_mempool_stats",
+      "get_metric_history",
+      "get_stablecoin_mcap",
+      "get_total_market_cap",
+      "get_us_debt"
+    ]
+  },
+  "backend/app/news_routers/news_router.py": {
+    "classes": {},
+    "functions": [
+      "bulk_mark_content_seen",
+      "cleanup_cache",
+      "get_article_content",
+      "get_article_image",
+      "get_cache_stats",
+      "get_categories",
+      "get_news",
+      "get_sources",
+      "get_video_sources",
+      "get_videos",
+      "get_videos_for_user",
+      "get_videos_from_db",
+      "get_videos_from_db_list",
+      "mark_article_issue",
+      "mark_content_seen",
+      "video_to_item"
+    ]
+  },
+  "backend/app/news_routers/news_tts_router.py": {
+    "classes": {},
+    "functions": [
+      "_generate_tts",
+      "_get_generation_lock",
+      "_get_or_create_tts",
+      "_get_tts_executor",
+      "_get_user_tts_semaphore",
+      "_update_tts_history",
+      "_write_tts_file",
+      "cleanup_tts_for_articles",
+      "get_cached_voices_for_article",
+      "get_tts_history_for_article",
+      "get_tts_voices",
+      "get_voice_subscriptions",
+      "prepare_tts",
+      "serve_tts_audio",
+      "text_to_speech_with_sync",
+      "update_voice_subscriptions"
+    ]
+  },
   "backend/app/performance_metrics.py": {
     "classes": {},
     "functions": [
@@ -2201,68 +2263,6 @@
       "get_products",
       "get_ticker",
       "get_unique_coins"
-    ]
-  },
-  "backend/app/routers/news_metrics_router.py": {
-    "classes": {},
-    "functions": [
-      "get_altseason_index",
-      "get_ath",
-      "get_btc_block_height",
-      "get_btc_dominance",
-      "get_btc_rsi",
-      "get_btc_supply",
-      "get_debt_ceiling_history",
-      "get_fear_greed",
-      "get_hash_rate",
-      "get_lightning_stats",
-      "get_mempool_stats",
-      "get_metric_history",
-      "get_stablecoin_mcap",
-      "get_total_market_cap",
-      "get_us_debt"
-    ]
-  },
-  "backend/app/routers/news_router.py": {
-    "classes": {},
-    "functions": [
-      "bulk_mark_content_seen",
-      "cleanup_cache",
-      "get_article_content",
-      "get_article_image",
-      "get_cache_stats",
-      "get_categories",
-      "get_news",
-      "get_sources",
-      "get_video_sources",
-      "get_videos",
-      "get_videos_for_user",
-      "get_videos_from_db",
-      "get_videos_from_db_list",
-      "mark_article_issue",
-      "mark_content_seen",
-      "video_to_item"
-    ]
-  },
-  "backend/app/routers/news_tts_router.py": {
-    "classes": {},
-    "functions": [
-      "_generate_tts",
-      "_get_generation_lock",
-      "_get_or_create_tts",
-      "_get_tts_executor",
-      "_get_user_tts_semaphore",
-      "_update_tts_history",
-      "_write_tts_file",
-      "cleanup_tts_for_articles",
-      "get_cached_voices_for_article",
-      "get_tts_history_for_article",
-      "get_tts_voices",
-      "get_voice_subscriptions",
-      "prepare_tts",
-      "serve_tts_audio",
-      "text_to_speech_with_sync",
-      "update_voice_subscriptions"
     ]
   },
   "backend/app/routers/order_history.py": {
