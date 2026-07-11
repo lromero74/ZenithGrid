@@ -15,7 +15,7 @@ from app.currency_utils import get_quote_currency
 from app.exchange_clients.base import ExchangeClient
 from app.models import Bot, PendingOrder, Position, Trade
 from app.strategies import TradingStrategy
-from app.trading_client import TradingClient
+from app.exchange_clients.trading_client import TradingClient
 
 # Import extracted modules
 from app.trading_engine import position_manager

@@ -15,7 +15,7 @@ from app.trading_engine.execution_mode import ticker_spread_pct
 from app.exchange_clients.base import ExchangeClient
 from app.models import Bot
 from app.strategies import TradingStrategy
-from app.trading_client import TradingClient
+from app.exchange_clients.trading_client import TradingClient
 from app.trading_engine.order_logger import save_ai_log
 from app.trading_engine.position_manager import get_active_position
 from app.trading_engine.signal_processor._shared import (

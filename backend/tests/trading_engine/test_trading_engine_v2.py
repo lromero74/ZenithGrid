@@ -10,7 +10,7 @@ import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from app.trading_engine.trading_engine_v2 import StrategyTradingEngine
-from app.trading_client import TradingClient
+from app.exchange_clients.trading_client import TradingClient
 from app.trading_engine import signal_processor
 from app.trading_engine.order_logger import OrderLogEntry
 

@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.exchange_clients.base import ExchangeClient
 from app.models import Bot
 from app.strategies import TradingStrategy
-from app.trading_client import TradingClient
+from app.exchange_clients.trading_client import TradingClient
 
 
 @dataclass

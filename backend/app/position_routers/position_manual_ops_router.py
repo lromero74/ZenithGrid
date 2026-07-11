@@ -17,7 +17,7 @@ from app.position_routers.schemas import AddFundsRequest, UpdateNotesRequest
 from app.auth.dependencies import require_permission, Perm
 from app.services.account.account_access import manager_account_ids
 from app.services.exchange_service import get_exchange_client_for_account
-from app.trading_client import TradingClient
+from app.exchange_clients.trading_client import TradingClient
 from app.trading_engine.buy_executor import execute_buy
 
 logger = logging.getLogger(__name__)

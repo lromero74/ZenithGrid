@@ -20,7 +20,7 @@ from app.product_precision import ensure_product_precision, floor_to_precision, 
 from app.services.exchange_paper import exchange_is_paper
 from app.services.shutdown_manager import shutdown_manager
 from app.trading_engine.cancel_safe import run_order_finalize
-from app.trading_client import TradingClient
+from app.exchange_clients.trading_client import TradingClient
 from app.trading_engine.fill_reconciler import reconcile_order_fill
 from app.trading_engine.order_submit import extract_order_id, propguard_block_reason
 from app.trading_engine.order_logger import log_order_to_history, OrderLogEntry

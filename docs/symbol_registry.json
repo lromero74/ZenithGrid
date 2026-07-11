@@ -1138,6 +1138,24 @@
       "should_reset_daily"
     ]
   },
+  "backend/app/exchange_clients/trading_client.py": {
+    "classes": {
+      "TradingClient": [
+        "__init__",
+        "buy",
+        "buy_limit",
+        "cancel_order",
+        "get_balance",
+        "get_btc_usd_price",
+        "get_order",
+        "get_quote_balance",
+        "invalidate_balance_cache",
+        "sell",
+        "sell_limit"
+      ]
+    },
+    "functions": []
+  },
   "backend/app/indicators/ai_opinion_logger.py": {
     "classes": {},
     "functions": [
@@ -4191,24 +4209,6 @@
         "should_buy",
         "should_sell",
         "validate_config"
-      ]
-    },
-    "functions": []
-  },
-  "backend/app/trading_client.py": {
-    "classes": {
-      "TradingClient": [
-        "__init__",
-        "buy",
-        "buy_limit",
-        "cancel_order",
-        "get_balance",
-        "get_btc_usd_price",
-        "get_order",
-        "get_quote_balance",
-        "invalidate_balance_cache",
-        "sell",
-        "sell_limit"
       ]
     },
     "functions": []
