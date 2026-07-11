@@ -25,16 +25,16 @@ from app.models import Account, Bot, User
 from app.models.sharing import AccountMembership
 from app.auth.dependencies import Perm, get_current_user, require_permission
 from app.schemas.accounts import AccountResponse, AutoBuySettings
-from app.services.account_access import accessible_accounts_filter
-from app.services.account_cache import (
+from app.services.account.account_access import accessible_accounts_filter
+from app.services.account.account_cache import (
     _TTL_DUST_SWEEP,
     _TTL_DUST_SWEEP_SECONDS,
     _TTL_REBALANCE_SECONDS,
     _TTL_REBALANCE_STATUS,
 )
-from app.services.account_responses import RebalanceSettingsResponse, build_rebalance_settings_response
-from app.services.account_service import get_portfolio_for_account
-from app.services.account_value_summary_service import get_account_value_summary
+from app.services.account.account_responses import RebalanceSettingsResponse, build_rebalance_settings_response
+from app.services.account.account_service import get_portfolio_for_account
+from app.services.account.account_value_summary_service import get_account_value_summary
 from app.services.exchange_service import get_coinbase_for_account
 from app.services.fee_summary_service import get_fee_summary_for_account
 

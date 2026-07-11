@@ -20,7 +20,7 @@ from app.coinbase_unified_client import CoinbaseClient
 from app.encryption import decrypt_value, is_encrypted
 from app.exchange_clients.factory import create_exchange_client, ExchangeClientConfig, CoinbaseCredentials
 from app.models import Account, Bot, PendingOrder, Position, User
-from app.services.account_access import (
+from app.services.account.account_access import (
     accessible_accounts_filter,
     owned_account_ids,
 )

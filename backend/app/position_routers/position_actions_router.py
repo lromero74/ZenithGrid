@@ -17,7 +17,7 @@ from app.models import Bot, Position, User
 from app.position_routers.helpers import compute_resize_budget
 from app.auth.dependencies import require_permission, Perm
 from app.schemas.position import UpdatePositionSettingsRequest
-from app.services.account_access import manager_account_ids
+from app.services.account.account_access import manager_account_ids
 from app.services.exchange_service import get_exchange_client_for_account
 from app.services.limit_close_service import place_limit_close
 

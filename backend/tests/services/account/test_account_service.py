@@ -1,5 +1,5 @@
 """
-Tests for backend/app/services/account_service.py
+Tests for backend/app/services/account/account_service.py
 
 Covers:
 - validate_prop_firm_config: schema/SSRF validation
@@ -14,7 +14,7 @@ import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from app.exceptions import NotFoundError, ValidationError
-from app.services.account_service import (
+from app.services.account.account_service import (
     validate_prop_firm_config,
     create_exchange_account,
     get_portfolio_for_account,
@@ -137,10 +137,10 @@ class TestCreateExchangeAccount:
         mock_client.test_connection.return_value = True
 
         with patch(
-            "app.services.account_service.encrypt_value",
+            "app.services.account.account_service.encrypt_value",
             side_effect=lambda v: f"enc_{v}",
         ), patch(
-            "app.services.account_service.get_exchange_client_for_account",
+            "app.services.account.account_service.get_exchange_client_for_account",
             new_callable=AsyncMock,
             return_value=mock_client,
         ):
@@ -258,10 +258,10 @@ class TestCreateExchangeAccount:
         mock_client.test_connection.return_value = False
 
         with patch(
-            "app.services.account_service.encrypt_value",
+            "app.services.account.account_service.encrypt_value",
             side_effect=lambda v: f"enc_{v}",
         ), patch(
-            "app.services.account_service.get_exchange_client_for_account",
+            "app.services.account.account_service.get_exchange_client_for_account",
             new_callable=AsyncMock,
             return_value=mock_client,
         ):
@@ -329,7 +329,7 @@ class TestGetPortfolioForAccount:
         db.execute.return_value = mock_result
 
         with patch(
-            "app.services.account_service._build_paper_portfolio",
+            "app.services.account.account_service._build_paper_portfolio",
             new_callable=AsyncMock,
             return_value={"is_paper_trading": True},
         ) as mock_build:
@@ -356,7 +356,7 @@ class TestGetPortfolioForAccount:
         db.execute.return_value = mock_result
 
         with patch(
-            "app.services.account_service.get_cex_portfolio",
+            "app.services.account.account_service.get_cex_portfolio",
             new_callable=AsyncMock,
             return_value={"holdings": []},
         ) as mock_cex:
@@ -382,7 +382,7 @@ class TestGetPortfolioForAccount:
         db.execute.return_value = mock_result
 
         with patch(
-            "app.services.account_service.get_generic_cex_portfolio",
+            "app.services.account.account_service.get_generic_cex_portfolio",
             new_callable=AsyncMock,
             return_value={"holdings": []},
         ) as mock_generic:
@@ -407,7 +407,7 @@ class TestGetPortfolioForAccount:
         db.execute.return_value = mock_result
 
         with patch(
-            "app.services.account_service.get_dex_portfolio",
+            "app.services.account.account_service.get_dex_portfolio",
             new_callable=AsyncMock,
             return_value={"holdings": []},
         ) as mock_dex:
@@ -512,7 +512,7 @@ class TestBuildPaperPortfolio:
     @pytest.mark.asyncio
     async def test_portfolio_totals_match_summary_totals_under_mocked_pricing(self):
         """Happy path: paper portfolio totals match the summary-service totals."""
-        from app.services.account_value_summary_service import _build_live_paper_account_value_summary
+        from app.services.account.account_value_summary_service import _build_live_paper_account_value_summary
 
         account = MagicMock()
         account.id = 7

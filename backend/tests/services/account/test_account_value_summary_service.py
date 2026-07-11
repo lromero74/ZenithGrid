@@ -1,5 +1,5 @@
 """
-Tests for backend/app/services/account_value_summary_service.py
+Tests for backend/app/services/account/account_value_summary_service.py
 
 Covers:
 - cached summary fast path
@@ -20,7 +20,7 @@ class TestGetAccountValueSummary:
     @pytest.mark.asyncio
     async def test_returns_cached_paper_summary_without_refresh(self):
         """Happy path: cached paper summary returns immediately."""
-        from app.services.account_value_summary_service import get_account_value_summary
+        from app.services.account.account_value_summary_service import get_account_value_summary
 
         db = AsyncMock()
         user = MagicMock()
@@ -47,10 +47,10 @@ class TestGetAccountValueSummary:
         }
 
         with patch(
-            "app.services.account_value_summary_service.api_cache.get",
+            "app.services.account.account_value_summary_service.api_cache.get",
             new=AsyncMock(return_value=cached),
         ), patch(
-            "app.services.account_value_summary_service._build_live_paper_account_value_summary",
+            "app.services.account.account_value_summary_service._build_live_paper_account_value_summary",
             new=AsyncMock(),
         ) as mock_build_live:
             result = await get_account_value_summary(db, user, account_id=7)
@@ -61,7 +61,7 @@ class TestGetAccountValueSummary:
     @pytest.mark.asyncio
     async def test_returns_snapshot_fallback_for_paper_account(self):
         """Edge case: paper account with no summary cache falls back to latest snapshot."""
-        from app.services.account_value_summary_service import get_account_value_summary
+        from app.services.account.account_value_summary_service import get_account_value_summary
 
         db = AsyncMock()
         user = MagicMock()
@@ -87,13 +87,13 @@ class TestGetAccountValueSummary:
         db.execute.side_effect = [account_result, snapshot_result]
 
         with patch(
-            "app.services.account_value_summary_service.api_cache.get",
+            "app.services.account.account_value_summary_service.api_cache.get",
             new=AsyncMock(return_value=None),
         ), patch(
-            "app.services.account_value_summary_service._schedule_paper_summary_refresh",
+            "app.services.account.account_value_summary_service._schedule_paper_summary_refresh",
             return_value=True,
         ), patch(
-            "app.services.account_value_summary_service._build_live_paper_account_value_summary",
+            "app.services.account.account_value_summary_service._build_live_paper_account_value_summary",
             new=AsyncMock(),
         ) as mock_build_live:
             result = await get_account_value_summary(db, user, account_id=7)
@@ -107,7 +107,7 @@ class TestGetAccountValueSummary:
     @pytest.mark.asyncio
     async def test_force_fresh_builds_and_caches_live_paper_summary(self):
         """Happy path: force_fresh bypasses snapshot fallback and rebuilds live summary."""
-        from app.services.account_value_summary_service import get_account_value_summary
+        from app.services.account.account_value_summary_service import get_account_value_summary
 
         db = AsyncMock()
         user = MagicMock()
@@ -134,13 +134,13 @@ class TestGetAccountValueSummary:
         }
 
         with patch(
-            "app.services.account_value_summary_service.api_cache.get",
+            "app.services.account.account_value_summary_service.api_cache.get",
             new=AsyncMock(return_value=None),
         ), patch(
-            "app.services.account_value_summary_service.api_cache.set",
+            "app.services.account.account_value_summary_service.api_cache.set",
             new=AsyncMock(),
         ) as mock_cache_set, patch(
-            "app.services.account_value_summary_service._build_live_paper_account_value_summary",
+            "app.services.account.account_value_summary_service._build_live_paper_account_value_summary",
             new=AsyncMock(return_value=live_summary),
         ) as mock_build_live:
             result = await get_account_value_summary(db, user, account_id=7, force_fresh=True)
@@ -152,7 +152,7 @@ class TestGetAccountValueSummary:
     @pytest.mark.asyncio
     async def test_live_coinbase_account_uses_lightweight_portfolio_totals(self):
         """Happy path: live Coinbase summaries skip heavyweight portfolio details."""
-        from app.services.account_value_summary_service import get_account_value_summary
+        from app.services.account.account_value_summary_service import get_account_value_summary
 
         db = AsyncMock()
         user = MagicMock()
@@ -176,19 +176,19 @@ class TestGetAccountValueSummary:
         }
 
         with patch(
-            "app.services.account_value_summary_service.api_cache.get",
+            "app.services.account.account_value_summary_service.api_cache.get",
             new=AsyncMock(return_value=None),
         ), patch(
-            "app.services.account_value_summary_service.api_cache.set",
+            "app.services.account.account_value_summary_service.api_cache.set",
             new=AsyncMock(),
         ), patch(
-            "app.services.account_value_summary_service.get_cex_portfolio",
+            "app.services.account.account_value_summary_service.get_cex_portfolio",
             new=AsyncMock(return_value=light_portfolio),
         ) as mock_get_cex_portfolio, patch(
-            "app.services.account_value_summary_service.get_coinbase_for_account",
+            "app.services.account.account_value_summary_service.get_coinbase_for_account",
             new=AsyncMock(return_value=AsyncMock()),
         ), patch(
-            "app.services.account_value_summary_service.get_portfolio_for_account",
+            "app.services.account.account_value_summary_service.get_portfolio_for_account",
             new=AsyncMock(side_effect=AssertionError("should not call full portfolio path")),
         ):
             result = await get_account_value_summary(db, user, account_id=11)
@@ -204,7 +204,7 @@ class TestBuildLivePaperAccountValueSummary:
     @pytest.mark.asyncio
     async def test_limits_concurrent_price_fetches(self):
         """Happy path: live summary never exceeds the configured concurrency cap."""
-        from app.services.account_value_summary_service import _build_live_paper_account_value_summary
+        from app.services.account.account_value_summary_service import _build_live_paper_account_value_summary
 
         balances = {f"COIN{i}": 1.0 for i in range(12)}
         account = MagicMock()
@@ -240,7 +240,7 @@ class TestBuildLivePaperAccountValueSummary:
     @pytest.mark.asyncio
     async def test_unsupported_symbol_uses_negative_cached_zero(self):
         """Failure case: unsupported symbols resolve to zero instead of raising."""
-        from app.services.account_value_summary_service import _build_live_paper_account_value_summary
+        from app.services.account.account_value_summary_service import _build_live_paper_account_value_summary
 
         account = MagicMock()
         account.id = 99
@@ -270,7 +270,9 @@ class TestBackgroundRefresh:
     @pytest.mark.asyncio
     async def test_schedule_refresh_creates_background_task_once(self):
         """Happy path: repeated scheduling for the same account only enqueues one task."""
-        from app.services.account_value_summary_service import _schedule_paper_summary_refresh, _refresh_in_flight
+        from app.services.account.account_value_summary_service import (
+            _schedule_paper_summary_refresh, _refresh_in_flight,
+        )
 
         account = MagicMock()
         account.id = 7
@@ -284,7 +286,7 @@ class TestBackgroundRefresh:
         _refresh_in_flight.clear()
         try:
             with patch(
-                "app.services.account_value_summary_service.asyncio.get_running_loop",
+                "app.services.account.account_value_summary_service.asyncio.get_running_loop",
                 return_value=fake_loop,
             ):
                 first = _schedule_paper_summary_refresh(account)
@@ -299,13 +301,13 @@ class TestBackgroundRefresh:
     @pytest.mark.asyncio
     async def test_background_refresh_updates_cache_and_clears_inflight(self):
         """Happy path: background refresh caches fresh summary and clears in-flight marker."""
-        from app.services.account_value_summary_service import _refresh_in_flight, _refresh_paper_summary_cache
+        from app.services.account.account_value_summary_service import _refresh_in_flight, _refresh_paper_summary_cache
 
         _refresh_in_flight.clear()
         _refresh_in_flight.add(7)
         try:
             with patch(
-                "app.services.account_value_summary_service._build_live_paper_account_value_summary",
+                "app.services.account.account_value_summary_service._build_live_paper_account_value_summary",
                 new=AsyncMock(return_value={
                     "account_id": 7,
                     "account_name": "Demo USD Paper",
@@ -317,7 +319,7 @@ class TestBackgroundRefresh:
                     "is_refreshing": False,
                 }),
             ), patch(
-                "app.services.account_value_summary_service.api_cache.set",
+                "app.services.account.account_value_summary_service.api_cache.set",
                 new=AsyncMock(),
             ) as mock_cache_set:
                 await _refresh_paper_summary_cache(7, "Demo USD Paper", "{}")

@@ -19,8 +19,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.cache import api_cache
 from app.models import Account, AccountValueSnapshot, User
-from app.services.account_access import accessible_accounts_filter
-from app.services.account_service import get_portfolio_for_account
+from app.services.account.account_access import accessible_accounts_filter
+from app.services.account.account_service import get_portfolio_for_account
 from app.services.exchange_service import get_coinbase_for_account
 from app.services.paper_valuation_service import build_paper_holdings_and_totals
 from app.services.portfolio_service import get_cex_portfolio

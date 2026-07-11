@@ -22,8 +22,8 @@ from app.database import get_db
 from app.encryption import encrypt_value, mask_api_key
 from app.models import Account, Bot, User
 from app.auth.dependencies import require_permission, Perm
-from app.services.account_access import manager_account_ids
-from app.services.account_service import (
+from app.services.account.account_access import manager_account_ids
+from app.services.account.account_service import (
     VALID_PROP_FIRMS,
     create_exchange_account,
     validate_prop_firm_config,
@@ -44,8 +44,8 @@ from app.schemas.accounts import (
     DustSweepSettingsUpdate,
     RebalanceSettingsUpdate,
 )
-from app.services.account_cache import _TTL_REBALANCE_STATUS
-from app.services.account_responses import RebalanceSettingsResponse, build_rebalance_settings_response
+from app.services.account.account_cache import _TTL_REBALANCE_STATUS
+from app.services.account.account_responses import RebalanceSettingsResponse, build_rebalance_settings_response
 from app.services import rebalance_monitor
 from app.services import rebalancer_gates
 
@@ -817,7 +817,7 @@ async def reset_trade_history(
     if account_id not in writable_ids:
         raise HTTPException(status_code=403, detail="Not authorized for this account")
 
-    from app.services.account_purge import purge_account_history
+    from app.services.account.account_purge import purge_account_history
     from app.services.pending_order_cancel import cancel_pending_orders_on_exchange
 
     try:

@@ -4,7 +4,7 @@ from sqlalchemy import or_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Bot
-from app.services.account_access import manager_account_ids
+from app.services.account.account_access import manager_account_ids
 
 
 async def bot_write_filter(db: AsyncSession, current_user_id: int):

@@ -25,7 +25,7 @@ from app.position_routers.schemas import (
 )
 from app.auth.dependencies import get_current_user, require_permission, Perm
 from app.trading_engine.execution_mode import MARKET, POST_ONLY_LIMIT
-from app.services.account_access import manager_account_ids
+from app.services.account.account_access import manager_account_ids
 from app.services.exchange_service import get_exchange_client_for_account
 from app.services.limit_close_service import place_limit_close
 

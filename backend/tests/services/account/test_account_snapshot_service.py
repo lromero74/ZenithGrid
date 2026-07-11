@@ -1,5 +1,5 @@
 """
-Tests for backend/app/services/account_snapshot_service.py
+Tests for backend/app/services/account/account_snapshot_service.py
 
 Covers:
 - get_account_value_history — query snapshots by user, days, account, paper trading
@@ -16,7 +16,7 @@ from unittest.mock import AsyncMock, patch
 from sqlalchemy import select
 
 from app.models import Account, AccountValueSnapshot, User
-from app.services.account_snapshot_service import (
+from app.services.account.account_snapshot_service import (
     get_account_value_history,
     get_latest_snapshot,
     capture_account_snapshot,
@@ -256,7 +256,7 @@ class TestCaptureAccountSnapshot:
         )
 
         with patch(
-            "app.services.account_snapshot_service.get_exchange_client_for_account",
+            "app.services.account.account_snapshot_service.get_exchange_client_for_account",
             new_callable=AsyncMock,
             return_value=mock_client,
         ):
@@ -285,7 +285,7 @@ class TestCaptureAccountSnapshot:
         await db_session.commit()
 
         with patch(
-            "app.services.account_snapshot_service.get_exchange_client_for_account",
+            "app.services.account.account_snapshot_service.get_exchange_client_for_account",
             new_callable=AsyncMock,
             return_value=None,
         ):
@@ -303,7 +303,7 @@ class TestCaptureAccountSnapshot:
 
         # Mock portfolio services to avoid import errors
         with patch(
-            "app.services.account_snapshot_service.get_exchange_client_for_account",
+            "app.services.account.account_snapshot_service.get_exchange_client_for_account",
             new_callable=AsyncMock,
         ):
             result = await capture_account_snapshot(db_session, acct)
@@ -326,7 +326,7 @@ class TestCaptureAccountSnapshot:
         )
 
         with patch(
-            "app.services.account_snapshot_service.get_exchange_client_for_account",
+            "app.services.account.account_snapshot_service.get_exchange_client_for_account",
             new_callable=AsyncMock,
             return_value=mock_client,
         ):
@@ -341,7 +341,7 @@ class TestCaptureAccountSnapshot:
         )
 
         with patch(
-            "app.services.account_snapshot_service.get_exchange_client_for_account",
+            "app.services.account.account_snapshot_service.get_exchange_client_for_account",
             new_callable=AsyncMock,
             return_value=mock_client,
         ):
@@ -366,7 +366,7 @@ class TestCaptureAccountSnapshot:
         await db_session.commit()
 
         with patch(
-            "app.services.account_snapshot_service.get_exchange_client_for_account",
+            "app.services.account.account_snapshot_service.get_exchange_client_for_account",
             new_callable=AsyncMock,
             side_effect=RuntimeError("Connection failed"),
         ):
@@ -392,7 +392,7 @@ class TestCaptureAccountSnapshot:
         }
 
         with patch(
-            "app.services.account_snapshot_service.get_exchange_client_for_account",
+            "app.services.account.account_snapshot_service.get_exchange_client_for_account",
             new_callable=AsyncMock,
         ), patch(
             "app.services.portfolio_service.get_cex_portfolio",
@@ -425,7 +425,7 @@ class TestCaptureAccountSnapshot:
         }
 
         with patch(
-            "app.services.account_snapshot_service.get_exchange_client_for_account",
+            "app.services.account.account_snapshot_service.get_exchange_client_for_account",
             new_callable=AsyncMock,
         ), patch(
             "app.services.portfolio_service.get_dex_portfolio",
@@ -475,7 +475,7 @@ class TestCaptureAccountSnapshot:
         mock_client.get_all_balances = AsyncMock(return_value={"BTC": 0.1, "USD": 40000.0})
 
         with patch(
-            "app.services.account_snapshot_service.get_exchange_client_for_account",
+            "app.services.account.account_snapshot_service.get_exchange_client_for_account",
             new_callable=AsyncMock,
             return_value=mock_client,
         ):
@@ -591,7 +591,7 @@ async def test_snapshot_job_swallows_cancellederror_on_shutdown():
     surface as a job failure/traceback — the scheduled job returns quietly."""
     import asyncio
     import types
-    from app.services import account_snapshot_service as svc
+    from app.services.account import account_snapshot_service as svc
 
     user = types.SimpleNamespace(id=1, is_active=True)
     mock_db = AsyncMock()

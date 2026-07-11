@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.database import get_db
 from app.models import AutomationRule, User
 from app.auth.dependencies import get_current_user, require_permission, Perm
-from app.services.account_access import manager_account_ids
+from app.services.account.account_access import manager_account_ids
 
 logger = logging.getLogger(__name__)
 

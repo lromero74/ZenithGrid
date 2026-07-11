@@ -99,7 +99,7 @@ class TestAccessibleAccountsFilter:
     @pytest.mark.asyncio
     async def test_owned_account_is_accessible(self, db_session):
         """Owner can always access their own account."""
-        from app.services.account_access import accessible_accounts_filter
+        from app.services.account.account_access import accessible_accounts_filter
 
         owner = await _make_user(db_session, "owner_filt@example.com")
         acct = await _make_paper_account(db_session, owner, "Owner's Account")
@@ -114,7 +114,7 @@ class TestAccessibleAccountsFilter:
     @pytest.mark.asyncio
     async def test_member_account_is_accessible(self, db_session):
         """A member can access accounts they have membership on."""
-        from app.services.account_access import accessible_accounts_filter
+        from app.services.account.account_access import accessible_accounts_filter
 
         owner = await _make_user(db_session, "owner_m@example.com")
         member = await _make_user(db_session, "member_m@example.com")
@@ -131,7 +131,7 @@ class TestAccessibleAccountsFilter:
     @pytest.mark.asyncio
     async def test_unrelated_account_is_not_accessible(self, db_session):
         """A user with no ownership or membership cannot access the account."""
-        from app.services.account_access import accessible_accounts_filter
+        from app.services.account.account_access import accessible_accounts_filter
 
         owner = await _make_user(db_session, "owner_unrel@example.com")
         stranger = await _make_user(db_session, "stranger@example.com")
@@ -147,7 +147,7 @@ class TestAccessibleAccountsFilter:
     @pytest.mark.asyncio
     async def test_expired_membership_is_not_accessible(self, db_session):
         """Expired membership does not grant access."""
-        from app.services.account_access import accessible_accounts_filter
+        from app.services.account.account_access import accessible_accounts_filter
 
         owner = await _make_user(db_session, "owner_exp@example.com")
         member = await _make_user(db_session, "member_exp@example.com")
@@ -181,7 +181,7 @@ class TestGetPortfolioForAccountAccess:
     @pytest.mark.asyncio
     async def test_owner_can_get_portfolio(self, db_session):
         """Account owner always has portfolio access (paper account)."""
-        from app.services.account_service import get_portfolio_for_account
+        from app.services.account.account_service import get_portfolio_for_account
 
         owner = await _make_user(db_session, "owner_port@example.com")
         acct = await _make_paper_account(db_session, owner)
@@ -198,7 +198,7 @@ class TestGetPortfolioForAccountAccess:
     @pytest.mark.asyncio
     async def test_member_can_get_portfolio(self, db_session):
         """Observer member can read the account portfolio."""
-        from app.services.account_service import get_portfolio_for_account
+        from app.services.account.account_service import get_portfolio_for_account
 
         owner = await _make_user(db_session, "owner_pmem@example.com")
         member = await _make_user(db_session, "member_pmem@example.com")
@@ -217,7 +217,7 @@ class TestGetPortfolioForAccountAccess:
     @pytest.mark.asyncio
     async def test_non_member_cannot_get_portfolio(self, db_session):
         """A user with no access gets NotFoundError."""
-        from app.services.account_service import get_portfolio_for_account
+        from app.services.account.account_service import get_portfolio_for_account
 
         owner = await _make_user(db_session, "owner_pnm@example.com")
         stranger = await _make_user(db_session, "stranger_pnm@example.com")
@@ -299,7 +299,7 @@ class TestListBotsAccess:
     @pytest.mark.asyncio
     async def test_member_sees_shared_account_bots(self, db_session):
         """Observer with membership can see bots on the shared account."""
-        from app.services.account_access import accessible_account_ids
+        from app.services.account.account_access import accessible_account_ids
 
         owner = await _make_user(db_session, "owner_bot@example.com")
         member = await _make_user(db_session, "member_bot@example.com")
@@ -321,7 +321,7 @@ class TestListBotsAccess:
     @pytest.mark.asyncio
     async def test_non_member_does_not_see_others_bots(self, db_session):
         """User with no membership cannot see another user's bots via accessible_account_ids."""
-        from app.services.account_access import accessible_account_ids
+        from app.services.account.account_access import accessible_account_ids
 
         owner = await _make_user(db_session, "owner_nb@example.com")
         stranger = await _make_user(db_session, "stranger_nb@example.com")

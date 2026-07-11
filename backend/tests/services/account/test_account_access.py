@@ -1,5 +1,5 @@
 """
-Tests for backend/app/services/account_access.py
+Tests for backend/app/services/account/account_access.py
 
 Covers:
 - accessible_account_ids: owned accounts + member accounts (any role)
@@ -77,7 +77,7 @@ class TestAccessibleAccountIds:
     @pytest.mark.asyncio
     async def test_returns_owned_accounts(self, db_session):
         """Happy path: own accounts are always included."""
-        from app.services.account_access import accessible_account_ids
+        from app.services.account.account_access import accessible_account_ids
 
         owner = await _make_user(db_session, "owner@example.com")
         account = await _make_account(db_session, owner)
@@ -89,7 +89,7 @@ class TestAccessibleAccountIds:
     @pytest.mark.asyncio
     async def test_returns_observer_membership_accounts(self, db_session):
         """Happy path: accounts where user has observer membership are included."""
-        from app.services.account_access import accessible_account_ids
+        from app.services.account.account_access import accessible_account_ids
 
         owner = await _make_user(db_session, "owner2@example.com")
         observer = await _make_user(db_session, "observer2@example.com")
@@ -103,7 +103,7 @@ class TestAccessibleAccountIds:
     @pytest.mark.asyncio
     async def test_returns_manager_membership_accounts(self, db_session):
         """Happy path: accounts where user has manager membership are included."""
-        from app.services.account_access import accessible_account_ids
+        from app.services.account.account_access import accessible_account_ids
 
         owner = await _make_user(db_session, "owner3@example.com")
         manager = await _make_user(db_session, "manager3@example.com")
@@ -117,7 +117,7 @@ class TestAccessibleAccountIds:
     @pytest.mark.asyncio
     async def test_excludes_accounts_with_no_relationship(self, db_session):
         """Edge case: accounts with no ownership or membership are excluded."""
-        from app.services.account_access import accessible_account_ids
+        from app.services.account.account_access import accessible_account_ids
 
         owner = await _make_user(db_session, "owner4@example.com")
         outsider = await _make_user(db_session, "outsider4@example.com")
@@ -130,7 +130,7 @@ class TestAccessibleAccountIds:
     @pytest.mark.asyncio
     async def test_excludes_expired_memberships(self, db_session):
         """Edge case: expired memberships do not grant access."""
-        from app.services.account_access import accessible_account_ids
+        from app.services.account.account_access import accessible_account_ids
 
         owner = await _make_user(db_session, "owner5@example.com")
         member = await _make_user(db_session, "member5@example.com")
@@ -145,7 +145,7 @@ class TestAccessibleAccountIds:
     @pytest.mark.asyncio
     async def test_includes_non_expired_memberships(self, db_session):
         """Happy path: memberships that haven't expired yet are included."""
-        from app.services.account_access import accessible_account_ids
+        from app.services.account.account_access import accessible_account_ids
 
         owner = await _make_user(db_session, "owner6@example.com")
         member = await _make_user(db_session, "member6@example.com")
@@ -160,7 +160,7 @@ class TestAccessibleAccountIds:
     @pytest.mark.asyncio
     async def test_includes_memberships_with_no_expiry(self, db_session):
         """Happy path: memberships with no expiry date are permanently active."""
-        from app.services.account_access import accessible_account_ids
+        from app.services.account.account_access import accessible_account_ids
 
         owner = await _make_user(db_session, "owner7@example.com")
         member = await _make_user(db_session, "member7@example.com")
@@ -174,7 +174,7 @@ class TestAccessibleAccountIds:
     @pytest.mark.asyncio
     async def test_returns_empty_list_for_user_with_no_accounts(self, db_session):
         """Edge case: user with no owned or shared accounts gets empty list."""
-        from app.services.account_access import accessible_account_ids
+        from app.services.account.account_access import accessible_account_ids
 
         lonely = await _make_user(db_session, "lonely@example.com")
 
@@ -185,7 +185,7 @@ class TestAccessibleAccountIds:
     @pytest.mark.asyncio
     async def test_returns_multiple_accounts(self, db_session):
         """Happy path: user can access multiple accounts (owned + shared)."""
-        from app.services.account_access import accessible_account_ids
+        from app.services.account.account_access import accessible_account_ids
 
         owner_a = await _make_user(db_session, "owner_a@example.com")
         owner_b = await _make_user(db_session, "owner_b@example.com")
@@ -214,7 +214,7 @@ class TestOwnedAccountIds:
 
     @pytest.mark.asyncio
     async def test_includes_owned_excludes_membership(self, db_session):
-        from app.services.account_access import owned_account_ids, accessible_account_ids
+        from app.services.account.account_access import owned_account_ids, accessible_account_ids
 
         owner = await _make_user(db_session, "owner-own@example.com")
         spouse = await _make_user(db_session, "spouse-own@example.com")
@@ -236,7 +236,7 @@ class TestWealthAccountIds:
 
     @pytest.mark.asyncio
     async def test_unpinned_excludes_membership(self, db_session):
-        from app.services.account_access import wealth_account_ids
+        from app.services.account.account_access import wealth_account_ids
 
         owner = await _make_user(db_session, "owner-w@example.com")
         spouse = await _make_user(db_session, "spouse-w@example.com")
@@ -250,7 +250,7 @@ class TestWealthAccountIds:
 
     @pytest.mark.asyncio
     async def test_pinned_shared_allowed(self, db_session):
-        from app.services.account_access import wealth_account_ids
+        from app.services.account.account_access import wealth_account_ids
 
         owner = await _make_user(db_session, "owner-w2@example.com")
         spouse = await _make_user(db_session, "spouse-w2@example.com")
@@ -262,7 +262,7 @@ class TestWealthAccountIds:
 
     @pytest.mark.asyncio
     async def test_pinned_inaccessible_raises(self, db_session):
-        from app.services.account_access import wealth_account_ids
+        from app.services.account.account_access import wealth_account_ids
 
         owner = await _make_user(db_session, "owner-w3@example.com")
         stranger = await _make_user(db_session, "stranger-w3@example.com")
@@ -278,7 +278,7 @@ class TestManagerAccountIds:
     @pytest.mark.asyncio
     async def test_returns_owned_accounts(self, db_session):
         """Happy path: own accounts are always included for write access."""
-        from app.services.account_access import manager_account_ids
+        from app.services.account.account_access import manager_account_ids
 
         owner = await _make_user(db_session, "mgr_owner@example.com")
         account = await _make_account(db_session, owner)
@@ -290,7 +290,7 @@ class TestManagerAccountIds:
     @pytest.mark.asyncio
     async def test_returns_manager_membership_accounts(self, db_session):
         """Happy path: accounts with manager-role membership are included."""
-        from app.services.account_access import manager_account_ids
+        from app.services.account.account_access import manager_account_ids
 
         owner = await _make_user(db_session, "mgr_owner2@example.com")
         manager = await _make_user(db_session, "mgr_user2@example.com")
@@ -304,7 +304,7 @@ class TestManagerAccountIds:
     @pytest.mark.asyncio
     async def test_excludes_observer_role_memberships(self, db_session):
         """Critical: observer-role members cannot get write access."""
-        from app.services.account_access import manager_account_ids
+        from app.services.account.account_access import manager_account_ids
 
         owner = await _make_user(db_session, "mgr_owner3@example.com")
         observer = await _make_user(db_session, "mgr_observer3@example.com")
@@ -318,7 +318,7 @@ class TestManagerAccountIds:
     @pytest.mark.asyncio
     async def test_excludes_expired_manager_memberships(self, db_session):
         """Edge case: expired manager memberships do not grant write access."""
-        from app.services.account_access import manager_account_ids
+        from app.services.account.account_access import manager_account_ids
 
         owner = await _make_user(db_session, "mgr_owner4@example.com")
         manager = await _make_user(db_session, "mgr_user4@example.com")
@@ -333,7 +333,7 @@ class TestManagerAccountIds:
     @pytest.mark.asyncio
     async def test_excludes_accounts_with_no_relationship(self, db_session):
         """Edge case: unrelated accounts are not included."""
-        from app.services.account_access import manager_account_ids
+        from app.services.account.account_access import manager_account_ids
 
         owner = await _make_user(db_session, "mgr_owner5@example.com")
         outsider = await _make_user(db_session, "mgr_outsider5@example.com")
@@ -346,7 +346,7 @@ class TestManagerAccountIds:
     @pytest.mark.asyncio
     async def test_observer_cannot_gain_write_access_even_with_multiple_accounts(self, db_session):
         """Security: observer on one account doesn't get write access to it, only reads."""
-        from app.services.account_access import accessible_account_ids, manager_account_ids
+        from app.services.account.account_access import accessible_account_ids, manager_account_ids
 
         owner = await _make_user(db_session, "mgr_owner6@example.com")
         observer = await _make_user(db_session, "mgr_observer6@example.com")
@@ -363,7 +363,7 @@ class TestManagerAccountIds:
     @pytest.mark.asyncio
     async def test_active_manager_membership_grants_write_access(self, db_session):
         """Happy path: non-expired manager membership is included."""
-        from app.services.account_access import manager_account_ids
+        from app.services.account.account_access import manager_account_ids
 
         owner = await _make_user(db_session, "mgr_owner7@example.com")
         manager = await _make_user(db_session, "mgr_user7@example.com")
@@ -378,7 +378,7 @@ class TestManagerAccountIds:
     @pytest.mark.asyncio
     async def test_returns_empty_list_for_user_with_no_accounts(self, db_session):
         """Edge case: user with nothing owned or managed gets empty list."""
-        from app.services.account_access import manager_account_ids
+        from app.services.account.account_access import manager_account_ids
 
         nobody = await _make_user(db_session, "nobody@example.com")
 

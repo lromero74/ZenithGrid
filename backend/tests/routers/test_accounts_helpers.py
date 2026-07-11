@@ -4,7 +4,7 @@ import pytest
 
 from app.exceptions import ValidationError
 from app.encryption import mask_api_key
-from app.services.account_service import validate_prop_firm_config
+from app.services.account.account_service import validate_prop_firm_config
 
 
 class TestMaskApiKey:

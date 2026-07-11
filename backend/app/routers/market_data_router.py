@@ -266,7 +266,7 @@ async def get_products(
     # Verify account access before entering the broad try/except (HTTPException
     # must not be swallowed and converted to 500).
     if account_id is not None:
-        from app.services.account_access import accessible_accounts_filter
+        from app.services.account.account_access import accessible_accounts_filter
         acct_result = await db.execute(
             select(Account).where(
                 Account.id == account_id,

@@ -27,7 +27,7 @@ from app.exchange_clients.factory import (
     create_exchange_client,
 )
 from app.models import Account
-from app.services.account_access import accessible_accounts_filter
+from app.services.account.account_access import accessible_accounts_filter
 
 
 async def resolve_user_coinbase_client(

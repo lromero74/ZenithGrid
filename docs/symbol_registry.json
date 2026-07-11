@@ -2575,7 +2575,7 @@
       "get_resource_plan"
     ]
   },
-  "backend/app/services/account_access.py": {
+  "backend/app/services/account/account_access.py": {
     "classes": {},
     "functions": [
       "_active_membership_clauses",
@@ -2587,20 +2587,20 @@
       "wealth_account_ids"
     ]
   },
-  "backend/app/services/account_purge.py": {
+  "backend/app/services/account/account_purge.py": {
     "classes": {},
     "functions": [
       "count_account_history",
       "purge_account_history"
     ]
   },
-  "backend/app/services/account_responses.py": {
+  "backend/app/services/account/account_responses.py": {
     "classes": {},
     "functions": [
       "build_rebalance_settings_response"
     ]
   },
-  "backend/app/services/account_service.py": {
+  "backend/app/services/account/account_service.py": {
     "classes": {},
     "functions": [
       "_build_paper_portfolio",
@@ -2609,7 +2609,7 @@
       "validate_prop_firm_config"
     ]
   },
-  "backend/app/services/account_sharing_service.py": {
+  "backend/app/services/account/account_sharing_service.py": {
     "classes": {},
     "functions": [
       "_assert_email_match",
@@ -2627,7 +2627,7 @@
       "update_member_role"
     ]
   },
-  "backend/app/services/account_snapshot_service.py": {
+  "backend/app/services/account/account_snapshot_service.py": {
     "classes": {},
     "functions": [
       "_fetch_position_prices",
@@ -2639,7 +2639,7 @@
       "run_account_snapshot_once"
     ]
   },
-  "backend/app/services/account_value_summary_service.py": {
+  "backend/app/services/account/account_value_summary_service.py": {
     "classes": {},
     "functions": [
       "_build_live_paper_account_value_summary",
