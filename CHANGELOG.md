@@ -5,6 +5,11 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.33.34] - 2026-07-11
+
+### Fixed
+- **Installer test harness no longer leaks sockets** — the GUI-installer server tests shut the test server's request loop down but never closed its listening socket, and left HTTP responses unclosed; under strict warning enforcement these surfaced as garbage-collector warnings. The server now runs in a context manager that closes the socket, and every response is explicitly closed.
+
 ## [v3.33.33] - 2026-07-11
 
 ### Changed
