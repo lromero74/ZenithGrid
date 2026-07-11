@@ -1,5 +1,5 @@
 """
-Tests for backend/app/routers/account_sharing_router.py
+Tests for backend/app/accounts_routers/account_sharing_router.py
 and backend/app/services/account/account_sharing_service.py
 
 TDD: these tests were written before the implementation.
@@ -968,7 +968,7 @@ class TestInviteRateLimit:
     async def test_invite_succeeds_when_under_limit(self, db_session, shared_account, owner, member_user):
         """Happy path: invite is created when under both rate limits."""
         from unittest.mock import AsyncMock, MagicMock, patch
-        from app.routers.account_sharing_router import invite_member, InviteRequest
+        from app.accounts_routers.account_sharing_router import invite_member, InviteRequest
         from app.services.user_rate_limit import check_user_rate_limit
 
         # Seed 9 prior per-account entries (one under the 10/hr cap)
@@ -996,9 +996,9 @@ class TestInviteRateLimit:
         registry.broadcast = MagicMock()
         registry.broadcast.send_to_user = AsyncMock()
 
-        with patch("app.routers.account_sharing_router.svc.create_invitation", new_callable=AsyncMock,
+        with patch("app.accounts_routers.account_sharing_router.svc.create_invitation", new_callable=AsyncMock,
                    return_value=mock_inv), \
-             patch("app.routers.account_sharing_router.send_invitation_email"):
+             patch("app.accounts_routers.account_sharing_router.send_invitation_email"):
             result = await invite_member(
                 account_id=shared_account.id,
                 body=body,
@@ -1015,7 +1015,7 @@ class TestInviteRateLimit:
         """Failure: 429 raised after 10 invites for a single account in an hour."""
         from unittest.mock import MagicMock
         from fastapi import HTTPException
-        from app.routers.account_sharing_router import invite_member, InviteRequest
+        from app.accounts_routers.account_sharing_router import invite_member, InviteRequest
         from app.services.user_rate_limit import check_user_rate_limit
 
         for _ in range(10):
@@ -1047,7 +1047,7 @@ class TestInviteRateLimit:
         """Failure: 429 raised after 30 invites across any accounts in an hour."""
         from unittest.mock import MagicMock
         from fastapi import HTTPException
-        from app.routers.account_sharing_router import invite_member, InviteRequest
+        from app.accounts_routers.account_sharing_router import invite_member, InviteRequest
         from app.services.user_rate_limit import check_user_rate_limit
 
         # Fill the global bucket but leave the per-account bucket empty so we

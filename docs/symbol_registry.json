@@ -1,4 +1,80 @@
 {
+  "backend/app/accounts_routers/account_router.py": {
+    "classes": {},
+    "functions": [
+      "_build_aggregate_response",
+      "_empty_aggregate_response",
+      "get_aggregate_value",
+      "get_balances",
+      "get_conversion_status",
+      "get_portfolio",
+      "sell_portfolio_to_base_currency"
+    ]
+  },
+  "backend/app/accounts_routers/account_sharing_router.py": {
+    "classes": {},
+    "functions": [
+      "accept_invitation",
+      "decline_invitation",
+      "invite_member",
+      "list_members",
+      "list_outbound_invitations",
+      "list_pending_invitations",
+      "preview_invitation",
+      "remove_member",
+      "revoke_invitation",
+      "update_member_role"
+    ]
+  },
+  "backend/app/accounts_routers/account_value_router.py": {
+    "classes": {},
+    "functions": [
+      "_resolve_snapshot_user_id",
+      "capture_snapshots",
+      "get_account_value_history",
+      "get_bidirectional_reservations",
+      "get_daily_activity",
+      "get_latest_snapshot"
+    ]
+  },
+  "backend/app/accounts_routers/accounts_mutation_router.py": {
+    "classes": {},
+    "functions": [
+      "apply_speculative_weights_proposal",
+      "create_account",
+      "delete_account",
+      "dismiss_speculative_calibration_alert",
+      "link_perps_portfolio",
+      "reset_trade_history",
+      "set_default_account",
+      "sweep_dust",
+      "update_account",
+      "update_auto_buy_settings",
+      "update_dust_sweep_settings",
+      "update_rebalance_settings"
+    ]
+  },
+  "backend/app/accounts_routers/accounts_query_router.py": {
+    "classes": {},
+    "functions": [
+      "_compute_allocation",
+      "get_account",
+      "get_account_bots",
+      "get_account_fee_summary",
+      "get_account_portfolio",
+      "get_account_value_summary_route",
+      "get_auto_buy_settings",
+      "get_default_account",
+      "get_dust_sweep_settings",
+      "get_perps_portfolio_status",
+      "get_public_prices",
+      "get_rebalance_settings",
+      "get_rebalance_status",
+      "get_speculative_bucket_route",
+      "list_accounts",
+      "list_speculative_weights_proposals"
+    ]
+  },
   "backend/app/ai_team/agent_memory.py": {
     "classes": {
       "AgentMemory": [
@@ -1917,82 +1993,6 @@
     "classes": {},
     "functions": [
       "get_registry"
-    ]
-  },
-  "backend/app/routers/account_router.py": {
-    "classes": {},
-    "functions": [
-      "_build_aggregate_response",
-      "_empty_aggregate_response",
-      "get_aggregate_value",
-      "get_balances",
-      "get_conversion_status",
-      "get_portfolio",
-      "sell_portfolio_to_base_currency"
-    ]
-  },
-  "backend/app/routers/account_sharing_router.py": {
-    "classes": {},
-    "functions": [
-      "accept_invitation",
-      "decline_invitation",
-      "invite_member",
-      "list_members",
-      "list_outbound_invitations",
-      "list_pending_invitations",
-      "preview_invitation",
-      "remove_member",
-      "revoke_invitation",
-      "update_member_role"
-    ]
-  },
-  "backend/app/routers/account_value_router.py": {
-    "classes": {},
-    "functions": [
-      "_resolve_snapshot_user_id",
-      "capture_snapshots",
-      "get_account_value_history",
-      "get_bidirectional_reservations",
-      "get_daily_activity",
-      "get_latest_snapshot"
-    ]
-  },
-  "backend/app/routers/accounts_mutation_router.py": {
-    "classes": {},
-    "functions": [
-      "apply_speculative_weights_proposal",
-      "create_account",
-      "delete_account",
-      "dismiss_speculative_calibration_alert",
-      "link_perps_portfolio",
-      "reset_trade_history",
-      "set_default_account",
-      "sweep_dust",
-      "update_account",
-      "update_auto_buy_settings",
-      "update_dust_sweep_settings",
-      "update_rebalance_settings"
-    ]
-  },
-  "backend/app/routers/accounts_query_router.py": {
-    "classes": {},
-    "functions": [
-      "_compute_allocation",
-      "get_account",
-      "get_account_bots",
-      "get_account_fee_summary",
-      "get_account_portfolio",
-      "get_account_value_summary_route",
-      "get_auto_buy_settings",
-      "get_default_account",
-      "get_dust_sweep_settings",
-      "get_perps_portfolio_status",
-      "get_public_prices",
-      "get_rebalance_settings",
-      "get_rebalance_status",
-      "get_speculative_bucket_route",
-      "list_accounts",
-      "list_speculative_weights_proposals"
     ]
   },
   "backend/app/routers/admin_router.py": {

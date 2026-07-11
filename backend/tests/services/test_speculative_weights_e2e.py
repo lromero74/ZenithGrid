@@ -16,7 +16,7 @@ from app.indicators.speculative_signals import (
     score_speculative_setup,
 )
 from app.models import Account, Bot, SpeculativeWeightsProposal, User
-from app.routers.accounts_mutation_router import (
+from app.accounts_routers.accounts_mutation_router import (
     apply_speculative_weights_proposal,
 )
 from app.services.speculative import speculative_calibration_monitor as monitor

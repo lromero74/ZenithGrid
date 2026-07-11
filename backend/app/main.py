@@ -24,10 +24,10 @@ from app.monitor.multi_bot_monitor import MultiBotMonitor
 from app.performance_metrics import record_server_timing
 from app.utils.db_corruption import is_db_corruption_error
 from app.position_routers import perps_router
-from app.routers import account_value_router  # Account value history tracking
-from app.routers import account_sharing_router  # Account co-management & invitations
-from app.routers import accounts_query_router  # Multi-account queries (GET)
-from app.routers import accounts_mutation_router  # Multi-account mutations (POST/PUT/DELETE)
+from app.accounts_routers import account_value_router  # Account value history tracking
+from app.accounts_routers import account_sharing_router  # Account co-management & invitations
+from app.accounts_routers import accounts_query_router  # Multi-account queries (GET)
+from app.accounts_routers import accounts_mutation_router  # Multi-account mutations (POST/PUT/DELETE)
 from app.routers import ai_cost_router  # AI usage/cost summary (Phase F)
 from app.routers import ai_credentials_router  # Per-user AI provider keys
 from app.routers import auth_router  # User authentication
@@ -36,8 +36,8 @@ from app.routers import paper_trading_router  # Paper trading account management
 from app.routers import seasonality_router  # Seasonality-based bot management
 from app.routers import sources_router  # Content source subscriptions
 from app.routers import trading_router  # Manual trading operations
+from app.accounts_routers import account_router
 from app.routers import (
-    account_router,
     blacklist_router,
     market_data_router,
     news_router,

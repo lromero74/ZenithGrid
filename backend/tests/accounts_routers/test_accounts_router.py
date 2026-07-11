@@ -25,7 +25,7 @@ from app.models import Account, Bot, User
 @pytest.fixture(autouse=True)
 def clear_accounts_router_caches():
     """Clear TTL caches in accounts_query_router before each test."""
-    import app.routers.accounts_query_router as ar
+    import app.accounts_routers.accounts_query_router as ar
     ar._TTL_REBALANCE_STATUS.clear()
     ar._TTL_DUST_SWEEP.clear()
     yield
@@ -139,7 +139,7 @@ class TestListAccounts:
     @pytest.mark.asyncio
     async def test_list_accounts_returns_active(self, db_session, test_user, test_account):
         """Happy path: returns active accounts for the user."""
-        from app.routers.accounts_query_router import list_accounts
+        from app.accounts_routers.accounts_query_router import list_accounts
         result = await list_accounts(
             include_inactive=False, db=db_session, current_user=test_user,
         )
@@ -158,7 +158,7 @@ class TestListAccounts:
         db_session.add(inactive)
         await db_session.flush()
 
-        from app.routers.accounts_query_router import list_accounts
+        from app.accounts_routers.accounts_query_router import list_accounts
         result = await list_accounts(
             include_inactive=True, db=db_session, current_user=test_user,
         )
@@ -168,7 +168,7 @@ class TestListAccounts:
     @pytest.mark.asyncio
     async def test_list_accounts_empty(self, db_session, test_user):
         """Edge case: user with no accounts returns empty list."""
-        from app.routers.accounts_query_router import list_accounts
+        from app.accounts_routers.accounts_query_router import list_accounts
         result = await list_accounts(
             include_inactive=False, db=db_session, current_user=test_user,
         )
@@ -179,7 +179,7 @@ class TestListAccounts:
         self, db_session, test_user, test_account, test_bot,
     ):
         """Happy path: bot_count is correctly computed."""
-        from app.routers.accounts_query_router import list_accounts
+        from app.accounts_routers.accounts_query_router import list_accounts
         result = await list_accounts(
             include_inactive=False, db=db_session, current_user=test_user,
         )
@@ -232,7 +232,7 @@ class TestListAccountsSharedOwnerBatch:
     @pytest.mark.asyncio
     async def test_shared_by_correct_for_each_owner(self, db_session, test_user):
         """Happy path: every shared account reports its own owner's name."""
-        from app.routers.accounts_query_router import list_accounts
+        from app.accounts_routers.accounts_query_router import list_accounts
 
         await self._make_shared_accounts(db_session, test_user, n=3)
 
@@ -244,7 +244,7 @@ class TestListAccountsSharedOwnerBatch:
     async def test_owner_lookup_is_single_query(self, db_session, test_user, async_engine):
         """The owner lookup must be one IN-clause SELECT, not one per owner."""
         from sqlalchemy import event
-        from app.routers.accounts_query_router import list_accounts
+        from app.accounts_routers.accounts_query_router import list_accounts
 
         await self._make_shared_accounts(db_session, test_user, n=3)
 
@@ -272,7 +272,7 @@ class TestListAccountsSharedOwnerBatch:
     ):
         """Edge case: with only owned accounts, no owner query runs at all."""
         from sqlalchemy import event
-        from app.routers.accounts_query_router import list_accounts
+        from app.accounts_routers.accounts_query_router import list_accounts
 
         statements = []
 
@@ -301,7 +301,7 @@ class TestGetAccount:
     @pytest.mark.asyncio
     async def test_get_account_success(self, db_session, test_user, test_account):
         """Happy path: returns account by ID."""
-        from app.routers.accounts_query_router import get_account
+        from app.accounts_routers.accounts_query_router import get_account
         result = await get_account(
             account_id=test_account.id, db=db_session, current_user=test_user,
         )
@@ -313,7 +313,7 @@ class TestGetAccount:
     @pytest.mark.asyncio
     async def test_get_account_not_found(self, db_session, test_user):
         """Failure case: non-existent account raises 404."""
-        from app.routers.accounts_query_router import get_account
+        from app.accounts_routers.accounts_query_router import get_account
         with pytest.raises(HTTPException) as exc_info:
             await get_account(
                 account_id=999, db=db_session, current_user=test_user,
@@ -330,7 +330,7 @@ class TestGetAccount:
         db_session.add(other_user)
         await db_session.flush()
 
-        from app.routers.accounts_query_router import get_account
+        from app.accounts_routers.accounts_query_router import get_account
         with pytest.raises(HTTPException) as exc_info:
             await get_account(
                 account_id=test_account.id, db=db_session, current_user=other_user,
@@ -342,7 +342,7 @@ class TestGetAccountValueSummaryRoute:
     """Tests for the get_account_value_summary_route endpoint."""
 
     @pytest.mark.asyncio
-    @patch("app.routers.accounts_query_router.get_account_value_summary", new_callable=AsyncMock)
+    @patch("app.accounts_routers.accounts_query_router.get_account_value_summary", new_callable=AsyncMock)
     async def test_get_account_value_summary_success(
         self, mock_get_summary, db_session, test_user, test_account,
     ):
@@ -357,7 +357,7 @@ class TestGetAccountValueSummaryRoute:
             "is_refreshing": False,
         }
 
-        from app.routers.accounts_query_router import get_account_value_summary_route
+        from app.accounts_routers.accounts_query_router import get_account_value_summary_route
 
         result = await get_account_value_summary_route(
             account_id=test_account.id,
@@ -370,14 +370,14 @@ class TestGetAccountValueSummaryRoute:
         mock_get_summary.assert_called_once_with(db_session, test_user, test_account.id, False)
 
     @pytest.mark.asyncio
-    @patch("app.routers.accounts_query_router.get_account_value_summary", new_callable=AsyncMock)
+    @patch("app.accounts_routers.accounts_query_router.get_account_value_summary", new_callable=AsyncMock)
     async def test_get_account_value_summary_http_exception_bubbles(
         self, mock_get_summary, db_session, test_user, test_account,
     ):
         """Failure case: HTTPException from service is re-raised unchanged."""
         mock_get_summary.side_effect = HTTPException(status_code=404, detail="Not found")
 
-        from app.routers.accounts_query_router import get_account_value_summary_route
+        from app.accounts_routers.accounts_query_router import get_account_value_summary_route
 
         with pytest.raises(HTTPException) as exc_info:
             await get_account_value_summary_route(
@@ -399,7 +399,7 @@ class TestCreateAccount:
     """Tests for the create_account endpoint."""
 
     @pytest.mark.asyncio
-    @patch("app.routers.accounts_mutation_router.create_exchange_account", new_callable=AsyncMock)
+    @patch("app.accounts_routers.accounts_mutation_router.create_exchange_account", new_callable=AsyncMock)
     async def test_create_account_success(self, mock_create, db_session, test_user):
         """Happy path: creates account via service layer."""
         # Mark as superuser to bypass the privileged-group check (which would trigger
@@ -413,7 +413,7 @@ class TestCreateAccount:
         )
         mock_create.return_value = mock_account
 
-        from app.routers.accounts_mutation_router import create_account
+        from app.accounts_routers.accounts_mutation_router import create_account
         from app.schemas.accounts import AccountCreate
         account_data = AccountCreate(
             name="New Account", type="cex", exchange="coinbase",
@@ -426,7 +426,7 @@ class TestCreateAccount:
         mock_create.assert_called_once()
 
     @pytest.mark.asyncio
-    @patch("app.routers.accounts_mutation_router.create_exchange_account", new_callable=AsyncMock)
+    @patch("app.accounts_routers.accounts_mutation_router.create_exchange_account", new_callable=AsyncMock)
     async def test_create_account_service_error_raises_500(
         self, mock_create, db_session, test_user,
     ):
@@ -435,7 +435,7 @@ class TestCreateAccount:
         test_user.is_superuser = True
         mock_create.side_effect = RuntimeError("Unexpected error")
 
-        from app.routers.accounts_mutation_router import create_account
+        from app.accounts_routers.accounts_mutation_router import create_account
         from app.schemas.accounts import AccountCreate
         account_data = AccountCreate(
             name="Bad Account", type="cex", exchange="coinbase",
@@ -456,13 +456,13 @@ class TestUpdateAccount:
     """Tests for the update_account endpoint."""
 
     @pytest.mark.asyncio
-    @patch("app.routers.accounts_mutation_router.clear_exchange_client_cache")
-    @patch("app.routers.accounts_mutation_router.encrypt_value", side_effect=lambda v: f"enc:{v}")
+    @patch("app.accounts_routers.accounts_mutation_router.clear_exchange_client_cache")
+    @patch("app.accounts_routers.accounts_mutation_router.encrypt_value", side_effect=lambda v: f"enc:{v}")
     async def test_update_account_name(
         self, mock_encrypt, mock_clear, db_session, test_user, test_account,
     ):
         """Happy path: updates account name."""
-        from app.routers.accounts_mutation_router import update_account
+        from app.accounts_routers.accounts_mutation_router import update_account
         from app.schemas.accounts import AccountUpdate
         update_data = AccountUpdate(name="Renamed Account")
         result = await update_account(
@@ -474,7 +474,7 @@ class TestUpdateAccount:
     @pytest.mark.asyncio
     async def test_update_account_not_found(self, db_session, test_user):
         """Failure case: non-existent account raises 404."""
-        from app.routers.accounts_mutation_router import update_account
+        from app.accounts_routers.accounts_mutation_router import update_account
         from app.schemas.accounts import AccountUpdate
         update_data = AccountUpdate(name="X")
         with pytest.raises(HTTPException) as exc_info:
@@ -485,13 +485,13 @@ class TestUpdateAccount:
         assert exc_info.value.status_code == 404
 
     @pytest.mark.asyncio
-    @patch("app.routers.accounts_mutation_router.clear_exchange_client_cache")
-    @patch("app.routers.accounts_mutation_router.encrypt_value", side_effect=lambda v: f"enc:{v}")
+    @patch("app.accounts_routers.accounts_mutation_router.clear_exchange_client_cache")
+    @patch("app.accounts_routers.accounts_mutation_router.encrypt_value", side_effect=lambda v: f"enc:{v}")
     async def test_update_account_invalid_prop_firm(
         self, mock_encrypt, mock_clear, db_session, test_user, test_account,
     ):
         """Failure case: invalid prop_firm raises 400."""
-        from app.routers.accounts_mutation_router import update_account
+        from app.accounts_routers.accounts_mutation_router import update_account
         from app.schemas.accounts import AccountUpdate
         update_data = AccountUpdate(prop_firm="invalid_firm")
         with pytest.raises(HTTPException) as exc_info:
@@ -502,15 +502,15 @@ class TestUpdateAccount:
         assert exc_info.value.status_code == 400
 
     @pytest.mark.asyncio
-    @patch("app.routers.accounts_mutation_router.clear_exchange_client_cache")
-    @patch("app.routers.accounts_mutation_router.encrypt_value", side_effect=lambda v: f"enc:{v}")
+    @patch("app.accounts_routers.accounts_mutation_router.clear_exchange_client_cache")
+    @patch("app.accounts_routers.accounts_mutation_router.encrypt_value", side_effect=lambda v: f"enc:{v}")
     async def test_update_account_speculative_allocation(
         self, mock_encrypt, mock_clear, db_session, test_user, test_account,
     ):
         """Happy path: PATCH-style update writes speculative_allocation_pct and
         the response surfaces it. This is the plumbing that lets the Account
         Settings "Speculative Allocation %" field persist. See PRP §Task D1."""
-        from app.routers.accounts_mutation_router import update_account
+        from app.accounts_routers.accounts_mutation_router import update_account
         from app.schemas.accounts import AccountUpdate
         update_data = AccountUpdate(speculative_allocation_pct=5.0)
         result = await update_account(
@@ -544,13 +544,13 @@ class TestDeleteAccount:
     """Tests for the delete_account endpoint."""
 
     @pytest.mark.asyncio
-    @patch("app.routers.accounts_mutation_router.verify_mfa", new_callable=AsyncMock)
-    @patch("app.routers.accounts_mutation_router.clear_exchange_client_cache")
+    @patch("app.accounts_routers.accounts_mutation_router.verify_mfa", new_callable=AsyncMock)
+    @patch("app.accounts_routers.accounts_mutation_router.clear_exchange_client_cache")
     async def test_delete_account_success(
         self, mock_clear, mock_mfa, db_session, test_user, test_account,
     ):
         """Happy path: deletes account with no linked bots."""
-        from app.routers.accounts_mutation_router import delete_account
+        from app.accounts_routers.accounts_mutation_router import delete_account
         mock_mfa.return_value = None
         result = await delete_account(
             account_id=test_account.id, db=db_session, current_user=test_user,
@@ -560,12 +560,12 @@ class TestDeleteAccount:
         mock_clear.assert_called_once_with(test_account.id)
 
     @pytest.mark.asyncio
-    @patch("app.routers.accounts_mutation_router.verify_mfa", new_callable=AsyncMock)
+    @patch("app.accounts_routers.accounts_mutation_router.verify_mfa", new_callable=AsyncMock)
     async def test_delete_account_with_linked_bots(
         self, mock_mfa, db_session, test_user, test_account, test_bot,
     ):
         """Failure case: cannot delete account with linked bots."""
-        from app.routers.accounts_mutation_router import delete_account
+        from app.accounts_routers.accounts_mutation_router import delete_account
         mock_mfa.return_value = None
         with pytest.raises(HTTPException) as exc_info:
             await delete_account(
@@ -576,10 +576,10 @@ class TestDeleteAccount:
         assert "linked bots" in exc_info.value.detail
 
     @pytest.mark.asyncio
-    @patch("app.routers.accounts_mutation_router.verify_mfa", new_callable=AsyncMock)
+    @patch("app.accounts_routers.accounts_mutation_router.verify_mfa", new_callable=AsyncMock)
     async def test_delete_account_not_found(self, mock_mfa, db_session, test_user):
         """Failure case: non-existent account raises 404."""
-        from app.routers.accounts_mutation_router import delete_account
+        from app.accounts_routers.accounts_mutation_router import delete_account
         with pytest.raises(HTTPException) as exc_info:
             await delete_account(
                 account_id=999, db=db_session, current_user=test_user,
@@ -596,13 +596,13 @@ class TestDeleteAccountMfa:
         self, db_session, test_user, test_account,
     ):
         """Request WITHOUT mfa_code when user has MFA enabled → 403."""
-        from app.routers.accounts_mutation_router import delete_account
+        from app.accounts_routers.accounts_mutation_router import delete_account
 
         test_user.mfa_enabled = True
         test_user.totp_secret = "encrypted_secret"
         await db_session.flush()
 
-        with patch("app.routers.accounts_mutation_router.verify_mfa", new_callable=AsyncMock) as mock_mfa:
+        with patch("app.accounts_routers.accounts_mutation_router.verify_mfa", new_callable=AsyncMock) as mock_mfa:
             mock_mfa.side_effect = HTTPException(status_code=403, detail="MFA code required")
             with pytest.raises(HTTPException) as exc_info:
                 await delete_account(
@@ -618,9 +618,9 @@ class TestDeleteAccountMfa:
         self, db_session, test_user, test_account,
     ):
         """Request with wrong mfa_code → 403."""
-        from app.routers.accounts_mutation_router import delete_account
+        from app.accounts_routers.accounts_mutation_router import delete_account
 
-        with patch("app.routers.accounts_mutation_router.verify_mfa", new_callable=AsyncMock) as mock_mfa:
+        with patch("app.accounts_routers.accounts_mutation_router.verify_mfa", new_callable=AsyncMock) as mock_mfa:
             mock_mfa.side_effect = HTTPException(status_code=403, detail="Invalid MFA code")
             with pytest.raises(HTTPException) as exc_info:
                 await delete_account(
@@ -630,14 +630,14 @@ class TestDeleteAccountMfa:
             assert exc_info.value.status_code == 403
 
     @pytest.mark.asyncio
-    @patch("app.routers.accounts_mutation_router.clear_exchange_client_cache")
+    @patch("app.accounts_routers.accounts_mutation_router.clear_exchange_client_cache")
     async def test_delete_with_valid_mfa_succeeds(
         self, mock_clear, db_session, test_user, test_account,
     ):
         """Request with valid mfa_code + confirm=true → account deleted."""
-        from app.routers.accounts_mutation_router import delete_account
+        from app.accounts_routers.accounts_mutation_router import delete_account
 
-        with patch("app.routers.accounts_mutation_router.verify_mfa", new_callable=AsyncMock) as mock_mfa:
+        with patch("app.accounts_routers.accounts_mutation_router.verify_mfa", new_callable=AsyncMock) as mock_mfa:
             mock_mfa.return_value = None  # MFA passes
             result = await delete_account(
                 account_id=test_account.id, db=db_session,
@@ -651,7 +651,7 @@ class TestDeleteAccountMfa:
         self, db_session, test_user, test_account,
     ):
         """Request without confirm=true → 400."""
-        from app.routers.accounts_mutation_router import delete_account
+        from app.accounts_routers.accounts_mutation_router import delete_account
 
         with pytest.raises(HTTPException) as exc_info:
             await delete_account(
@@ -673,7 +673,7 @@ class TestSetDefaultAccount:
     @pytest.mark.asyncio
     async def test_set_default_success(self, db_session, test_user, test_account):
         """Happy path: sets account as default."""
-        from app.routers.accounts_mutation_router import set_default_account
+        from app.accounts_routers.accounts_mutation_router import set_default_account
         result = await set_default_account(
             account_id=test_account.id, db=db_session, current_user=test_user,
         )
@@ -682,7 +682,7 @@ class TestSetDefaultAccount:
     @pytest.mark.asyncio
     async def test_set_default_not_found(self, db_session, test_user):
         """Failure case: non-existent account raises 404."""
-        from app.routers.accounts_mutation_router import set_default_account
+        from app.accounts_routers.accounts_mutation_router import set_default_account
         with pytest.raises(HTTPException) as exc_info:
             await set_default_account(
                 account_id=999, db=db_session, current_user=test_user,
@@ -703,7 +703,7 @@ class TestGetAccountBots:
         self, db_session, test_user, test_account, test_bot,
     ):
         """Happy path: returns bots for the account."""
-        from app.routers.accounts_query_router import get_account_bots
+        from app.accounts_routers.accounts_query_router import get_account_bots
         result = await get_account_bots(
             account_id=test_account.id, db=db_session, current_user=test_user,
         )
@@ -715,7 +715,7 @@ class TestGetAccountBots:
         self, db_session, test_user, test_account,
     ):
         """Edge case: account with no bots returns empty list."""
-        from app.routers.accounts_query_router import get_account_bots
+        from app.accounts_routers.accounts_query_router import get_account_bots
         result = await get_account_bots(
             account_id=test_account.id, db=db_session, current_user=test_user,
         )
@@ -725,7 +725,7 @@ class TestGetAccountBots:
     @pytest.mark.asyncio
     async def test_get_account_bots_not_found(self, db_session, test_user):
         """Failure case: non-existent account raises 404."""
-        from app.routers.accounts_query_router import get_account_bots
+        from app.accounts_routers.accounts_query_router import get_account_bots
         with pytest.raises(HTTPException) as exc_info:
             await get_account_bots(
                 account_id=999, db=db_session, current_user=test_user,
@@ -743,7 +743,7 @@ class TestGetAccountPortfolio:
 
     @pytest.mark.asyncio
     @patch(
-        "app.routers.accounts_query_router.get_portfolio_for_account",
+        "app.accounts_routers.accounts_query_router.get_portfolio_for_account",
         new_callable=AsyncMock,
     )
     async def test_get_portfolio_success(
@@ -751,7 +751,7 @@ class TestGetAccountPortfolio:
     ):
         """Happy path: returns portfolio data from service."""
         mock_portfolio.return_value = {"total_usd": 50000.0, "assets": []}
-        from app.routers.accounts_query_router import get_account_portfolio
+        from app.accounts_routers.accounts_query_router import get_account_portfolio
         result = await get_account_portfolio(
             account_id=1, force_fresh=False,
             db=db_session, current_user=test_user,
@@ -761,7 +761,7 @@ class TestGetAccountPortfolio:
 
     @pytest.mark.asyncio
     @patch(
-        "app.routers.accounts_query_router.get_portfolio_for_account",
+        "app.accounts_routers.accounts_query_router.get_portfolio_for_account",
         new_callable=AsyncMock,
     )
     async def test_get_portfolio_service_raises_404(
@@ -769,7 +769,7 @@ class TestGetAccountPortfolio:
     ):
         """Failure case: service raises HTTPException passes through."""
         mock_portfolio.side_effect = HTTPException(status_code=404, detail="Not found")
-        from app.routers.accounts_query_router import get_account_portfolio
+        from app.accounts_routers.accounts_query_router import get_account_portfolio
         with pytest.raises(HTTPException) as exc_info:
             await get_account_portfolio(
                 account_id=999, force_fresh=False,
@@ -791,7 +791,7 @@ class TestAutoBuySettings:
         self, db_session, test_user, test_account,
     ):
         """Happy path: returns default auto-buy settings."""
-        from app.routers.accounts_query_router import get_auto_buy_settings
+        from app.accounts_routers.accounts_query_router import get_auto_buy_settings
         result = await get_auto_buy_settings(
             account_id=test_account.id, db=db_session, current_user=test_user,
         )
@@ -802,7 +802,7 @@ class TestAutoBuySettings:
     @pytest.mark.asyncio
     async def test_get_auto_buy_settings_not_found(self, db_session, test_user):
         """Failure case: non-existent account raises 404."""
-        from app.routers.accounts_query_router import get_auto_buy_settings
+        from app.accounts_routers.accounts_query_router import get_auto_buy_settings
         with pytest.raises(HTTPException) as exc_info:
             await get_auto_buy_settings(
                 account_id=999, db=db_session, current_user=test_user,
@@ -814,7 +814,7 @@ class TestAutoBuySettings:
         self, db_session, test_user, test_account,
     ):
         """Happy path: updates auto-buy settings."""
-        from app.routers.accounts_mutation_router import update_auto_buy_settings
+        from app.accounts_routers.accounts_mutation_router import update_auto_buy_settings
         from app.schemas.accounts import AutoBuySettingsUpdate
         settings = AutoBuySettingsUpdate(enabled=True, usdc_enabled=True, usdc_min=25.0)
         result = await update_auto_buy_settings(
@@ -834,7 +834,7 @@ class TestAutoBuySettings:
         test_account.rebalance_enabled = True
         await db_session.flush()
 
-        from app.routers.accounts_mutation_router import update_auto_buy_settings
+        from app.accounts_routers.accounts_mutation_router import update_auto_buy_settings
         from app.schemas.accounts import AutoBuySettingsUpdate
         settings = AutoBuySettingsUpdate(enabled=True)
         result = await update_auto_buy_settings(
@@ -860,7 +860,7 @@ class TestLinkPerpsPortfolio:
         self, db_session, test_user, test_account_dex,
     ):
         """Failure case: DEX account raises 400."""
-        from app.routers.accounts_mutation_router import link_perps_portfolio
+        from app.accounts_routers.accounts_mutation_router import link_perps_portfolio
         with pytest.raises(HTTPException) as exc_info:
             await link_perps_portfolio(
                 account_id=test_account_dex.id, db=db_session, current_user=test_user,
@@ -870,7 +870,7 @@ class TestLinkPerpsPortfolio:
     @pytest.mark.asyncio
     async def test_link_perps_not_found(self, db_session, test_user):
         """Failure case: non-existent account raises 404."""
-        from app.routers.accounts_mutation_router import link_perps_portfolio
+        from app.accounts_routers.accounts_mutation_router import link_perps_portfolio
         with pytest.raises(HTTPException) as exc_info:
             await link_perps_portfolio(
                 account_id=999, db=db_session, current_user=test_user,
@@ -878,7 +878,7 @@ class TestLinkPerpsPortfolio:
         assert exc_info.value.status_code == 404
 
     @pytest.mark.asyncio
-    @patch("app.routers.accounts_mutation_router.get_coinbase_for_account", new_callable=AsyncMock)
+    @patch("app.accounts_routers.accounts_mutation_router.get_coinbase_for_account", new_callable=AsyncMock)
     async def test_link_perps_success(
         self, mock_coinbase, db_session, test_user, test_account,
     ):
@@ -890,7 +890,7 @@ class TestLinkPerpsPortfolio:
         mock_client.get_perps_portfolio_summary = AsyncMock(return_value={})
         mock_coinbase.return_value = mock_client
 
-        from app.routers.accounts_mutation_router import link_perps_portfolio
+        from app.accounts_routers.accounts_mutation_router import link_perps_portfolio
         result = await link_perps_portfolio(
             account_id=test_account.id, db=db_session, current_user=test_user,
         )
@@ -911,7 +911,7 @@ class TestRebalanceSettings:
         self, db_session, test_user, test_account,
     ):
         """Happy path: returns default rebalance settings."""
-        from app.routers.accounts_query_router import get_rebalance_settings
+        from app.accounts_routers.accounts_query_router import get_rebalance_settings
         result = await get_rebalance_settings(
             account_id=test_account.id, db=db_session, current_user=test_user,
         )
@@ -927,7 +927,7 @@ class TestRebalanceSettings:
         self, db_session, test_user, test_account,
     ):
         """Happy path: updates and persists rebalance settings."""
-        from app.routers.accounts_mutation_router import update_rebalance_settings
+        from app.accounts_routers.accounts_mutation_router import update_rebalance_settings
         from app.schemas.accounts import RebalanceSettingsUpdate
         settings = RebalanceSettingsUpdate(
             enabled=True, target_usd_pct=50.0, target_btc_pct=30.0, target_eth_pct=20.0,
@@ -950,7 +950,7 @@ class TestRebalanceSettings:
         test_account.auto_buy_enabled = True
         await db_session.flush()
 
-        from app.routers.accounts_mutation_router import update_rebalance_settings
+        from app.accounts_routers.accounts_mutation_router import update_rebalance_settings
         from app.schemas.accounts import RebalanceSettingsUpdate
         settings = RebalanceSettingsUpdate(
             enabled=True, target_usd_pct=50.0, target_btc_pct=30.0, target_eth_pct=20.0,
@@ -969,7 +969,7 @@ class TestRebalanceSettings:
         self, db_session, test_user, test_account,
     ):
         """Failure: percentages not summing to 100 raises 400."""
-        from app.routers.accounts_mutation_router import update_rebalance_settings
+        from app.accounts_routers.accounts_mutation_router import update_rebalance_settings
         from app.schemas.accounts import RebalanceSettingsUpdate
         settings = RebalanceSettingsUpdate(
             target_usd_pct=50.0, target_btc_pct=40.0, target_eth_pct=20.0,
@@ -985,7 +985,7 @@ class TestRebalanceSettings:
     @pytest.mark.asyncio
     async def test_get_rebalance_settings_not_found(self, db_session, test_user):
         """Failure: non-existent account raises 404."""
-        from app.routers.accounts_query_router import get_rebalance_settings
+        from app.accounts_routers.accounts_query_router import get_rebalance_settings
         with pytest.raises(HTTPException) as exc_info:
             await get_rebalance_settings(
                 account_id=999, db=db_session, current_user=test_user,
@@ -1007,7 +1007,7 @@ class TestRebalanceSettings:
         self, db_session, test_user, test_account,
     ):
         """Edge case: partial update with only interval changes."""
-        from app.routers.accounts_mutation_router import update_rebalance_settings
+        from app.accounts_routers.accounts_mutation_router import update_rebalance_settings
         from app.schemas.accounts import RebalanceSettingsUpdate
         settings = RebalanceSettingsUpdate(
             check_interval_minutes=30, drift_threshold_pct=3.0,
@@ -1029,7 +1029,7 @@ class TestRebalanceSettings:
         gate cache so the next monitor cycle fails open instead of holding
         bots in a stale 'overweight' state.
         """
-        from app.routers.accounts_mutation_router import update_rebalance_settings
+        from app.accounts_routers.accounts_mutation_router import update_rebalance_settings
         from app.schemas.accounts import RebalanceSettingsUpdate
         from app.services.rebalance import rebalance_monitor
 
@@ -1068,7 +1068,7 @@ class TestRebalanceSettings:
         held in the in-memory _rebalancer_gated_bots and
         _rebalancer_bot_overweight sets for the account.
         """
-        from app.routers.accounts_mutation_router import update_rebalance_settings
+        from app.accounts_routers.accounts_mutation_router import update_rebalance_settings
         from app.schemas.accounts import RebalanceSettingsUpdate
         from app.services.rebalance import rebalancer_gates
 
@@ -1116,7 +1116,7 @@ class TestRebalanceSettings:
         the cache will be refreshed on the next rebalancer cycle and we
         don't want to risk a window where the cache is empty.
         """
-        from app.routers.accounts_mutation_router import update_rebalance_settings
+        from app.accounts_routers.accounts_mutation_router import update_rebalance_settings
         from app.schemas.accounts import RebalanceSettingsUpdate
         from app.services.rebalance import rebalance_monitor
 
@@ -1174,7 +1174,7 @@ class TestRebalanceStatus:
         self, db_session, test_user, paper_account,
     ):
         """Paper trading accounts should return current allocation from paper_balances."""
-        from app.routers.accounts_query_router import get_rebalance_status
+        from app.accounts_routers.accounts_query_router import get_rebalance_status
 
         # Mock the public price API — no exchange credentials needed
         with patch("app.services.rebalance.rebalance_service.get_public_prices", new_callable=AsyncMock) as mock_prices:
@@ -1200,7 +1200,7 @@ class TestRebalanceStatus:
         self, db_session, test_user,
     ):
         """Paper trading account with no balances returns zero allocation."""
-        from app.routers.accounts_query_router import get_rebalance_status
+        from app.accounts_routers.accounts_query_router import get_rebalance_status
 
         account = Account(
             id=11, user_id=test_user.id, name="Empty Paper",
@@ -1224,7 +1224,7 @@ class TestRebalanceStatus:
         self, db_session, test_user, test_account,
     ):
         """Live (non-paper) accounts use Coinbase raw balances for physical holdings display."""
-        from app.routers.accounts_query_router import get_rebalance_status
+        from app.accounts_routers.accounts_query_router import get_rebalance_status
 
         mock_coinbase = AsyncMock()
         # Raw balance getters (physical holdings)
@@ -1260,7 +1260,7 @@ class TestRebalanceStatus:
         A user with 2 BTC (some acquired via BTC-USD bots) should see ~100% BTC,
         NOT 99% USD (the market-deployment view).
         """
-        from app.routers.accounts_query_router import get_rebalance_status
+        from app.accounts_routers.accounts_query_router import get_rebalance_status
 
         # Simulate: user physically holds 2 BTC, $0 USD, $0 ETH, $0 USDC
         # BTC price = $80,000 → total = $160,000, 100% BTC
@@ -1301,7 +1301,7 @@ class TestRebalanceStatus:
         db_session.add(account)
         await db_session.flush()
 
-        from app.routers.accounts_query_router import get_rebalance_status
+        from app.accounts_routers.accounts_query_router import get_rebalance_status
 
         bulk = _bulk_products({
             "BTC-USD": 50000.0, "ETH-USD": 3000.0, "USDC-USD": 1.0,
@@ -1355,7 +1355,7 @@ class TestRebalanceStatus:
         db_session.add(pos)
         await db_session.flush()
 
-        from app.routers.accounts_query_router import get_rebalance_status
+        from app.accounts_routers.accounts_query_router import get_rebalance_status
 
         bulk = _bulk_products({
             "BTC-USD": 50000.0, "ETH-USD": 3000.0, "USDC-USD": 1.0,
@@ -1408,7 +1408,7 @@ class TestAllocationIncludesOpenPositions:
     async def test_usd_position_value_added_to_usd_bucket(self, db_session):
         """Happy path: open USD-pair position value is included in USD allocation bucket."""
         from app.models import Position
-        from app.routers.accounts_query_router import get_rebalance_status
+        from app.accounts_routers.accounts_query_router import get_rebalance_status
         user, account = await self._make_account(db_session, "usd")
 
         # $0 free USD, but 1 ETH open position at $2000 each → $2000 in the USD bucket
@@ -1450,7 +1450,7 @@ class TestAllocationIncludesOpenPositions:
     async def test_btc_position_value_added_to_btc_bucket(self, db_session):
         """Happy path: open BTC-pair position value is included in BTC allocation bucket."""
         from app.models import Position
-        from app.routers.accounts_query_router import get_rebalance_status
+        from app.accounts_routers.accounts_query_router import get_rebalance_status
         user, account = await self._make_account(db_session, "btc")
 
         # 0.01 free BTC, plus 1 ETH open at 0.05 BTC each → 0.05 BTC in position
@@ -1496,7 +1496,7 @@ class TestAllocationIncludesOpenPositions:
     async def test_closed_positions_not_counted(self, db_session):
         """Edge case: closed positions are NOT added to allocation buckets."""
         from app.models import Position
-        from app.routers.accounts_query_router import get_rebalance_status
+        from app.accounts_routers.accounts_query_router import get_rebalance_status
         user, account = await self._make_account(db_session, "closed")
 
         pos = Position(
@@ -1543,7 +1543,7 @@ class TestAllocationIncludesOpenPositions:
     async def test_position_price_fallback_to_entry_price(self, db_session):
         """Edge case: when live price fetch fails, falls back to position entry_price."""
         from app.models import Position
-        from app.routers.accounts_query_router import get_rebalance_status
+        from app.accounts_routers.accounts_query_router import get_rebalance_status
         user, account = await self._make_account(db_session, "fallback")
 
         pos = Position(
@@ -1593,7 +1593,7 @@ class TestComputeAllocation:
 
     def test_happy_path_mixed_portfolio(self):
         """Standard case: multiple currencies produce correct percentages."""
-        from app.routers.accounts_query_router import _compute_allocation
+        from app.accounts_routers.accounts_query_router import _compute_allocation
 
         balances = {"USD": 5000.0, "BTC": 0.1, "ETH": 2.0, "USDC": 1000.0, "USDT": 0.0}
         prices = {"BTC-USD": 50000.0, "ETH-USD": 3000.0, "USDC-USD": 1.0, "USDT-USD": 1.0}
@@ -1610,7 +1610,7 @@ class TestComputeAllocation:
 
     def test_zero_total_returns_all_zeros(self):
         """Edge case: zero balances produce 0% across the board."""
-        from app.routers.accounts_query_router import _compute_allocation
+        from app.accounts_routers.accounts_query_router import _compute_allocation
 
         balances = {"USD": 0.0, "BTC": 0.0, "ETH": 0.0, "USDC": 0.0, "USDT": 0.0}
         prices = {"BTC-USD": 50000.0, "ETH-USD": 3000.0, "USDC-USD": 1.0, "USDT-USD": 1.0}
@@ -1623,7 +1623,7 @@ class TestComputeAllocation:
 
     def test_total_override_uses_custom_denominator(self):
         """total_override replaces the computed total for percentage calculation."""
-        from app.routers.accounts_query_router import _compute_allocation
+        from app.accounts_routers.accounts_query_router import _compute_allocation
 
         balances = {"USD": 500.0, "BTC": 0.0, "ETH": 0.0, "USDC": 0.0, "USDT": 0.0}
         prices = {"BTC-USD": 50000.0, "ETH-USD": 3000.0, "USDC-USD": 1.0, "USDT-USD": 1.0}
@@ -1635,7 +1635,7 @@ class TestComputeAllocation:
 
     def test_missing_balance_keys_default_to_zero(self):
         """Balances dict missing keys should not crash — defaults to 0."""
-        from app.routers.accounts_query_router import _compute_allocation
+        from app.accounts_routers.accounts_query_router import _compute_allocation
 
         balances = {"USD": 1000.0}  # Missing BTC, ETH, USDC, USDT
         prices = {"BTC-USD": 50000.0, "ETH-USD": 3000.0, "USDC-USD": 1.0, "USDT-USD": 1.0}
@@ -1647,7 +1647,7 @@ class TestComputeAllocation:
 
     def test_missing_price_keys_default_to_zero(self):
         """Missing price keys default correctly (USDC/USDT fallback to 1.0 in caller)."""
-        from app.routers.accounts_query_router import _compute_allocation
+        from app.accounts_routers.accounts_query_router import _compute_allocation
 
         balances = {"USD": 0.0, "BTC": 1.0, "ETH": 0.0, "USDC": 0.0, "USDT": 0.0}
         prices = {}  # No prices at all — BTC-USD defaults to 0
@@ -1659,7 +1659,7 @@ class TestComputeAllocation:
 
     def test_single_currency_is_100_percent(self):
         """A portfolio with only one non-zero currency should be 100% that currency."""
-        from app.routers.accounts_query_router import _compute_allocation
+        from app.accounts_routers.accounts_query_router import _compute_allocation
 
         balances = {"USD": 0.0, "BTC": 2.0, "ETH": 0.0, "USDC": 0.0, "USDT": 0.0}
         prices = {"BTC-USD": 80000.0, "ETH-USD": 3000.0, "USDC-USD": 1.0, "USDT-USD": 1.0}
@@ -1681,7 +1681,7 @@ class TestRebalanceReserveDeployable:
     async def test_reserve_reduces_deployable(self, db_session, test_user):
         """Reserves are subtracted from total to compute deployable value."""
         import json
-        from app.routers.accounts_query_router import get_rebalance_status
+        from app.accounts_routers.accounts_query_router import get_rebalance_status
 
         account = Account(
             id=20, user_id=test_user.id, name="Reserve Test",
@@ -1712,7 +1712,7 @@ class TestRebalanceReserveDeployable:
     async def test_reserve_exceeding_balance_caps_at_balance(self, db_session, test_user):
         """Reserve pct should be capped at actual balance, not exceed it."""
         import json
-        from app.routers.accounts_query_router import get_rebalance_status
+        from app.accounts_routers.accounts_query_router import get_rebalance_status
 
         account = Account(
             id=21, user_id=test_user.id, name="Over-Reserve",
@@ -1742,7 +1742,7 @@ class TestRebalanceReserveDeployable:
     async def test_default_targets_when_none(self, db_session, test_user):
         """When target percentages are None, defaults are applied (34/33/33/0/0)."""
         import json
-        from app.routers.accounts_query_router import get_rebalance_status
+        from app.accounts_routers.accounts_query_router import get_rebalance_status
 
         account = Account(
             id=22, user_id=test_user.id, name="Default Targets",
@@ -1784,7 +1784,7 @@ class TestGetDefaultAccount:
         self, db_session, test_user, test_account,
     ):
         """Happy path: returns the account marked is_default=True."""
-        from app.routers.accounts_query_router import get_default_account
+        from app.accounts_routers.accounts_query_router import get_default_account
         result = await get_default_account(db=db_session, current_user=test_user)
         assert result.id == test_account.id
         assert result.is_default is True
@@ -1807,7 +1807,7 @@ class TestGetDefaultAccount:
         db_session.add_all([acct1, acct2])
         await db_session.flush()
 
-        from app.routers.accounts_query_router import get_default_account
+        from app.accounts_routers.accounts_query_router import get_default_account
         result = await get_default_account(db=db_session, current_user=test_user)
         assert result.id == 100  # earliest created_at
 
@@ -1816,7 +1816,7 @@ class TestGetDefaultAccount:
         self, db_session, test_user,
     ):
         """Failure case: user with no accounts raises 404."""
-        from app.routers.accounts_query_router import get_default_account
+        from app.accounts_routers.accounts_query_router import get_default_account
         with pytest.raises(HTTPException) as exc_info:
             await get_default_account(db=db_session, current_user=test_user)
         assert exc_info.value.status_code == 404
@@ -1835,7 +1835,7 @@ class TestGetPerpsPortfolioStatus:
         self, db_session, test_user, test_account,
     ):
         """Happy path: returns linked=False when perps_portfolio_uuid is None."""
-        from app.routers.accounts_query_router import get_perps_portfolio_status
+        from app.accounts_routers.accounts_query_router import get_perps_portfolio_status
         result = await get_perps_portfolio_status(
             account_id=test_account.id, db=db_session, current_user=test_user,
         )
@@ -1850,7 +1850,7 @@ class TestGetPerpsPortfolioStatus:
         test_account.perps_portfolio_uuid = "test-uuid-abc"
         await db_session.flush()
 
-        from app.routers.accounts_query_router import get_perps_portfolio_status
+        from app.accounts_routers.accounts_query_router import get_perps_portfolio_status
         result = await get_perps_portfolio_status(
             account_id=test_account.id, db=db_session, current_user=test_user,
         )
@@ -1860,7 +1860,7 @@ class TestGetPerpsPortfolioStatus:
     @pytest.mark.asyncio
     async def test_not_found_raises_404(self, db_session, test_user):
         """Failure case: non-existent account raises 404."""
-        from app.routers.accounts_query_router import get_perps_portfolio_status
+        from app.accounts_routers.accounts_query_router import get_perps_portfolio_status
         with pytest.raises(HTTPException) as exc_info:
             await get_perps_portfolio_status(
                 account_id=9999, db=db_session, current_user=test_user,
@@ -1886,7 +1886,7 @@ class TestGetPerpsPortfolioStatus:
         db_session.add(foreign_account)
         await db_session.flush()
 
-        from app.routers.accounts_query_router import get_perps_portfolio_status
+        from app.accounts_routers.accounts_query_router import get_perps_portfolio_status
         with pytest.raises(HTTPException) as exc_info:
             await get_perps_portfolio_status(
                 account_id=foreign_account.id, db=db_session, current_user=test_user,
@@ -1917,7 +1917,7 @@ class TestGetDustSweepSettings:
         db_session.add(account)
         await db_session.flush()
 
-        from app.routers.accounts_query_router import get_dust_sweep_settings
+        from app.accounts_routers.accounts_query_router import get_dust_sweep_settings
         result = await get_dust_sweep_settings(
             account_id=account.id, db=db_session, current_user=test_user,
         )
@@ -1928,7 +1928,7 @@ class TestGetDustSweepSettings:
     @pytest.mark.asyncio
     async def test_not_found_raises_404(self, db_session, test_user):
         """Failure case: non-existent account raises 404."""
-        from app.routers.accounts_query_router import get_dust_sweep_settings
+        from app.accounts_routers.accounts_query_router import get_dust_sweep_settings
         with pytest.raises(HTTPException) as exc_info:
             await get_dust_sweep_settings(
                 account_id=9999, db=db_session, current_user=test_user,
@@ -1953,11 +1953,11 @@ class TestGetDustSweepSettings:
 
         # Mock prices: DOGE at $0.20 → $10 position, above $1 threshold
         with patch(
-            "app.routers.accounts_query_router.get_public_prices",
+            "app.accounts_routers.accounts_query_router.get_public_prices",
             new_callable=AsyncMock,
             return_value={"DOGE-USD": 0.20},
         ):
-            from app.routers.accounts_query_router import get_dust_sweep_settings
+            from app.accounts_routers.accounts_query_router import get_dust_sweep_settings
             result = await get_dust_sweep_settings(
                 account_id=account.id, db=db_session, current_user=test_user,
             )
@@ -1978,7 +1978,7 @@ class TestUpdateDustSweepSettings:
         self, db_session, test_user, test_account,
     ):
         """Happy path: updates enabled + threshold fields."""
-        from app.routers.accounts_mutation_router import (
+        from app.accounts_routers.accounts_mutation_router import (
             update_dust_sweep_settings,
         )
         from app.schemas.accounts import DustSweepSettingsUpdate
@@ -1993,7 +1993,7 @@ class TestUpdateDustSweepSettings:
     @pytest.mark.asyncio
     async def test_update_not_found_raises_404(self, db_session, test_user):
         """Failure case: non-existent account raises 404."""
-        from app.routers.accounts_mutation_router import (
+        from app.accounts_routers.accounts_mutation_router import (
             update_dust_sweep_settings,
         )
         from app.schemas.accounts import DustSweepSettingsUpdate
@@ -2013,7 +2013,7 @@ class TestUpdateDustSweepSettings:
         test_account.dust_sweep_enabled = True
         await db_session.flush()
 
-        from app.routers.accounts_mutation_router import (
+        from app.accounts_routers.accounts_mutation_router import (
             update_dust_sweep_settings,
         )
         from app.schemas.accounts import DustSweepSettingsUpdate
@@ -2039,7 +2039,7 @@ class TestSweepDust:
         self, db_session, test_user, test_account_dex,
     ):
         """Failure case: DEX account raises 400."""
-        from app.routers.accounts_mutation_router import sweep_dust
+        from app.accounts_routers.accounts_mutation_router import sweep_dust
         with pytest.raises(HTTPException) as exc_info:
             await sweep_dust(
                 account_id=test_account_dex.id,
@@ -2050,7 +2050,7 @@ class TestSweepDust:
     @pytest.mark.asyncio
     async def test_sweep_not_found_raises_404(self, db_session, test_user):
         """Failure case: non-existent account raises 404."""
-        from app.routers.accounts_mutation_router import sweep_dust
+        from app.accounts_routers.accounts_mutation_router import sweep_dust
         with pytest.raises(HTTPException) as exc_info:
             await sweep_dust(
                 account_id=9999, db=db_session, current_user=test_user,
@@ -2059,7 +2059,7 @@ class TestSweepDust:
 
     @pytest.mark.asyncio
     @patch(
-        "app.routers.accounts_mutation_router.get_coinbase_for_account",
+        "app.accounts_routers.accounts_mutation_router.get_coinbase_for_account",
         new_callable=AsyncMock,
     )
     @patch("app.services.rebalance.rebalance_monitor.execute_dust_sweep", new_callable=AsyncMock)
@@ -2081,7 +2081,7 @@ class TestSweepDust:
             },
         ]
 
-        from app.routers.accounts_mutation_router import sweep_dust
+        from app.accounts_routers.accounts_mutation_router import sweep_dust
         result = await sweep_dust(
             account_id=test_account.id, db=db_session, current_user=test_user,
         )
@@ -2135,7 +2135,7 @@ class TestBotCountCorruptionResilience:
         self, db_session, test_user, test_account,
     ):
         """Failure case: bot-count query raises -> accounts still returned, count 0."""
-        from app.routers.accounts_query_router import list_accounts
+        from app.accounts_routers.accounts_query_router import list_accounts
         session = _BotQueryFailingSession(db_session)
         result = await list_accounts(
             include_inactive=False, db=session, current_user=test_user,
@@ -2149,7 +2149,7 @@ class TestBotCountCorruptionResilience:
         self, db_session, test_user, test_account,
     ):
         """Failure case: single-account bot-count raises -> account returned, count 0."""
-        from app.routers.accounts_query_router import get_account
+        from app.accounts_routers.accounts_query_router import get_account
         session = _BotQueryFailingSession(db_session)
         result = await get_account(
             account_id=test_account.id, db=session, current_user=test_user,
@@ -2162,7 +2162,7 @@ class TestBotCountCorruptionResilience:
         self, db_session, test_user, test_account,
     ):
         """Failure case: default-account bot-count raises -> account returned, count 0."""
-        from app.routers.accounts_query_router import get_default_account
+        from app.accounts_routers.accounts_query_router import get_default_account
         session = _BotQueryFailingSession(db_session)
         result = await get_default_account(db=session, current_user=test_user)
         assert result.id == test_account.id
@@ -2173,7 +2173,7 @@ class TestBotCountCorruptionResilience:
         self, db_session, test_user, test_account,
     ):
         """Failure case: bots query raises -> empty bots list, not 500."""
-        from app.routers.accounts_query_router import get_account_bots
+        from app.accounts_routers.accounts_query_router import get_account_bots
         session = _BotQueryFailingSession(db_session)
         result = await get_account_bots(
             account_id=test_account.id, db=session, current_user=test_user,
@@ -2183,13 +2183,13 @@ class TestBotCountCorruptionResilience:
         assert result["bot_count"] == 0
 
     @pytest.mark.asyncio
-    @patch("app.routers.accounts_mutation_router.clear_exchange_client_cache")
-    @patch("app.routers.accounts_mutation_router.encrypt_value", side_effect=lambda v: f"enc:{v}")
+    @patch("app.accounts_routers.accounts_mutation_router.clear_exchange_client_cache")
+    @patch("app.accounts_routers.accounts_mutation_router.encrypt_value", side_effect=lambda v: f"enc:{v}")
     async def test_update_account_degrades_when_bot_count_fails(
         self, mock_encrypt, mock_clear, db_session, test_user, test_account,
     ):
         """Failure case: post-update bot-count raises -> update still succeeds, count 0."""
-        from app.routers.accounts_mutation_router import update_account
+        from app.accounts_routers.accounts_mutation_router import update_account
         from app.schemas.accounts import AccountUpdate
         session = _BotQueryFailingSession(db_session)
         update_data = AccountUpdate(name="Renamed Account")
@@ -2211,7 +2211,7 @@ class TestRebalanceStatusTTLCache:
     ):
         """Live account: second call inside the TTL returns the cached response
         without recomputing (no second reach-through to Coinbase)."""
-        from app.routers.accounts_query_router import get_rebalance_status
+        from app.accounts_routers.accounts_query_router import get_rebalance_status
 
         cached_payload = {"account_id": test_account.id, "total_value_usd": 123.0}
         with patch(
@@ -2237,8 +2237,8 @@ class TestRebalanceStatusTTLCache:
         """Live account: a stale cache entry (older than the TTL) is recomputed."""
         import time
 
-        import app.routers.accounts_query_router as ar
-        from app.routers.accounts_query_router import get_rebalance_status
+        import app.accounts_routers.accounts_query_router as ar
+        from app.accounts_routers.accounts_query_router import get_rebalance_status
 
         stale = {"account_id": test_account.id, "total_value_usd": 1.0}
         ar._TTL_REBALANCE_STATUS[test_account.id] = (
@@ -2261,8 +2261,8 @@ class TestRebalanceStatusTTLCache:
     @pytest.mark.asyncio
     async def test_paper_account_bypasses_cache(self, db_session, test_user):
         """Paper accounts never populate or serve the cache (no quota to protect)."""
-        import app.routers.accounts_query_router as ar
-        from app.routers.accounts_query_router import get_rebalance_status
+        import app.accounts_routers.accounts_query_router as ar
+        from app.accounts_routers.accounts_query_router import get_rebalance_status
 
         account = Account(
             id=77, user_id=test_user.id, name="Paper TTL",

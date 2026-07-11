@@ -259,7 +259,7 @@ class TestResetTradeHistoryConfirmGate:
     @pytest.mark.asyncio
     async def test_confirm_false_raises_400(self, db_session):
         """Request with confirm=False must be rejected immediately."""
-        from app.routers.accounts_mutation_router import (
+        from app.accounts_routers.accounts_mutation_router import (
             reset_trade_history,
             ResetTradeHistoryRequest,
         )
@@ -290,7 +290,7 @@ class TestResetTradeHistoryDataDeletion:
     @pytest.mark.asyncio
     async def test_positions_deleted(self, db_session):
         """All positions (open and closed) are deleted."""
-        from app.routers.accounts_mutation_router import (
+        from app.accounts_routers.accounts_mutation_router import (
             reset_trade_history,
             ResetTradeHistoryRequest,
         )
@@ -302,7 +302,7 @@ class TestResetTradeHistoryDataDeletion:
         account = seed["account"]
 
         with patch(
-            "app.routers.accounts_mutation_router.verify_mfa",
+            "app.accounts_routers.accounts_mutation_router.verify_mfa",
             new_callable=AsyncMock,
         ):
             await reset_trade_history(
@@ -320,7 +320,7 @@ class TestResetTradeHistoryDataDeletion:
     @pytest.mark.asyncio
     async def test_trades_deleted(self, db_session):
         """Trades are deleted (via position_id IN ... join)."""
-        from app.routers.accounts_mutation_router import (
+        from app.accounts_routers.accounts_mutation_router import (
             reset_trade_history,
             ResetTradeHistoryRequest,
         )
@@ -334,7 +334,7 @@ class TestResetTradeHistoryDataDeletion:
         trade2_id = seed["trade2"].id
 
         with patch(
-            "app.routers.accounts_mutation_router.verify_mfa",
+            "app.accounts_routers.accounts_mutation_router.verify_mfa",
             new_callable=AsyncMock,
         ):
             await reset_trade_history(
@@ -352,7 +352,7 @@ class TestResetTradeHistoryDataDeletion:
     @pytest.mark.asyncio
     async def test_signals_deleted(self, db_session):
         """Signals are deleted."""
-        from app.routers.accounts_mutation_router import (
+        from app.accounts_routers.accounts_mutation_router import (
             reset_trade_history,
             ResetTradeHistoryRequest,
         )
@@ -365,7 +365,7 @@ class TestResetTradeHistoryDataDeletion:
         signal_id = seed["signal"].id
 
         with patch(
-            "app.routers.accounts_mutation_router.verify_mfa",
+            "app.accounts_routers.accounts_mutation_router.verify_mfa",
             new_callable=AsyncMock,
         ):
             await reset_trade_history(
@@ -383,7 +383,7 @@ class TestResetTradeHistoryDataDeletion:
     @pytest.mark.asyncio
     async def test_order_history_deleted(self, db_session):
         """Order history is deleted (via bot_id IN ... join)."""
-        from app.routers.accounts_mutation_router import (
+        from app.accounts_routers.accounts_mutation_router import (
             reset_trade_history,
             ResetTradeHistoryRequest,
         )
@@ -396,7 +396,7 @@ class TestResetTradeHistoryDataDeletion:
         oh_id = seed["order_history"].id
 
         with patch(
-            "app.routers.accounts_mutation_router.verify_mfa",
+            "app.accounts_routers.accounts_mutation_router.verify_mfa",
             new_callable=AsyncMock,
         ):
             await reset_trade_history(
@@ -414,7 +414,7 @@ class TestResetTradeHistoryDataDeletion:
     @pytest.mark.asyncio
     async def test_ai_opinion_log_deleted(self, db_session):
         """AI opinion logs are deleted (scoped by account_id)."""
-        from app.routers.accounts_mutation_router import (
+        from app.accounts_routers.accounts_mutation_router import (
             reset_trade_history,
             ResetTradeHistoryRequest,
         )
@@ -427,7 +427,7 @@ class TestResetTradeHistoryDataDeletion:
         ai_id = seed["ai_opinion"].id
 
         with patch(
-            "app.routers.accounts_mutation_router.verify_mfa",
+            "app.accounts_routers.accounts_mutation_router.verify_mfa",
             new_callable=AsyncMock,
         ):
             await reset_trade_history(
@@ -445,7 +445,7 @@ class TestResetTradeHistoryDataDeletion:
     @pytest.mark.asyncio
     async def test_account_value_snapshots_deleted(self, db_session):
         """Account value snapshots are deleted (scoped by account_id)."""
-        from app.routers.accounts_mutation_router import (
+        from app.accounts_routers.accounts_mutation_router import (
             reset_trade_history,
             ResetTradeHistoryRequest,
         )
@@ -458,7 +458,7 @@ class TestResetTradeHistoryDataDeletion:
         snap_id = seed["snapshot"].id
 
         with patch(
-            "app.routers.accounts_mutation_router.verify_mfa",
+            "app.accounts_routers.accounts_mutation_router.verify_mfa",
             new_callable=AsyncMock,
         ):
             await reset_trade_history(
@@ -478,7 +478,7 @@ class TestResetTradeHistoryDataDeletion:
     @pytest.mark.asyncio
     async def test_pending_orders_deleted(self, db_session):
         """Pending orders are deleted (FK RESTRICT, must go before positions)."""
-        from app.routers.accounts_mutation_router import (
+        from app.accounts_routers.accounts_mutation_router import (
             reset_trade_history,
             ResetTradeHistoryRequest,
         )
@@ -491,7 +491,7 @@ class TestResetTradeHistoryDataDeletion:
         po_id = seed["pending_order"].id
 
         with patch(
-            "app.routers.accounts_mutation_router.verify_mfa",
+            "app.accounts_routers.accounts_mutation_router.verify_mfa",
             new_callable=AsyncMock,
         ):
             await reset_trade_history(
@@ -509,7 +509,7 @@ class TestResetTradeHistoryDataDeletion:
     @pytest.mark.asyncio
     async def test_returns_summary(self, db_session):
         """The endpoint returns a summary of what was deleted."""
-        from app.routers.accounts_mutation_router import (
+        from app.accounts_routers.accounts_mutation_router import (
             reset_trade_history,
             ResetTradeHistoryRequest,
         )
@@ -521,7 +521,7 @@ class TestResetTradeHistoryDataDeletion:
         account = seed["account"]
 
         with patch(
-            "app.routers.accounts_mutation_router.verify_mfa",
+            "app.accounts_routers.accounts_mutation_router.verify_mfa",
             new_callable=AsyncMock,
         ):
             result = await reset_trade_history(
@@ -552,7 +552,7 @@ class TestResetTradeHistoryBotsPreserved:
     @pytest.mark.asyncio
     async def test_bots_not_deleted(self, db_session):
         """Bots remain in the database after reset."""
-        from app.routers.accounts_mutation_router import (
+        from app.accounts_routers.accounts_mutation_router import (
             reset_trade_history,
             ResetTradeHistoryRequest,
         )
@@ -565,7 +565,7 @@ class TestResetTradeHistoryBotsPreserved:
         bot_id = seed["bot"].id
 
         with patch(
-            "app.routers.accounts_mutation_router.verify_mfa",
+            "app.accounts_routers.accounts_mutation_router.verify_mfa",
             new_callable=AsyncMock,
         ):
             await reset_trade_history(
@@ -585,7 +585,7 @@ class TestResetTradeHistoryBotsPreserved:
     @pytest.mark.asyncio
     async def test_bot_stats_reset(self, db_session):
         """Bot stats (total_running_seconds, last_signal_check, etc.) are reset."""
-        from app.routers.accounts_mutation_router import (
+        from app.accounts_routers.accounts_mutation_router import (
             reset_trade_history,
             ResetTradeHistoryRequest,
         )
@@ -603,7 +603,7 @@ class TestResetTradeHistoryBotsPreserved:
         assert bot.is_active is True
 
         with patch(
-            "app.routers.accounts_mutation_router.verify_mfa",
+            "app.accounts_routers.accounts_mutation_router.verify_mfa",
             new_callable=AsyncMock,
         ):
             await reset_trade_history(
@@ -623,7 +623,7 @@ class TestResetTradeHistoryBotsPreserved:
     @pytest.mark.asyncio
     async def test_bot_reserved_balances_zeroed(self, db_session):
         """All capital reservations are cleared so free-balance math is correct."""
-        from app.routers.accounts_mutation_router import (
+        from app.accounts_routers.accounts_mutation_router import (
             reset_trade_history,
             ResetTradeHistoryRequest,
         )
@@ -641,7 +641,7 @@ class TestResetTradeHistoryBotsPreserved:
         await db_session.flush()
 
         with patch(
-            "app.routers.accounts_mutation_router.verify_mfa",
+            "app.accounts_routers.accounts_mutation_router.verify_mfa",
             new_callable=AsyncMock,
         ):
             await reset_trade_history(
@@ -667,7 +667,7 @@ class TestResetTradeHistoryBlacklistPreserved:
     @pytest.mark.asyncio
     async def test_blacklisted_coins_preserved(self, db_session):
         """Blacklisted coins remain after reset."""
-        from app.routers.accounts_mutation_router import (
+        from app.accounts_routers.accounts_mutation_router import (
             reset_trade_history,
             ResetTradeHistoryRequest,
         )
@@ -680,7 +680,7 @@ class TestResetTradeHistoryBlacklistPreserved:
         blacklisted_id = seed["blacklisted"].id
 
         with patch(
-            "app.routers.accounts_mutation_router.verify_mfa",
+            "app.accounts_routers.accounts_mutation_router.verify_mfa",
             new_callable=AsyncMock,
         ):
             await reset_trade_history(
@@ -707,7 +707,7 @@ class TestResetTradeHistoryAccessControl:
     @pytest.mark.asyncio
     async def test_non_owner_rejected(self, db_session):
         """User who doesn't own or manage the account gets 403."""
-        from app.routers.accounts_mutation_router import (
+        from app.accounts_routers.accounts_mutation_router import (
             reset_trade_history,
             ResetTradeHistoryRequest,
         )
@@ -722,7 +722,7 @@ class TestResetTradeHistoryAccessControl:
         await db_session.flush()
 
         with patch(
-            "app.routers.accounts_mutation_router.verify_mfa",
+            "app.accounts_routers.accounts_mutation_router.verify_mfa",
             new_callable=AsyncMock,
         ):
             with pytest.raises(HTTPException) as exc_info:
@@ -737,7 +737,7 @@ class TestResetTradeHistoryAccessControl:
     @pytest.mark.asyncio
     async def test_owner_can_reset(self, db_session):
         """Account owner can reset their own account."""
-        from app.routers.accounts_mutation_router import (
+        from app.accounts_routers.accounts_mutation_router import (
             reset_trade_history,
             ResetTradeHistoryRequest,
         )
@@ -748,7 +748,7 @@ class TestResetTradeHistoryAccessControl:
         account = await _make_account(db_session, owner)
 
         with patch(
-            "app.routers.accounts_mutation_router.verify_mfa",
+            "app.accounts_routers.accounts_mutation_router.verify_mfa",
             new_callable=AsyncMock,
         ):
             result = await reset_trade_history(
@@ -762,7 +762,7 @@ class TestResetTradeHistoryAccessControl:
     @pytest.mark.asyncio
     async def test_nonexistent_account_returns_403(self, db_session):
         """Resetting a non-existent account returns 403 (not 404, for safety)."""
-        from app.routers.accounts_mutation_router import (
+        from app.accounts_routers.accounts_mutation_router import (
             reset_trade_history,
             ResetTradeHistoryRequest,
         )
@@ -772,7 +772,7 @@ class TestResetTradeHistoryAccessControl:
         await db_session.flush()
 
         with patch(
-            "app.routers.accounts_mutation_router.verify_mfa",
+            "app.accounts_routers.accounts_mutation_router.verify_mfa",
             new_callable=AsyncMock,
         ):
             with pytest.raises(HTTPException) as exc_info:
@@ -794,7 +794,7 @@ class TestResetTradeHistoryCrossAccountIsolation:
     @pytest.mark.asyncio
     async def test_resetting_account_a_does_not_affect_account_b(self, db_session):
         """Resetting one account does not touch another account's data."""
-        from app.routers.accounts_mutation_router import (
+        from app.accounts_routers.accounts_mutation_router import (
             reset_trade_history,
             ResetTradeHistoryRequest,
         )
@@ -815,7 +815,7 @@ class TestResetTradeHistoryCrossAccountIsolation:
 
         # Reset account A
         with patch(
-            "app.routers.accounts_mutation_router.verify_mfa",
+            "app.accounts_routers.accounts_mutation_router.verify_mfa",
             new_callable=AsyncMock,
         ):
             await reset_trade_history(
@@ -852,7 +852,7 @@ class TestResetTradeHistoryCrossAccountIsolation:
     @pytest.mark.asyncio
     async def test_bots_on_other_account_not_reset(self, db_session):
         """Bot stats on another account are not reset."""
-        from app.routers.accounts_mutation_router import (
+        from app.accounts_routers.accounts_mutation_router import (
             reset_trade_history,
             ResetTradeHistoryRequest,
         )
@@ -870,7 +870,7 @@ class TestResetTradeHistoryCrossAccountIsolation:
 
         # Reset account A
         with patch(
-            "app.routers.accounts_mutation_router.verify_mfa",
+            "app.accounts_routers.accounts_mutation_router.verify_mfa",
             new_callable=AsyncMock,
         ):
             await reset_trade_history(

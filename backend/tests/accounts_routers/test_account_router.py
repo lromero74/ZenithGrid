@@ -1,5 +1,5 @@
 """
-Tests for backend/app/routers/account_router.py
+Tests for backend/app/accounts_routers/account_router.py
 
 Covers account/portfolio endpoints: get_balances, aggregate_value,
 portfolio, sell_portfolio_to_base, and helper functions
@@ -228,7 +228,7 @@ class TestGetBalances:
     @pytest.mark.asyncio
     async def test_paper_trading_balances(self, db_session, user_with_paper_account):
         """Happy path: paper trading account returns virtual balances."""
-        from app.routers.account_router import get_balances
+        from app.accounts_routers.account_router import get_balances
 
         user, paper_account = user_with_paper_account
 
@@ -294,7 +294,7 @@ class TestGetBalances:
         fake.get_btc_usd_price = AsyncMock(return_value=60000.0)
         mock_get_client.return_value = fake
 
-        from app.routers.account_router import get_balances
+        from app.accounts_routers.account_router import get_balances
         result = await get_balances(account_id=account.id, db=db_session, current_user=user)
 
         # The position's $30 spend is still reported for the "In Pos." column...
@@ -307,7 +307,7 @@ class TestGetBalances:
     async def test_no_account_returns_404(self, db_session):
         """Failure: no active account raises an error."""
         from app.exceptions import AppError
-        from app.routers.account_router import get_balances
+        from app.accounts_routers.account_router import get_balances
 
         user = User(
             email="nobalances@example.com",
@@ -326,7 +326,7 @@ class TestGetBalances:
     async def test_nonexistent_account_id_returns_error(self, db_session):
         """Failure: non-existent account_id raises an error."""
         from app.exceptions import AppError
-        from app.routers.account_router import get_balances
+        from app.accounts_routers.account_router import get_balances
 
         user = User(
             email="wrongid@example.com",
@@ -351,10 +351,10 @@ class TestGetAggregateValue:
     """Tests for GET /api/account/aggregate-value"""
 
     @pytest.mark.asyncio
-    @patch("app.routers.account_router.get_exchange_client_for_account")
+    @patch("app.accounts_routers.account_router.get_exchange_client_for_account")
     async def test_paper_user_aggregate_value(self, mock_get_client, db_session, user_with_paper_account):
         """Happy path: paper-only user gets aggregate value from paper client."""
-        from app.routers.account_router import get_aggregate_value
+        from app.accounts_routers.account_router import get_aggregate_value
 
         user, _ = user_with_paper_account
 
@@ -391,12 +391,12 @@ class TestGetAggregateValue:
         assert result["btc_usd_price"] == 60000.0
 
     @pytest.mark.asyncio
-    @patch("app.routers.account_router.get_exchange_client_for_account")
+    @patch("app.accounts_routers.account_router.get_exchange_client_for_account")
     async def test_paper_user_client_failure_returns_defaults(
         self, mock_get_client, db_session, user_with_paper_account
     ):
         """Edge case: paper user with failed client returns zero defaults."""
-        from app.routers.account_router import get_aggregate_value
+        from app.accounts_routers.account_router import get_aggregate_value
 
         user, _ = user_with_paper_account
         mock_get_client.return_value = None
@@ -411,14 +411,14 @@ class TestGetAggregateValue:
         assert result["btc_usd_price"] == 0.0
 
     @pytest.mark.asyncio
-    @patch("app.routers.account_router.get_exchange_client_for_account")
+    @patch("app.accounts_routers.account_router.get_exchange_client_for_account")
     async def test_explicit_account_id_scopes_to_that_account(
         self, mock_get_client, db_session, user_with_live_account
     ):
         """Happy path: an explicit account_id resolves the client for THAT
         account (not the user's first/default CEX account) so a multi-account
         user sees the correct per-account budget buckets."""
-        from app.routers.account_router import get_aggregate_value
+        from app.accounts_routers.account_router import get_aggregate_value
 
         user, live = user_with_live_account
 
@@ -441,14 +441,14 @@ class TestGetAggregateValue:
         assert result["market_usd_value"] == 50.0
 
     @pytest.mark.asyncio
-    @patch("app.routers.account_router.get_exchange_client_for_account")
+    @patch("app.accounts_routers.account_router.get_exchange_client_for_account")
     async def test_account_id_of_another_user_is_rejected(
         self, mock_get_client, db_session, user_with_live_account
     ):
         """Failure case (tenant isolation): requesting another user's account_id
         must NOT return that account's data — it raises NotFoundError and never
         builds a client for the foreign account."""
-        from app.routers.account_router import get_aggregate_value
+        from app.accounts_routers.account_router import get_aggregate_value
         from app.exceptions import NotFoundError
 
         _owner, foreign = user_with_live_account
@@ -478,10 +478,10 @@ class TestGetConversionStatus:
     """Tests for GET /api/account/conversion-status/{task_id}"""
 
     @pytest.mark.asyncio
-    @patch("app.routers.account_router.pcs")
+    @patch("app.accounts_routers.account_router.pcs")
     async def test_existing_task_returns_progress(self, mock_pcs):
         """Happy path: returns progress for existing task."""
-        from app.routers.account_router import get_conversion_status
+        from app.accounts_routers.account_router import get_conversion_status
 
         mock_pcs.get_task_progress.return_value = {
             "status": "running",
@@ -493,11 +493,11 @@ class TestGetConversionStatus:
         assert result["status"] == "running"
 
     @pytest.mark.asyncio
-    @patch("app.routers.account_router.pcs")
+    @patch("app.accounts_routers.account_router.pcs")
     async def test_nonexistent_task_returns_404(self, mock_pcs):
         """Failure: non-existent task returns 404."""
         from fastapi import HTTPException
-        from app.routers.account_router import get_conversion_status
+        from app.accounts_routers.account_router import get_conversion_status
 
         mock_pcs.get_task_progress.return_value = None
         user = MagicMock(spec=User)
@@ -507,11 +507,11 @@ class TestGetConversionStatus:
         assert exc_info.value.status_code == 404
 
     @pytest.mark.asyncio
-    @patch("app.routers.account_router.pcs")
+    @patch("app.accounts_routers.account_router.pcs")
     async def test_wrong_user_cannot_access_task(self, mock_pcs):
         """IDOR: user B cannot poll user A's conversion task."""
         from fastapi import HTTPException
-        from app.routers.account_router import get_conversion_status
+        from app.accounts_routers.account_router import get_conversion_status
 
         mock_pcs.get_task_progress.return_value = {
             "status": "running",
@@ -527,10 +527,10 @@ class TestGetConversionStatus:
         assert exc_info.value.status_code == 403
 
     @pytest.mark.asyncio
-    @patch("app.routers.account_router.pcs")
+    @patch("app.accounts_routers.account_router.pcs")
     async def test_correct_user_can_access_task(self, mock_pcs):
         """Owner can access their own conversion task."""
-        from app.routers.account_router import get_conversion_status
+        from app.accounts_routers.account_router import get_conversion_status
 
         mock_pcs.get_task_progress.return_value = {
             "status": "running",
@@ -557,7 +557,7 @@ class TestSellPortfolioToBase:
     async def test_without_confirm_returns_400(self, db_session):
         """Failure: missing confirm=true returns 400."""
         from fastapi import HTTPException
-        from app.routers.account_router import sell_portfolio_to_base_currency
+        from app.accounts_routers.account_router import sell_portfolio_to_base_currency
 
         user = MagicMock(spec=User)
         user.id = 1
@@ -580,13 +580,13 @@ class TestSellPortfolioToBase:
     @pytest.mark.asyncio
     async def test_invalid_target_currency_returns_400(self, db_session):
         """Failure: invalid target currency returns 400."""
-        from app.routers.account_router import sell_portfolio_to_base_currency
+        from app.accounts_routers.account_router import sell_portfolio_to_base_currency
 
         user = MagicMock(spec=User)
         user.id = 1
         bg = MagicMock()
 
-        with patch("app.routers.account_router.verify_mfa", new_callable=AsyncMock):
+        with patch("app.accounts_routers.account_router.verify_mfa", new_callable=AsyncMock):
             with pytest.raises(HTTPException) as exc_info:
                 await sell_portfolio_to_base_currency(
                     background_tasks=bg,
@@ -603,7 +603,7 @@ class TestSellPortfolioToBase:
     async def test_no_account_returns_404(self, db_session):
         """Failure: no default account returns 404."""
         from fastapi import HTTPException
-        from app.routers.account_router import sell_portfolio_to_base_currency
+        from app.accounts_routers.account_router import sell_portfolio_to_base_currency
 
         user = User(
             email="noacct_sell@example.com",
@@ -616,7 +616,7 @@ class TestSellPortfolioToBase:
 
         bg = MagicMock()
 
-        with patch("app.routers.account_router.verify_mfa", new_callable=AsyncMock):
+        with patch("app.accounts_routers.account_router.verify_mfa", new_callable=AsyncMock):
             with pytest.raises(HTTPException) as exc_info:
                 await sell_portfolio_to_base_currency(
                     background_tasks=bg,
@@ -632,7 +632,7 @@ class TestSellPortfolioToBase:
     @pytest.mark.asyncio
     async def test_successful_conversion_start(self, db_session, user_with_live_account):
         """Happy path: starts background conversion and returns task_id."""
-        from app.routers.account_router import sell_portfolio_to_base_currency
+        from app.accounts_routers.account_router import sell_portfolio_to_base_currency
 
         user, account = user_with_live_account
         # Mark account as default
@@ -641,7 +641,7 @@ class TestSellPortfolioToBase:
 
         bg = MagicMock()
 
-        with patch("app.routers.account_router.verify_mfa", new_callable=AsyncMock):
+        with patch("app.accounts_routers.account_router.verify_mfa", new_callable=AsyncMock):
             result = await sell_portfolio_to_base_currency(
                 background_tasks=bg,
                 target_currency="BTC",
@@ -669,7 +669,7 @@ class TestSellPortfolioMfa:
         self, db_session, user_with_live_account
     ):
         """Request WITHOUT mfa_code when user has MFA enabled → 403."""
-        from app.routers.account_router import sell_portfolio_to_base_currency
+        from app.accounts_routers.account_router import sell_portfolio_to_base_currency
 
         user, account = user_with_live_account
         user.mfa_enabled = True
@@ -679,7 +679,7 @@ class TestSellPortfolioMfa:
 
         bg = MagicMock()
 
-        with patch("app.routers.account_router.verify_mfa", new_callable=AsyncMock) as mock_mfa:
+        with patch("app.accounts_routers.account_router.verify_mfa", new_callable=AsyncMock) as mock_mfa:
             mock_mfa.side_effect = HTTPException(status_code=403, detail="MFA code required")
             with pytest.raises(HTTPException) as exc_info:
                 await sell_portfolio_to_base_currency(
@@ -700,7 +700,7 @@ class TestSellPortfolioMfa:
         self, db_session, user_with_live_account
     ):
         """Request with wrong mfa_code → 403."""
-        from app.routers.account_router import sell_portfolio_to_base_currency
+        from app.accounts_routers.account_router import sell_portfolio_to_base_currency
 
         user, account = user_with_live_account
         account.is_default = True
@@ -708,7 +708,7 @@ class TestSellPortfolioMfa:
 
         bg = MagicMock()
 
-        with patch("app.routers.account_router.verify_mfa", new_callable=AsyncMock) as mock_mfa:
+        with patch("app.accounts_routers.account_router.verify_mfa", new_callable=AsyncMock) as mock_mfa:
             mock_mfa.side_effect = HTTPException(status_code=403, detail="Invalid MFA code")
             with pytest.raises(HTTPException) as exc_info:
                 await sell_portfolio_to_base_currency(
@@ -727,7 +727,7 @@ class TestSellPortfolioMfa:
         self, db_session, user_with_live_account
     ):
         """Request with valid mfa_code → conversion starts."""
-        from app.routers.account_router import sell_portfolio_to_base_currency
+        from app.accounts_routers.account_router import sell_portfolio_to_base_currency
 
         user, account = user_with_live_account
         account.is_default = True
@@ -735,7 +735,7 @@ class TestSellPortfolioMfa:
 
         bg = MagicMock()
 
-        with patch("app.routers.account_router.verify_mfa", new_callable=AsyncMock) as mock_mfa:
+        with patch("app.accounts_routers.account_router.verify_mfa", new_callable=AsyncMock) as mock_mfa:
             mock_mfa.return_value = None  # MFA passes
             result = await sell_portfolio_to_base_currency(
                 background_tasks=bg,

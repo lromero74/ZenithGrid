@@ -1,5 +1,5 @@
 """
-Tests for backend/app/routers/account_value_router.py
+Tests for backend/app/accounts_routers/account_value_router.py
 
 Covers:
 - GET /api/account-value/history — historical snapshots
@@ -55,10 +55,10 @@ class TestGetAccountValueHistory:
     """Tests for GET /api/account-value/history"""
 
     @pytest.mark.asyncio
-    @patch("app.routers.account_value_router.account_snapshot_service")
+    @patch("app.accounts_routers.account_value_router.account_snapshot_service")
     async def test_returns_history(self, mock_service, db_session, av_user):
         """Happy path: returns historical snapshots."""
-        from app.routers.account_value_router import get_account_value_history
+        from app.accounts_routers.account_value_router import get_account_value_history
 
         user, _ = av_user
         mock_service.get_account_value_history = AsyncMock(return_value=[
@@ -77,10 +77,10 @@ class TestGetAccountValueHistory:
         )
 
     @pytest.mark.asyncio
-    @patch("app.routers.account_value_router.account_snapshot_service")
+    @patch("app.accounts_routers.account_value_router.account_snapshot_service")
     async def test_returns_history_with_account_filter(self, mock_service, db_session, av_user):
         """Edge case: account_id filter passes through."""
-        from app.routers.account_value_router import get_account_value_history
+        from app.accounts_routers.account_value_router import get_account_value_history
 
         user, account = av_user
         mock_service.get_account_value_history = AsyncMock(return_value=[])
@@ -95,11 +95,11 @@ class TestGetAccountValueHistory:
         )
 
     @pytest.mark.asyncio
-    @patch("app.routers.account_value_router.account_snapshot_service")
+    @patch("app.accounts_routers.account_value_router.account_snapshot_service")
     async def test_history_service_error_raises_500(self, mock_service, db_session, av_user):
         """Failure: service error raises HTTPException 500."""
         from fastapi import HTTPException
-        from app.routers.account_value_router import get_account_value_history
+        from app.accounts_routers.account_value_router import get_account_value_history
 
         user, _ = av_user
         mock_service.get_account_value_history = AsyncMock(
@@ -123,10 +123,10 @@ class TestGetLatestSnapshot:
     """Tests for GET /api/account-value/latest"""
 
     @pytest.mark.asyncio
-    @patch("app.routers.account_value_router.account_snapshot_service")
+    @patch("app.accounts_routers.account_value_router.account_snapshot_service")
     async def test_returns_latest_snapshot(self, mock_service, db_session, av_user):
         """Happy path: returns most recent snapshot."""
-        from app.routers.account_value_router import get_latest_snapshot
+        from app.accounts_routers.account_value_router import get_latest_snapshot
 
         user, _ = av_user
         mock_service.get_latest_snapshot = AsyncMock(return_value={
@@ -144,10 +144,10 @@ class TestGetLatestSnapshot:
         )
 
     @pytest.mark.asyncio
-    @patch("app.routers.account_value_router.account_snapshot_service")
+    @patch("app.accounts_routers.account_value_router.account_snapshot_service")
     async def test_latest_with_paper_trading(self, mock_service, db_session, av_user):
         """Edge case: include_paper_trading flag is forwarded."""
-        from app.routers.account_value_router import get_latest_snapshot
+        from app.accounts_routers.account_value_router import get_latest_snapshot
 
         user, _ = av_user
         mock_service.get_latest_snapshot = AsyncMock(return_value={})
@@ -160,11 +160,11 @@ class TestGetLatestSnapshot:
         )
 
     @pytest.mark.asyncio
-    @patch("app.routers.account_value_router.account_snapshot_service")
+    @patch("app.accounts_routers.account_value_router.account_snapshot_service")
     async def test_latest_service_error_raises_500(self, mock_service, db_session, av_user):
         """Failure: service error raises HTTPException 500."""
         from fastapi import HTTPException
-        from app.routers.account_value_router import get_latest_snapshot
+        from app.accounts_routers.account_value_router import get_latest_snapshot
 
         user, _ = av_user
         mock_service.get_latest_snapshot = AsyncMock(
@@ -187,10 +187,10 @@ class TestCaptureSnapshots:
     """Tests for POST /api/account-value/capture"""
 
     @pytest.mark.asyncio
-    @patch("app.routers.account_value_router.account_snapshot_service")
+    @patch("app.accounts_routers.account_value_router.account_snapshot_service")
     async def test_capture_returns_result(self, mock_service, db_session, av_user):
         """Happy path: returns capture result."""
-        from app.routers.account_value_router import capture_snapshots
+        from app.accounts_routers.account_value_router import capture_snapshots
 
         user, _ = av_user
         mock_service.capture_all_account_snapshots = AsyncMock(return_value={
@@ -205,11 +205,11 @@ class TestCaptureSnapshots:
         )
 
     @pytest.mark.asyncio
-    @patch("app.routers.account_value_router.account_snapshot_service")
+    @patch("app.accounts_routers.account_value_router.account_snapshot_service")
     async def test_capture_service_error_raises_500(self, mock_service, db_session, av_user):
         """Failure: service error raises HTTPException 500."""
         from fastapi import HTTPException
-        from app.routers.account_value_router import capture_snapshots
+        from app.accounts_routers.account_value_router import capture_snapshots
 
         user, _ = av_user
         mock_service.capture_all_account_snapshots = AsyncMock(
@@ -230,10 +230,10 @@ class TestGetDailyActivity:
     """Tests for GET /api/account-value/activity"""
 
     @pytest.mark.asyncio
-    @patch("app.routers.account_value_router.account_snapshot_service")
+    @patch("app.accounts_routers.account_value_router.account_snapshot_service")
     async def test_returns_activity(self, mock_service, db_session, av_user):
         """Happy path: returns daily activity data."""
-        from app.routers.account_value_router import get_daily_activity
+        from app.accounts_routers.account_value_router import get_daily_activity
 
         user, _ = av_user
         mock_service.get_daily_activity = AsyncMock(return_value=[
@@ -248,10 +248,10 @@ class TestGetDailyActivity:
         assert result[0]["trades"] == 3
 
     @pytest.mark.asyncio
-    @patch("app.routers.account_value_router.account_snapshot_service")
+    @patch("app.accounts_routers.account_value_router.account_snapshot_service")
     async def test_activity_with_params(self, mock_service, db_session, av_user):
         """Edge case: all parameters forwarded correctly."""
-        from app.routers.account_value_router import get_daily_activity
+        from app.accounts_routers.account_value_router import get_daily_activity
 
         user, account = av_user
         mock_service.get_daily_activity = AsyncMock(return_value=[])
@@ -265,11 +265,11 @@ class TestGetDailyActivity:
         )
 
     @pytest.mark.asyncio
-    @patch("app.routers.account_value_router.account_snapshot_service")
+    @patch("app.accounts_routers.account_value_router.account_snapshot_service")
     async def test_activity_service_error_raises_500(self, mock_service, db_session, av_user):
         """Failure: service error raises HTTPException 500."""
         from fastapi import HTTPException
-        from app.routers.account_value_router import get_daily_activity
+        from app.accounts_routers.account_value_router import get_daily_activity
 
         user, _ = av_user
         mock_service.get_daily_activity = AsyncMock(
@@ -301,7 +301,7 @@ class TestGetBidirectionalReservations:
         db_session, av_user,
     ):
         """Happy path: returns reservation breakdown."""
-        from app.routers.account_value_router import get_bidirectional_reservations
+        from app.accounts_routers.account_value_router import get_bidirectional_reservations
 
         user, account = av_user
 
@@ -334,7 +334,7 @@ class TestGetBidirectionalReservations:
     async def test_reservations_account_not_found(self, db_session, av_user):
         """Failure: non-existent account returns 404."""
         from fastapi import HTTPException
-        from app.routers.account_value_router import get_bidirectional_reservations
+        from app.accounts_routers.account_value_router import get_bidirectional_reservations
 
         user, _ = av_user
         with pytest.raises(HTTPException) as exc_info:
@@ -347,7 +347,7 @@ class TestGetBidirectionalReservations:
     async def test_reservations_other_users_account(self, db_session, av_user):
         """Security: cannot access another user's account."""
         from fastapi import HTTPException
-        from app.routers.account_value_router import get_bidirectional_reservations
+        from app.accounts_routers.account_value_router import get_bidirectional_reservations
 
         _, account = av_user
 
@@ -370,7 +370,7 @@ class TestGetBidirectionalReservations:
     async def test_reservations_no_exchange_client(self, mock_get_exchange, db_session, av_user):
         """Failure: no exchange client returns 400."""
         from fastapi import HTTPException
-        from app.routers.account_value_router import get_bidirectional_reservations
+        from app.accounts_routers.account_value_router import get_bidirectional_reservations
 
         user, account = av_user
         mock_get_exchange.return_value = None
@@ -386,7 +386,7 @@ class TestGetBidirectionalReservations:
     async def test_reservations_exchange_error_raises_500(self, mock_get_exchange, db_session, av_user):
         """Failure: exchange error raises HTTPException 500."""
         from fastapi import HTTPException
-        from app.routers.account_value_router import get_bidirectional_reservations
+        from app.accounts_routers.account_value_router import get_bidirectional_reservations
 
         user, account = av_user
         mock_get_exchange.side_effect = RuntimeError("Connection refused")
