@@ -3669,26 +3669,46 @@
   "backend/app/services/reports/report_generator_service/pdf_generator.py": {
     "classes": {},
     "functions": [
+      "generate_pdf"
+    ]
+  },
+  "backend/app/services/reports/report_generator_service/pdf_sections_capital.py": {
+    "classes": {},
+    "functions": [
       "_build_pdf_ai_section",
       "_build_pdf_capital_movement",
-      "_build_pdf_comparison",
+      "_build_pdf_comparison"
+    ]
+  },
+  "backend/app/services/reports/report_generator_service/pdf_sections_expenses.py": {
+    "classes": {},
+    "functions": [
       "_build_pdf_coverage_table",
       "_build_pdf_deposit_hints",
       "_build_pdf_expense_goal",
       "_build_pdf_expense_projections",
+      "_build_pdf_savings_targets",
+      "_build_pdf_schedule_tables",
+      "_render_expense_changes_pdf"
+    ]
+  },
+  "backend/app/services/reports/report_generator_service/pdf_sections_summary.py": {
+    "classes": {},
+    "functions": [
       "_build_pdf_footer",
       "_build_pdf_goals_section",
       "_build_pdf_header",
       "_build_pdf_metadata",
-      "_build_pdf_metrics_table",
-      "_build_pdf_savings_targets",
-      "_build_pdf_schedule_tables",
-      "_render_expense_changes_pdf",
+      "_build_pdf_metrics_table"
+    ]
+  },
+  "backend/app/services/reports/report_generator_service/pdf_text.py": {
+    "classes": {},
+    "functions": [
       "_render_pdf_markdown",
       "_render_pdf_tiers",
       "_sanitize_for_pdf",
-      "_truncate_to_width",
-      "generate_pdf"
+      "_truncate_to_width"
     ]
   },
   "backend/app/services/reports/report_schedule_service.py": {

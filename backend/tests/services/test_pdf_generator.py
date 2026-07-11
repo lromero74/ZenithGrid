@@ -16,14 +16,14 @@ class TestSanitizeForPdf:
 
     def test_sanitize_plain_ascii(self):
         """Happy path: plain ASCII text passes through unchanged."""
-        from app.services.reports.report_generator_service.pdf_generator import _sanitize_for_pdf
+        from app.services.reports.report_generator_service.pdf_text import _sanitize_for_pdf
 
         result = _sanitize_for_pdf("Hello World 123")
         assert result == "Hello World 123"
 
     def test_sanitize_replaces_smart_quotes(self):
         """Happy path: Unicode smart quotes are replaced with ASCII equivalents."""
-        from app.services.reports.report_generator_service.pdf_generator import _sanitize_for_pdf
+        from app.services.reports.report_generator_service.pdf_text import _sanitize_for_pdf
 
         text = "\u201cHello\u201d \u2018world\u2019"
         result = _sanitize_for_pdf(text)
@@ -31,7 +31,7 @@ class TestSanitizeForPdf:
 
     def test_sanitize_replaces_dashes(self):
         """Happy path: en-dash and em-dash are replaced."""
-        from app.services.reports.report_generator_service.pdf_generator import _sanitize_for_pdf
+        from app.services.reports.report_generator_service.pdf_text import _sanitize_for_pdf
 
         text = "A\u2013B\u2014C"
         result = _sanitize_for_pdf(text)
@@ -39,21 +39,21 @@ class TestSanitizeForPdf:
 
     def test_sanitize_replaces_ellipsis(self):
         """Edge case: Unicode ellipsis becomes three dots."""
-        from app.services.reports.report_generator_service.pdf_generator import _sanitize_for_pdf
+        from app.services.reports.report_generator_service.pdf_text import _sanitize_for_pdf
 
         result = _sanitize_for_pdf("Wait\u2026")
         assert result == "Wait..."
 
     def test_sanitize_replaces_bullet(self):
         """Edge case: Unicode bullet becomes asterisk."""
-        from app.services.reports.report_generator_service.pdf_generator import _sanitize_for_pdf
+        from app.services.reports.report_generator_service.pdf_text import _sanitize_for_pdf
 
         result = _sanitize_for_pdf("\u2022 Item")
         assert result == "* Item"
 
     def test_sanitize_strips_emoji(self):
         """Edge case: emoji characters are stripped entirely."""
-        from app.services.reports.report_generator_service.pdf_generator import _sanitize_for_pdf
+        from app.services.reports.report_generator_service.pdf_text import _sanitize_for_pdf
 
         result = _sanitize_for_pdf("Hello \U0001F600 World")
         assert "World" in result
@@ -61,14 +61,14 @@ class TestSanitizeForPdf:
 
     def test_sanitize_replaces_nonbreaking_space(self):
         """Edge case: non-breaking space becomes regular space."""
-        from app.services.reports.report_generator_service.pdf_generator import _sanitize_for_pdf
+        from app.services.reports.report_generator_service.pdf_text import _sanitize_for_pdf
 
         result = _sanitize_for_pdf("Hello\u00a0World")
         assert result == "Hello World"
 
     def test_sanitize_fallback_replaces_unknown_unicode(self):
         """Edge case: non-Latin-1 characters get replaced by the fallback encoder."""
-        from app.services.reports.report_generator_service.pdf_generator import _sanitize_for_pdf
+        from app.services.reports.report_generator_service.pdf_text import _sanitize_for_pdf
 
         # Chinese character not in Latin-1
         result = _sanitize_for_pdf("Hello \u4e16\u754c")
@@ -77,7 +77,7 @@ class TestSanitizeForPdf:
 
     def test_sanitize_minus_sign(self):
         """Edge case: Unicode minus sign becomes ASCII hyphen."""
-        from app.services.reports.report_generator_service.pdf_generator import _sanitize_for_pdf
+        from app.services.reports.report_generator_service.pdf_text import _sanitize_for_pdf
 
         result = _sanitize_for_pdf("Profit: \u221210.5%")
         assert result == "Profit: -10.5%"
@@ -92,7 +92,7 @@ class TestTruncateToWidth:
 
     def test_truncate_short_text_unchanged(self):
         """Happy path: text within width is returned unchanged."""
-        from app.services.reports.report_generator_service.pdf_generator import _truncate_to_width
+        from app.services.reports.report_generator_service.pdf_text import _truncate_to_width
         from fpdf import FPDF
 
         pdf = FPDF()
@@ -103,7 +103,7 @@ class TestTruncateToWidth:
 
     def test_truncate_long_text_adds_ellipsis(self):
         """Happy path: text exceeding width is truncated with '...'."""
-        from app.services.reports.report_generator_service.pdf_generator import _truncate_to_width
+        from app.services.reports.report_generator_service.pdf_text import _truncate_to_width
         from fpdf import FPDF
 
         pdf = FPDF()
@@ -116,7 +116,7 @@ class TestTruncateToWidth:
 
     def test_truncate_zero_width_returns_ellipsis(self):
         """Edge case: extremely small width returns just ellipsis."""
-        from app.services.reports.report_generator_service.pdf_generator import _truncate_to_width
+        from app.services.reports.report_generator_service.pdf_text import _truncate_to_width
         from fpdf import FPDF
 
         pdf = FPDF()
@@ -448,7 +448,7 @@ class TestRenderPdfMarkdown:
 
     def test_render_markdown_plain_text(self):
         """Happy path: plain text renders without error."""
-        from app.services.reports.report_generator_service.pdf_generator import _render_pdf_markdown
+        from app.services.reports.report_generator_service.pdf_text import _render_pdf_markdown
         from fpdf import FPDF
 
         pdf = FPDF()
@@ -459,7 +459,7 @@ class TestRenderPdfMarkdown:
 
     def test_render_markdown_with_headers(self):
         """Happy path: ### headers render in bold."""
-        from app.services.reports.report_generator_service.pdf_generator import _render_pdf_markdown
+        from app.services.reports.report_generator_service.pdf_text import _render_pdf_markdown
         from fpdf import FPDF
 
         pdf = FPDF()
@@ -471,7 +471,7 @@ class TestRenderPdfMarkdown:
 
     def test_render_markdown_with_bullets(self):
         """Happy path: bullet items render indented."""
-        from app.services.reports.report_generator_service.pdf_generator import _render_pdf_markdown
+        from app.services.reports.report_generator_service.pdf_text import _render_pdf_markdown
         from fpdf import FPDF
 
         pdf = FPDF()
@@ -482,7 +482,7 @@ class TestRenderPdfMarkdown:
 
     def test_render_markdown_mixed_content(self):
         """Edge case: mixed headers, bullets, and paragraphs."""
-        from app.services.reports.report_generator_service.pdf_generator import _render_pdf_markdown
+        from app.services.reports.report_generator_service.pdf_text import _render_pdf_markdown
         from fpdf import FPDF
 
         pdf = FPDF()
@@ -500,7 +500,7 @@ class TestRenderPdfMarkdown:
 
     def test_render_markdown_empty_text(self):
         """Edge case: empty text does not crash."""
-        from app.services.reports.report_generator_service.pdf_generator import _render_pdf_markdown
+        from app.services.reports.report_generator_service.pdf_text import _render_pdf_markdown
         from fpdf import FPDF
 
         pdf = FPDF()
@@ -518,7 +518,7 @@ class TestRenderExpenseChangesPdf:
 
     def test_render_expense_changes_none_is_noop(self):
         """Edge case: None changes does nothing."""
-        from app.services.reports.report_generator_service.pdf_generator import _render_expense_changes_pdf
+        from app.services.reports.report_generator_service.pdf_sections_expenses import _render_expense_changes_pdf
         from fpdf import FPDF
 
         pdf = FPDF()
@@ -530,7 +530,7 @@ class TestRenderExpenseChangesPdf:
 
     def test_render_expense_changes_empty_sections_is_noop(self):
         """Edge case: changes with empty lists does nothing."""
-        from app.services.reports.report_generator_service.pdf_generator import _render_expense_changes_pdf
+        from app.services.reports.report_generator_service.pdf_sections_expenses import _render_expense_changes_pdf
         from fpdf import FPDF
 
         pdf = FPDF()
@@ -543,7 +543,7 @@ class TestRenderExpenseChangesPdf:
 
     def test_render_expense_changes_with_items(self):
         """Happy path: renders increased and added items."""
-        from app.services.reports.report_generator_service.pdf_generator import _render_expense_changes_pdf
+        from app.services.reports.report_generator_service.pdf_sections_expenses import _render_expense_changes_pdf
         from fpdf import FPDF
 
         pdf = FPDF()
@@ -580,7 +580,7 @@ class TestBuildPdfSavingsTargets:
 
     def test_empty_list_is_noop(self):
         """Edge case: empty savings_targets list does nothing to PDF cursor."""
-        from app.services.reports.report_generator_service.pdf_generator import _build_pdf_savings_targets
+        from app.services.reports.report_generator_service.pdf_sections_expenses import _build_pdf_savings_targets
 
         pdf = self._make_pdf()
         y_before = pdf.get_y()
@@ -589,7 +589,7 @@ class TestBuildPdfSavingsTargets:
 
     def test_on_track_target_renders_section(self):
         """Happy path: on-track target (cap_gap<=0) renders 'Reserved' status."""
-        from app.services.reports.report_generator_service.pdf_generator import _build_pdf_savings_targets
+        from app.services.reports.report_generator_service.pdf_sections_expenses import _build_pdf_savings_targets
 
         pdf = self._make_pdf()
         y_before = pdf.get_y()
@@ -611,7 +611,7 @@ class TestBuildPdfSavingsTargets:
 
     def test_behind_target_renders_funded_pct(self):
         """Happy path: behind target (cap_gap>0) renders percentage funded."""
-        from app.services.reports.report_generator_service.pdf_generator import _build_pdf_savings_targets
+        from app.services.reports.report_generator_service.pdf_sections_expenses import _build_pdf_savings_targets
 
         pdf = self._make_pdf()
         targets = [
@@ -631,7 +631,7 @@ class TestBuildPdfSavingsTargets:
 
     def test_blocked_target_renders_blocked_status(self):
         """Edge case: blocked target shows 'Blocked' status text."""
-        from app.services.reports.report_generator_service.pdf_generator import _build_pdf_savings_targets
+        from app.services.reports.report_generator_service.pdf_sections_expenses import _build_pdf_savings_targets
 
         pdf = self._make_pdf()
         targets = [
@@ -651,7 +651,7 @@ class TestBuildPdfSavingsTargets:
 
     def test_recurring_target_appends_recurring_label(self):
         """Edge case: recurring target gets '(recurring)' appended to name in row data."""
-        from app.services.reports.report_generator_service.pdf_generator import _build_pdf_savings_targets
+        from app.services.reports.report_generator_service.pdf_sections_expenses import _build_pdf_savings_targets
 
         pdf = self._make_pdf()
         y_before = pdf.get_y()
@@ -672,7 +672,7 @@ class TestBuildPdfSavingsTargets:
 
     def test_multiple_targets_all_render(self):
         """Happy path: multiple targets with mixed statuses all render."""
-        from app.services.reports.report_generator_service.pdf_generator import _build_pdf_savings_targets
+        from app.services.reports.report_generator_service.pdf_sections_expenses import _build_pdf_savings_targets
 
         pdf = self._make_pdf()
         targets = [
