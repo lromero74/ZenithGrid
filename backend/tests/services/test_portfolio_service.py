@@ -23,7 +23,7 @@ class TestGetCexPortfolio:
     @pytest.mark.asyncio
     async def test_happy_path_with_spot_positions(self, db_session):
         """Happy path: builds portfolio from Coinbase breakdown with holdings."""
-        from app.services.portfolio_service import get_cex_portfolio
+        from app.services.portfolio_fetch_service import get_cex_portfolio
 
         account = MagicMock()
         account.id = 1
@@ -52,8 +52,8 @@ class TestGetCexPortfolio:
         get_coinbase_func = AsyncMock(return_value=coinbase)
 
         # Patch both caches to avoid real cache usage
-        with patch("app.services.portfolio_service.api_cache") as mock_api_cache, \
-             patch("app.services.portfolio_service.portfolio_cache") as mock_portfolio_cache:
+        with patch("app.services.portfolio_fetch_service.api_cache") as mock_api_cache, \
+             patch("app.services.portfolio_fetch_service.portfolio_cache") as mock_portfolio_cache:
             mock_api_cache.get = AsyncMock(return_value=None)
             mock_api_cache.set = AsyncMock()
             mock_portfolio_cache.get = AsyncMock(return_value=None)
@@ -79,7 +79,7 @@ class TestGetCexPortfolio:
     @pytest.mark.asyncio
     async def test_returns_cached_result_when_available(self, db_session):
         """Edge case: returns in-memory cached result without calling exchange."""
-        from app.services.portfolio_service import get_cex_portfolio
+        from app.services.portfolio_fetch_service import get_cex_portfolio
 
         account = MagicMock()
         account.id = 2
@@ -88,7 +88,7 @@ class TestGetCexPortfolio:
         cached_data = {"total_usd_value": 5000, "cached": True}
         get_coinbase_func = AsyncMock()
 
-        with patch("app.services.portfolio_service.api_cache") as mock_api_cache:
+        with patch("app.services.portfolio_fetch_service.api_cache") as mock_api_cache:
             mock_api_cache.get = AsyncMock(return_value=cached_data)
 
             result = await get_cex_portfolio(
@@ -104,7 +104,7 @@ class TestGetCexPortfolio:
     @pytest.mark.asyncio
     async def test_returns_persistent_cache_when_api_cache_empty(self, db_session):
         """Edge case: falls back to persistent cache when in-memory is empty."""
-        from app.services.portfolio_service import get_cex_portfolio
+        from app.services.portfolio_fetch_service import get_cex_portfolio
 
         account = MagicMock()
         account.id = 3
@@ -113,8 +113,8 @@ class TestGetCexPortfolio:
         persistent_data = {"total_usd_value": 8000, "persistent": True}
         get_coinbase_func = AsyncMock()
 
-        with patch("app.services.portfolio_service.api_cache") as mock_api_cache, \
-             patch("app.services.portfolio_service.portfolio_cache") as mock_portfolio_cache:
+        with patch("app.services.portfolio_fetch_service.api_cache") as mock_api_cache, \
+             patch("app.services.portfolio_fetch_service.portfolio_cache") as mock_portfolio_cache:
             mock_api_cache.get = AsyncMock(return_value=None)
             mock_api_cache.set = AsyncMock()
             mock_portfolio_cache.get = AsyncMock(return_value=persistent_data)
@@ -135,15 +135,15 @@ class TestGetCexPortfolio:
         """A user owns multiple accounts; the persistent portfolio cache MUST be
         keyed by account.id, not user_id, or the second account overwrites the
         first and serves the wrong account's balances (cross-account leak)."""
-        from app.services.portfolio_service import get_cex_portfolio
+        from app.services.portfolio_fetch_service import get_cex_portfolio
 
         account = MagicMock()
         account.id = 7
         account.user_id = 99  # deliberately different from account.id
 
         get_coinbase_func = AsyncMock()
-        with patch("app.services.portfolio_service.api_cache") as mock_api_cache, \
-             patch("app.services.portfolio_service.portfolio_cache") as mock_portfolio_cache:
+        with patch("app.services.portfolio_fetch_service.api_cache") as mock_api_cache, \
+             patch("app.services.portfolio_fetch_service.portfolio_cache") as mock_portfolio_cache:
             mock_api_cache.get = AsyncMock(return_value=None)
             mock_api_cache.set = AsyncMock()
             mock_portfolio_cache.get = AsyncMock(return_value={"persistent": True})
@@ -160,7 +160,7 @@ class TestGetCexPortfolio:
     @pytest.mark.asyncio
     async def test_skips_dust_below_one_cent(self, db_session):
         """Edge case: holdings with < $0.01 usd_value are filtered out."""
-        from app.services.portfolio_service import get_cex_portfolio
+        from app.services.portfolio_fetch_service import get_cex_portfolio
 
         account = MagicMock()
         account.id = 4
@@ -187,8 +187,8 @@ class TestGetCexPortfolio:
         coinbase.get_btc_usd_price.return_value = 100000.0
         get_coinbase_func = AsyncMock(return_value=coinbase)
 
-        with patch("app.services.portfolio_service.api_cache") as mock_api_cache, \
-             patch("app.services.portfolio_service.portfolio_cache") as mock_portfolio_cache:
+        with patch("app.services.portfolio_fetch_service.api_cache") as mock_api_cache, \
+             patch("app.services.portfolio_fetch_service.portfolio_cache") as mock_portfolio_cache:
             mock_api_cache.get = AsyncMock(return_value=None)
             mock_api_cache.set = AsyncMock()
             mock_portfolio_cache.get = AsyncMock(return_value=None)
@@ -209,7 +209,7 @@ class TestGetCexPortfolio:
     @pytest.mark.asyncio
     async def test_zero_balance_positions_are_skipped(self, db_session):
         """Edge case: positions with total_balance == 0 are skipped."""
-        from app.services.portfolio_service import get_cex_portfolio
+        from app.services.portfolio_fetch_service import get_cex_portfolio
 
         account = MagicMock()
         account.id = 5
@@ -230,8 +230,8 @@ class TestGetCexPortfolio:
         coinbase.get_btc_usd_price.return_value = 100000.0
         get_coinbase_func = AsyncMock(return_value=coinbase)
 
-        with patch("app.services.portfolio_service.api_cache") as mock_api_cache, \
-             patch("app.services.portfolio_service.portfolio_cache") as mock_portfolio_cache:
+        with patch("app.services.portfolio_fetch_service.api_cache") as mock_api_cache, \
+             patch("app.services.portfolio_fetch_service.portfolio_cache") as mock_portfolio_cache:
             mock_api_cache.get = AsyncMock(return_value=None)
             mock_api_cache.set = AsyncMock()
             mock_portfolio_cache.get = AsyncMock(return_value=None)
@@ -250,7 +250,7 @@ class TestGetCexPortfolio:
     @pytest.mark.asyncio
     async def test_usd_and_usdc_use_price_one(self, db_session):
         """USD and USDC positions derive price as 1.0."""
-        from app.services.portfolio_service import get_cex_portfolio
+        from app.services.portfolio_fetch_service import get_cex_portfolio
 
         account = MagicMock()
         account.id = 6
@@ -271,8 +271,8 @@ class TestGetCexPortfolio:
         coinbase.get_btc_usd_price.return_value = 100000.0
         get_coinbase_func = AsyncMock(return_value=coinbase)
 
-        with patch("app.services.portfolio_service.api_cache") as mock_api_cache, \
-             patch("app.services.portfolio_service.portfolio_cache") as mock_portfolio_cache:
+        with patch("app.services.portfolio_fetch_service.api_cache") as mock_api_cache, \
+             patch("app.services.portfolio_fetch_service.portfolio_cache") as mock_portfolio_cache:
             mock_api_cache.get = AsyncMock(return_value=None)
             mock_api_cache.set = AsyncMock()
             mock_portfolio_cache.get = AsyncMock(return_value=None)
@@ -292,7 +292,7 @@ class TestGetCexPortfolio:
     @pytest.mark.asyncio
     async def test_include_details_false_skips_balance_breakdown_and_pnl_queries(self):
         """Edge case: lightweight portfolio skips extra DB work and returns totals only."""
-        from app.services.portfolio_service import get_cex_portfolio
+        from app.services.portfolio_fetch_service import get_cex_portfolio
 
         account = MagicMock()
         account.id = 7
@@ -323,8 +323,8 @@ class TestGetCexPortfolio:
         db = MagicMock()
         db.execute = execute_spy
 
-        with patch("app.services.portfolio_service.api_cache") as mock_api_cache, \
-             patch("app.services.portfolio_service.portfolio_cache") as mock_portfolio_cache:
+        with patch("app.services.portfolio_fetch_service.api_cache") as mock_api_cache, \
+             patch("app.services.portfolio_fetch_service.portfolio_cache") as mock_portfolio_cache:
             mock_api_cache.get = AsyncMock(return_value=None)
             mock_api_cache.set = AsyncMock()
             mock_portfolio_cache.get = AsyncMock(return_value=None)
@@ -356,7 +356,7 @@ class TestGetDexPortfolio:
     @pytest.mark.asyncio
     async def test_happy_path_with_wallet_balance(self, db_session):
         """Happy path: fetches DEX wallet portfolio with ETH balance."""
-        from app.services.portfolio_service import get_dex_portfolio
+        from app.services.portfolio_fetch_service import get_dex_portfolio
         from app.models import Account
 
         # Create a CEX account in db for price lookup
@@ -398,7 +398,7 @@ class TestGetDexPortfolio:
             "is_dex": True,
         }
 
-        with patch("app.services.portfolio_service.dex_wallet_service") as mock_dex:
+        with patch("app.services.portfolio_fetch_service.dex_wallet_service") as mock_dex:
             mock_dex.get_wallet_portfolio = AsyncMock(return_value=mock_portfolio)
             mock_dex.format_portfolio_for_api = AsyncMock(return_value=mock_formatted)
 
@@ -419,7 +419,7 @@ class TestGetDexPortfolio:
     @pytest.mark.asyncio
     async def test_fallback_prices_when_no_cex_account(self, db_session):
         """Edge case: uses fallback prices when no CEX account is available."""
-        from app.services.portfolio_service import get_dex_portfolio
+        from app.services.portfolio_fetch_service import get_dex_portfolio
 
         dex_account = MagicMock()
         dex_account.id = 201
@@ -443,7 +443,7 @@ class TestGetDexPortfolio:
             "is_dex": True,
         }
 
-        with patch("app.services.portfolio_service.dex_wallet_service") as mock_dex:
+        with patch("app.services.portfolio_fetch_service.dex_wallet_service") as mock_dex:
             mock_dex.get_wallet_portfolio = AsyncMock(return_value=mock_portfolio)
             mock_dex.format_portfolio_for_api = AsyncMock(return_value=mock_formatted)
 
@@ -461,7 +461,7 @@ class TestGetDexPortfolio:
     @pytest.mark.asyncio
     async def test_wallet_error_is_logged(self, db_session):
         """Failure: portfolio returns error but function still completes."""
-        from app.services.portfolio_service import get_dex_portfolio
+        from app.services.portfolio_fetch_service import get_dex_portfolio
 
         dex_account = MagicMock()
         dex_account.id = 202
@@ -485,7 +485,7 @@ class TestGetDexPortfolio:
             "is_dex": True,
         }
 
-        with patch("app.services.portfolio_service.dex_wallet_service") as mock_dex:
+        with patch("app.services.portfolio_fetch_service.dex_wallet_service") as mock_dex:
             mock_dex.get_wallet_portfolio = AsyncMock(return_value=mock_portfolio)
             mock_dex.format_portfolio_for_api = AsyncMock(return_value=mock_formatted)
 
@@ -510,7 +510,7 @@ class TestGetGenericCexPortfolio:
     @pytest.mark.asyncio
     async def test_happy_path_with_balances(self, db_session):
         """Happy path: builds portfolio from exchange get_accounts()."""
-        from app.services.portfolio_service import get_generic_cex_portfolio
+        from app.services.portfolio_fetch_service import get_generic_cex_portfolio
 
         account = MagicMock()
         account.id = 300
@@ -556,7 +556,7 @@ class TestGetGenericCexPortfolio:
     @pytest.mark.asyncio
     async def test_no_exchange_client_raises_503(self, db_session):
         """Failure: raises ExchangeUnavailableError when exchange client unavailable."""
-        from app.services.portfolio_service import get_generic_cex_portfolio
+        from app.services.portfolio_fetch_service import get_generic_cex_portfolio
         from app.exceptions import ExchangeUnavailableError
 
         account = MagicMock()
@@ -575,7 +575,7 @@ class TestGetGenericCexPortfolio:
     @pytest.mark.asyncio
     async def test_exchange_balance_fetch_failure_raises_503(self, db_session):
         """Failure: raises ExchangeUnavailableError when balance fetch fails."""
-        from app.services.portfolio_service import get_generic_cex_portfolio
+        from app.services.portfolio_fetch_service import get_generic_cex_portfolio
         from app.exceptions import ExchangeUnavailableError
 
         account = MagicMock()
@@ -597,7 +597,7 @@ class TestGetGenericCexPortfolio:
     @pytest.mark.asyncio
     async def test_skips_micro_balance_coins(self, db_session):
         """Edge case: coins with balance < 0.000001 are skipped."""
-        from app.services.portfolio_service import get_generic_cex_portfolio
+        from app.services.portfolio_fetch_service import get_generic_cex_portfolio
 
         account = MagicMock()
         account.id = 303
@@ -626,7 +626,7 @@ class TestGetGenericCexPortfolio:
     @pytest.mark.asyncio
     async def test_equity_adjusts_total_value(self, db_session):
         """Edge case: if exchange equity > sum of balances, total is adjusted."""
-        from app.services.portfolio_service import get_generic_cex_portfolio
+        from app.services.portfolio_fetch_service import get_generic_cex_portfolio
 
         account = MagicMock()
         account.id = 304
@@ -949,7 +949,7 @@ class TestGetAccountBalancesGather:
     async def test_live_balance_getters_all_invoked(self):
         """Happy path: seven balance/price getters are all awaited."""
         import asyncio
-        from app.services import portfolio_service as ps
+        from app.services import portfolio_aggregate_service as ps
 
         user = MagicMock()
         user.id = 42
@@ -1034,7 +1034,7 @@ class TestGetAccountBalancesGather:
     @pytest.mark.asyncio
     async def test_untracked_usd_uses_cache_only_never_get_cex_portfolio(self):
         """Cold balances must not nest a portfolio exchange fetch for untracked_usd."""
-        from app.services import portfolio_service as ps
+        from app.services import portfolio_aggregate_service as ps
 
         user = MagicMock()
         user.id = 42
@@ -1093,7 +1093,7 @@ class TestGetAccountPortfolioDataParallel:
     async def test_two_owned_accounts_both_merged(self):
         """Happy path: two CEX portfolios merged into one response."""
         import asyncio
-        from app.services import portfolio_service as ps
+        from app.services import portfolio_aggregate_service as ps
 
         user = MagicMock()
         user.id = 9
@@ -1194,7 +1194,7 @@ class TestGetAccountPortfolioDataParallel:
     @pytest.mark.asyncio
     async def test_one_account_failure_keeps_other(self):
         """Edge: one account raises → remaining parts still merge."""
-        from app.services import portfolio_service as ps
+        from app.services import portfolio_aggregate_service as ps
 
         user = MagicMock()
         user.id = 9
@@ -1265,7 +1265,7 @@ class TestGetAccountPortfolioDataParallel:
     @pytest.mark.asyncio
     async def test_all_accounts_fail_raises(self):
         """Failure: every owned account fails → ExchangeUnavailableError."""
-        from app.services import portfolio_service as ps
+        from app.services import portfolio_aggregate_service as ps
         from app.exceptions import ExchangeUnavailableError
 
         user = MagicMock()

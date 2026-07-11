@@ -20,7 +20,7 @@ from app.models import Account, User
 from app.services.account.account_access import accessible_accounts_filter
 from app.services.exchange_service import get_coinbase_for_account, get_exchange_client_for_account
 from app.services.paper_valuation_service import build_paper_holdings_and_totals
-from app.services.portfolio_service import get_cex_portfolio, get_dex_portfolio, get_generic_cex_portfolio
+from app.services.portfolio_fetch_service import get_cex_portfolio, get_dex_portfolio, get_generic_cex_portfolio
 
 logger = logging.getLogger(__name__)
 
