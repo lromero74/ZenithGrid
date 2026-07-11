@@ -5,6 +5,16 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.33.36] - 2026-07-11
+
+### Fixed
+- **Bot scans now reuse a shared candle cache across all lookback sizes** so one fresh candle bundle can feed multiple bots and multiple indicator windows without repeating Coinbase fetches.
+- **Indicator-based bots no longer burn an extra price lookup per pair**; the current price is derived from the same candle bundle used for the indicator calcs.
+- **Fast bots get a slightly larger fair slice of new entries** when their configs explicitly use short timeframes, so they can cover more candidates without starving other bots or over-throttling Coinbase.
+
+### Changed
+- **Fast USD sample bots now advertise their scan budget explicitly** with `max_new_pairs_per_cycle`, so the preset UI matches the scheduler behavior.
+
 ## [v3.33.35] - 2026-07-11
 
 ### Changed

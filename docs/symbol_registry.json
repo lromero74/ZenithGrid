@@ -3488,11 +3488,17 @@
     "classes": {
       "RebalanceMonitor": [
         "__init__",
+        "_build_rebalance_views",
         "_check_accounts",
+        "_execute_direct_trade",
         "_execute_trade",
+        "_execute_usd_usdc_route",
+        "_fetch_free_balances",
+        "_fetch_prices",
         "_log_trade_result",
         "_price_dust_coins",
         "_process_account",
+        "_run_topup_phase",
         "_should_check_account",
         "_sweep_dust",
         "cleanup_stale_entries",
@@ -4449,9 +4455,13 @@
     "classes": {},
     "functions": [
       "_build_market_context",
+      "_cancel_limit_close_for_protective",
+      "_check_sell_gates",
       "_decide_and_execute_sell",
       "_execute_position_close",
       "_is_protective_exit",
+      "_prepare_market_context_with_previous",
+      "_resolve_sell_decision",
       "_resolve_take_profit_mode",
       "_verify_mark_profit_allows_sell"
     ]
