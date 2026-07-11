@@ -20,7 +20,7 @@ from app.middleware.intrusion_detect import IntrusionDetector
 from app.config import settings
 from app.utils.resource_paths import get_backend_root, get_frontend_dist_path
 from app.database import init_db
-from app.multi_bot_monitor import MultiBotMonitor
+from app.monitor.multi_bot_monitor import MultiBotMonitor
 from app.performance_metrics import record_server_timing
 from app.utils.db_corruption import is_db_corruption_error
 from app.position_routers import perps_router

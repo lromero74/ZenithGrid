@@ -1604,6 +1604,28 @@
     },
     "functions": []
   },
+  "backend/app/monitor/multi_bot_monitor.py": {
+    "classes": {
+      "MultiBotMonitor": [
+        "__init__",
+        "_collect_due_bots",
+        "_prune_monitor_caches",
+        "_run_bot_wave",
+        "cleanup_caches",
+        "exchange",
+        "get_active_bots",
+        "get_exchange_for_bot",
+        "get_status",
+        "monitor_loop",
+        "start",
+        "start_async",
+        "stop"
+      ]
+    },
+    "functions": [
+      "clear_monitor_exchange_cache"
+    ]
+  },
   "backend/app/monitor/pair_filters.py": {
     "classes": {},
     "functions": [
@@ -1642,28 +1664,6 @@
     "functions": [
       "_job_error_handler",
       "register_jobs"
-    ]
-  },
-  "backend/app/multi_bot_monitor.py": {
-    "classes": {
-      "MultiBotMonitor": [
-        "__init__",
-        "_collect_due_bots",
-        "_prune_monitor_caches",
-        "_run_bot_wave",
-        "cleanup_caches",
-        "exchange",
-        "get_active_bots",
-        "get_exchange_for_bot",
-        "get_status",
-        "monitor_loop",
-        "start",
-        "start_async",
-        "stop"
-      ]
-    },
-    "functions": [
-      "clear_monitor_exchange_cache"
     ]
   },
   "backend/app/news_data/news_cache.py": {

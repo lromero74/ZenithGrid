@@ -103,7 +103,7 @@ def clear_exchange_client_cache(account_id: Optional[int] = None):
 
     # Also clear the monitor's per-account exchange cache
     try:
-        from app.multi_bot_monitor import clear_monitor_exchange_cache
+        from app.monitor.multi_bot_monitor import clear_monitor_exchange_cache
         clear_monitor_exchange_cache(account_id)
     except ImportError:
         pass

@@ -368,7 +368,7 @@ async def cleanup_in_memory_caches():
         rooms_cleaned = game_room_manager.cleanup_stale_rooms()
 
         # --- Multi-bot monitor caches ---
-        from app.multi_bot_monitor import MultiBotMonitor
+        from app.monitor.multi_bot_monitor import MultiBotMonitor
         from app import main as main_module
         monitor = getattr(main_module, 'price_monitor', None)
         monitor_stats = {}
