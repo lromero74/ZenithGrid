@@ -17,7 +17,7 @@ from app.auth.dependencies import require_permission, Perm
 from app.config import settings
 from app.database import get_db
 from app.models import User
-from app.services.chat import chat_service
+from app.services.chat import chat_message_service, chat_service
 
 logger = logging.getLogger(__name__)
 
@@ -175,7 +175,7 @@ async def get_messages(
 ) -> list[dict]:
     """Get paginated messages for a channel."""
     try:
-        return await chat_service.get_messages(
+        return await chat_message_service.get_messages(
             db, channel_id, current_user.id, before, limit
         )
     except ValueError as e:
@@ -191,7 +191,7 @@ async def send_message(
 ) -> dict:
     """Send a message to a channel. Also broadcasts via WebSocket."""
     try:
-        return await chat_service.send_message(
+        return await chat_message_service.send_message(
             db, channel_id, current_user.id, body.content,
             reply_to_id=body.reply_to_id,
             media_url=body.media_url,
@@ -209,7 +209,7 @@ async def edit_message(
 ) -> dict:
     """Edit a message. Only the sender can edit."""
     try:
-        return await chat_service.edit_message(
+        return await chat_message_service.edit_message(
             db, message_id, current_user.id, body.content
         )
     except ValueError as e:
@@ -224,7 +224,7 @@ async def delete_message(
 ) -> dict:
     """Soft-delete a message."""
     try:
-        return await chat_service.delete_message(
+        return await chat_message_service.delete_message(
             db, message_id, current_user.id
         )
     except ValueError as e:
@@ -317,7 +317,7 @@ async def toggle_reaction(
 ) -> dict:
     """Toggle an emoji reaction on a message."""
     try:
-        return await chat_service.toggle_reaction(
+        return await chat_message_service.toggle_reaction(
             db, message_id, current_user.id, body.emoji
         )
     except ValueError as e:
@@ -334,7 +334,7 @@ async def toggle_pin(
 ) -> dict:
     """Toggle pin on a message. Only admins/owners can pin."""
     try:
-        return await chat_service.toggle_pin(db, message_id, current_user.id)
+        return await chat_message_service.toggle_pin(db, message_id, current_user.id)
     except ValueError as e:
         raise HTTPException(400, str(e))
 
@@ -347,7 +347,7 @@ async def get_pinned_messages(
 ) -> list[dict]:
     """Get all pinned messages in a channel."""
     try:
-        return await chat_service.get_pinned_messages(db, channel_id, current_user.id)
+        return await chat_message_service.get_pinned_messages(db, channel_id, current_user.id)
     except ValueError as e:
         raise HTTPException(403, str(e))
 
@@ -364,7 +364,7 @@ async def search_messages(
 ) -> list[dict]:
     """Search messages across user's channels or a specific channel."""
     try:
-        return await chat_service.search_messages(
+        return await chat_message_service.search_messages(
             db, current_user.id, q, channel_id, limit
         )
     except ValueError as e:

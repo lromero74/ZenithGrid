@@ -7,7 +7,9 @@ Split into focused modules:
 - expense_schedule: Date math + lookahead helpers for expense goal cards
 - expense_sections: HTML section builders (coverage, changes, savings)
 - expense_card: Expense goal card header + tab assembly
-- pdf_generator: PDF generation with fpdf2
+- pdf_generator: PDF orchestration (generate_pdf) with fpdf2
+- pdf_text: PDF text primitives (sanitization, truncation, markdown rendering)
+- pdf_sections_summary / pdf_sections_expenses / pdf_sections_capital: PDF section builders
 """
 
 from app.services.reports.report_generator_service.html_builder import build_report_html  # noqa: F401
@@ -50,7 +52,7 @@ from app.services.reports.report_generator_service.expense_sections import (  # 
 from app.services.reports.report_generator_service.expense_card import (  # noqa: F401
     _build_expenses_goal_card,
 )
-from app.services.reports.report_generator_service.pdf_generator import (  # noqa: F401
+from app.services.reports.report_generator_service.pdf_text import (  # noqa: F401
     _render_pdf_markdown,
     _sanitize_for_pdf,
 )

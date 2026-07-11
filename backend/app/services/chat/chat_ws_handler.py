@@ -14,7 +14,7 @@ import time
 from fastapi import WebSocket
 
 from app.database import async_session_maker as _default_session_maker
-from app.services.chat import chat_service
+from app.services.chat import chat_message_service, chat_service
 from app.services.broadcast_backend import broadcast_backend
 
 logger = logging.getLogger(__name__)
@@ -179,7 +179,7 @@ async def _handle_send(ws_manager, websocket, user_id, msg, display_name, *, ses
         return
 
     async with sm() as db:
-        message_data = await chat_service.send_message(
+        message_data = await chat_message_service.send_message(
             db, channel_id, user_id, content, reply_to_id=reply_to_id
         )
         # W5: Exclude members who have blocked the sender
@@ -259,7 +259,7 @@ async def _handle_edit(ws_manager, websocket, user_id, msg, display_name, *, ses
         return
 
     async with sm() as db:
-        message_data = await chat_service.edit_message(db, message_id, user_id, content)
+        message_data = await chat_message_service.edit_message(db, message_id, user_id, content)
         member_ids = await chat_service.get_channel_member_ids(db, message_data["channel_id"])
 
     broadcast = {"type": "chat:message_edited", **message_data}
@@ -275,7 +275,7 @@ async def _handle_delete(ws_manager, websocket, user_id, msg, display_name, *, s
         return
 
     async with sm() as db:
-        result = await chat_service.delete_message(db, message_id, user_id)
+        result = await chat_message_service.delete_message(db, message_id, user_id)
         member_ids = await chat_service.get_channel_member_ids(db, result["channel_id"])
 
     broadcast = {
@@ -297,7 +297,7 @@ async def _handle_react(ws_manager, websocket, user_id, msg, display_name, *, se
         return
 
     async with sm() as db:
-        result = await chat_service.toggle_reaction(db, message_id, user_id, emoji)
+        result = await chat_message_service.toggle_reaction(db, message_id, user_id, emoji)
         member_ids = await chat_service.get_channel_member_ids(db, result["channel_id"])
 
     broadcast = {
@@ -318,7 +318,7 @@ async def _handle_pin(ws_manager, websocket, user_id, msg, display_name, *, sess
         return
 
     async with sm() as db:
-        result = await chat_service.toggle_pin(db, message_id, user_id)
+        result = await chat_message_service.toggle_pin(db, message_id, user_id)
         member_ids = await chat_service.get_channel_member_ids(db, result["channel_id"])
 
     broadcast = {

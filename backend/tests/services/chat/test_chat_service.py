@@ -11,7 +11,7 @@ from app.models import User
 from app.models.social import (
     BlockedUser, ChatChannelMember, Friendship,
 )
-from app.services.chat import chat_service
+from app.services.chat import chat_message_service, chat_service
 
 
 # =============================================================================
@@ -264,7 +264,7 @@ class TestSendMessage:
         await make_friends(db_session, alice, bob)
         channel = await chat_service.get_or_create_dm(db_session, alice.id, bob.id)
 
-        result = await chat_service.send_message(
+        result = await chat_message_service.send_message(
             db_session, channel.id, alice.id, "Hello Bob!"
         )
 
@@ -280,7 +280,7 @@ class TestSendMessage:
         alice = await create_user(db_session, "alice@test.com", "Alice")
         channel = await chat_service.create_channel(db_session, alice.id, "Test")
 
-        result = await chat_service.send_message(
+        result = await chat_message_service.send_message(
             db_session, channel.id, alice.id, "  hello  "
         )
         assert result["content"] == "hello"
@@ -292,7 +292,7 @@ class TestSendMessage:
         channel = await chat_service.create_channel(db_session, alice.id, "Test")
 
         with pytest.raises(ValueError, match="cannot be empty"):
-            await chat_service.send_message(db_session, channel.id, alice.id, "")
+            await chat_message_service.send_message(db_session, channel.id, alice.id, "")
 
     @pytest.mark.asyncio
     async def test_send_whitespace_only_message_raises(self, db_session):
@@ -301,7 +301,7 @@ class TestSendMessage:
         channel = await chat_service.create_channel(db_session, alice.id, "Test")
 
         with pytest.raises(ValueError, match="cannot be empty"):
-            await chat_service.send_message(db_session, channel.id, alice.id, "   ")
+            await chat_message_service.send_message(db_session, channel.id, alice.id, "   ")
 
     @pytest.mark.asyncio
     async def test_send_message_exceeds_limit_raises(self, db_session):
@@ -311,7 +311,7 @@ class TestSendMessage:
 
         long_msg = "x" * 2001
         with pytest.raises(ValueError, match="2000 character limit"):
-            await chat_service.send_message(
+            await chat_message_service.send_message(
                 db_session, channel.id, alice.id, long_msg
             )
 
@@ -322,7 +322,7 @@ class TestSendMessage:
         channel = await chat_service.create_channel(db_session, alice.id, "Test")
 
         msg_2000 = "x" * 2000
-        result = await chat_service.send_message(
+        result = await chat_message_service.send_message(
             db_session, channel.id, alice.id, msg_2000
         )
         assert len(result["content"]) == 2000
@@ -335,7 +335,7 @@ class TestSendMessage:
         channel = await chat_service.create_channel(db_session, alice.id, "Test")
 
         with pytest.raises(ValueError, match="not a member"):
-            await chat_service.send_message(
+            await chat_message_service.send_message(
                 db_session, channel.id, bob.id, "Intruder!"
             )
 
@@ -358,7 +358,7 @@ class TestSendMessage:
         await db_session.flush()
 
         with pytest.raises(ValueError, match="accepted friends"):
-            await chat_service.send_message(
+            await chat_message_service.send_message(
                 db_session, channel.id, alice.id, "Are you there?"
             )
 
@@ -376,11 +376,11 @@ class TestEditMessage:
         """Happy path: sender can edit their own message."""
         alice = await create_user(db_session, "alice@test.com", "Alice")
         channel = await chat_service.create_channel(db_session, alice.id, "Test")
-        msg = await chat_service.send_message(
+        msg = await chat_message_service.send_message(
             db_session, channel.id, alice.id, "original"
         )
 
-        result = await chat_service.edit_message(
+        result = await chat_message_service.edit_message(
             db_session, msg["id"], alice.id, "edited"
         )
 
@@ -394,12 +394,12 @@ class TestEditMessage:
         bob = await create_user(db_session, "bob@test.com", "Bob")
         await make_friends(db_session, alice, bob)
         channel = await chat_service.get_or_create_dm(db_session, alice.id, bob.id)
-        msg = await chat_service.send_message(
+        msg = await chat_message_service.send_message(
             db_session, channel.id, alice.id, "Alice's msg"
         )
 
         with pytest.raises(ValueError, match="only edit your own"):
-            await chat_service.edit_message(
+            await chat_message_service.edit_message(
                 db_session, msg["id"], bob.id, "hacked"
             )
 
@@ -408,13 +408,13 @@ class TestEditMessage:
         """Deleted messages cannot be edited."""
         alice = await create_user(db_session, "alice@test.com", "Alice")
         channel = await chat_service.create_channel(db_session, alice.id, "Test")
-        msg = await chat_service.send_message(
+        msg = await chat_message_service.send_message(
             db_session, channel.id, alice.id, "to be deleted"
         )
-        await chat_service.delete_message(db_session, msg["id"], alice.id)
+        await chat_message_service.delete_message(db_session, msg["id"], alice.id)
 
         with pytest.raises(ValueError, match="Cannot edit a deleted"):
-            await chat_service.edit_message(
+            await chat_message_service.edit_message(
                 db_session, msg["id"], alice.id, "revived"
             )
 
@@ -424,31 +424,31 @@ class TestEditMessage:
         alice = await create_user(db_session, "alice@test.com", "Alice")
 
         with pytest.raises(ValueError, match="Message not found"):
-            await chat_service.edit_message(db_session, 99999, alice.id, "ghost")
+            await chat_message_service.edit_message(db_session, 99999, alice.id, "ghost")
 
     @pytest.mark.asyncio
     async def test_edit_message_empty_content_raises(self, db_session):
         """Edit content cannot be empty."""
         alice = await create_user(db_session, "alice@test.com", "Alice")
         channel = await chat_service.create_channel(db_session, alice.id, "Test")
-        msg = await chat_service.send_message(
+        msg = await chat_message_service.send_message(
             db_session, channel.id, alice.id, "original"
         )
 
         with pytest.raises(ValueError, match="cannot be empty"):
-            await chat_service.edit_message(db_session, msg["id"], alice.id, "")
+            await chat_message_service.edit_message(db_session, msg["id"], alice.id, "")
 
     @pytest.mark.asyncio
     async def test_edit_message_exceeds_limit_raises(self, db_session):
         """Edit content over 2000 chars is rejected."""
         alice = await create_user(db_session, "alice@test.com", "Alice")
         channel = await chat_service.create_channel(db_session, alice.id, "Test")
-        msg = await chat_service.send_message(
+        msg = await chat_message_service.send_message(
             db_session, channel.id, alice.id, "original"
         )
 
         with pytest.raises(ValueError, match="2000 character limit"):
-            await chat_service.edit_message(
+            await chat_message_service.edit_message(
                 db_session, msg["id"], alice.id, "x" * 2001
             )
 
@@ -466,11 +466,11 @@ class TestDeleteMessage:
         """Happy path: sender can delete their own message."""
         alice = await create_user(db_session, "alice@test.com", "Alice")
         channel = await chat_service.create_channel(db_session, alice.id, "Test")
-        msg = await chat_service.send_message(
+        msg = await chat_message_service.send_message(
             db_session, channel.id, alice.id, "delete me"
         )
 
-        result = await chat_service.delete_message(db_session, msg["id"], alice.id)
+        result = await chat_message_service.delete_message(db_session, msg["id"], alice.id)
 
         assert result["id"] == msg["id"]
         assert result["channel_id"] == channel.id
@@ -485,12 +485,12 @@ class TestDeleteMessage:
             db_session, alice.id, "Group", [bob.id]
         )
         # Bob sends a message
-        msg = await chat_service.send_message(
+        msg = await chat_message_service.send_message(
             db_session, channel.id, bob.id, "Bob's message"
         )
 
         # Alice (owner) deletes Bob's message
-        result = await chat_service.delete_message(db_session, msg["id"], alice.id)
+        result = await chat_message_service.delete_message(db_session, msg["id"], alice.id)
         assert result["id"] == msg["id"]
 
     @pytest.mark.asyncio
@@ -502,26 +502,26 @@ class TestDeleteMessage:
         channel = await chat_service.create_group(
             db_session, alice.id, "Group", [bob.id]
         )
-        msg = await chat_service.send_message(
+        msg = await chat_message_service.send_message(
             db_session, channel.id, alice.id, "Alice's message"
         )
 
         # Bob (member) tries to delete Alice's message
         with pytest.raises(ValueError, match="only delete your own"):
-            await chat_service.delete_message(db_session, msg["id"], bob.id)
+            await chat_message_service.delete_message(db_session, msg["id"], bob.id)
 
     @pytest.mark.asyncio
     async def test_delete_already_deleted_raises(self, db_session):
         """Cannot delete an already deleted message."""
         alice = await create_user(db_session, "alice@test.com", "Alice")
         channel = await chat_service.create_channel(db_session, alice.id, "Test")
-        msg = await chat_service.send_message(
+        msg = await chat_message_service.send_message(
             db_session, channel.id, alice.id, "delete twice"
         )
-        await chat_service.delete_message(db_session, msg["id"], alice.id)
+        await chat_message_service.delete_message(db_session, msg["id"], alice.id)
 
         with pytest.raises(ValueError, match="already deleted"):
-            await chat_service.delete_message(db_session, msg["id"], alice.id)
+            await chat_message_service.delete_message(db_session, msg["id"], alice.id)
 
     @pytest.mark.asyncio
     async def test_delete_nonexistent_message_raises(self, db_session):
@@ -529,7 +529,7 @@ class TestDeleteMessage:
         alice = await create_user(db_session, "alice@test.com", "Alice")
 
         with pytest.raises(ValueError, match="Message not found"):
-            await chat_service.delete_message(db_session, 99999, alice.id)
+            await chat_message_service.delete_message(db_session, 99999, alice.id)
 
 
 # =============================================================================
@@ -545,10 +545,10 @@ class TestGetMessages:
         """Happy path: retrieve messages from a channel."""
         alice = await create_user(db_session, "alice@test.com", "Alice")
         channel = await chat_service.create_channel(db_session, alice.id, "Test")
-        await chat_service.send_message(db_session, channel.id, alice.id, "msg1")
-        await chat_service.send_message(db_session, channel.id, alice.id, "msg2")
+        await chat_message_service.send_message(db_session, channel.id, alice.id, "msg1")
+        await chat_message_service.send_message(db_session, channel.id, alice.id, "msg2")
 
-        messages = await chat_service.get_messages(db_session, channel.id, alice.id)
+        messages = await chat_message_service.get_messages(db_session, channel.id, alice.id)
 
         assert len(messages) == 2
         assert messages[0]["content"] == "msg1"
@@ -559,12 +559,12 @@ class TestGetMessages:
         """Soft-deleted messages show null content and is_deleted=True."""
         alice = await create_user(db_session, "alice@test.com", "Alice")
         channel = await chat_service.create_channel(db_session, alice.id, "Test")
-        msg = await chat_service.send_message(
+        msg = await chat_message_service.send_message(
             db_session, channel.id, alice.id, "secret"
         )
-        await chat_service.delete_message(db_session, msg["id"], alice.id)
+        await chat_message_service.delete_message(db_session, msg["id"], alice.id)
 
-        messages = await chat_service.get_messages(db_session, channel.id, alice.id)
+        messages = await chat_message_service.get_messages(db_session, channel.id, alice.id)
 
         assert len(messages) == 1
         assert messages[0]["content"] is None
@@ -578,7 +578,7 @@ class TestGetMessages:
         channel = await chat_service.create_channel(db_session, alice.id, "Test")
 
         with pytest.raises(ValueError, match="not a member"):
-            await chat_service.get_messages(db_session, channel.id, bob.id)
+            await chat_message_service.get_messages(db_session, channel.id, bob.id)
 
     @pytest.mark.asyncio
     async def test_get_messages_respects_limit(self, db_session):
@@ -586,11 +586,11 @@ class TestGetMessages:
         alice = await create_user(db_session, "alice@test.com", "Alice")
         channel = await chat_service.create_channel(db_session, alice.id, "Test")
         for i in range(5):
-            await chat_service.send_message(
+            await chat_message_service.send_message(
                 db_session, channel.id, alice.id, f"msg{i}"
             )
 
-        messages = await chat_service.get_messages(
+        messages = await chat_message_service.get_messages(
             db_session, channel.id, alice.id, limit=3
         )
         assert len(messages) == 3
@@ -602,7 +602,7 @@ class TestGetMessages:
         channel = await chat_service.create_channel(db_session, alice.id, "Test")
 
         # Just verify it doesn't error with a high limit
-        messages = await chat_service.get_messages(
+        messages = await chat_message_service.get_messages(
             db_session, channel.id, alice.id, limit=500
         )
         assert isinstance(messages, list)
@@ -668,7 +668,7 @@ class TestReadTracking:
 
         # Alice sends 3 messages after Bob's last read
         for i in range(3):
-            await chat_service.send_message(
+            await chat_message_service.send_message(
                 db_session, channel.id, alice.id, f"msg {i}"
             )
 
@@ -683,7 +683,7 @@ class TestReadTracking:
         await make_friends(db_session, alice, bob)
         channel = await chat_service.get_or_create_dm(db_session, alice.id, bob.id)
 
-        await chat_service.send_message(
+        await chat_message_service.send_message(
             db_session, channel.id, alice.id, "hello"
         )
         # Bob marks read
@@ -980,7 +980,7 @@ class TestGetUserChannels:
 
         # Mark read for bob, then alice sends a message
         await chat_service.mark_read(db_session, channel.id, bob.id)
-        await chat_service.send_message(
+        await chat_message_service.send_message(
             db_session, channel.id, alice.id, "new message"
         )
 
@@ -1037,9 +1037,9 @@ class TestToggleReaction:
         bob = await create_user(db_session, "bob@test.com", "Bob")
         await make_friends(db_session, alice, bob)
         channel = await chat_service.get_or_create_dm(db_session, alice.id, bob.id)
-        msg = await chat_service.send_message(db_session, channel.id, alice.id, "Hello!")
+        msg = await chat_message_service.send_message(db_session, channel.id, alice.id, "Hello!")
 
-        result = await chat_service.toggle_reaction(db_session, msg["id"], bob.id, "👍")
+        result = await chat_message_service.toggle_reaction(db_session, msg["id"], bob.id, "👍")
         assert result["action"] == "added"
         assert result["emoji"] == "👍"
         assert len(result["reactions"]) == 1
@@ -1053,10 +1053,10 @@ class TestToggleReaction:
         bob = await create_user(db_session, "bob@test.com", "Bob")
         await make_friends(db_session, alice, bob)
         channel = await chat_service.get_or_create_dm(db_session, alice.id, bob.id)
-        msg = await chat_service.send_message(db_session, channel.id, alice.id, "Hello!")
+        msg = await chat_message_service.send_message(db_session, channel.id, alice.id, "Hello!")
 
-        await chat_service.toggle_reaction(db_session, msg["id"], bob.id, "👍")
-        result = await chat_service.toggle_reaction(db_session, msg["id"], bob.id, "👍")
+        await chat_message_service.toggle_reaction(db_session, msg["id"], bob.id, "👍")
+        result = await chat_message_service.toggle_reaction(db_session, msg["id"], bob.id, "👍")
         assert result["action"] == "removed"
         assert len(result["reactions"]) == 0
 
@@ -1067,10 +1067,10 @@ class TestToggleReaction:
         bob = await create_user(db_session, "bob@test.com", "Bob")
         await make_friends(db_session, alice, bob)
         channel = await chat_service.get_or_create_dm(db_session, alice.id, bob.id)
-        msg = await chat_service.send_message(db_session, channel.id, alice.id, "Hello!")
+        msg = await chat_message_service.send_message(db_session, channel.id, alice.id, "Hello!")
 
         with pytest.raises(ValueError, match="Invalid emoji"):
-            await chat_service.toggle_reaction(db_session, msg["id"], bob.id, "NOTANEMOJI")
+            await chat_message_service.toggle_reaction(db_session, msg["id"], bob.id, "NOTANEMOJI")
 
     @pytest.mark.asyncio
     async def test_reaction_nonmember_raises(self, db_session):
@@ -1080,10 +1080,10 @@ class TestToggleReaction:
         charlie = await create_user(db_session, "charlie@test.com", "Charlie")
         await make_friends(db_session, alice, bob)
         channel = await chat_service.get_or_create_dm(db_session, alice.id, bob.id)
-        msg = await chat_service.send_message(db_session, channel.id, alice.id, "Hello!")
+        msg = await chat_message_service.send_message(db_session, channel.id, alice.id, "Hello!")
 
         with pytest.raises(ValueError, match="not a member"):
-            await chat_service.toggle_reaction(db_session, msg["id"], charlie.id, "👍")
+            await chat_message_service.toggle_reaction(db_session, msg["id"], charlie.id, "👍")
 
     @pytest.mark.asyncio
     async def test_reaction_on_deleted_message_raises(self, db_session):
@@ -1092,11 +1092,11 @@ class TestToggleReaction:
         bob = await create_user(db_session, "bob@test.com", "Bob")
         await make_friends(db_session, alice, bob)
         channel = await chat_service.get_or_create_dm(db_session, alice.id, bob.id)
-        msg = await chat_service.send_message(db_session, channel.id, alice.id, "Hello!")
-        await chat_service.delete_message(db_session, msg["id"], alice.id)
+        msg = await chat_message_service.send_message(db_session, channel.id, alice.id, "Hello!")
+        await chat_message_service.delete_message(db_session, msg["id"], alice.id)
 
         with pytest.raises(ValueError, match="deleted"):
-            await chat_service.toggle_reaction(db_session, msg["id"], bob.id, "👍")
+            await chat_message_service.toggle_reaction(db_session, msg["id"], bob.id, "👍")
 
     @pytest.mark.asyncio
     async def test_multiple_users_same_emoji(self, db_session):
@@ -1105,10 +1105,10 @@ class TestToggleReaction:
         bob = await create_user(db_session, "bob@test.com", "Bob")
         await make_friends(db_session, alice, bob)
         channel = await chat_service.get_or_create_dm(db_session, alice.id, bob.id)
-        msg = await chat_service.send_message(db_session, channel.id, alice.id, "Hello!")
+        msg = await chat_message_service.send_message(db_session, channel.id, alice.id, "Hello!")
 
-        await chat_service.toggle_reaction(db_session, msg["id"], alice.id, "❤️")
-        result = await chat_service.toggle_reaction(db_session, msg["id"], bob.id, "❤️")
+        await chat_message_service.toggle_reaction(db_session, msg["id"], alice.id, "❤️")
+        result = await chat_message_service.toggle_reaction(db_session, msg["id"], bob.id, "❤️")
         assert result["reactions"][0]["count"] == 2
         assert set(result["reactions"][0]["user_ids"]) == {alice.id, bob.id}
 
@@ -1128,9 +1128,9 @@ class TestReplyTo:
         bob = await create_user(db_session, "bob@test.com", "Bob")
         await make_friends(db_session, alice, bob)
         channel = await chat_service.get_or_create_dm(db_session, alice.id, bob.id)
-        original = await chat_service.send_message(db_session, channel.id, alice.id, "Hi Bob!")
+        original = await chat_message_service.send_message(db_session, channel.id, alice.id, "Hi Bob!")
 
-        reply = await chat_service.send_message(
+        reply = await chat_message_service.send_message(
             db_session, channel.id, bob.id, "Hi Alice!",
             reply_to_id=original["id"]
         )
@@ -1150,10 +1150,10 @@ class TestReplyTo:
 
         ch1 = await chat_service.get_or_create_dm(db_session, alice.id, bob.id)
         ch2 = await chat_service.get_or_create_dm(db_session, alice.id, charlie.id)
-        msg_in_ch1 = await chat_service.send_message(db_session, ch1.id, alice.id, "In ch1")
+        msg_in_ch1 = await chat_message_service.send_message(db_session, ch1.id, alice.id, "In ch1")
 
         with pytest.raises(ValueError, match="Invalid reply target"):
-            await chat_service.send_message(
+            await chat_message_service.send_message(
                 db_session, ch2.id, alice.id, "Reply",
                 reply_to_id=msg_in_ch1["id"]
             )
@@ -1167,7 +1167,7 @@ class TestReplyTo:
         channel = await chat_service.get_or_create_dm(db_session, alice.id, bob.id)
 
         with pytest.raises(ValueError, match="Invalid reply target"):
-            await chat_service.send_message(
+            await chat_message_service.send_message(
                 db_session, channel.id, alice.id, "Reply",
                 reply_to_id=99999
             )
@@ -1179,13 +1179,13 @@ class TestReplyTo:
         bob = await create_user(db_session, "bob@test.com", "Bob")
         await make_friends(db_session, alice, bob)
         channel = await chat_service.get_or_create_dm(db_session, alice.id, bob.id)
-        original = await chat_service.send_message(db_session, channel.id, alice.id, "Original")
-        await chat_service.send_message(
+        original = await chat_message_service.send_message(db_session, channel.id, alice.id, "Original")
+        await chat_message_service.send_message(
             db_session, channel.id, bob.id, "Reply",
             reply_to_id=original["id"]
         )
 
-        messages = await chat_service.get_messages(db_session, channel.id, alice.id)
+        messages = await chat_message_service.get_messages(db_session, channel.id, alice.id)
         reply_msg = [m for m in messages if m["content"] == "Reply"][0]
         assert reply_msg["reply_to"]["id"] == original["id"]
         assert reply_msg["reply_to"]["sender_name"] == "Alice"
@@ -1206,9 +1206,9 @@ class TestPinnedMessages:
         bob = await create_user(db_session, "bob@test.com", "Bob")
         await make_friends(db_session, alice, bob)
         channel = await chat_service.create_group(db_session, alice.id, "Test", [bob.id])
-        msg = await chat_service.send_message(db_session, channel.id, alice.id, "Important!")
+        msg = await chat_message_service.send_message(db_session, channel.id, alice.id, "Important!")
 
-        result = await chat_service.toggle_pin(db_session, msg["id"], alice.id)
+        result = await chat_message_service.toggle_pin(db_session, msg["id"], alice.id)
         assert result["is_pinned"] is True
         assert result["message_id"] == msg["id"]
 
@@ -1219,10 +1219,10 @@ class TestPinnedMessages:
         bob = await create_user(db_session, "bob@test.com", "Bob")
         await make_friends(db_session, alice, bob)
         channel = await chat_service.create_group(db_session, alice.id, "Test", [bob.id])
-        msg = await chat_service.send_message(db_session, channel.id, alice.id, "Pin me")
+        msg = await chat_message_service.send_message(db_session, channel.id, alice.id, "Pin me")
 
-        await chat_service.toggle_pin(db_session, msg["id"], alice.id)
-        result = await chat_service.toggle_pin(db_session, msg["id"], alice.id)
+        await chat_message_service.toggle_pin(db_session, msg["id"], alice.id)
+        result = await chat_message_service.toggle_pin(db_session, msg["id"], alice.id)
         assert result["is_pinned"] is False
 
     @pytest.mark.asyncio
@@ -1232,10 +1232,10 @@ class TestPinnedMessages:
         bob = await create_user(db_session, "bob@test.com", "Bob")
         await make_friends(db_session, alice, bob)
         channel = await chat_service.create_group(db_session, alice.id, "Test", [bob.id])
-        msg = await chat_service.send_message(db_session, channel.id, alice.id, "Pin?")
+        msg = await chat_message_service.send_message(db_session, channel.id, alice.id, "Pin?")
 
         with pytest.raises(ValueError, match="admins and owners"):
-            await chat_service.toggle_pin(db_session, msg["id"], bob.id)
+            await chat_message_service.toggle_pin(db_session, msg["id"], bob.id)
 
     @pytest.mark.asyncio
     async def test_get_pinned_messages(self, db_session):
@@ -1245,11 +1245,11 @@ class TestPinnedMessages:
         await make_friends(db_session, alice, bob)
         channel = await chat_service.create_group(db_session, alice.id, "Test", [bob.id])
 
-        msg1 = await chat_service.send_message(db_session, channel.id, alice.id, "Pinned!")
-        await chat_service.send_message(db_session, channel.id, alice.id, "Not pinned")
-        await chat_service.toggle_pin(db_session, msg1["id"], alice.id)
+        msg1 = await chat_message_service.send_message(db_session, channel.id, alice.id, "Pinned!")
+        await chat_message_service.send_message(db_session, channel.id, alice.id, "Not pinned")
+        await chat_message_service.toggle_pin(db_session, msg1["id"], alice.id)
 
-        pinned = await chat_service.get_pinned_messages(db_session, channel.id, alice.id)
+        pinned = await chat_message_service.get_pinned_messages(db_session, channel.id, alice.id)
         assert len(pinned) == 1
         assert pinned[0]["id"] == msg1["id"]
         assert pinned[0]["is_pinned"] is True
@@ -1261,11 +1261,11 @@ class TestPinnedMessages:
         bob = await create_user(db_session, "bob@test.com", "Bob")
         await make_friends(db_session, alice, bob)
         channel = await chat_service.create_group(db_session, alice.id, "Test", [bob.id])
-        msg = await chat_service.send_message(db_session, channel.id, alice.id, "Delete me")
-        await chat_service.delete_message(db_session, msg["id"], alice.id)
+        msg = await chat_message_service.send_message(db_session, channel.id, alice.id, "Delete me")
+        await chat_message_service.delete_message(db_session, msg["id"], alice.id)
 
         with pytest.raises(ValueError, match="deleted"):
-            await chat_service.toggle_pin(db_session, msg["id"], alice.id)
+            await chat_message_service.toggle_pin(db_session, msg["id"], alice.id)
 
 
 # =============================================================================
@@ -1283,11 +1283,11 @@ class TestSearchMessages:
         bob = await create_user(db_session, "bob@test.com", "Bob")
         await make_friends(db_session, alice, bob)
         channel = await chat_service.get_or_create_dm(db_session, alice.id, bob.id)
-        await chat_service.send_message(db_session, channel.id, alice.id, "Hello world")
-        await chat_service.send_message(db_session, channel.id, alice.id, "Goodbye universe")
-        await chat_service.send_message(db_session, channel.id, bob.id, "Hello again")
+        await chat_message_service.send_message(db_session, channel.id, alice.id, "Hello world")
+        await chat_message_service.send_message(db_session, channel.id, alice.id, "Goodbye universe")
+        await chat_message_service.send_message(db_session, channel.id, bob.id, "Hello again")
 
-        results = await chat_service.search_messages(db_session, alice.id, "Hello")
+        results = await chat_message_service.search_messages(db_session, alice.id, "Hello")
         assert len(results) == 2
         assert all("Hello" in r["content"] for r in results)
 
@@ -1302,10 +1302,10 @@ class TestSearchMessages:
 
         ch1 = await chat_service.get_or_create_dm(db_session, alice.id, bob.id)
         ch2 = await chat_service.get_or_create_dm(db_session, alice.id, charlie.id)
-        await chat_service.send_message(db_session, ch1.id, alice.id, "Hello Bob")
-        await chat_service.send_message(db_session, ch2.id, alice.id, "Hello Charlie")
+        await chat_message_service.send_message(db_session, ch1.id, alice.id, "Hello Bob")
+        await chat_message_service.send_message(db_session, ch2.id, alice.id, "Hello Charlie")
 
-        results = await chat_service.search_messages(
+        results = await chat_message_service.search_messages(
             db_session, alice.id, "Hello", channel_id=ch1.id
         )
         assert len(results) == 1
@@ -1318,11 +1318,11 @@ class TestSearchMessages:
         bob = await create_user(db_session, "bob@test.com", "Bob")
         await make_friends(db_session, alice, bob)
         channel = await chat_service.get_or_create_dm(db_session, alice.id, bob.id)
-        msg = await chat_service.send_message(db_session, channel.id, alice.id, "Delete me hello")
-        await chat_service.delete_message(db_session, msg["id"], alice.id)
-        await chat_service.send_message(db_session, channel.id, alice.id, "Keep me hello")
+        msg = await chat_message_service.send_message(db_session, channel.id, alice.id, "Delete me hello")
+        await chat_message_service.delete_message(db_session, msg["id"], alice.id)
+        await chat_message_service.send_message(db_session, channel.id, alice.id, "Keep me hello")
 
-        results = await chat_service.search_messages(db_session, alice.id, "hello")
+        results = await chat_message_service.search_messages(db_session, alice.id, "hello")
         assert len(results) == 1
         assert results[0]["content"] == "Keep me hello"
 
@@ -1332,7 +1332,7 @@ class TestSearchMessages:
         alice = await create_user(db_session, "alice@test.com", "Alice")
 
         with pytest.raises(ValueError, match="at least 2"):
-            await chat_service.search_messages(db_session, alice.id, "a")
+            await chat_message_service.search_messages(db_session, alice.id, "a")
 
     @pytest.mark.asyncio
     async def test_search_nonmember_channel_raises(self, db_session):
@@ -1344,7 +1344,7 @@ class TestSearchMessages:
         channel = await chat_service.get_or_create_dm(db_session, alice.id, bob.id)
 
         with pytest.raises(ValueError, match="not a member"):
-            await chat_service.search_messages(
+            await chat_message_service.search_messages(
                 db_session, charlie.id, "hello", channel_id=channel.id
             )
 
@@ -1364,10 +1364,10 @@ class TestMessageFormat:
         bob = await create_user(db_session, "bob@test.com", "Bob")
         await make_friends(db_session, alice, bob)
         channel = await chat_service.get_or_create_dm(db_session, alice.id, bob.id)
-        msg = await chat_service.send_message(db_session, channel.id, alice.id, "React!")
-        await chat_service.toggle_reaction(db_session, msg["id"], bob.id, "👍")
+        msg = await chat_message_service.send_message(db_session, channel.id, alice.id, "React!")
+        await chat_message_service.toggle_reaction(db_session, msg["id"], bob.id, "👍")
 
-        messages = await chat_service.get_messages(db_session, channel.id, alice.id)
+        messages = await chat_message_service.get_messages(db_session, channel.id, alice.id)
         assert len(messages) == 1
         assert len(messages[0]["reactions"]) == 1
         assert messages[0]["reactions"][0]["emoji"] == "👍"
@@ -1380,10 +1380,10 @@ class TestMessageFormat:
         bob = await create_user(db_session, "bob@test.com", "Bob")
         await make_friends(db_session, alice, bob)
         channel = await chat_service.create_group(db_session, alice.id, "Test", [bob.id])
-        msg = await chat_service.send_message(db_session, channel.id, alice.id, "Pin me!")
-        await chat_service.toggle_pin(db_session, msg["id"], alice.id)
+        msg = await chat_message_service.send_message(db_session, channel.id, alice.id, "Pin me!")
+        await chat_message_service.toggle_pin(db_session, msg["id"], alice.id)
 
-        messages = await chat_service.get_messages(db_session, channel.id, alice.id)
+        messages = await chat_message_service.get_messages(db_session, channel.id, alice.id)
         pinned = [m for m in messages if m["content"] == "Pin me!"][0]
         assert pinned["is_pinned"] is True
 
@@ -1395,7 +1395,7 @@ class TestMessageFormat:
         await make_friends(db_session, alice, bob)
         channel = await chat_service.get_or_create_dm(db_session, alice.id, bob.id)
 
-        msg = await chat_service.send_message(db_session, channel.id, alice.id, "Full format")
+        msg = await chat_message_service.send_message(db_session, channel.id, alice.id, "Full format")
         assert "reactions" in msg
         assert "reply_to" in msg
         assert "is_pinned" in msg

@@ -395,7 +395,7 @@ class TestCaptureAccountSnapshot:
             "app.services.account.account_snapshot_service.get_exchange_client_for_account",
             new_callable=AsyncMock,
         ), patch(
-            "app.services.portfolio_service.get_cex_portfolio",
+            "app.services.portfolio_fetch_service.get_cex_portfolio",
             new_callable=AsyncMock,
             return_value=mock_portfolio,
         ):
@@ -428,7 +428,7 @@ class TestCaptureAccountSnapshot:
             "app.services.account.account_snapshot_service.get_exchange_client_for_account",
             new_callable=AsyncMock,
         ), patch(
-            "app.services.portfolio_service.get_dex_portfolio",
+            "app.services.portfolio_fetch_service.get_dex_portfolio",
             new_callable=AsyncMock,
             return_value=mock_portfolio,
         ):
