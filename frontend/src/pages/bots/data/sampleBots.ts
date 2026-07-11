@@ -650,6 +650,7 @@ export const SAMPLE_BOTS: SampleBot[] = [
       exchange_type: 'cex',
       strategy_config: {
         max_concurrent_deals: 5,
+        max_new_pairs_per_cycle: 10,
         max_safety_orders: 2,
         safety_order_percentage: 100,
         price_deviation: 2,
@@ -756,6 +757,7 @@ export const SAMPLE_BOTS: SampleBot[] = [
       exchange_type: 'cex',
       strategy_config: {
         max_concurrent_deals: 5,
+        max_new_pairs_per_cycle: 12,
         max_safety_orders: 2,
         safety_order_percentage: 100,
         price_deviation: 2,
