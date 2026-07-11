@@ -1,5 +1,5 @@
 """
-Tests for backend/app/services/auto_buy_monitor.py
+Tests for backend/app/services/monitors/auto_buy_monitor.py
 
 Tests the AutoBuyMonitor service that automatically converts stablecoins
 to BTC when balances exceed configured minimums.
@@ -10,7 +10,7 @@ from app.utils.timeutil import utcnow
 from datetime import timedelta
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from app.services.auto_buy_monitor import AutoBuyMonitor, AutoBuyPendingOrder
+from app.services.monitors.auto_buy_monitor import AutoBuyMonitor, AutoBuyPendingOrder
 
 
 # ---------------------------------------------------------------------------
@@ -268,7 +268,7 @@ class TestCheckPendingOrders:
 
     @pytest.mark.asyncio
     @patch('app.database.async_session_maker')
-    @patch('app.services.auto_buy_monitor.get_exchange_client_for_account')
+    @patch('app.services.monitors.auto_buy_monitor.get_exchange_client_for_account')
     async def test_reprice_order_after_timeout(self, mock_get_client, mock_session_maker):
         """Happy path: order older than 2 minutes gets cancelled and replaced."""
         monitor = AutoBuyMonitor()
@@ -319,7 +319,7 @@ class TestCheckPendingOrders:
 
     @pytest.mark.asyncio
     @patch('app.database.async_session_maker')
-    @patch('app.services.auto_buy_monitor.get_exchange_client_for_account')
+    @patch('app.services.monitors.auto_buy_monitor.get_exchange_client_for_account')
     async def test_reprice_skipped_for_already_filled_order(self, mock_get_client, mock_session_maker):
         """Edge case: order already filled on exchange, skip repricing."""
         monitor = AutoBuyMonitor()
@@ -359,7 +359,7 @@ class TestProcessAccount:
     """Tests for AutoBuyMonitor._process_account()."""
 
     @pytest.mark.asyncio
-    @patch('app.services.auto_buy_monitor.get_exchange_client_for_account')
+    @patch('app.services.monitors.auto_buy_monitor.get_exchange_client_for_account')
     async def test_no_client_returns_early(self, mock_get_client, db_session):
         """Failure: no exchange client available, should return without error."""
         monitor = AutoBuyMonitor()
@@ -379,7 +379,7 @@ class TestProcessAccount:
         assert 1 not in monitor._account_timers
 
     @pytest.mark.asyncio
-    @patch('app.services.auto_buy_monitor.get_exchange_client_for_account')
+    @patch('app.services.monitors.auto_buy_monitor.get_exchange_client_for_account')
     async def test_processes_enabled_stablecoins_only(self, mock_get_client, db_session):
         """Happy path: only processes stablecoins that are enabled."""
         monitor = AutoBuyMonitor()
@@ -410,7 +410,7 @@ class TestProcessAccount:
         assert 2 in monitor._account_timers
 
     @pytest.mark.asyncio
-    @patch('app.services.auto_buy_monitor.get_exchange_client_for_account')
+    @patch('app.services.monitors.auto_buy_monitor.get_exchange_client_for_account')
     async def test_exception_in_process_does_not_propagate(self, mock_get_client, db_session):
         """Failure: exception during processing is caught and logged."""
         monitor = AutoBuyMonitor()

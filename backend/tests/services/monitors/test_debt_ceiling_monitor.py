@@ -1,5 +1,5 @@
 """
-Tests for backend/app/services/debt_ceiling_monitor.py
+Tests for backend/app/services/monitors/debt_ceiling_monitor.py
 
 Tests the DebtCeilingMonitor service that checks weekly for new
 US debt ceiling legislation using AI providers.
@@ -11,7 +11,7 @@ import pytest
 from datetime import datetime
 from unittest.mock import AsyncMock, patch
 
-from app.services.debt_ceiling_monitor import DebtCeilingMonitor
+from app.services.monitors.debt_ceiling_monitor import DebtCeilingMonitor
 
 
 # ---------------------------------------------------------------------------
@@ -63,7 +63,7 @@ class TestCacheOperations:
         cache_file = tmp_path / "cache.json"
         cache_file.write_text(json.dumps(cache_data))
 
-        with patch('app.services.debt_ceiling_monitor.DEBT_CEILING_CHECK_CACHE', cache_file):
+        with patch('app.services.monitors.debt_ceiling_monitor.DEBT_CEILING_CHECK_CACHE', cache_file):
             monitor._load_cache()
 
         assert monitor._last_check == datetime.fromisoformat("2025-01-15T12:00:00")
@@ -72,7 +72,7 @@ class TestCacheOperations:
     def test_load_cache_missing_file(self, tmp_path):
         """Edge case: cache file does not exist."""
         cache_file = tmp_path / "nonexistent.json"
-        with patch('app.services.debt_ceiling_monitor.DEBT_CEILING_CHECK_CACHE', cache_file):
+        with patch('app.services.monitors.debt_ceiling_monitor.DEBT_CEILING_CHECK_CACHE', cache_file):
             monitor = DebtCeilingMonitor()
         assert monitor._last_check is None
         assert monitor._last_result is None
@@ -81,7 +81,7 @@ class TestCacheOperations:
         """Failure: cache file contains invalid JSON."""
         cache_file = tmp_path / "bad.json"
         cache_file.write_text("not valid json{{{")
-        with patch('app.services.debt_ceiling_monitor.DEBT_CEILING_CHECK_CACHE', cache_file):
+        with patch('app.services.monitors.debt_ceiling_monitor.DEBT_CEILING_CHECK_CACHE', cache_file):
             # Should not raise
             monitor = DebtCeilingMonitor()
         assert monitor._last_check is None
@@ -93,7 +93,7 @@ class TestCacheOperations:
         monitor._last_result = {"new_legislation_found": True}
 
         cache_file = tmp_path / "cache.json"
-        with patch('app.services.debt_ceiling_monitor.DEBT_CEILING_CHECK_CACHE', cache_file):
+        with patch('app.services.monitors.debt_ceiling_monitor.DEBT_CEILING_CHECK_CACHE', cache_file):
             monitor._save_cache()
 
         saved = json.loads(cache_file.read_text())
@@ -107,7 +107,7 @@ class TestCacheOperations:
 
         # Use a directory path instead of file to cause write error
         bad_path = tmp_path / "nonexistent_dir" / "cache.json"
-        with patch('app.services.debt_ceiling_monitor.DEBT_CEILING_CHECK_CACHE', bad_path):
+        with patch('app.services.monitors.debt_ceiling_monitor.DEBT_CEILING_CHECK_CACHE', bad_path):
             # Should not raise
             monitor._save_cache()
 
@@ -120,7 +120,7 @@ class TestCheckForUpdates:
     """Tests for DebtCeilingMonitor._check_for_updates()."""
 
     @pytest.mark.asyncio
-    @patch('app.services.debt_ceiling_monitor.DEBT_CEILING_HISTORY', [
+    @patch('app.services.monitors.debt_ceiling_monitor.DEBT_CEILING_HISTORY', [
         {"date": "2025-01-01", "amount_trillion": 36.1}
     ])
     async def test_no_new_legislation_found(self):
@@ -137,7 +137,7 @@ class TestCheckForUpdates:
         assert monitor._last_result["new_legislation_found"] is False
 
     @pytest.mark.asyncio
-    @patch('app.services.debt_ceiling_monitor.DEBT_CEILING_HISTORY', [
+    @patch('app.services.monitors.debt_ceiling_monitor.DEBT_CEILING_HISTORY', [
         {"date": "2025-01-01", "amount_trillion": 36.1}
     ])
     async def test_new_legislation_found(self):
@@ -160,7 +160,7 @@ class TestCheckForUpdates:
         assert monitor._last_result["amount_trillion"] == pytest.approx(40.0)
 
     @pytest.mark.asyncio
-    @patch('app.services.debt_ceiling_monitor.DEBT_CEILING_HISTORY', [])
+    @patch('app.services.monitors.debt_ceiling_monitor.DEBT_CEILING_HISTORY', [])
     async def test_empty_history_uses_defaults(self):
         """Edge case: no debt ceiling history, uses defaults."""
         monitor = DebtCeilingMonitor()
@@ -194,8 +194,8 @@ class TestAiCheckDebtCeiling:
     """Tests for DebtCeilingMonitor._ai_check_debt_ceiling()."""
 
     @pytest.mark.asyncio
-    @patch('app.services.debt_ceiling_monitor.get_ai_review_provider_from_db')
-    @patch('app.services.debt_ceiling_monitor._call_claude')
+    @patch('app.services.monitors.debt_ceiling_monitor.get_ai_review_provider_from_db')
+    @patch('app.services.monitors.debt_ceiling_monitor._call_claude')
     async def test_successful_claude_check(self, mock_claude, mock_provider):
         """Happy path: Claude returns valid JSON response."""
         mock_provider.return_value = "claude"
@@ -211,8 +211,8 @@ class TestAiCheckDebtCeiling:
         mock_claude.assert_awaited_once()
 
     @pytest.mark.asyncio
-    @patch('app.services.debt_ceiling_monitor.get_ai_review_provider_from_db')
-    @patch('app.services.debt_ceiling_monitor._call_openai')
+    @patch('app.services.monitors.debt_ceiling_monitor.get_ai_review_provider_from_db')
+    @patch('app.services.monitors.debt_ceiling_monitor._call_openai')
     async def test_successful_openai_check_with_markdown(self, mock_openai, mock_provider):
         """Happy path: OpenAI returns JSON wrapped in markdown code block."""
         mock_provider.return_value = "openai"
@@ -224,7 +224,7 @@ class TestAiCheckDebtCeiling:
         assert result["new_legislation_found"] is True
 
     @pytest.mark.asyncio
-    @patch('app.services.debt_ceiling_monitor.get_ai_review_provider_from_db')
+    @patch('app.services.monitors.debt_ceiling_monitor.get_ai_review_provider_from_db')
     async def test_unknown_provider_returns_default(self, mock_provider):
         """Edge case: unknown provider returns default result."""
         mock_provider.return_value = "unknown_ai"
@@ -236,7 +236,7 @@ class TestAiCheckDebtCeiling:
         assert "Unknown provider" in result["summary"]
 
     @pytest.mark.asyncio
-    @patch('app.services.debt_ceiling_monitor.get_ai_review_provider_from_db')
+    @patch('app.services.monitors.debt_ceiling_monitor.get_ai_review_provider_from_db')
     async def test_missing_api_key_returns_error(self, mock_provider):
         """Failure: ValueError (missing API key) returns error result."""
         mock_provider.side_effect = ValueError("No API key configured for claude")
@@ -248,8 +248,8 @@ class TestAiCheckDebtCeiling:
         assert "No API key" in result["summary"]
 
     @pytest.mark.asyncio
-    @patch('app.services.debt_ceiling_monitor.get_ai_review_provider_from_db')
-    @patch('app.services.debt_ceiling_monitor._call_claude')
+    @patch('app.services.monitors.debt_ceiling_monitor.get_ai_review_provider_from_db')
+    @patch('app.services.monitors.debt_ceiling_monitor._call_claude')
     async def test_unparseable_response_returns_default(self, mock_claude, mock_provider):
         """Failure: AI returns non-JSON response."""
         mock_provider.return_value = "claude"
@@ -269,7 +269,7 @@ class TestAiCheckDebtCeiling:
 class TestDebtCeilingMonitorStatus:
     """Tests for DebtCeilingMonitor.status property."""
 
-    @patch('app.services.debt_ceiling_monitor.DEBT_CEILING_HISTORY', [
+    @patch('app.services.monitors.debt_ceiling_monitor.DEBT_CEILING_HISTORY', [
         {"date": "2025-01-01", "amount_trillion": 36.1}
     ])
     def test_status_initial(self):
@@ -284,7 +284,7 @@ class TestDebtCeilingMonitorStatus:
         assert status["check_interval_days"] == 7
         assert status["current_ceiling_trillion"] == pytest.approx(36.1)
 
-    @patch('app.services.debt_ceiling_monitor.DEBT_CEILING_HISTORY', [])
+    @patch('app.services.monitors.debt_ceiling_monitor.DEBT_CEILING_HISTORY', [])
     def test_status_empty_history(self):
         """Edge case: no debt ceiling history data."""
         monitor = DebtCeilingMonitor()
@@ -298,7 +298,7 @@ class TestDebtCeilingMonitorStatus:
         monitor._last_check = datetime(2025, 6, 1, 10, 0, 0)
         monitor._last_result = {"new_legislation_found": False}
 
-        with patch('app.services.debt_ceiling_monitor.DEBT_CEILING_HISTORY', [
+        with patch('app.services.monitors.debt_ceiling_monitor.DEBT_CEILING_HISTORY', [
             {"date": "2025-01-01", "amount_trillion": 36.1}
         ]):
             status = monitor.status

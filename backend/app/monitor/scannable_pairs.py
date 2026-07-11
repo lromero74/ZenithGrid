@@ -117,7 +117,7 @@ class ScannablePairsMixin:
         # Filter out stable/pegged pairs if bot config says to skip them
         skip_stable = bot.strategy_config.get("skip_stable_pairs", True) if bot.strategy_config else True
         if skip_stable:
-            from app.services.delisted_pair_monitor import is_stable_pair
+            from app.services.monitors.delisted_pair_monitor import is_stable_pair
             before_count = len(trading_pairs)
             trading_pairs = [
                 p for p in trading_pairs

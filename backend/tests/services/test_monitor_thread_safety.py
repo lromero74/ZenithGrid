@@ -22,7 +22,7 @@ class TestAutoBuyMonitorThreadSafety:
 
     def test_auto_buy_monitor_has_account_timers_lock(self):
         """Happy path: AutoBuyMonitor.__init__ creates _account_timers_lock."""
-        from app.services.auto_buy_monitor import AutoBuyMonitor
+        from app.services.monitors.auto_buy_monitor import AutoBuyMonitor
 
         monitor = AutoBuyMonitor()
         assert hasattr(monitor, "_account_timers_lock"), (
@@ -31,7 +31,7 @@ class TestAutoBuyMonitorThreadSafety:
 
     def test_auto_buy_monitor_account_timers_lock_is_threading_lock(self):
         """Happy path: _account_timers_lock must be threading.Lock."""
-        from app.services.auto_buy_monitor import AutoBuyMonitor
+        from app.services.monitors.auto_buy_monitor import AutoBuyMonitor
 
         monitor = AutoBuyMonitor()
         assert type(monitor._account_timers_lock) is _THREADING_LOCK_TYPE, (
@@ -40,7 +40,7 @@ class TestAutoBuyMonitorThreadSafety:
 
     def test_auto_buy_cleanup_stale_entries_is_thread_safe(self):
         """Edge case: cleanup_stale_entries can be called from a different thread."""
-        from app.services.auto_buy_monitor import AutoBuyMonitor
+        from app.services.monitors.auto_buy_monitor import AutoBuyMonitor
 
         monitor = AutoBuyMonitor()
         # Seed some timers
@@ -65,7 +65,7 @@ class TestAutoBuyMonitorThreadSafety:
 
     def test_auto_buy_monitor_lock_acquirable_before_cleanup(self):
         """Failure case: if lock is held, cleanup_stale_entries blocks (not crashes)."""
-        from app.services.auto_buy_monitor import AutoBuyMonitor
+        from app.services.monitors.auto_buy_monitor import AutoBuyMonitor
 
         monitor = AutoBuyMonitor()
         # Acquire the lock ourselves to verify it IS the same lock guarding the dict

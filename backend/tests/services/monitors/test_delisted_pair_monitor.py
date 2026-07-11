@@ -1,5 +1,5 @@
 """
-Tests for backend/app/services/delisted_pair_monitor.py
+Tests for backend/app/services/monitors/delisted_pair_monitor.py
 
 Tests the TradingPairMonitor service that syncs trading pairs
 with the exchange, removing delisted pairs and adding new ones.
@@ -9,7 +9,7 @@ import pytest
 from datetime import datetime
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from app.services.delisted_pair_monitor import (
+from app.services.monitors.delisted_pair_monitor import (
     TradingPairMonitor,
     STABLE_PAIRS,
     EXCLUDED_PAIRS,
@@ -72,7 +72,7 @@ class TestGetAvailableProducts:
     """Tests for TradingPairMonitor.get_available_products()."""
 
     @pytest.mark.asyncio
-    @patch('app.services.delisted_pair_monitor.get_exchange_client_for_account')
+    @patch('app.services.monitors.delisted_pair_monitor.get_exchange_client_for_account')
     async def test_fetches_and_categorizes_products(self, mock_get_client, db_session):
         """Happy path: fetches products and categorizes by quote currency."""
         mock_exchange = AsyncMock()
@@ -102,7 +102,7 @@ class TestGetAvailableProducts:
         assert "BTC-USD" in monitor._usd_pairs
 
     @pytest.mark.asyncio
-    @patch('app.services.delisted_pair_monitor.get_exchange_client_for_account')
+    @patch('app.services.monitors.delisted_pair_monitor.get_exchange_client_for_account')
     async def test_excluded_pairs_filtered_out(self, mock_get_client, db_session):
         """Edge case: excluded pairs (stablecoins) are filtered out."""
         mock_exchange = AsyncMock()
@@ -125,7 +125,7 @@ class TestGetAvailableProducts:
         assert "ETH-BTC" in products
 
     @pytest.mark.asyncio
-    @patch('app.services.delisted_pair_monitor.get_exchange_client_for_account')
+    @patch('app.services.monitors.delisted_pair_monitor.get_exchange_client_for_account')
     async def test_trading_disabled_pairs_filtered_out(self, mock_get_client, db_session):
         """Edge case: pairs with trading_disabled=True are filtered."""
         mock_exchange = AsyncMock()
@@ -160,7 +160,7 @@ class TestGetAvailableProducts:
         assert products == set()
 
     @pytest.mark.asyncio
-    @patch('app.services.delisted_pair_monitor.get_exchange_client_for_account')
+    @patch('app.services.monitors.delisted_pair_monitor.get_exchange_client_for_account')
     async def test_no_exchange_client_returns_empty(self, mock_get_client, db_session):
         """Failure: exchange client creation fails, returns empty set."""
         mock_get_client.return_value = None

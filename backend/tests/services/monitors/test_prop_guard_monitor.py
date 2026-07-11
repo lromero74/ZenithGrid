@@ -1,5 +1,5 @@
 """
-Tests for backend/app/services/prop_guard_monitor.py
+Tests for backend/app/services/monitors/prop_guard_monitor.py
 
 Covers:
 - _check_account: equity tracking, drawdown checks, kill switch
@@ -27,7 +27,7 @@ class TestCheckAccount:
     @pytest.mark.asyncio
     async def test_creates_new_state_if_none_exists(self):
         """Happy path: creates PropFirmState when account has no existing state."""
-        from app.services.prop_guard_monitor import _check_account
+        from app.services.monitors.prop_guard_monitor import _check_account
 
         db = AsyncMock()
         db.add = MagicMock()  # .add is sync — AsyncMock leaks an unawaited coroutine
@@ -42,11 +42,11 @@ class TestCheckAccount:
         db.execute.return_value = result_mock
 
         with patch(
-            "app.services.prop_guard_monitor._get_account_equity",
+            "app.services.monitors.prop_guard_monitor._get_account_equity",
             new_callable=AsyncMock,
             return_value=99500.0,
         ), patch(
-            "app.services.prop_guard_monitor._ensure_ws_manager",
+            "app.services.monitors.prop_guard_monitor._ensure_ws_manager",
             new_callable=AsyncMock,
         ):
             await _check_account(db, account)
@@ -61,7 +61,7 @@ class TestCheckAccount:
     @pytest.mark.asyncio
     async def test_skips_killed_account(self):
         """Edge case: skips processing if account is already killed."""
-        from app.services.prop_guard_monitor import _check_account
+        from app.services.monitors.prop_guard_monitor import _check_account
 
         db = AsyncMock()
         db.add = MagicMock()  # .add is sync — AsyncMock leaks an unawaited coroutine
@@ -77,7 +77,7 @@ class TestCheckAccount:
         db.execute.return_value = result_mock
 
         with patch(
-            "app.services.prop_guard_monitor._get_account_equity",
+            "app.services.monitors.prop_guard_monitor._get_account_equity",
             new_callable=AsyncMock,
             return_value=95000.0,
         ):
@@ -91,7 +91,7 @@ class TestCheckAccount:
     @pytest.mark.asyncio
     async def test_returns_if_equity_is_zero(self):
         """Edge case: returns early if equity is <= 0."""
-        from app.services.prop_guard_monitor import _check_account
+        from app.services.monitors.prop_guard_monitor import _check_account
 
         db = AsyncMock()
         db.add = MagicMock()  # .add is sync — AsyncMock leaks an unawaited coroutine
@@ -100,7 +100,7 @@ class TestCheckAccount:
         account.exchange = "mt5"
 
         with patch(
-            "app.services.prop_guard_monitor._get_account_equity",
+            "app.services.monitors.prop_guard_monitor._get_account_equity",
             new_callable=AsyncMock,
             return_value=0.0,
         ):
@@ -112,7 +112,7 @@ class TestCheckAccount:
     @pytest.mark.asyncio
     async def test_triggers_kill_on_daily_drawdown_breach(self):
         """Failure: triggers kill switch when daily drawdown exceeds limit."""
-        from app.services.prop_guard_monitor import _check_account
+        from app.services.monitors.prop_guard_monitor import _check_account
 
         db = AsyncMock()
         db.add = MagicMock()  # .add is sync — AsyncMock leaks an unawaited coroutine
@@ -138,7 +138,7 @@ class TestCheckAccount:
         current_equity = 95000.0
 
         with patch(
-            "app.services.prop_guard_monitor._get_account_equity",
+            "app.services.monitors.prop_guard_monitor._get_account_equity",
             new_callable=AsyncMock,
             return_value=current_equity,
         ), patch(
@@ -151,7 +151,7 @@ class TestCheckAccount:
             "app.exchange_clients.prop_guard_state.calculate_total_drawdown_pct",
             return_value=5.0,
         ), patch(
-            "app.services.prop_guard_monitor._kill_account",
+            "app.services.monitors.prop_guard_monitor._kill_account",
             new_callable=AsyncMock,
         ) as mock_kill:
             await _check_account(db, account)
@@ -163,7 +163,7 @@ class TestCheckAccount:
     @pytest.mark.asyncio
     async def test_triggers_kill_on_total_drawdown_breach(self):
         """Failure: triggers kill switch when total drawdown exceeds limit."""
-        from app.services.prop_guard_monitor import _check_account
+        from app.services.monitors.prop_guard_monitor import _check_account
 
         db = AsyncMock()
         db.add = MagicMock()  # .add is sync — AsyncMock leaks an unawaited coroutine
@@ -188,7 +188,7 @@ class TestCheckAccount:
         current_equity = 90000.0  # 10% total drawdown
 
         with patch(
-            "app.services.prop_guard_monitor._get_account_equity",
+            "app.services.monitors.prop_guard_monitor._get_account_equity",
             new_callable=AsyncMock,
             return_value=current_equity,
         ), patch(
@@ -201,7 +201,7 @@ class TestCheckAccount:
             "app.exchange_clients.prop_guard_state.calculate_total_drawdown_pct",
             return_value=10.0,  # Above 9% total limit
         ), patch(
-            "app.services.prop_guard_monitor._kill_account",
+            "app.services.monitors.prop_guard_monitor._kill_account",
             new_callable=AsyncMock,
         ) as mock_kill:
             await _check_account(db, account)
@@ -213,7 +213,7 @@ class TestCheckAccount:
     @pytest.mark.asyncio
     async def test_daily_reset_updates_equity(self):
         """Edge case: daily reset updates daily_start_equity to current."""
-        from app.services.prop_guard_monitor import _check_account
+        from app.services.monitors.prop_guard_monitor import _check_account
 
         db = AsyncMock()
         db.add = MagicMock()  # .add is sync — AsyncMock leaks an unawaited coroutine
@@ -238,7 +238,7 @@ class TestCheckAccount:
         current_equity = 99500.0
 
         with patch(
-            "app.services.prop_guard_monitor._get_account_equity",
+            "app.services.monitors.prop_guard_monitor._get_account_equity",
             new_callable=AsyncMock,
             return_value=current_equity,
         ), patch(
@@ -251,7 +251,7 @@ class TestCheckAccount:
             "app.exchange_clients.prop_guard_state.calculate_total_drawdown_pct",
             return_value=0.5,
         ), patch(
-            "app.services.prop_guard_monitor._kill_account",
+            "app.services.monitors.prop_guard_monitor._kill_account",
             new_callable=AsyncMock,
         ):
             await _check_account(db, account)
@@ -262,7 +262,7 @@ class TestCheckAccount:
     @pytest.mark.asyncio
     async def test_bybit_ensures_ws_manager(self):
         """Edge case: ByBit accounts call _ensure_ws_manager."""
-        from app.services.prop_guard_monitor import _check_account
+        from app.services.monitors.prop_guard_monitor import _check_account
 
         db = AsyncMock()
         db.add = MagicMock()  # .add is sync — AsyncMock leaks an unawaited coroutine
@@ -271,11 +271,11 @@ class TestCheckAccount:
         account.exchange = "bybit"
 
         with patch(
-            "app.services.prop_guard_monitor._get_account_equity",
+            "app.services.monitors.prop_guard_monitor._get_account_equity",
             new_callable=AsyncMock,
             return_value=0.0,  # Return early
         ), patch(
-            "app.services.prop_guard_monitor._ensure_ws_manager",
+            "app.services.monitors.prop_guard_monitor._ensure_ws_manager",
             new_callable=AsyncMock,
         ) as mock_ws:
             await _check_account(db, account)
@@ -294,7 +294,7 @@ class TestGetAccountEquity:
     @pytest.mark.asyncio
     async def test_returns_ws_equity_for_bybit(self):
         """Happy path: returns WS equity for ByBit when fresh."""
-        from app.services.prop_guard_monitor import _get_account_equity
+        from app.services.monitors.prop_guard_monitor import _get_account_equity
 
         account = MagicMock()
         account.id = 10
@@ -316,7 +316,7 @@ class TestGetAccountEquity:
     @pytest.mark.asyncio
     async def test_returns_zero_on_total_failure(self):
         """Failure: returns 0 when all methods fail."""
-        from app.services.prop_guard_monitor import _get_account_equity
+        from app.services.monitors.prop_guard_monitor import _get_account_equity
 
         account = MagicMock()
         account.id = 11
@@ -347,7 +347,7 @@ class TestGetAccountEquity:
     @pytest.mark.asyncio
     async def test_stale_ws_falls_back_to_exchange_client(self):
         """Edge case: stale WS data (> 60s) falls back to exchange client."""
-        from app.services.prop_guard_monitor import _get_account_equity
+        from app.services.monitors.prop_guard_monitor import _get_account_equity
 
         account = MagicMock()
         account.id = 12
@@ -399,7 +399,7 @@ class TestKillAccount:
     @pytest.mark.asyncio
     async def test_sets_kill_state(self):
         """Happy path: sets kill switch fields on state."""
-        from app.services.prop_guard_monitor import _kill_account
+        from app.services.monitors.prop_guard_monitor import _kill_account
 
         db = AsyncMock()
         db.add = MagicMock()  # .add is sync — AsyncMock leaks an unawaited coroutine
@@ -438,7 +438,7 @@ class TestKillAccount:
     @pytest.mark.asyncio
     async def test_liquidation_failure_does_not_crash(self):
         """Failure: liquidation failure is caught, kill state still set."""
-        from app.services.prop_guard_monitor import _kill_account
+        from app.services.monitors.prop_guard_monitor import _kill_account
 
         db = AsyncMock()
         db.add = MagicMock()  # .add is sync — AsyncMock leaks an unawaited coroutine
@@ -478,7 +478,7 @@ class TestStartStopMonitor:
     @pytest.mark.asyncio
     async def test_start_creates_task(self):
         """Happy path: start creates an asyncio task."""
-        import app.services.prop_guard_monitor as pgm
+        import app.services.monitors.prop_guard_monitor as pgm
 
         # Reset module state
         pgm._monitor_task = None
@@ -504,7 +504,7 @@ class TestStartStopMonitor:
     @pytest.mark.asyncio
     async def test_stop_cancels_task(self):
         """Happy path: stop cancels the running task."""
-        import app.services.prop_guard_monitor as pgm
+        import app.services.monitors.prop_guard_monitor as pgm
 
         # Create a dummy long-running task
         async def dummy_loop():
@@ -526,7 +526,7 @@ class TestStartStopMonitor:
     @pytest.mark.asyncio
     async def test_start_skips_if_already_running(self):
         """Edge case: does not create new task if one is already running."""
-        import app.services.prop_guard_monitor as pgm
+        import app.services.monitors.prop_guard_monitor as pgm
 
         async def dummy_loop():
             while True:

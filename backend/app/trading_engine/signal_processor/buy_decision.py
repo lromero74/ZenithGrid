@@ -144,7 +144,7 @@ async def _run_new_position_preflight(
     # Skip stable/pegged pairs (layer-2 safety check)
     skip_stable = bot.strategy_config.get("skip_stable_pairs", True) if bot.strategy_config else True
     if skip_stable:
-        from app.services.delisted_pair_monitor import is_stable_pair
+        from app.services.monitors.delisted_pair_monitor import is_stable_pair
         if is_stable_pair(product_id):
             return True, f"{product_id} is a stable/pegged pair (skipped)", open_positions_count
 
