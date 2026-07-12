@@ -178,6 +178,10 @@ class MultiBotMonitor(CandleCacheMixin, ScannablePairsMixin, BotRunnerMixin):
         # Per-bot cursor for wide scanner fairness. Wide bots only scan a slice
         # of new-entry pairs per monitor cycle so they yield slots promptly.
         self._bot_pair_scan_cursor: Dict[int, int] = {}
+        # Per-bot carry-forward queue for pairs that timed out in the previous
+        # cycle. These get retried ahead of the normal fair slice so hot pairs
+        # are not stranded behind broad scan breadth.
+        self._timed_out_pair_priority: Dict[int, List[str]] = {}
 
         # Per-cycle observability for scan fairness and candle cache behavior.
         self._monitor_cycle_metrics: Dict[str, int] = self._empty_monitor_cycle_metrics()
@@ -227,6 +231,12 @@ class MultiBotMonitor(CandleCacheMixin, ScannablePairsMixin, BotRunnerMixin):
         ] if active_bot_ids else []
         for bot_id in stale_pair_cursors:
             del self._bot_pair_scan_cursor[bot_id]
+        stale_timeout_priorities = [
+            bot_id for bot_id in self._timed_out_pair_priority
+            if bot_id not in active_bot_ids
+        ] if active_bot_ids else []
+        for bot_id in stale_timeout_priorities:
+            del self._timed_out_pair_priority[bot_id]
 
         # Exchange cache — remove clients for accounts with no active bots
         stale_exchange = []
@@ -256,6 +266,8 @@ class MultiBotMonitor(CandleCacheMixin, ScannablePairsMixin, BotRunnerMixin):
             "indicators_remaining": len(self._previous_indicators_cache),
             "pair_cursors_evicted": len(stale_pair_cursors),
             "pair_cursors_remaining": len(self._bot_pair_scan_cursor),
+            "timeout_priority_evicted": len(stale_timeout_priorities),
+            "timeout_priority_remaining": len(self._timed_out_pair_priority),
             "exchange_evicted": len(stale_exchange),
             "exchange_remaining": len(self._exchange_cache),
             "bot_next_check": len(self._bot_next_check),
