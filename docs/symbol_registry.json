@@ -1751,6 +1751,9 @@
     "classes": {},
     "functions": [
       "_job_error_handler",
+      "_register_cleanup_jobs",
+      "_register_tier2_jobs",
+      "_register_tier3_jobs",
       "register_jobs"
     ]
   },
@@ -2691,7 +2694,13 @@
   "backend/app/services/article_content_service.py": {
     "classes": {},
     "functions": [
+      "_check_article_caches",
+      "_check_user_fetch_rate_limit",
+      "_download_article_html",
+      "_extract_and_persist_article",
+      "_honor_crawl_delay",
       "_mark_content_fetch_failed",
+      "_validate_article_url",
       "fetch_article_content",
       "get_allowed_article_domains",
       "get_source_scrape_policy"
@@ -3243,10 +3252,14 @@
     "classes": {
       "TradingPairMonitor": [
         "__init__",
+        "_compute_auto_add_pairs",
         "_filter_auto_add_pairs_by_entry_history",
         "_get_quote_currency",
         "_get_unresolvable_coins",
         "_is_stable_candidate_by_price",
+        "_remove_delisted_pairs",
+        "_sync_legacy_single_pair_bot",
+        "_sync_multi_pair_bot",
         "_verify_stable_with_candles",
         "check_and_sync_pairs",
         "detect_stable_pairs",

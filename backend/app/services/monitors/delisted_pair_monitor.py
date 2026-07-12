@@ -479,175 +479,16 @@ class TradingPairMonitor(SessionMakerMixin):
                 for bot in bots:
                     results["bots_checked"] += 1
 
-                    # ── Legacy single-pair field ──────────────────────────────
+                    # Legacy single-pair field
                     if bot.product_id and not bot.product_ids:
-                        if bot.product_id not in available_products:
-                            logger.warning(
-                                "Bot '%s' (id=%d): product_id '%s' is delisted — "
-                                "clearing product_id and deactivating bot",
-                                bot.name, bot.id, bot.product_id,
-                            )
-                            bot_change = {
-                                "bot_id": bot.id,
-                                "bot_name": bot.name,
-                                "removed_pairs": [bot.product_id],
-                                "added_pairs": [],
-                            }
-                            results["pairs_removed"] += 1
-                            results["affected_bots"].append(bot_change)
-                            bot.product_id = None
-                            # Runtime + cancel pending/limit-close via shared helper
-                            try:
-                                # local import: breaks cycle with app.services.bot_lifecycle — do NOT lift to top-level
-                                from app.services.bot_lifecycle import deactivate_bot
-                                await deactivate_bot(
-                                    db, bot, cancel_orders=True, resolve_exchange=True,
-                                )
-                            except Exception as deact_err:
-                                logger.warning(
-                                    "Bot '%s' (id=%d): deactivate after delist failed: %s",
-                                    bot.name, bot.id, deact_err,
-                                )
-                                bot.is_active = False
-                        else:
-                            all_bot_pairs.add(bot.product_id)
+                        await self._sync_legacy_single_pair_bot(
+                            db, bot, available_products, results, all_bot_pairs
+                        )
                         continue  # single-pair bot: nothing more to do
 
-                    junction_products = list(getattr(bot, "products", []) or [])
-                    junction_pairs = {
-                        bp.product_id for bp in junction_products if bp.product_id
-                    }
-                    json_pairs = list(bot.product_ids or [])
-                    configured_pairs = list(junction_pairs or json_pairs)
-
-                    if not configured_pairs:
-                        continue
-
-                    all_bot_pairs.update(configured_pairs)
-                    current_pairs = set(configured_pairs)
-                    quote_currency = self._get_quote_currency(configured_pairs)
-
-                    # Determine which pairs to check against
-                    if quote_currency == "BTC":
-                        valid_pairs = self._btc_pairs
-                    elif quote_currency == "USD":
-                        valid_pairs = self._usd_pairs
-                    else:
-                        continue  # Unknown quote currency
-
-                    # Find delisted pairs (in bot config but not available)
-                    delisted_pairs = current_pairs - available_products
-
-                    # Find new pairs (available but not in bot config)
-                    # Only for bots configured to auto-add new pairs (check strategy_config)
-                    auto_add_enabled = bot.strategy_config and bot.strategy_config.get(
-                        "auto_add_new_pairs", False
+                    await self._sync_multi_pair_bot(
+                        db, bot, available_products, results, all_bot_pairs
                     )
-
-                    new_pairs = set()
-                    if auto_add_enabled:
-                        candidate_pairs = valid_pairs - current_pairs
-                        # Filter stable/pegged pairs (unless bot explicitly allows them)
-                        skip_stable = (
-                            bot.strategy_config.get("skip_stable_pairs", True)
-                            if bot.strategy_config else True
-                        )
-                        if skip_stable:
-                            candidate_pairs = {p for p in candidate_pairs if not is_stable_pair(p)}
-                        # Filter by bot's allowed categories
-                        allowed_categories = (
-                            bot.strategy_config.get("allowed_categories")
-                            if bot.strategy_config else None
-                        )
-                        if candidate_pairs and allowed_categories:
-                            filtered = await filter_pairs_by_allowed_categories(
-                                db, list(candidate_pairs), allowed_categories,
-                                user_id=bot.user_id,
-                            )
-                            new_pairs = set(filtered)
-                        else:
-                            new_pairs = candidate_pairs
-
-                        new_pairs = await self._filter_auto_add_pairs_by_entry_history(new_pairs, bot)
-
-                    changes_made = False
-                    bot_change = {
-                        "bot_id": bot.id,
-                        "bot_name": bot.name,
-                        "removed_pairs": [],
-                        "added_pairs": [],
-                    }
-
-                    # Remove delisted pairs
-                    if delisted_pairs:
-                        if json_pairs:
-                            bot.product_ids = [p for p in json_pairs if p not in delisted_pairs]
-                        for bot_product in junction_products:
-                            if bot_product.product_id in delisted_pairs:
-                                await db.delete(bot_product)
-                        bot_change["removed_pairs"] = list(delisted_pairs)
-                        results["pairs_removed"] += len(delisted_pairs)
-                        changes_made = True
-
-                        logger.warning(
-                            f"Bot '{bot.name}' (id={bot.id}): "
-                            f"Removing delisted pairs: {delisted_pairs}"
-                        )
-
-                        # Cancel resting orders so delisted products do not keep
-                        # filling while the bot config no longer tracks them.
-                        try:
-                            # local import: breaks cycle with
-                            # app.services.pending_order_cancel — do NOT lift to top-level
-                            from app.services.pending_order_cancel import (
-                                cancel_pending_for_bots,
-                            )
-                            await cancel_pending_for_bots(db, [bot])
-                        except Exception as cancel_err:
-                            logger.warning(
-                                "Bot '%s' (id=%d): cancel pending after multi-pair "
-                                "delist failed: %s",
-                                bot.name, bot.id, cancel_err,
-                            )
-
-                        remaining_pairs = current_pairs - delisted_pairs
-                        if not remaining_pairs:
-                            was_active = bool(bot.is_active)
-                            try:
-                                # local import: breaks cycle with app.services.bot_lifecycle — do NOT lift to top-level
-                                from app.services.bot_lifecycle import deactivate_bot
-                                # Pending already cancelled above; runtime only
-                                await deactivate_bot(db, bot, cancel_orders=False)
-                            except Exception:
-                                bot.is_active = False
-                            bot_change["deactivated"] = True
-                            logger.warning(
-                                "Bot '%s' (id=%d): no trading pairs left after delist "
-                                "— deactivating (was_active=%s)",
-                                bot.name, bot.id, was_active,
-                            )
-
-                    # Add new pairs (only if auto_add_new_pairs is enabled)
-                    if new_pairs:
-                        if junction_pairs:
-                            for product_id in sorted(new_pairs):
-                                db.add(BotProduct(bot_id=bot.id, product_id=product_id))
-                        else:
-                            updated_pairs = list(bot.product_ids or []) + list(new_pairs)
-                            # Sort for consistency
-                            updated_pairs.sort()
-                            bot.product_ids = updated_pairs
-                        bot_change["added_pairs"] = list(new_pairs)
-                        results["pairs_added"] += len(new_pairs)
-                        changes_made = True
-
-                        logger.info(
-                            f"Bot '{bot.name}' (id={bot.id}): "
-                            f"Adding new pairs: {new_pairs}"
-                        )
-
-                    if changes_made:
-                        results["affected_bots"].append(bot_change)
 
                 # Track newly available pairs for reporting
                 new_btc = self._btc_pairs - all_bot_pairs
@@ -687,6 +528,198 @@ class TradingPairMonitor(SessionMakerMixin):
 
         self._last_check = utcnow()
         return results
+
+    async def _sync_legacy_single_pair_bot(
+        self, db, bot, available_products: set, results: dict, all_bot_pairs: set,
+    ) -> None:
+        """Handle a bot using the legacy single product_id field."""
+        if bot.product_id not in available_products:
+            logger.warning(
+                "Bot '%s' (id=%d): product_id '%s' is delisted — "
+                "clearing product_id and deactivating bot",
+                bot.name, bot.id, bot.product_id,
+            )
+            bot_change = {
+                "bot_id": bot.id,
+                "bot_name": bot.name,
+                "removed_pairs": [bot.product_id],
+                "added_pairs": [],
+            }
+            results["pairs_removed"] += 1
+            results["affected_bots"].append(bot_change)
+            bot.product_id = None
+            # Runtime + cancel pending/limit-close via shared helper
+            try:
+                # local import: breaks cycle with app.services.bot_lifecycle — do NOT lift to top-level
+                from app.services.bot_lifecycle import deactivate_bot
+                await deactivate_bot(
+                    db, bot, cancel_orders=True, resolve_exchange=True,
+                )
+            except Exception as deact_err:
+                logger.warning(
+                    "Bot '%s' (id=%d): deactivate after delist failed: %s",
+                    bot.name, bot.id, deact_err,
+                )
+                bot.is_active = False
+        else:
+            all_bot_pairs.add(bot.product_id)
+
+    async def _sync_multi_pair_bot(
+        self, db, bot, available_products: set, results: dict, all_bot_pairs: set,
+    ) -> None:
+        """Remove delisted pairs / auto-add new pairs for a multi-pair bot."""
+        junction_products = list(getattr(bot, "products", []) or [])
+        junction_pairs = {
+            bp.product_id for bp in junction_products if bp.product_id
+        }
+        json_pairs = list(bot.product_ids or [])
+        configured_pairs = list(junction_pairs or json_pairs)
+
+        if not configured_pairs:
+            return
+
+        all_bot_pairs.update(configured_pairs)
+        current_pairs = set(configured_pairs)
+        quote_currency = self._get_quote_currency(configured_pairs)
+
+        # Determine which pairs to check against
+        if quote_currency == "BTC":
+            valid_pairs = self._btc_pairs
+        elif quote_currency == "USD":
+            valid_pairs = self._usd_pairs
+        else:
+            return  # Unknown quote currency
+
+        # Find delisted pairs (in bot config but not available)
+        delisted_pairs = current_pairs - available_products
+
+        new_pairs = await self._compute_auto_add_pairs(db, bot, current_pairs, valid_pairs)
+
+        changes_made = False
+        bot_change = {
+            "bot_id": bot.id,
+            "bot_name": bot.name,
+            "removed_pairs": [],
+            "added_pairs": [],
+        }
+
+        # Remove delisted pairs
+        if delisted_pairs:
+            await self._remove_delisted_pairs(
+                db, bot, delisted_pairs, json_pairs, junction_products,
+                current_pairs, bot_change,
+            )
+            results["pairs_removed"] += len(delisted_pairs)
+            changes_made = True
+
+        # Add new pairs (only if auto_add_new_pairs is enabled)
+        if new_pairs:
+            if junction_pairs:
+                for product_id in sorted(new_pairs):
+                    db.add(BotProduct(bot_id=bot.id, product_id=product_id))
+            else:
+                updated_pairs = list(bot.product_ids or []) + list(new_pairs)
+                # Sort for consistency
+                updated_pairs.sort()
+                bot.product_ids = updated_pairs
+            bot_change["added_pairs"] = list(new_pairs)
+            results["pairs_added"] += len(new_pairs)
+            changes_made = True
+
+            logger.info(
+                f"Bot '{bot.name}' (id={bot.id}): "
+                f"Adding new pairs: {new_pairs}"
+            )
+
+        if changes_made:
+            results["affected_bots"].append(bot_change)
+
+    async def _compute_auto_add_pairs(self, db, bot, current_pairs: set, valid_pairs: set) -> set:
+        """Find new pairs (available but not in bot config).
+
+        Only for bots configured to auto-add new pairs (strategy_config),
+        filtered by stable-pair policy, allowed categories, and entry history.
+        """
+        auto_add_enabled = bot.strategy_config and bot.strategy_config.get(
+            "auto_add_new_pairs", False
+        )
+        if not auto_add_enabled:
+            return set()
+
+        candidate_pairs = valid_pairs - current_pairs
+        # Filter stable/pegged pairs (unless bot explicitly allows them)
+        skip_stable = (
+            bot.strategy_config.get("skip_stable_pairs", True)
+            if bot.strategy_config else True
+        )
+        if skip_stable:
+            candidate_pairs = {p for p in candidate_pairs if not is_stable_pair(p)}
+        # Filter by bot's allowed categories
+        allowed_categories = (
+            bot.strategy_config.get("allowed_categories")
+            if bot.strategy_config else None
+        )
+        if candidate_pairs and allowed_categories:
+            filtered = await filter_pairs_by_allowed_categories(
+                db, list(candidate_pairs), allowed_categories,
+                user_id=bot.user_id,
+            )
+            new_pairs = set(filtered)
+        else:
+            new_pairs = candidate_pairs
+
+        return await self._filter_auto_add_pairs_by_entry_history(new_pairs, bot)
+
+    async def _remove_delisted_pairs(
+        self, db, bot, delisted_pairs: set, json_pairs: list,
+        junction_products: list, current_pairs: set, bot_change: dict,
+    ) -> None:
+        """Strip delisted pairs from the bot, cancel resting orders, and
+        deactivate the bot if nothing remains."""
+        if json_pairs:
+            bot.product_ids = [p for p in json_pairs if p not in delisted_pairs]
+        for bot_product in junction_products:
+            if bot_product.product_id in delisted_pairs:
+                await db.delete(bot_product)
+        bot_change["removed_pairs"] = list(delisted_pairs)
+
+        logger.warning(
+            f"Bot '{bot.name}' (id={bot.id}): "
+            f"Removing delisted pairs: {delisted_pairs}"
+        )
+
+        # Cancel resting orders so delisted products do not keep
+        # filling while the bot config no longer tracks them.
+        try:
+            # local import: breaks cycle with
+            # app.services.pending_order_cancel — do NOT lift to top-level
+            from app.services.pending_order_cancel import (
+                cancel_pending_for_bots,
+            )
+            await cancel_pending_for_bots(db, [bot])
+        except Exception as cancel_err:
+            logger.warning(
+                "Bot '%s' (id=%d): cancel pending after multi-pair "
+                "delist failed: %s",
+                bot.name, bot.id, cancel_err,
+            )
+
+        remaining_pairs = current_pairs - delisted_pairs
+        if not remaining_pairs:
+            was_active = bool(bot.is_active)
+            try:
+                # local import: breaks cycle with app.services.bot_lifecycle — do NOT lift to top-level
+                from app.services.bot_lifecycle import deactivate_bot
+                # Pending already cancelled above; runtime only
+                await deactivate_bot(db, bot, cancel_orders=False)
+            except Exception:
+                bot.is_active = False
+            bot_change["deactivated"] = True
+            logger.warning(
+                "Bot '%s' (id=%d): no trading pairs left after delist "
+                "— deactivating (was_active=%s)",
+                bot.name, bot.id, was_active,
+            )
 
     def get_status(self) -> dict:
         """Get current status of the monitor."""
