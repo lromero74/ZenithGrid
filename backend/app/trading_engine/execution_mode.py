@@ -25,6 +25,33 @@ POST_ONLY_LIMIT = "post_only_limit"
 _VALID_OVERRIDES = frozenset({MARKET, POST_ONLY_LIMIT})
 
 
+def strategy_needs_live_spread(strategy_type: Optional[str], config: Optional[dict]) -> bool:
+    """Return True when a strategy actually needs a live spread quote.
+
+    Most candle-driven strategies never reference spread_pct, so fetching the
+    ticker just to compute spread adds an avoidable API call on the pair
+    timeout path. We keep live spread only for strategies or configs that can
+    actually consume it.
+    """
+    if strategy_type in {"market_making", "spatial_arbitrage"}:
+        return True
+    if not config:
+        return False
+
+    stack = [config]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, dict):
+            if "spread_pct" in item:
+                return True
+            if item.get("type") == "spread_pct":
+                return True
+            stack.extend(item.values())
+        elif isinstance(item, list):
+            stack.extend(item)
+    return False
+
+
 def resolve_execution_type(position, config: Optional[dict], leg: str) -> str:
     """Resolve the execution type for one leg of a deal.
 

@@ -287,6 +287,37 @@ class TestPairProcessorPairData:
         monitor.get_candles_cached.assert_called()
 
     @pytest.mark.asyncio
+    async def test_skips_live_spread_fetch_for_plain_candle_strategies(self, db_session):
+        """Candle-only strategies should not pay for a live ticker spread lookup."""
+        monitor = _make_monitor()
+        monitor.exchange.get_ticker = AsyncMock(side_effect=AssertionError("ticker not needed"))
+        bot = _make_bot(strategy_type="macd_dca")
+        strategy = _make_strategy()
+
+        with patch(
+            "app.trading_engine.position_manager.get_active_positions_for_pair",
+            new_callable=AsyncMock,
+            return_value=[],
+        ), patch(
+            "app.monitor.pair_processor.StrategyRegistry.get_strategy",
+            return_value=strategy,
+        ), patch(
+            "app.monitor.pair_processor.StrategyTradingEngine",
+        ) as MockEngine:
+            mock_engine_inst = MagicMock()
+            mock_engine_inst.process_signal = AsyncMock(return_value=_make_engine_result())
+            MockEngine.return_value = mock_engine_inst
+
+            db_session.execute = AsyncMock(return_value=MagicMock(
+                scalars=MagicMock(return_value=MagicMock(all=MagicMock(return_value=[])))
+            ))
+            db_session.commit = AsyncMock()
+
+            await process_bot_pair(monitor, db_session, bot, "ETH-BTC")
+
+        monitor.exchange.get_ticker.assert_not_awaited()
+
+    @pytest.mark.asyncio
     async def test_uses_cycle_preloaded_market_data(self, db_session):
         """When the monitor has a cycle snapshot, pair processing reuses it."""
         monitor = _make_monitor()
