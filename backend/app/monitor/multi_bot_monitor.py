@@ -147,6 +147,10 @@ class MultiBotMonitor(CandleCacheMixin, ScannablePairsMixin, BotRunnerMixin):
         # Shared across all bots monitoring the same product_id:granularity
         # TTL is per-timeframe (e.g., 15-min candles cached for 15 minutes)
         self._candle_cache: Dict[str, tuple] = {}  # product_id:granularity -> (timestamp, candles, lookback)
+        # Short-lived negative cache for empty candle responses. This keeps
+        # dead markets from being re-queried every cycle while still retrying
+        # soon if candles start appearing again.
+        self._empty_candle_cache: Dict[str, float] = {}
         # Per-key fetch locks: concurrent cache misses for the same key share
         # one exchange call (request coalescing) instead of fanning out
         # identical API requests — pairs are processed concurrently.
@@ -196,6 +200,14 @@ class MultiBotMonitor(CandleCacheMixin, ScannablePairsMixin, BotRunnerMixin):
             del self._candle_cache[k]
             self._candle_fetch_locks.pop(k, None)
 
+        now_monotonic = time.monotonic()
+        stale_empty_candles = [
+            k for k, expiry in self._empty_candle_cache.items()
+            if now_monotonic >= expiry
+        ]
+        for k in stale_empty_candles:
+            del self._empty_candle_cache[k]
+
         # Previous indicators — remove entries for bots not in _bot_next_check
         active_bot_ids = set(self._bot_next_check.keys())
         stale_indicators = [
@@ -232,6 +244,8 @@ class MultiBotMonitor(CandleCacheMixin, ScannablePairsMixin, BotRunnerMixin):
         return {
             "candles_evicted": len(stale_candles),
             "candles_remaining": len(self._candle_cache),
+            "empty_candles_evicted": len(stale_empty_candles),
+            "empty_candles_remaining": len(self._empty_candle_cache),
             "indicators_evicted": len(stale_indicators),
             "indicators_remaining": len(self._previous_indicators_cache),
             "pair_cursors_evicted": len(stale_pair_cursors),
@@ -250,6 +264,7 @@ class MultiBotMonitor(CandleCacheMixin, ScannablePairsMixin, BotRunnerMixin):
             "pair_scans_deferred": 0,
             "pair_scans_open_position": 0,
             "candle_cache_hits": 0,
+            "candle_cache_empty_hits": 0,
             "candle_cache_slice_hits": 0,
             "candle_cache_misses": 0,
             "candle_cache_fresh_fetches": 0,
@@ -280,6 +295,7 @@ class MultiBotMonitor(CandleCacheMixin, ScannablePairsMixin, BotRunnerMixin):
         self,
         *,
         hit: bool | None = None,
+        empty_hit: bool = False,
         slice_hit: bool = False,
         fresh_fetch: bool = False,
     ) -> None:
@@ -290,6 +306,8 @@ class MultiBotMonitor(CandleCacheMixin, ScannablePairsMixin, BotRunnerMixin):
             stats["candle_cache_hits"] += 1
         elif hit is False:
             stats["candle_cache_misses"] += 1
+        if empty_hit:
+            stats["candle_cache_empty_hits"] += 1
         if slice_hit:
             stats["candle_cache_slice_hits"] += 1
         if fresh_fetch:
@@ -309,7 +327,7 @@ class MultiBotMonitor(CandleCacheMixin, ScannablePairsMixin, BotRunnerMixin):
         logger.info(
             "  📊 Cycle summary: bots=%s/%s scanned, pairs=%s requested -> %s processed"
             " (%s open-position, %s deferred), candle cache=%s hits / %s misses"
-            " / %s fresh fills / %s slice reuses",
+            " / %s empty hits / %s fresh fills / %s slice reuses",
             bots_processed,
             stats.get("bots_due", 0),
             stats.get("pair_scans_requested", 0),
@@ -318,6 +336,7 @@ class MultiBotMonitor(CandleCacheMixin, ScannablePairsMixin, BotRunnerMixin):
             stats.get("pair_scans_deferred", 0),
             stats.get("candle_cache_hits", 0),
             stats.get("candle_cache_misses", 0),
+            stats.get("candle_cache_empty_hits", 0),
             stats.get("candle_cache_fresh_fetches", 0),
             stats.get("candle_cache_slice_hits", 0),
         )
@@ -836,6 +855,18 @@ class MultiBotMonitor(CandleCacheMixin, ScannablePairsMixin, BotRunnerMixin):
             logger.debug(
                 f"Pruned {len(stale_candle_keys)} stale "
                 "entries from candle cache"
+            )
+
+        stale_empty_candle_keys = [
+            k for k in self._empty_candle_cache
+            if k.split(":", 1)[0] not in all_active_pairs
+        ]
+        for k in stale_empty_candle_keys:
+            del self._empty_candle_cache[k]
+        if stale_empty_candle_keys:
+            logger.debug(
+                f"Pruned {len(stale_empty_candle_keys)} stale "
+                "entries from empty candle cache"
             )
 
     def start(self):
