@@ -5,6 +5,11 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.33.43] - 2026-07-12
+
+### Changed
+- **Empty candle logs now spell out why a pair came back blank.** Coinbase candle fetches now distinguish between unsupported/delisted 404s and valid 200 responses that simply had no candles in the requested window, and the public fallback path mirrors the same reason tags.
+
 ## [v3.33.42] - 2026-07-11
 
 ### Fixed
