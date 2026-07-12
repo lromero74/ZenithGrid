@@ -478,6 +478,36 @@ class TestBatchMarketDataConcurrency:
         assert max_active <= _CANDLE_FETCH_CONCURRENCY
 
     @pytest.mark.asyncio
+    async def test_cycle_market_data_cache_short_circuits_exchange_fetches(self):
+        from app.monitor.batch_analyzer import _fetch_batch_market_data
+
+        monitor = _make_monitor()
+        candles = [
+            {"open": 0.05, "high": 0.052, "low": 0.049, "close": 0.051, "volume": 100}
+        ] * 50
+        monitor._cycle_market_data_cache = {
+            "ETH-BTC": {
+                "current_price": 0.051,
+                "candles": candles,
+                "candles_by_timeframe": {
+                    "FIVE_MINUTE": candles,
+                    "ONE_MINUTE": candles,
+                },
+            }
+        }
+        monitor.get_candles_cached = AsyncMock(side_effect=AssertionError("should use cycle cache"))
+
+        pairs_data, failed_pairs, successful = await _fetch_batch_market_data(
+            monitor, ["ETH-BTC"], [],
+        )
+
+        assert "ETH-BTC" in pairs_data
+        assert pairs_data["ETH-BTC"]["current_price"] == 0.051
+        assert failed_pairs == {}
+        assert successful == set()
+        monitor.get_candles_cached.assert_not_awaited()
+
+    @pytest.mark.asyncio
     async def test_fetch_failure_still_marks_open_position_pair_failed(self):
         """A timeframe fetch error inside the concurrent gather still routes a
         pair with an open position to failed_pairs instead of crashing the
