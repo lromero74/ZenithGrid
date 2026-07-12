@@ -19,7 +19,9 @@ APP_DIR = Path(__file__).resolve().parents[1] / "app"
 # non-exempt module is strategies/indicator_based.py at 1096 (deliberately
 # unsplit — single cohesive class). Ratchet further as decomposition lands.
 MAX_FILE_LINES = 1130
-MAX_FUNCTION_LINES = 300
+# Ratcheted from 300 after release 3 decomposed the god functions; current
+# worst is ai_spot_opinion.evaluate at 205. Ratchet down, never up.
+MAX_FUNCTION_LINES = 220
 
 # Pure-data modules (tables/constants, no logic) — exempt from the file cap.
 # Currently empty: every app module fits the cap. Add entries sparingly.

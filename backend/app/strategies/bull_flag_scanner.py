@@ -253,147 +253,25 @@ def detect_bull_flag_pattern(
         if first_ts > last_ts:
             candles = list(reversed(candles))
 
-    # Helper to get candle values
-    def get_ohlc(candle):
-        if isinstance(candle, dict):
-            return (
-                float(candle.get("open", 0)),
-                float(candle.get("high", 0)),
-                float(candle.get("low", 0)),
-                float(candle.get("close", 0))
-            )
-        else:
-            # List format: [timestamp, low, high, open, close, volume]
-            return (float(candle[3]), float(candle[2]), float(candle[1]), float(candle[4]))
-
-    def get_volume(candle):
-        """Extract volume from candle (dict or list format)."""
-        if isinstance(candle, dict):
-            return float(candle.get("volume", 0))
-        else:
-            # List format: [timestamp, low, high, open, close, volume]
-            return float(candle[5]) if len(candle) > 5 else 0
-
-    def is_green(candle):
-        open_price, _, _, close_price = get_ohlc(candle)
-        return close_price > open_price
-
-    def is_red(candle):
-        open_price, _, _, close_price = get_ohlc(candle)
-        return close_price < open_price
-
-    # Start from most recent candle and work backwards
-    n = len(candles)
-
     # Step 1: Look for CONFIRMATION candle (most recent green candle)
-    confirmation_idx = None
-    for i in range(n - 1, -1, -1):
-        if is_green(candles[i]):
-            confirmation_idx = i
-            break
+    confirmation, reject = _find_confirmation(candles, min_pullback_candles, min_pole_candles)
+    if reject:
+        return (None, reject)
+    confirmation_idx, confirmation_candle, entry_price = confirmation
 
-    if confirmation_idx is None:
-        return (None, "No green confirmation candle found in recent history")
-    if confirmation_idx < min_pullback_candles + min_pole_candles:
-        min_before = min_pullback_candles + min_pole_candles
-        return (
-            None,
-            f"Confirmation at idx {confirmation_idx} too early,"
-            f" need {min_before} candles before it"
-        )
-
-    confirmation_candle = candles[confirmation_idx]
-    _, _, _, entry_price = get_ohlc(confirmation_candle)
-
-    # Step 2: Find FLAG (pullback) - red candles within a window before confirmation
-    # More flexible: allows for dojis or small green bounces within the pullback zone
-    pullback_window_start = confirmation_idx - 1
-    pullback_window_end = max(0, confirmation_idx - max_pullback_candles - 2)  # Extra buffer for flexibility
-
-    red_count = 0
-    pullback_low = float("inf")
-    pullback_high = 0.0
-    pullback_total_volume = 0.0  # Track sell/red volume during pullback
-    candles_in_pullback = 0
-    first_red_idx = None
-    last_red_idx = None
-
-    # Scan backwards through the pullback window
-    for i in range(pullback_window_start, pullback_window_end - 1, -1):
-        candle = candles[i]
-        open_price, high, low, close_price = get_ohlc(candle)
-
-        if is_red(candle):
-            red_count += 1
-            pullback_total_volume += get_volume(candle)
-            pullback_low = min(pullback_low, low)
-            pullback_high = max(pullback_high, high)
-            if first_red_idx is None:
-                first_red_idx = i
-            last_red_idx = i
-        else:
-            # Allow non-red candles within the pullback if we've found red ones
-            # But also track their range as part of pullback zone
-            if first_red_idx is not None:
-                pullback_low = min(pullback_low, low)
-                pullback_high = max(pullback_high, high)
-
-        candles_in_pullback += 1
-
-        # Stop if we've found enough red candles and hit a clearly bullish candle
-        # (strong green that's not just a small bounce)
-        if red_count >= min_pullback_candles:
-            # Check if this is a strong reversal (pole-like) candle
-            if is_green(candle):
-                gain_pct = ((close_price - open_price) / open_price * 100) if open_price > 0 else 0
-                if gain_pct > 1.0:  # Strong green candle, likely start of pole
-                    break
-
-    if red_count < min_pullback_candles:
-        return (None, f"Insufficient pullback: {red_count} red candles < {min_pullback_candles} min")
-
-    # Check total pullback window isn't too long
-    if first_red_idx is not None and last_red_idx is not None:
-        pullback_span = first_red_idx - last_red_idx + 1
-        if pullback_span > max_pullback_candles:
-            return (None, f"Pullback too spread out: {pullback_span} candle span > {max_pullback_candles} max")
-
-    pullback_end_idx = last_red_idx - 1 if last_red_idx is not None else pullback_window_start - red_count
-    pullback_avg_volume = pullback_total_volume / red_count if red_count > 0 else 0
+    # Step 2: Find FLAG (pullback) - red candles before confirmation
+    flag, reject = _find_pullback(
+        candles, confirmation_idx, min_pullback_candles, max_pullback_candles
+    )
+    if reject:
+        return (None, reject)
+    red_count, pullback_low, pullback_end_idx, pullback_avg_volume = flag
 
     # Step 3: Find POLE before pullback
-    pole_end_idx = pullback_end_idx
-    pole_high = 0.0
-    pole_low = float("inf")
-    pole_candle_count = 0
-    pole_total_volume = 0.0  # Track buy/green volume during pole
-
-    for i in range(pole_end_idx, -1, -1):
-        candle = candles[i]
-        _, high, low, close_price = get_ohlc(candle)
-
-        # Pole should be upward trending
-        if is_green(candle) or (i > 0 and close_price > get_ohlc(candles[i - 1])[3]):
-            pole_high = max(pole_high, high)
-            pole_low = min(pole_low, low)
-            pole_candle_count += 1
-            pole_total_volume += get_volume(candle)  # Accumulate buy volume
-        else:
-            # End of pole trend
-            break
-
-    if pole_candle_count < min_pole_candles:
-        return (None, f"Insufficient pole: {pole_candle_count} candles < {min_pole_candles} min")
-
-    pole_avg_volume = pole_total_volume / pole_candle_count if pole_candle_count > 0 else 0
-
-    # Calculate pole gain
-    if pole_low <= 0:
-        return (None, "Invalid pole_low <= 0")
-    pole_gain_pct = ((pole_high - pole_low) / pole_low) * 100
-
-    if pole_gain_pct < min_pole_gain_pct:
-        return (None, f"Insufficient pole gain: {pole_gain_pct:.2f}% < {min_pole_gain_pct}% min")
+    pole, reject = _find_pole(candles, pullback_end_idx, min_pole_candles, min_pole_gain_pct)
+    if reject:
+        return (None, reject)
+    pole_high, pole_low, pole_gain_pct, pole_candle_count, pole_avg_volume = pole
 
     # Step 4: Validate retracement
     pole_range = pole_high - pole_low
@@ -460,6 +338,166 @@ def detect_bull_flag_pattern(
     )
 
     return (pattern, None)  # Success: pattern dict, no rejection reason
+
+
+def _get_ohlc(candle):
+    """Extract (open, high, low, close) from candle (dict or list format)."""
+    if isinstance(candle, dict):
+        return (
+            float(candle.get("open", 0)),
+            float(candle.get("high", 0)),
+            float(candle.get("low", 0)),
+            float(candle.get("close", 0))
+        )
+    else:
+        # List format: [timestamp, low, high, open, close, volume]
+        return (float(candle[3]), float(candle[2]), float(candle[1]), float(candle[4]))
+
+
+def _get_volume(candle):
+    """Extract volume from candle (dict or list format)."""
+    if isinstance(candle, dict):
+        return float(candle.get("volume", 0))
+    else:
+        # List format: [timestamp, low, high, open, close, volume]
+        return float(candle[5]) if len(candle) > 5 else 0
+
+
+def _is_green(candle):
+    open_price, _, _, close_price = _get_ohlc(candle)
+    return close_price > open_price
+
+
+def _is_red(candle):
+    open_price, _, _, close_price = _get_ohlc(candle)
+    return close_price < open_price
+
+
+def _find_confirmation(candles, min_pullback_candles, min_pole_candles):
+    """Step 1: most recent green candle with room for flag+pole before it.
+
+    Returns ((idx, candle, entry_price), None) or (None, rejection_reason).
+    """
+    n = len(candles)
+    confirmation_idx = None
+    for i in range(n - 1, -1, -1):
+        if _is_green(candles[i]):
+            confirmation_idx = i
+            break
+
+    if confirmation_idx is None:
+        return None, "No green confirmation candle found in recent history"
+    if confirmation_idx < min_pullback_candles + min_pole_candles:
+        min_before = min_pullback_candles + min_pole_candles
+        return None, (
+            f"Confirmation at idx {confirmation_idx} too early,"
+            f" need {min_before} candles before it"
+        )
+
+    confirmation_candle = candles[confirmation_idx]
+    _, _, _, entry_price = _get_ohlc(confirmation_candle)
+    return (confirmation_idx, confirmation_candle, entry_price), None
+
+
+def _find_pullback(candles, confirmation_idx, min_pullback_candles, max_pullback_candles):
+    """Step 2: red-candle pullback window before the confirmation candle.
+
+    More flexible: allows for dojis or small green bounces within the pullback
+    zone. Returns ((red_count, pullback_low, pullback_end_idx, avg_volume), None)
+    or (None, rejection_reason).
+    """
+    pullback_window_start = confirmation_idx - 1
+    pullback_window_end = max(0, confirmation_idx - max_pullback_candles - 2)  # Extra buffer for flexibility
+
+    red_count = 0
+    pullback_low = float("inf")
+    pullback_high = 0.0
+    pullback_total_volume = 0.0  # Track sell/red volume during pullback
+    first_red_idx = None
+    last_red_idx = None
+
+    # Scan backwards through the pullback window
+    for i in range(pullback_window_start, pullback_window_end - 1, -1):
+        candle = candles[i]
+        open_price, high, low, close_price = _get_ohlc(candle)
+
+        if _is_red(candle):
+            red_count += 1
+            pullback_total_volume += _get_volume(candle)
+            pullback_low = min(pullback_low, low)
+            pullback_high = max(pullback_high, high)
+            if first_red_idx is None:
+                first_red_idx = i
+            last_red_idx = i
+        else:
+            # Allow non-red candles within the pullback if we've found red ones
+            # But also track their range as part of pullback zone
+            if first_red_idx is not None:
+                pullback_low = min(pullback_low, low)
+                pullback_high = max(pullback_high, high)
+
+        # Stop if we've found enough red candles and hit a clearly bullish candle
+        # (strong green that's not just a small bounce)
+        if red_count >= min_pullback_candles:
+            # Check if this is a strong reversal (pole-like) candle
+            if _is_green(candle):
+                gain_pct = ((close_price - open_price) / open_price * 100) if open_price > 0 else 0
+                if gain_pct > 1.0:  # Strong green candle, likely start of pole
+                    break
+
+    if red_count < min_pullback_candles:
+        return None, f"Insufficient pullback: {red_count} red candles < {min_pullback_candles} min"
+
+    # Check total pullback window isn't too long
+    if first_red_idx is not None and last_red_idx is not None:
+        pullback_span = first_red_idx - last_red_idx + 1
+        if pullback_span > max_pullback_candles:
+            return None, f"Pullback too spread out: {pullback_span} candle span > {max_pullback_candles} max"
+
+    pullback_end_idx = last_red_idx - 1 if last_red_idx is not None else pullback_window_start - red_count
+    pullback_avg_volume = pullback_total_volume / red_count if red_count > 0 else 0
+    return (red_count, pullback_low, pullback_end_idx, pullback_avg_volume), None
+
+
+def _find_pole(candles, pullback_end_idx, min_pole_candles, min_pole_gain_pct):
+    """Step 3: upward-trending pole before the pullback.
+
+    Returns ((pole_high, pole_low, gain_pct, candle_count, avg_volume), None)
+    or (None, rejection_reason).
+    """
+    pole_high = 0.0
+    pole_low = float("inf")
+    pole_candle_count = 0
+    pole_total_volume = 0.0  # Track buy/green volume during pole
+
+    for i in range(pullback_end_idx, -1, -1):
+        candle = candles[i]
+        _, high, low, close_price = _get_ohlc(candle)
+
+        # Pole should be upward trending
+        if _is_green(candle) or (i > 0 and close_price > _get_ohlc(candles[i - 1])[3]):
+            pole_high = max(pole_high, high)
+            pole_low = min(pole_low, low)
+            pole_candle_count += 1
+            pole_total_volume += _get_volume(candle)  # Accumulate buy volume
+        else:
+            # End of pole trend
+            break
+
+    if pole_candle_count < min_pole_candles:
+        return None, f"Insufficient pole: {pole_candle_count} candles < {min_pole_candles} min"
+
+    pole_avg_volume = pole_total_volume / pole_candle_count if pole_candle_count > 0 else 0
+
+    # Calculate pole gain
+    if pole_low <= 0:
+        return None, "Invalid pole_low <= 0"
+    pole_gain_pct = ((pole_high - pole_low) / pole_low) * 100
+
+    if pole_gain_pct < min_pole_gain_pct:
+        return None, f"Insufficient pole gain: {pole_gain_pct:.2f}% < {min_pole_gain_pct}% min"
+
+    return (pole_high, pole_low, pole_gain_pct, pole_candle_count, pole_avg_volume), None
 
 
 def _get_candle_timestamp(candle: Any) -> int:
@@ -546,8 +584,6 @@ async def scan_for_bull_flag_opportunities(
     Returns:
         List of opportunities with product_id and pattern data
     """
-    opportunities = []
-
     # Get tradeable coins from allowed categories (scoped to user)
     product_ids = await get_tradeable_usd_coins(db, user_id=user_id)
     if not product_ids:
@@ -571,9 +607,29 @@ async def scan_for_bull_flag_opportunities(
 
     logger.info(f"Scanning {len(product_ids)} USD coins for bull flag patterns (batch_size={batch_size})...")
 
-    # ============================================================
-    # PHASE 1: Parallel volume checks
-    # ============================================================
+    volume_passed = await _scan_phase1_volume(
+        db, exchange_client, product_ids, volume_multiplier,
+        batch_size, batch_delay, bot_id,
+    )
+    if not volume_passed:
+        return []
+
+    return await _scan_phase2_patterns(
+        db, exchange_client, config, volume_passed, timeframe,
+        batch_size, batch_delay, bot_id,
+    )
+
+
+async def _scan_phase1_volume(
+    db: AsyncSession,
+    exchange_client: Any,
+    product_ids: List[str],
+    volume_multiplier: float,
+    batch_size: int,
+    batch_delay: float,
+    bot_id: Optional[int],
+) -> List[Dict[str, Any]]:
+    """Phase 1: batched parallel volume-spike checks across all candidates."""
     async def check_volume(product_id: str) -> Optional[Dict[str, Any]]:
         """Check volume for a single coin. Returns data if spike detected."""
         try:
@@ -624,9 +680,6 @@ async def scan_for_bull_flag_opportunities(
 
     logger.info(f"Phase 1 complete: {len(volume_passed)} of {len(product_ids)} coins passed volume check")
 
-    if not volume_passed:
-        return []
-
     # Log volume spike passes
     for vp in volume_passed:
         if bot_id:
@@ -646,9 +699,21 @@ async def scan_for_bull_flag_opportunities(
                 volume_ratio=vp["vol_ratio"],
             )
 
-    # ============================================================
-    # PHASE 2: Parallel pattern checks (only for volume-passed coins)
-    # ============================================================
+    return volume_passed
+
+
+async def _scan_phase2_patterns(
+    db: AsyncSession,
+    exchange_client: Any,
+    config: Dict[str, Any],
+    volume_passed: List[Dict[str, Any]],
+    timeframe: str,
+    batch_size: int,
+    batch_delay: float,
+    bot_id: Optional[int],
+) -> List[Dict[str, Any]]:
+    """Phase 2: batched parallel pattern checks for volume-passed coins."""
+    opportunities: List[Dict[str, Any]] = []
     granularity_minutes = {
         "ONE_MINUTE": 1, "FIVE_MINUTE": 5, "FIFTEEN_MINUTE": 15,
         "THIRTY_MINUTE": 30, "ONE_HOUR": 60, "TWO_HOUR": 120,
