@@ -181,6 +181,7 @@ class MultiBotMonitor(CandleCacheMixin, ScannablePairsMixin, BotRunnerMixin):
 
         # Per-cycle observability for scan fairness and candle cache behavior.
         self._monitor_cycle_metrics: Dict[str, int] = self._empty_monitor_cycle_metrics()
+        self._monitor_cycle_unique_pairs_seen: set[str] = set()
         self._last_monitor_cycle_summary: Dict[str, Any] = {}
         self._last_monitor_cycle_finished_at: Optional[str] = None
         # Per-cycle snapshot of prefetched candle bundles keyed by product_id.
@@ -305,6 +306,7 @@ class MultiBotMonitor(CandleCacheMixin, ScannablePairsMixin, BotRunnerMixin):
     def _reset_monitor_cycle_metrics(self, bots_due: int) -> None:
         self._monitor_cycle_metrics = self._empty_monitor_cycle_metrics()
         self._monitor_cycle_metrics["bots_due"] = max(0, bots_due)
+        self._monitor_cycle_unique_pairs_seen = set()
 
     def _record_monitor_cycle_metrics(
         self,
@@ -313,6 +315,7 @@ class MultiBotMonitor(CandleCacheMixin, ScannablePairsMixin, BotRunnerMixin):
         pairs_processed: int,
         pairs_deferred: int,
         open_position_pairs: int,
+        pair_ids: Optional[List[str]] = None,
     ) -> None:
         stats = getattr(self, "_monitor_cycle_metrics", None)
         if not isinstance(stats, dict):
@@ -322,6 +325,8 @@ class MultiBotMonitor(CandleCacheMixin, ScannablePairsMixin, BotRunnerMixin):
         stats["pair_scans_processed"] += max(0, pairs_processed)
         stats["pair_scans_deferred"] += max(0, pairs_deferred)
         stats["pair_scans_open_position"] += max(0, open_position_pairs)
+        if pair_ids:
+            self._monitor_cycle_unique_pairs_seen.update(p for p in pair_ids if p)
 
     def _record_monitor_cycle_candle_cache(
         self,
@@ -353,24 +358,30 @@ class MultiBotMonitor(CandleCacheMixin, ScannablePairsMixin, BotRunnerMixin):
         self._last_monitor_cycle_summary = {
             **stats,
             "bots_processed": max(0, bots_processed),
+            "unique_pairs_seen": len(getattr(self, "_monitor_cycle_unique_pairs_seen", set())),
+            "empty_candles_remaining": len(self._empty_candle_cache),
+            "pair_quality_tracked": len(self._pair_quality_cache),
             "finished_at": finished_at,
         }
         self._last_monitor_cycle_finished_at = finished_at
         logger.info(
             "  📊 Cycle summary: bots=%s/%s scanned, pairs=%s requested -> %s processed"
-            " (%s open-position, %s deferred), candle cache=%s hits / %s misses"
-            " / %s empty hits / %s fresh fills / %s slice reuses",
+            " (%s open-position, %s deferred, %s unique), candle cache=%s hits / %s misses"
+            " / %s empty hits / %s fresh fills / %s slice reuses, empty-candle cache=%s, pair-quality=%s",
             bots_processed,
             stats.get("bots_due", 0),
             stats.get("pair_scans_requested", 0),
             stats.get("pair_scans_processed", 0),
             stats.get("pair_scans_open_position", 0),
             stats.get("pair_scans_deferred", 0),
+            len(getattr(self, "_monitor_cycle_unique_pairs_seen", set())),
             stats.get("candle_cache_hits", 0),
             stats.get("candle_cache_misses", 0),
             stats.get("candle_cache_empty_hits", 0),
             stats.get("candle_cache_fresh_fetches", 0),
             stats.get("candle_cache_slice_hits", 0),
+            len(self._empty_candle_cache),
+            len(self._pair_quality_cache),
         )
 
     async def get_exchange_for_bot(self, db: AsyncSession, bot: Bot) -> Optional[ExchangeClient]:
@@ -975,6 +986,7 @@ class MultiBotMonitor(CandleCacheMixin, ScannablePairsMixin, BotRunnerMixin):
                     "cycle_metrics": dict(getattr(self, "_monitor_cycle_metrics", {}) or {}),
                     "last_cycle_summary": dict(getattr(self, "_last_monitor_cycle_summary", {}) or {}),
                     "last_cycle_finished_at": self._last_monitor_cycle_finished_at,
+                    "empty_candles_remaining": len(self._empty_candle_cache),
                     "pair_quality_tracked": len(self._pair_quality_cache),
                     "bots": [
                         {

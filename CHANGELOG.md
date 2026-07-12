@@ -5,6 +5,11 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.33.45] - 2026-07-12
+
+### Changed
+- **Monitor cycle summaries now show scan breadth and cache pressure at a glance.** The live summary now reports unique pairs seen in the cycle, plus the current empty-candle and pair-quality cache sizes so we can tell whether the scanner is spreading out or getting stuck on thin markets.
+
 ## [v3.33.44] - 2026-07-12
 
 ### Changed
