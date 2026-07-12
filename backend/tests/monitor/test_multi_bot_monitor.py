@@ -108,6 +108,7 @@ class TestMultiBotMonitorInit:
         assert monitor.running is False
         assert monitor.task is None
         assert monitor._candle_cache == {}
+        assert monitor._empty_candle_cache == {}
         assert monitor._cycle_market_data_cache == {}
         assert monitor._exchange_cache == {}
 
@@ -523,21 +524,27 @@ class TestGetCandlesCached:
         assert result == new_candles
 
     @pytest.mark.asyncio
-    async def test_empty_candle_response_is_not_cached_as_fresh(self):
-        """A transient empty candle response must not suppress later monitor checks."""
+    async def test_empty_candle_response_is_briefly_suppressed_then_refetched(self):
+        """An empty candle response should suppress immediate retries, then refresh soon."""
         exchange = _make_exchange()
         monitor = MultiBotMonitor(exchange=exchange)
         new_candles = [{"open": 1, "high": 2, "low": 0.5, "close": 2, "volume": 50}]
         exchange.get_candles = AsyncMock(side_effect=[[], new_candles])
 
+        monotonic = MagicMock(side_effect=[100.0, 100.0, 121.0])
+
         with patch("app.monitor.candle_cache.fill_candle_gaps", return_value=new_candles), \
-             patch("app.monitor.candle_cache.timeframe_to_seconds", return_value=300):
+             patch("app.monitor.candle_cache.timeframe_to_seconds", return_value=300), \
+             patch("app.monitor.candle_cache.time.monotonic", monotonic):
             first = await monitor.get_candles_cached("ETH-BTC", "FIVE_MINUTE", 100)
             second = await monitor.get_candles_cached("ETH-BTC", "FIVE_MINUTE", 100)
+            third = await monitor.get_candles_cached("ETH-BTC", "FIVE_MINUTE", 100)
 
         assert first == []
-        assert second == new_candles
+        assert second == []
+        assert third == new_candles
         assert exchange.get_candles.await_count == 2
+        assert monitor._empty_candle_cache == {}
 
     @pytest.mark.asyncio
     async def test_synthetic_timeframe_aggregates(self):
@@ -1223,10 +1230,15 @@ class TestCleanupCaches:
         monitor._candle_cache["ETH-BTC:FIVE_MINUTE"] = (now, [{"close": 1}], 100)
         # Old entry: should evict (TTL is CANDLE_CACHE_DEFAULT_TTL; use huge age)
         monitor._candle_cache["BTC-USD:ONE_HOUR"] = (now - 10_000_000, [{"close": 2}], 100)
+        monitor._empty_candle_cache["ETH-BTC:FIVE_MINUTE"] = 101.0
+        monitor._empty_candle_cache["BTC-USD:ONE_HOUR"] = 0.0
 
-        result = monitor.cleanup_caches()
+        with patch("app.monitor.multi_bot_monitor.time.monotonic", return_value=100.0):
+            result = monitor.cleanup_caches()
         assert result["candles_evicted"] >= 1
+        assert result["empty_candles_evicted"] >= 1
         assert "ETH-BTC:FIVE_MINUTE" in monitor._candle_cache
+        assert "ETH-BTC:FIVE_MINUTE" in monitor._empty_candle_cache
 
     def test_cleanup_evicts_stale_indicators(self):
         monitor = MultiBotMonitor()
@@ -1245,6 +1257,7 @@ class TestCleanupCaches:
         monitor = MultiBotMonitor()
         result = monitor.cleanup_caches()
         assert "candles_remaining" in result
+        assert "empty_candles_remaining" in result
         assert "indicators_remaining" in result
         assert "exchange_remaining" in result
         assert "bot_next_check" in result

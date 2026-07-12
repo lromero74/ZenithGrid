@@ -5,6 +5,11 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.33.42] - 2026-07-11
+
+### Fixed
+- **Empty candle responses now get a short negative cache instead of being retried every cycle.** Dead or illiquid pair/timeframe combinations stop burning exchange calls back-to-back, but the cache expires quickly so we still retry soon if candles start appearing again.
+
 ## [v3.33.41] - 2026-07-11
 
 ### Changed

@@ -1675,7 +1675,9 @@
     "classes": {
       "CandleCacheMixin": [
         "_cached_candles_if_fresh",
+        "_empty_candle_response_is_fresh",
         "_fetch_candles",
+        "_record_empty_candle_response",
         "get_candles_cached"
       ]
     },
@@ -3050,6 +3052,13 @@
   "backend/app/services/exchange_service.py": {
     "classes": {},
     "functions": [
+      "_build_bybit_client",
+      "_build_cex_client",
+      "_build_coinbase_client",
+      "_build_dex_client",
+      "_build_mt5_client",
+      "_build_paper_client",
+      "_wrap_prop_guard",
       "clear_exchange_client_cache",
       "create_or_update_cex_account",
       "get_coinbase_for_account",
@@ -4331,6 +4340,7 @@
       "mid_price",
       "passive_limit_price",
       "resolve_execution_type",
+      "strategy_needs_live_spread",
       "ticker_spread_pct"
     ]
   },
