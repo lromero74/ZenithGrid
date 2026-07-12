@@ -151,6 +151,10 @@ class MultiBotMonitor(CandleCacheMixin, ScannablePairsMixin, BotRunnerMixin):
         # dead markets from being re-queried every cycle while still retrying
         # soon if candles start appearing again.
         self._empty_candle_cache: Dict[str, float] = {}
+        # Lightweight live pair-quality score keyed by product_id. Higher
+        # scores mean the pair has been producing more empty candle windows
+        # recently, so the fair slice can deprioritize it.
+        self._pair_quality_cache: Dict[str, Dict[str, Any]] = {}
         # Per-key fetch locks: concurrent cache misses for the same key share
         # one exchange call (request coalescing) instead of fanning out
         # identical API requests — pairs are processed concurrently.
@@ -246,6 +250,7 @@ class MultiBotMonitor(CandleCacheMixin, ScannablePairsMixin, BotRunnerMixin):
             "candles_remaining": len(self._candle_cache),
             "empty_candles_evicted": len(stale_empty_candles),
             "empty_candles_remaining": len(self._empty_candle_cache),
+            "pair_quality_remaining": len(self._pair_quality_cache),
             "indicators_evicted": len(stale_indicators),
             "indicators_remaining": len(self._previous_indicators_cache),
             "pair_cursors_evicted": len(stale_pair_cursors),
@@ -269,6 +274,33 @@ class MultiBotMonitor(CandleCacheMixin, ScannablePairsMixin, BotRunnerMixin):
             "candle_cache_misses": 0,
             "candle_cache_fresh_fetches": 0,
         }
+
+    def _record_pair_quality(self, product_id: str, *, empty: bool, granularity: Optional[str] = None) -> None:
+        """Update the live pair-quality score for a product.
+
+        Higher scores mean the product has been returning more empty candle
+        windows recently, so it should be scanned later within the fair slice.
+        """
+        stats = self._pair_quality_cache.get(product_id)
+        if stats is None:
+            stats = {
+                "score": 0.0,
+                "empty_hits": 0,
+                "successful_hits": 0,
+                "last_granularity": None,
+                "last_updated_at": None,
+            }
+        score = float(stats.get("score", 0.0) or 0.0)
+        observed = 1.0 if empty else 0.0
+        score = (score * 0.8) + (observed * 0.2)
+        stats["score"] = min(1.0, max(0.0, score))
+        stats["last_granularity"] = granularity
+        stats["last_updated_at"] = utcnow().isoformat()
+        if empty:
+            stats["empty_hits"] = int(stats.get("empty_hits", 0) or 0) + 1
+        else:
+            stats["successful_hits"] = int(stats.get("successful_hits", 0) or 0) + 1
+        self._pair_quality_cache[product_id] = stats
 
     def _reset_monitor_cycle_metrics(self, bots_due: int) -> None:
         self._monitor_cycle_metrics = self._empty_monitor_cycle_metrics()
@@ -869,6 +901,18 @@ class MultiBotMonitor(CandleCacheMixin, ScannablePairsMixin, BotRunnerMixin):
                 "entries from empty candle cache"
             )
 
+        stale_pair_quality_keys = [
+            product_id for product_id in self._pair_quality_cache
+            if product_id not in all_active_pairs
+        ]
+        for product_id in stale_pair_quality_keys:
+            del self._pair_quality_cache[product_id]
+        if stale_pair_quality_keys:
+            logger.debug(
+                f"Pruned {len(stale_pair_quality_keys)} stale "
+                "entries from pair quality cache"
+            )
+
     def start(self):
         """Start the monitoring task (synchronous - for backward compatibility)"""
         if not self.running:
@@ -931,6 +975,7 @@ class MultiBotMonitor(CandleCacheMixin, ScannablePairsMixin, BotRunnerMixin):
                     "cycle_metrics": dict(getattr(self, "_monitor_cycle_metrics", {}) or {}),
                     "last_cycle_summary": dict(getattr(self, "_last_monitor_cycle_summary", {}) or {}),
                     "last_cycle_finished_at": self._last_monitor_cycle_finished_at,
+                    "pair_quality_tracked": len(self._pair_quality_cache),
                     "bots": [
                         {
                             "id": bot.id,

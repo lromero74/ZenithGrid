@@ -109,6 +109,7 @@ class TestMultiBotMonitorInit:
         assert monitor.task is None
         assert monitor._candle_cache == {}
         assert monitor._empty_candle_cache == {}
+        assert monitor._pair_quality_cache == {}
         assert monitor._cycle_market_data_cache == {}
         assert monitor._exchange_cache == {}
 
@@ -208,6 +209,24 @@ class TestPairSlicing:
         assert len(result) == 7
         assert meta["open_position_pairs"] == 2
         assert meta["new_pairs_processed"] == 5
+
+    def test_slice_new_entry_pairs_prioritizes_healthier_pairs(self):
+        monitor = MultiBotMonitor()
+        pairs = ["THIN-USD", "HEALTHY-USD", "MID-USD"]
+        monitor._pair_quality_cache["THIN-USD"] = {"score": 0.9}
+        monitor._pair_quality_cache["HEALTHY-USD"] = {"score": 0.1}
+        monitor._pair_quality_cache["MID-USD"] = {"score": 0.4}
+
+        result, meta = monitor._slice_new_entry_pairs(
+            bot_id=47,
+            trading_pairs=pairs,
+            pairs_with_positions=set(),
+            max_new_pairs=2,
+        )
+
+        assert result == ["HEALTHY-USD", "MID-USD"]
+        assert meta["new_pairs_total"] == 3
+        assert meta["new_pairs_processed"] == 2
 
     def test_apply_fair_pair_slice_records_cycle_metrics(self):
         monitor = MultiBotMonitor()
@@ -545,6 +564,9 @@ class TestGetCandlesCached:
         assert third == new_candles
         assert exchange.get_candles.await_count == 2
         assert monitor._empty_candle_cache == {}
+        assert monitor._pair_quality_cache["ETH-BTC"]["empty_hits"] == 1
+        assert monitor._pair_quality_cache["ETH-BTC"]["successful_hits"] == 1
+        assert monitor._pair_quality_cache["ETH-BTC"]["score"] == pytest.approx(0.16)
 
     @pytest.mark.asyncio
     async def test_synthetic_timeframe_aggregates(self):
