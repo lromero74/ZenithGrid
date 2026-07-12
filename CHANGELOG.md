@@ -5,6 +5,11 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.33.46] - 2026-07-12
+
+### Changed
+- **Exchange-client construction decomposed for maintainability — no behavior change.** The 213-line account-to-exchange-client resolver is now a small orchestrator dispatching to focused per-exchange builders (Coinbase, ByBit, MT5 bridge, DEX wallet, paper trading) plus a separate prop-firm guard wrapper. Credential decryption lives in exactly one place per exchange; caching and account scoping are unchanged. Completes the trading-path god-function cleanup (size-control pass 2, release 2).
+
 ## [v3.33.45] - 2026-07-12
 
 ### Changed
