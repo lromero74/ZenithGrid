@@ -13,6 +13,7 @@ from app.trading_engine.execution_mode import (
     POST_ONLY_LIMIT,
     passive_limit_price,
     resolve_execution_type,
+    strategy_needs_live_spread,
 )
 
 
@@ -98,3 +99,29 @@ class TestTickerSpreadPct:
     def test_missing_data_returns_none(self):
         from app.trading_engine.execution_mode import ticker_spread_pct
         assert ticker_spread_pct({"best_bid": "0", "best_ask": "101"}) is None
+
+
+class TestStrategyNeedsLiveSpread:
+    """strategy_needs_live_spread() — avoid needless live ticker fetches."""
+
+    def test_market_making_strategies_always_need_spread(self):
+        assert strategy_needs_live_spread("market_making", None) is True
+        assert strategy_needs_live_spread("spatial_arbitrage", {}) is True
+
+    def test_spread_condition_in_config_triggers_live_spread(self):
+        config = {
+            "base_order_conditions": [
+                {"type": "rsi", "timeframe": "FIVE_MINUTE"},
+                {"type": "spread_pct", "operator": "less_than", "value": 1.0},
+            ]
+        }
+        assert strategy_needs_live_spread("macd_dca", config) is True
+
+    def test_plain_candle_strategy_does_not_need_spread(self):
+        config = {
+            "base_order_conditions": [
+                {"type": "rsi", "timeframe": "FIVE_MINUTE"},
+            ],
+            "take_profit_conditions": [],
+        }
+        assert strategy_needs_live_spread("macd_dca", config) is False

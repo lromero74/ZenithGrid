@@ -19,7 +19,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Bot, Position
-from app.trading_engine.execution_mode import ticker_spread_pct
+from app.trading_engine.execution_mode import strategy_needs_live_spread, ticker_spread_pct
 from app.services.indicator_log_service import log_indicator_evaluation
 from app.services.pnl_service import calculate_profit
 from app.strategies import StrategyRegistry
@@ -284,12 +284,13 @@ async def _analyze_signal(
     cache_key = (bot.id, product_id)
     previous_indicators_from_cache = monitor._previous_indicators_cache.get(cache_key)
 
-    # Fetch live spread for spread_pct condition evaluation
+    # Fetch live spread only when this strategy/config can actually use it.
     spread_pct = None
-    try:
-        spread_pct = ticker_spread_pct(await monitor.exchange.get_ticker(product_id))
-    except Exception:
-        logger.debug(f"Spread calc failed for {product_id} (enrichment skipped)", exc_info=True)
+    if strategy_needs_live_spread(bot.strategy_type, strategy_config):
+        try:
+            spread_pct = ticker_spread_pct(await monitor.exchange.get_ticker(product_id))
+        except Exception:
+            logger.debug(f"Spread calc failed for {product_id} (enrichment skipped)", exc_info=True)
 
     if skip_ai_analysis:
         if bot.strategy_type in ("conditional_dca", "indicator_based"):
