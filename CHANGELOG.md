@@ -5,6 +5,15 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.33.40] - 2026-07-11
+
+### Added
+- **Batch analysis now reuses the shared cycle candle snapshot.** RSI and MACD batch bots can now consume the same prefetched product candles that single-pair scans already use, so a warmed cycle does not keep re-querying Coinbase for the same market data.
+
+### Changed
+- **Fast 1m scanners now take a wider fair slice of fresh pairs.** The short-timeframe slice budget scales more aggressively with pair concurrency, which should let wide bots cover more candidates per cycle while still respecting the rate guardrails.
+- **Batch market-data fetches now short-circuit on preloaded snapshots before retrying exchange fetches.** That trims dead work out of the 120s pair budget and helps the scanner spend more time on actual analysis instead of duplicated candle I/O.
+
 ## [v3.33.39] - 2026-07-11
 
 ### Added

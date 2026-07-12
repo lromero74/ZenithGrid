@@ -306,7 +306,7 @@ def _apply_fair_pair_slice(runner, bot: Bot, trading_pairs, pairs_with_positions
         )
         pair_concurrency = max(1, getattr(runner, "_pair_concurrency", 1))
         if has_explicit_timeframes and any(tf in {"ONE_MINUTE", "THREE_MINUTE"} for tf in timeframes):
-            max_new_pairs = max(BOT_PAIR_SLICE_MAX, min(24, pair_concurrency * 4))
+            max_new_pairs = max(BOT_PAIR_SLICE_MAX, min(36, pair_concurrency * 6))
         elif has_explicit_timeframes and any(tf in {"FIVE_MINUTE", "TEN_MINUTE"} for tf in timeframes):
             max_new_pairs = max(BOT_PAIR_SLICE_MAX, min(18, pair_concurrency * 3))
         elif has_explicit_timeframes and bot_check_interval <= 900:
