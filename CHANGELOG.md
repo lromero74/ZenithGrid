@@ -5,6 +5,11 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.33.41] - 2026-07-11
+
+### Changed
+- **Pair analysis now skips live spread lookups unless a strategy can actually use them.** Candle-only bots no longer pay for an extra ticker call on every pair, which trims work from the 120s timeout path.
+
 ## [v3.33.40] - 2026-07-11
 
 ### Added

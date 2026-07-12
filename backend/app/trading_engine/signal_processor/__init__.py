@@ -11,7 +11,7 @@ from typing import Any, Dict, List, Optional
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.currency_utils import get_quote_currency
-from app.trading_engine.execution_mode import ticker_spread_pct
+from app.trading_engine.execution_mode import strategy_needs_live_spread, ticker_spread_pct
 from app.exchange_clients.base import ExchangeClient
 from app.models import Bot
 from app.strategies import TradingStrategy
@@ -124,12 +124,13 @@ async def process_signal(
         signal_data = pre_analyzed_signal
         logger.info(f"  Using pre-analyzed signal from batch mode (confidence: {signal_data.get('confidence')}%)")
     else:
-        # Fetch live spread for spread_pct condition evaluation
+        # Fetch live spread only when this strategy/config can actually use it.
         spread_pct = None
-        try:
-            spread_pct = ticker_spread_pct(await exchange.get_ticker(product_id))
-        except Exception:
-            logger.debug(f"Spread calc failed for {product_id} (enrichment skipped)", exc_info=True)
+        if strategy_needs_live_spread(bot.strategy_type, bot.strategy_config):
+            try:
+                spread_pct = ticker_spread_pct(await exchange.get_ticker(product_id))
+            except Exception:
+                logger.debug(f"Spread calc failed for {product_id} (enrichment skipped)", exc_info=True)
 
         signal_data = await strategy.analyze_signal(
             candles, current_price, position=position, action_context=action_context,
