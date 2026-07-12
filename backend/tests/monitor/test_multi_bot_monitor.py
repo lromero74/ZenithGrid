@@ -1348,6 +1348,9 @@ class TestGetStatus:
         monitor.running = True
         monitor._monitor_cycle_metrics["bots_due"] = 3
         monitor._monitor_cycle_metrics["pair_scans_requested"] = 42
+        monitor._empty_candle_cache["ETH-BTC:ONE_MINUTE"] = 123.0
+        monitor._pair_quality_cache["ETH-BTC"] = {"score": 0.6}
+        monitor._monitor_cycle_unique_pairs_seen.update({"ETH-BTC", "SOL-BTC"})
         monitor._last_monitor_cycle_summary = {
             "bots_due": 3,
             "bots_scanned": 2,
@@ -1359,6 +1362,9 @@ class TestGetStatus:
             "candle_cache_fresh_fetches": 2,
             "candle_cache_slice_hits": 7,
             "bots_processed": 2,
+            "unique_pairs_seen": 2,
+            "empty_candles_remaining": 1,
+            "pair_quality_tracked": 1,
             "finished_at": "2024-01-01T00:00:00Z",
         }
         monitor._last_monitor_cycle_finished_at = "2024-01-01T00:00:00Z"
@@ -1375,8 +1381,42 @@ class TestGetStatus:
         assert result["cycle_metrics"]["bots_due"] == 3
         assert result["cycle_metrics"]["pair_scans_requested"] == 42
         assert result["last_cycle_summary"]["pair_scans_processed"] == 18
+        assert result["last_cycle_summary"]["unique_pairs_seen"] == 2
+        assert result["last_cycle_summary"]["pair_quality_tracked"] == 1
+        assert result["last_cycle_summary"]["empty_candles_remaining"] == 1
         assert result["last_cycle_finished_at"] == "2024-01-01T00:00:00Z"
+        assert result["empty_candles_remaining"] == 1
+        assert result["pair_quality_tracked"] == 1
         assert any(b["name"] == "StatusBot" for b in result["bots"])
+
+    @pytest.mark.asyncio
+    async def test_log_cycle_summary_tracks_unique_pairs(self):
+        """Cycle summary should expose breadth via unique pair counts."""
+        monitor = MultiBotMonitor()
+        monitor._reset_monitor_cycle_metrics(2)
+        monitor._record_monitor_cycle_metrics(
+            pairs_requested=5,
+            pairs_processed=3,
+            pairs_deferred=2,
+            open_position_pairs=1,
+            pair_ids=["ETH-USD", "SOL-USD", "ETH-USD"],
+        )
+        monitor._record_monitor_cycle_metrics(
+            pairs_requested=4,
+            pairs_processed=4,
+            pairs_deferred=0,
+            open_position_pairs=0,
+            pair_ids=["BTC-USD", "SOL-USD"],
+        )
+
+        with patch("app.monitor.multi_bot_monitor.logger") as mock_logger:
+            monitor._log_monitor_cycle_metrics(bots_processed=2)
+
+        summary = monitor._last_monitor_cycle_summary
+        assert summary["unique_pairs_seen"] == 3
+        assert summary["pair_quality_tracked"] == 0
+        assert summary["empty_candles_remaining"] == 0
+        assert mock_logger.info.called
 
     @pytest.mark.asyncio
     async def test_get_status_catches_exception(self):

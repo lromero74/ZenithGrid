@@ -283,6 +283,7 @@ def _apply_fair_pair_slice(runner, bot: Bot, trading_pairs, pairs_with_positions
             pairs_processed=original_pair_count,
             pairs_deferred=0,
             open_position_pairs=len([p for p in trading_pairs if p in pairs_with_positions]),
+            pair_ids=trading_pairs,
         )
         return trading_pairs
 
@@ -320,6 +321,7 @@ def _apply_fair_pair_slice(runner, bot: Bot, trading_pairs, pairs_with_positions
             pairs_processed=len(trading_pairs),
             pairs_deferred=0,
             open_position_pairs=len([p for p in trading_pairs if p in pairs_with_positions]),
+            pair_ids=trading_pairs,
         )
         return trading_pairs
 
@@ -347,6 +349,7 @@ def _apply_fair_pair_slice(runner, bot: Bot, trading_pairs, pairs_with_positions
         pairs_processed=slice_meta["pairs_processed"],
         pairs_deferred=slice_meta["pairs_deferred"],
         open_position_pairs=slice_meta["open_position_pairs"],
+        pair_ids=trading_pairs,
     )
     return trading_pairs
 
