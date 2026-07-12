@@ -157,6 +157,10 @@ CANDLE_CACHE_TTL = {
     "ONE_MONTH": 2592000,    # 30 days
 }
 CANDLE_CACHE_DEFAULT_TTL = 300  # 5 minutes default for unknown timeframes
+# Brief negative cache for empty candle responses.
+# Long enough to suppress repeated dead retries across back-to-back monitor
+# cycles, short enough that we retry quickly if liquidity appears.
+EMPTY_CANDLE_CACHE_TTL = 20
 
 # Throttling for low-resource environments (t2.micro)
 # These delays are critical for allowing HTTP API requests to be processed

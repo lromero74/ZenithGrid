@@ -312,11 +312,20 @@ async def get_candles(
             f"/api/v3/brokerage/market/products/{product_id}/candles",
             params=params,
         )
-        return result.get("candles", [])
+        candles = result.get("candles", [])
+        if not candles:
+            logger.warning(
+                "Public empty candles response (200 no candles) for %s/%s window %s-%s",
+                product_id, granularity, start, end,
+            )
+        return candles
     except httpx.HTTPStatusError as exc:
         if exc.response.status_code == 404:
             await api_cache.mark_not_found(cache_key, NEGATIVE_CACHE_TTL)
-            logger.debug(f"Public candles 404 for {product_id}/{granularity} — negative cached")
+            logger.warning(
+                "Public candles 404 for %s/%s (unsupported or delisted) — negative cached",
+                product_id, granularity,
+            )
             return []
         raise
 

@@ -147,6 +147,14 @@ class MultiBotMonitor(CandleCacheMixin, ScannablePairsMixin, BotRunnerMixin):
         # Shared across all bots monitoring the same product_id:granularity
         # TTL is per-timeframe (e.g., 15-min candles cached for 15 minutes)
         self._candle_cache: Dict[str, tuple] = {}  # product_id:granularity -> (timestamp, candles, lookback)
+        # Short-lived negative cache for empty candle responses. This keeps
+        # dead markets from being re-queried every cycle while still retrying
+        # soon if candles start appearing again.
+        self._empty_candle_cache: Dict[str, float] = {}
+        # Lightweight live pair-quality score keyed by product_id. Higher
+        # scores mean the pair has been producing more empty candle windows
+        # recently, so the fair slice can deprioritize it.
+        self._pair_quality_cache: Dict[str, Dict[str, Any]] = {}
         # Per-key fetch locks: concurrent cache misses for the same key share
         # one exchange call (request coalescing) instead of fanning out
         # identical API requests — pairs are processed concurrently.
@@ -173,6 +181,7 @@ class MultiBotMonitor(CandleCacheMixin, ScannablePairsMixin, BotRunnerMixin):
 
         # Per-cycle observability for scan fairness and candle cache behavior.
         self._monitor_cycle_metrics: Dict[str, int] = self._empty_monitor_cycle_metrics()
+        self._monitor_cycle_unique_pairs_seen: set[str] = set()
         self._last_monitor_cycle_summary: Dict[str, Any] = {}
         self._last_monitor_cycle_finished_at: Optional[str] = None
         # Per-cycle snapshot of prefetched candle bundles keyed by product_id.
@@ -195,6 +204,14 @@ class MultiBotMonitor(CandleCacheMixin, ScannablePairsMixin, BotRunnerMixin):
         for k in stale_candles:
             del self._candle_cache[k]
             self._candle_fetch_locks.pop(k, None)
+
+        now_monotonic = time.monotonic()
+        stale_empty_candles = [
+            k for k, expiry in self._empty_candle_cache.items()
+            if now_monotonic >= expiry
+        ]
+        for k in stale_empty_candles:
+            del self._empty_candle_cache[k]
 
         # Previous indicators — remove entries for bots not in _bot_next_check
         active_bot_ids = set(self._bot_next_check.keys())
@@ -232,6 +249,9 @@ class MultiBotMonitor(CandleCacheMixin, ScannablePairsMixin, BotRunnerMixin):
         return {
             "candles_evicted": len(stale_candles),
             "candles_remaining": len(self._candle_cache),
+            "empty_candles_evicted": len(stale_empty_candles),
+            "empty_candles_remaining": len(self._empty_candle_cache),
+            "pair_quality_remaining": len(self._pair_quality_cache),
             "indicators_evicted": len(stale_indicators),
             "indicators_remaining": len(self._previous_indicators_cache),
             "pair_cursors_evicted": len(stale_pair_cursors),
@@ -250,14 +270,43 @@ class MultiBotMonitor(CandleCacheMixin, ScannablePairsMixin, BotRunnerMixin):
             "pair_scans_deferred": 0,
             "pair_scans_open_position": 0,
             "candle_cache_hits": 0,
+            "candle_cache_empty_hits": 0,
             "candle_cache_slice_hits": 0,
             "candle_cache_misses": 0,
             "candle_cache_fresh_fetches": 0,
         }
 
+    def _record_pair_quality(self, product_id: str, *, empty: bool, granularity: Optional[str] = None) -> None:
+        """Update the live pair-quality score for a product.
+
+        Higher scores mean the product has been returning more empty candle
+        windows recently, so it should be scanned later within the fair slice.
+        """
+        stats = self._pair_quality_cache.get(product_id)
+        if stats is None:
+            stats = {
+                "score": 0.0,
+                "empty_hits": 0,
+                "successful_hits": 0,
+                "last_granularity": None,
+                "last_updated_at": None,
+            }
+        score = float(stats.get("score", 0.0) or 0.0)
+        observed = 1.0 if empty else 0.0
+        score = (score * 0.8) + (observed * 0.2)
+        stats["score"] = min(1.0, max(0.0, score))
+        stats["last_granularity"] = granularity
+        stats["last_updated_at"] = utcnow().isoformat()
+        if empty:
+            stats["empty_hits"] = int(stats.get("empty_hits", 0) or 0) + 1
+        else:
+            stats["successful_hits"] = int(stats.get("successful_hits", 0) or 0) + 1
+        self._pair_quality_cache[product_id] = stats
+
     def _reset_monitor_cycle_metrics(self, bots_due: int) -> None:
         self._monitor_cycle_metrics = self._empty_monitor_cycle_metrics()
         self._monitor_cycle_metrics["bots_due"] = max(0, bots_due)
+        self._monitor_cycle_unique_pairs_seen = set()
 
     def _record_monitor_cycle_metrics(
         self,
@@ -266,6 +315,7 @@ class MultiBotMonitor(CandleCacheMixin, ScannablePairsMixin, BotRunnerMixin):
         pairs_processed: int,
         pairs_deferred: int,
         open_position_pairs: int,
+        pair_ids: Optional[List[str]] = None,
     ) -> None:
         stats = getattr(self, "_monitor_cycle_metrics", None)
         if not isinstance(stats, dict):
@@ -275,11 +325,14 @@ class MultiBotMonitor(CandleCacheMixin, ScannablePairsMixin, BotRunnerMixin):
         stats["pair_scans_processed"] += max(0, pairs_processed)
         stats["pair_scans_deferred"] += max(0, pairs_deferred)
         stats["pair_scans_open_position"] += max(0, open_position_pairs)
+        if pair_ids:
+            self._monitor_cycle_unique_pairs_seen.update(p for p in pair_ids if p)
 
     def _record_monitor_cycle_candle_cache(
         self,
         *,
         hit: bool | None = None,
+        empty_hit: bool = False,
         slice_hit: bool = False,
         fresh_fetch: bool = False,
     ) -> None:
@@ -290,6 +343,8 @@ class MultiBotMonitor(CandleCacheMixin, ScannablePairsMixin, BotRunnerMixin):
             stats["candle_cache_hits"] += 1
         elif hit is False:
             stats["candle_cache_misses"] += 1
+        if empty_hit:
+            stats["candle_cache_empty_hits"] += 1
         if slice_hit:
             stats["candle_cache_slice_hits"] += 1
         if fresh_fetch:
@@ -303,23 +358,30 @@ class MultiBotMonitor(CandleCacheMixin, ScannablePairsMixin, BotRunnerMixin):
         self._last_monitor_cycle_summary = {
             **stats,
             "bots_processed": max(0, bots_processed),
+            "unique_pairs_seen": len(getattr(self, "_monitor_cycle_unique_pairs_seen", set())),
+            "empty_candles_remaining": len(self._empty_candle_cache),
+            "pair_quality_tracked": len(self._pair_quality_cache),
             "finished_at": finished_at,
         }
         self._last_monitor_cycle_finished_at = finished_at
         logger.info(
             "  📊 Cycle summary: bots=%s/%s scanned, pairs=%s requested -> %s processed"
-            " (%s open-position, %s deferred), candle cache=%s hits / %s misses"
-            " / %s fresh fills / %s slice reuses",
+            " (%s open-position, %s deferred, %s unique), candle cache=%s hits / %s misses"
+            " / %s empty hits / %s fresh fills / %s slice reuses, empty-candle cache=%s, pair-quality=%s",
             bots_processed,
             stats.get("bots_due", 0),
             stats.get("pair_scans_requested", 0),
             stats.get("pair_scans_processed", 0),
             stats.get("pair_scans_open_position", 0),
             stats.get("pair_scans_deferred", 0),
+            len(getattr(self, "_monitor_cycle_unique_pairs_seen", set())),
             stats.get("candle_cache_hits", 0),
             stats.get("candle_cache_misses", 0),
+            stats.get("candle_cache_empty_hits", 0),
             stats.get("candle_cache_fresh_fetches", 0),
             stats.get("candle_cache_slice_hits", 0),
+            len(self._empty_candle_cache),
+            len(self._pair_quality_cache),
         )
 
     async def get_exchange_for_bot(self, db: AsyncSession, bot: Bot) -> Optional[ExchangeClient]:
@@ -838,6 +900,30 @@ class MultiBotMonitor(CandleCacheMixin, ScannablePairsMixin, BotRunnerMixin):
                 "entries from candle cache"
             )
 
+        stale_empty_candle_keys = [
+            k for k in self._empty_candle_cache
+            if k.split(":", 1)[0] not in all_active_pairs
+        ]
+        for k in stale_empty_candle_keys:
+            del self._empty_candle_cache[k]
+        if stale_empty_candle_keys:
+            logger.debug(
+                f"Pruned {len(stale_empty_candle_keys)} stale "
+                "entries from empty candle cache"
+            )
+
+        stale_pair_quality_keys = [
+            product_id for product_id in self._pair_quality_cache
+            if product_id not in all_active_pairs
+        ]
+        for product_id in stale_pair_quality_keys:
+            del self._pair_quality_cache[product_id]
+        if stale_pair_quality_keys:
+            logger.debug(
+                f"Pruned {len(stale_pair_quality_keys)} stale "
+                "entries from pair quality cache"
+            )
+
     def start(self):
         """Start the monitoring task (synchronous - for backward compatibility)"""
         if not self.running:
@@ -900,6 +986,8 @@ class MultiBotMonitor(CandleCacheMixin, ScannablePairsMixin, BotRunnerMixin):
                     "cycle_metrics": dict(getattr(self, "_monitor_cycle_metrics", {}) or {}),
                     "last_cycle_summary": dict(getattr(self, "_last_monitor_cycle_summary", {}) or {}),
                     "last_cycle_finished_at": self._last_monitor_cycle_finished_at,
+                    "empty_candles_remaining": len(self._empty_candle_cache),
+                    "pair_quality_tracked": len(self._pair_quality_cache),
                     "bots": [
                         {
                             "id": bot.id,

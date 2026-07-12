@@ -108,6 +108,8 @@ class TestMultiBotMonitorInit:
         assert monitor.running is False
         assert monitor.task is None
         assert monitor._candle_cache == {}
+        assert monitor._empty_candle_cache == {}
+        assert monitor._pair_quality_cache == {}
         assert monitor._cycle_market_data_cache == {}
         assert monitor._exchange_cache == {}
 
@@ -207,6 +209,24 @@ class TestPairSlicing:
         assert len(result) == 7
         assert meta["open_position_pairs"] == 2
         assert meta["new_pairs_processed"] == 5
+
+    def test_slice_new_entry_pairs_prioritizes_healthier_pairs(self):
+        monitor = MultiBotMonitor()
+        pairs = ["THIN-USD", "HEALTHY-USD", "MID-USD"]
+        monitor._pair_quality_cache["THIN-USD"] = {"score": 0.9}
+        monitor._pair_quality_cache["HEALTHY-USD"] = {"score": 0.1}
+        monitor._pair_quality_cache["MID-USD"] = {"score": 0.4}
+
+        result, meta = monitor._slice_new_entry_pairs(
+            bot_id=47,
+            trading_pairs=pairs,
+            pairs_with_positions=set(),
+            max_new_pairs=2,
+        )
+
+        assert result == ["HEALTHY-USD", "MID-USD"]
+        assert meta["new_pairs_total"] == 3
+        assert meta["new_pairs_processed"] == 2
 
     def test_apply_fair_pair_slice_records_cycle_metrics(self):
         monitor = MultiBotMonitor()
@@ -523,21 +543,30 @@ class TestGetCandlesCached:
         assert result == new_candles
 
     @pytest.mark.asyncio
-    async def test_empty_candle_response_is_not_cached_as_fresh(self):
-        """A transient empty candle response must not suppress later monitor checks."""
+    async def test_empty_candle_response_is_briefly_suppressed_then_refetched(self):
+        """An empty candle response should suppress immediate retries, then refresh soon."""
         exchange = _make_exchange()
         monitor = MultiBotMonitor(exchange=exchange)
         new_candles = [{"open": 1, "high": 2, "low": 0.5, "close": 2, "volume": 50}]
         exchange.get_candles = AsyncMock(side_effect=[[], new_candles])
 
+        monotonic = MagicMock(side_effect=[100.0, 100.0, 121.0])
+
         with patch("app.monitor.candle_cache.fill_candle_gaps", return_value=new_candles), \
-             patch("app.monitor.candle_cache.timeframe_to_seconds", return_value=300):
+             patch("app.monitor.candle_cache.timeframe_to_seconds", return_value=300), \
+             patch("app.monitor.candle_cache.time.monotonic", monotonic):
             first = await monitor.get_candles_cached("ETH-BTC", "FIVE_MINUTE", 100)
             second = await monitor.get_candles_cached("ETH-BTC", "FIVE_MINUTE", 100)
+            third = await monitor.get_candles_cached("ETH-BTC", "FIVE_MINUTE", 100)
 
         assert first == []
-        assert second == new_candles
+        assert second == []
+        assert third == new_candles
         assert exchange.get_candles.await_count == 2
+        assert monitor._empty_candle_cache == {}
+        assert monitor._pair_quality_cache["ETH-BTC"]["empty_hits"] == 1
+        assert monitor._pair_quality_cache["ETH-BTC"]["successful_hits"] == 1
+        assert monitor._pair_quality_cache["ETH-BTC"]["score"] == pytest.approx(0.16)
 
     @pytest.mark.asyncio
     async def test_synthetic_timeframe_aggregates(self):
@@ -1223,10 +1252,15 @@ class TestCleanupCaches:
         monitor._candle_cache["ETH-BTC:FIVE_MINUTE"] = (now, [{"close": 1}], 100)
         # Old entry: should evict (TTL is CANDLE_CACHE_DEFAULT_TTL; use huge age)
         monitor._candle_cache["BTC-USD:ONE_HOUR"] = (now - 10_000_000, [{"close": 2}], 100)
+        monitor._empty_candle_cache["ETH-BTC:FIVE_MINUTE"] = 101.0
+        monitor._empty_candle_cache["BTC-USD:ONE_HOUR"] = 0.0
 
-        result = monitor.cleanup_caches()
+        with patch("app.monitor.multi_bot_monitor.time.monotonic", return_value=100.0):
+            result = monitor.cleanup_caches()
         assert result["candles_evicted"] >= 1
+        assert result["empty_candles_evicted"] >= 1
         assert "ETH-BTC:FIVE_MINUTE" in monitor._candle_cache
+        assert "ETH-BTC:FIVE_MINUTE" in monitor._empty_candle_cache
 
     def test_cleanup_evicts_stale_indicators(self):
         monitor = MultiBotMonitor()
@@ -1245,6 +1279,7 @@ class TestCleanupCaches:
         monitor = MultiBotMonitor()
         result = monitor.cleanup_caches()
         assert "candles_remaining" in result
+        assert "empty_candles_remaining" in result
         assert "indicators_remaining" in result
         assert "exchange_remaining" in result
         assert "bot_next_check" in result
@@ -1313,6 +1348,9 @@ class TestGetStatus:
         monitor.running = True
         monitor._monitor_cycle_metrics["bots_due"] = 3
         monitor._monitor_cycle_metrics["pair_scans_requested"] = 42
+        monitor._empty_candle_cache["ETH-BTC:ONE_MINUTE"] = 123.0
+        monitor._pair_quality_cache["ETH-BTC"] = {"score": 0.6}
+        monitor._monitor_cycle_unique_pairs_seen.update({"ETH-BTC", "SOL-BTC"})
         monitor._last_monitor_cycle_summary = {
             "bots_due": 3,
             "bots_scanned": 2,
@@ -1324,6 +1362,9 @@ class TestGetStatus:
             "candle_cache_fresh_fetches": 2,
             "candle_cache_slice_hits": 7,
             "bots_processed": 2,
+            "unique_pairs_seen": 2,
+            "empty_candles_remaining": 1,
+            "pair_quality_tracked": 1,
             "finished_at": "2024-01-01T00:00:00Z",
         }
         monitor._last_monitor_cycle_finished_at = "2024-01-01T00:00:00Z"
@@ -1340,8 +1381,42 @@ class TestGetStatus:
         assert result["cycle_metrics"]["bots_due"] == 3
         assert result["cycle_metrics"]["pair_scans_requested"] == 42
         assert result["last_cycle_summary"]["pair_scans_processed"] == 18
+        assert result["last_cycle_summary"]["unique_pairs_seen"] == 2
+        assert result["last_cycle_summary"]["pair_quality_tracked"] == 1
+        assert result["last_cycle_summary"]["empty_candles_remaining"] == 1
         assert result["last_cycle_finished_at"] == "2024-01-01T00:00:00Z"
+        assert result["empty_candles_remaining"] == 1
+        assert result["pair_quality_tracked"] == 1
         assert any(b["name"] == "StatusBot" for b in result["bots"])
+
+    @pytest.mark.asyncio
+    async def test_log_cycle_summary_tracks_unique_pairs(self):
+        """Cycle summary should expose breadth via unique pair counts."""
+        monitor = MultiBotMonitor()
+        monitor._reset_monitor_cycle_metrics(2)
+        monitor._record_monitor_cycle_metrics(
+            pairs_requested=5,
+            pairs_processed=3,
+            pairs_deferred=2,
+            open_position_pairs=1,
+            pair_ids=["ETH-USD", "SOL-USD", "ETH-USD"],
+        )
+        monitor._record_monitor_cycle_metrics(
+            pairs_requested=4,
+            pairs_processed=4,
+            pairs_deferred=0,
+            open_position_pairs=0,
+            pair_ids=["BTC-USD", "SOL-USD"],
+        )
+
+        with patch("app.monitor.multi_bot_monitor.logger") as mock_logger:
+            monitor._log_monitor_cycle_metrics(bots_processed=2)
+
+        summary = monitor._last_monitor_cycle_summary
+        assert summary["unique_pairs_seen"] == 3
+        assert summary["pair_quality_tracked"] == 0
+        assert summary["empty_candles_remaining"] == 0
+        assert mock_logger.info.called
 
     @pytest.mark.asyncio
     async def test_get_status_catches_exception(self):

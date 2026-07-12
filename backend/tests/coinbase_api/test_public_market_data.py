@@ -6,6 +6,8 @@ rate-limited requests, product listing, ticker, pricing, stats,
 candles, and the PublicMarketDataClient duck-type wrapper.
 """
 
+import logging
+
 import httpx
 import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -522,6 +524,46 @@ class TestGetCandles:
         assert params["granularity"] == "ONE_HOUR"
         assert params["start"] == "100"
         assert params["end"] == "200"
+
+    @pytest.mark.asyncio
+    async def test_logs_empty_200_response_reason(self, caplog):
+        """Empty 200 responses should be reason-tagged in logs."""
+        caplog.set_level(logging.WARNING)
+
+        with patch(
+            "app.coinbase_api.public_market_data._public_request",
+            new_callable=AsyncMock,
+            return_value={"candles": []},
+        ):
+            result = await get_candles("ETH-BTC", 1000, 2000)
+
+        assert result == []
+        assert (
+            "Public empty candles response (200 no candles) for ETH-BTC/FIVE_MINUTE window 1000-2000"
+            in caplog.text
+        )
+
+    @pytest.mark.asyncio
+    async def test_logs_404_response_reason(self, caplog):
+        """404 responses should be reason-tagged as unsupported/delisted."""
+        error_response = MagicMock()
+        error_response.status_code = 404
+        error_response.text = "Not Found"
+        http_error = httpx.HTTPStatusError("404", request=MagicMock(), response=error_response)
+
+        caplog.set_level(logging.WARNING)
+        with patch(
+            "app.coinbase_api.public_market_data._public_request",
+            new_callable=AsyncMock,
+            side_effect=http_error,
+        ):
+            result = await get_candles("DELISTED-BTC", 1000, 2000)
+
+        assert result == []
+        assert (
+            "Public candles 404 for DELISTED-BTC/FIVE_MINUTE (unsupported or delisted) — negative cached"
+            in caplog.text
+        )
 
 
 # ---------------------------------------------------------------------------

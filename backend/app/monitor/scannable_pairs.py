@@ -36,6 +36,25 @@ logger = logging.getLogger(__name__)
 class ScannablePairsMixin:
     """Pair-narrowing/gating methods shared into MultiBotMonitor."""
 
+    def _rank_new_entry_pairs(self, new_pairs: List[str]) -> List[str]:
+        """Order new-entry pairs so healthier markets are scanned first.
+
+        Pairs with higher recent empty-candle scores are pushed toward the end
+        of the fair-slice queue, which reduces wasted work on repeatedly thin
+        markets while still letting every pair get its turn.
+        """
+        quality_cache = getattr(self, "_pair_quality_cache", {}) or {}
+        indexed_pairs = list(enumerate(new_pairs))
+
+        def _quality_key(item: tuple[int, str]) -> tuple[float, int]:
+            original_index, product_id = item
+            quality = quality_cache.get(product_id, {}) or {}
+            score = float(quality.get("score", 0.0) or 0.0)
+            return (score, original_index)
+
+        indexed_pairs.sort(key=_quality_key)
+        return [pair for _index, pair in indexed_pairs]
+
     def _slice_new_entry_pairs(
         self,
         bot_id: int,
@@ -54,34 +73,35 @@ class ScannablePairsMixin:
 
         open_pairs = [p for p in trading_pairs if p in pairs_with_positions]
         new_pairs = [p for p in trading_pairs if p not in pairs_with_positions]
+        ranked_new_pairs = self._rank_new_entry_pairs(new_pairs)
 
-        if len(new_pairs) <= max_new_pairs:
+        if len(ranked_new_pairs) <= max_new_pairs:
             self._bot_pair_scan_cursor[bot_id] = 0
-            result = open_pairs + list(new_pairs)
+            result = open_pairs + list(ranked_new_pairs)
             return result, {
                 "pairs_total": len(trading_pairs),
                 "open_position_pairs": len(open_pairs),
-                "new_pairs_total": len(new_pairs),
-                "new_pairs_processed": len(new_pairs),
+                "new_pairs_total": len(ranked_new_pairs),
+                "new_pairs_processed": len(ranked_new_pairs),
                 "pairs_processed": len(result),
                 "pairs_deferred": 0,
                 "cursor_next": 0,
             }
 
-        start = self._bot_pair_scan_cursor.get(bot_id, 0) % len(new_pairs)
-        end = min(start + max_new_pairs, len(new_pairs))
-        new_slice = new_pairs[start:end]
-        cursor_next = 0 if end >= len(new_pairs) else end
+        start = self._bot_pair_scan_cursor.get(bot_id, 0) % len(ranked_new_pairs)
+        end = min(start + max_new_pairs, len(ranked_new_pairs))
+        new_slice = ranked_new_pairs[start:end]
+        cursor_next = 0 if end >= len(ranked_new_pairs) else end
         self._bot_pair_scan_cursor[bot_id] = cursor_next
 
         result = open_pairs + list(new_slice)
         return result, {
             "pairs_total": len(trading_pairs),
             "open_position_pairs": len(open_pairs),
-            "new_pairs_total": len(new_pairs),
+            "new_pairs_total": len(ranked_new_pairs),
             "new_pairs_processed": len(new_slice),
             "pairs_processed": len(result),
-            "pairs_deferred": len(new_pairs) - len(new_slice),
+            "pairs_deferred": len(ranked_new_pairs) - len(new_slice),
             "cursor_next": cursor_next,
         }
 

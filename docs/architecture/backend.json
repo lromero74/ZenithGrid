@@ -1497,7 +1497,7 @@
     },
     {
       "file": "services/exchange_service.py",
-      "purpose": "Per-user, per-account exchange client instantiation with async locking and double-checked caching",
+      "purpose": "Per-user, per-account exchange client instantiation with thread-safe double-checked caching. get_exchange_client_for_account orchestrates per-exchange builders (_build_paper_client, _build_coinbase_client, _build_bybit_client, _build_mt5_client, _build_dex_client) and _wrap_prop_guard; credential decryption stays inside each builder.",
       "type": "exchange"
     },
     {
