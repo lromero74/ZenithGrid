@@ -242,11 +242,31 @@ async def _fetch_batch_market_data(
     successful_pairs = set()
 
     pairs_with_positions = {p.product_id for p in open_positions if p.product_id}
+    cycle_market_data_cache = getattr(monitor, "_cycle_market_data_cache", None)
     logger.info(f"  Fetching market data for {len(pairs_to_analyze)} pairs...")
 
     for product_id in pairs_to_analyze:
         has_open_position = product_id in pairs_with_positions
         max_retries = 3 if has_open_position else 1
+
+        if isinstance(cycle_market_data_cache, dict):
+            prefetched_pair_data = cycle_market_data_cache.get(product_id)
+            if prefetched_pair_data:
+                current_price = float(prefetched_pair_data.get("current_price", 0) or 0)
+                candles = prefetched_pair_data.get("candles", [])
+                candles_by_timeframe = prefetched_pair_data.get("candles_by_timeframe", {"FIVE_MINUTE": candles})
+                if current_price > 0 and candles:
+                    pairs_data[product_id] = {
+                        "current_price": current_price,
+                        "candles": candles,
+                        "candles_by_timeframe": candles_by_timeframe,
+                        "market_context": prepare_market_context(candles, current_price),
+                    }
+                    if has_open_position:
+                        successful_pairs.add(product_id)
+                    logger.info("  Using cycle-preloaded market data for %s", product_id)
+                    await asyncio.sleep(compute_pair_processing_delay())
+                    continue
 
         success = False
         last_error = None

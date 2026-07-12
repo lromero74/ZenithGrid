@@ -239,9 +239,9 @@ class TestPairSlicing:
         with patch("app.monitor.bot_runner.get_timeframes_for_phases", return_value=["ONE_MINUTE"]):
             result = _apply_fair_pair_slice(monitor, bot, pairs, set())
 
-        assert len(result) == 16
-        assert monitor._monitor_cycle_metrics["pair_scans_processed"] == 16
-        assert monitor._monitor_cycle_metrics["pair_scans_deferred"] == 84
+        assert len(result) == 24
+        assert monitor._monitor_cycle_metrics["pair_scans_processed"] == 24
+        assert monitor._monitor_cycle_metrics["pair_scans_deferred"] == 76
 
 
 # ===========================================================================
