@@ -101,6 +101,33 @@ async def get_positions(
     response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
     response.headers["Pragma"] = "no-cache"
     response.headers["Expires"] = "0"
+
+    # Unpinned list = owned accounts only (shared membership is not "my deals").
+    # Pinned account_id may be a shared account the user is viewing.
+    try:
+        scope_ids = await wealth_account_ids(db, current_user.id, account_id)
+    except PermissionError:
+        raise HTTPException(status_code=403, detail="Access to this account is not permitted")
+    if not scope_ids:
+        return []
+
+    query = _build_positions_list_query(scope_ids, status, limit, offset)
+    result = await db.execute(query)
+    position_rows = result.all()
+    positions = [row[0] for row in position_rows]
+    if not positions:
+        return []
+
+    maps = await _load_position_enrichment_maps(db, current_user.id, positions, position_rows)
+
+    return [
+        _assemble_position_response(pos, status, maps)
+        for pos in positions
+    ]
+
+
+def _build_positions_list_query(scope_ids, status: Optional[str], limit: int, offset: int):
+    """Positions list query with per-row enrichment scalar subqueries."""
     trade_count = (
         select(func.count(Trade.id))
         .where(Trade.position_id == Position.id)
@@ -154,33 +181,17 @@ async def get_positions(
         last_buy_price.label("last_buy_price"),
         first_buy_quote_amount.label("first_buy_quote_amount"),
         pending_order_count.label("pending_order_count"),
-    )
-
-    # Unpinned list = owned accounts only (shared membership is not "my deals").
-    # Pinned account_id may be a shared account the user is viewing.
-    try:
-        scope_ids = await wealth_account_ids(db, current_user.id, account_id)
-    except PermissionError:
-        raise HTTPException(status_code=403, detail="Access to this account is not permitted")
-    if not scope_ids:
-        return []
-    query = query.where(Position.account_id.in_(scope_ids))
+    ).where(Position.account_id.in_(scope_ids))
 
     if status:
         query = query.where(Position.status == status)
         if status == "closed":
-            query = query.order_by(desc(Position.closed_at)).offset(offset).limit(limit)
-        else:
-            query = query.order_by(desc(Position.opened_at)).offset(offset).limit(limit)
-    else:
-        query = query.order_by(desc(Position.opened_at)).offset(offset).limit(limit)
+            return query.order_by(desc(Position.closed_at)).offset(offset).limit(limit)
+    return query.order_by(desc(Position.opened_at)).offset(offset).limit(limit)
 
-    result = await db.execute(query)
-    position_rows = result.all()
-    positions = [row[0] for row in position_rows]
-    if not positions:
-        return []
 
+async def _load_position_enrichment_maps(db, user_id: int, positions, position_rows) -> dict:
+    """Bulk-load the per-position enrichment lookups for the list response."""
     base_symbols = {pos.product_id.split("-")[0] for pos in positions if pos.product_id}
 
     # Fetch blacklisted coins: global entries + current user's overrides
@@ -189,7 +200,7 @@ async def get_positions(
         BlacklistedCoin.symbol.in_(base_symbols),
         or_(
             BlacklistedCoin.user_id.is_(None),
-            BlacklistedCoin.user_id == current_user.id,
+            BlacklistedCoin.user_id == user_id,
         )
     )
     blacklist_result = await db.execute(blacklist_query)
@@ -246,7 +257,6 @@ async def get_positions(
         }
 
     # Pre-load bots for open positions (needed for computed_max_budget)
-    from app.position_routers.helpers import compute_resize_budget
     open_bot_ids = {
         pos.bot_id
         for pos in positions
@@ -257,67 +267,79 @@ async def get_positions(
         bots_result = await db.execute(select(Bot).where(Bot.id.in_(open_bot_ids)))
         bots_map = {b.id: b for b in bots_result.scalars().all()}
 
-    response = []
-    for pos in positions:
-        pos_response = PositionResponse.model_validate(pos)
-        if status == "open":
-            pos_response.strategy_config_snapshot = _trim_strategy_snapshot_for_list(
-                pos_response.strategy_config_snapshot
+    return {
+        "blacklist": blacklist_map,
+        "trade_count": trade_count_map,
+        "so_deployed": so_deployed_map,
+        "buy_price": buy_price_map,
+        "pending_count": pending_count_map,
+        "pending_orders": pending_orders_map,
+        "limit_orders": limit_order_map,
+        "bots": bots_map,
+    }
+
+
+def _assemble_position_response(pos, status: Optional[str], maps: dict) -> PositionResponse:
+    """Build one PositionResponse from a Position row + enrichment maps."""
+    from app.position_routers.helpers import compute_resize_budget
+
+    pos_response = PositionResponse.model_validate(pos)
+    if status == "open":
+        pos_response.strategy_config_snapshot = _trim_strategy_snapshot_for_list(
+            pos_response.strategy_config_snapshot
+        )
+        _trim_open_list_optional_fields(pos_response)
+    pos_response.trade_count = maps["trade_count"].get(pos.id, 0)
+    pos_response.safety_orders_deployed = maps["so_deployed"].get(pos.id, 0)
+    pos_response.pending_orders_count = maps["pending_count"].get(pos.id, 0)
+    pos_response.live_orders = [
+        PendingOrderSummary.from_pending(po) for po in maps["pending_orders"].get(pos.id, [])
+    ]
+
+    # Set first/last buy prices for DCA reference
+    first_buy_price, last_buy_price, first_buy_quote_amount = maps["buy_price"].get(pos.id, (None, None, None))
+    pos_response.first_buy_price = first_buy_price
+    pos_response.last_buy_price = last_buy_price
+
+    # Attach coin category from blacklist (category is embedded in reason prefix)
+    base_symbol = pos.product_id.split("-")[0]  # "ETH-BTC" -> "ETH"
+    if base_symbol in maps["blacklist"]:
+        reason = maps["blacklist"][base_symbol]
+        pos_response.is_blacklisted = True
+        pos_response.blacklist_reason = reason
+        # Extract category tag from reason prefix (e.g., "[APPROVED] good coin" → "APPROVED")
+        for cat in VALID_CATEGORIES:
+            if reason and reason.startswith(f"[{cat}]"):
+                pos_response.coin_category = cat
+                break
+        else:
+            pos_response.coin_category = "BLACKLISTED"
+
+    # Compute resize budget for open positions
+    if pos.status == "open":
+        bot = maps["bots"].get(pos.bot_id) if pos.bot_id else None
+        computed = compute_resize_budget(pos, bot, base_order_size=first_buy_quote_amount)
+        if computed > 0:
+            pos_response.computed_max_budget = computed
+
+    # If position is closing via limit, fetch order details (already loaded)
+    if pos.closing_via_limit and pos.limit_close_order_id:
+        limit_order = maps["limit_orders"].get(pos.limit_close_order_id)
+
+        if limit_order:
+            filled_amount = limit_order.base_amount - (limit_order.remaining_base_amount or limit_order.base_amount)
+            fill_percentage = (filled_amount / limit_order.base_amount * 100) if limit_order.base_amount > 0 else 0
+
+            pos_response.limit_order_details = LimitOrderDetails(
+                limit_price=limit_order.limit_price,
+                remaining_amount=limit_order.remaining_base_amount or limit_order.base_amount,
+                filled_amount=filled_amount,
+                fill_percentage=fill_percentage,
+                fills=[],
+                status=limit_order.status,
             )
-            _trim_open_list_optional_fields(pos_response)
-        pos_response.trade_count = trade_count_map.get(pos.id, 0)
-        pos_response.safety_orders_deployed = so_deployed_map.get(pos.id, 0)
-        pos_response.pending_orders_count = pending_count_map.get(pos.id, 0)
-        pos_response.live_orders = [
-            PendingOrderSummary.from_pending(po) for po in pending_orders_map.get(pos.id, [])
-        ]
 
-        # Set first/last buy prices for DCA reference
-        first_buy_price, last_buy_price, first_buy_quote_amount = buy_price_map.get(pos.id, (None, None, None))
-        pos_response.first_buy_price = first_buy_price
-        pos_response.last_buy_price = last_buy_price
-
-        # Attach coin category from blacklist (category is embedded in reason prefix)
-        base_symbol = pos.product_id.split("-")[0]  # "ETH-BTC" -> "ETH"
-        if base_symbol in blacklist_map:
-            reason = blacklist_map[base_symbol]
-            pos_response.is_blacklisted = True
-            pos_response.blacklist_reason = reason
-            # Extract category tag from reason prefix (e.g., "[APPROVED] good coin" → "APPROVED")
-            for cat in VALID_CATEGORIES:
-                if reason and reason.startswith(f"[{cat}]"):
-                    pos_response.coin_category = cat
-                    break
-            else:
-                pos_response.coin_category = "BLACKLISTED"
-
-        # Compute resize budget for open positions
-        if pos.status == "open":
-            bot = bots_map.get(pos.bot_id) if pos.bot_id else None
-            computed = compute_resize_budget(pos, bot, base_order_size=first_buy_quote_amount)
-            if computed > 0:
-                pos_response.computed_max_budget = computed
-
-        # If position is closing via limit, fetch order details (already loaded)
-        if pos.closing_via_limit and pos.limit_close_order_id:
-            limit_order = limit_order_map.get(pos.limit_close_order_id)
-
-            if limit_order:
-                filled_amount = limit_order.base_amount - (limit_order.remaining_base_amount or limit_order.base_amount)
-                fill_percentage = (filled_amount / limit_order.base_amount * 100) if limit_order.base_amount > 0 else 0
-
-                pos_response.limit_order_details = LimitOrderDetails(
-                    limit_price=limit_order.limit_price,
-                    remaining_amount=limit_order.remaining_base_amount or limit_order.base_amount,
-                    filled_amount=filled_amount,
-                    fill_percentage=fill_percentage,
-                    fills=[],
-                    status=limit_order.status,
-                )
-
-        response.append(pos_response)
-
-    return response
+    return pos_response
 
 
 @router.get("/pnl-timeseries")

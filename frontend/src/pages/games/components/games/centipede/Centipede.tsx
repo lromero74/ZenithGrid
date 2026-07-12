@@ -31,6 +31,78 @@ import { useRaceMode } from '../../multiplayer/useRaceMode'
 // Drawing helpers
 // ---------------------------------------------------------------------------
 
+type PixelSprite = number[][]
+
+export const MUSHROOM_SPRITE: PixelSprite = [
+  [0, 0, 0, 1, 1, 0, 0, 0],
+  [0, 0, 1, 1, 1, 1, 0, 0],
+  [0, 1, 1, 2, 2, 1, 1, 0],
+  [1, 1, 2, 2, 2, 2, 1, 1],
+  [0, 0, 1, 2, 2, 1, 0, 0],
+  [0, 0, 1, 2, 2, 1, 0, 0],
+  [0, 0, 1, 1, 1, 1, 0, 0],
+  [0, 0, 0, 2, 2, 0, 0, 0],
+]
+
+export const PLAYER_SHIP_SPRITE: PixelSprite = [
+  [0, 0, 0, 1, 1, 0, 0, 0],
+  [0, 0, 1, 1, 1, 1, 0, 0],
+  [0, 1, 1, 2, 2, 1, 1, 0],
+  [1, 1, 1, 1, 1, 1, 1, 1],
+  [0, 0, 1, 1, 1, 1, 0, 0],
+  [0, 0, 0, 1, 1, 0, 0, 0],
+  [0, 0, 1, 0, 1, 0, 1, 0],
+  [0, 1, 0, 0, 0, 0, 0, 1],
+]
+
+export const CENTIPEDE_HEAD_SPRITE: PixelSprite = [
+  [0, 1, 1, 1, 1, 1, 1, 0],
+  [1, 1, 2, 2, 2, 2, 1, 1],
+  [1, 2, 1, 1, 1, 1, 2, 1],
+  [1, 2, 1, 1, 1, 1, 2, 1],
+  [1, 2, 1, 1, 1, 1, 2, 1],
+  [1, 1, 2, 2, 2, 2, 1, 1],
+  [0, 1, 1, 1, 1, 1, 1, 0],
+  [0, 1, 0, 0, 0, 0, 1, 0],
+]
+
+export const CENTIPEDE_BODY_SPRITE: PixelSprite = [
+  [0, 1, 1, 1, 1, 1, 1, 0],
+  [1, 1, 2, 2, 2, 2, 1, 1],
+  [1, 2, 1, 1, 1, 1, 2, 1],
+  [1, 2, 1, 2, 2, 1, 2, 1],
+  [1, 2, 1, 1, 1, 1, 2, 1],
+  [1, 1, 2, 2, 2, 2, 1, 1],
+  [0, 1, 1, 1, 1, 1, 1, 0],
+  [0, 1, 0, 0, 0, 0, 1, 0],
+]
+
+const PLAYER_PALETTE = ['#34d399', '#bbf7d0']
+const MUSHROOM_PALETTE = ['#f97316', '#fed7aa']
+const CENTIPEDE_HEAD_PALETTE = ['#ef4444', '#fca5a5']
+const CENTIPEDE_BODY_PALETTE = ['#16a34a', '#4ade80']
+const SPIDER_BODY = '#111827'
+const SPIDER_LEGS = '#f97316'
+
+function drawSpriteFrame(
+  ctx: CanvasRenderingContext2D,
+  sprite: PixelSprite,
+  x: number,
+  y: number,
+  scale: number,
+  palette: string[],
+): void {
+  const px = Math.max(1, Math.round(scale))
+  for (let row = 0; row < sprite.length; row++) {
+    for (let col = 0; col < sprite[row].length; col++) {
+      const color = sprite[row][col]
+      if (color === 0) continue
+      ctx.fillStyle = palette[color - 1] ?? palette[0]
+      ctx.fillRect(x + col * px, y + row * px, px, px)
+    }
+  }
+}
+
 function drawBackground(ctx: CanvasRenderingContext2D): void {
   ctx.fillStyle = '#0f172a'
   ctx.fillRect(0, 0, GAME_WIDTH, GAME_HEIGHT)
@@ -66,29 +138,10 @@ function drawBackground(ctx: CanvasRenderingContext2D): void {
 }
 
 function drawMushroom(ctx: CanvasRenderingContext2D, m: Mushroom): void {
-  const half = CELL_SIZE / 2 - 1
-  const x = m.x - half
-  const y = m.y - half
-  const size = half * 2
-  const r = 3 // corner radius
-
-  // Color darkens as HP decreases
-  const colors = ['#166534', '#15803d', '#22c55e', '#4ade80']
-  ctx.fillStyle = colors[m.hp - 1] ?? colors[0]
-
-  // Fraction remaining for visual damage
-  const fraction = m.hp / 4
-
-  ctx.beginPath()
-  ctx.roundRect(x, y + size * (1 - fraction), size, size * fraction, r)
-  ctx.fill()
-
-  // Border
-  ctx.strokeStyle = '#14532d'
-  ctx.lineWidth = 1
-  ctx.beginPath()
-  ctx.roundRect(x, y, size, size, r)
-  ctx.stroke()
+  const x = m.x - CELL_SIZE / 2
+  const y = m.y - CELL_SIZE / 2
+  const damageShift = (4 - m.hp) * 0.25
+  drawSpriteFrame(ctx, MUSHROOM_SPRITE, x, y + damageShift, 2, MUSHROOM_PALETTE)
 }
 
 function drawPlayerShip(
@@ -96,75 +149,25 @@ function drawPlayerShip(
   p: Player,
   invulnerable: boolean
 ): void {
-  const half = CELL_SIZE / 2
   ctx.save()
 
   if (invulnerable) {
     ctx.globalAlpha = 0.5 + 0.3 * Math.sin(Date.now() / 80)
   }
 
-  // Ship body (triangle pointing up)
-  ctx.fillStyle = '#34d399'
-  ctx.beginPath()
-  ctx.moveTo(p.x, p.y - half)
-  ctx.lineTo(p.x - half, p.y + half)
-  ctx.lineTo(p.x + half, p.y + half)
-  ctx.closePath()
-  ctx.fill()
-
-  // Cockpit
-  ctx.fillStyle = '#6ee7b7'
-  ctx.beginPath()
-  ctx.arc(p.x, p.y + 2, 3, 0, Math.PI * 2)
-  ctx.fill()
+  drawSpriteFrame(ctx, PLAYER_SHIP_SPRITE, p.x - CELL_SIZE / 2, p.y - CELL_SIZE / 2, 2, PLAYER_PALETTE)
 
   ctx.restore()
 }
 
 function drawCentipedeSegment(
   ctx: CanvasRenderingContext2D,
-  seg: CentipedeSegment
+  seg: CentipedeSegment,
+  isHead: boolean,
 ): void {
-  const radius = CELL_SIZE / 2 - 1
-
-  // Body circle
-  ctx.fillStyle = seg.isHead ? '#ef4444' : '#dc2626'
-  ctx.beginPath()
-  ctx.arc(seg.x, seg.y, radius, 0, Math.PI * 2)
-  ctx.fill()
-
-  // Darker ring
-  ctx.strokeStyle = '#991b1b'
-  ctx.lineWidth = 1
-  ctx.stroke()
-
-  if (seg.isHead) {
-    // Eyes
-    const eyeOffset = 3
-    const eyeR = 2
-    ctx.fillStyle = '#fff'
-    ctx.beginPath()
-    ctx.arc(seg.x - eyeOffset, seg.y - eyeOffset, eyeR, 0, Math.PI * 2)
-    ctx.fill()
-    ctx.beginPath()
-    ctx.arc(seg.x + eyeOffset, seg.y - eyeOffset, eyeR, 0, Math.PI * 2)
-    ctx.fill()
-
-    // Pupils
-    ctx.fillStyle = '#000'
-    ctx.beginPath()
-    ctx.arc(
-      seg.x - eyeOffset + seg.dx, seg.y - eyeOffset, 1,
-      0, Math.PI * 2
-    )
-    ctx.fill()
-    ctx.beginPath()
-    ctx.arc(
-      seg.x + eyeOffset + seg.dx, seg.y - eyeOffset, 1,
-      0, Math.PI * 2
-    )
-    ctx.fill()
-  }
+  const sprite = isHead ? CENTIPEDE_HEAD_SPRITE : CENTIPEDE_BODY_SPRITE
+  const palette = isHead ? CENTIPEDE_HEAD_PALETTE : CENTIPEDE_BODY_PALETTE
+  drawSpriteFrame(ctx, sprite, seg.x - CELL_SIZE / 2, seg.y - CELL_SIZE / 2, 2, palette)
 }
 
 function drawSpider(ctx: CanvasRenderingContext2D, spider: Spider): void {
@@ -172,7 +175,7 @@ function drawSpider(ctx: CanvasRenderingContext2D, spider: Spider): void {
   const bodyR = CELL_SIZE / 2 - 2
 
   // Legs (4 pairs)
-  ctx.strokeStyle = '#f97316'
+  ctx.strokeStyle = SPIDER_LEGS
   ctx.lineWidth = 1.5
   for (let side = -1; side <= 1; side += 2) {
     for (let i = 0; i < 4; i++) {
@@ -190,13 +193,13 @@ function drawSpider(ctx: CanvasRenderingContext2D, spider: Spider): void {
   }
 
   // Body
-  ctx.fillStyle = '#ea580c'
+  ctx.fillStyle = SPIDER_BODY
   ctx.beginPath()
   ctx.arc(x, y, bodyR, 0, Math.PI * 2)
   ctx.fill()
 
   // Head spot
-  ctx.fillStyle = '#f97316'
+  ctx.fillStyle = '#fb923c'
   ctx.beginPath()
   ctx.arc(x, y - 2, bodyR * 0.5, 0, Math.PI * 2)
   ctx.fill()
@@ -484,7 +487,7 @@ export function CentipedeSinglePlayer({ onGameEnd, onStateChange: _onStateChange
     for (const chain of gs.centipedes) {
       // Draw body segments first, then heads on top
       for (let i = chain.length - 1; i >= 0; i--) {
-        drawCentipedeSegment(ctx, chain[i])
+        drawCentipedeSegment(ctx, chain[i], chain[i].isHead)
       }
       // Draw connectors between segments
       if (chain.length > 1) {
@@ -498,7 +501,7 @@ export function CentipedeSinglePlayer({ onGameEnd, onStateChange: _onStateChange
         ctx.stroke()
         // Redraw bodies on top of connectors
         for (let i = chain.length - 1; i >= 0; i--) {
-          drawCentipedeSegment(ctx, chain[i])
+          drawCentipedeSegment(ctx, chain[i], chain[i].isHead)
         }
       }
     }
