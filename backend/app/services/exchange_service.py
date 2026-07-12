@@ -157,161 +157,22 @@ async def get_exchange_client_for_account(
         logger.warning(f"Account {account_id} is not active")
         return None
 
-    # Check if this is a paper trading account
+    # Paper trading accounts get an uncached virtual client
     if account.is_paper_trading:
-        logger.info(f"Creating paper trading client for account {account_id}")
-
-        # Get a real CEX account for price data (scoped to same user)
-        real_client = None
-        try:
-            cex_result = await db.execute(
-                select(Account).where(
-                    Account.type == "cex",
-                    Account.user_id == account.user_id,
-                    Account.is_active.is_(True),
-                    Account.is_paper_trading.is_(False),
-                    Account.api_key_name.isnot(None),
-                    Account.api_private_key.isnot(None)
-                ).order_by(Account.is_default.desc(), Account.created_at)
-                .limit(1)
-            )
-            cex_account = cex_result.scalar_one_or_none()
-
-            if cex_account:
-                kn = cex_account.api_key_name
-                if is_encrypted(kn):
-                    kn = decrypt_value(kn)
-                pk = cex_account.api_private_key
-                if is_encrypted(pk):
-                    pk = decrypt_value(pk)
-                real_client = create_exchange_client(ExchangeClientConfig(
-                    exchange_type="cex",
-                    coinbase=CoinbaseCredentials(
-                        key_name=kn, private_key=pk, account_id=cex_account.id,
-                    ),
-                ))
-                logger.info(f"Using CEX account {cex_account.id} for paper trading price data")
-        except Exception as e:
-            logger.warning(f"Failed to get real client for paper trading price data: {e}")
-
-        client = PaperTradingClient(
-            account=account, db=db, real_client=real_client,
-            session_maker=session_maker,  # pass caller's sm so secondary loop uses correct pool
-        )
-        # Don't cache paper trading clients (they hold db session)
-        return client
+        return await _build_paper_client(db, account, session_maker)
 
     # Create exchange client based on account type
-    client = None
     if account.type == "cex":
-        exchange_name = account.exchange or "coinbase"
-
-        if exchange_name == "bybit":
-            # ByBit V5 (HyroTrader / prop firms)
-            if not account.api_key_name or not account.api_private_key:
-                logger.warning(f"Account {account_id} missing ByBit API credentials")
-                return None
-            ak = account.api_key_name
-            if is_encrypted(ak):
-                ak = decrypt_value(ak)
-            sk = account.api_private_key
-            if is_encrypted(sk):
-                sk = decrypt_value(sk)
-            # Testnet flag from prop_firm_config
-            config = account.prop_firm_config or {}
-            testnet = config.get("testnet", False)
-            client = create_exchange_client(ExchangeClientConfig(
-                exchange_type="cex",
-                exchange_name="bybit",
-                bybit=ByBitCredentials(api_key=ak, api_secret=sk, testnet=testnet),
-            ))
-
-        elif exchange_name == "mt5_bridge":
-            # MT5 Bridge (FTMO)
-            config = account.prop_firm_config or {}
-            bridge_url = config.get("bridge_url")
-            if not bridge_url:
-                logger.warning(f"Account {account_id} missing MT5 bridge_url")
-                return None
-            client = create_exchange_client(ExchangeClientConfig(
-                exchange_type="cex",
-                exchange_name="mt5_bridge",
-                mt5=MT5BridgeCredentials(
-                    bridge_url=bridge_url,
-                    magic_number=config.get("magic_number", 12345),
-                    account_balance=account.prop_initial_deposit or PROP_DEFAULT_INITIAL_DEPOSIT,
-                ),
-            ))
-
-        else:
-            # Default: Coinbase
-            if not account.api_key_name or not account.api_private_key:
-                logger.warning(f"Account {account_id} missing API credentials")
-                return None
-            kn = account.api_key_name
-            if is_encrypted(kn):
-                kn = decrypt_value(kn)
-            pk = account.api_private_key
-            if is_encrypted(pk):
-                pk = decrypt_value(pk)
-            client = create_exchange_client(ExchangeClientConfig(
-                exchange_type="cex",
-                coinbase=CoinbaseCredentials(
-                    key_name=kn, private_key=pk, account_id=account_id,
-                ),
-            ))
-
+        client = _build_cex_client(account)
     elif account.type == "dex":
-        if not account.wallet_private_key or not account.rpc_url:
-            logger.warning(f"Account {account_id} missing DEX credentials")
-            return None
-
-        wpk = account.wallet_private_key
-        if is_encrypted(wpk):
-            wpk = decrypt_value(wpk)
-        client = create_exchange_client(ExchangeClientConfig(
-            exchange_type="dex",
-            dex=DEXCredentials(
-                chain_id=account.chain_id,
-                private_key=wpk,
-                rpc_url=account.rpc_url,
-                dex_router=None,  # TODO: Get from account or default
-            ),
-        ))
+        client = _build_dex_client(account)
     else:
         logger.error(f"Unknown account type: {account.type}")
         return None
 
     # Wrap with PropGuard if this is a prop firm account
     if client and account.prop_firm:
-        from app.database import async_session_maker as _default_sm
-        from app.exchange_clients.prop_guard import PropGuardClient
-        from app.exchange_clients.bybit_ws import get_ws_manager
-
-        ws_state = None
-        ws_mgr = get_ws_manager(account_id)
-        if ws_mgr:
-            ws_state = ws_mgr.state
-
-        # Use the caller-supplied session_maker so PropGuardClient's async
-        # DB work (drawdown checks) runs on the correct event loop pool.
-        prop_sm = session_maker or _default_sm
-
-        client = PropGuardClient(
-            inner=client,
-            account_id=account_id,
-            db_session_maker=prop_sm,
-            daily_drawdown_pct=account.prop_daily_drawdown_pct or PROP_DEFAULT_DAILY_DRAWDOWN_PCT,
-            total_drawdown_pct=account.prop_total_drawdown_pct or PROP_DEFAULT_TOTAL_DRAWDOWN_PCT,
-            initial_deposit=account.prop_initial_deposit or PROP_DEFAULT_INITIAL_DEPOSIT,
-            ws_state=ws_state,
-        )
-        logger.info(
-            f"PropGuard wrapped account {account_id} "
-            f"(firm={account.prop_firm}, "
-            f"daily_dd={account.prop_daily_drawdown_pct}%, "
-            f"total_dd={account.prop_total_drawdown_pct}%)"
-        )
+        client = _wrap_prop_guard(client, account, session_maker)
 
     # Cache write with threading.Lock — double-check so we don't overwrite
     # a client set by a concurrent task that finished first.
@@ -322,6 +183,173 @@ async def get_exchange_client_for_account(
         return _exchange_client_cache[account_id]
 
     return client
+
+
+async def _build_paper_client(
+    db: AsyncSession, account: Account, session_maker,
+) -> PaperTradingClient:
+    """Build a PaperTradingClient, borrowing a same-user real CEX account
+    for price data when one exists. Never cached (holds the db session)."""
+    logger.info(f"Creating paper trading client for account {account.id}")
+
+    # Get a real CEX account for price data (scoped to same user)
+    real_client = None
+    try:
+        cex_result = await db.execute(
+            select(Account).where(
+                Account.type == "cex",
+                Account.user_id == account.user_id,
+                Account.is_active.is_(True),
+                Account.is_paper_trading.is_(False),
+                Account.api_key_name.isnot(None),
+                Account.api_private_key.isnot(None)
+            ).order_by(Account.is_default.desc(), Account.created_at)
+            .limit(1)
+        )
+        cex_account = cex_result.scalar_one_or_none()
+
+        if cex_account:
+            kn = cex_account.api_key_name
+            if is_encrypted(kn):
+                kn = decrypt_value(kn)
+            pk = cex_account.api_private_key
+            if is_encrypted(pk):
+                pk = decrypt_value(pk)
+            real_client = create_exchange_client(ExchangeClientConfig(
+                exchange_type="cex",
+                coinbase=CoinbaseCredentials(
+                    key_name=kn, private_key=pk, account_id=cex_account.id,
+                ),
+            ))
+            logger.info(f"Using CEX account {cex_account.id} for paper trading price data")
+    except Exception as e:
+        logger.warning(f"Failed to get real client for paper trading price data: {e}")
+
+    return PaperTradingClient(
+        account=account, db=db, real_client=real_client,
+        session_maker=session_maker,  # pass caller's sm so secondary loop uses correct pool
+    )
+
+
+def _build_cex_client(account: Account) -> Optional[ExchangeClient]:
+    """Dispatch to the per-exchange CEX client builder."""
+    exchange_name = account.exchange or "coinbase"
+    if exchange_name == "bybit":
+        return _build_bybit_client(account)
+    elif exchange_name == "mt5_bridge":
+        return _build_mt5_client(account)
+    return _build_coinbase_client(account)
+
+
+def _build_bybit_client(account: Account) -> Optional[ExchangeClient]:
+    """ByBit V5 (HyroTrader / prop firms)."""
+    if not account.api_key_name or not account.api_private_key:
+        logger.warning(f"Account {account.id} missing ByBit API credentials")
+        return None
+    ak = account.api_key_name
+    if is_encrypted(ak):
+        ak = decrypt_value(ak)
+    sk = account.api_private_key
+    if is_encrypted(sk):
+        sk = decrypt_value(sk)
+    # Testnet flag from prop_firm_config
+    config = account.prop_firm_config or {}
+    testnet = config.get("testnet", False)
+    return create_exchange_client(ExchangeClientConfig(
+        exchange_type="cex",
+        exchange_name="bybit",
+        bybit=ByBitCredentials(api_key=ak, api_secret=sk, testnet=testnet),
+    ))
+
+
+def _build_mt5_client(account: Account) -> Optional[ExchangeClient]:
+    """MT5 Bridge (FTMO)."""
+    config = account.prop_firm_config or {}
+    bridge_url = config.get("bridge_url")
+    if not bridge_url:
+        logger.warning(f"Account {account.id} missing MT5 bridge_url")
+        return None
+    return create_exchange_client(ExchangeClientConfig(
+        exchange_type="cex",
+        exchange_name="mt5_bridge",
+        mt5=MT5BridgeCredentials(
+            bridge_url=bridge_url,
+            magic_number=config.get("magic_number", 12345),
+            account_balance=account.prop_initial_deposit or PROP_DEFAULT_INITIAL_DEPOSIT,
+        ),
+    ))
+
+
+def _build_coinbase_client(account: Account) -> Optional[ExchangeClient]:
+    """Default CEX: Coinbase Advanced Trade."""
+    if not account.api_key_name or not account.api_private_key:
+        logger.warning(f"Account {account.id} missing API credentials")
+        return None
+    kn = account.api_key_name
+    if is_encrypted(kn):
+        kn = decrypt_value(kn)
+    pk = account.api_private_key
+    if is_encrypted(pk):
+        pk = decrypt_value(pk)
+    return create_exchange_client(ExchangeClientConfig(
+        exchange_type="cex",
+        coinbase=CoinbaseCredentials(
+            key_name=kn, private_key=pk, account_id=account.id,
+        ),
+    ))
+
+
+def _build_dex_client(account: Account) -> Optional[ExchangeClient]:
+    """DEX wallet client."""
+    if not account.wallet_private_key or not account.rpc_url:
+        logger.warning(f"Account {account.id} missing DEX credentials")
+        return None
+
+    wpk = account.wallet_private_key
+    if is_encrypted(wpk):
+        wpk = decrypt_value(wpk)
+    return create_exchange_client(ExchangeClientConfig(
+        exchange_type="dex",
+        dex=DEXCredentials(
+            chain_id=account.chain_id,
+            private_key=wpk,
+            rpc_url=account.rpc_url,
+            dex_router=None,  # TODO: Get from account or default
+        ),
+    ))
+
+
+def _wrap_prop_guard(client: ExchangeClient, account: Account, session_maker) -> ExchangeClient:
+    """Wrap a client with PropGuard drawdown enforcement for prop-firm accounts."""
+    from app.database import async_session_maker as _default_sm
+    from app.exchange_clients.prop_guard import PropGuardClient
+    from app.exchange_clients.bybit_ws import get_ws_manager
+
+    ws_state = None
+    ws_mgr = get_ws_manager(account.id)
+    if ws_mgr:
+        ws_state = ws_mgr.state
+
+    # Use the caller-supplied session_maker so PropGuardClient's async
+    # DB work (drawdown checks) runs on the correct event loop pool.
+    prop_sm = session_maker or _default_sm
+
+    wrapped = PropGuardClient(
+        inner=client,
+        account_id=account.id,
+        db_session_maker=prop_sm,
+        daily_drawdown_pct=account.prop_daily_drawdown_pct or PROP_DEFAULT_DAILY_DRAWDOWN_PCT,
+        total_drawdown_pct=account.prop_total_drawdown_pct or PROP_DEFAULT_TOTAL_DRAWDOWN_PCT,
+        initial_deposit=account.prop_initial_deposit or PROP_DEFAULT_INITIAL_DEPOSIT,
+        ws_state=ws_state,
+    )
+    logger.info(
+        f"PropGuard wrapped account {account.id} "
+        f"(firm={account.prop_firm}, "
+        f"daily_dd={account.prop_daily_drawdown_pct}%, "
+        f"total_dd={account.prop_total_drawdown_pct}%)"
+    )
+    return wrapped
 
 
 async def get_exchange_client_for_user(
