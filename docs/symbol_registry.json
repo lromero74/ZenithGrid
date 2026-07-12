@@ -1740,7 +1740,10 @@
   "backend/app/monitor/scannable_pairs.py": {
     "classes": {
       "ScannablePairsMixin": [
+        "_pop_timed_out_pairs",
+        "_push_timed_out_pairs",
         "_rank_new_entry_pairs",
+        "_record_timed_out_pair",
         "_resolve_scannable_pairs",
         "_slice_new_entry_pairs"
       ]
