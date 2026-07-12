@@ -1693,6 +1693,7 @@
         "_prune_monitor_caches",
         "_record_monitor_cycle_candle_cache",
         "_record_monitor_cycle_metrics",
+        "_record_pair_quality",
         "_reset_monitor_cycle_metrics",
         "_run_bot_wave",
         "_warm_candle_cache_for_cycle",
@@ -1739,6 +1740,7 @@
   "backend/app/monitor/scannable_pairs.py": {
     "classes": {
       "ScannablePairsMixin": [
+        "_rank_new_entry_pairs",
         "_resolve_scannable_pairs",
         "_slice_new_entry_pairs"
       ]

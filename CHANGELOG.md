@@ -5,6 +5,11 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.33.44] - 2026-07-12
+
+### Changed
+- **Wide scanners now learn a live pair-quality score from candle outcomes.** Repeated empty candle windows push a pair toward the back of the fair slice, while healthy pairs stay toward the front so the scanner spends more of its budget on markets that are actually producing data.
+
 ## [v3.33.43] - 2026-07-12
 
 ### Changed

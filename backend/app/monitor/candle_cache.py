@@ -53,6 +53,7 @@ class CandleCacheMixin:
         cached = self._cached_candles_if_fresh(cache_key, product_id, granularity, lookback_candles)
         if cached is not None:
             candles, slice_hit = cached
+            self._record_pair_quality(product_id, empty=False, granularity=granularity)
             self._record_monitor_cycle_candle_cache(hit=True, slice_hit=slice_hit)
             return candles
         if self._empty_candle_response_is_fresh(cache_key):
@@ -67,6 +68,7 @@ class CandleCacheMixin:
             cached = self._cached_candles_if_fresh(cache_key, product_id, granularity, lookback_candles)
             if cached is not None:
                 candles, slice_hit = cached
+                self._record_pair_quality(product_id, empty=False, granularity=granularity)
                 self._record_monitor_cycle_candle_cache(hit=True, slice_hit=slice_hit)
                 return candles
             if self._empty_candle_response_is_fresh(cache_key):
@@ -157,9 +159,11 @@ class CandleCacheMixin:
                         )
                     # Cache the aggregated result
                     self._candle_cache[cache_key] = (now, candles, lookback_candles)
+                    self._record_pair_quality(product_id, empty=False, granularity=granularity)
                     self._record_monitor_cycle_candle_cache(hit=None, fresh_fetch=True)
                     return candles
                 logger.debug(f"No {base_timeframe} candles for {product_id}, {granularity} empty")
+                self._record_pair_quality(product_id, empty=True, granularity=granularity)
                 self._record_empty_candle_response(cache_key)
                 return []
 
@@ -186,12 +190,14 @@ class CandleCacheMixin:
                 # Cache successful results only. An empty exchange response can
                 # be transient; caching it suppresses indicator checks until TTL.
                 self._candle_cache[cache_key] = (now, candles, lookback_candles)
+                self._record_pair_quality(product_id, empty=False, granularity=granularity)
                 self._record_monitor_cycle_candle_cache(hit=None, fresh_fetch=True)
             else:
                 logger.warning(
                     "Empty candle response for %s %s (%s requested); suppressing retries for %ss",
                     product_id, granularity, lookback_candles, EMPTY_CANDLE_CACHE_TTL,
                 )
+                self._record_pair_quality(product_id, empty=True, granularity=granularity)
                 self._record_empty_candle_response(cache_key)
 
             return candles
