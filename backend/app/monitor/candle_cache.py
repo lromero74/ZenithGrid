@@ -9,9 +9,10 @@ MultiBotMonitor — methods operate on the monitor's shared cache state
 
 import asyncio
 import logging
+import time
 from typing import Any, Dict, List, Optional
 
-from app.constants import CANDLE_CACHE_DEFAULT_TTL, CANDLE_CACHE_TTL
+from app.constants import CANDLE_CACHE_DEFAULT_TTL, CANDLE_CACHE_TTL, EMPTY_CANDLE_CACHE_TTL
 from app.utils.candle_utils import (
     SYNTHETIC_TIMEFRAMES,
     aggregate_candles,
@@ -52,8 +53,12 @@ class CandleCacheMixin:
         cached = self._cached_candles_if_fresh(cache_key, product_id, granularity, lookback_candles)
         if cached is not None:
             candles, slice_hit = cached
+            self._record_pair_quality(product_id, empty=False, granularity=granularity)
             self._record_monitor_cycle_candle_cache(hit=True, slice_hit=slice_hit)
             return candles
+        if self._empty_candle_response_is_fresh(cache_key):
+            self._record_monitor_cycle_candle_cache(empty_hit=True)
+            return []
 
         # Coalesce concurrent misses for the same key into ONE fetch — pairs
         # are processed concurrently, and duplicate fetches burn exchange
@@ -63,8 +68,12 @@ class CandleCacheMixin:
             cached = self._cached_candles_if_fresh(cache_key, product_id, granularity, lookback_candles)
             if cached is not None:
                 candles, slice_hit = cached
+                self._record_pair_quality(product_id, empty=False, granularity=granularity)
                 self._record_monitor_cycle_candle_cache(hit=True, slice_hit=slice_hit)
                 return candles
+            if self._empty_candle_response_is_fresh(cache_key):
+                self._record_monitor_cycle_candle_cache(empty_hit=True)
+                return []
             self._record_monitor_cycle_candle_cache(hit=False)
             return await self._fetch_candles(cache_key, product_id, granularity, lookback_candles)
 
@@ -99,14 +108,26 @@ class CandleCacheMixin:
             return cached_candles[-lookback_candles:], True
         return cached_candles, False
 
+    def _empty_candle_response_is_fresh(self, cache_key: str) -> bool:
+        """Return True when a recent empty candle response should suppress refetches."""
+        expiry = self._empty_candle_cache.get(cache_key)
+        if expiry is None:
+            return False
+        if time.monotonic() >= expiry:
+            del self._empty_candle_cache[cache_key]
+            return False
+        return True
+
+    def _record_empty_candle_response(self, cache_key: str) -> None:
+        """Mark an empty candle response as briefly fresh so we retry soon, not every cycle."""
+        self._empty_candle_cache[cache_key] = time.monotonic() + EMPTY_CANDLE_CACHE_TTL
+
     async def _fetch_candles(
         self, cache_key: str, product_id: str, granularity: str, lookback_candles: int
     ) -> List[Dict[str, Any]]:
         """Fetch candles from the exchange (or aggregate a synthetic timeframe) and cache them."""
         now = utcnow().timestamp()
         try:
-            import time
-
             # Check if this is a synthetic timeframe that needs aggregation
             if granularity in SYNTHETIC_TIMEFRAMES:
                 base_timeframe, aggregation_factor = SYNTHETIC_TIMEFRAMES[granularity]
@@ -138,9 +159,12 @@ class CandleCacheMixin:
                         )
                     # Cache the aggregated result
                     self._candle_cache[cache_key] = (now, candles, lookback_candles)
+                    self._record_pair_quality(product_id, empty=False, granularity=granularity)
                     self._record_monitor_cycle_candle_cache(hit=None, fresh_fetch=True)
                     return candles
                 logger.debug(f"No {base_timeframe} candles for {product_id}, {granularity} empty")
+                self._record_pair_quality(product_id, empty=True, granularity=granularity)
+                self._record_empty_candle_response(cache_key)
                 return []
 
             # Calculate time range based on granularity
@@ -166,12 +190,15 @@ class CandleCacheMixin:
                 # Cache successful results only. An empty exchange response can
                 # be transient; caching it suppresses indicator checks until TTL.
                 self._candle_cache[cache_key] = (now, candles, lookback_candles)
+                self._record_pair_quality(product_id, empty=False, granularity=granularity)
                 self._record_monitor_cycle_candle_cache(hit=None, fresh_fetch=True)
             else:
                 logger.warning(
-                    "Empty candle response for %s %s (%s requested); not caching",
-                    product_id, granularity, lookback_candles,
+                    "Empty candle response for %s %s (%s requested); suppressing retries for %ss",
+                    product_id, granularity, lookback_candles, EMPTY_CANDLE_CACHE_TTL,
                 )
+                self._record_pair_quality(product_id, empty=True, granularity=granularity)
+                self._record_empty_candle_response(cache_key)
 
             return candles
 

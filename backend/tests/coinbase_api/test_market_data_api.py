@@ -5,6 +5,8 @@ Covers product listing, ticker/price retrieval, candle fetching,
 order book access, product stats, and connection testing.
 """
 
+import logging
+
 import httpx
 import pytest
 from unittest.mock import AsyncMock, MagicMock
@@ -328,6 +330,32 @@ class TestGetCandles:
 
         result = await get_candles(mock_request, "ETH-BTC", 100, 200)
         assert result == []
+
+    @pytest.mark.asyncio
+    async def test_logs_empty_200_response_reason(self, caplog):
+        """Empty 200 responses should be reason-tagged in logs."""
+        mock_request = AsyncMock(return_value={"candles": []})
+
+        caplog.set_level(logging.WARNING)
+        result = await get_candles(mock_request, "ETH-BTC", 100, 200)
+
+        assert result == []
+        assert "Empty candles response (200 no candles) for ETH-BTC/FIVE_MINUTE window 100-200" in caplog.text
+
+    @pytest.mark.asyncio
+    async def test_logs_404_response_reason(self, caplog):
+        """404 responses should be reason-tagged as unsupported/delisted."""
+        error_response = MagicMock()
+        error_response.status_code = 404
+        error_response.text = "Not Found"
+        http_error = httpx.HTTPStatusError("404", request=MagicMock(), response=error_response)
+        mock_request = AsyncMock(side_effect=http_error)
+
+        caplog.set_level(logging.WARNING)
+        result = await get_candles(mock_request, "DELISTED-BTC", 100, 200)
+
+        assert result == []
+        assert "Candles 404 for DELISTED-BTC/FIVE_MINUTE (unsupported or delisted) — negative cached" in caplog.text
 
 
 # ---------------------------------------------------------------------------

@@ -5,6 +5,31 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.33.46] - 2026-07-12
+
+### Changed
+- **Exchange-client construction decomposed for maintainability — no behavior change.** The 213-line account-to-exchange-client resolver is now a small orchestrator dispatching to focused per-exchange builders (Coinbase, ByBit, MT5 bridge, DEX wallet, paper trading) plus a separate prop-firm guard wrapper. Credential decryption lives in exactly one place per exchange; caching and account scoping are unchanged. Completes the trading-path god-function cleanup (size-control pass 2, release 2).
+
+## [v3.33.45] - 2026-07-12
+
+### Changed
+- **Monitor cycle summaries now show scan breadth and cache pressure at a glance.** The live summary now reports unique pairs seen in the cycle, plus the current empty-candle and pair-quality cache sizes so we can tell whether the scanner is spreading out or getting stuck on thin markets.
+
+## [v3.33.44] - 2026-07-12
+
+### Changed
+- **Wide scanners now learn a live pair-quality score from candle outcomes.** Repeated empty candle windows push a pair toward the back of the fair slice, while healthy pairs stay toward the front so the scanner spends more of its budget on markets that are actually producing data.
+
+## [v3.33.43] - 2026-07-12
+
+### Changed
+- **Empty candle logs now spell out why a pair came back blank.** Coinbase candle fetches now distinguish between unsupported/delisted 404s and valid 200 responses that simply had no candles in the requested window, and the public fallback path mirrors the same reason tags.
+
+## [v3.33.42] - 2026-07-11
+
+### Fixed
+- **Empty candle responses now get a short negative cache instead of being retried every cycle.** Dead or illiquid pair/timeframe combinations stop burning exchange calls back-to-back, but the cache expires quickly so we still retry soon if candles start appearing again.
+
 ## [v3.33.41] - 2026-07-11
 
 ### Changed
