@@ -228,6 +228,78 @@ class TestPairSlicing:
         assert meta["new_pairs_total"] == 3
         assert meta["new_pairs_processed"] == 2
 
+    def test_timed_out_pairs_are_prioritized_and_deduped(self):
+        monitor = MultiBotMonitor()
+        monitor._record_timed_out_pair(47, "COIN7-USD")
+        monitor._record_timed_out_pair(47, "COIN7-USD")
+        monitor._record_timed_out_pair(47, "COIN8-USD")
+
+        priority = monitor._pop_timed_out_pairs(47)
+
+        assert priority == ["COIN7-USD", "COIN8-USD"]
+        assert monitor._timed_out_pair_priority == {}
+
+    def test_slice_new_entry_pairs_carries_timed_out_pairs_forward(self):
+        monitor = MultiBotMonitor()
+        pairs = [f"COIN{i}-USD" for i in range(6)]
+        priority = ["COIN4-USD", "COIN5-USD"]
+
+        first, first_meta = monitor._slice_new_entry_pairs(
+            bot_id=47,
+            trading_pairs=pairs,
+            pairs_with_positions=set(),
+            max_new_pairs=1,
+            priority_pairs=priority,
+        )
+
+        second, second_meta = monitor._slice_new_entry_pairs(
+            bot_id=47,
+            trading_pairs=pairs,
+            pairs_with_positions=set(),
+            max_new_pairs=1,
+            priority_pairs=first_meta["priority_pairs_remaining"],
+        )
+
+        assert first == ["COIN4-USD"]
+        assert first_meta["priority_pairs_processed"] == 1
+        assert first_meta["priority_pairs_remaining"] == ["COIN5-USD"]
+        assert second == ["COIN5-USD"]
+        assert second_meta["priority_pairs_processed"] == 1
+        assert second_meta["priority_pairs_remaining"] == []
+
+    def test_slice_new_entry_pairs_discards_stale_timed_out_pairs(self):
+        monitor = MultiBotMonitor()
+        priority = ["STALE-USD"]
+
+        result, meta = monitor._slice_new_entry_pairs(
+            bot_id=47,
+            trading_pairs=["COIN1-USD", "COIN2-USD"],
+            pairs_with_positions=set(),
+            max_new_pairs=2,
+            priority_pairs=priority,
+        )
+
+        assert result == ["COIN1-USD", "COIN2-USD"]
+        assert meta["priority_pairs_processed"] == 0
+        assert meta["priority_pairs_remaining"] == []
+
+    def test_apply_fair_pair_slice_clears_timeout_queue_when_all_pairs_fit(self):
+        monitor = MultiBotMonitor()
+        bot = _make_bot(product_ids=["COIN1-USD", "COIN2-USD"])
+        monitor._record_timed_out_pair(bot.id, "COIN1-USD")
+
+        from app.monitor.bot_runner import _apply_fair_pair_slice
+
+        result = _apply_fair_pair_slice(
+            monitor,
+            bot,
+            ["COIN1-USD", "COIN2-USD"],
+            set(),
+        )
+
+        assert result == ["COIN1-USD", "COIN2-USD"]
+        assert monitor._timed_out_pair_priority == {}
+
     def test_apply_fair_pair_slice_records_cycle_metrics(self):
         monitor = MultiBotMonitor()
         pairs = [f"COIN{i}-USD" for i in range(100)]
