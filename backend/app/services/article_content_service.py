@@ -12,7 +12,7 @@ import logging
 import re
 import threading
 import time
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import urlparse
 
 import aiohttp
@@ -181,8 +181,62 @@ async def fetch_article_content(url: str, user_id: int) -> ArticleContentRespons
     Uses trafilatura to extract the main article text, title, and metadata.
     Results are cached persistently in the database so all users benefit.
     Only allows fetching from domains in the content_sources database table.
-    """
 
+    Pipeline: caches → scrape policy → rate limit → URL validation →
+    crawl-delay → download → extract/persist.
+    """
+    cached = await _check_article_caches(url)
+    if cached is not None:
+        return cached
+
+    # Check per-source scrape policy (RSS-only sources cannot be scraped)
+    scrape_allowed, crawl_delay = await get_source_scrape_policy(url)
+    if not scrape_allowed:
+        no_scrape_response = ArticleContentResponse(
+            url=url,
+            success=False,
+            error="Full article content is not available for this source.",
+        )
+        with _article_cache_lock:
+            _article_cache[url] = (no_scrape_response, time.time())
+        return no_scrape_response
+
+    limited = _check_user_fetch_rate_limit(url, user_id)
+    if limited is not None:
+        return limited
+
+    domain, invalid = await _validate_article_url(url)
+    if invalid is not None:
+        return invalid
+
+    # Fetch and extract
+    try:
+        await _honor_crawl_delay(url, crawl_delay)
+
+        html_content, http_error = await _download_article_html(url)
+        if http_error is not None:
+            return http_error
+
+        return await _extract_and_persist_article(url, domain, html_content)
+
+    except asyncio.TimeoutError:
+        logger.warning(f"Timeout fetching article: {url}")
+        await _mark_content_fetch_failed(url)
+        return ArticleContentResponse(
+            url=url, success=False,
+            error="Request timed out. The website may be slow or unavailable."
+        )
+    except Exception as e:
+        logger.error(f"Error extracting article content: {e}")
+        await _mark_content_fetch_failed(url)
+        return ArticleContentResponse(
+            url=url, success=False,
+            error=f"Failed to extract content: {str(e)}"
+        )
+
+
+async def _check_article_caches(url: str) -> Optional[ArticleContentResponse]:
+    """L1 in-memory + L2 database cache lookup. None on miss."""
     # L1: Check in-memory cache (fast, short-lived)
     now = time.time()
     with _article_cache_lock:
@@ -222,20 +276,11 @@ async def fetch_article_content(url: str, user_id: int) -> ArticleContentRespons
                     return fail_response
     except Exception as e:
         logger.warning(f"DB content cache lookup failed: {e}")
+    return None
 
-    # Check per-source scrape policy (RSS-only sources cannot be scraped)
-    scrape_allowed, crawl_delay = await get_source_scrape_policy(url)
-    if not scrape_allowed:
-        no_scrape_response = ArticleContentResponse(
-            url=url,
-            success=False,
-            error="Full article content is not available for this source.",
-        )
-        with _article_cache_lock:
-            _article_cache[url] = (no_scrape_response, time.time())
-        return no_scrape_response
 
-    # Per-user rate limit on external article fetches
+def _check_user_fetch_rate_limit(url: str, user_id: int) -> Optional[ArticleContentResponse]:
+    """Per-user rate limit on external article fetches. None when allowed."""
     now_ts = time.time()
     # Opportunistically evict users whose window has fully expired so this
     # in-process map can't grow without bound across user ids over a long uptime.
@@ -253,12 +298,15 @@ async def fetch_article_content(url: str, user_id: int) -> ArticleContentRespons
             error="Rate limit reached. You can fetch up to 30 articles per hour.",
         )
     _article_fetch_counts[user_id].append(now_ts)
+    return None
 
-    # URL validation
+
+async def _validate_article_url(url: str):
+    """Validate scheme/allowlist/paywall/SSRF. Returns (domain, error_response)."""
     try:
         parsed = urlparse(url)
         if not parsed.scheme or not parsed.netloc:
-            return ArticleContentResponse(
+            return None, ArticleContentResponse(
                 url=url, success=False, error="Invalid URL format"
             )
 
@@ -266,14 +314,14 @@ async def fetch_article_content(url: str, user_id: int) -> ArticleContentRespons
         allowed_domains = await get_allowed_article_domains()
         if domain not in allowed_domains:
             logger.warning(f"Attempted to fetch article from non-allowed domain: {domain}")
-            return ArticleContentResponse(
+            return None, ArticleContentResponse(
                 url=url,
                 success=False,
                 error="Domain not allowed."
             )
 
         if domain in PAYWALLED_DOMAINS:
-            return ArticleContentResponse(
+            return None, ArticleContentResponse(
                 url=url,
                 success=False,
                 error="This source requires a subscription. Open on the website to read the full article."
@@ -286,161 +334,156 @@ async def fetch_article_content(url: str, user_id: int) -> ArticleContentRespons
             validate_url_not_internal(url)
         except ValueError:
             logger.warning("Blocked SSRF attempt to internal address via article-content: %s", domain)
-            return ArticleContentResponse(url=url, success=False, error="Domain not allowed.")
+            return None, ArticleContentResponse(url=url, success=False, error="Domain not allowed.")
+        return domain, None
     except Exception as e:
-        return ArticleContentResponse(
+        return None, ArticleContentResponse(
             url=url, success=False, error=f"URL validation failed: {str(e)}"
         )
 
-    # Fetch and extract
-    try:
-        # Respect per-source crawl delay — WITHOUT blocking the event loop.
-        # Compute the wait under the lock and reserve the (post-sleep) slot so
-        # concurrent fetches to the same domain serialize, then await outside the
-        # lock (time.sleep here froze the whole event loop for the crawl delay).
-        if crawl_delay > 0:
-            fetch_domain = urlparse(url).netloc.lower()
-            sleep_for = 0.0
-            with _domain_last_fetch_lock:
-                now = time.time()
-                last_fetch = _domain_last_fetch.get(fetch_domain, 0)
-                elapsed = now - last_fetch
-                if elapsed < crawl_delay:
-                    sleep_for = crawl_delay - elapsed
-                _domain_last_fetch[fetch_domain] = now + sleep_for
-            if sleep_for > 0:
-                await asyncio.sleep(sleep_for)
 
-        async with aiohttp.ClientSession(
-            max_line_size=32768, max_field_size=32768,
-        ) as session:
-            headers = {
-                "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
-                              "AppleWebKit/537.36 (KHTML, like Gecko) "
-                              "Chrome/120.0.0.0 Safari/537.36",
-                "Accept": (
-                    "text/html,application/xhtml+xml,application/xml;"
-                    "q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8"
-                ),
-                "Accept-Language": "en-US,en;q=0.9",
-                "Accept-Encoding": "gzip, deflate",
-                "Cache-Control": "no-cache",
-                "Pragma": "no-cache",
-                "Sec-Ch-Ua": '"Not_A Brand";v="8", "Chromium";v="120", "Google Chrome";v="120"',
-                "Sec-Ch-Ua-Mobile": "?0",
-                "Sec-Ch-Ua-Platform": '"macOS"',
-                "Sec-Fetch-Dest": "document",
-                "Sec-Fetch-Mode": "navigate",
-                "Sec-Fetch-Site": "none",
-                "Sec-Fetch-User": "?1",
-                "Upgrade-Insecure-Requests": "1",
-            }
-            async with session.get(url, headers=headers, timeout=15, allow_redirects=True) as response:
-                if response.status != 200:
-                    await _mark_content_fetch_failed(url)
-                    return ArticleContentResponse(
-                        url=url, success=False,
-                        error=f"Failed to fetch article: HTTP {response.status}"
-                    )
-                html_content = await response.text()
+async def _honor_crawl_delay(url: str, crawl_delay: float) -> None:
+    """Respect per-source crawl delay — WITHOUT blocking the event loop.
 
-        # Extract article content using trafilatura (shared thread pool)
-        loop = asyncio.get_running_loop()
-        extracted = await loop.run_in_executor(
-            _trafilatura_executor,
-            lambda: trafilatura.extract(
-                html_content,
-                include_comments=False,
-                include_tables=True,
-                include_links=False,
-                no_fallback=False,
-                favor_recall=True,
-                output_format="markdown"
-            )
-        )
+    Compute the wait under the lock and reserve the (post-sleep) slot so
+    concurrent fetches to the same domain serialize, then await outside the
+    lock (time.sleep here froze the whole event loop for the crawl delay).
+    """
+    if crawl_delay <= 0:
+        return
+    fetch_domain = urlparse(url).netloc.lower()
+    sleep_for = 0.0
+    with _domain_last_fetch_lock:
+        now = time.time()
+        last_fetch = _domain_last_fetch.get(fetch_domain, 0)
+        elapsed = now - last_fetch
+        if elapsed < crawl_delay:
+            sleep_for = crawl_delay - elapsed
+        _domain_last_fetch[fetch_domain] = now + sleep_for
+    if sleep_for > 0:
+        await asyncio.sleep(sleep_for)
 
-        metadata = await loop.run_in_executor(
-            _trafilatura_executor,
-            lambda: trafilatura.extract_metadata(html_content)
-        )
 
-        if not extracted:
-            await _mark_content_fetch_failed(url)
-            return ArticleContentResponse(
-                url=url, success=False,
-                error="Could not extract article content. The page may be paywalled or use dynamic loading."
-            )
-
-        # Detect paywall content
-        extracted_lower = extracted.lower()
-        paywall_phrases = [
-            'subscribe to read', 'subscription required', 'sign in to read',
-            'premium content', 'become a member', 'start your free trial',
-            'already a subscriber', 'subscribe for full access',
-        ]
-        paywall_hits = sum(1 for phrase in paywall_phrases if phrase in extracted_lower)
-        if paywall_hits >= 2 and len(extracted) < 1500:
-            await _mark_content_fetch_failed(url)
-            return ArticleContentResponse(
-                url=url, success=False,
-                error="This source requires a subscription. Open on the website to read the full article."
-            )
-
-        # Strip media player UI artifacts
-        for pattern in _PLAYER_UI_PATTERNS:
-            extracted = re.sub(pattern, '', extracted)
-        extracted = re.sub(r'\n{3,}', '\n\n', extracted).strip()
-
-        title = None
-        author = None
-        date = None
-        if metadata:
-            title = metadata.title
-            author = metadata.author
-            if metadata.date:
-                date = metadata.date
-
-        logger.info(f"Successfully extracted article from {domain}: {len(extracted)} chars")
-
-        result = ArticleContentResponse(
-            url=url, title=title, content=extracted,
-            author=author, date=date, success=True,
-        )
-
-        # L1: Cache in memory
-        with _article_cache_lock:
-            if len(_article_cache) >= _ARTICLE_CACHE_MAX:
-                oldest_key = min(_article_cache, key=lambda k: _article_cache[k][1])
-                del _article_cache[oldest_key]
-            _article_cache[url] = (result, time.time())
-
-        # L2: Persist to DB
-        try:
-            async with async_session_maker() as db:
-                db_result = await db.execute(
-                    select(NewsArticle).where(NewsArticle.url == url)
+async def _download_article_html(url: str):
+    """Fetch the page HTML. Returns (html, error_response)."""
+    async with aiohttp.ClientSession(
+        max_line_size=32768, max_field_size=32768,
+    ) as session:
+        headers = {
+            "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+                          "AppleWebKit/537.36 (KHTML, like Gecko) "
+                          "Chrome/120.0.0.0 Safari/537.36",
+            "Accept": (
+                "text/html,application/xhtml+xml,application/xml;"
+                "q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8"
+            ),
+            "Accept-Language": "en-US,en;q=0.9",
+            "Accept-Encoding": "gzip, deflate",
+            "Cache-Control": "no-cache",
+            "Pragma": "no-cache",
+            "Sec-Ch-Ua": '"Not_A Brand";v="8", "Chromium";v="120", "Google Chrome";v="120"',
+            "Sec-Ch-Ua-Mobile": "?0",
+            "Sec-Ch-Ua-Platform": '"macOS"',
+            "Sec-Fetch-Dest": "document",
+            "Sec-Fetch-Mode": "navigate",
+            "Sec-Fetch-Site": "none",
+            "Sec-Fetch-User": "?1",
+            "Upgrade-Insecure-Requests": "1",
+        }
+        async with session.get(url, headers=headers, timeout=15, allow_redirects=True) as response:
+            if response.status != 200:
+                await _mark_content_fetch_failed(url)
+                return None, ArticleContentResponse(
+                    url=url, success=False,
+                    error=f"Failed to fetch article: HTTP {response.status}"
                 )
-                db_article = db_result.scalar_one_or_none()
-                if db_article:
-                    db_article.content = extracted
-                    db_article.content_fetched_at = utcnow()
-                    await db.commit()
-        except Exception as e:
-            logger.warning(f"Failed to persist article content to DB: {e}")
+            return await response.text(), None
 
-        return result
 
-    except asyncio.TimeoutError:
-        logger.warning(f"Timeout fetching article: {url}")
+async def _extract_and_persist_article(url: str, domain: str, html_content: str) -> ArticleContentResponse:
+    """Extract with trafilatura, detect paywalls, clean, cache, persist."""
+    # Extract article content using trafilatura (shared thread pool)
+    loop = asyncio.get_running_loop()
+    extracted = await loop.run_in_executor(
+        _trafilatura_executor,
+        lambda: trafilatura.extract(
+            html_content,
+            include_comments=False,
+            include_tables=True,
+            include_links=False,
+            no_fallback=False,
+            favor_recall=True,
+            output_format="markdown"
+        )
+    )
+
+    metadata = await loop.run_in_executor(
+        _trafilatura_executor,
+        lambda: trafilatura.extract_metadata(html_content)
+    )
+
+    if not extracted:
         await _mark_content_fetch_failed(url)
         return ArticleContentResponse(
             url=url, success=False,
-            error="Request timed out. The website may be slow or unavailable."
+            error="Could not extract article content. The page may be paywalled or use dynamic loading."
         )
+
+    # Detect paywall content
+    extracted_lower = extracted.lower()
+    paywall_phrases = [
+        'subscribe to read', 'subscription required', 'sign in to read',
+        'premium content', 'become a member', 'start your free trial',
+        'already a subscriber', 'subscribe for full access',
+    ]
+    paywall_hits = sum(1 for phrase in paywall_phrases if phrase in extracted_lower)
+    if paywall_hits >= 2 and len(extracted) < 1500:
+        await _mark_content_fetch_failed(url)
+        return ArticleContentResponse(
+            url=url, success=False,
+            error="This source requires a subscription. Open on the website to read the full article."
+        )
+
+    # Strip media player UI artifacts
+    for pattern in _PLAYER_UI_PATTERNS:
+        extracted = re.sub(pattern, '', extracted)
+    extracted = re.sub(r'\n{3,}', '\n\n', extracted).strip()
+
+    title = None
+    author = None
+    date = None
+    if metadata:
+        title = metadata.title
+        author = metadata.author
+        if metadata.date:
+            date = metadata.date
+
+    logger.info(f"Successfully extracted article from {domain}: {len(extracted)} chars")
+
+    result = ArticleContentResponse(
+        url=url, title=title, content=extracted,
+        author=author, date=date, success=True,
+    )
+
+    # L1: Cache in memory
+    with _article_cache_lock:
+        if len(_article_cache) >= _ARTICLE_CACHE_MAX:
+            oldest_key = min(_article_cache, key=lambda k: _article_cache[k][1])
+            del _article_cache[oldest_key]
+        _article_cache[url] = (result, time.time())
+
+    # L2: Persist to DB
+    try:
+        async with async_session_maker() as db:
+            db_result = await db.execute(
+                select(NewsArticle).where(NewsArticle.url == url)
+            )
+            db_article = db_result.scalar_one_or_none()
+            if db_article:
+                db_article.content = extracted
+                db_article.content_fetched_at = utcnow()
+                await db.commit()
     except Exception as e:
-        logger.error(f"Error extracting article content: {e}")
-        await _mark_content_fetch_failed(url)
-        return ArticleContentResponse(
-            url=url, success=False,
-            error=f"Failed to extract content: {str(e)}"
-        )
+        logger.warning(f"Failed to persist article content to DB: {e}")
+
+    return result

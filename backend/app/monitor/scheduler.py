@@ -40,9 +40,14 @@ def _job_error_handler(event):
 def register_jobs(startup_time: datetime, scheduler: AsyncIOScheduler = scheduler) -> None:
     """Register all Tier 2 and Tier 3 jobs. Call once from startup_event()."""
     scheduler.add_listener(_job_error_handler, EVENT_JOB_ERROR)
+    _register_tier2_jobs(startup_time, scheduler)
+    _register_tier3_jobs(startup_time, scheduler)
+    _register_cleanup_jobs(startup_time, scheduler)
+    logger.info(f"APScheduler: registered {len(scheduler.get_jobs())} jobs")
 
-    # --- Tier 2: Near-real-time ---
 
+def _register_tier2_jobs(startup_time: datetime, scheduler: AsyncIOScheduler) -> None:
+    """Tier 2: near-real-time monitors (seconds-to-minutes cadence)."""
     from app.services.monitors.auto_buy_monitor import auto_buy_monitor
     scheduler.add_job(
         auto_buy_monitor.run_once,
@@ -127,8 +132,9 @@ def register_jobs(startup_time: datetime, scheduler: AsyncIOScheduler = schedule
         replace_existing=True,
     )
 
-    # --- Tier 3: Batch ---
 
+def _register_tier3_jobs(startup_time: datetime, scheduler: AsyncIOScheduler) -> None:
+    """Tier 3: batch jobs (hours-to-weeks cadence)."""
     from app.services.content_refresh_service import content_refresh_service
     scheduler.add_job(
         content_refresh_service.refresh_news,
@@ -201,8 +207,9 @@ def register_jobs(startup_time: datetime, scheduler: AsyncIOScheduler = schedule
         next_run_time=startup_time + timedelta(minutes=5),
     )
 
-    # --- Cleanup jobs ---
 
+def _register_cleanup_jobs(startup_time: datetime, scheduler: AsyncIOScheduler) -> None:
+    """Periodic database/cache hygiene jobs."""
     from app.cleanup_jobs import (
         cleanup_expired_revoked_tokens,
         cleanup_expired_sessions,
@@ -295,5 +302,3 @@ def register_jobs(startup_time: datetime, scheduler: AsyncIOScheduler = schedule
         replace_existing=True,
         next_run_time=startup_time + timedelta(minutes=40),
     )
-
-    logger.info(f"APScheduler: registered {len(scheduler.get_jobs())} jobs")

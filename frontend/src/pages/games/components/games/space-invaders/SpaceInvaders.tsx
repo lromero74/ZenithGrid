@@ -29,139 +29,181 @@ import { useRaceMode } from '../../multiplayer/useRaceMode'
 // Drawing helpers
 // ---------------------------------------------------------------------------
 
-const COLOR_PLAYER = '#22c55e'
-const COLOR_BUNKER = '#22c55e'
 const COLOR_PLAYER_BULLET = '#ffffff'
 const COLOR_ALIEN_BULLET = '#facc15'
-const COLOR_UFO = '#ef4444'
+const COLOR_PLAYER = '#22c55e'
+const COLOR_BUNKER = '#22c55e'
 const COLOR_BG = '#000000'
 const COLOR_HUD = '#ffffff'
 
-const ALIEN_COLORS: string[][] = [
-  ['#ffffff', '#67e8f9'], // type 0 — squid (white/cyan)
-  ['#67e8f9', '#3b82f6'], // type 1 — crab (cyan/blue)
-  ['#67e8f9', '#3b82f6'], // type 2 — crab
-  ['#22c55e', '#4ade80'], // type 3 — octopus (green)
-  ['#22c55e', '#4ade80'], // type 4 — octopus
+type PixelSprite = number[][]
+
+export const PLAYER_SPRITE: PixelSprite = [
+  [0, 0, 0, 0, 1, 1, 0, 0, 0, 0],
+  [0, 0, 0, 1, 1, 2, 1, 1, 0, 0],
+  [0, 0, 1, 1, 1, 1, 1, 1, 1, 0],
+  [1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
+  [0, 0, 0, 1, 1, 1, 1, 0, 0, 0],
 ]
 
+export const UFO_SPRITE: PixelSprite = [
+  [0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 0, 0],
+  [0, 0, 1, 1, 2, 2, 2, 2, 1, 1, 0, 0],
+  [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
+  [0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0, 0],
+  [0, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 0],
+]
+
+export const ALIEN_SPRITES: PixelSprite[][] = [
+  [
+    [
+      [0, 0, 0, 1, 1, 0, 0, 0, 0, 0],
+      [0, 0, 1, 1, 1, 1, 0, 0, 0, 0],
+      [0, 1, 1, 2, 2, 1, 1, 0, 0, 0],
+      [1, 1, 0, 1, 1, 0, 1, 1, 0, 0],
+      [1, 1, 1, 1, 1, 1, 1, 1, 0, 0],
+      [0, 1, 0, 0, 1, 0, 0, 1, 0, 0],
+      [1, 0, 1, 0, 1, 0, 1, 0, 1, 0],
+      [0, 1, 0, 0, 0, 0, 0, 1, 0, 0],
+    ],
+    [
+      [0, 0, 0, 1, 1, 0, 0, 0, 0, 0],
+      [0, 1, 1, 1, 1, 1, 1, 0, 0, 0],
+      [1, 1, 2, 2, 2, 2, 1, 1, 0, 0],
+      [1, 1, 0, 1, 1, 0, 1, 1, 0, 0],
+      [0, 1, 1, 1, 1, 1, 1, 0, 0, 0],
+      [1, 0, 0, 1, 1, 0, 0, 1, 0, 0],
+      [0, 1, 0, 1, 1, 0, 1, 0, 1, 0],
+      [1, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    ],
+  ],
+  [
+    [
+      [0, 0, 1, 1, 1, 1, 0, 0, 0, 0],
+      [0, 1, 1, 2, 2, 1, 1, 0, 0, 0],
+      [1, 1, 1, 1, 1, 1, 1, 1, 0, 0],
+      [1, 1, 0, 1, 1, 0, 1, 1, 0, 0],
+      [0, 0, 1, 1, 1, 1, 1, 0, 0, 0],
+      [0, 1, 0, 0, 1, 0, 0, 1, 0, 0],
+      [1, 0, 1, 0, 1, 0, 1, 0, 1, 0],
+      [0, 0, 1, 0, 0, 1, 0, 0, 1, 0],
+    ],
+    [
+      [0, 0, 1, 1, 1, 1, 0, 0, 0, 0],
+      [0, 1, 1, 2, 2, 1, 1, 0, 0, 0],
+      [1, 1, 1, 1, 1, 1, 1, 1, 0, 0],
+      [1, 1, 0, 1, 1, 0, 1, 1, 0, 0],
+      [0, 0, 1, 1, 1, 1, 1, 0, 0, 0],
+      [1, 0, 0, 1, 1, 0, 0, 1, 0, 0],
+      [0, 1, 0, 1, 1, 0, 1, 0, 1, 0],
+      [0, 0, 1, 0, 0, 1, 0, 0, 1, 0],
+    ],
+  ],
+  [
+    [
+      [0, 0, 0, 1, 1, 1, 1, 0, 0, 0],
+      [0, 0, 1, 1, 2, 2, 1, 1, 0, 0],
+      [0, 1, 1, 1, 1, 1, 1, 1, 1, 0],
+      [1, 1, 0, 1, 1, 0, 1, 1, 0, 0],
+      [0, 1, 1, 1, 1, 1, 1, 1, 0, 0],
+      [0, 1, 0, 1, 1, 1, 1, 0, 1, 0],
+      [1, 0, 1, 0, 1, 0, 1, 0, 1, 0],
+      [0, 1, 0, 0, 1, 0, 0, 1, 0, 0],
+    ],
+    [
+      [0, 0, 0, 1, 1, 1, 1, 0, 0, 0],
+      [0, 0, 1, 1, 2, 2, 1, 1, 0, 0],
+      [0, 1, 1, 1, 1, 1, 1, 1, 1, 0],
+      [1, 1, 0, 1, 1, 0, 1, 1, 0, 0],
+      [0, 1, 1, 1, 1, 1, 1, 1, 0, 0],
+      [1, 0, 1, 1, 1, 1, 1, 0, 1, 0],
+      [0, 1, 0, 1, 0, 1, 0, 1, 0, 0],
+      [0, 0, 1, 0, 0, 0, 1, 0, 0, 0],
+    ],
+  ],
+  [
+    [
+      [0, 0, 0, 1, 1, 1, 1, 0, 0, 0],
+      [0, 1, 1, 1, 2, 2, 1, 1, 1, 0],
+      [1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
+      [1, 1, 0, 1, 1, 0, 1, 1, 0, 0],
+      [0, 1, 1, 1, 1, 1, 1, 1, 0, 0],
+      [0, 1, 0, 0, 1, 0, 0, 1, 0, 0],
+      [1, 0, 1, 0, 1, 0, 1, 0, 1, 0],
+      [0, 0, 1, 0, 0, 1, 0, 0, 1, 0],
+    ],
+    [
+      [0, 0, 0, 1, 1, 1, 1, 0, 0, 0],
+      [0, 1, 1, 1, 2, 2, 1, 1, 1, 0],
+      [1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
+      [1, 1, 0, 1, 1, 0, 1, 1, 0, 0],
+      [0, 1, 1, 1, 1, 1, 1, 1, 0, 0],
+      [1, 0, 0, 1, 1, 0, 0, 1, 0, 0],
+      [0, 1, 0, 1, 0, 1, 0, 1, 0, 0],
+      [0, 0, 1, 0, 0, 1, 0, 0, 1, 0],
+    ],
+  ],
+  [
+    [
+      [0, 0, 0, 1, 1, 1, 1, 0, 0, 0],
+      [0, 1, 1, 1, 2, 2, 1, 1, 1, 0],
+      [1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
+      [1, 1, 0, 1, 1, 0, 1, 1, 0, 0],
+      [0, 1, 1, 1, 1, 1, 1, 1, 0, 0],
+      [1, 0, 1, 0, 1, 0, 1, 0, 1, 0],
+      [0, 1, 0, 1, 0, 1, 0, 1, 0, 0],
+      [1, 0, 0, 1, 0, 0, 1, 0, 0, 0],
+    ],
+    [
+      [0, 0, 0, 1, 1, 1, 1, 0, 0, 0],
+      [0, 1, 1, 1, 2, 2, 1, 1, 1, 0],
+      [1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
+      [1, 1, 0, 1, 1, 0, 1, 1, 0, 0],
+      [0, 1, 1, 1, 1, 1, 1, 1, 0, 0],
+      [0, 1, 0, 1, 0, 1, 0, 1, 0, 0],
+      [1, 0, 1, 0, 1, 0, 1, 0, 1, 0],
+      [0, 0, 1, 0, 0, 1, 0, 0, 1, 0],
+    ],
+  ],
+]
+
+const ALIEN_PALETTES: string[][] = [
+  ['#ffffff', '#67e8f9'],
+  ['#67e8f9', '#3b82f6'],
+  ['#67e8f9', '#3b82f6'],
+  ['#22c55e', '#4ade80'],
+  ['#22c55e', '#4ade80'],
+]
+
+const PLAYER_PALETTE = ['#22c55e', '#86efac']
+const UFO_PALETTE = ['#ef4444', '#f87171', '#fbbf24']
+
+function drawSpriteFrame(
+  ctx: CanvasRenderingContext2D,
+  frame: PixelSprite,
+  x: number,
+  y: number,
+  scale: number,
+  palette: string[],
+): void {
+  const px = Math.max(1, Math.round(scale))
+  for (let row = 0; row < frame.length; row++) {
+    for (let col = 0; col < frame[row].length; col++) {
+      const color = frame[row][col]
+      if (color === 0) continue
+      ctx.fillStyle = palette[color - 1] ?? palette[0]
+      ctx.fillRect(x + col * px, y + row * px, px, px)
+    }
+  }
+}
+
 function drawPlayer(ctx: CanvasRenderingContext2D, p: Player) {
-  ctx.save()
-  ctx.fillStyle = COLOR_PLAYER
-
-  // Flat base rectangle
-  const baseH = 8
-  ctx.fillRect(p.x, p.y + p.height - baseH, p.width, baseH)
-
-  // Turret body
-  const turretW = 20
-  const turretH = 8
-  const turretX = p.x + (p.width - turretW) / 2
-  ctx.fillRect(turretX, p.y + p.height - baseH - turretH, turretW, turretH)
-
-  // Cannon tip (triangle)
-  const tipW = 4
-  const tipH = 6
-  ctx.beginPath()
-  ctx.moveTo(p.x + p.width / 2 - tipW / 2, p.y + p.height - baseH - turretH)
-  ctx.lineTo(p.x + p.width / 2 + tipW / 2, p.y + p.height - baseH - turretH)
-  ctx.lineTo(p.x + p.width / 2, p.y + p.height - baseH - turretH - tipH)
-  ctx.closePath()
-  ctx.fill()
-
-  ctx.restore()
+  drawSpriteFrame(ctx, PLAYER_SPRITE, p.x, p.y, 4, PLAYER_PALETTE)
 }
 
 function drawAlien(ctx: CanvasRenderingContext2D, a: Alien) {
   if (!a.alive) return
-  ctx.save()
-  const cx = a.x + a.width / 2
-  const cy = a.y + a.height / 2
-  const colors = ALIEN_COLORS[a.type]
-  ctx.fillStyle = colors[a.frame]
-
-  if (a.type === 0) {
-    // Squid — small body, antennae
-    const bw = 12
-    const bh = 10
-    ctx.fillRect(cx - bw / 2, cy - bh / 2 + 2, bw, bh)
-    // Head bump
-    ctx.fillRect(cx - 4, cy - bh / 2 - 2, 8, 6)
-    if (a.frame === 0) {
-      // Antennae up-outward
-      ctx.fillRect(cx - 8, cy - bh / 2 - 4, 3, 4)
-      ctx.fillRect(cx + 5, cy - bh / 2 - 4, 3, 4)
-      // Legs down
-      ctx.fillRect(cx - 7, cy + bh / 2 + 1, 3, 4)
-      ctx.fillRect(cx + 4, cy + bh / 2 + 1, 3, 4)
-    } else {
-      // Antennae outward-down
-      ctx.fillRect(cx - 10, cy - bh / 2, 3, 4)
-      ctx.fillRect(cx + 7, cy - bh / 2, 3, 4)
-      // Legs spread
-      ctx.fillRect(cx - 9, cy + bh / 2 - 1, 3, 4)
-      ctx.fillRect(cx + 6, cy + bh / 2 - 1, 3, 4)
-    }
-    // Eyes
-    ctx.fillStyle = COLOR_BG
-    ctx.fillRect(cx - 4, cy - 1, 2, 2)
-    ctx.fillRect(cx + 2, cy - 1, 2, 2)
-  } else if (a.type <= 2) {
-    // Crab — medium, distinct arms
-    const bw = 16
-    const bh = 10
-    ctx.fillRect(cx - bw / 2, cy - bh / 2 + 1, bw, bh)
-    // Top protrusions
-    ctx.fillRect(cx - 5, cy - bh / 2 - 2, 4, 4)
-    ctx.fillRect(cx + 1, cy - bh / 2 - 2, 4, 4)
-    if (a.frame === 0) {
-      // Arms up
-      ctx.fillRect(cx - bw / 2 - 4, cy - 3, 4, 6)
-      ctx.fillRect(cx + bw / 2, cy - 3, 4, 6)
-      // Legs inward
-      ctx.fillRect(cx - 5, cy + bh / 2, 3, 4)
-      ctx.fillRect(cx + 2, cy + bh / 2, 3, 4)
-    } else {
-      // Arms down
-      ctx.fillRect(cx - bw / 2 - 4, cy + 1, 4, 6)
-      ctx.fillRect(cx + bw / 2, cy + 1, 4, 6)
-      // Legs outward
-      ctx.fillRect(cx - 8, cy + bh / 2, 3, 4)
-      ctx.fillRect(cx + 5, cy + bh / 2, 3, 4)
-    }
-    // Eyes
-    ctx.fillStyle = COLOR_BG
-    ctx.fillRect(cx - 4, cy, 2, 2)
-    ctx.fillRect(cx + 2, cy, 2, 2)
-  } else {
-    // Octopus — large, tentacle-like legs
-    const bw = 18
-    const bh = 12
-    // Rounded top
-    ctx.beginPath()
-    ctx.arc(cx, cy - bh / 2 + 4, bw / 2, Math.PI, 0)
-    ctx.fill()
-    ctx.fillRect(cx - bw / 2, cy - bh / 2 + 4, bw, bh - 4)
-    if (a.frame === 0) {
-      // Tentacles splayed out
-      ctx.fillRect(cx - 10, cy + bh / 2 - 2, 3, 5)
-      ctx.fillRect(cx - 5, cy + bh / 2, 3, 4)
-      ctx.fillRect(cx + 2, cy + bh / 2, 3, 4)
-      ctx.fillRect(cx + 7, cy + bh / 2 - 2, 3, 5)
-    } else {
-      // Tentacles curled inward
-      ctx.fillRect(cx - 8, cy + bh / 2, 3, 4)
-      ctx.fillRect(cx - 3, cy + bh / 2 - 2, 3, 5)
-      ctx.fillRect(cx + 1, cy + bh / 2 - 2, 3, 5)
-      ctx.fillRect(cx + 6, cy + bh / 2, 3, 4)
-    }
-    // Eyes
-    ctx.fillStyle = COLOR_BG
-    ctx.fillRect(cx - 5, cy - 1, 3, 3)
-    ctx.fillRect(cx + 2, cy - 1, 3, 3)
-  }
-
-  ctx.restore()
+  drawSpriteFrame(ctx, ALIEN_SPRITES[a.type][a.frame], a.x, a.y, 3, ALIEN_PALETTES[a.type])
 }
 
 function drawBullet(
@@ -205,29 +247,7 @@ function drawBunkerBlocks(
 
 function drawUFO(ctx: CanvasRenderingContext2D, ufo: UFO) {
   if (!ufo.alive) return
-  ctx.save()
-  const cx = ufo.x + 18
-  const cy = ufo.y + 8
-
-  // Saucer body (ellipse)
-  ctx.fillStyle = COLOR_UFO
-  ctx.beginPath()
-  ctx.ellipse(cx, cy + 2, 18, 6, 0, 0, Math.PI * 2)
-  ctx.fill()
-
-  // Dome
-  ctx.fillStyle = '#f87171'
-  ctx.beginPath()
-  ctx.ellipse(cx, cy - 2, 10, 6, 0, Math.PI, 0)
-  ctx.fill()
-
-  // Lights
-  ctx.fillStyle = '#fbbf24'
-  ctx.fillRect(cx - 12, cy + 2, 3, 2)
-  ctx.fillRect(cx - 2, cy + 3, 3, 2)
-  ctx.fillRect(cx + 8, cy + 2, 3, 2)
-
-  ctx.restore()
+  drawSpriteFrame(ctx, UFO_SPRITE, ufo.x, ufo.y, 3, UFO_PALETTE)
 }
 
 function drawPlayerLifeIcon(
@@ -235,13 +255,7 @@ function drawPlayerLifeIcon(
   x: number,
   y: number,
 ) {
-  ctx.save()
-  ctx.fillStyle = COLOR_PLAYER
-  // Mini cannon: base + turret + tip
-  ctx.fillRect(x, y + 6, 16, 4)
-  ctx.fillRect(x + 4, y + 3, 8, 4)
-  ctx.fillRect(x + 7, y, 2, 4)
-  ctx.restore()
+  drawSpriteFrame(ctx, PLAYER_SPRITE, x, y + 1, 2, PLAYER_PALETTE)
 }
 
 // ---------------------------------------------------------------------------
