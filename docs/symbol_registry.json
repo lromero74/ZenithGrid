@@ -1943,7 +1943,10 @@
   "backend/app/position_routers/position_query_router.py": {
     "classes": {},
     "functions": [
+      "_assemble_position_response",
+      "_build_positions_list_query",
       "_get_page_summary_cache_key",
+      "_load_position_enrichment_maps",
       "_trim_open_list_optional_fields",
       "_trim_strategy_snapshot_for_list",
       "clear_positions_summary_cache",
@@ -3302,6 +3305,10 @@
     "classes": {
       "MissingOrderDetector": [
         "__init__",
+        "_load_reconcilable_positions",
+        "_load_recorded_order_lookups",
+        "_report_missing_orders",
+        "_scan_exchange_for_unrecorded_orders",
         "check_for_missing_orders"
       ],
       "OrderReconciliationMonitor": [
@@ -4117,7 +4124,16 @@
   "backend/app/strategies/bull_flag_scanner.py": {
     "classes": {},
     "functions": [
+      "_find_confirmation",
+      "_find_pole",
+      "_find_pullback",
       "_get_candle_timestamp",
+      "_get_ohlc",
+      "_get_volume",
+      "_is_green",
+      "_is_red",
+      "_scan_phase1_volume",
+      "_scan_phase2_patterns",
       "calculate_volume_sma_50",
       "clear_volume_cache",
       "detect_bull_flag_pattern",

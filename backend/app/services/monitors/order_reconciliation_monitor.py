@@ -192,21 +192,7 @@ class MissingOrderDetector:
         Scoped to self.account_id if set.
         """
         try:
-            from app.models import PendingOrder
-
-            # Get all open positions + recently closed positions (last 7 days)
-            seven_days_ago = utcnow() - timedelta(days=7)
-
-            conditions = (Position.status == "open") | (
-                (Position.status == "closed") & (Position.closed_at >= seven_days_ago)
-            )
-            if self.account_id:
-                conditions = conditions & (Position.account_id == self.account_id)
-
-            query = select(Position).where(conditions)
-            result = await self.db.execute(query)
-            positions = result.scalars().all()
-
+            positions = await self._load_reconcilable_positions()
             if not positions:
                 return
 
@@ -219,179 +205,226 @@ class MissingOrderDetector:
                 positions_by_product[pos.product_id].append(pos)
                 all_position_ids.append(pos.id)
 
-            # Bulk queries: fetch all trades and pending orders at once
-            trade_query = select(Trade.order_id, Trade.position_id).where(
-                Trade.position_id.in_(all_position_ids)
+            all_recorded_order_ids, all_pending_orders = (
+                await self._load_recorded_order_lookups(all_position_ids)
             )
-            trade_result = await self.db.execute(trade_query)
-            all_trade_rows = trade_result.fetchall()
 
-            # Build per-position recorded order_id sets
-            recorded_order_ids_by_position = {}
-            for order_id, pos_id in all_trade_rows:
-                if order_id:
-                    recorded_order_ids_by_position.setdefault(pos_id, set()).add(order_id)
-
-            pending_query = select(PendingOrder.order_id, PendingOrder.status, PendingOrder.position_id).where(
-                PendingOrder.position_id.in_(all_position_ids)
+            found = await self._scan_exchange_for_unrecorded_orders(
+                positions_by_product, all_recorded_order_ids, all_pending_orders,
             )
-            pending_result = await self.db.execute(pending_query)
-            all_pending_rows = pending_result.fetchall()
-
-            # Build per-position pending order maps
-            pending_orders_by_position = {}
-            for order_id, status, pos_id in all_pending_rows:
-                if order_id:
-                    pending_orders_by_position.setdefault(pos_id, {})[order_id] = status
-
-            # Build global lookup sets from bulk DB results
-            all_recorded_order_ids = set()
-            all_pending_orders = {}
-            for pid in all_position_ids:
-                all_recorded_order_ids.update(recorded_order_ids_by_position.get(pid, set()))
-                all_pending_orders.update(pending_orders_by_position.get(pid, {}))
-
-            # Fetch ALL filled orders in a single API call (no product_id filter)
-            # This replaces the previous O(U) per-product loop with O(1) API call.
-            # Scale the limit with the number of tracked products so we don't miss
-            # orders when many products are active (old code fetched 200 per product).
-            missing_buys = []
-            missing_sells = []
-            stuck_pending_orders = []
-
-            num_products = len(positions_by_product)
-            # Coinbase list_orders caps at 1000 server-side; requesting more silently
-            # truncates to 1000, so with many products we'd miss fills. Clamp.
-            fetch_limit = min(max(200, num_products * 200), 1000)
-
-            try:
-                exchange_orders = await self.exchange.list_orders(
-                    order_status=["FILLED"],
-                    limit=fetch_limit,
-                )
-            except Exception as e:
-                logger.warning(f"Could not fetch filled orders: {e}")
+            if found is None:
                 return
+            missing_buys, missing_sells, stuck_pending_orders = found
 
-            # Filter to only products we're tracking
-            tracked_products = set(positions_by_product.keys())
-
-            for order in exchange_orders:
-                order_id = order.get("order_id", "")
-                product_id = order.get("product_id", "")
-                filled_size = float(order.get("filled_size", 0) or 0)
-                filled_value = float(order.get("filled_value", 0) or 0)
-                side = order.get("side", "")
-
-                # Skip orders for products we're not tracking
-                if product_id not in tracked_products:
-                    continue
-
-                # Skip orders with no fills
-                if filled_size == 0:
-                    continue
-
-                # Check if order is recorded in trades table
-                if order_id and order_id not in all_recorded_order_ids:
-                    # Check if it's in pending_orders with status='pending' (stuck order)
-                    if order_id in all_pending_orders and all_pending_orders[order_id] == "pending":
-                        stuck_pending_orders.append({
-                            "product_id": product_id,
-                            "order_id": order_id,
-                            "side": side,
-                            "base_amount": filled_size,
-                            "quote_amount": filled_value,
-                            "created_time": order.get("created_time", ""),
-                        })
-                    else:
-                        # Found a missing order!
-                        order_info = {
-                            "product_id": product_id,
-                            "order_id": order_id,
-                            "base_amount": filled_size,
-                            "quote_amount": filled_value,
-                            "created_time": order.get("created_time", ""),
-                        }
-
-                        if side == "BUY":
-                            missing_buys.append(order_info)
-                        elif side == "SELL":
-                            missing_sells.append(order_info)
-
-            # Split found orders into new (never seen) vs previously acknowledged.
-            # Previously-seen orders from cancelled/deleted positions create permanent
-            # noise — they'll never appear in the trades table. We log them once at
-            # WARNING, then drop to DEBUG on every subsequent detection so they don't
-            # flood the logs. Genuinely new missing orders always log at WARNING.
-            def _partition(orders):
-                new = [o for o in orders if o["order_id"] not in _acknowledged_missing_order_ids]
-                old = [o for o in orders if o["order_id"] in _acknowledged_missing_order_ids]
-                return new, old
-
-            new_buys, old_buys = _partition(missing_buys)
-            new_sells, old_sells = _partition(missing_sells)
-            new_stuck, old_stuck = _partition(stuck_pending_orders)
-
-            # Acknowledge all found order IDs so future runs know they're not new
-            for o in missing_buys + missing_sells + stuck_pending_orders:
-                _acknowledged_missing_order_ids.add(o["order_id"])
-
-            # For newly-found missing buy/sell orders: log once at WARNING so the
-            # issue is visible, then acknowledge. The exchange API caps at 1000 orders
-            # so net-balance calculations from this data are unreliable (older sells
-            # may not be fetched). Subsequent detections of the same orders are
-            # suppressed to DEBUG — they belong to deleted/cancelled positions and
-            # will never appear in the trades table.
-            if new_buys:
-                logger.warning(
-                    f"⚠️  MISSING BUY ORDERS: {len(new_buys)} filled buy orders on exchange "
-                    f"not recorded in trades table (likely from deleted/cancelled positions). "
-                    f"Acknowledged — will not re-alert."
-                )
-                for o in new_buys[:5]:
-                    logger.warning(
-                        f"    - {o['product_id']} BUY: {o['base_amount']:.8f} base "
-                        f"order_id={o['order_id'][:12]}..."
-                    )
-                if len(new_buys) > 5:
-                    logger.warning(f"    ... and {len(new_buys) - 5} more")
-
-            if new_sells:
-                logger.warning(
-                    f"⚠️  MISSING SELL ORDERS: {len(new_sells)} filled sell orders on exchange "
-                    f"not recorded in trades table (likely from deleted/cancelled positions). "
-                    f"Acknowledged — will not re-alert."
-                )
-                for o in new_sells[:5]:
-                    logger.warning(
-                        f"    - {o['product_id']} SELL: {o['base_amount']:.8f} base "
-                        f"order_id={o['order_id'][:12]}..."
-                    )
-                if len(new_sells) > 5:
-                    logger.warning(f"    ... and {len(new_sells) - 5} more")
-
-            # Stuck pending orders still need manual attention — no auto-fix available.
-            if new_stuck:
-                logger.warning(
-                    f"⚠️  STUCK PENDING ORDERS: {len(new_stuck)} orders "
-                    f"filled on exchange but stuck with status='pending'"
-                )
-                for order in new_stuck[:5]:
-                    logger.warning(
-                        f"    - {order['product_id']} {order['side']}: {order['base_amount']:.8f} "
-                        f"({order['quote_amount']:.8f} BTC) order_id={order['order_id'][:12]}... "
-                        f"created={order['created_time'][:19]}"
-                    )
-                if len(new_stuck) > 5:
-                    logger.warning(f"    ... and {len(new_stuck) - 5} more")
-                logger.warning("  💡 Run manual reconciliation to fix stuck pending orders")
-
-            old_issues = len(old_buys) + len(old_sells) + len(old_stuck)
-            if old_issues > 0:
-                logger.debug(
-                    f"Order detector: {old_issues} previously-acknowledged missing orders suppressed. "
-                    f"Buys={len(old_buys)} Sells={len(old_sells)} Stuck={len(old_stuck)}"
-                )
+            self._report_missing_orders(missing_buys, missing_sells, stuck_pending_orders)
 
         except Exception as e:
             logger.error(f"Error checking for missing orders: {e}")
+
+    async def _load_reconcilable_positions(self):
+        """All open positions + positions closed in the last 7 days (scoped)."""
+        seven_days_ago = utcnow() - timedelta(days=7)
+
+        conditions = (Position.status == "open") | (
+            (Position.status == "closed") & (Position.closed_at >= seven_days_ago)
+        )
+        if self.account_id:
+            conditions = conditions & (Position.account_id == self.account_id)
+
+        query = select(Position).where(conditions)
+        result = await self.db.execute(query)
+        return result.scalars().all()
+
+    async def _load_recorded_order_lookups(self, all_position_ids):
+        """Bulk-load recorded trade order-ids and pending-order status maps.
+
+        Returns (all_recorded_order_ids, all_pending_orders).
+        """
+        from app.models import PendingOrder
+
+        trade_query = select(Trade.order_id, Trade.position_id).where(
+            Trade.position_id.in_(all_position_ids)
+        )
+        trade_result = await self.db.execute(trade_query)
+        all_trade_rows = trade_result.fetchall()
+
+        # Build per-position recorded order_id sets
+        recorded_order_ids_by_position = {}
+        for order_id, pos_id in all_trade_rows:
+            if order_id:
+                recorded_order_ids_by_position.setdefault(pos_id, set()).add(order_id)
+
+        pending_query = select(PendingOrder.order_id, PendingOrder.status, PendingOrder.position_id).where(
+            PendingOrder.position_id.in_(all_position_ids)
+        )
+        pending_result = await self.db.execute(pending_query)
+        all_pending_rows = pending_result.fetchall()
+
+        # Build per-position pending order maps
+        pending_orders_by_position = {}
+        for order_id, status, pos_id in all_pending_rows:
+            if order_id:
+                pending_orders_by_position.setdefault(pos_id, {})[order_id] = status
+
+        # Build global lookup sets from bulk DB results
+        all_recorded_order_ids = set()
+        all_pending_orders = {}
+        for pid in all_position_ids:
+            all_recorded_order_ids.update(recorded_order_ids_by_position.get(pid, set()))
+            all_pending_orders.update(pending_orders_by_position.get(pid, {}))
+        return all_recorded_order_ids, all_pending_orders
+
+    async def _scan_exchange_for_unrecorded_orders(
+        self, positions_by_product, all_recorded_order_ids, all_pending_orders,
+    ):
+        """Fetch filled exchange orders and classify unrecorded ones.
+
+        Returns (missing_buys, missing_sells, stuck_pending_orders), or None
+        if the exchange fetch failed.
+        """
+        # Fetch ALL filled orders in a single API call (no product_id filter)
+        # This replaces the previous O(U) per-product loop with O(1) API call.
+        # Scale the limit with the number of tracked products so we don't miss
+        # orders when many products are active (old code fetched 200 per product).
+        missing_buys = []
+        missing_sells = []
+        stuck_pending_orders = []
+
+        num_products = len(positions_by_product)
+        # Coinbase list_orders caps at 1000 server-side; requesting more silently
+        # truncates to 1000, so with many products we'd miss fills. Clamp.
+        fetch_limit = min(max(200, num_products * 200), 1000)
+
+        try:
+            exchange_orders = await self.exchange.list_orders(
+                order_status=["FILLED"],
+                limit=fetch_limit,
+            )
+        except Exception as e:
+            logger.warning(f"Could not fetch filled orders: {e}")
+            return None
+
+        # Filter to only products we're tracking
+        tracked_products = set(positions_by_product.keys())
+
+        for order in exchange_orders:
+            order_id = order.get("order_id", "")
+            product_id = order.get("product_id", "")
+            filled_size = float(order.get("filled_size", 0) or 0)
+            filled_value = float(order.get("filled_value", 0) or 0)
+            side = order.get("side", "")
+
+            # Skip orders for products we're not tracking
+            if product_id not in tracked_products:
+                continue
+
+            # Skip orders with no fills
+            if filled_size == 0:
+                continue
+
+            # Check if order is recorded in trades table
+            if order_id and order_id not in all_recorded_order_ids:
+                # Check if it's in pending_orders with status='pending' (stuck order)
+                if order_id in all_pending_orders and all_pending_orders[order_id] == "pending":
+                    stuck_pending_orders.append({
+                        "product_id": product_id,
+                        "order_id": order_id,
+                        "side": side,
+                        "base_amount": filled_size,
+                        "quote_amount": filled_value,
+                        "created_time": order.get("created_time", ""),
+                    })
+                else:
+                    # Found a missing order!
+                    order_info = {
+                        "product_id": product_id,
+                        "order_id": order_id,
+                        "base_amount": filled_size,
+                        "quote_amount": filled_value,
+                        "created_time": order.get("created_time", ""),
+                    }
+
+                    if side == "BUY":
+                        missing_buys.append(order_info)
+                    elif side == "SELL":
+                        missing_sells.append(order_info)
+
+        return missing_buys, missing_sells, stuck_pending_orders
+
+    def _report_missing_orders(self, missing_buys, missing_sells, stuck_pending_orders):
+        """Log newly-found unrecorded orders; suppress previously-acknowledged ones.
+
+        Previously-seen orders from cancelled/deleted positions create permanent
+        noise — they'll never appear in the trades table. We log them once at
+        WARNING, then drop to DEBUG on every subsequent detection so they don't
+        flood the logs. Genuinely new missing orders always log at WARNING.
+        """
+        def _partition(orders):
+            new = [o for o in orders if o["order_id"] not in _acknowledged_missing_order_ids]
+            old = [o for o in orders if o["order_id"] in _acknowledged_missing_order_ids]
+            return new, old
+
+        new_buys, old_buys = _partition(missing_buys)
+        new_sells, old_sells = _partition(missing_sells)
+        new_stuck, old_stuck = _partition(stuck_pending_orders)
+
+        # Acknowledge all found order IDs so future runs know they're not new
+        for o in missing_buys + missing_sells + stuck_pending_orders:
+            _acknowledged_missing_order_ids.add(o["order_id"])
+
+        # For newly-found missing buy/sell orders: log once at WARNING so the
+        # issue is visible, then acknowledge. The exchange API caps at 1000 orders
+        # so net-balance calculations from this data are unreliable (older sells
+        # may not be fetched). Subsequent detections of the same orders are
+        # suppressed to DEBUG — they belong to deleted/cancelled positions and
+        # will never appear in the trades table.
+        if new_buys:
+            logger.warning(
+                f"⚠️  MISSING BUY ORDERS: {len(new_buys)} filled buy orders on exchange "
+                f"not recorded in trades table (likely from deleted/cancelled positions). "
+                f"Acknowledged — will not re-alert."
+            )
+            for o in new_buys[:5]:
+                logger.warning(
+                    f"    - {o['product_id']} BUY: {o['base_amount']:.8f} base "
+                    f"order_id={o['order_id'][:12]}..."
+                )
+            if len(new_buys) > 5:
+                logger.warning(f"    ... and {len(new_buys) - 5} more")
+
+        if new_sells:
+            logger.warning(
+                f"⚠️  MISSING SELL ORDERS: {len(new_sells)} filled sell orders on exchange "
+                f"not recorded in trades table (likely from deleted/cancelled positions). "
+                f"Acknowledged — will not re-alert."
+            )
+            for o in new_sells[:5]:
+                logger.warning(
+                    f"    - {o['product_id']} SELL: {o['base_amount']:.8f} base "
+                    f"order_id={o['order_id'][:12]}..."
+                )
+            if len(new_sells) > 5:
+                logger.warning(f"    ... and {len(new_sells) - 5} more")
+
+        # Stuck pending orders still need manual attention — no auto-fix available.
+        if new_stuck:
+            logger.warning(
+                f"⚠️  STUCK PENDING ORDERS: {len(new_stuck)} orders "
+                f"filled on exchange but stuck with status='pending'"
+            )
+            for order in new_stuck[:5]:
+                logger.warning(
+                    f"    - {order['product_id']} {order['side']}: {order['base_amount']:.8f} "
+                    f"({order['quote_amount']:.8f} BTC) order_id={order['order_id'][:12]}... "
+                    f"created={order['created_time'][:19]}"
+                )
+            if len(new_stuck) > 5:
+                logger.warning(f"    ... and {len(new_stuck) - 5} more")
+            logger.warning("  💡 Run manual reconciliation to fix stuck pending orders")
+
+        old_issues = len(old_buys) + len(old_sells) + len(old_stuck)
+        if old_issues > 0:
+            logger.debug(
+                f"Order detector: {old_issues} previously-acknowledged missing orders suppressed. "
+                f"Buys={len(old_buys)} Sells={len(old_sells)} Stuck={len(old_stuck)}"
+            )
