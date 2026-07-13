@@ -2,7 +2,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 from app.market_stream.candle_builder import OneMinuteCandleBuilder
-from app.market_stream.models import TradeEvent
+from app.market_stream.models import ClosedCandle, TradeEvent
 
 
 BASE_TIME = datetime(2026, 7, 12, 12, 0, tzinfo=timezone.utc)
@@ -123,3 +123,70 @@ def test_equal_timestamp_numeric_trade_ids_use_numeric_order():
 
     assert candle.open == Decimal("90")
     assert candle.close == Decimal("100")
+
+
+def test_restored_closed_boundary_rejects_restart_time_late_trade():
+    builder = OneMinuteCandleBuilder(allowed_lateness_seconds=2)
+    restored = ClosedCandle(
+        product_id="BTC-USD",
+        timeframe="ONE_MINUTE",
+        start=int(BASE_TIME.timestamp()),
+        open=Decimal("100"),
+        high=Decimal("100"),
+        low=Decimal("100"),
+        close=Decimal("100"),
+        volume=Decimal("1"),
+        trade_count=1,
+    )
+
+    builder.restore_closed(restored)
+    result = builder.ingest_trade(_trade("late", 30, "101"), received_at=BASE_TIME + timedelta(seconds=90))
+
+    assert result.late_after_close is True
+    assert builder.close_ready(now=BASE_TIME + timedelta(seconds=90)) == ()
+
+
+def test_close_ready_can_be_limited_to_products_owned_by_one_shard():
+    builder = OneMinuteCandleBuilder(allowed_lateness_seconds=2)
+    btc = _trade("btc", 1, "100")
+    eth = TradeEvent(
+        product_id="ETH-USD",
+        trade_id="eth",
+        price=Decimal("200"),
+        size=Decimal("1"),
+        side="BUY",
+        event_time=BASE_TIME + timedelta(seconds=1),
+        sequence_num=None,
+    )
+    builder.ingest_trade(btc, received_at=BASE_TIME + timedelta(seconds=1))
+    builder.ingest_trade(eth, received_at=BASE_TIME + timedelta(seconds=1))
+
+    btc_closed = builder.close_ready(
+        now=BASE_TIME + timedelta(seconds=62),
+        product_ids=("BTC-USD",),
+    )
+
+    assert [candle.product_id for candle in btc_closed] == ["BTC-USD"]
+    assert [candle.product_id for candle in builder.close_ready(now=BASE_TIME + timedelta(seconds=62))] == [
+        "ETH-USD",
+    ]
+
+
+def test_quarantine_open_drops_only_disconnected_shard_products():
+    builder = OneMinuteCandleBuilder(allowed_lateness_seconds=2)
+    builder.ingest_trade(_trade("btc", 1, "100"), received_at=BASE_TIME + timedelta(seconds=1))
+    eth = TradeEvent(
+        product_id="ETH-USD",
+        trade_id="eth",
+        price=Decimal("200"),
+        size=Decimal("1"),
+        side="BUY",
+        event_time=BASE_TIME + timedelta(seconds=1),
+        sequence_num=None,
+    )
+    builder.ingest_trade(eth, received_at=BASE_TIME + timedelta(seconds=1))
+
+    assert builder.quarantine_open(("BTC-USD",)) == (("BTC-USD", int(BASE_TIME.timestamp())),)
+
+    closed = builder.close_ready(now=BASE_TIME + timedelta(seconds=62))
+    assert [candle.product_id for candle in closed] == ["ETH-USD"]

@@ -1555,7 +1555,9 @@
         "_remember_trade_id",
         "close_ready",
         "drain_repair_events",
-        "ingest_trade"
+        "ingest_trade",
+        "quarantine_open",
+        "restore_closed"
       ],
       "_OpenBucket": [
         "close"
@@ -1576,6 +1578,7 @@
         "append",
         "get_health",
         "get_history",
+        "mark_gap",
         "replace_history",
         "set_requirement"
       ]
@@ -1673,6 +1676,21 @@
       ],
       "TradeEvent": [
         "__post_init__"
+      ]
+    },
+    "functions": []
+  },
+  "backend/app/market_stream/pipeline.py": {
+    "classes": {
+      "StreamCandlePipeline": [
+        "__init__",
+        "_expire_quarantined_buckets",
+        "_load_checkpoint",
+        "_save_checkpoint",
+        "begin_observation",
+        "process_trades",
+        "quarantine_products",
+        "restore"
       ]
     },
     "functions": []

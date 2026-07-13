@@ -19,6 +19,7 @@ from app.market_stream.connection import (
     shard_products,
 )
 from app.market_stream.health import StreamHealthTracker
+from app.market_stream.pipeline import StreamCandlePipeline
 
 
 logger = logging.getLogger(__name__)
@@ -36,6 +37,7 @@ class CoinbaseStreamSupervisor:
         connect: Callable[[str], Any] = websockets.connect,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
         jitter: Callable[[float, float], float] = random.uniform,
+        candle_pipeline: StreamCandlePipeline | None = None,
     ) -> None:
         self.config = config
         self.redis = redis
@@ -43,6 +45,10 @@ class CoinbaseStreamSupervisor:
         self.connect = connect
         self.sleep = sleep
         self.jitter = jitter
+        self.candle_pipeline = candle_pipeline or StreamCandlePipeline(
+            redis=redis,
+            allowed_lateness_seconds=config.allowed_lateness_seconds,
+        )
         self.health = StreamHealthTracker(
             stale_after_seconds=config.stale_after_seconds,
             shadow_mode=config.shadow_mode,
@@ -60,6 +66,7 @@ class CoinbaseStreamSupervisor:
         if not products:
             raise RuntimeError("Coinbase stream has no eligible public products")
         self.health.register_products(products)
+        await self.candle_pipeline.restore(products, started_at=datetime.now(timezone.utc))
         shards = shard_products(products, self.config.connection_shards)
         longest_plan = max(
             len(build_subscription_messages(shard, self.config.subscribe_chunk_size))
@@ -120,6 +127,10 @@ class CoinbaseStreamSupervisor:
                         self.config.subscribe_delay_seconds,
                         sleep=self.sleep,
                     )
+                    await self.candle_pipeline.begin_observation(
+                        products,
+                        observed_at=datetime.now(timezone.utc),
+                    )
                     async for raw_message in websocket:
                         try:
                             message = parse_coinbase_message(raw_message)
@@ -128,7 +139,13 @@ class CoinbaseStreamSupervisor:
                             if self.health.parse_failures == 1 or self.health.parse_failures % 100 == 0:
                                 logger.warning("Coinbase stream parse failure on shard %s: %s", shard_id, exc)
                             continue
-                        self.health.record_message(message, received_at=datetime.now(timezone.utc))
+                        received_at = datetime.now(timezone.utc)
+                        self.health.record_message(message, received_at=received_at)
+                        await self.candle_pipeline.process_trades(
+                            message.trades,
+                            received_at=received_at,
+                            product_ids=products,
+                        )
                         if not message.unknown:
                             reconnect_attempt = 0
             except asyncio.CancelledError:
@@ -137,6 +154,21 @@ class CoinbaseStreamSupervisor:
                 logger.warning("Coinbase stream shard %s disconnected: %s", shard_id, exc)
             finally:
                 self.health.record_disconnected(shard_id)
+                try:
+                    dropped = await self.candle_pipeline.quarantine_products(
+                        products,
+                        observed_at=datetime.now(timezone.utc),
+                    )
+                    if isinstance(dropped, int) and dropped:
+                        logger.warning(
+                            "Coinbase stream shard %s quarantined %s incomplete candle buckets",
+                            shard_id,
+                            dropped,
+                        )
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:
+                    logger.warning("Coinbase stream shard %s candle quarantine failed: %s", shard_id, exc)
 
             self.health.record_reconnect(shard_id)
             base_delay = min(2 ** min(reconnect_attempt, 10), self.config.reconnect_max_seconds)

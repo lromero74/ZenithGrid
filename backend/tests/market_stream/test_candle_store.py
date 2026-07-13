@@ -173,3 +173,14 @@ def test_gap_clears_after_missing_interval_ages_out_of_retained_window():
 
     assert [candle.start for candle in store.get_history("BTC-USD", "ONE_MINUTE")] == [120, 180]
     assert store.get_health("BTC-USD", "ONE_MINUTE") is ProductStreamState.HEALTHY
+
+
+def test_explicit_gap_marker_stays_until_replacement_repairs_history():
+    store = CandleStore()
+    store.append(_candle(0))
+
+    store.mark_gap("BTC-USD", "ONE_MINUTE")
+    assert store.get_health("BTC-USD", "ONE_MINUTE") is ProductStreamState.GAP
+
+    store.replace_history([_candle(0), _candle(60)])
+    assert store.get_health("BTC-USD", "ONE_MINUTE") is ProductStreamState.HEALTHY

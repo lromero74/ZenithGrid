@@ -22,6 +22,7 @@ class CandleStore:
         self._requirements: dict[tuple[str, str], int] = {}
         self._history: dict[tuple[str, str], list[ClosedCandle]] = defaultdict(list)
         self._gaps: set[tuple[str, str]] = set()
+        self._forced_gaps: set[tuple[str, str]] = set()
         self._updated_at: dict[tuple[str, str], datetime] = {}
 
     def set_requirement(self, product_id: str, timeframe: str, lookback: int) -> None:
@@ -73,7 +74,13 @@ class CandleStore:
         capacity = self._requirements.get(key, 1) + self.safety_margin
         self._history[key] = ordered[-capacity:]
         self._updated_at[key] = update_time
+        self._forced_gaps.discard(key)
         self._refresh_gap(key)
+
+    def mark_gap(self, product_id: str, timeframe: str) -> None:
+        if not product_id or timeframe not in TIMEFRAME_MAP:
+            raise ValueError("gap marker requires a product and supported timeframe")
+        self._forced_gaps.add((product_id, timeframe))
 
     def get_history(
         self,
@@ -100,7 +107,7 @@ class CandleStore:
         if timeframe not in TIMEFRAME_MAP:
             return ProductStreamState.UNSUPPORTED
         key = (product_id, timeframe)
-        if key in self._gaps:
+        if key in self._gaps or key in self._forced_gaps:
             return ProductStreamState.GAP
         required = self._requirements.get(key, 1)
         if len(self._history.get(key, [])) < required:
