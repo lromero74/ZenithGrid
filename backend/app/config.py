@@ -1,7 +1,7 @@
 import logging
 from typing import List
 
-from pydantic import field_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 logger = logging.getLogger(__name__)
@@ -73,6 +73,36 @@ class Settings(BaseSettings):
     # "combined" preserves the single-process deployment; "web" skips all
     # trading loops; "trader" runs them behind the Redis leader lease.
     process_role: str = "combined"
+
+    # Coinbase streaming market data is shadow-only and disabled until the
+    # phased acceptance gates in docs/PRPs/coinbase-streaming-market-data.md pass.
+    stream_market_data_enabled: bool = False
+    stream_shadow_mode: bool = True
+    stream_connection_shards: int = Field(default=6, ge=1, le=32)
+    stream_subscribe_chunk_size: int = Field(default=50, ge=1, le=250)
+    stream_subscribe_delay_seconds: float = Field(default=0.25, ge=0.125, le=10)
+    stream_allowed_lateness_seconds: float = Field(default=2, ge=0, le=30)
+    stream_repair_interval_seconds: int = Field(default=60, ge=1, le=300)
+    stream_stale_after_seconds: int = Field(default=10, ge=2, le=300)
+    stream_reconnect_max_seconds: int = Field(default=60, ge=5, le=600)
+    stream_parity_sample_size: int = Field(default=20, ge=0, le=200)
+    stream_canary_bot_ids: str = ""
+
+    @model_validator(mode="after")
+    def validate_stream_execution_gate(self) -> "Settings":
+        canary_ids = self.get_stream_canary_bot_ids()
+        if self.stream_market_data_enabled and not self.stream_shadow_mode and not canary_ids:
+            raise ValueError("stream execution requires an explicit canary bot allowlist")
+        return self
+
+    def get_stream_canary_bot_ids(self) -> List[int]:
+        """Return the comma-separated canary bot allowlist as positive IDs."""
+        if not self.stream_canary_bot_ids.strip():
+            return []
+        ids = [int(value.strip()) for value in self.stream_canary_bot_ids.split(",") if value.strip()]
+        if any(bot_id <= 0 for bot_id in ids):
+            raise ValueError("stream_canary_bot_ids must contain only positive integers")
+        return ids
 
     # True for the compiled binary distribution (a single-person local
     # trading tool) -- gates out routers that only make sense with more than

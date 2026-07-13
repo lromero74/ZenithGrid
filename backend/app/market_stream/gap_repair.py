@@ -1,0 +1,265 @@
+"""Coordinator-bounded public REST backfill for streaming candle repair."""
+
+import asyncio
+from collections.abc import Awaitable, Callable, Iterable
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from decimal import Decimal, InvalidOperation
+from typing import Any
+
+from app.coinbase_api.public_market_data import get_candles
+from app.market_stream.models import ClosedCandle
+from app.market_stream.candle_store import CandleStore
+from app.market_stream.rollups import rollup_closed_candles
+from app.utils.candle_utils import SYNTHETIC_TIMEFRAMES, TIMEFRAME_MAP
+
+
+MAX_COINBASE_CANDLES_PER_REQUEST = 300
+
+
+class BackfillError(ValueError):
+    """A REST candle response cannot be safely loaded into stream history."""
+
+
+@dataclass(frozen=True)
+class BackfillBatchResult:
+    completed: dict[str, tuple[ClosedCandle, ...]]
+    deferred: tuple[str, ...]
+    errors: dict[str, str]
+    request_count: int
+
+
+@dataclass(frozen=True)
+class RequirementBackfillResult:
+    completed: dict[tuple[str, str], tuple[ClosedCandle, ...]]
+    deferred: tuple[tuple[str, str], ...]
+    errors: dict[tuple[str, str], str]
+    request_count: int
+
+
+@dataclass(frozen=True)
+class _BackfillPlan:
+    product_id: str
+    timeframe: str
+    lookback: int
+    source_timeframe: str
+    source_start: int
+    source_end: int
+    aggregation_factor: int
+    request_count: int
+
+
+class BoundedCandleBackfill:
+    def __init__(
+        self,
+        *,
+        fetch_candles: Callable[[str, int, int, str], Awaitable[list[dict[str, Any]]]] = get_candles,
+        max_concurrency: int = 2,
+        max_requests_per_run: int = 20,
+        request_permit: Callable[[str], Awaitable[None]] | None = None,
+        request_owner: str = "repair",
+    ) -> None:
+        if max_concurrency <= 0 or max_requests_per_run <= 0:
+            raise ValueError("backfill concurrency and request budget must be positive")
+        if request_owner not in {"repair", "parity"}:
+            raise ValueError("backfill request owner must be repair or parity")
+        self.fetch_candles = fetch_candles
+        self.max_requests_per_run = max_requests_per_run
+        self.request_permit = request_permit
+        self.request_owner = request_owner
+        self._semaphore = asyncio.Semaphore(max_concurrency)
+        self._selection_cursor = 0
+
+    async def backfill(self, product_id: str, *, lookback: int, end: int) -> tuple[ClosedCandle, ...]:
+        if not product_id or lookback <= 0:
+            raise ValueError("product_id and positive lookback are required")
+        if lookback > MAX_COINBASE_CANDLES_PER_REQUEST:
+            raise ValueError("single backfill lookback cannot exceed Coinbase's 300-candle limit")
+        if end <= 0 or end % 60 != 0:
+            raise ValueError("backfill end must be a positive one-minute boundary")
+        start = end - (lookback * 60)
+        async with self._semaphore:
+            if self.request_permit is not None:
+                await self.request_permit(self.request_owner)
+            raw_candles = await self.fetch_candles(product_id, start, end, "ONE_MINUTE")
+        try:
+            candles = tuple(sorted(
+                (self._convert_rest_candle(product_id, candle) for candle in raw_candles),
+                key=lambda candle: candle.start,
+            ))
+        except (InvalidOperation, KeyError, TypeError, ValueError) as exc:
+            raise BackfillError(f"invalid REST candle response for {product_id}: {exc}") from exc
+        if any(candle.start < start or candle.start >= end for candle in candles):
+            raise BackfillError(f"REST candle response for {product_id} is outside the requested window")
+        starts = [candle.start for candle in candles]
+        if len(starts) != len(set(starts)):
+            raise BackfillError(f"REST candle response for {product_id} contains duplicate starts")
+        if any(start_value < 0 or start_value % 60 != 0 for start_value in starts):
+            raise BackfillError(f"REST candle response for {product_id} contains misaligned starts")
+        return candles
+
+    async def backfill_many(
+        self,
+        product_ids: Iterable[str],
+        *,
+        lookback: int,
+        end: int,
+    ) -> BackfillBatchResult:
+        products = tuple(sorted({product_id for product_id in product_ids if product_id}))
+        if products:
+            start = self._selection_cursor % len(products)
+            ordered = products[start:] + products[:start]
+            selected = ordered[:self.max_requests_per_run]
+            deferred = ordered[self.max_requests_per_run:]
+            self._selection_cursor = (start + len(selected)) % len(products)
+        else:
+            selected = ()
+            deferred = ()
+
+        async def fetch_one(product_id: str):
+            try:
+                candles = await self.backfill(product_id, lookback=lookback, end=end)
+                if not candles:
+                    raise BackfillError(f"REST backfill returned no candles for {product_id}")
+                return product_id, candles, None
+            except Exception as exc:
+                return product_id, (), str(exc)
+
+        results = await asyncio.gather(*(fetch_one(product_id) for product_id in selected))
+        completed = {product_id: candles for product_id, candles, error in results if error is None}
+        errors = {product_id: error for product_id, _candles, error in results if error is not None}
+        return BackfillBatchResult(completed, deferred, errors, len(selected))
+
+    async def backfill_requirements(
+        self,
+        requirements: dict[tuple[str, str], int],
+        *,
+        end: int,
+    ) -> RequirementBackfillResult:
+        plans = tuple(
+            self._plan_source(product_id, timeframe, lookback, end)
+            for (product_id, timeframe), lookback in sorted(requirements.items())
+        )
+        if not plans:
+            return RequirementBackfillResult({}, (), {}, 0)
+        start = self._selection_cursor % len(plans)
+        ordered = plans[start:] + plans[:start]
+        self._selection_cursor = (start + 1) % len(plans)
+        selected = []
+        deferred = []
+        errors = {}
+        remaining = self.max_requests_per_run
+        for plan in ordered:
+            key = (plan.product_id, plan.timeframe)
+            if plan.request_count > self.max_requests_per_run:
+                errors[key] = "series requires more requests than the per-run backfill budget"
+            elif plan.request_count <= remaining:
+                selected.append(plan)
+                remaining -= plan.request_count
+            else:
+                deferred.append(key)
+
+        async def fetch_one(plan: _BackfillPlan):
+            key = (plan.product_id, plan.timeframe)
+            try:
+                candles = await self._fetch_source_history(plan)
+                if not candles:
+                    raise BackfillError(f"REST backfill returned no candles for {plan.product_id} {plan.timeframe}")
+                return key, candles, None
+            except Exception as exc:
+                return key, (), str(exc)
+
+        results = await asyncio.gather(*(fetch_one(plan) for plan in selected))
+        completed = {key: candles for key, candles, error in results if error is None}
+        errors.update({key: error for key, _candles, error in results if error is not None})
+        request_count = sum(plan.request_count for plan in selected)
+        return RequirementBackfillResult(completed, tuple(deferred), errors, request_count)
+
+    def _plan_source(self, product_id: str, timeframe: str, lookback: int, end: int) -> _BackfillPlan:
+        if not product_id or timeframe not in TIMEFRAME_MAP or lookback <= 0 or end <= 0:
+            raise ValueError("backfill plan requires a product, supported timeframe, lookback, and end")
+        source_timeframe, factor = SYNTHETIC_TIMEFRAMES.get(timeframe, (timeframe, 1))
+        target_interval = TIMEFRAME_MAP[timeframe]
+        source_interval = TIMEFRAME_MAP[source_timeframe]
+        aligned_end = (end // target_interval) * target_interval
+        if aligned_end <= 0:
+            raise ValueError("backfill end does not contain a closed target timeframe")
+        source_count = lookback * factor
+        request_count = (source_count + MAX_COINBASE_CANDLES_PER_REQUEST - 1) // MAX_COINBASE_CANDLES_PER_REQUEST
+        return _BackfillPlan(
+            product_id=product_id,
+            timeframe=timeframe,
+            lookback=lookback,
+            source_timeframe=source_timeframe,
+            source_start=aligned_end - (source_count * source_interval),
+            source_end=aligned_end,
+            aggregation_factor=factor,
+            request_count=request_count,
+        )
+
+    async def _fetch_source_history(self, plan: _BackfillPlan) -> tuple[ClosedCandle, ...]:
+        interval = TIMEFRAME_MAP[plan.source_timeframe]
+        page_span = MAX_COINBASE_CANDLES_PER_REQUEST * interval
+        windows = tuple(
+            (start, min(start + page_span, plan.source_end))
+            for start in range(plan.source_start, plan.source_end, page_span)
+        )
+
+        async def fetch_page(start: int, end: int):
+            async with self._semaphore:
+                if self.request_permit is not None:
+                    await self.request_permit(self.request_owner)
+                return await self.fetch_candles(plan.product_id, start, end, plan.source_timeframe)
+
+        pages = await asyncio.gather(*(fetch_page(start, end) for start, end in windows))
+        try:
+            source = tuple(sorted(
+                (
+                    self._convert_rest_candle(plan.product_id, candle, plan.source_timeframe)
+                    for page in pages
+                    for candle in page
+                ),
+                key=lambda candle: candle.start,
+            ))
+        except (InvalidOperation, KeyError, TypeError, ValueError) as exc:
+            raise BackfillError(f"invalid REST candle response for {plan.product_id}: {exc}") from exc
+        starts = [candle.start for candle in source]
+        if any(start < plan.source_start or start >= plan.source_end for start in starts):
+            raise BackfillError(f"REST candle response for {plan.product_id} is outside the requested window")
+        if len(starts) != len(set(starts)) or any(start % interval for start in starts):
+            raise BackfillError(f"REST candle response for {plan.product_id} has duplicate or misaligned starts")
+        if plan.aggregation_factor == 1:
+            return source
+        return rollup_closed_candles(source, plan.timeframe)
+
+    async def repair_gap(
+        self,
+        store: CandleStore,
+        product_id: str,
+        *,
+        lookback: int,
+        end: int,
+    ) -> tuple[ClosedCandle, ...]:
+        candles = await self.backfill(product_id, lookback=lookback, end=end)
+        if not candles:
+            raise BackfillError(f"REST gap repair returned no candles for {product_id}")
+        store.replace_history(candles, recorded_at=datetime.fromtimestamp(end, tz=timezone.utc))
+        return candles
+
+    @staticmethod
+    def _convert_rest_candle(
+        product_id: str,
+        candle: dict[str, Any],
+        timeframe: str = "ONE_MINUTE",
+    ) -> ClosedCandle:
+        return ClosedCandle(
+            product_id=product_id,
+            timeframe=timeframe,
+            start=int(candle["start"]),
+            open=Decimal(candle["open"]),
+            high=Decimal(candle["high"]),
+            low=Decimal(candle["low"]),
+            close=Decimal(candle["close"]),
+            volume=Decimal(candle["volume"]),
+            trade_count=0,
+        )

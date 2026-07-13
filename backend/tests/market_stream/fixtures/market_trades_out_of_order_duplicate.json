@@ -1,0 +1,13 @@
+{
+  "channel": "market_trades",
+  "timestamp": "2026-07-12T12:00:03Z",
+  "sequence_num": 104,
+  "events": [{
+    "type": "update",
+    "trades": [
+      {"trade_id": "9010", "product_id": "ETH-USD", "price": "3001", "size": "0.2", "side": "BUY", "time": "2026-07-12T12:00:02Z"},
+      {"trade_id": "9009", "product_id": "ETH-USD", "price": "3000", "size": "0.1", "side": "SELL", "time": "2026-07-12T12:00:01Z"},
+      {"trade_id": "9010", "product_id": "ETH-USD", "price": "3001", "size": "0.2", "side": "BUY", "time": "2026-07-12T12:00:02Z"}
+    ]
+  }]
+}

@@ -1,0 +1,394 @@
+"""Shadow-only Coinbase WebSocket supervisor with bounded reconnect behavior."""
+
+import asyncio
+import logging
+import random
+from collections.abc import Awaitable, Callable
+from datetime import datetime, timezone
+from typing import Any
+
+import websockets
+
+from app.coinbase_api.public_market_data import list_products
+from app.market_stream.acceptance import ACCEPTANCE_TTL_SECONDS, StreamAcceptanceTracker
+from app.market_stream.coinbase_protocol import ProtocolParseError, parse_coinbase_message
+from app.market_stream.config import StreamMarketDataConfig
+from app.market_stream.connection import (
+    build_subscription_messages,
+    eligible_product_ids,
+    send_subscription_messages,
+    shard_products,
+)
+from app.market_stream.health import StreamHealthTracker
+from app.market_stream.gap_repair import BoundedCandleBackfill
+from app.market_stream.parity import CandleParityService
+from app.market_stream.pipeline import StreamCandlePipeline
+from app.market_stream.requirements import StreamRequirementLoader
+
+
+logger = logging.getLogger(__name__)
+
+COINBASE_MARKET_DATA_URL = "wss://advanced-trade-ws.coinbase.com"
+
+
+class CoinbaseStreamSupervisor:
+    def __init__(
+        self,
+        config: StreamMarketDataConfig,
+        *,
+        redis: Any,
+        product_loader: Callable[[], Awaitable[list[dict[str, Any]]]] = list_products,
+        connect: Callable[[str], Any] = websockets.connect,
+        sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+        jitter: Callable[[float, float], float] = random.uniform,
+        candle_pipeline: StreamCandlePipeline | None = None,
+        requirement_loader: StreamRequirementLoader | None = None,
+        backfill: BoundedCandleBackfill | None = None,
+        parity_service: CandleParityService | None = None,
+        acceptance_tracker: StreamAcceptanceTracker | None = None,
+    ) -> None:
+        if (requirement_loader is None) != (backfill is None):
+            raise ValueError("stream requirement loader and backfill coordinator must be configured together")
+        self.config = config
+        self.redis = redis
+        self.product_loader = product_loader
+        self.connect = connect
+        self.sleep = sleep
+        self.jitter = jitter
+        self.candle_pipeline = candle_pipeline or StreamCandlePipeline(
+            redis=redis,
+            allowed_lateness_seconds=config.allowed_lateness_seconds,
+        )
+        self.requirement_loader = requirement_loader
+        self.backfill = backfill
+        self.parity_service = parity_service
+        self.acceptance_tracker = acceptance_tracker
+        self._requirements: dict[tuple[str, str], int] = {}
+        self._repair_failures: dict[tuple[str, str], int] = {}
+        self._repair_not_before: dict[tuple[str, str], float] = {}
+        self._parity_ticks = 0
+        self._acceptance_ticks = 0
+        self.health = StreamHealthTracker(
+            stale_after_seconds=config.stale_after_seconds,
+            shadow_mode=config.shadow_mode,
+        )
+        self._task: asyncio.Task | None = None
+
+    async def start(self) -> bool:
+        if not self.config.enabled:
+            return False
+        if not self.config.shadow_mode:
+            raise RuntimeError("Coinbase stream supervisor is restricted to shadow mode")
+        if self._task is not None and not self._task.done():
+            return True
+        products = eligible_product_ids(await self.product_loader())
+        if not products:
+            raise RuntimeError("Coinbase stream has no eligible public products")
+        if self.requirement_loader is not None:
+            requirements = await self.requirement_loader.load_requirements(products)
+            if not requirements:
+                raise RuntimeError("Coinbase stream has no active supported bot candle requirements")
+            self._requirements = self.candle_pipeline.configure_requirements(requirements)
+            required_products = {product_id for product_id, _timeframe in self._requirements}
+            products = tuple(product_id for product_id in products if product_id in required_products)
+        if self.parity_service is not None:
+            transitions = tuple(
+                (product_id, timeframe, True)
+                for product_id, timeframe in self._requirements
+            )
+            try:
+                await self.parity_service.restore_snapshot(self.redis)
+            except Exception as exc:
+                logger.warning("Streaming candle parity snapshot restore failed; retaining fail-closed state: %s", exc)
+            transitions += self.parity_service.drain_quarantine_transitions()
+            if self.parity_service.capacity_exhausted is True:
+                transitions += tuple(
+                    (product_id, timeframe, True)
+                    for product_id, timeframe in self._requirements
+                )
+            await self.candle_pipeline.apply_parity_quarantine(
+                transitions,
+            )
+        self.health.register_products(products)
+        started_at = datetime.now(timezone.utc)
+        await self.candle_pipeline.restore(products, started_at=started_at)
+        if self.backfill is not None:
+            repair_end = int(started_at.timestamp() // 60) * 60
+            repair_fences = self.candle_pipeline.get_repair_fences(self._requirements)
+            repaired = await self.backfill.backfill_requirements(self._requirements, end=repair_end)
+            await self.candle_pipeline.apply_backfill(
+                repaired.completed,
+                recorded_at=datetime.fromtimestamp(repair_end, tz=timezone.utc),
+                repair_fences=repair_fences,
+            )
+            self._log_repair_result(repaired)
+            self._update_repair_backoff(
+                set(repaired.completed) | set(repaired.errors),
+                self.candle_pipeline.get_repair_requirements(now=started_at),
+                checked_at=started_at,
+            )
+        if self.acceptance_tracker is not None:
+            acceptance_started_at = datetime.now(timezone.utc)
+            try:
+                await self.acceptance_tracker.restore_snapshot(
+                    self.redis,
+                    self._requirements,
+                    now=acceptance_started_at,
+                )
+            except Exception as exc:
+                logger.warning("Streaming acceptance snapshot restore failed; starting a new window: %s", exc)
+                self.acceptance_tracker.configure_series(
+                    self._requirements,
+                    started_at=acceptance_started_at,
+                )
+        shards = shard_products(products, self.config.connection_shards)
+        longest_plan = max(
+            len(build_subscription_messages(shard, self.config.subscribe_chunk_size))
+            for shard in shards
+        )
+        subscription_seconds = (longest_plan - 1) * self.config.subscribe_delay_seconds
+        if subscription_seconds > 5:
+            raise RuntimeError("Coinbase stream subscription plan exceeds the five-second startup window")
+        self._task = asyncio.create_task(self._run(shards), name="coinbase-market-stream")
+        self._task.add_done_callback(self._observe_task)
+        logger.info(
+            "Coinbase shadow stream starting: products=%s shards=%s",
+            len(products),
+            len(shards),
+        )
+        return True
+
+    async def stop(self) -> None:
+        if self._task is None:
+            return
+        self._task.cancel()
+        try:
+            await self._task
+        except asyncio.CancelledError:
+            pass
+        except Exception:
+            logger.exception("Coinbase shadow stream task failed during shutdown")
+        self._task = None
+        logger.info("Coinbase shadow stream stopped")
+
+    @staticmethod
+    def _observe_task(task: asyncio.Task) -> None:
+        if task.cancelled():
+            return
+        try:
+            exception = task.exception()
+        except asyncio.CancelledError:
+            return
+        if exception is not None:
+            logger.critical("Coinbase shadow stream task terminated unexpectedly", exc_info=exception)
+
+    async def _run(self, shards: tuple[tuple[str, ...], ...]) -> None:
+        async with asyncio.TaskGroup() as tasks:
+            for shard_id, products in enumerate(shards):
+                tasks.create_task(self._run_shard(shard_id, products))
+            tasks.create_task(self._publish_health())
+            if self.backfill is not None:
+                tasks.create_task(self._repair_candles())
+            if self.parity_service is not None:
+                tasks.create_task(self._run_parity())
+
+    async def _repair_candles(self) -> None:
+        while True:
+            checked_at = datetime.now(timezone.utc)
+            pending = {}
+            try:
+                pending = self.candle_pipeline.get_repair_requirements(now=checked_at)
+                pending = {
+                    key: lookback
+                    for key, lookback in pending.items()
+                    if self._repair_not_before.get(key, 0) <= checked_at.timestamp()
+                }
+                if pending:
+                    repair_end = int(checked_at.timestamp() // 60) * 60
+                    repair_fences = self.candle_pipeline.get_repair_fences(pending)
+                    result = await self.backfill.backfill_requirements(pending, end=repair_end)
+                    await self.candle_pipeline.apply_backfill(
+                        result.completed,
+                        recorded_at=datetime.fromtimestamp(repair_end, tz=timezone.utc),
+                        repair_fences=repair_fences,
+                    )
+                    self._log_repair_result(result)
+                    unchanged = {
+                        key
+                        for key, candles in result.completed.items()
+                        if repair_fences.get(key) is not None
+                        and candles
+                        and candles[-1].start <= repair_fences[key]
+                    }
+                    self._update_repair_backoff(
+                        set(result.completed) | set(result.errors),
+                        self.candle_pipeline.get_repair_requirements(now=checked_at),
+                        checked_at=checked_at,
+                        unchanged=unchanged,
+                    )
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                self._update_repair_backoff(set(pending), pending, checked_at=checked_at)
+                logger.warning("Streaming candle repair iteration failed: %s", exc)
+            await self.sleep(self.config.repair_interval_seconds)
+
+    def _update_repair_backoff(
+        self,
+        attempted: set[tuple[str, str]],
+        degraded: dict[tuple[str, str], int],
+        *,
+        checked_at: datetime,
+        unchanged: set[tuple[str, str]] | None = None,
+    ) -> None:
+        unchanged = unchanged or set()
+        for key in attempted:
+            if key not in degraded and key not in unchanged:
+                self._repair_failures.pop(key, None)
+                self._repair_not_before.pop(key, None)
+                continue
+            failures = self._repair_failures.get(key, 0) + 1
+            self._repair_failures[key] = failures
+            delay = min(
+                self.config.repair_interval_seconds * (2 ** min(failures - 1, 6)),
+                3600,
+            )
+            self._repair_not_before[key] = checked_at.timestamp() + delay
+
+    async def _run_parity(self) -> None:
+        while True:
+            try:
+                await self.parity_service.run_ready()
+                transitions = self.parity_service.drain_quarantine_transitions()
+                if self.parity_service.capacity_exhausted is True:
+                    transitions += tuple(
+                        (product_id, timeframe, True)
+                        for product_id, timeframe in self._requirements
+                    )
+                await self.candle_pipeline.apply_parity_quarantine(
+                    transitions,
+                )
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                logger.warning("Streaming candle parity iteration failed: %s", exc)
+            if self._parity_ticks % 12 == 0:
+                try:
+                    await self.parity_service.publish(self.redis, ttl_seconds=180)
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:
+                    logger.warning("Streaming candle parity publish failed: %s", exc)
+            self._parity_ticks += 1
+            await self.sleep(5)
+
+    @staticmethod
+    def _log_repair_result(result: Any) -> None:
+        if result.errors:
+            logger.warning("Streaming candle repair errors: series=%s", len(result.errors))
+        if result.deferred:
+            logger.info("Streaming candle repair deferred by request budget: series=%s", len(result.deferred))
+
+    async def _run_shard(self, shard_id: int, products: tuple[str, ...]) -> None:
+        self.health.register_products(products)
+        reconnect_attempt = 0
+        messages = build_subscription_messages(products, self.config.subscribe_chunk_size)
+        while True:
+            try:
+                async with self.connect(COINBASE_MARKET_DATA_URL) as websocket:
+                    self.health.record_connected(shard_id, len(products))
+                    await send_subscription_messages(
+                        websocket,
+                        messages,
+                        self.config.subscribe_delay_seconds,
+                        sleep=self.sleep,
+                    )
+                    self.health.record_subscription_requested(shard_id, products)
+                    await self.candle_pipeline.begin_observation(
+                        products,
+                        observed_at=datetime.now(timezone.utc),
+                    )
+                    async for raw_message in websocket:
+                        raw_size = len(raw_message.encode()) if isinstance(raw_message, str) else len(raw_message)
+                        self.health.record_raw_message(raw_size)
+                        try:
+                            message = parse_coinbase_message(raw_message)
+                        except ProtocolParseError as exc:
+                            self.health.record_parse_failure()
+                            if self.health.parse_failures == 1 or self.health.parse_failures % 100 == 0:
+                                logger.warning("Coinbase stream parse failure on shard %s: %s", shard_id, exc)
+                            continue
+                        received_at = datetime.now(timezone.utc)
+                        sequence_gaps = self.health.record_message(
+                            message,
+                            received_at=received_at,
+                            shard_id=shard_id,
+                        )
+                        if sequence_gaps:
+                            await self.candle_pipeline.mark_products_gap(sequence_gaps)
+                        published = await self.candle_pipeline.process_trades(
+                            message.trades,
+                            received_at=received_at,
+                            product_ids=products,
+                        )
+                        if self.parity_service is not None and published:
+                            self.parity_service.enqueue_candles(published)
+                        if self.acceptance_tracker is not None and published:
+                            self.acceptance_tracker.record_candles(published, published_at=received_at)
+                        if not message.unknown:
+                            reconnect_attempt = 0
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                logger.warning("Coinbase stream shard %s disconnected: %s", shard_id, exc)
+            finally:
+                self.health.record_disconnected(shard_id)
+                try:
+                    dropped = await self.candle_pipeline.quarantine_products(
+                        products,
+                        observed_at=datetime.now(timezone.utc),
+                    )
+                    if isinstance(dropped, int) and dropped:
+                        logger.warning(
+                            "Coinbase stream shard %s quarantined %s incomplete candle buckets",
+                            shard_id,
+                            dropped,
+                        )
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:
+                    logger.warning("Coinbase stream shard %s candle quarantine failed: %s", shard_id, exc)
+
+            self.health.record_reconnect(shard_id)
+            base_delay = min(2 ** min(reconnect_attempt, 10), self.config.reconnect_max_seconds)
+            delay = min(base_delay * self.jitter(0.8, 1.2), self.config.reconnect_max_seconds)
+            reconnect_attempt = min(reconnect_attempt + 1, 10)
+            await self.sleep(delay)
+
+    async def _publish_health(self) -> None:
+        interval = max(1.0, min(5.0, self.config.stale_after_seconds / 2))
+        ttl_seconds = max(15, self.config.stale_after_seconds * 3)
+        while True:
+            checked_at = datetime.now(timezone.utc)
+            if self.acceptance_tracker is not None:
+                try:
+                    degraded = set(self.candle_pipeline.get_repair_requirements(now=checked_at))
+                    self.acceptance_tracker.observe(degraded_series=degraded, now=checked_at)
+                    if self._acceptance_ticks % 4 == 0:
+                        await self.acceptance_tracker.publish(
+                            self.redis,
+                            ttl_seconds=ACCEPTANCE_TTL_SECONDS,
+                            now=checked_at,
+                        )
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:
+                    logger.warning("Coinbase stream acceptance publication failed: %s", exc)
+                self._acceptance_ticks += 1
+            try:
+                await self.health.publish(self.redis, ttl_seconds=ttl_seconds)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                logger.warning("Coinbase stream health publish failed: %s", exc)
+            await self.sleep(interval)

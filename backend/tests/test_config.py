@@ -57,3 +57,42 @@ class TestSingleUserMode:
 
     def test_can_be_enabled(self):
         assert Settings(single_user_mode=True).single_user_mode is True
+
+
+class TestStreamMarketDataSettings:
+    def test_defaults_are_disabled_shadow_mode_with_no_canaries(self):
+        settings = Settings()
+
+        assert settings.stream_market_data_enabled is False
+        assert settings.stream_shadow_mode is True
+        assert settings.get_stream_canary_bot_ids() == []
+
+    def test_canary_ids_parse_from_comma_separated_setting(self):
+        settings = Settings(stream_canary_bot_ids="41, 42")
+
+        assert settings.get_stream_canary_bot_ids() == [41, 42]
+
+    @pytest.mark.parametrize("value", ["0", "-1", "41,0"])
+    def test_canary_ids_reject_nonpositive_values(self, value):
+        with pytest.raises(ValidationError, match="positive"):
+            Settings(stream_canary_bot_ids=value)
+
+    def test_canary_ids_reject_malformed_values(self):
+        with pytest.raises(ValueError):
+            Settings(stream_canary_bot_ids="41,not-an-id")
+
+    def test_execution_mode_without_canaries_is_rejected_at_settings_load(self):
+        with pytest.raises(ValidationError, match="canary"):
+            Settings(stream_market_data_enabled=True, stream_shadow_mode=False)
+
+    def test_unsafe_connection_limit_is_rejected_at_settings_load(self):
+        with pytest.raises(ValidationError, match="stream_connection_shards"):
+            Settings(stream_connection_shards=0)
+
+    def test_negative_stream_lateness_is_rejected_at_settings_load(self):
+        with pytest.raises(ValidationError, match="stream_allowed_lateness_seconds"):
+            Settings(stream_allowed_lateness_seconds=-1)
+
+    def test_zero_stream_repair_interval_is_rejected_at_settings_load(self):
+        with pytest.raises(ValidationError, match="stream_repair_interval_seconds"):
+            Settings(stream_repair_interval_seconds=0)

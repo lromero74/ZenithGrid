@@ -1,0 +1,440 @@
+"""Globally bounded REST parity sampling for shadow streaming candles."""
+
+import json
+from collections import defaultdict, deque
+from collections.abc import Awaitable, Callable, Iterable
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from decimal import Decimal
+from enum import Enum
+
+from app.market_stream.gap_repair import BoundedCandleBackfill
+from app.market_stream.models import ClosedCandle
+from app.utils.candle_utils import TIMEFRAME_MAP
+
+
+PARITY_REDIS_KEY = "zenith:market-stream:parity"
+PRICE_ABSOLUTE_TOLERANCE = Decimal("0.00000001")
+PRICE_RELATIVE_TOLERANCE = Decimal("0.000001")
+VOLUME_ABSOLUTE_TOLERANCE = Decimal("0.00000001")
+VOLUME_RELATIVE_TOLERANCE = Decimal("0.001")
+
+
+class ParityStatus(str, Enum):
+    MATCH = "match"
+    PUBLICATION_LAG = "publication_lag"
+    MISSING = "missing"
+    DIVERGED = "diverged"
+    ERROR = "error"
+
+
+@dataclass(frozen=True)
+class ParityResult:
+    product_id: str
+    timeframe: str
+    start: int
+    status: ParityStatus
+    differing_fields: tuple[str, ...] = ()
+    error: str | None = None
+
+
+@dataclass(frozen=True)
+class _ParityCandidate:
+    candle: ClosedCandle
+    ready_at: float
+
+
+def compare_candles(
+    stream: ClosedCandle,
+    reference: ClosedCandle,
+    *,
+    price_absolute_tolerance: Decimal = PRICE_ABSOLUTE_TOLERANCE,
+    price_relative_tolerance: Decimal = PRICE_RELATIVE_TOLERANCE,
+    volume_absolute_tolerance: Decimal = VOLUME_ABSOLUTE_TOLERANCE,
+    volume_relative_tolerance: Decimal = VOLUME_RELATIVE_TOLERANCE,
+) -> ParityResult:
+    """Compare aligned closed candles without considering REST-unknown trade counts."""
+    differing = []
+    if stream.product_id != reference.product_id:
+        differing.append("product_id")
+    if stream.timeframe != reference.timeframe:
+        differing.append("timeframe")
+    if stream.start != reference.start:
+        differing.append("start")
+    for field in ("open", "high", "low", "close"):
+        if not _within_tolerance(
+            getattr(stream, field),
+            getattr(reference, field),
+            price_absolute_tolerance,
+            price_relative_tolerance,
+        ):
+            differing.append(field)
+    if not _within_tolerance(
+        stream.volume,
+        reference.volume,
+        volume_absolute_tolerance,
+        volume_relative_tolerance,
+    ):
+        differing.append("volume")
+    return ParityResult(
+        product_id=stream.product_id,
+        timeframe=stream.timeframe,
+        start=stream.start,
+        status=ParityStatus.DIVERGED if differing else ParityStatus.MATCH,
+        differing_fields=tuple(differing),
+    )
+
+
+def _within_tolerance(
+    left: Decimal,
+    right: Decimal,
+    absolute_tolerance: Decimal,
+    relative_tolerance: Decimal,
+) -> bool:
+    difference = abs(left - right)
+    allowed = max(absolute_tolerance, relative_tolerance * max(abs(left), abs(right)))
+    return difference <= allowed
+
+
+class CandleParityService:
+    def __init__(
+        self,
+        *,
+        reference_loader: Callable[[ClosedCandle], Awaitable[ClosedCandle | None]] | None = None,
+        reference_backfill: BoundedCandleBackfill | None = None,
+        max_requests_per_minute: int = 20,
+        initial_sample_delay_seconds: int = 5,
+        publication_lag_seconds: int = 30,
+        divergence_threshold: int = 3,
+        recovery_threshold: int = 3,
+        rolling_window: int = 100,
+        max_pending: int = 10_000,
+        max_series: int = 5_000,
+        price_absolute_tolerance: Decimal = PRICE_ABSOLUTE_TOLERANCE,
+        price_relative_tolerance: Decimal = PRICE_RELATIVE_TOLERANCE,
+        volume_absolute_tolerance: Decimal = VOLUME_ABSOLUTE_TOLERANCE,
+        volume_relative_tolerance: Decimal = VOLUME_RELATIVE_TOLERANCE,
+    ) -> None:
+        limits = (
+            max_requests_per_minute,
+            publication_lag_seconds,
+            divergence_threshold,
+            recovery_threshold,
+            rolling_window,
+            max_pending,
+            max_series,
+        )
+        if any(value <= 0 for value in limits):
+            raise ValueError("parity budgets, thresholds, windows, and queue size must be positive")
+        if initial_sample_delay_seconds < 0 or initial_sample_delay_seconds > publication_lag_seconds:
+            raise ValueError("initial parity delay must be between zero and the publication-lag grace")
+        self._backfill = reference_backfill or BoundedCandleBackfill(
+            max_concurrency=1,
+            max_requests_per_run=1,
+        )
+        self.reference_loader = reference_loader or self._load_reference
+        self.max_requests_per_minute = max_requests_per_minute
+        self.initial_sample_delay_seconds = initial_sample_delay_seconds
+        self.publication_lag_seconds = publication_lag_seconds
+        self.divergence_threshold = divergence_threshold
+        self.recovery_threshold = recovery_threshold
+        self.rolling_window = rolling_window
+        self.max_pending = max_pending
+        self.max_series = max_series
+        self.price_absolute_tolerance = price_absolute_tolerance
+        self.price_relative_tolerance = price_relative_tolerance
+        self.volume_absolute_tolerance = volume_absolute_tolerance
+        self.volume_relative_tolerance = volume_relative_tolerance
+        self._pending_order: deque[tuple[str, str]] = deque()
+        self._pending_by_series: dict[tuple[str, str], _ParityCandidate] = {}
+        self._recent_completed: deque[tuple[str, str, int]] = deque()
+        self._completed_keys: set[tuple[str, str, int]] = set()
+        self._window_minute: int | None = None
+        self._window_requests = 0
+        self._rolling: dict[tuple[str, str], deque[ParityStatus]] = defaultdict(
+            lambda: deque(maxlen=self.rolling_window),
+        )
+        self._last_status: dict[tuple[str, str], ParityStatus] = {}
+        self._consecutive_divergences: dict[tuple[str, str], int] = defaultdict(int)
+        self._consecutive_matches: dict[tuple[str, str], int] = defaultdict(int)
+        self._quarantined: set[tuple[str, str]] = set()
+        self._validated: set[tuple[str, str]] = set()
+        self._series_order: deque[tuple[str, str]] = deque()
+        self._known_series: set[tuple[str, str]] = set()
+        self._quarantine_transitions: deque[tuple[str, str, bool]] = deque()
+        self._evicted_series = 0
+        self._dropped_series = 0
+        self._capacity_exhausted = False
+        self._totals: dict[ParityStatus, int] = defaultdict(int)
+
+    @property
+    def pending_count(self) -> int:
+        return len(self._pending_by_series)
+
+    def enqueue_candles(self, candles: Iterable[ClosedCandle]) -> int:
+        added = 0
+        for candle in candles:
+            if candle.timeframe not in TIMEFRAME_MAP:
+                continue
+            key = (candle.product_id, candle.timeframe, candle.start)
+            if key in self._completed_keys:
+                continue
+            series_key = (candle.product_id, candle.timeframe)
+            existing = self._pending_by_series.get(series_key)
+            if existing is not None:
+                if candle.start > existing.candle.start:
+                    ready_at = candle.start + TIMEFRAME_MAP[candle.timeframe] + self.initial_sample_delay_seconds
+                    self._pending_by_series[series_key] = _ParityCandidate(candle, ready_at)
+                continue
+            if len(self._pending_by_series) >= self.max_pending:
+                dropped_key = self._pending_order.popleft()
+                self._pending_by_series.pop(dropped_key, None)
+            self._pending_order.append(series_key)
+            ready_at = candle.start + TIMEFRAME_MAP[candle.timeframe] + self.initial_sample_delay_seconds
+            self._pending_by_series[series_key] = _ParityCandidate(candle, ready_at)
+            added += 1
+        return added
+
+    async def run_ready(self, *, now: datetime | None = None) -> tuple[ParityResult, ...]:
+        checked_at = now or datetime.now(timezone.utc)
+        if checked_at.tzinfo is None or checked_at.utcoffset() is None:
+            raise ValueError("parity check time must be timezone-aware")
+        minute = int(checked_at.timestamp() // 60)
+        if minute != self._window_minute:
+            self._window_minute = minute
+            self._window_requests = 0
+        available = max(0, self.max_requests_per_minute - self._window_requests)
+        selected = []
+        for _ in range(len(self._pending_order)):
+            series_key = self._pending_order.popleft()
+            candidate = self._pending_by_series[series_key]
+            if len(selected) < available and candidate.ready_at <= checked_at.timestamp():
+                self._pending_by_series.pop(series_key, None)
+                selected.append(candidate)
+            else:
+                self._pending_order.append(series_key)
+        results = []
+        for candidate in selected:
+            self._window_requests += 1
+            stream = candidate.candle
+            try:
+                reference = await self.reference_loader(stream)
+            except Exception as exc:
+                result = ParityResult(
+                    stream.product_id,
+                    stream.timeframe,
+                    stream.start,
+                    ParityStatus.ERROR,
+                    error=str(exc),
+                )
+                self._requeue(stream, checked_at.timestamp() + 60)
+            else:
+                if reference is None:
+                    deadline = stream.start + TIMEFRAME_MAP[stream.timeframe] + self.publication_lag_seconds
+                    if checked_at.timestamp() <= deadline:
+                        result = ParityResult(
+                            stream.product_id,
+                            stream.timeframe,
+                            stream.start,
+                            ParityStatus.PUBLICATION_LAG,
+                        )
+                        self._requeue(stream, deadline + 0.001)
+                    else:
+                        result = ParityResult(
+                            stream.product_id,
+                            stream.timeframe,
+                            stream.start,
+                            ParityStatus.MISSING,
+                        )
+                else:
+                    result = compare_candles(
+                        stream,
+                        reference,
+                        price_absolute_tolerance=self.price_absolute_tolerance,
+                        price_relative_tolerance=self.price_relative_tolerance,
+                        volume_absolute_tolerance=self.volume_absolute_tolerance,
+                        volume_relative_tolerance=self.volume_relative_tolerance,
+                    )
+            tracked = self._record_result(result)
+            if result.status in {ParityStatus.MATCH, ParityStatus.MISSING, ParityStatus.DIVERGED}:
+                if tracked:
+                    self._mark_completed(stream)
+                else:
+                    self._requeue(stream, checked_at.timestamp() + self.initial_sample_delay_seconds)
+            results.append(result)
+        return tuple(results)
+
+    def is_quarantined(self, product_id: str, timeframe: str) -> bool:
+        key = (product_id, timeframe)
+        return self._capacity_exhausted or key in self._quarantined or key not in self._validated
+
+    @property
+    def capacity_exhausted(self) -> bool:
+        return self._capacity_exhausted
+
+    def drain_quarantine_transitions(self) -> tuple[tuple[str, str, bool], ...]:
+        transitions = tuple(self._quarantine_transitions)
+        self._quarantine_transitions.clear()
+        return transitions
+
+    def snapshot(self, *, now: datetime | None = None) -> dict[str, object]:
+        checked_at = now or datetime.now(timezone.utc)
+        series = {}
+        for key in sorted(self._known_series):
+            statuses = self._rolling.get(key, ())
+            comparable = len(statuses)
+            matches = sum(status is ParityStatus.MATCH for status in statuses)
+            series[f"{key[0]}|{key[1]}"] = {
+                "sample_count": comparable,
+                "match_rate": round(matches / comparable, 6) if comparable else None,
+                "last_status": self._last_status.get(key).value if key in self._last_status else None,
+                "consecutive_divergences": self._consecutive_divergences[key],
+                "consecutive_matches": self._consecutive_matches[key],
+                "quarantined": key in self._quarantined,
+                "validated": key in self._validated,
+            }
+        return {
+            "checked_at": checked_at.isoformat(),
+            "pending_count": len(self._pending_by_series),
+            "requests_this_minute": self._window_requests,
+            "max_series": self.max_series,
+            "evicted_series": self._evicted_series,
+            "dropped_series": self._dropped_series,
+            "capacity_exhausted": self._capacity_exhausted,
+            "totals": {status.value: self._totals[status] for status in ParityStatus},
+            "series": series,
+        }
+
+    async def publish(self, redis: object, *, ttl_seconds: int) -> None:
+        if ttl_seconds <= 0:
+            raise ValueError("parity metrics TTL must be positive")
+        payload = json.dumps(self.snapshot(), separators=(",", ":"))
+        await redis.set(PARITY_REDIS_KEY, payload, ex=ttl_seconds)
+
+    async def restore_snapshot(self, redis: object) -> int:
+        payload = await redis.get(PARITY_REDIS_KEY)
+        if not payload:
+            return 0
+        data = json.loads(payload)
+        restored = 0
+        for serialized_key, state in data.get("series", {}).items():
+            if not isinstance(serialized_key, str) or "|" not in serialized_key or not isinstance(state, dict):
+                continue
+            product_id, timeframe = serialized_key.rsplit("|", 1)
+            if not product_id or timeframe not in TIMEFRAME_MAP or not self._ensure_series((product_id, timeframe)):
+                continue
+            key = (product_id, timeframe)
+            try:
+                self._last_status[key] = ParityStatus(state["last_status"])
+                self._consecutive_divergences[key] = max(0, int(state.get("consecutive_divergences", 0)))
+                self._consecutive_matches[key] = max(0, int(state.get("consecutive_matches", 0)))
+            except (KeyError, TypeError, ValueError):
+                continue
+            if state.get("quarantined") is True:
+                self._quarantined.add(key)
+                self._quarantine_transitions.append((product_id, timeframe, True))
+            elif state.get("validated") is True or self._consecutive_matches[key] >= self.recovery_threshold:
+                self._validated.add(key)
+                self._quarantine_transitions.append((product_id, timeframe, False))
+            restored += 1
+        return restored
+
+    async def _load_reference(self, candle: ClosedCandle) -> ClosedCandle | None:
+        key = (candle.product_id, candle.timeframe)
+        result = await self._backfill.backfill_requirements(
+            {key: 1},
+            end=candle.start + TIMEFRAME_MAP[candle.timeframe],
+        )
+        if key in result.errors:
+            raise RuntimeError(result.errors[key])
+        candles = result.completed.get(key, ())
+        return candles[0] if candles else None
+
+    def _record_result(self, result: ParityResult) -> bool:
+        key = (result.product_id, result.timeframe)
+        self._totals[result.status] += 1
+        if not self._ensure_series(key):
+            return False
+        self._last_status[key] = result.status
+        if result.status not in {ParityStatus.MATCH, ParityStatus.MISSING, ParityStatus.DIVERGED}:
+            return True
+        self._rolling[key].append(result.status)
+        if result.status is ParityStatus.MATCH:
+            self._consecutive_divergences[key] = 0
+            self._consecutive_matches[key] += 1
+            if self._consecutive_matches[key] >= self.recovery_threshold:
+                was_blocked = key in self._quarantined or key not in self._validated
+                self._quarantined.discard(key)
+                self._validated.add(key)
+                if was_blocked:
+                    self._quarantine_transitions.append((key[0], key[1], False))
+            return True
+        self._consecutive_matches[key] = 0
+        self._consecutive_divergences[key] += 1
+        if self._consecutive_divergences[key] >= self.divergence_threshold:
+            was_blocked = key in self._quarantined or key not in self._validated
+            self._validated.discard(key)
+            if key not in self._quarantined:
+                self._quarantined.add(key)
+            if not was_blocked:
+                self._quarantine_transitions.append((key[0], key[1], True))
+        return True
+
+    def _ensure_series(self, key: tuple[str, str]) -> bool:
+        if key in self._known_series:
+            return True
+        was_capacity_exhausted = self._capacity_exhausted
+        if len(self._known_series) >= self.max_series:
+            evicted = None
+            for _ in range(len(self._series_order)):
+                candidate = self._series_order.popleft()
+                if candidate not in self._quarantined and candidate not in self._pending_by_series:
+                    evicted = candidate
+                    break
+                self._series_order.append(candidate)
+            if evicted is None:
+                self._dropped_series += 1
+                self._capacity_exhausted = True
+                return False
+            if evicted in self._validated:
+                self._quarantine_transitions.append((evicted[0], evicted[1], True))
+            self._known_series.discard(evicted)
+            self._rolling.pop(evicted, None)
+            self._last_status.pop(evicted, None)
+            self._consecutive_divergences.pop(evicted, None)
+            self._consecutive_matches.pop(evicted, None)
+            self._validated.discard(evicted)
+            self._evicted_series += 1
+        self._known_series.add(key)
+        self._series_order.append(key)
+        if was_capacity_exhausted:
+            self._capacity_exhausted = False
+            self._quarantine_transitions.extend(
+                (product_id, timeframe, False)
+                for product_id, timeframe in self._validated
+                if (product_id, timeframe) not in self._quarantined
+            )
+        return True
+
+    def _requeue(self, candle: ClosedCandle, ready_at: float) -> None:
+        series_key = (candle.product_id, candle.timeframe)
+        existing = self._pending_by_series.get(series_key)
+        if existing is not None:
+            if candle.start > existing.candle.start:
+                self._pending_by_series[series_key] = _ParityCandidate(candle, ready_at)
+            return
+        if len(self._pending_by_series) >= self.max_pending:
+            return
+        self._pending_order.append(series_key)
+        self._pending_by_series[series_key] = _ParityCandidate(candle, ready_at)
+
+    def _mark_completed(self, candle: ClosedCandle) -> None:
+        key = self._candle_key(candle)
+        if len(self._recent_completed) >= self.max_pending:
+            self._completed_keys.discard(self._recent_completed.popleft())
+        self._recent_completed.append(key)
+        self._completed_keys.add(key)
+
+    @staticmethod
+    def _candle_key(candle: ClosedCandle) -> tuple[str, str, int]:
+        return candle.product_id, candle.timeframe, candle.start
