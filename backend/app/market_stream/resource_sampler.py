@@ -1,0 +1,310 @@
+"""Read-only production evidence collection for stream resource acceptance."""
+
+import asyncio
+import json
+import math
+import subprocess
+import time
+import urllib.request
+from collections.abc import Awaitable, Callable
+from typing import Any
+
+from app.market_stream.health import HEALTH_REDIS_KEY
+
+
+COMBINED_SERVICE = "zenithgrid.service"
+SPLIT_SERVICES = ("zenithgrid-web.service", "zenithgrid-trader.service")
+STREAM_REDIS_PATTERN = "zenith:market-stream:*"
+MIN_RESOURCE_SAMPLE_SECONDS = 15 * 60
+MAX_RESOURCE_SAMPLE_SECONDS = 60 * 60
+MIN_API_PROBE_INTERVAL_SECONDS = 5.0
+MAX_API_PROBE_INTERVAL_SECONDS = 30.0
+REDIS_SAMPLE_INTERVAL_SECONDS = 5 * 60
+REDIS_MEMORY_BATCH_SIZE = 250
+
+CommandRunner = Callable[..., str]
+
+
+def detect_stream_service_topology(
+    *,
+    run_command: CommandRunner | None = None,
+) -> tuple[str, tuple[str, ...]]:
+    """Return the one valid active ZenithGrid service topology."""
+    runner = run_command or _run_command
+    services = (COMBINED_SERVICE, *SPLIT_SERVICES)
+    active = {
+        service: runner(("systemctl", "is-active", service), check=False).strip() == "active"
+        for service in services
+    }
+    if active[COMBINED_SERVICE] and not any(active[service] for service in SPLIT_SERVICES):
+        return "combined", (COMBINED_SERVICE,)
+    if not active[COMBINED_SERVICE] and all(active[service] for service in SPLIT_SERVICES):
+        return "split", SPLIT_SERVICES
+    raise RuntimeError(f"ZenithGrid service topology is inactive or ambiguous: {active}")
+
+
+async def collect_resource_snapshot(
+    redis: Any,
+    *,
+    topology: str,
+    services: tuple[str, ...],
+    sampled_at: float,
+    monotonic_at: float | None = None,
+    redis_peak_bytes: int = 0,
+    api_probe_count: int = 0,
+    api_probe_failures: int = 0,
+    api_latency_max_seconds: float | None = None,
+    api_probe_max_gap_seconds: float | None = None,
+    leader_loss_events: int = 0,
+    oom_events: int = 0,
+    run_command: CommandRunner | None = None,
+) -> dict[str, Any]:
+    """Collect one systemd, Redis, and stream-counter snapshot."""
+    if topology not in {"combined", "split"} or not services:
+        raise ValueError("resource snapshot topology and services are required")
+    runner = run_command or _run_command
+    service_metrics = {}
+    properties = "CPUUsageNSec,MemoryCurrent,MemoryPeak,NRestarts"
+    for service in services:
+        output = runner(("systemctl", "show", service, f"--property={properties}"), check=True)
+        service_metrics[service] = _parse_systemctl_show(output, service)
+
+    raw_health = await redis.get(HEALTH_REDIS_KEY)
+    if not raw_health:
+        raise RuntimeError(f"required stream telemetry is missing: {HEALTH_REDIS_KEY}")
+    try:
+        health = json.loads(raw_health)
+    except (TypeError, json.JSONDecodeError) as exc:
+        raise RuntimeError("stream health telemetry is malformed") from exc
+    stream_bytes = health.get("bytes_received") if isinstance(health, dict) else None
+    if not isinstance(stream_bytes, int) or isinstance(stream_bytes, bool) or stream_bytes < 0:
+        raise RuntimeError("stream health bytes_received is malformed")
+    redis_bytes = await _collect_redis_stream_bytes(redis)
+    return {
+        "sampled_at": sampled_at,
+        "monotonic_at": sampled_at if monotonic_at is None else monotonic_at,
+        "topology": topology,
+        "services": service_metrics,
+        "stream_bytes_received": stream_bytes,
+        "redis_stream_bytes": redis_bytes,
+        "redis_stream_peak_bytes": max(redis_peak_bytes, redis_bytes),
+        "api_probe_count": api_probe_count,
+        "api_probe_failures": api_probe_failures,
+        "api_latency_max_seconds": api_latency_max_seconds,
+        "api_probe_max_gap_seconds": api_probe_max_gap_seconds,
+        "leader_loss_events": leader_loss_events,
+        "oom_events": oom_events,
+    }
+
+
+async def sample_resource_window(
+    redis: Any,
+    *,
+    duration_seconds: float = 15 * 60,
+    interval_seconds: float = 30,
+    sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+    clock: Callable[[], float] = time.time,
+    monotonic: Callable[[], float] = time.monotonic,
+    run_command: CommandRunner | None = None,
+    opener: Callable[..., Any] = urllib.request.urlopen,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Collect comparable samples while probing API health and Redis peak usage."""
+    if (
+        not math.isfinite(duration_seconds)
+        or not MIN_RESOURCE_SAMPLE_SECONDS <= duration_seconds <= MAX_RESOURCE_SAMPLE_SECONDS
+    ):
+        raise ValueError("resource sample duration must be finite and between 900 and 3600 seconds")
+    if (
+        not math.isfinite(interval_seconds)
+        or not MIN_API_PROBE_INTERVAL_SECONDS <= interval_seconds <= MAX_API_PROBE_INTERVAL_SECONDS
+    ):
+        raise ValueError("resource sample interval must be finite and between 5 and 30 seconds")
+    runner = run_command or _run_command
+    topology, services = detect_stream_service_topology(run_command=runner)
+    started_at = clock()
+    started_monotonic = monotonic()
+    before = await collect_resource_snapshot(
+        redis,
+        topology=topology,
+        services=services,
+        sampled_at=started_at,
+        monotonic_at=started_monotonic,
+        run_command=runner,
+    )
+    redis_peak_bytes = before["redis_stream_bytes"]
+    api_probe_count = 0
+    api_probe_failures = 0
+    api_latency_max_seconds: float | None = None
+    api_probe_max_gap_seconds: float | None = None
+    last_probe_started_at: float | None = None
+    deadline = started_monotonic + duration_seconds
+    next_probe_at = started_monotonic
+    next_redis_sample = started_monotonic + REDIS_SAMPLE_INTERVAL_SECONDS
+    while True:
+        current_monotonic = monotonic()
+        if current_monotonic >= deadline:
+            break
+        if current_monotonic < next_probe_at:
+            await sleep(min(next_probe_at - current_monotonic, deadline - current_monotonic))
+            continue
+        probe_started_at = monotonic()
+        if probe_started_at >= deadline:
+            break
+        previous_probe_at = last_probe_started_at or started_monotonic
+        probe_gap = max(0.0, probe_started_at - previous_probe_at)
+        api_probe_max_gap_seconds = max(api_probe_max_gap_seconds or 0.0, probe_gap)
+        last_probe_started_at = probe_started_at
+        healthy, latency = _probe_api_health(
+            topology,
+            opener=opener,
+            monotonic=monotonic,
+        )
+        api_probe_count += 1
+        api_probe_failures += int(not healthy)
+        api_latency_max_seconds = max(api_latency_max_seconds or 0.0, latency)
+        next_probe_at += interval_seconds
+        current_monotonic = monotonic()
+        if current_monotonic >= next_redis_sample:
+            redis_peak_bytes = max(redis_peak_bytes, await _collect_redis_stream_bytes(redis))
+            while next_redis_sample <= current_monotonic:
+                next_redis_sample += REDIS_SAMPLE_INTERVAL_SECONDS
+
+    finished_at = clock()
+    finished_monotonic = monotonic()
+    if last_probe_started_at is not None:
+        tail_gap = max(0.0, finished_monotonic - last_probe_started_at)
+        api_probe_max_gap_seconds = max(api_probe_max_gap_seconds or 0.0, tail_gap)
+    final_topology, final_services = detect_stream_service_topology(run_command=runner)
+    leader_loss_events = _count_log_events(
+        services,
+        started_at=started_at,
+        patterns=("trading leader lease lost", "trading leader renewal failing"),
+        run_command=runner,
+    )
+    oom_events = _count_log_events(
+        (),
+        started_at=started_at,
+        patterns=("out of memory", "oom-kill", "killed process"),
+        kernel=True,
+        run_command=runner,
+    )
+    after = await collect_resource_snapshot(
+        redis,
+        topology=final_topology,
+        services=final_services,
+        sampled_at=finished_at,
+        monotonic_at=finished_monotonic,
+        redis_peak_bytes=redis_peak_bytes,
+        api_probe_count=api_probe_count,
+        api_probe_failures=api_probe_failures,
+        api_latency_max_seconds=api_latency_max_seconds,
+        api_probe_max_gap_seconds=api_probe_max_gap_seconds,
+        leader_loss_events=leader_loss_events,
+        oom_events=oom_events,
+        run_command=runner,
+    )
+    return before, after
+
+
+def _run_command(args: tuple[str, ...], *, check: bool = True) -> str:
+    result = subprocess.run(args, capture_output=True, check=False, text=True, timeout=30)
+    if check and result.returncode != 0:
+        detail = result.stderr.strip() or result.stdout.strip() or f"exit {result.returncode}"
+        raise RuntimeError(f"resource evidence command failed: {' '.join(args)}: {detail}")
+    return result.stdout
+
+
+def _parse_systemctl_show(output: str, service: str) -> dict[str, int]:
+    raw = {}
+    for line in output.splitlines():
+        if "=" in line:
+            key, value = line.split("=", 1)
+            raw[key] = value
+    mapping = {
+        "cpu_usage_ns": "CPUUsageNSec",
+        "memory_current_bytes": "MemoryCurrent",
+        "memory_peak_bytes": "MemoryPeak",
+        "restarts": "NRestarts",
+    }
+    parsed = {}
+    for field, property_name in mapping.items():
+        value = raw.get(property_name)
+        if value is None or not value.isdigit():
+            raise RuntimeError(f"systemd {service} {property_name} is unavailable or malformed")
+        parsed[field] = int(value)
+    return parsed
+
+
+async def _collect_redis_stream_bytes(redis: Any) -> int:
+    total = 0
+    batch = []
+    async for key in redis.scan_iter(match=STREAM_REDIS_PATTERN):
+        batch.append(key)
+        if len(batch) >= REDIS_MEMORY_BATCH_SIZE:
+            total += await _collect_redis_memory_batch(redis, batch)
+            batch = []
+    if batch:
+        total += await _collect_redis_memory_batch(redis, batch)
+    return total
+
+
+async def _collect_redis_memory_batch(redis: Any, keys: list[Any]) -> int:
+    pipeline = redis.pipeline(transaction=False)
+    for key in keys:
+        pipeline.memory_usage(key)
+    usages = await pipeline.execute()
+    total = 0
+    for usage in usages:
+        if usage is None:
+            continue
+        if not isinstance(usage, int) or isinstance(usage, bool) or usage < 0:
+            raise RuntimeError("Redis stream key memory usage is malformed")
+        total += usage
+    return total
+
+
+def _probe_api_health(
+    topology: str,
+    *,
+    opener: Callable[..., Any],
+    monotonic: Callable[[], float],
+) -> tuple[bool, float]:
+    endpoints = (
+        (("http://127.0.0.1:8100/api/health", "combined"),)
+        if topology == "combined"
+        else (
+            ("http://127.0.0.1:8100/api/health", "web"),
+            ("http://127.0.0.1:8101/api/health", "trader"),
+        )
+    )
+    started_at = monotonic()
+    healthy = True
+    for url, expected_role in endpoints:
+        try:
+            with opener(url, timeout=5) as response:
+                payload = json.loads(response.read())
+            healthy = healthy and (
+                payload.get("status") == "ok"
+                and payload.get("process_role") == expected_role
+            )
+        except Exception:
+            healthy = False
+    return healthy, max(0.0, monotonic() - started_at)
+
+
+def _count_log_events(
+    services: tuple[str, ...],
+    *,
+    started_at: float,
+    patterns: tuple[str, ...],
+    kernel: bool = False,
+    run_command: CommandRunner,
+) -> int:
+    args = ["journalctl", "--since", f"@{int(started_at)}", "--no-pager", "-o", "cat"]
+    if kernel:
+        args.append("-k")
+    else:
+        for service in services:
+            args.extend(("-u", service))
+    output = run_command(tuple(args), check=True).lower()
+    return sum(output.count(pattern.lower()) for pattern in patterns)

@@ -313,7 +313,7 @@ when work is partial or a decision changes.
   - [ ] Remove stream-owned new-entry pairs from normal REST slices
   - [ ] Preserve REST repair/fallback and rehearse global rollback
 
-**Handoff status (2026-07-12):** Phases 0-2 are complete on branch
+**Handoff status (2026-07-13):** Phases 0-2 are complete on branch
 `prp/coinbase-streaming-market-data`; Phase 3 code is implemented but its production
 acceptance window remains pending. One leader-owned shadow pipeline now
 loads the standing requirements of every active Coinbase/Coinbase-paper bot, applies the
@@ -401,7 +401,7 @@ ssh zenithgrid-ls 'cd ~/ZenithGrid && \
 
 After separately reviewing CPU, RSS, socket bandwidth, and Redis usage against the agreed
 Lightsail budgets, rerun with `--resource-budget-reviewed`. The command exits nonzero until
-all automated gates and that explicit review pass. As of 2026-07-12, production remains on
+all automated gates and that explicit review pass. As of 2026-07-13, production remains on
 `v3.34.0`, shadow streaming is disabled, and the health/parity/acceptance Redis keys are
 absent; the seven-day clock has therefore not started.
 
@@ -582,6 +582,48 @@ heartbeat; every shard connected; 100% `market_trades`-confirmed intended produc
 four seven-day/availability/latency/repair gates; >=99.9% comparable REST parity; zero
 parity quarantine; and available parity cardinality. Resource-budget approval remains an
 explicit manual input and cannot be inferred from a stale or partial snapshot.
+
+Initial Lightsail shadow-acceptance ceilings are intentionally conservative for the
+2-vCPU/4-GiB host. Review a representative busy 15-minute interval and the full seven-day
+window before passing `--resource-budget-reviewed`:
+
+- aggregate `MemoryPeak` across the active ZenithGrid service topology must remain <= 2.5
+  GiB, leaving at least 1.5 GiB for PostgreSQL, Redis, nginx, and the operating system;
+- service CPU must remain below 150% averaged over the busy interval, preserving at least
+  half of one vCPU for database/API bursts;
+- all `zenith:market-stream:*` Redis keys together must remain <= 32 MiB;
+- WebSocket ingress derived from `health.bytes_received` must remain <= 5 MiB/s averaged
+  over the busy interval;
+- the service must have no OOM kill, unexpected restart, trading-leader loss, or sustained
+  API health degradation during the window.
+
+Capture a paired busy-window sample with the read-only resource checker. It detects the
+active combined or split service topology, rejects topology/counter resets during the
+window, uses monotonic duration/rate math while rejecting wall-clock jumps, aggregates all
+active service counters, pipelines stream Redis memory in bounded batches every five
+minutes, schedules every active API role at a configured interval no greater than 30
+seconds, and searches the
+service/kernel journals for both leader-loss paths and OOM evidence:
+
+```bash
+ssh zenithgrid-ls 'cd ~/ZenithGrid && \
+  backend/venv/bin/python3 scripts/check_stream_resources.py --json'
+```
+
+The command samples for 900 seconds at 30-second intervals. Runtime bounds reject windows
+outside 15-60 minutes or probe intervals outside 5-30 seconds, and the assessor independently
+requires the expected probe count plus a measured maximum start-to-start/tail gap <=31
+seconds (one second of scheduler tolerance). Fixed monotonic deadlines prevent probe work
+from accumulating into cadence drift. It exits nonzero on missing, malformed, reset,
+clock-shifted, under-sampled, or over-budget evidence. Preserve its JSON output with the
+release record. A PASS is required before supplying `--resource-budget-reviewed` to the
+Phase 3 acceptance checker, but does not replace reviewing the full seven-day host/service
+graphs and logs.
+
+The 2026-07-13 disabled-stream baseline was `MemoryCurrent=945307648`,
+`MemoryPeak=1081663488`, process `%CPU=25.7` over roughly four hours, and Redis
+`used_memory_human=1.29M`. These are comparison evidence, not acceptance results; repeat
+the measurements after the tagged shadow release is running.
 
 ### Phase 4 - Bot subscription index and shadow evaluator
 
