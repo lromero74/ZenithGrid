@@ -401,9 +401,10 @@ ssh zenithgrid-ls 'cd ~/ZenithGrid && \
 
 After separately reviewing CPU, RSS, socket bandwidth, and Redis usage against the agreed
 Lightsail budgets, rerun with `--resource-budget-reviewed`. The command exits nonzero until
-all automated gates and that explicit review pass. As of 2026-07-13, production remains on
-`v3.34.0`, shadow streaming is disabled, and the health/parity/acceptance Redis keys are
-absent; the seven-day clock has therefore not started.
+all automated gates and that explicit review pass. At the 2026-07-13 pre-release audit,
+production remained on `v3.34.0`, shadow streaming was disabled, and the
+health/parity/acceptance Redis keys were absent; the seven-day clock had therefore not
+started.
 
 ### Phase 0 - Contracts, fixtures, and feature flags
 
