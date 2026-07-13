@@ -22,8 +22,8 @@ class CandleStore:
         self._requirements: dict[tuple[str, str], int] = {}
         self._retention: dict[tuple[str, str], int] = {}
         self._history: dict[tuple[str, str], list[ClosedCandle]] = defaultdict(list)
-        self._gaps: set[tuple[str, str]] = set()
-        self._forced_gaps: set[tuple[str, str]] = set()
+        self._forced_gaps: dict[tuple[str, str], set[int] | None] = {}
+        self._change_required_gaps: dict[tuple[str, str], dict[int, ClosedCandle]] = {}
         self._parity_quarantines: set[tuple[str, str]] = set()
         self._updated_at: dict[tuple[str, str], datetime] = {}
 
@@ -71,6 +71,7 @@ class CandleStore:
         candles: list[ClosedCandle] | tuple[ClosedCandle, ...],
         *,
         recorded_at: datetime | None = None,
+        repaired_starts: set[int] | None = None,
     ) -> None:
         if not candles:
             raise ValueError("replacement candle history cannot be empty")
@@ -84,16 +85,61 @@ class CandleStore:
         if len({candle.start for candle in ordered}) != len(ordered):
             raise PublishedCandleConflict("replacement candle history contains duplicate starts")
 
+        incoming = {candle.start: candle for candle in ordered}
+        authoritative_starts = repaired_starts if repaired_starts is not None else {candle.start for candle in ordered}
+        change_required = self._change_required_gaps.get(key, {})
+        proven_starts = {
+            start for start in authoritative_starts
+            if start not in change_required
+            or (
+                incoming.get(start) is not None
+                and any(
+                    getattr(incoming[start], field) != getattr(change_required[start], field)
+                    for field in ("open", "high", "low", "close", "volume")
+                )
+            )
+        }
         capacity = self._capacity(key)
         self._history[key] = ordered[-capacity:]
         self._updated_at[key] = update_time
-        self._forced_gaps.discard(key)
-        self._refresh_gap(key)
+        required_starts = self._forced_gaps.get(key)
+        if key in self._forced_gaps and (
+            required_starts is None
+            or required_starts <= proven_starts
+        ):
+            self._forced_gaps.pop(key, None)
+            self._change_required_gaps.pop(key, None)
 
-    def mark_gap(self, product_id: str, timeframe: str) -> None:
+    def mark_gap(
+        self,
+        product_id: str,
+        timeframe: str,
+        *,
+        bucket_start: int | None = None,
+        require_change: bool = False,
+    ) -> None:
         if not product_id or timeframe not in TIMEFRAME_MAP:
             raise ValueError("gap marker requires a product and supported timeframe")
-        self._forced_gaps.add((product_id, timeframe))
+        if bucket_start is not None and (bucket_start < 0 or bucket_start % TIMEFRAME_MAP[timeframe]):
+            raise ValueError("gap bucket start must be non-negative and timeframe-aligned")
+        if require_change and bucket_start is None:
+            raise ValueError("content-change repair requires a bucket start")
+        key = (product_id, timeframe)
+        existing = self._forced_gaps.get(key)
+        if key in self._forced_gaps and existing is None:
+            return
+        if bucket_start is None:
+            self._forced_gaps[key] = None
+            self._change_required_gaps.pop(key, None)
+            return
+        self._forced_gaps.setdefault(key, set()).add(bucket_start)
+        if require_change:
+            baseline = next(
+                (candle for candle in self._history.get(key, ()) if candle.start == bucket_start),
+                None,
+            )
+            if baseline is not None:
+                self._change_required_gaps.setdefault(key, {}).setdefault(bucket_start, baseline)
 
     def set_parity_quarantine(self, product_id: str, timeframe: str, quarantined: bool) -> None:
         if not product_id or timeframe not in TIMEFRAME_MAP:
@@ -131,8 +177,7 @@ class CandleStore:
             return ProductStreamState.UNSUPPORTED
         key = (product_id, timeframe)
         if (
-            key in self._gaps
-            or key in self._forced_gaps
+            key in self._forced_gaps
             or (include_parity_quarantine and key in self._parity_quarantines)
         ):
             return ProductStreamState.GAP
@@ -167,16 +212,6 @@ class CandleStore:
         history = self._history.get(key)
         if history is not None and len(history) > capacity:
             del history[:-capacity]
-        self._refresh_gap(key)
-
-    def _refresh_gap(self, key: tuple[str, str]) -> None:
-        history = self._history.get(key, [])
-        interval = TIMEFRAME_MAP[key[1]]
-        has_gap = any(curr.start != prev.start + interval for prev, curr in zip(history, history[1:]))
-        if has_gap:
-            self._gaps.add(key)
-        else:
-            self._gaps.discard(key)
 
     def _capacity(self, key: tuple[str, str]) -> int:
         return max(self._requirements.get(key, 1), self._retention.get(key, 0)) + self.safety_margin

@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from app.market_stream.acceptance import ACCEPTANCE_REDIS_KEY, StreamAcceptanceTracker, assess_acceptance
-from app.market_stream.models import ClosedCandle
+from app.market_stream.models import ClosedCandle, TradeEvent
 
 
 BASE_TIME = datetime(2026, 7, 12, 12, 0, tzinfo=timezone.utc)
@@ -32,9 +32,22 @@ def _candle(product_id: str, start: int) -> ClosedCandle:
     )
 
 
+def _trade(product_id: str, start: int) -> TradeEvent:
+    return TradeEvent(
+        product_id=product_id,
+        trade_id=f"{product_id}-{start}",
+        price=Decimal("100"),
+        size=Decimal("1"),
+        side="BUY",
+        event_time=datetime.fromtimestamp(start + 1, tz=timezone.utc),
+        sequence_num=1,
+    )
+
+
 def test_acceptance_counts_exact_boundary_series_availability_and_close_latency():
     tracker = StreamAcceptanceTracker(allowed_lateness_seconds=2)
     tracker.configure_series(REQUIREMENTS, started_at=BASE_TIME)
+    tracker.record_trades((_trade("BTC-USD", BASE_START), _trade("ETH-USD", BASE_START)))
     tracker.record_candles(
         (_candle("BTC-USD", BASE_START),),
         published_at=BASE_TIME + timedelta(seconds=61.5),
@@ -57,6 +70,43 @@ def test_acceptance_counts_exact_boundary_series_availability_and_close_latency(
     assert snapshot["oldest_degraded_age_seconds"] == 0.0
 
 
+def test_quiet_product_interval_is_not_counted_as_a_missing_candle():
+    tracker = StreamAcceptanceTracker(allowed_lateness_seconds=2)
+    tracker.configure_series(REQUIREMENTS, started_at=BASE_TIME)
+    tracker.record_trades((_trade("BTC-USD", BASE_START),))
+    tracker.record_candles(
+        (_candle("BTC-USD", BASE_START),),
+        published_at=BASE_TIME + timedelta(seconds=61.5),
+    )
+
+    tracker.observe(degraded_series=set(), now=BASE_TIME + timedelta(seconds=182))
+    snapshot = tracker.snapshot(now=BASE_TIME + timedelta(seconds=182))
+
+    assert snapshot["expected_closes"] == 1
+    assert snapshot["emitted_closes"] == 1
+    assert snapshot["missing_closes"] == 0
+    assert snapshot["availability_pct"] == 100.0
+
+
+def test_cold_history_blocks_acceptance_clock_without_creating_repair_sla_breach():
+    key = ("BTC-USD", "ONE_MINUTE")
+    tracker = StreamAcceptanceTracker(repair_sla_seconds=300, continuity_gap_seconds=600)
+    tracker.configure_series({key: 20}, started_at=BASE_TIME)
+
+    tracker.observe(warming_series={key}, degraded_series=set(), now=BASE_TIME + timedelta(minutes=10))
+    cold = tracker.snapshot(now=BASE_TIME + timedelta(minutes=10))
+    tracker.observe(warming_series=set(), degraded_series=set(), now=BASE_TIME + timedelta(minutes=11))
+    ready = tracker.snapshot(now=BASE_TIME + timedelta(minutes=12))
+
+    assert cold["window_age_seconds"] == 0.0
+    assert cold["warming_series_count"] == 1
+    assert cold["repair_sla_breach_count"] == 0
+    assert cold["gates"]["history_ready_100"] is False
+    assert ready["window_age_seconds"] == 60.0
+    assert ready["warming_series_count"] == 0
+    assert ready["gates"]["history_ready_100"] is True
+
+
 def test_partial_startup_bucket_is_excluded_and_late_close_fails_latency_gate():
     tracker = StreamAcceptanceTracker(allowed_lateness_seconds=2)
     tracker.configure_series(
@@ -64,6 +114,7 @@ def test_partial_startup_bucket_is_excluded_and_late_close_fails_latency_gate():
         started_at=BASE_TIME + timedelta(milliseconds=1),
     )
     next_start = BASE_START + 60
+    tracker.record_trades((_trade("BTC-USD", next_start),))
     tracker.record_candles(
         (_candle("BTC-USD", next_start),),
         published_at=BASE_TIME + timedelta(seconds=122.001),
@@ -136,6 +187,7 @@ async def test_healed_repair_sla_breach_survives_snapshot_restore():
 async def test_snapshot_restore_preserves_short_continuity_and_counters():
     original = StreamAcceptanceTracker()
     original.configure_series({("BTC-USD", "ONE_MINUTE"): 1}, started_at=BASE_TIME)
+    original.record_trades((_trade("BTC-USD", BASE_START),))
     original.record_candles(
         (_candle("BTC-USD", BASE_START),),
         published_at=BASE_TIME + timedelta(seconds=61),
@@ -156,6 +208,48 @@ async def test_snapshot_restore_preserves_short_continuity_and_counters():
     assert snapshot["expected_closes"] == 1
     assert snapshot["emitted_closes"] == 1
     assert snapshot["window_started_at"] == BASE_TIME.isoformat()
+
+
+@pytest.mark.asyncio
+async def test_snapshot_restore_preserves_pending_trade_bucket_until_audit():
+    key = ("BTC-USD", "ONE_MINUTE")
+    original = StreamAcceptanceTracker(continuity_gap_seconds=60)
+    original.configure_series({key: 1}, started_at=BASE_TIME)
+    original.record_trades((_trade("BTC-USD", BASE_START),))
+    original.observe(degraded_series=set(), now=BASE_TIME + timedelta(seconds=30))
+    redis = AsyncMock()
+    redis.get.return_value = json.dumps(original.snapshot(now=BASE_TIME + timedelta(seconds=30)))
+    restored = StreamAcceptanceTracker(continuity_gap_seconds=60)
+
+    continued = await restored.restore_snapshot(
+        redis,
+        {key: 1},
+        now=BASE_TIME + timedelta(seconds=35),
+    )
+    restored.observe(degraded_series=set(), now=BASE_TIME + timedelta(seconds=62))
+    snapshot = restored.snapshot(now=BASE_TIME + timedelta(seconds=62))
+
+    assert continued is True
+    assert snapshot["expected_closes"] == 1
+    assert snapshot["missing_closes"] == 1
+
+
+@pytest.mark.asyncio
+async def test_snapshot_restore_rejects_malformed_pending_bucket_state():
+    tracker = StreamAcceptanceTracker()
+    tracker.configure_series({("BTC-USD", "ONE_MINUTE"): 1}, started_at=BASE_TIME)
+    tracker.observe(degraded_series=set(), now=BASE_TIME + timedelta(seconds=1))
+    payload = tracker.snapshot(now=BASE_TIME + timedelta(seconds=1))
+    payload["pending_latency"] = {"not-a-bucket": None}
+    redis = AsyncMock()
+    redis.get.return_value = json.dumps(payload)
+
+    with pytest.raises(ValueError, match="pending latency"):
+        await StreamAcceptanceTracker().restore_snapshot(
+            redis,
+            {("BTC-USD", "ONE_MINUTE"): 1},
+            now=BASE_TIME + timedelta(seconds=5),
+        )
 
 
 @pytest.mark.asyncio
@@ -216,6 +310,24 @@ async def test_malformed_next_bucket_snapshot_is_rejected_without_coercion():
 
 
 @pytest.mark.asyncio
+async def test_snapshot_restore_rejects_future_trade_progress_timestamp():
+    original = StreamAcceptanceTracker()
+    original.configure_series({("BTC-USD", "ONE_MINUTE"): 1}, started_at=BASE_TIME)
+    original.observe(degraded_series=set(), now=BASE_TIME + timedelta(seconds=1))
+    payload = original.snapshot(now=BASE_TIME + timedelta(seconds=1))
+    payload["last_trade_at"] = (BASE_TIME + timedelta(minutes=1)).isoformat()
+    redis = AsyncMock()
+    redis.get.return_value = json.dumps(payload)
+
+    with pytest.raises(ValueError, match="last trade"):
+        await StreamAcceptanceTracker().restore_snapshot(
+            redis,
+            {("BTC-USD", "ONE_MINUTE"): 1},
+            now=BASE_TIME + timedelta(seconds=5),
+        )
+
+
+@pytest.mark.asyncio
 async def test_publish_uses_durable_but_expiring_redis_snapshot():
     redis = AsyncMock()
     tracker = StreamAcceptanceTracker()
@@ -226,7 +338,7 @@ async def test_publish_uses_durable_but_expiring_redis_snapshot():
     redis.set.assert_awaited_once()
     key, payload = redis.set.await_args.args
     assert key == ACCEPTANCE_REDIS_KEY
-    assert json.loads(payload)["version"] == 1
+    assert json.loads(payload)["version"] == 2
     assert redis.set.await_args.kwargs == {"ex": 1_296_000}
 
 
@@ -243,6 +355,9 @@ def test_acceptance_rejects_invalid_limits_and_naive_timestamps():
 def test_pending_publications_are_bounded_when_observation_loop_is_unavailable():
     tracker = StreamAcceptanceTracker(max_series=1, max_pending=2)
     tracker.configure_series({("BTC-USD", "ONE_MINUTE"): 1}, started_at=BASE_TIME)
+    tracker.record_trades(tuple(
+        _trade("BTC-USD", BASE_START + offset) for offset in (0, 60, 120)
+    ))
 
     tracker.record_candles(
         tuple(_candle("BTC-USD", BASE_START + offset) for offset in (0, 60, 120)),
@@ -266,8 +381,10 @@ def test_acceptance_assessment_requires_all_automated_gates_and_explicit_resourc
     acceptance = {
         "version": 1,
         "last_observed_at": checked_at.isoformat(),
+        "last_trade_at": checked_at.isoformat(),
         "gates": {
             "seven_day_window": True,
+            "history_ready_100": True,
             "availability_99_9": True,
             "on_time_99_9": True,
             "no_gap_over_repair_sla": True,
@@ -275,6 +392,7 @@ def test_acceptance_assessment_requires_all_automated_gates_and_explicit_resourc
     }
     parity = {
         "checked_at": checked_at.isoformat(),
+        "last_comparison_at": checked_at.isoformat(),
         "capacity_exhausted": False,
         "totals": {"match": 1_000, "missing": 0, "diverged": 0},
         "series": {"BTC-USD|ONE_MINUTE": {"quarantined": False}},
@@ -315,8 +433,10 @@ def test_acceptance_assessment_fails_closed_on_stale_health_and_quarantine():
         {
             "version": 1,
             "last_observed_at": BASE_TIME.isoformat(),
+            "last_trade_at": BASE_TIME.isoformat(),
             "gates": {
                 "seven_day_window": True,
+                "history_ready_100": True,
                 "availability_99_9": True,
                 "on_time_99_9": True,
                 "no_gap_over_repair_sla": True,
@@ -324,6 +444,7 @@ def test_acceptance_assessment_fails_closed_on_stale_health_and_quarantine():
         },
         {
             "checked_at": checked_at.isoformat(),
+            "last_comparison_at": BASE_TIME.isoformat(),
             "capacity_exhausted": False,
             "totals": {"match": 998, "missing": 2, "diverged": 0},
             "series": {"BTC-USD|ONE_MINUTE": {"quarantined": True}},
@@ -337,3 +458,40 @@ def test_acceptance_assessment_fails_closed_on_stale_health_and_quarantine():
     assert result["checks"]["heartbeat_fresh"] is False
     assert result["checks"]["parity_match_99_9"] is False
     assert result["checks"]["no_parity_quarantine"] is False
+
+
+def test_acceptance_assessment_rejects_fresh_publish_with_stalled_comparison_and_candle_progress():
+    checked_at = BASE_TIME + timedelta(minutes=10)
+    result = assess_acceptance(
+        {
+            "checked_at": checked_at.isoformat(),
+            "shadow_mode": True,
+            "last_heartbeat_at": checked_at.isoformat(),
+            "subscription": {"coverage_pct": 100.0},
+            "shards": {"0": {"connected": True}},
+        },
+        {
+            "last_observed_at": checked_at.isoformat(),
+            "last_trade_at": BASE_TIME.isoformat(),
+            "gates": {
+                "seven_day_window": True,
+                "history_ready_100": True,
+                "availability_99_9": True,
+                "on_time_99_9": True,
+                "no_gap_over_repair_sla": True,
+            },
+        },
+        {
+            "checked_at": checked_at.isoformat(),
+            "last_comparison_at": BASE_TIME.isoformat(),
+            "capacity_exhausted": False,
+            "totals": {"match": 10, "missing": 0, "diverged": 0},
+            "series": {"BTC-USD|ONE_MINUTE": {"quarantined": False}},
+        },
+        now=checked_at,
+    )
+
+    assert result["checks"]["parity_fresh"] is True
+    assert result["checks"]["parity_comparison_fresh"] is False
+    assert result["checks"]["candle_progress_fresh"] is False
+    assert result["ready_for_phase_4"] is False

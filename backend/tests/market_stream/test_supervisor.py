@@ -1,7 +1,7 @@
 import asyncio
 import json
 from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, call
 
 import pytest
 
@@ -147,6 +147,32 @@ async def test_supervisor_restores_and_forwards_messages_to_single_candle_pipeli
     trades = pipeline.process_trades.await_args.args[0]
     assert trades[0].product_id == "BTC-USD"
     assert pipeline.process_trades.await_args.kwargs["product_ids"] == ("BTC-USD",)
+    assert pipeline.process_trades.await_args.kwargs["sweep_rollups"] is False
+
+
+@pytest.mark.asyncio
+async def test_supervisor_sweeps_quiet_rollups_on_heartbeat_only():
+    heartbeat = (FIXTURE_DIR / "heartbeat.json").read_text()
+    socket = BlockingSocket([heartbeat])
+    pipeline = AsyncMock()
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True, subscribe_delay_seconds=0.125),
+        redis=AsyncMock(),
+        product_loader=AsyncMock(return_value=[
+            {"product_id": "BTC-USD", "status": "online", "trading_disabled": False},
+        ]),
+        connect=lambda _endpoint: SocketContext(socket),
+        candle_pipeline=pipeline,
+    )
+
+    await supervisor.start()
+    for _ in range(100):
+        if pipeline.process_trades.await_count:
+            break
+        await asyncio.sleep(0.01)
+    await supervisor.stop()
+
+    assert pipeline.process_trades.await_args.kwargs["sweep_rollups"] is True
 
 
 @pytest.mark.asyncio
@@ -184,6 +210,8 @@ async def test_supervisor_enqueues_every_published_candle_for_shared_parity_serv
     socket = BlockingSocket([trade])
     pipeline = AsyncMock()
     pipeline.get_repair_requirements = MagicMock(return_value={})
+    pipeline.get_gap_requirements = MagicMock(return_value={})
+    pipeline.get_warming_requirements = MagicMock(return_value={})
     published = (MagicMock(), MagicMock())
     pipeline.process_trades.return_value = published
     parity = MagicMock()
@@ -214,6 +242,7 @@ async def test_supervisor_enqueues_every_published_candle_for_shared_parity_serv
     await supervisor.stop()
 
     parity.enqueue_candles.assert_called_once_with(published)
+    acceptance.record_trades.assert_called_once()
     acceptance.record_candles.assert_called_once()
     assert acceptance.record_candles.call_args.args == (published,)
     assert "published_at" in acceptance.record_candles.call_args.kwargs
@@ -226,6 +255,8 @@ async def test_acceptance_loop_observes_repairs_and_publishes_durable_snapshot()
     pipeline = MagicMock()
     degraded = {("BTC-USD", "ONE_MINUTE"): 20}
     pipeline.get_repair_requirements.return_value = degraded
+    pipeline.get_gap_requirements.return_value = degraded
+    pipeline.get_warming_requirements.return_value = {}
     sleep = AsyncMock(side_effect=[None, None, None, None, asyncio.CancelledError])
     supervisor = CoinbaseStreamSupervisor(
         StreamMarketDataConfig(enabled=True),
@@ -240,6 +271,7 @@ async def test_acceptance_loop_observes_repairs_and_publishes_durable_snapshot()
 
     assert acceptance.observe.call_count == 5
     assert acceptance.observe.call_args.kwargs["degraded_series"] == set(degraded)
+    assert acceptance.observe.call_args.kwargs["warming_series"] == set()
     assert acceptance.publish.await_count == 2
     assert acceptance.publish.await_args.kwargs["ttl_seconds"] == 1_296_000
 
@@ -264,8 +296,29 @@ async def test_parity_loop_contains_failures_and_publishes_bounded_metrics():
         await supervisor._run_parity()
 
     parity.run_ready.assert_awaited_once()
-    parity.publish.assert_awaited_once_with(supervisor.redis, ttl_seconds=180)
+    parity.publish.assert_not_awaited()
     sleep.assert_awaited_once_with(5)
+
+
+@pytest.mark.asyncio
+async def test_parity_publication_refreshes_independently_of_blocked_comparisons():
+    parity = AsyncMock()
+    sleep = AsyncMock(side_effect=[None, asyncio.CancelledError])
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True),
+        redis=AsyncMock(),
+        candle_pipeline=MagicMock(),
+        parity_service=parity,
+        sleep=sleep,
+    )
+
+    with pytest.raises(asyncio.CancelledError):
+        await supervisor._publish_parity()
+
+    assert parity.publish.await_count == 2
+    assert parity.publish.await_args.args == (supervisor.redis,)
+    assert parity.publish.await_args.kwargs == {"ttl_seconds": 180}
+    assert sleep.await_args_list == [call(60), call(60)]
 
 
 @pytest.mark.asyncio
@@ -298,6 +351,8 @@ async def test_supervisor_uses_one_requirement_loader_and_repair_coordinator():
     requirements = {("BTC-USD", "ONE_MINUTE"): 2}
     pipeline.configure_requirements = MagicMock(return_value=requirements)
     pipeline.get_repair_requirements = MagicMock(return_value={})
+    pipeline.get_gap_requirements = MagicMock(return_value={})
+    pipeline.get_warming_requirements = MagicMock(return_value={})
     pipeline.get_repair_fences = MagicMock(return_value={("BTC-USD", "ONE_MINUTE"): None})
     pipeline.apply_backfill = AsyncMock()
     requirement_loader = AsyncMock()

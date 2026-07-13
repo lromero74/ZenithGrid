@@ -6,7 +6,7 @@ from collections.abc import Iterable
 from datetime import datetime, timezone
 from typing import Any
 
-from app.market_stream.models import ClosedCandle
+from app.market_stream.models import ClosedCandle, TradeEvent
 
 
 ACCEPTANCE_REDIS_KEY = "zenith:market-stream:acceptance"
@@ -19,7 +19,7 @@ class StreamAcceptanceTracker:
     def __init__(
         self,
         *,
-        allowed_lateness_seconds: float = 2,
+        allowed_lateness_seconds: float = 1,
         close_sla_seconds: float = 2,
         repair_sla_seconds: float = 300,
         continuity_gap_seconds: float = 30,
@@ -44,9 +44,12 @@ class StreamAcceptanceTracker:
         self._requirements: tuple[tuple[str, str], ...] = ()
         self._one_minute_products: tuple[str, ...] = ()
         self._next_bucket: dict[str, int] = {}
-        self._pending_latency: dict[tuple[str, int], float] = {}
+        self._pending_latency: dict[tuple[str, int], float | None] = {}
         self._gap_started_at: dict[tuple[str, str], datetime] = {}
         self._active_repair_sla_breaches: set[tuple[str, str]] = set()
+        self._warming_series: set[tuple[str, str]] = set()
+        self._readiness_observed = False
+        self._last_trade_at: datetime | None = None
         self._window_started_at: datetime | None = None
         self._last_observed_at: datetime | None = None
         self._expected_closes = 0
@@ -74,6 +77,8 @@ class StreamAcceptanceTracker:
             raise ValueError("acceptance series exceed bounded capacity")
         self._requirements = series
         self._one_minute_products = one_minute_products
+        self._warming_series = set()
+        self._readiness_observed = False
         self._reset_window(checked_at)
 
     def record_candles(self, candles: Iterable[ClosedCandle], *, published_at: datetime) -> int:
@@ -87,14 +92,35 @@ class StreamAcceptanceTracker:
             if candle.start < self._next_bucket[candle.product_id]:
                 continue
             key = (candle.product_id, candle.start)
+            if key not in self._pending_latency or self._pending_latency[key] is not None:
+                continue
+            close_at = datetime.fromtimestamp(candle.start + ONE_MINUTE_SECONDS, tz=timezone.utc)
+            self._pending_latency[key] = (checked_at - close_at).total_seconds()
+            added += 1
+        return added
+
+    def record_trades(self, trades: Iterable[TradeEvent]) -> int:
+        if self._window_started_at is None:
+            raise RuntimeError("acceptance series must be configured before recording trades")
+        added = 0
+        for trade in trades:
+            if trade.product_id not in self._next_bucket:
+                continue
+            start = int(trade.event_time.timestamp() // ONE_MINUTE_SECONDS) * ONE_MINUTE_SECONDS
+            if start < self._next_bucket[trade.product_id]:
+                continue
+            key = (trade.product_id, start)
             if key in self._pending_latency:
                 continue
             if len(self._pending_latency) >= self.max_pending:
                 oldest = min(self._pending_latency, key=lambda pending: (pending[1], pending[0]))
                 self._pending_latency.pop(oldest)
+                self._expected_closes += 1
+                self._missing_closes += 1
                 self._dropped_pending_closes += 1
-            close_at = datetime.fromtimestamp(candle.start + ONE_MINUTE_SECONDS, tz=timezone.utc)
-            self._pending_latency[key] = (checked_at - close_at).total_seconds()
+            self._pending_latency[key] = None
+            if self._last_trade_at is None or trade.event_time > self._last_trade_at:
+                self._last_trade_at = trade.event_time
             added += 1
         return added
 
@@ -102,20 +128,26 @@ class StreamAcceptanceTracker:
         self,
         *,
         degraded_series: set[tuple[str, str]],
+        warming_series: set[tuple[str, str]] | None = None,
         now: datetime | None = None,
     ) -> bool:
         checked_at = _require_aware(now or datetime.now(timezone.utc), "acceptance observation time")
         if self._window_started_at is None:
             raise RuntimeError("acceptance series must be configured before observation")
-        continuous = True
-        if (
+        configured = set(self._requirements)
+        warming = (warming_series or set()) & configured
+        continuous = not warming and not self._warming_series
+        if warming or (self._readiness_observed and self._warming_series):
+            self._reset_window(checked_at)
+        elif (
             self._last_observed_at is not None
             and (checked_at - self._last_observed_at).total_seconds() > self.continuity_gap_seconds
         ):
             self._reset_window(checked_at)
             continuous = False
+        self._warming_series = warming
+        self._readiness_observed = True
         self._audit_closed_buckets(checked_at)
-        configured = set(self._requirements)
         degraded = degraded_series & configured
         for key in degraded:
             self._gap_started_at.setdefault(key, checked_at)
@@ -145,19 +177,28 @@ class StreamAcceptanceTracker:
         on_time_pct = _ratio_pct(self._on_time_closes, self._emitted_closes)
         gates = {
             "seven_day_window": window_age >= SEVEN_DAYS_SECONDS,
+            "history_ready_100": self._readiness_observed and not self._warming_series,
             "availability_99_9": availability_pct is not None and availability_pct >= 99.9,
             "on_time_99_9": on_time_pct is not None and on_time_pct >= 99.9,
             "no_gap_over_repair_sla": self._repair_sla_breach_count == 0,
         }
         return {
-            "version": 1,
+            "version": 2,
             "checked_at": checked_at.isoformat(),
             "window_started_at": self._window_started_at.isoformat() if self._window_started_at else None,
             "last_observed_at": self._last_observed_at.isoformat() if self._last_observed_at else None,
+            "last_trade_at": self._last_trade_at.isoformat() if self._last_trade_at else None,
             "window_age_seconds": round(window_age, 3),
             "series": [_serialize_series(key) for key in self._requirements],
             "eligible_one_minute_series": len(self._one_minute_products),
+            "warming_series_count": len(self._warming_series),
+            "warming_series": [_serialize_series(key) for key in sorted(self._warming_series)],
+            "readiness_observed": self._readiness_observed,
             "next_bucket": dict(self._next_bucket),
+            "pending_latency": {
+                _serialize_bucket(key): latency
+                for key, latency in sorted(self._pending_latency.items())
+            },
             "expected_closes": self._expected_closes,
             "emitted_closes": self._emitted_closes,
             "missing_closes": self._missing_closes,
@@ -205,7 +246,7 @@ class StreamAcceptanceTracker:
         payload = json.loads(raw)
         expected_series = [_serialize_series(key) for key in sorted(requirements)]
         last_observed_at = _parse_aware(payload.get("last_observed_at"), "last_observed_at")
-        if payload.get("version") != 1 or payload.get("series") != expected_series:
+        if payload.get("version") != 2 or payload.get("series") != expected_series:
             self.configure_series(requirements, started_at=checked_at)
             return False
         observation_gap = (checked_at - last_observed_at).total_seconds() if last_observed_at else None
@@ -222,6 +263,7 @@ class StreamAcceptanceTracker:
         first_bucket = _next_full_bucket(started_at)
         self._next_bucket = {product_id: first_bucket for product_id in self._one_minute_products}
         self._pending_latency.clear()
+        self._last_trade_at = None
         self._gap_started_at.clear()
         self._active_repair_sla_breaches.clear()
         self._expected_closes = 0
@@ -242,20 +284,19 @@ class StreamAcceptanceTracker:
     def _audit_closed_buckets(self, checked_at: datetime) -> None:
         deadline = checked_at.timestamp() - ONE_MINUTE_SECONDS - self.allowed_lateness_seconds
         last_due_bucket = math.floor(deadline / ONE_MINUTE_SECONDS) * ONE_MINUTE_SECONDS
-        for product_id in self._one_minute_products:
-            while self._next_bucket[product_id] <= last_due_bucket:
-                start = self._next_bucket[product_id]
-                latency = self._pending_latency.pop((product_id, start), None)
-                self._expected_closes += 1
-                if latency is None:
-                    self._missing_closes += 1
-                else:
-                    self._emitted_closes += 1
-                    if latency < 0:
-                        self._early_closes += 1
-                    elif latency <= self.close_sla_seconds:
-                        self._on_time_closes += 1
-                self._next_bucket[product_id] += ONE_MINUTE_SECONDS
+        due = sorted(key for key in self._pending_latency if key[1] <= last_due_bucket)
+        for product_id, start in due:
+            latency = self._pending_latency.pop((product_id, start))
+            self._expected_closes += 1
+            if latency is None:
+                self._missing_closes += 1
+            else:
+                self._emitted_closes += 1
+                if latency < 0:
+                    self._early_closes += 1
+                elif latency <= self.close_sla_seconds:
+                    self._on_time_closes += 1
+            self._next_bucket[product_id] = max(self._next_bucket[product_id], start + ONE_MINUTE_SECONDS)
 
     def _restore_state(
         self,
@@ -278,9 +319,37 @@ class StreamAcceptanceTracker:
         self._window_started_at = window_started_at
         self._last_observed_at = last_observed_at
         self._next_bucket = restored_buckets
+        self._pending_latency = self._restore_pending_latency(payload)
+        raw_warming = payload.get("warming_series")
+        if not isinstance(raw_warming, list):
+            raise ValueError("acceptance warming state is invalid")
+        self._warming_series = {_deserialize_series(value) for value in raw_warming}
+        if len(self._warming_series) != len(raw_warming) or self._warming_series - set(self._requirements):
+            raise ValueError("acceptance warming state is invalid")
+        if not isinstance(payload.get("readiness_observed"), bool):
+            raise ValueError("acceptance readiness state is invalid")
+        self._readiness_observed = payload["readiness_observed"]
+        last_trade_at = _parse_aware(payload.get("last_trade_at"), "last_trade_at")
+        if last_trade_at is not None and last_trade_at > checked_at:
+            raise ValueError("acceptance last trade timestamp is invalid")
+        self._last_trade_at = last_trade_at
         self._restore_counters(payload)
         self._gap_started_at = self._restore_gaps(payload, checked_at=checked_at)
         self._active_repair_sla_breaches = self._restore_active_breaches(payload)
+
+    def _restore_pending_latency(self, payload: dict[str, Any]) -> dict[tuple[str, int], float | None]:
+        raw_pending = payload.get("pending_latency")
+        if not isinstance(raw_pending, dict) or len(raw_pending) > self.max_pending:
+            raise ValueError("acceptance pending latency state is invalid")
+        restored = {}
+        for serialized, latency in raw_pending.items():
+            key = _deserialize_bucket(serialized)
+            if key[0] not in self._next_bucket or key[1] < self._next_bucket[key[0]]:
+                raise ValueError("acceptance pending latency state is invalid")
+            if latency is not None and (not isinstance(latency, (int, float)) or isinstance(latency, bool)):
+                raise ValueError("acceptance pending latency state is invalid")
+            restored[key] = float(latency) if latency is not None else None
+        return restored
 
     def _restore_counters(self, payload: dict[str, Any]) -> None:
         fields = (
@@ -354,7 +423,9 @@ def assess_acceptance(
     checks = {
         "health_fresh": _is_fresh(health.get("checked_at"), checked_at, 30),
         "acceptance_fresh": _is_fresh(acceptance.get("last_observed_at"), checked_at, 30),
+        "candle_progress_fresh": _is_fresh(acceptance.get("last_trade_at"), checked_at, 300),
         "parity_fresh": _is_fresh(parity.get("checked_at"), checked_at, 180),
+        "parity_comparison_fresh": _is_fresh(parity.get("last_comparison_at"), checked_at, 180),
         "shadow_mode": health.get("shadow_mode") is True,
         "heartbeat_fresh": _is_fresh(health.get("last_heartbeat_at"), checked_at, 30),
         "subscription_coverage_100": subscription.get("coverage_pct") == 100.0,
@@ -363,6 +434,7 @@ def assess_acceptance(
             for state in shards.values()
         ),
         "seven_day_window": acceptance_gates.get("seven_day_window") is True,
+        "history_ready_100": acceptance_gates.get("history_ready_100") is True,
         "availability_99_9": acceptance_gates.get("availability_99_9") is True,
         "on_time_99_9": acceptance_gates.get("on_time_99_9") is True,
         "no_gap_over_repair_sla": acceptance_gates.get("no_gap_over_repair_sla") is True,
@@ -394,6 +466,23 @@ def _next_full_bucket(started_at: datetime) -> int:
 
 def _serialize_series(key: tuple[str, str]) -> str:
     return f"{key[0]}|{key[1]}"
+
+
+def _serialize_bucket(key: tuple[str, int]) -> str:
+    return f"{key[0]}|{key[1]}"
+
+
+def _deserialize_bucket(value: Any) -> tuple[str, int]:
+    if not isinstance(value, str) or "|" not in value:
+        raise ValueError("acceptance pending latency state is invalid")
+    product_id, raw_start = value.rsplit("|", 1)
+    try:
+        start = int(raw_start)
+    except ValueError as exc:
+        raise ValueError("acceptance pending latency state is invalid") from exc
+    if not product_id or start < 0 or start % ONE_MINUTE_SECONDS:
+        raise ValueError("acceptance pending latency state is invalid")
+    return product_id, start
 
 
 def _deserialize_series(value: Any) -> tuple[str, str]:

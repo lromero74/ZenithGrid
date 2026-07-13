@@ -166,6 +166,7 @@ class CandleParityService:
         self._dropped_series = 0
         self._capacity_exhausted = False
         self._totals: dict[ParityStatus, int] = defaultdict(int)
+        self._last_comparison_at: datetime | None = None
 
     @property
     def pending_count(self) -> int:
@@ -262,6 +263,11 @@ class CandleParityService:
                 else:
                     self._requeue(stream, checked_at.timestamp() + self.initial_sample_delay_seconds)
             results.append(result)
+        if any(
+            result.status in {ParityStatus.MATCH, ParityStatus.MISSING, ParityStatus.DIVERGED}
+            for result in results
+        ):
+            self._last_comparison_at = checked_at
         return tuple(results)
 
     def is_quarantined(self, product_id: str, timeframe: str) -> bool:
@@ -295,6 +301,7 @@ class CandleParityService:
             }
         return {
             "checked_at": checked_at.isoformat(),
+            "last_comparison_at": self._last_comparison_at.isoformat() if self._last_comparison_at else None,
             "pending_count": len(self._pending_by_series),
             "requests_this_minute": self._window_requests,
             "max_series": self.max_series,

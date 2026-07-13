@@ -234,7 +234,7 @@ STREAM_SHADOW_MODE=true
 STREAM_CONNECTION_SHARDS=6
 STREAM_SUBSCRIBE_CHUNK_SIZE=50
 STREAM_SUBSCRIBE_DELAY_SECONDS=0.25
-STREAM_ALLOWED_LATENESS_SECONDS=2
+STREAM_ALLOWED_LATENESS_SECONDS=1
 STREAM_REPAIR_INTERVAL_SECONDS=60
 STREAM_STALE_AFTER_SECONDS=10
 STREAM_RECONNECT_MAX_SECONDS=60
@@ -297,6 +297,13 @@ when work is partial or a decision changes.
   - [x] Sampling budget and publication-lag handling
   - [x] OHLCV tolerances, divergence quarantine, rolling metrics
   - [x] Durable acceptance telemetry and fail-closed gate checker
+  - [x] Production shadow resource-budget acceptance sample
+  - [x] Quiet-market/sparse-history acceptance and repair correction
+  - [x] Parity telemetry refresh independent from REST comparison latency
+  - [x] Cold-history readiness gate separated from post-ready repair SLA
+  - [x] Bucket-specific authoritative REST repair evidence
+  - [x] Sparse no-trade rollups through shared candle-gap filling
+  - [x] Independent parity-comparison and candle-progress freshness gates
   - [ ] Seven-day production shadow-ingestion acceptance run
 - [ ] Phase 4 - Bot subscription index and shadow evaluator
   - [ ] Incremental/reconciled bot subscription index
@@ -313,9 +320,9 @@ when work is partial or a decision changes.
   - [ ] Remove stream-owned new-entry pairs from normal REST slices
   - [ ] Preserve REST repair/fallback and rehearse global rollback
 
-**Handoff status (2026-07-13):** Phases 0-2 are complete on branch
-`prp/coinbase-streaming-market-data`; Phase 3 code is implemented but its production
-acceptance window remains pending. One leader-owned shadow pipeline now
+**Handoff status (2026-07-13):** Phases 0-2 shipped in `v3.35.0`; Phase 3 code is
+implemented but its production acceptance window remains pending. Corrective work after
+the first production shadow run is on `fix/stream-shadow-acceptance`. One leader-owned shadow pipeline now
 loads the standing requirements of every active Coinbase/Coinbase-paper bot, applies the
 same listed/stable/category rules as the REST scanner, restores exact-account open-position
 pairs, and max-merges public `(product, timeframe)` lookbacks across bots and accounts. The
@@ -357,7 +364,8 @@ restored-unproven series remain fail-closed until those three matches. Parity qu
 independent from Phase 2 gap repair, so it cannot create a REST repair loop. Validated and
 explicitly quarantined states restore from Redis across restart; missing, expired, or
 malformed snapshots retain the startup fail-closed state. Compact rolling metrics are
-capped at 5,000 series and publish to Redis once per minute. Protected-capacity exhaustion
+capped at 5,000 series and publish to Redis once per minute from a dedicated publisher, so
+slow budgeted REST comparisons cannot let the telemetry key expire. Protected-capacity exhaustion
 fails closed, retains untracked samples for retry, and safely evicts recovered series when
 capacity becomes available instead of latching permanently. The entire parity task is
 exception-contained. The seven-day
@@ -368,15 +376,48 @@ Phase 3 acceptance evidence now publishes to `zenith:market-stream:acceptance` w
 15-day TTL and restores only when the exact configured series set matches and the prior
 observation is no more than 30 seconds old. A longer observation outage, requirement-set
 change, missing key, or malformed snapshot starts a new seven-day window. Every configured
-one-minute series contributes one expected close per full UTC minute; partial startup
-buckets are excluded. Emitted closes count as on-time only at `<= 2s`, and current
-WARMING/STALE/GAP repair requirements track a documented 300-second repair SLA. Any
+one-minute trade-bearing bucket contributes one expected close; quiet Coinbase intervals
+and partial startup buckets are excluded because both REST and WebSocket candle histories
+legitimately omit no-trade intervals. Subscription acknowledgements, heartbeats, sequence
+checks, and bounded REST parity independently guard transport completeness. Emitted closes
+count as on-time only at `<= 2s`; the one-second default lateness window leaves publication
+headroom. WARMING requirements block and reset the seven-day clock through a separate
+100%-history-readiness gate, while only explicit sequence/reconnect/late-trade GAP
+requirements track the documented 300-second repair SLA. Any
 over-SLA incident remains a failed gate for the rest of that seven-day window even after
 the series heals; active and cumulative breach counts remain distinct. Snapshots publish
 at least every 20 seconds under the five-second maximum health-loop interval so the
 30-second freshness check is continuously satisfiable. State is bounded at 5,000 series
 and 25,000 pending publications; overflow is visible and conservatively becomes missing
-availability.
+availability. Version-two snapshots persist pending trade buckets and the complete warming
+set so restart cannot erase missing-candle or readiness evidence.
+Bucket-specific transport gaps clear only when the incoming authoritative REST response
+contains every affected bucket; a sparse response cannot clear a gap merely because the
+store already contained a live candle at that timestamp. Late-trade gaps additionally require
+an OHLCV change from the pre-gap candle, ignoring REST's unavailable trade-count metadata, so
+an eventually consistent but still-stale response remains fail-closed and eligible for bounded
+retry. Sparse one-minute histories reuse
+the authoritative candle-gap filler before higher-timeframe aggregation so legitimate
+no-trade minutes do not prevent rollup publication. Shard heartbeats trigger quiet-edge rollup
+sweeps; high-frequency trade envelopes evaluate only their newly closed candidates, avoiding
+an inbound-rate-multiplied full-product scan. Coinbase `market_trades` snapshot/update metadata
+is preserved per trade: bounded snapshot records seed trade-ID deduplication only and never
+construct incomplete candles, while live update records remain the sole streaming OHLCV input.
+REST repair stays authoritative for startup/reconnect buckets, and true late updates remain
+fail-closed. The acceptance checker separately
+requires recent WebSocket trade progress and a recent completed parity comparison, preventing
+fresh periodic telemetry from masking a stalled ingestion or comparison loop. Future-dated
+restored progress timestamps are rejected fail-closed.
+
+**Production shadow note (2026-07-13):** `v3.35.0` passed the full 900-second Lightsail
+resource gate (37.84% CPU, 667,865,088-byte service memory peak, 317,304-byte stream Redis
+peak, 57,626 bytes/second WebSocket ingress, 0.093-second maximum API latency, and zero API
+failures, restarts, leader loss, or OOM events). The same run exposed invalid acceptance
+assumptions: sparse no-trade intervals produced false missing closes and 1,977 false
+post-SLA gaps, while parity telemetry expired behind comparison work. The corrective stage
+above keeps the shared repair/parity cap unchanged. The prior acceptance clock is invalid;
+start a fresh seven-day window only after the corrective release reports fresh parity,
+`history_ready_100=true`, and no explicit repair-SLA breach.
 
 Subscription coverage is not credited when the client merely sends a request. A product
 is confirmed only when Coinbase's `subscriptions` control envelope acknowledges it under
@@ -401,10 +442,9 @@ ssh zenithgrid-ls 'cd ~/ZenithGrid && \
 
 After separately reviewing CPU, RSS, socket bandwidth, and Redis usage against the agreed
 Lightsail budgets, rerun with `--resource-budget-reviewed`. The command exits nonzero until
-all automated gates and that explicit review pass. At the 2026-07-13 pre-release audit,
-production remained on `v3.34.0`, shadow streaming was disabled, and the
-health/parity/acceptance Redis keys were absent; the seven-day clock had therefore not
-started.
+all automated gates and that explicit review pass. The first `v3.35.0` production window
+was invalidated by the shadow findings recorded above and must not be credited toward the
+seven-day gate.
 
 ### Phase 0 - Contracts, fixtures, and feature flags
 
@@ -578,9 +618,10 @@ Acceptance before Phase 4:
 - memory, CPU, socket bandwidth, and Redis usage remain within production budgets.
 
 The automated portion is evaluated by `scripts/check_stream_acceptance.py`. It requires
-fresh health (30s), acceptance (30s), and parity (180s) snapshots; shadow mode; a fresh
+fresh health (30s), acceptance (30s), and parity publication (180s) snapshots; recent
+candle progress (300s) and a completed parity comparison (180s); shadow mode; a fresh
 heartbeat; every shard connected; 100% `market_trades`-confirmed intended products; all
-four seven-day/availability/latency/repair gates; >=99.9% comparable REST parity; zero
+five seven-day/readiness/availability/latency/repair gates; >=99.9% comparable REST parity; zero
 parity quarantine; and available parity cardinality. Resource-budget approval remains an
 explicit manual input and cannot be inferred from a stale or partial snapshot.
 
@@ -904,6 +945,7 @@ Before enabling `evaluation_engine=stream` for a real bot:
 - [ ] 100% intended online product subscriptions confirmed.
 - [ ] Heartbeat/reconnect/gap metrics visible and alertable.
 - [ ] >= 99.9% eligible 1m candle-close availability.
+- [ ] 100% intended stream-routed history requirements warmed before the seven-day clock.
 - [ ] >= 99.9% candle-close publish latency <= 2 seconds.
 - [ ] REST parity passes agreed OHLCV tolerances.
 - [ ] No unresolved gap older than repair SLA.

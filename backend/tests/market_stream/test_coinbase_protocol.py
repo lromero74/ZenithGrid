@@ -27,6 +27,7 @@ def test_trade_messages_parse_all_events_with_decimal_values(name):
     assert all(isinstance(trade.price, Decimal) for trade in result.trades)
     assert all(trade.event_time.tzinfo is timezone.utc for trade in result.trades)
     assert all(trade.sequence_num == payload["sequence_num"] for trade in result.trades)
+    assert all(trade.snapshot is (payload["events"][0]["type"] == "snapshot") for trade in result.trades)
 
 
 def test_ticker_missing_bid_and_ask_parses_as_optional_values():

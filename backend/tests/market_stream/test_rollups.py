@@ -88,13 +88,32 @@ def test_all_supported_rollup_timeframes_emit_complete_utc_aligned_candle(timefr
     assert rolled[0].volume == Decimal(factor)
 
 
-@pytest.mark.parametrize("missing_or_duplicate", ["missing", "duplicate"])
-def test_rollup_does_not_publish_incomplete_or_duplicate_boundary_group(missing_or_duplicate):
+def test_rollup_fills_coinbase_no_trade_interval_before_aggregation():
     candles = [_candle(0, "100"), _candle(60, "101"), _candle(120, "102")]
-    if missing_or_duplicate == "missing":
-        candles.pop(1)
-    else:
-        candles.append(_candle(120, "102"))
+    candles.pop(1)
+
+    rolled = rollup_closed_candles(candles, "THREE_MINUTE")
+
+    assert len(rolled) == 1
+    assert rolled[0].open == Decimal("100")
+    assert rolled[0].close == Decimal("102")
+    assert rolled[0].volume == Decimal("2")
+
+
+@pytest.mark.parametrize("starts", [(60, 120), (0, 60)])
+def test_rollup_fills_quiet_target_window_edges_when_bounds_are_authoritative(starts):
+    candles = [_candle(start, str(100 + index)) for index, start in enumerate(starts)]
+
+    rolled = rollup_closed_candles(candles, "THREE_MINUTE", source_start=0, source_end=180)
+
+    assert len(rolled) == 1
+    assert rolled[0].start == 0
+    assert rolled[0].volume == Decimal("2")
+    assert rolled[0].trade_count == 2
+
+
+def test_rollup_does_not_publish_duplicate_boundary_group():
+    candles = [_candle(0, "100"), _candle(60, "101"), _candle(120, "102"), _candle(120, "102")]
 
     assert rollup_closed_candles(candles, "THREE_MINUTE") == ()
 

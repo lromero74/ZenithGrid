@@ -106,6 +106,8 @@ class OneMinuteCandleBuilder:
                 reason="future_skew",
             ))
             return TradeIngestResult(False, False, False, True, bucket_start)
+        if trade.snapshot:
+            return TradeIngestResult(False, False, False, False, bucket_start)
         deadline = bucket_start + ONE_MINUTE_SECONDS + self.allowed_lateness_seconds
         published = bucket_start <= self._last_closed_start.get(trade.product_id, -1)
         if published or received_at.timestamp() >= deadline:

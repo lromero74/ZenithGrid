@@ -24,6 +24,7 @@ class TradeEvent:
     side: str
     event_time: datetime
     sequence_num: Optional[int]
+    snapshot: bool = False
 
     def __post_init__(self) -> None:
         if not isinstance(self.product_id, str) or not self.product_id:
@@ -38,6 +39,8 @@ class TradeEvent:
             raise ValueError("trade event_time must be timezone-aware")
         if self.sequence_num is not None and self.sequence_num < 0:
             raise ValueError("trade sequence_num cannot be negative")
+        if not isinstance(self.snapshot, bool):
+            raise ValueError("trade snapshot must be boolean")
 
 
 @dataclass(frozen=True)

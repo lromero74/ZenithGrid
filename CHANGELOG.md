@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **Shadow streaming no longer mistakes quiet markets for missing Coinbase candles.** Acceptance now measures trade-bearing one-minute buckets, sparse REST histories and rollups remain valid, and only explicit transport or late-trade gaps enter bounded repair, preventing thin pairs from causing endless replay without increasing Coinbase request limits.
+- **Shadow repair and parity evidence now fail closed.** Gap markers clear only when REST returns the affected bucket, late-trade repairs require corrected OHLCV content, fresh telemetry cannot hide stalled parity comparisons or candle progress, and restored future-dated progress is rejected.
+- **Historical Coinbase trade snapshots no longer create incomplete candles or permanent repair loops.** Snapshot trades seed deduplication only; live updates build streaming candles, while REST remains authoritative for startup and reconnect buckets.
+- **Shadow parity health can no longer expire behind slow REST comparisons.** A separate bounded publisher refreshes parity telemetry every minute while comparisons continue under the existing shared request budget.
+
+### Changed
+- **The seven-day stream acceptance clock now waits for complete candle-history warm-up.** Cold series remain visibly fail-closed without being mislabeled as five-minute repair failures, pending availability evidence survives restarts, and the default one-second lateness window leaves time to meet the two-second publication SLA.
+
 ## [v3.35.0] - 2026-07-13
 
 ### Added
