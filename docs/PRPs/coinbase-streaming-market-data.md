@@ -306,10 +306,15 @@ when work is partial or a decision changes.
   - [x] Independent parity-comparison and candle-progress freshness gates
   - [ ] Seven-day production shadow-ingestion acceptance run
 - [ ] Phase 4 - Bot subscription index and shadow evaluator
+  - [x] Immutable account-scoped startup subscription index and supervisor retention
   - [ ] Incremental/reconciled bot subscription index
-  - [ ] Closed multi-timeframe evaluation semantics
+  - [ ] Bounded per-route account-scoped claims/results with atomic pending lease commit/release
+  - [ ] Fixed-worker fan-out with evaluator/Redis timeouts outside shard ingestion
+  - [ ] Immutable as-of candle snapshots using each bot's own lookbacks
+  - [ ] Authoritative bot reload, filters, and existing strategy analysis invocation
+  - [ ] Closed multi-timeframe prior-indicator state and REST decision comparison
   - [ ] Restart-safe prior state and bounded shadow-result comparison
-  - [ ] Same-user second-account and different-user isolation tests
+  - [x] Same-user second-account, managed-account, and different-user routing isolation tests
 - [ ] Phase 5 - Canary execution owner
   - [ ] Authoritative engine configuration and bot allowlist
   - [ ] REST/stream ownership fence and decision idempotency

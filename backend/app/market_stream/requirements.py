@@ -8,7 +8,8 @@ from sqlalchemy.orm import selectinload
 
 from app.database import async_session_maker
 from app.models import Account, Bot, Position
-from app.services.candle_requirements import build_bot_candle_requirements, merge_candle_requirements
+from app.market_stream.subscriptions import BotStreamSubscription, StreamSubscriptionIndex
+from app.services.candle_requirements import build_bot_candle_requirements
 from app.services.coin_category_filter import filter_pairs_by_allowed_categories
 from app.services.monitors.delisted_pair_monitor import is_stable_pair
 
@@ -30,9 +31,12 @@ class StreamRequirementLoader:
         self.stable_pair_predicate = stable_pair_predicate
 
     async def load_requirements(self, eligible_product_ids: Iterable[str]) -> dict[tuple[str, str], int]:
+        return (await self.load_subscription_index(eligible_product_ids)).requirements
+
+    async def load_subscription_index(self, eligible_product_ids: Iterable[str]) -> StreamSubscriptionIndex:
         eligible = set(eligible_product_ids)
         if not eligible:
-            return {}
+            return StreamSubscriptionIndex(())
         async with self.session_factory() as db:
             result = await db.execute(
                 select(Bot)
@@ -40,6 +44,8 @@ class StreamRequirementLoader:
                 .options(selectinload(Bot.products))
                 .where(
                     Bot.is_active.is_(True),
+                    Bot.user_id.is_not(None),
+                    Bot.account_id.is_not(None),
                     Account.is_active.is_(True),
                     Account.type == "cex",
                     or_(Account.exchange == "coinbase", Account.is_paper_trading.is_(True)),
@@ -60,11 +66,24 @@ class StreamRequirementLoader:
                 for bot_id, product_id in position_result.all():
                     if product_id:
                         open_pairs_by_bot[bot_id].add(product_id)
-            requirement_sets = []
+            subscriptions = []
             for bot in bots:
                 pairs = await self._eligible_pairs(db, bot, eligible, open_pairs_by_bot[bot.id])
-                requirement_sets.append(self.requirement_builder(bot, pairs))
-        return merge_candle_requirements(requirement_sets)
+                requirements = self.requirement_builder(bot, pairs)
+                if not requirements:
+                    continue
+                subscriptions.append(BotStreamSubscription(
+                    bot_id=bot.id,
+                    category_user_id=bot.user_id,
+                    account_id=bot.account_id,
+                    strategy_type=bot.strategy_type,
+                    requirements=tuple(
+                        (product_id, timeframe, lookback)
+                        for (product_id, timeframe), lookback in sorted(requirements.items())
+                    ),
+                    open_position_product_ids=tuple(sorted(open_pairs_by_bot[bot.id])),
+                ))
+        return StreamSubscriptionIndex(subscriptions)
 
     async def _eligible_pairs(
         self,
