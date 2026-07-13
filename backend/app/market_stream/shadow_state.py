@@ -1,6 +1,7 @@
 """Strictly bounded Redis state for account-scoped shadow evaluations."""
 
 import json
+import math
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -63,7 +64,21 @@ if state.pending_deadline_ms and state.pending_deadline_ms <= now_ms then
     state.pending_deadline_ms = nil
 end
 if state.pending_start then
-    return 0
+    if state.pending_start == candle_start and state.pending_token == ARGV[3] then
+        state.pending_deadline_ms = now_ms + tonumber(ARGV[4])
+        local expires_ms = state.pending_deadline_ms
+        if state.route_expires_ms and state.route_expires_ms > expires_ms then
+            expires_ms = state.route_expires_ms
+        end
+        redis.call('HSET', KEYS[1], ARGV[1], cjson.encode(state))
+        redis.call('ZADD', KEYS[2], expires_ms, ARGV[1])
+        local latest = redis.call('ZREVRANGE', KEYS[2], 0, 0, 'WITHSCORES')
+        expires_ms = tonumber(latest[2])
+        redis.call('PEXPIREAT', KEYS[1], expires_ms)
+        redis.call('PEXPIREAT', KEYS[2], expires_ms)
+        return 2
+    end
+    return {3, math.max(1, state.pending_deadline_ms - now_ms)}
 end
 if not raw and redis.call('HLEN', KEYS[1]) >= tonumber(ARGV[5]) then
     return -1
@@ -189,6 +204,20 @@ class ShadowStateCapacityError(RuntimeError):
     """The bounded route state cannot safely accept another route."""
 
 
+class ShadowStatePendingError(RuntimeError):
+    """Another live fencing token temporarily owns this route."""
+
+    def __init__(self, retry_after_seconds: float) -> None:
+        if not isinstance(retry_after_seconds, (int, float)) or isinstance(retry_after_seconds, bool):
+            raise ValueError("shadow pending retry delay must be numeric")
+        if not math.isfinite(retry_after_seconds):
+            raise ValueError("shadow pending retry delay must be finite")
+        if retry_after_seconds <= 0:
+            raise ValueError("shadow pending retry delay must be positive")
+        self.retry_after_seconds = float(retry_after_seconds)
+        super().__init__(f"shadow route is pending for {self.retry_after_seconds:.3f}s")
+
+
 @dataclass(frozen=True)
 class ShadowRoute:
     account_id: int
@@ -289,12 +318,15 @@ class ShadowStateStore:
         self,
         route: ShadowRoute,
         candle_start: int,
+        *,
+        token: str | None = None,
     ) -> ShadowClaim | None:
         if not isinstance(candle_start, int) or isinstance(candle_start, bool):
             raise ValueError("shadow claim candle start must be an integer")
         if candle_start < 0 or candle_start % TIMEFRAME_MAP[route.timeframe]:
             raise ValueError("shadow claim candle start must be non-negative and aligned")
-        token = str(uuid4())
+        checked_token = str(uuid4()) if token is None else token
+        ShadowClaim(route=route, candle_start=candle_start, token=checked_token)
         state_key, expiry_key = shadow_state_keys(route.account_id)
         claimed = await self.redis.eval(
             _CLAIM_SCRIPT,
@@ -303,7 +335,7 @@ class ShadowStateStore:
             expiry_key,
             route.route_field,
             candle_start,
-            token,
+            checked_token,
             self.pending_lease_ms,
             self.max_routes,
         )
@@ -311,9 +343,15 @@ class ShadowStateStore:
             raise ValueError("stored shadow route state is malformed")
         if claimed == -1:
             raise ShadowStateCapacityError("shadow route state reached its configured capacity")
-        if claimed != 1:
+        if isinstance(claimed, (list, tuple)) and len(claimed) == 2 and claimed[0] == 3:
+            if not isinstance(claimed[1], (int, float)) or isinstance(claimed[1], bool):
+                raise ValueError("shadow claim response is malformed")
+            raise ShadowStatePendingError(max(1, claimed[1]) / 1000)
+        if not isinstance(claimed, int) or isinstance(claimed, bool):
+            raise ValueError("shadow claim response is malformed")
+        if claimed not in {1, 2}:
             return None
-        return ShadowClaim(route=route, candle_start=candle_start, token=token)
+        return ShadowClaim(route=route, candle_start=candle_start, token=checked_token)
 
     async def commit_result(
         self,

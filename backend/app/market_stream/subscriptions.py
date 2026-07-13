@@ -52,6 +52,7 @@ class StreamSubscriptionIndex:
         by_bot = {}
         by_close: dict[tuple[str, str], list[BotStreamSubscription]] = {}
         requirement_sets = []
+        route_count = 0
         for subscription in ordered:
             if subscription.bot_id in by_bot:
                 raise ValueError("stream subscription index contains a duplicate bot")
@@ -62,6 +63,7 @@ class StreamSubscriptionIndex:
                 requirements[(product_id, timeframe)] = lookback
                 per_product.setdefault(product_id, []).append(timeframe)
             requirement_sets.append(requirements)
+            route_count += len(per_product)
             for product_id, timeframes in per_product.items():
                 fastest = min(timeframes, key=TIMEFRAME_MAP.__getitem__)
                 by_close.setdefault((product_id, fastest), []).append(subscription)
@@ -72,6 +74,7 @@ class StreamSubscriptionIndex:
             for key, values in by_close.items()
         }
         self._requirements = merge_candle_requirements(requirement_sets)
+        self._route_count = route_count
 
     @property
     def subscriptions(self) -> tuple[BotStreamSubscription, ...]:
@@ -80,6 +83,10 @@ class StreamSubscriptionIndex:
     @property
     def requirements(self) -> dict[tuple[str, str], int]:
         return dict(self._requirements)
+
+    @property
+    def route_count(self) -> int:
+        return self._route_count
 
     def subscription_for_bot(self, bot_id: int) -> BotStreamSubscription | None:
         return self._by_bot.get(bot_id)
@@ -90,3 +97,15 @@ class StreamSubscriptionIndex:
         timeframe: str,
     ) -> tuple[BotStreamSubscription, ...]:
         return self._by_close.get((product_id, timeframe), ())
+
+    def requirements_for_close(self, product_id: str, timeframe: str) -> dict[str, int]:
+        requirements = {}
+        for subscription in self.subscriptions_for_close(product_id, timeframe):
+            for required_product, required_timeframe, lookback in subscription.requirements:
+                if required_product != product_id:
+                    continue
+                requirements[required_timeframe] = max(
+                    requirements.get(required_timeframe, 0),
+                    lookback,
+                )
+        return requirements
