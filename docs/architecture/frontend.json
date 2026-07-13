@@ -850,7 +850,7 @@
       "bots": [
         {
           "file": "pages/bots/hooks/useBotForm.ts",
-          "purpose": "Bot form state management: form data, validation, coin categories, pair selection"
+          "purpose": "Bot form state management: form data, validation, coin categories, pair selection. v3.33.48: passes the selected account ID when loading categories, reloads them when the account changes, and parses/counts DELIST_RISK as a distinct category so editor counts match account-scoped Settings and user overrides remain effective."
         },
         {
           "file": "pages/bots/hooks/useBotMutations.ts",

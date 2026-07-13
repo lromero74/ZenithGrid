@@ -91,12 +91,39 @@ describe('useBotForm', () => {
     const { result } = renderHook(() => useBotForm(props))
 
     await waitFor(() => {
+      expect(blacklistApi.getAll).toHaveBeenCalledWith(1)
       expect(result.current.coinCategoryData.coinCategories).toEqual(
         expect.objectContaining({
           DOGE: 'MEME',
           ETH: 'APPROVED',
         }),
       )
+    })
+  })
+
+  test('reloads categories for the selected shared account', async () => {
+    const props = createDefaultProps({
+      showModal: true,
+      selectedAccount: { id: 77, name: 'Shared Account' },
+    })
+    const { rerender } = renderHook(
+      ({ hookProps }) => useBotForm(hookProps),
+      { initialProps: { hookProps: props } },
+    )
+
+    await waitFor(() => {
+      expect(blacklistApi.getAll).toHaveBeenCalledWith(77)
+    })
+
+    rerender({
+      hookProps: {
+        ...props,
+        selectedAccount: { id: 88, name: 'Other Shared Account' },
+      },
+    })
+
+    await waitFor(() => {
+      expect(blacklistApi.getAll).toHaveBeenCalledWith(88)
     })
   })
 
@@ -131,6 +158,34 @@ describe('useBotForm', () => {
 
     await waitFor(() => {
       expect(result.current.coinCategoryData.coinCategories.SCAM).toBe('BLACKLISTED')
+    })
+  })
+
+  test('counts DELIST_RISK entries separately from BLACKLISTED', async () => {
+    vi.mocked(blacklistApi.getAll).mockResolvedValue([
+      {
+        id: 1,
+        symbol: 'RISK',
+        reason: '[DELIST_RISK] Thin liquidity (was APPROVED)',
+        created_at: '2025-01-01',
+        user_override_category: null,
+      },
+      {
+        id: 2,
+        symbol: 'SCAM',
+        reason: 'Abandoned project',
+        created_at: '2025-01-01',
+        user_override_category: null,
+      },
+    ])
+
+    const props = createDefaultProps({ showModal: true })
+    const { result } = renderHook(() => useBotForm(props))
+
+    await waitFor(() => {
+      expect(result.current.coinCategoryData.coinCategories.RISK).toBe('DELIST_RISK')
+      expect(result.current.coinCategoryData.categoryCounts.DELIST_RISK).toBe(1)
+      expect(result.current.coinCategoryData.categoryCounts.BLACKLISTED).toBe(1)
     })
   })
 
