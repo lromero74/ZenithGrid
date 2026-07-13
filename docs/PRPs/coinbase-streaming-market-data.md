@@ -279,11 +279,11 @@ when work is partial or a decision changes.
   - [x] Disabled-by-default settings and execution/canary safety validation
   - [x] Recorded Coinbase protocol fixtures
   - [x] Phase 0 unit tests, lint, import check, symbol registry, architecture docs
-- [ ] Phase 1 - WebSocket supervisor in shadow mode
+- [x] Phase 1 - WebSocket supervisor in shadow mode
   - [x] Protocol parser and unknown-message handling
   - [x] Deterministic connection sharding and subscription pacing
-  - [ ] Heartbeat, reconnect/backoff, lifecycle, and Redis health
-  - [ ] Trader-role/leader ownership integration; no strategy/execution calls
+  - [x] Heartbeat, reconnect/backoff, lifecycle, and Redis health
+  - [x] Trader-role/leader ownership integration; no strategy/execution calls
 - [ ] Phase 2 - Canonical 1m candle builder and rollups
   - [ ] Trade deduplication, UTC buckets, allowed lateness, closed-candle publication
   - [ ] Existing aggregation helper parity for all supported timeframes
@@ -307,14 +307,17 @@ when work is partial or a decision changes.
   - [ ] Remove stream-owned new-entry pairs from normal REST slices
   - [ ] Preserve REST repair/fallback and rehearse global rollback
 
-**Handoff status (2026-07-12):** Phase 0 is complete and Phase 1 is in progress on
-branch `prp/coinbase-streaming-market-data`. Phase 1 now has a strict fixture-backed
-Coinbase protocol parser, explicit unknown/malformed handling, online/enabled public
-product filtering, deterministic balanced shards, heartbeat-first chunked subscription
-plans, and paced subscription sending. The socket supervisor, reconnect loop, Redis
-health publisher, and application lifecycle integration have not started. No network
-connection, strategy call, execution-path integration, or REST request-volume change
-exists yet.
+**Handoff status (2026-07-12):** Phases 0 and 1 are complete on branch
+`prp/coinbase-streaming-market-data`; Phase 2 has not started. The feature remains
+disabled by default and the Phase 1 supervisor refuses non-shadow mode. When explicitly
+enabled on the trading leader, it loads the existing cached public Coinbase product
+list once, filters online stream-supported products, opens deterministic WebSocket
+shards, sends heartbeat-first paced subscriptions, parses messages into typed records,
+reconnects with bounded exponential backoff, and overwrites one short-TTL Redis health
+key. Web-role and fedora warm-standby startup are blocked. Normal shutdown closes the
+stream before releasing leadership or Redis; lease loss retains immediate fail-closed
+process termination. No candle builder, strategy evaluation, signal generation, order
+execution, or REST-monitor reduction exists yet.
 
 ### Phase 0 - Contracts, fixtures, and feature flags
 

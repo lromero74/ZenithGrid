@@ -1577,6 +1577,29 @@
       "shard_products"
     ]
   },
+  "backend/app/market_stream/health.py": {
+    "classes": {
+      "StreamHealthTracker": [
+        "__init__",
+        "publish",
+        "record_connected",
+        "record_disconnected",
+        "record_message",
+        "record_parse_failure",
+        "record_reconnect",
+        "register_products",
+        "snapshot"
+      ]
+    },
+    "functions": []
+  },
+  "backend/app/market_stream/lifecycle.py": {
+    "classes": {},
+    "functions": [
+      "start_market_stream",
+      "stop_market_stream"
+    ]
+  },
   "backend/app/market_stream/models.py": {
     "classes": {
       "ClosedCandle": [
@@ -1593,6 +1616,20 @@
       ],
       "TradeEvent": [
         "__post_init__"
+      ]
+    },
+    "functions": []
+  },
+  "backend/app/market_stream/supervisor.py": {
+    "classes": {
+      "CoinbaseStreamSupervisor": [
+        "__init__",
+        "_observe_task",
+        "_publish_health",
+        "_run",
+        "_run_shard",
+        "start",
+        "stop"
       ]
     },
     "functions": []
