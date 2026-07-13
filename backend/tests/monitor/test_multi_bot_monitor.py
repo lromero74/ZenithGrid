@@ -380,13 +380,13 @@ class TestCandleWarmup:
             def analyze_multiple_pairs_batch(self, *_args, **_kwargs):
                 return {}
 
-        from app.monitor.multi_bot_monitor import _build_candle_warmup_requests
+        from app.services.candle_requirements import build_bot_candle_requirements
 
         with patch(
-            "app.monitor.multi_bot_monitor.StrategyRegistry.get_strategy",
+            "app.services.candle_requirements.StrategyRegistry.get_strategy",
             return_value=_BatchStrategy(),
         ):
-            requests = _build_candle_warmup_requests(bot, bot.get_trading_pairs())
+            requests = build_bot_candle_requirements(bot, bot.get_trading_pairs())
 
         assert len(requests) == 14
         assert requests[("ETH-BTC", "ONE_MINUTE")] == 300

@@ -184,3 +184,15 @@ def test_explicit_gap_marker_stays_until_replacement_repairs_history():
 
     store.replace_history([_candle(0), _candle(60)])
     assert store.get_health("BTC-USD", "ONE_MINUTE") is ProductStreamState.HEALTHY
+
+
+def test_retention_capacity_can_exceed_health_lookback_requirement():
+    store = CandleStore(safety_margin=0)
+    store.set_requirement("BTC-USD", "ONE_MINUTE", 2)
+    store.set_retention("BTC-USD", "ONE_MINUTE", 4)
+
+    for minute in range(4):
+        store.append(_candle(minute * 60))
+
+    assert len(store.get_history("BTC-USD", "ONE_MINUTE")) == 4
+    assert store.get_health("BTC-USD", "ONE_MINUTE") is ProductStreamState.HEALTHY

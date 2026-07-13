@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.constants import compute_pair_processing_delay
 from app.models import Bot
+from app.services.candle_requirements import BATCH_CANDLE_REQUIREMENTS
 from app.trading_engine.position_quote import deployed_quote
 from app.trading_engine.signal_processor import calculate_soft_ceiling
 from app.trading_engine.trade_context import TradeContext
@@ -22,17 +23,6 @@ from app.trading_engine.soft_ceiling_config import is_soft_ceiling_enabled
 from app.utils.candle_utils import prepare_market_context
 
 logger = logging.getLogger(__name__)
-
-# The 7 timeframes fetched per pair for batch analysis: (granularity, lookback).
-_BATCH_TIMEFRAMES = (
-    ("FIVE_MINUTE", 100),
-    ("ONE_MINUTE", 300),
-    ("THREE_MINUTE", 100),
-    ("TEN_MINUTE", 100),
-    ("ONE_HOUR", 100),
-    ("FIFTEEN_MINUTE", 100),
-    ("FOUR_HOUR", 100),
-)
 
 # Cap on concurrent candle fetches per pair. Cache misses hit the exchange
 # API, so this bounds the burst against the rate budget while still
@@ -295,7 +285,7 @@ async def _fetch_batch_market_data(
                     four_hour_candles,
                 ) = await asyncio.gather(*[
                     _fetch_timeframe(granularity, lookback)
-                    for granularity, lookback in _BATCH_TIMEFRAMES
+                    for granularity, lookback in BATCH_CANDLE_REQUIREMENTS
                 ])
 
                 if not candles or len(candles) == 0:

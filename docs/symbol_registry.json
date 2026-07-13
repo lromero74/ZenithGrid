@@ -1571,6 +1571,7 @@
     "classes": {
       "CandleStore": [
         "__init__",
+        "_capacity",
         "_refresh_gap",
         "_trim",
         "_validate_candle",
@@ -1580,7 +1581,8 @@
         "get_history",
         "mark_gap",
         "replace_history",
-        "set_requirement"
+        "set_requirement",
+        "set_retention"
       ]
     },
     "functions": []
@@ -1630,8 +1632,11 @@
       "BoundedCandleBackfill": [
         "__init__",
         "_convert_rest_candle",
+        "_fetch_source_history",
+        "_plan_source",
         "backfill",
         "backfill_many",
+        "backfill_requirements",
         "repair_gap"
       ]
     },
@@ -1686,11 +1691,26 @@
         "__init__",
         "_expire_quarantined_buckets",
         "_load_checkpoint",
+        "_rollup_ready_candles",
         "_save_checkpoint",
+        "apply_backfill",
         "begin_observation",
+        "configure_requirements",
+        "get_repair_fences",
+        "get_repair_requirements",
         "process_trades",
         "quarantine_products",
         "restore"
+      ]
+    },
+    "functions": []
+  },
+  "backend/app/market_stream/requirements.py": {
+    "classes": {
+      "StreamRequirementLoader": [
+        "__init__",
+        "_eligible_pairs",
+        "load_requirements"
       ]
     },
     "functions": []
@@ -1705,10 +1725,13 @@
     "classes": {
       "CoinbaseStreamSupervisor": [
         "__init__",
+        "_log_repair_result",
         "_observe_task",
         "_publish_health",
+        "_repair_candles",
         "_run",
         "_run_shard",
+        "_update_repair_backoff",
         "start",
         "stop"
       ]
@@ -1879,7 +1902,6 @@
       ]
     },
     "functions": [
-      "_build_candle_warmup_requests",
       "clear_monitor_exchange_cache"
     ]
   },
@@ -2978,6 +3000,13 @@
       "calculate_available_btc",
       "calculate_available_usd",
       "validate_bidirectional_budget"
+    ]
+  },
+  "backend/app/services/candle_requirements.py": {
+    "classes": {},
+    "functions": [
+      "build_bot_candle_requirements",
+      "merge_candle_requirements"
     ]
   },
   "backend/app/services/chat/chat_message_service.py": {

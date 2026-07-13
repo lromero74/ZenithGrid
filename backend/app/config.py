@@ -82,6 +82,7 @@ class Settings(BaseSettings):
     stream_subscribe_chunk_size: int = Field(default=50, ge=1, le=250)
     stream_subscribe_delay_seconds: float = Field(default=0.25, ge=0.125, le=10)
     stream_allowed_lateness_seconds: float = Field(default=2, ge=0, le=30)
+    stream_repair_interval_seconds: int = Field(default=60, ge=1, le=300)
     stream_stale_after_seconds: int = Field(default=10, ge=2, le=300)
     stream_reconnect_max_seconds: int = Field(default=60, ge=5, le=600)
     stream_parity_sample_size: int = Field(default=20, ge=0, le=200)

@@ -7,11 +7,18 @@ from app.market_stream.rollups import SUPPORTED_STREAM_TIMEFRAMES, rollup_closed
 from app.utils.candle_utils import TIMEFRAME_MAP, aggregate_candles
 
 
-def _candle(start: int, price: str, *, volume: str = "1", trade_count: int = 1) -> ClosedCandle:
+def _candle(
+    start: int,
+    price: str,
+    *,
+    volume: str = "1",
+    trade_count: int = 1,
+    timeframe: str = "ONE_MINUTE",
+) -> ClosedCandle:
     value = Decimal(price)
     return ClosedCandle(
         product_id="BTC-USD",
-        timeframe="ONE_MINUTE",
+        timeframe=timeframe,
         start=start,
         open=value,
         high=value + Decimal("1"),
@@ -90,3 +97,17 @@ def test_rollup_does_not_publish_incomplete_or_duplicate_boundary_group(missing_
         candles.append(_candle(120, "102"))
 
     assert rollup_closed_candles(candles, "THREE_MINUTE") == ()
+
+
+def test_rollup_can_use_authoritative_synthetic_base_timeframe():
+    candles = [
+        _candle(0, "100", timeframe="FIVE_MINUTE"),
+        _candle(300, "101", timeframe="FIVE_MINUTE"),
+    ]
+
+    rolled = rollup_closed_candles(candles, "TEN_MINUTE")
+
+    assert len(rolled) == 1
+    assert rolled[0].timeframe == "TEN_MINUTE"
+    assert rolled[0].start == 0
+    assert rolled[0].trade_count == 2
