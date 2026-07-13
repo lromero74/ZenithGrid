@@ -2102,7 +2102,15 @@
     },
     {
       "file": "config.py",
-      "purpose": "Pydantic settings loaded from .env (database URL, JWT secret, CORS, and validated combined/web/trader process role). v3.23.0 adds `single_user_mode: bool = False` \u2014 gates multi-user-only routers out of the single-person binary distribution; see main.py's MULTI_USER_ONLY_ROUTERS."
+      "purpose": "Pydantic settings loaded from .env (database URL, JWT secret, CORS, and validated combined/web/trader process role). v3.23.0 adds `single_user_mode: bool = False` \u2014 gates multi-user-only routers out of the single-person binary distribution; see main.py's MULTI_USER_ONLY_ROUTERS. Coinbase streaming Phase 0 adds disabled-by-default, shadow-only stream settings for shard count, subscription pacing, staleness/reconnect limits, parity sampling, and a comma-separated positive bot-ID canary allowlist. Field bounds and the execution gate are validated while Settings loads: enabled non-shadow mode is rejected without explicit positive canary bot IDs. These settings define acceptance gates only and do not activate a streaming runtime."
+    },
+    {
+      "file": "market_stream/config.py",
+      "purpose": "Coinbase streaming Phase 0 typed configuration contract. StreamMarketDataConfig validates shard/subscription/staleness/reconnect/parity limits, builds from application Settings, and rejects execution mode unless an explicit positive canary bot allowlist is present. Defaults remain disabled and shadow-only; no stream runtime is implemented in this phase."
+    },
+    {
+      "file": "market_stream/models.py",
+      "purpose": "Coinbase streaming Phase 0 typed internal contracts only: ProductStreamState health states plus immutable TradeEvent, TickerEvent, ClosedCandle, and ProductStreamHealth records. Trade/ticker/candle records validate non-empty identifiers, finite positive prices/sizes, timezone-aware event timestamps, trade side/sequence constraints, ordered bid/ask values, finite non-negative candle volume, positive trade count, and internally consistent OHLC bounds. Health records likewise require a product identifier, timezone-aware optional event time, and non-negative optional sequence. No socket client, candle builder, cache, monitor integration, or order-path behavior is implemented in this phase."
     },
     {
       "file": "constants.py",

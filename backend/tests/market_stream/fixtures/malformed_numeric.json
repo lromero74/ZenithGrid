@@ -1,0 +1,11 @@
+{
+  "channel": "market_trades",
+  "timestamp": "2026-07-12T12:00:04Z",
+  "sequence_num": 105,
+  "events": [{
+    "type": "update",
+    "trades": [
+      {"trade_id": "9011", "product_id": "BTC-USD", "price": "not-a-number", "size": "0.001", "side": "BUY", "time": "2026-07-12T12:00:04Z"}
+    ]
+  }]
+}

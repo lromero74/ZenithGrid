@@ -1,0 +1,20 @@
+{
+  "channel": "ticker",
+  "client_id": "",
+  "timestamp": "2026-07-12T12:00:01Z",
+  "sequence_num": 102,
+  "events": [
+    {
+      "type": "update",
+      "tickers": [
+        {
+          "type": "ticker",
+          "product_id": "BTC-USD",
+          "price": "120001.00",
+          "best_bid": "120000.50",
+          "best_ask": "120001.50"
+        }
+      ]
+    }
+  ]
+}
