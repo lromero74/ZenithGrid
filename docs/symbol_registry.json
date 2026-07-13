@@ -650,10 +650,12 @@
       "Settings": [
         "convert_newlines",
         "get_cors_origins_list",
+        "get_stream_canary_bot_ids",
         "is_postgres",
         "parse_cors_origins",
         "require_non_default_secret_in_production",
-        "validate_process_role"
+        "validate_process_role",
+        "validate_stream_execution_gate"
       ]
     },
     "functions": []
@@ -1546,6 +1548,298 @@
       "websocket_endpoint"
     ]
   },
+  "backend/app/market_stream/acceptance.py": {
+    "classes": {
+      "StreamAcceptanceTracker": [
+        "__init__",
+        "_audit_closed_buckets",
+        "_reset_window",
+        "_restore_active_breaches",
+        "_restore_counters",
+        "_restore_gaps",
+        "_restore_state",
+        "_update_repair_breaches",
+        "configure_series",
+        "observe",
+        "publish",
+        "record_candles",
+        "restore_snapshot",
+        "snapshot"
+      ]
+    },
+    "functions": [
+      "_deserialize_series",
+      "_is_fresh",
+      "_next_full_bucket",
+      "_parity_match_pct",
+      "_parse_aware",
+      "_ratio_pct",
+      "_require_aware",
+      "_serialize_series",
+      "assess_acceptance"
+    ]
+  },
+  "backend/app/market_stream/candle_builder.py": {
+    "classes": {
+      "OneMinuteCandleBuilder": [
+        "__init__",
+        "_remember_trade_id",
+        "close_ready",
+        "drain_repair_events",
+        "ingest_trade",
+        "quarantine_open",
+        "restore_closed"
+      ],
+      "_OpenBucket": [
+        "close"
+      ]
+    },
+    "functions": [
+      "_trade_sort_key"
+    ]
+  },
+  "backend/app/market_stream/candle_store.py": {
+    "classes": {
+      "CandleStore": [
+        "__init__",
+        "_capacity",
+        "_refresh_gap",
+        "_trim",
+        "_validate_candle",
+        "_validated_time",
+        "append",
+        "get_health",
+        "get_history",
+        "mark_gap",
+        "replace_history",
+        "set_parity_quarantine",
+        "set_requirement",
+        "set_retention"
+      ]
+    },
+    "functions": []
+  },
+  "backend/app/market_stream/checkpoint.py": {
+    "classes": {
+      "CandleCheckpointStore": [
+        "__init__",
+        "checkpoint_key",
+        "load_checkpoint",
+        "save_checkpoint"
+      ]
+    },
+    "functions": []
+  },
+  "backend/app/market_stream/coinbase_protocol.py": {
+    "classes": {},
+    "functions": [
+      "_parse_decimal",
+      "_parse_statuses",
+      "_parse_subscriptions",
+      "_parse_tickers",
+      "_parse_timestamp",
+      "_parse_trades",
+      "_validate_heartbeat_time",
+      "parse_coinbase_message"
+    ]
+  },
+  "backend/app/market_stream/config.py": {
+    "classes": {
+      "StreamMarketDataConfig": [
+        "from_settings",
+        "validate_execution_gate"
+      ]
+    },
+    "functions": []
+  },
+  "backend/app/market_stream/connection.py": {
+    "classes": {},
+    "functions": [
+      "build_subscription_messages",
+      "eligible_product_ids",
+      "send_subscription_messages",
+      "shard_products"
+    ]
+  },
+  "backend/app/market_stream/gap_repair.py": {
+    "classes": {
+      "BoundedCandleBackfill": [
+        "__init__",
+        "_convert_rest_candle",
+        "_fetch_source_history",
+        "_plan_source",
+        "backfill",
+        "backfill_many",
+        "backfill_requirements",
+        "repair_gap"
+      ]
+    },
+    "functions": []
+  },
+  "backend/app/market_stream/health.py": {
+    "classes": {
+      "StreamHealthTracker": [
+        "__init__",
+        "_record_sequence",
+        "publish",
+        "record_connected",
+        "record_disconnected",
+        "record_message",
+        "record_parse_failure",
+        "record_raw_message",
+        "record_reconnect",
+        "record_subscription_requested",
+        "register_products",
+        "snapshot"
+      ]
+    },
+    "functions": []
+  },
+  "backend/app/market_stream/lifecycle.py": {
+    "classes": {},
+    "functions": [
+      "start_market_stream",
+      "stop_market_stream"
+    ]
+  },
+  "backend/app/market_stream/models.py": {
+    "classes": {
+      "ClosedCandle": [
+        "__post_init__"
+      ],
+      "ProductStatusEvent": [
+        "__post_init__"
+      ],
+      "ProductStreamHealth": [
+        "__post_init__"
+      ],
+      "TickerEvent": [
+        "__post_init__"
+      ],
+      "TradeEvent": [
+        "__post_init__"
+      ]
+    },
+    "functions": []
+  },
+  "backend/app/market_stream/parity.py": {
+    "classes": {
+      "CandleParityService": [
+        "__init__",
+        "_candle_key",
+        "_ensure_series",
+        "_load_reference",
+        "_mark_completed",
+        "_record_result",
+        "_requeue",
+        "capacity_exhausted",
+        "drain_quarantine_transitions",
+        "enqueue_candles",
+        "is_quarantined",
+        "pending_count",
+        "publish",
+        "restore_snapshot",
+        "run_ready",
+        "snapshot"
+      ]
+    },
+    "functions": [
+      "_within_tolerance",
+      "compare_candles"
+    ]
+  },
+  "backend/app/market_stream/pipeline.py": {
+    "classes": {
+      "StreamCandlePipeline": [
+        "__init__",
+        "_expire_quarantined_buckets",
+        "_load_checkpoint",
+        "_rollup_ready_candles",
+        "_save_checkpoint",
+        "apply_backfill",
+        "apply_parity_quarantine",
+        "begin_observation",
+        "configure_requirements",
+        "get_repair_fences",
+        "get_repair_requirements",
+        "mark_products_gap",
+        "process_trades",
+        "quarantine_products",
+        "restore"
+      ]
+    },
+    "functions": []
+  },
+  "backend/app/market_stream/requirements.py": {
+    "classes": {
+      "StreamRequirementLoader": [
+        "__init__",
+        "_eligible_pairs",
+        "load_requirements"
+      ]
+    },
+    "functions": []
+  },
+  "backend/app/market_stream/resource_budget.py": {
+    "classes": {},
+    "functions": [
+      "_require_nonnegative_int",
+      "_require_number",
+      "_required_api_probe_count",
+      "_service_counters_monotonic",
+      "_sum_service_field",
+      "_validate_snapshot",
+      "assess_resource_window"
+    ]
+  },
+  "backend/app/market_stream/resource_sampler.py": {
+    "classes": {},
+    "functions": [
+      "_collect_redis_memory_batch",
+      "_collect_redis_stream_bytes",
+      "_count_log_events",
+      "_parse_systemctl_show",
+      "_probe_api_health",
+      "_run_command",
+      "collect_resource_snapshot",
+      "detect_stream_service_topology",
+      "sample_resource_window"
+    ]
+  },
+  "backend/app/market_stream/rest_budget.py": {
+    "classes": {
+      "StreamRestRequestBudget": [
+        "__init__",
+        "reserve_request",
+        "snapshot"
+      ]
+    },
+    "functions": []
+  },
+  "backend/app/market_stream/rollups.py": {
+    "classes": {},
+    "functions": [
+      "rollup_closed_candles"
+    ]
+  },
+  "backend/app/market_stream/supervisor.py": {
+    "classes": {
+      "CoinbaseStreamSupervisor": [
+        "__init__",
+        "_log_repair_result",
+        "_observe_task",
+        "_publish_health",
+        "_repair_candles",
+        "_run",
+        "_run_parity",
+        "_run_shard",
+        "_update_repair_backoff",
+        "start",
+        "stop"
+      ]
+    },
+    "functions": []
+  },
   "backend/app/middleware/datetime_timezone.py": {
     "classes": {
       "DatetimeTimezoneMiddleware": [
@@ -1710,7 +2004,6 @@
       ]
     },
     "functions": [
-      "_build_candle_warmup_requests",
       "clear_monitor_exchange_cache"
     ]
   },
@@ -2809,6 +3102,13 @@
       "calculate_available_btc",
       "calculate_available_usd",
       "validate_bidirectional_budget"
+    ]
+  },
+  "backend/app/services/candle_requirements.py": {
+    "classes": {},
+    "functions": [
+      "build_bot_candle_requirements",
+      "merge_candle_requirements"
     ]
   },
   "backend/app/services/chat/chat_message_service.py": {

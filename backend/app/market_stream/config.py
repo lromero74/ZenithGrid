@@ -1,0 +1,41 @@
+"""Validated feature flags and safety limits for streaming market data."""
+
+from typing import Any
+
+from pydantic import BaseModel, Field, PositiveInt, model_validator
+
+
+class StreamMarketDataConfig(BaseModel):
+    enabled: bool = False
+    shadow_mode: bool = True
+    connection_shards: int = Field(default=6, ge=1, le=32)
+    subscribe_chunk_size: int = Field(default=50, ge=1, le=250)
+    subscribe_delay_seconds: float = Field(default=0.25, ge=0.125, le=10)
+    allowed_lateness_seconds: float = Field(default=2, ge=0, le=30)
+    repair_interval_seconds: int = Field(default=60, ge=1, le=300)
+    stale_after_seconds: int = Field(default=10, ge=2, le=300)
+    reconnect_max_seconds: int = Field(default=60, ge=5, le=600)
+    parity_sample_size: int = Field(default=20, ge=0, le=200)
+    canary_bot_ids: tuple[PositiveInt, ...] = ()
+
+    @model_validator(mode="after")
+    def validate_execution_gate(self) -> "StreamMarketDataConfig":
+        if self.enabled and not self.shadow_mode and not self.canary_bot_ids:
+            raise ValueError("stream execution requires an explicit canary bot allowlist")
+        return self
+
+    @classmethod
+    def from_settings(cls, settings: Any) -> "StreamMarketDataConfig":
+        return cls(
+            enabled=settings.stream_market_data_enabled,
+            shadow_mode=settings.stream_shadow_mode,
+            connection_shards=settings.stream_connection_shards,
+            subscribe_chunk_size=settings.stream_subscribe_chunk_size,
+            subscribe_delay_seconds=settings.stream_subscribe_delay_seconds,
+            allowed_lateness_seconds=settings.stream_allowed_lateness_seconds,
+            repair_interval_seconds=settings.stream_repair_interval_seconds,
+            stale_after_seconds=settings.stream_stale_after_seconds,
+            reconnect_max_seconds=settings.stream_reconnect_max_seconds,
+            parity_sample_size=settings.stream_parity_sample_size,
+            canary_bot_ids=tuple(settings.get_stream_canary_bot_ids()),
+        )

@@ -19,6 +19,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Bot, Position
+from app.services.candle_requirements import INDICATOR_WARMUP_LOOKBACKS
 from app.trading_engine.execution_mode import strategy_needs_live_spread, ticker_spread_pct
 from app.services.indicator_log_service import log_indicator_evaluation
 from app.services.pnl_service import calculate_profit
@@ -197,20 +198,13 @@ async def _fetch_indicator_candles(
     timeframes_needed = get_timeframes_for_phases(bot.strategy_config, phases_to_check)
     logger.debug(f"  Fetching candles for timeframes: {timeframes_needed} (phases: {phases_to_check})")
 
-    lookback_map = {
-        "ONE_MINUTE": 200, "THREE_MINUTE": 200, "FIVE_MINUTE": 200,
-        "TEN_MINUTE": 150, "FIFTEEN_MINUTE": 150, "THIRTY_MINUTE": 100,
-        "ONE_HOUR": 100, "TWO_HOUR": 100, "FOUR_HOUR": 100,
-        "SIX_HOUR": 100, "ONE_DAY": 100,
-    }
-
     # Fetch all timeframes concurrently — on a cold cache this turns N serial
     # exchange round-trips into one (the candle cache is already concurrency-safe,
     # since multiple bots hit it at once under multi_bot_monitor).
     results = await asyncio.gather(*[
         monitor.get_candles_cached(
             product_id=product_id, granularity=tf,
-            lookback_candles=lookback_map.get(tf, 100),
+            lookback_candles=INDICATOR_WARMUP_LOOKBACKS.get(tf, 100),
         )
         for tf in timeframes_needed
     ])

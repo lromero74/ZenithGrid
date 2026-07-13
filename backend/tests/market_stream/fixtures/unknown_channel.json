@@ -1,0 +1,6 @@
+{
+  "channel": "future_channel",
+  "timestamp": "2026-07-12T12:00:02Z",
+  "sequence_num": 103,
+  "events": [{"type": "future_event", "payload": {"new_field": true}}]
+}

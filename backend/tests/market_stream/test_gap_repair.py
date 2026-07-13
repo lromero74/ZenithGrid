@@ -1,0 +1,220 @@
+import asyncio
+from datetime import datetime, timezone
+from decimal import Decimal
+from unittest.mock import AsyncMock
+
+import pytest
+
+from app.market_stream.gap_repair import BackfillError, BoundedCandleBackfill
+from app.market_stream.candle_store import CandleStore
+from app.market_stream.models import ProductStreamState
+
+
+def _rest_candle(start: int):
+    return {
+        "start": str(start),
+        "open": "100",
+        "high": "101",
+        "low": "99",
+        "close": "100.5",
+        "volume": "2.5",
+    }
+
+
+@pytest.mark.asyncio
+async def test_backfill_converts_rest_candles_to_oldest_first_decimal_records():
+    fetch = AsyncMock(return_value=[_rest_candle(120), _rest_candle(60)])
+    service = BoundedCandleBackfill(fetch_candles=fetch, max_concurrency=2, max_requests_per_run=5)
+
+    candles = await service.backfill("BTC-USD", lookback=2, end=180)
+
+    assert [candle.start for candle in candles] == [60, 120]
+    assert all(candle.timeframe == "ONE_MINUTE" for candle in candles)
+    assert all(candle.trade_count == 0 for candle in candles)
+    assert candles[0].close == Decimal("100.5")
+    fetch.assert_awaited_once_with("BTC-USD", 60, 180, "ONE_MINUTE")
+
+
+@pytest.mark.asyncio
+async def test_backfill_many_enforces_request_budget_and_concurrency():
+    active = 0
+    peak = 0
+
+    async def fetch(product_id, start, end, granularity):
+        nonlocal active, peak
+        active += 1
+        peak = max(peak, active)
+        await asyncio.sleep(0.01)
+        active -= 1
+        return [_rest_candle(end - 60)]
+
+    service = BoundedCandleBackfill(fetch_candles=fetch, max_concurrency=2, max_requests_per_run=3)
+
+    result = await service.backfill_many(
+        ["ADA-USD", "BTC-USD", "ETH-USD", "SOL-USD", "XRP-USD"],
+        lookback=1,
+        end=180,
+    )
+
+    assert tuple(result.completed) == ("ADA-USD", "BTC-USD", "ETH-USD")
+    assert result.deferred == ("SOL-USD", "XRP-USD")
+    assert result.request_count == 3
+    assert peak == 2
+
+
+@pytest.mark.asyncio
+async def test_backfill_many_rotates_past_deferred_products_on_later_runs():
+    fetch = AsyncMock(side_effect=lambda _product, _start, end, _granularity: [_rest_candle(end - 60)])
+    service = BoundedCandleBackfill(fetch_candles=fetch, max_concurrency=1, max_requests_per_run=2)
+    products = ["ADA-USD", "BTC-USD", "ETH-USD", "SOL-USD", "XRP-USD"]
+
+    first = await service.backfill_many(products, lookback=1, end=180)
+    second = await service.backfill_many(products, lookback=1, end=240)
+    third = await service.backfill_many(products, lookback=1, end=300)
+
+    assert tuple(first.completed) == ("ADA-USD", "BTC-USD")
+    assert tuple(second.completed) == ("ETH-USD", "SOL-USD")
+    assert tuple(third.completed) == ("XRP-USD", "ADA-USD")
+
+
+@pytest.mark.asyncio
+async def test_backfill_rejects_more_than_coinbase_single_request_limit():
+    service = BoundedCandleBackfill(fetch_candles=AsyncMock(), max_requests_per_run=1)
+
+    with pytest.raises(ValueError, match="300"):
+        await service.backfill("BTC-USD", lookback=301, end=18000)
+
+
+@pytest.mark.asyncio
+async def test_repair_gap_atomically_replaces_store_history():
+    fetch = AsyncMock(return_value=[_rest_candle(60), _rest_candle(120)])
+    service = BoundedCandleBackfill(fetch_candles=fetch, max_requests_per_run=1)
+    store = CandleStore()
+    store.set_requirement("BTC-USD", "ONE_MINUTE", 2)
+
+    candles = await service.repair_gap(store, "BTC-USD", lookback=2, end=180)
+
+    assert store.get_history("BTC-USD", "ONE_MINUTE") == candles
+    assert store.get_health(
+        "BTC-USD",
+        "ONE_MINUTE",
+        now=datetime.fromtimestamp(180, tz=timezone.utc),
+        stale_after_seconds=10,
+    ) is ProductStreamState.HEALTHY
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "candles",
+    [
+        [_rest_candle(60), _rest_candle(60)],
+        [_rest_candle(61)],
+    ],
+)
+async def test_backfill_rejects_duplicate_or_misaligned_rest_history(candles):
+    service = BoundedCandleBackfill(fetch_candles=AsyncMock(return_value=candles), max_requests_per_run=1)
+
+    with pytest.raises(BackfillError):
+        await service.backfill("BTC-USD", lookback=2, end=180)
+
+
+@pytest.mark.asyncio
+async def test_empty_backfill_is_reported_as_error_not_completed():
+    service = BoundedCandleBackfill(fetch_candles=AsyncMock(return_value=[]), max_requests_per_run=1)
+
+    result = await service.backfill_many(["BTC-USD"], lookback=2, end=180)
+
+    assert result.completed == {}
+    assert "BTC-USD" in result.errors
+
+
+@pytest.mark.asyncio
+async def test_requirement_backfill_aggregates_synthetic_timeframe_from_shared_base():
+    async def fetch(_product_id, start, end, granularity):
+        assert granularity == "ONE_MINUTE"
+        return [_rest_candle(value) for value in range(start, end, 60)]
+
+    service = BoundedCandleBackfill(fetch_candles=fetch, max_requests_per_run=2)
+
+    result = await service.backfill_requirements(
+        {("BTC-USD", "THREE_MINUTE"): 2},
+        end=360,
+    )
+
+    candles = result.completed[("BTC-USD", "THREE_MINUTE")]
+    assert len(candles) == 2
+    assert all(candle.timeframe == "THREE_MINUTE" for candle in candles)
+    assert result.request_count == 1
+
+
+@pytest.mark.asyncio
+async def test_requirement_backfill_budgets_complete_paginated_series_and_rotates_deferred():
+    async def fetch(_product_id, start, end, granularity):
+        interval = 3600 if granularity == "ONE_HOUR" else 60
+        return [_rest_candle(value) for value in range(start, end, interval)]
+
+    service = BoundedCandleBackfill(fetch_candles=fetch, max_concurrency=2, max_requests_per_run=2)
+    requirements = {
+        ("BTC-USD", "FOUR_HOUR"): 100,
+        ("ETH-USD", "ONE_MINUTE"): 1,
+    }
+
+    first = await service.backfill_requirements(requirements, end=1_440_000)
+    second = await service.backfill_requirements(requirements, end=1_440_060)
+
+    assert tuple(first.completed) == (("BTC-USD", "FOUR_HOUR"),)
+    assert first.deferred == (("ETH-USD", "ONE_MINUTE"),)
+    assert first.request_count == 2
+    assert len(first.completed[("BTC-USD", "FOUR_HOUR")]) == 100
+    assert tuple(second.completed) == (("ETH-USD", "ONE_MINUTE"),)
+    assert second.request_count == 1
+
+
+@pytest.mark.asyncio
+async def test_paginated_backfill_reserves_shared_budget_for_every_public_request():
+    permit = AsyncMock()
+
+    async def fetch(_product_id, start, end, _granularity):
+        return [_rest_candle(value) for value in range(start, end, 3600)]
+
+    service = BoundedCandleBackfill(
+        fetch_candles=fetch,
+        max_concurrency=2,
+        max_requests_per_run=2,
+        request_permit=permit,
+        request_owner="repair",
+    )
+
+    result = await service.backfill_requirements({("BTC-USD", "FOUR_HOUR"): 100}, end=1_440_000)
+
+    assert result.request_count == 2
+    assert permit.await_count == 2
+    assert all(call.args == ("repair",) for call in permit.await_args_list)
+
+
+@pytest.mark.asyncio
+async def test_hierarchical_weekly_requirements_fit_one_global_repair_budget():
+    intervals = {"ONE_MINUTE": 60, "ONE_DAY": 86_400}
+
+    async def fetch(_product_id, start, end, granularity):
+        return [_rest_candle(value) for value in range(start, end, intervals[granularity])]
+
+    service = BoundedCandleBackfill(fetch_candles=fetch, max_concurrency=2, max_requests_per_run=20)
+
+    result = await service.backfill_requirements(
+        {
+            ("BTC-USD", "ONE_WEEK"): 100,
+            ("BTC-USD", "ONE_DAY"): 7,
+            ("BTC-USD", "ONE_MINUTE"): 1440,
+        },
+        end=60_480_000,
+    )
+
+    assert set(result.completed) == {
+        ("BTC-USD", "ONE_WEEK"),
+        ("BTC-USD", "ONE_DAY"),
+        ("BTC-USD", "ONE_MINUTE"),
+    }
+    assert result.deferred == ()
+    assert result.errors == {}
+    assert result.request_count == 9

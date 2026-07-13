@@ -1,0 +1,113 @@
+from decimal import Decimal
+
+import pytest
+
+from app.market_stream.models import ClosedCandle
+from app.market_stream.rollups import SUPPORTED_STREAM_TIMEFRAMES, rollup_closed_candles
+from app.utils.candle_utils import TIMEFRAME_MAP, aggregate_candles
+
+
+def _candle(
+    start: int,
+    price: str,
+    *,
+    volume: str = "1",
+    trade_count: int = 1,
+    timeframe: str = "ONE_MINUTE",
+) -> ClosedCandle:
+    value = Decimal(price)
+    return ClosedCandle(
+        product_id="BTC-USD",
+        timeframe=timeframe,
+        start=start,
+        open=value,
+        high=value + Decimal("1"),
+        low=value - Decimal("1"),
+        close=value,
+        volume=Decimal(volume),
+        trade_count=trade_count,
+    )
+
+
+def test_supported_stream_timeframes_use_authoritative_inventory():
+    assert SUPPORTED_STREAM_TIMEFRAMES == tuple(TIMEFRAME_MAP)
+
+
+def test_rollup_aligns_to_utc_boundary_and_excludes_partial_groups():
+    candles = [_candle(start, str(100 + index)) for index, start in enumerate([60, 120, 180, 240, 300])]
+
+    rolled = rollup_closed_candles(candles, "THREE_MINUTE")
+
+    assert len(rolled) == 1
+    assert rolled[0].start == 180
+    assert rolled[0].open == Decimal("102")
+    assert rolled[0].close == Decimal("104")
+    assert rolled[0].volume == Decimal("3")
+    assert rolled[0].trade_count == 3
+
+
+def test_shared_aggregate_helper_marks_unaligned_and_gapped_groups_partial():
+    candles = [
+        {"start": 60, "open": 100, "high": 101, "low": 99, "close": 100, "volume": 1},
+        {"start": 120, "open": 100, "high": 102, "low": 99, "close": 101, "volume": 1},
+        {"start": 180, "open": 101, "high": 103, "low": 100, "close": 102, "volume": 1},
+        {"start": 300, "open": 102, "high": 104, "low": 101, "close": 103, "volume": 1},
+    ]
+
+    result = aggregate_candles(candles, 3, base_interval_seconds=60)
+
+    assert [candle["start"] for candle in result] == [0, 180]
+    assert all(candle["_partial"] is True for candle in result)
+
+
+def test_one_minute_rollup_is_identity():
+    candles = [_candle(0, "100"), _candle(60, "101")]
+
+    assert rollup_closed_candles(candles, "ONE_MINUTE") == tuple(candles)
+
+
+def test_rollup_rejects_unknown_timeframe():
+    try:
+        rollup_closed_candles([_candle(0, "100")], "NINETY_MINUTE")
+    except ValueError as exc:
+        assert "timeframe" in str(exc)
+    else:
+        raise AssertionError("unknown timeframe must be rejected")
+
+
+@pytest.mark.parametrize("timeframe", [value for value in TIMEFRAME_MAP if value != "ONE_MINUTE"])
+def test_all_supported_rollup_timeframes_emit_complete_utc_aligned_candle(timeframe):
+    factor = TIMEFRAME_MAP[timeframe] // 60
+    candles = [_candle(index * 60, str(100 + index)) for index in range(factor)]
+
+    rolled = rollup_closed_candles(candles, timeframe)
+
+    assert len(rolled) == 1
+    assert rolled[0].start == 0
+    assert rolled[0].trade_count == factor
+    assert rolled[0].volume == Decimal(factor)
+
+
+@pytest.mark.parametrize("missing_or_duplicate", ["missing", "duplicate"])
+def test_rollup_does_not_publish_incomplete_or_duplicate_boundary_group(missing_or_duplicate):
+    candles = [_candle(0, "100"), _candle(60, "101"), _candle(120, "102")]
+    if missing_or_duplicate == "missing":
+        candles.pop(1)
+    else:
+        candles.append(_candle(120, "102"))
+
+    assert rollup_closed_candles(candles, "THREE_MINUTE") == ()
+
+
+def test_rollup_can_use_authoritative_synthetic_base_timeframe():
+    candles = [
+        _candle(0, "100", timeframe="FIVE_MINUTE"),
+        _candle(300, "101", timeframe="FIVE_MINUTE"),
+    ]
+
+    rolled = rollup_closed_candles(candles, "TEN_MINUTE")
+
+    assert len(rolled) == 1
+    assert rolled[0].timeframe == "TEN_MINUTE"
+    assert rolled[0].start == 0
+    assert rolled[0].trade_count == 2

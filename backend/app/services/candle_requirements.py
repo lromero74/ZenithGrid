@@ -1,0 +1,74 @@
+"""Authoritative candle history requirements shared by REST and streaming monitors."""
+
+from collections.abc import Iterable, Mapping
+from typing import Any
+
+from app.strategies import StrategyRegistry
+from app.utils.candle_utils import TIMEFRAME_MAP, get_timeframes_for_phases
+
+
+BATCH_CANDLE_REQUIREMENTS = (
+    ("FIVE_MINUTE", 100),
+    ("ONE_MINUTE", 300),
+    ("THREE_MINUTE", 100),
+    ("TEN_MINUTE", 100),
+    ("ONE_HOUR", 100),
+    ("FIFTEEN_MINUTE", 100),
+    ("FOUR_HOUR", 100),
+)
+
+INDICATOR_WARMUP_LOOKBACKS = {
+    "ONE_MINUTE": 200,
+    "THREE_MINUTE": 200,
+    "FIVE_MINUTE": 200,
+    "TEN_MINUTE": 150,
+    "FIFTEEN_MINUTE": 150,
+    "THIRTY_MINUTE": 100,
+    "ONE_HOUR": 100,
+    "TWO_HOUR": 100,
+    "FOUR_HOUR": 100,
+    "SIX_HOUR": 100,
+    "ONE_DAY": 100,
+}
+
+
+def build_bot_candle_requirements(bot: Any, trading_pairs: Iterable[str]) -> dict[tuple[str, str], int]:
+    """Return one bot's static candle requirements without fair-slice or due-cycle gates."""
+    pairs = tuple(dict.fromkeys(product_id for product_id in trading_pairs if product_id))
+    if bot.strategy_type == "bull_flag" or not pairs:
+        return {}
+    config = bot.strategy_config or {}
+    strategy = StrategyRegistry.get_strategy(bot.strategy_type, {**config, "user_id": bot.user_id})
+    if hasattr(strategy, "analyze_multiple_pairs_batch") and len(pairs) > 1:
+        timeframe_lookbacks = dict(BATCH_CANDLE_REQUIREMENTS)
+    else:
+        phases = ["base_order_conditions", "safety_order_conditions", "take_profit_conditions"]
+        if config.get("indicators") or any(config.get(phase) for phase in phases):
+            timeframes = get_timeframes_for_phases(config, phases)
+            if not timeframes and config.get("timeframe"):
+                timeframes = {config["timeframe"]}
+            timeframe_lookbacks = {
+                timeframe: INDICATOR_WARMUP_LOOKBACKS.get(timeframe, 100)
+                for timeframe in timeframes
+            }
+        else:
+            timeframe_lookbacks = {config.get("timeframe", "FIVE_MINUTE"): 100}
+    return {
+        (product_id, timeframe): lookback
+        for product_id in pairs
+        for timeframe, lookback in timeframe_lookbacks.items()
+    }
+
+
+def merge_candle_requirements(
+    requirement_sets: Iterable[Mapping[tuple[str, str], int]],
+) -> dict[tuple[str, str], int]:
+    """Merge bot requirements using the largest lookback for every public series."""
+    merged: dict[tuple[str, str], int] = {}
+    for requirements in requirement_sets:
+        for (product_id, timeframe), lookback in requirements.items():
+            if not product_id or timeframe not in TIMEFRAME_MAP or lookback <= 0:
+                raise ValueError("candle requirements must use a product, supported timeframe, and positive lookback")
+            key = (product_id, timeframe)
+            merged[key] = max(merged.get(key, 0), lookback)
+    return merged

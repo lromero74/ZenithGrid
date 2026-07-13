@@ -1,0 +1,187 @@
+from contextlib import asynccontextmanager
+from unittest.mock import AsyncMock, MagicMock
+
+import pytest
+
+from app.market_stream.requirements import StreamRequirementLoader
+from app.models import Account, Bot, Position, User
+from app.utils.timeutil import utcnow
+
+
+@pytest.mark.asyncio
+async def test_loader_merges_active_coinbase_bots_across_accounts_and_users(db_session):
+    users = [
+        User(email="stream-one@example.com", hashed_password="x", is_active=True, created_at=utcnow()),
+        User(email="stream-two@example.com", hashed_password="x", is_active=True, created_at=utcnow()),
+    ]
+    db_session.add_all(users)
+    await db_session.flush()
+    accounts = [
+        Account(user_id=users[0].id, name="Coinbase A", type="cex", exchange="coinbase", is_active=True),
+        Account(user_id=users[0].id, name="Coinbase B", type="cex", exchange="coinbase", is_active=True),
+        Account(
+            user_id=users[1].id, name="Paper", type="cex", exchange=None,
+            is_active=True, is_paper_trading=True,
+        ),
+        Account(user_id=users[1].id, name="Bybit", type="cex", exchange="bybit", is_active=True),
+        Account(user_id=users[1].id, name="Disabled", type="cex", exchange="coinbase", is_active=False),
+    ]
+    db_session.add_all(accounts)
+    await db_session.flush()
+    bots = [
+        Bot(
+            user_id=users[0].id, account_id=accounts[0].id, name="A", strategy_type="indicator_based",
+            strategy_config={"allowed_categories": ["CORE"]}, product_ids=["BTC-USD", "DOGE-USD"],
+            is_active=True,
+        ),
+        Bot(
+            user_id=users[0].id, account_id=accounts[1].id, name="B", strategy_type="indicator_based",
+            strategy_config={}, product_ids=["ETH-USD"], is_active=True,
+        ),
+        Bot(
+            user_id=users[1].id, account_id=accounts[2].id, name="Paper", strategy_type="indicator_based",
+            strategy_config={}, product_ids=["SOL-USD"], is_active=True,
+        ),
+        Bot(
+            user_id=users[1].id, account_id=accounts[3].id, name="Wrong Exchange",
+            strategy_type="indicator_based", strategy_config={}, product_ids=["XRP-USD"], is_active=True,
+        ),
+        Bot(
+            user_id=users[1].id, account_id=accounts[4].id, name="Disabled Account",
+            strategy_type="indicator_based", strategy_config={}, product_ids=["ADA-USD"], is_active=True,
+        ),
+        Bot(
+            user_id=users[1].id, account_id=accounts[2].id, name="Stopped", strategy_type="indicator_based",
+            strategy_config={}, product_ids=["LTC-USD"], is_active=False,
+        ),
+    ]
+    db_session.add_all(bots)
+    await db_session.flush()
+
+    @asynccontextmanager
+    async def session_factory():
+        yield db_session
+
+    category_filter = AsyncMock(side_effect=lambda _db, pairs, _allowed, user_id: pairs)
+    requirement_builder = MagicMock(
+        side_effect=lambda bot, pairs: {(pair, "ONE_MINUTE"): bot.id for pair in pairs},
+    )
+    loader = StreamRequirementLoader(
+        session_factory=session_factory,
+        category_filter=category_filter,
+        requirement_builder=requirement_builder,
+        stable_pair_predicate=lambda _pair: False,
+    )
+
+    requirements = await loader.load_requirements({"BTC-USD", "ETH-USD", "SOL-USD", "DOGE-USD"})
+
+    assert requirements == {
+        ("BTC-USD", "ONE_MINUTE"): bots[0].id,
+        ("DOGE-USD", "ONE_MINUTE"): bots[0].id,
+        ("ETH-USD", "ONE_MINUTE"): bots[1].id,
+        ("SOL-USD", "ONE_MINUTE"): bots[2].id,
+    }
+    assert category_filter.await_args.kwargs["user_id"] == users[0].id
+    assert {call.args[0].account_id for call in requirement_builder.call_args_list} == {
+        accounts[0].id,
+        accounts[1].id,
+        accounts[2].id,
+    }
+
+
+@pytest.mark.asyncio
+async def test_loader_applies_stable_and_category_filters_before_building(db_session):
+    user = User(email="stream-filter@example.com", hashed_password="x", is_active=True, created_at=utcnow())
+    db_session.add(user)
+    await db_session.flush()
+    account = Account(
+        user_id=user.id, name="Coinbase", type="cex", exchange="coinbase", is_active=True,
+    )
+    db_session.add(account)
+    await db_session.flush()
+    bot = Bot(
+        user_id=user.id, account_id=account.id, name="Filtered", strategy_type="indicator_based",
+        strategy_config={"skip_stable_pairs": True, "allowed_categories": ["CORE"]},
+        product_ids=["BTC-USD", "USDC-USD", "DOGE-USD"], is_active=True,
+    )
+    db_session.add(bot)
+    await db_session.flush()
+
+    @asynccontextmanager
+    async def session_factory():
+        yield db_session
+
+    category_filter = AsyncMock(return_value=["BTC-USD"])
+    requirement_builder = MagicMock(return_value={("BTC-USD", "ONE_MINUTE"): 200})
+    loader = StreamRequirementLoader(
+        session_factory=session_factory,
+        category_filter=category_filter,
+        requirement_builder=requirement_builder,
+        stable_pair_predicate=lambda pair: pair == "USDC-USD",
+    )
+
+    requirements = await loader.load_requirements({"BTC-USD", "USDC-USD", "DOGE-USD"})
+
+    assert requirements == {("BTC-USD", "ONE_MINUTE"): 200}
+    assert category_filter.await_args.args[1] == ["BTC-USD", "DOGE-USD"]
+    assert category_filter.await_args.kwargs["user_id"] == user.id
+    requirement_builder.assert_called_once_with(bot, ["BTC-USD"])
+
+
+@pytest.mark.asyncio
+async def test_loader_restores_only_exact_account_open_position_pairs(db_session):
+    owner = User(email="stream-owner@example.com", hashed_password="x", is_active=True, created_at=utcnow())
+    manager = User(email="stream-manager@example.com", hashed_password="x", is_active=True, created_at=utcnow())
+    outsider = User(email="stream-outsider@example.com", hashed_password="x", is_active=True, created_at=utcnow())
+    db_session.add_all([owner, manager, outsider])
+    await db_session.flush()
+    account = Account(
+        user_id=owner.id, name="Managed Coinbase", type="cex", exchange="coinbase", is_active=True,
+    )
+    other_account = Account(
+        user_id=outsider.id, name="Other Coinbase", type="cex", exchange="coinbase", is_active=True,
+    )
+    db_session.add_all([account, other_account])
+    await db_session.flush()
+    bot = Bot(
+        user_id=manager.id, account_id=account.id, name="Managed", strategy_type="indicator_based",
+        strategy_config={"skip_stable_pairs": True, "allowed_categories": ["CORE"]},
+        product_ids=["BTC-USD", "DELIST-USD"], is_active=True,
+    )
+    db_session.add(bot)
+    await db_session.flush()
+    db_session.add_all([
+        Position(
+            bot_id=bot.id, account_id=account.id, user_id=owner.id,
+            product_id="DELIST-USD", status="open",
+        ),
+        Position(
+            bot_id=bot.id, account_id=other_account.id, user_id=outsider.id,
+            product_id="LEAK-USD", status="open",
+        ),
+    ])
+    await db_session.flush()
+
+    @asynccontextmanager
+    async def session_factory():
+        yield db_session
+
+    category_filter = AsyncMock(return_value=["BTC-USD"])
+    requirement_builder = MagicMock(
+        side_effect=lambda _bot, pairs: {(pair, "ONE_MINUTE"): 100 for pair in pairs},
+    )
+    loader = StreamRequirementLoader(
+        session_factory=session_factory,
+        category_filter=category_filter,
+        requirement_builder=requirement_builder,
+        stable_pair_predicate=lambda pair: pair == "DELIST-USD",
+    )
+
+    requirements = await loader.load_requirements({"BTC-USD", "DELIST-USD", "LEAK-USD"})
+
+    assert requirements == {
+        ("BTC-USD", "ONE_MINUTE"): 100,
+        ("DELIST-USD", "ONE_MINUTE"): 100,
+    }
+    assert category_filter.await_args.kwargs["user_id"] == manager.id
+    requirement_builder.assert_called_once_with(bot, ["BTC-USD", "DELIST-USD"])

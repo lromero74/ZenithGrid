@@ -1,0 +1,9 @@
+{
+  "channel": "status",
+  "timestamp": "2026-07-12T12:00:06Z",
+  "sequence_num": 107,
+  "events": [{
+    "type": "update",
+    "products": [{"id": "XYZ-USD", "status": "offline", "trading_disabled": true}]
+  }]
+}

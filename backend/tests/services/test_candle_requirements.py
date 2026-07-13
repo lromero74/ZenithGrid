@@ -1,0 +1,71 @@
+from unittest.mock import MagicMock, patch
+
+from app.services.candle_requirements import (
+    BATCH_CANDLE_REQUIREMENTS,
+    build_bot_candle_requirements,
+    merge_candle_requirements,
+)
+
+
+def _bot(*, config, strategy_type="indicator_based", pairs=("BTC-USD",)):
+    bot = MagicMock()
+    bot.strategy_type = strategy_type
+    bot.strategy_config = config
+    bot.user_id = 7
+    bot.get_trading_pairs.return_value = list(pairs)
+    return bot
+
+
+def test_indicator_requirements_use_authoritative_warmup_lookbacks_for_every_pair():
+    bot = _bot(
+        config={
+            "base_order_conditions": [
+                {"indicator": "rsi", "timeframe": "ONE_MINUTE"},
+                {"indicator": "macd", "timeframe": "FOUR_HOUR"},
+            ],
+        },
+        pairs=("BTC-USD", "ETH-USD"),
+    )
+
+    requirements = build_bot_candle_requirements(bot, bot.get_trading_pairs())
+
+    assert requirements == {
+        ("BTC-USD", "ONE_MINUTE"): 200,
+        ("BTC-USD", "FOUR_HOUR"): 100,
+        ("ETH-USD", "ONE_MINUTE"): 200,
+        ("ETH-USD", "FOUR_HOUR"): 100,
+    }
+
+
+def test_batch_requirements_reuse_shared_batch_timeframe_contract():
+    bot = _bot(config={}, strategy_type="ai_autonomous")
+    strategy = MagicMock()
+    strategy.analyze_multiple_pairs_batch = MagicMock()
+
+    with patch("app.services.candle_requirements.StrategyRegistry.get_strategy", return_value=strategy):
+        requirements = build_bot_candle_requirements(bot, ["BTC-USD", "ETH-USD"])
+
+    assert requirements == {
+        (product_id, timeframe): lookback
+        for product_id in ("BTC-USD", "ETH-USD")
+        for timeframe, lookback in BATCH_CANDLE_REQUIREMENTS
+    }
+
+
+def test_merge_requirements_keeps_largest_multi_bot_lookback():
+    merged = merge_candle_requirements([
+        {("BTC-USD", "ONE_MINUTE"): 100, ("ETH-USD", "FIVE_MINUTE"): 50},
+        {("BTC-USD", "ONE_MINUTE"): 300, ("SOL-USD", "ONE_HOUR"): 75},
+    ])
+
+    assert merged == {
+        ("BTC-USD", "ONE_MINUTE"): 300,
+        ("ETH-USD", "FIVE_MINUTE"): 50,
+        ("SOL-USD", "ONE_HOUR"): 75,
+    }
+
+
+def test_bull_flag_remains_explicitly_rest_only():
+    bot = _bot(config={}, strategy_type="bull_flag")
+
+    assert build_bot_candle_requirements(bot, ["BTC-USD"]) == {}
