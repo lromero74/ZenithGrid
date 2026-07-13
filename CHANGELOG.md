@@ -5,7 +5,7 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [v3.34.0] - 2026-07-12
 
 ### Added
 - **Indicator logs now show the bot's actual latest monitor-pass coverage.** The modal separates configured, eligible, selected, completed, timed-out, errored, deferred, and retained-detail counts so intentionally sparse diagnostic logs no longer look like missing pair evaluation.

@@ -76,16 +76,21 @@ async def _make_indicator_log(db_session, bot, product_id="ETH-BTC",
 
 class TestGetIndicatorScanTelemetry:
     @pytest.mark.asyncio
-    async def test_owner_can_read_latest_scan_telemetry(self, db_session):
+    async def test_owner_can_read_latest_scan_telemetry(self, db_session, monkeypatch):
         from app.bot_routers.bot_indicator_logs_router import get_indicator_scan_telemetry
-        from app.services.bot_scan_telemetry import update_bot_scan_telemetry
+
+        async def fake_get_telemetry(_bot_id):
+            return {"bot_id": _bot_id, "eligible_pairs": 12, "selected_pairs": 6}
+
+        monkeypatch.setattr(
+            "app.bot_routers.bot_indicator_logs_router.get_bot_scan_telemetry",
+            fake_get_telemetry,
+        )
 
         user = _make_user()
         db_session.add(user)
         await db_session.flush()
         bot = await _make_bot(db_session, user)
-        update_bot_scan_telemetry(bot.id, eligible_pairs=12, selected_pairs=6)
-
         result = await get_indicator_scan_telemetry(bot.id, db_session, user)
 
         assert result["eligible_pairs"] == 12
@@ -105,6 +110,59 @@ class TestGetIndicatorScanTelemetry:
 
         with pytest.raises(HTTPException) as exc:
             await get_indicator_scan_telemetry(bot.id, db_session, other)
+
+        assert exc.value.status_code == 404
+
+    @pytest.mark.asyncio
+    async def test_active_shared_member_can_read_scan_telemetry(self, db_session):
+        from app.bot_routers.bot_indicator_logs_router import get_indicator_scan_telemetry
+
+        owner = User(email="telemetry-owner@example.com", hashed_password="x", is_active=True)
+        member = User(email="telemetry-member@example.com", hashed_password="x", is_active=True)
+        db_session.add_all([owner, member])
+        await db_session.flush()
+        account = Account(
+            user_id=owner.id, name="Telemetry Shared", type="cex",
+            exchange="coinbase", is_active=True, is_default=True,
+        )
+        db_session.add(account)
+        await db_session.flush()
+        db_session.add(AccountMembership(
+            account_id=account.id, user_id=member.id, role="shadow",
+            invited_by_user_id=owner.id, expires_at=None,
+        ))
+        bot = await _make_bot(db_session, owner, name="Shared Telemetry Bot")
+        bot.account_id = account.id
+        await db_session.flush()
+
+        result = await get_indicator_scan_telemetry(bot.id, db_session, member)
+
+        assert result is None
+
+    @pytest.mark.asyncio
+    async def test_expired_shared_member_cannot_read_scan_telemetry(self, db_session):
+        from app.bot_routers.bot_indicator_logs_router import get_indicator_scan_telemetry
+
+        owner = User(email="expired-owner@example.com", hashed_password="x", is_active=True)
+        member = User(email="expired-member@example.com", hashed_password="x", is_active=True)
+        db_session.add_all([owner, member])
+        await db_session.flush()
+        account = Account(
+            user_id=owner.id, name="Expired Telemetry", type="cex",
+            exchange="coinbase", is_active=True, is_default=True,
+        )
+        db_session.add(account)
+        await db_session.flush()
+        db_session.add(AccountMembership(
+            account_id=account.id, user_id=member.id, role="shadow",
+            invited_by_user_id=owner.id, expires_at=utcnow() - timedelta(minutes=1),
+        ))
+        bot = await _make_bot(db_session, owner, name="Expired Shared Bot")
+        bot.account_id = account.id
+        await db_session.flush()
+
+        with pytest.raises(HTTPException) as exc:
+            await get_indicator_scan_telemetry(bot.id, db_session, member)
 
         assert exc.value.status_code == 404
 

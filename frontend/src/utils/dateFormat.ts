@@ -27,6 +27,11 @@ export function formatDateTime(date: Date | string | number): string {
   })
 }
 
+export function parseUtcDate(date: string): number {
+  const normalized = date.endsWith('Z') || /[+-]\d{2}:\d{2}$/.test(date) ? date : `${date}Z`
+  return Date.parse(normalized)
+}
+
 /**
  * Format a date to show only date with timezone
  * (e.g., "11/16/2025 EST")

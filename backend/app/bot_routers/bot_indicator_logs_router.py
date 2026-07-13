@@ -39,7 +39,7 @@ async def get_indicator_scan_telemetry(
     ))
     if bot_result.scalar_one_or_none() is None:
         raise HTTPException(status_code=404, detail="Bot not found")
-    return get_bot_scan_telemetry(bot_id)
+    return await get_bot_scan_telemetry(bot_id)
 
 
 @router.get("/{bot_id}/indicator-logs", response_model=List[IndicatorLogResponse])

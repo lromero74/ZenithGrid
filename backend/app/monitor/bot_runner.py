@@ -68,11 +68,25 @@ class BotRunnerMixin:
 
             # Bull flag strategy uses a different processing flow
             if bot.strategy_type == "bull_flag":
+                await update_bot_scan_telemetry(
+                    bot.id,
+                    configured_pairs=len(bot.get_trading_pairs()),
+                    eligible_pairs=0,
+                    selected_pairs=0,
+                    completed_pairs=0,
+                    timed_out_pairs=0,
+                    error_pairs=0,
+                    not_completed_pairs=0,
+                    deferred_pairs=0,
+                    started_at=utcnow().isoformat(),
+                    finished_at=utcnow().isoformat(),
+                    unsupported_reason="Bull flag uses scanner coverage logs",
+                )
                 return await _process_bull_flag_bot(self, db, bot)
             # Get all trading pairs for this bot (supports multi-pair)
             trading_pairs = bot.get_trading_pairs()
             configured_pair_count = len(trading_pairs)
-            update_bot_scan_telemetry(
+            await update_bot_scan_telemetry(
                 bot.id,
                 configured_pairs=configured_pair_count,
                 eligible_pairs=0,
@@ -95,14 +109,14 @@ class BotRunnerMixin:
                 db, bot, trading_pairs, pairs_with_positions
             )
             if _early is not None:
-                update_bot_scan_telemetry(bot.id, finished_at=utcnow().isoformat())
+                await update_bot_scan_telemetry(bot.id, finished_at=utcnow().isoformat())
                 return _early
 
             eligible_pair_count = len(trading_pairs)
             trading_pairs = _apply_fair_pair_slice(
                 self, bot, trading_pairs, pairs_with_positions
             )
-            update_bot_scan_telemetry(
+            await update_bot_scan_telemetry(
                 bot.id,
                 eligible_pairs=eligible_pair_count,
                 selected_pairs=len(trading_pairs),
@@ -132,15 +146,16 @@ class BotRunnerMixin:
                     self, bot, trading_pairs, open_positions, skip_ai_analysis
                 )
 
-            result_values = result.values() if isinstance(result, dict) else []
+            top_level_error = str(result.get("error", "")) if isinstance(result, dict) else ""
+            result_values = result.values() if isinstance(result, dict) and not top_level_error else []
             pair_results = [value for value in result_values if isinstance(value, dict)]
             errors = [str(value.get("error", "")) for value in pair_results if value.get("error")]
             timed_out = sum("timed out" in error.lower() for error in errors)
-            update_bot_scan_telemetry(
+            await update_bot_scan_telemetry(
                 bot.id,
                 completed_pairs=max(0, len(pair_results) - len(errors)),
                 timed_out_pairs=timed_out,
-                error_pairs=max(0, len(errors) - timed_out),
+                error_pairs=max(0, len(errors) - timed_out) + (1 if top_level_error else 0),
                 not_completed_pairs=max(0, len(trading_pairs) - len(pair_results)),
                 finished_at=utcnow().isoformat(),
             )
@@ -148,7 +163,7 @@ class BotRunnerMixin:
 
         except Exception as e:
             logger.error(f"Error processing bot {bot.name}: {e}", exc_info=True)
-            update_bot_scan_telemetry(
+            await update_bot_scan_telemetry(
                 bot.id,
                 error_pairs=1,
                 finished_at=utcnow().isoformat(),
