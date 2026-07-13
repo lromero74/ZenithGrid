@@ -356,7 +356,9 @@ async def test_supervisor_uses_one_requirement_loader_and_repair_coordinator():
     pipeline.get_repair_fences = MagicMock(return_value={("BTC-USD", "ONE_MINUTE"): None})
     pipeline.apply_backfill = AsyncMock()
     requirement_loader = AsyncMock()
-    requirement_loader.load_requirements.return_value = requirements
+    subscription_index = MagicMock()
+    subscription_index.requirements = requirements
+    requirement_loader.load_subscription_index.return_value = subscription_index
     backfill = AsyncMock()
     backfill.backfill_requirements.return_value = RequirementBackfillResult(
         completed={}, deferred=(("BTC-USD", "ONE_MINUTE"),), errors={}, request_count=0,
@@ -385,7 +387,8 @@ async def test_supervisor_uses_one_requirement_loader_and_repair_coordinator():
         await asyncio.sleep(0.01)
     await supervisor.stop()
 
-    requirement_loader.load_requirements.assert_awaited_once_with(("BTC-USD", "ETH-USD"))
+    requirement_loader.load_subscription_index.assert_awaited_once_with(("BTC-USD", "ETH-USD"))
+    assert supervisor.subscription_index is subscription_index
     pipeline.configure_requirements.assert_called_once_with(requirements)
     backfill.backfill_requirements.assert_awaited_once()
     assert backfill.backfill_requirements.await_args.args == (requirements,)
@@ -404,7 +407,9 @@ async def test_supervisor_fails_closed_and_restarts_acceptance_window_when_telem
     pipeline.get_repair_requirements = MagicMock(return_value={})
     pipeline.get_repair_fences = MagicMock(return_value={})
     requirement_loader = AsyncMock()
-    requirement_loader.load_requirements.return_value = requirements
+    subscription_index = MagicMock()
+    subscription_index.requirements = requirements
+    requirement_loader.load_subscription_index.return_value = subscription_index
     backfill = AsyncMock()
     backfill.backfill_requirements.return_value = RequirementBackfillResult(
         completed={}, deferred=tuple(requirements), errors={}, request_count=0,

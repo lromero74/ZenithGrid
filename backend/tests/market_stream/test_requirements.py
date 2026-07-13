@@ -54,6 +54,10 @@ async def test_loader_merges_active_coinbase_bots_across_accounts_and_users(db_s
             user_id=users[1].id, account_id=accounts[2].id, name="Stopped", strategy_type="indicator_based",
             strategy_config={}, product_ids=["LTC-USD"], is_active=False,
         ),
+        Bot(
+            user_id=None, account_id=accounts[2].id, name="Missing User Scope", strategy_type="indicator_based",
+            strategy_config={}, product_ids=["ADA-USD"], is_active=True,
+        ),
     ]
     db_session.add_all(bots)
     await db_session.flush()
@@ -73,7 +77,8 @@ async def test_loader_merges_active_coinbase_bots_across_accounts_and_users(db_s
         stable_pair_predicate=lambda _pair: False,
     )
 
-    requirements = await loader.load_requirements({"BTC-USD", "ETH-USD", "SOL-USD", "DOGE-USD"})
+    index = await loader.load_subscription_index({"BTC-USD", "ETH-USD", "SOL-USD", "DOGE-USD", "ADA-USD"})
+    requirements = index.requirements
 
     assert requirements == {
         ("BTC-USD", "ONE_MINUTE"): bots[0].id,
@@ -87,6 +92,13 @@ async def test_loader_merges_active_coinbase_bots_across_accounts_and_users(db_s
         accounts[1].id,
         accounts[2].id,
     }
+    assert {
+        subscription.account_id
+        for subscription in index.subscriptions_for_close("BTC-USD", "ONE_MINUTE")
+    } == {accounts[0].id}
+    assert {
+        index.subscription_for_bot(bot.id).account_id for bot in bots[:3]
+    } == {accounts[0].id, accounts[1].id, accounts[2].id}
 
 
 @pytest.mark.asyncio
@@ -177,7 +189,8 @@ async def test_loader_restores_only_exact_account_open_position_pairs(db_session
         stable_pair_predicate=lambda pair: pair == "DELIST-USD",
     )
 
-    requirements = await loader.load_requirements({"BTC-USD", "DELIST-USD", "LEAK-USD"})
+    index = await loader.load_subscription_index({"BTC-USD", "DELIST-USD", "LEAK-USD"})
+    requirements = index.requirements
 
     assert requirements == {
         ("BTC-USD", "ONE_MINUTE"): 100,
@@ -185,3 +198,8 @@ async def test_loader_restores_only_exact_account_open_position_pairs(db_session
     }
     assert category_filter.await_args.kwargs["user_id"] == manager.id
     requirement_builder.assert_called_once_with(bot, ["BTC-USD", "DELIST-USD"])
+    subscription = index.subscription_for_bot(bot.id)
+    assert subscription.category_user_id == manager.id
+    assert subscription.account_id == account.id
+    assert subscription.open_position_product_ids == ("DELIST-USD",)
+    assert all(requirement[0] != "LEAK-USD" for requirement in subscription.requirements)

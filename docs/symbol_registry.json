@@ -1780,7 +1780,8 @@
       "StreamRequirementLoader": [
         "__init__",
         "_eligible_pairs",
-        "load_requirements"
+        "load_requirements",
+        "load_subscription_index"
       ]
     },
     "functions": []
@@ -1826,6 +1827,21 @@
     "functions": [
       "rollup_closed_candles"
     ]
+  },
+  "backend/app/market_stream/subscriptions.py": {
+    "classes": {
+      "BotStreamSubscription": [
+        "__post_init__"
+      ],
+      "StreamSubscriptionIndex": [
+        "__init__",
+        "requirements",
+        "subscription_for_bot",
+        "subscriptions",
+        "subscriptions_for_close"
+      ]
+    },
+    "functions": []
   },
   "backend/app/market_stream/supervisor.py": {
     "classes": {

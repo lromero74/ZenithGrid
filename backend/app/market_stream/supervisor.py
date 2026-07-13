@@ -24,6 +24,7 @@ from app.market_stream.gap_repair import BoundedCandleBackfill
 from app.market_stream.parity import CandleParityService
 from app.market_stream.pipeline import StreamCandlePipeline
 from app.market_stream.requirements import StreamRequirementLoader
+from app.market_stream.subscriptions import StreamSubscriptionIndex
 
 
 logger = logging.getLogger(__name__)
@@ -60,6 +61,7 @@ class CoinbaseStreamSupervisor:
             allowed_lateness_seconds=config.allowed_lateness_seconds,
         )
         self.requirement_loader = requirement_loader
+        self.subscription_index = StreamSubscriptionIndex(())
         self.backfill = backfill
         self.parity_service = parity_service
         self.acceptance_tracker = acceptance_tracker
@@ -85,7 +87,8 @@ class CoinbaseStreamSupervisor:
         if not products:
             raise RuntimeError("Coinbase stream has no eligible public products")
         if self.requirement_loader is not None:
-            requirements = await self.requirement_loader.load_requirements(products)
+            self.subscription_index = await self.requirement_loader.load_subscription_index(products)
+            requirements = self.subscription_index.requirements
             if not requirements:
                 raise RuntimeError("Coinbase stream has no active supported bot candle requirements")
             self._requirements = self.candle_pipeline.configure_requirements(requirements)
