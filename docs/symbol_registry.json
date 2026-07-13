@@ -1716,7 +1716,6 @@
   "backend/app/monitor/pair_filters.py": {
     "classes": {},
     "functions": [
-      "filter_pairs_by_allowed_categories",
       "get_available_trading_products"
     ]
   },
@@ -2919,6 +2918,12 @@
       "handle_game_message",
       "handle_player_disconnect",
       "prune_game_rate_timestamps"
+    ]
+  },
+  "backend/app/services/coin_category_filter.py": {
+    "classes": {},
+    "functions": [
+      "filter_pairs_by_allowed_categories"
     ]
   },
   "backend/app/services/coin_review_service.py": {

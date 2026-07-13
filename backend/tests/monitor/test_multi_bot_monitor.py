@@ -248,7 +248,7 @@ class TestPairSlicing:
             bot_id=47,
             trading_pairs=pairs,
             pairs_with_positions=set(),
-            max_new_pairs=1,
+            max_new_pairs=2,
             priority_pairs=priority,
         )
 
@@ -256,16 +256,41 @@ class TestPairSlicing:
             bot_id=47,
             trading_pairs=pairs,
             pairs_with_positions=set(),
-            max_new_pairs=1,
+            max_new_pairs=2,
             priority_pairs=first_meta["priority_pairs_remaining"],
         )
 
-        assert first == ["COIN4-USD"]
+        assert first == ["COIN4-USD", "COIN0-USD"]
         assert first_meta["priority_pairs_processed"] == 1
         assert first_meta["priority_pairs_remaining"] == ["COIN5-USD"]
-        assert second == ["COIN5-USD"]
+        assert second == ["COIN5-USD", "COIN1-USD"]
         assert second_meta["priority_pairs_processed"] == 1
         assert second_meta["priority_pairs_remaining"] == []
+
+    def test_repeated_timeout_backlog_cannot_starve_single_pair_slice(self):
+        monitor = MultiBotMonitor()
+        pairs = ["RETRY-USD", "NORMAL-USD"]
+
+        first, first_meta = monitor._slice_new_entry_pairs(
+            bot_id=47,
+            trading_pairs=pairs,
+            pairs_with_positions=set(),
+            max_new_pairs=1,
+            priority_pairs=["RETRY-USD"],
+        )
+        second, second_meta = monitor._slice_new_entry_pairs(
+            bot_id=47,
+            trading_pairs=pairs,
+            pairs_with_positions=set(),
+            max_new_pairs=1,
+            priority_pairs=["RETRY-USD"],
+        )
+
+        assert first == ["RETRY-USD"]
+        assert first_meta["priority_pairs_processed"] == 1
+        assert second == ["NORMAL-USD"]
+        assert second_meta["priority_pairs_processed"] == 0
+        assert second_meta["priority_pairs_remaining"] == ["RETRY-USD"]
 
     def test_slice_new_entry_pairs_discards_stale_timed_out_pairs(self):
         monitor = MultiBotMonitor()

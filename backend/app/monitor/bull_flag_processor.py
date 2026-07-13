@@ -385,7 +385,7 @@ async def _scan_bull_flag_pairs(monitor, db: AsyncSession, bot: Bot, results) ->
     results["scanned"] = len(opportunities)
     results["opportunities"] = len([o for o in opportunities if o.get("pattern")])
 
-    from app.monitor.pair_filters import filter_pairs_by_allowed_categories
+    from app.services.coin_category_filter import filter_pairs_by_allowed_categories
 
     allowed_categories = (
         (bot.strategy_config or {}).get("allowed_categories")
