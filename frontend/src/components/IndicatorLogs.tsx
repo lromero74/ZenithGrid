@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { botsApi } from '../services/api'
 import { BarChart2, Check, X, Clock, Target, TrendingUp, TrendingDown, Minus } from 'lucide-react'
-import { formatDateTime } from '../utils/dateFormat'
+import { formatDateTime, parseUtcDate } from '../utils/dateFormat'
 import { formatConditionTimeframe } from '../utils/indicatorConditions'
 
 interface IndicatorLogsProps {
@@ -50,6 +50,12 @@ function IndicatorLogs({ botId, isOpen, onClose }: IndicatorLogsProps) {
     enabled: isOpen,
     refetchInterval: isOpen ? 10000 : false,
   })
+  const { data: telemetry } = useQuery({
+    queryKey: ['indicator-scan-telemetry', botId],
+    queryFn: () => botsApi.getScanTelemetry(botId),
+    enabled: isOpen,
+    refetchInterval: isOpen ? 10000 : false,
+  })
 
   useEffect(() => {
     if (isOpen) {
@@ -82,6 +88,14 @@ function IndicatorLogs({ botId, isOpen, onClose }: IndicatorLogsProps) {
   // Calculate stats for display
   const totalMet = logs.filter((log: IndicatorLog) => log.conditions_met).length
   const totalNotMet = logs.filter((log: IndicatorLog) => !log.conditions_met).length
+  const retainedLatestPass = telemetry
+    ? logs.filter((log: IndicatorLog) => {
+        const timestamp = parseUtcDate(log.timestamp)
+        const started = parseUtcDate(telemetry.started_at)
+        const finished = telemetry.finished_at ? parseUtcDate(telemetry.finished_at) : Date.now()
+        return timestamp >= started && timestamp <= finished
+      }).length
+    : 0
 
   const getPhaseLabel = (phase: string) => {
     switch (phase) {
@@ -192,6 +206,42 @@ function IndicatorLogs({ botId, isOpen, onClose }: IndicatorLogsProps) {
         </div>
 
         {/* Filters */}
+        {telemetry && (
+          <div className="p-3 sm:p-4 border-b border-slate-700 bg-slate-900/70">
+            <div className="flex items-center justify-between gap-3 mb-3">
+              <div>
+                <h3 className="text-sm font-semibold text-slate-100">Latest monitor pass</h3>
+                <p className="text-xs text-slate-400">
+                  {telemetry.finished_at ? formatDateTime(telemetry.finished_at) : 'Currently running'}
+                </p>
+              </div>
+              <span className="text-xs text-slate-400">
+                {telemetry.configured_pairs} configured
+              </span>
+            </div>
+            <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
+              {[
+                ['Eligible', telemetry.eligible_pairs],
+                ['Selected', telemetry.selected_pairs],
+                ['Completed', telemetry.completed_pairs],
+                ['Timed out', telemetry.timed_out_pairs],
+                ['Errors', telemetry.error_pairs],
+                ['Not completed', telemetry.not_completed_pairs],
+                ['Deferred', telemetry.deferred_pairs],
+                ['Saved details', retainedLatestPass],
+              ].map(([label, value]) => (
+                <div key={label} className="rounded-md border border-slate-700 bg-slate-800 px-2 py-2 text-center">
+                  <div className="text-lg font-semibold text-slate-100">{value}</div>
+                  <div className="text-[11px] text-slate-400">{label}</div>
+                </div>
+              ))}
+            </div>
+            <p className="mt-3 text-xs text-amber-300/90">
+              Routine no-signal evaluations are not stored below. Saved logs are diagnostic details, not the total scan count.
+            </p>
+          </div>
+        )}
+
         <div className="p-3 sm:p-4 border-b border-slate-700 bg-slate-800/50">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2 sm:gap-4">
@@ -241,7 +291,7 @@ function IndicatorLogs({ botId, isOpen, onClose }: IndicatorLogsProps) {
           ) : filteredLogs.length === 0 ? (
             <div className="text-center text-slate-400 py-8">
               {filterPhase === 'all' && filterResult === 'all'
-                ? 'No indicator logs yet. Logs will appear as the bot evaluates conditions.'
+                ? 'No retained indicator details yet. Check the latest monitor pass above for actual scan activity.'
                 : 'No matching logs found with current filters.'}
             </div>
           ) : (
