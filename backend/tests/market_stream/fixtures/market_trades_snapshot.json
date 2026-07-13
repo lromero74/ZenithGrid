@@ -1,0 +1,21 @@
+{
+  "channel": "market_trades",
+  "client_id": "",
+  "timestamp": "2026-07-12T12:00:00.250000Z",
+  "sequence_num": 101,
+  "events": [
+    {
+      "type": "snapshot",
+      "trades": [
+        {
+          "trade_id": "9001",
+          "product_id": "BTC-USD",
+          "price": "120000.25",
+          "size": "0.001",
+          "side": "BUY",
+          "time": "2026-07-12T12:00:00.100000Z"
+        }
+      ]
+    }
+  ]
+}

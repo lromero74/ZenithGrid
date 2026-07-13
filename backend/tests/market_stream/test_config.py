@@ -1,0 +1,79 @@
+import pytest
+from pydantic import ValidationError
+from types import SimpleNamespace
+
+from app.market_stream.config import StreamMarketDataConfig
+
+
+def test_stream_config_is_disabled_and_shadow_only_by_default():
+    config = StreamMarketDataConfig()
+
+    assert config.enabled is False
+    assert config.shadow_mode is True
+    assert config.canary_bot_ids == ()
+
+
+def test_execution_mode_requires_explicit_canary_allowlist():
+    with pytest.raises(ValidationError, match="canary"):
+        StreamMarketDataConfig(enabled=True, shadow_mode=False)
+
+
+def test_execution_mode_accepts_positive_canary_bot_ids():
+    config = StreamMarketDataConfig(
+        enabled=True,
+        shadow_mode=False,
+        canary_bot_ids=(41, 42),
+    )
+
+    assert config.canary_bot_ids == (41, 42)
+
+
+@pytest.mark.parametrize("value", [0, -1])
+def test_canary_bot_ids_must_be_positive(value):
+    with pytest.raises(ValidationError):
+        StreamMarketDataConfig(canary_bot_ids=(value,))
+
+
+def test_stream_config_maps_all_application_settings():
+    settings = SimpleNamespace(
+        stream_market_data_enabled=True,
+        stream_shadow_mode=False,
+        stream_connection_shards=4,
+        stream_subscribe_chunk_size=25,
+        stream_subscribe_delay_seconds=0.5,
+        stream_stale_after_seconds=15,
+        stream_reconnect_max_seconds=90,
+        stream_parity_sample_size=12,
+        get_stream_canary_bot_ids=lambda: [41, 42],
+    )
+
+    config = StreamMarketDataConfig.from_settings(settings)
+
+    assert config.model_dump() == {
+        "enabled": True,
+        "shadow_mode": False,
+        "connection_shards": 4,
+        "subscribe_chunk_size": 25,
+        "subscribe_delay_seconds": 0.5,
+        "stale_after_seconds": 15,
+        "reconnect_max_seconds": 90,
+        "parity_sample_size": 12,
+        "canary_bot_ids": (41, 42),
+    }
+
+
+def test_stream_config_rejects_unsafe_connection_limit_from_settings():
+    settings = SimpleNamespace(
+        stream_market_data_enabled=False,
+        stream_shadow_mode=True,
+        stream_connection_shards=0,
+        stream_subscribe_chunk_size=50,
+        stream_subscribe_delay_seconds=0.25,
+        stream_stale_after_seconds=10,
+        stream_reconnect_max_seconds=60,
+        stream_parity_sample_size=20,
+        get_stream_canary_bot_ids=lambda: [],
+    )
+
+    with pytest.raises(ValidationError, match="connection_shards"):
+        StreamMarketDataConfig.from_settings(settings)

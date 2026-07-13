@@ -268,6 +268,55 @@ history persistence remains a separate bounded concern.
 Implementation must be incremental. Every phase is independently deployable and
 disabled by default until its validation gate passes.
 
+### Implementation Checklist and Handoff Log
+
+Update this checklist in every implementation commit. Do not mark a phase complete
+until its tests and stated acceptance gates pass. Add dated notes beneath the checklist
+when work is partial or a decision changes.
+
+- [x] Phase 0 - Contracts, fixtures, and feature flags
+  - [x] Typed trade, ticker, candle, health, and configuration contracts
+  - [x] Disabled-by-default settings and execution/canary safety validation
+  - [x] Recorded Coinbase protocol fixtures
+  - [x] Phase 0 unit tests, lint, import check, symbol registry, architecture docs
+- [ ] Phase 1 - WebSocket supervisor in shadow mode
+  - [ ] Protocol parser and unknown-message handling
+  - [ ] Deterministic connection sharding and subscription pacing
+  - [ ] Heartbeat, reconnect/backoff, lifecycle, and Redis health
+  - [ ] Trader-role/leader ownership integration; no strategy/execution calls
+- [ ] Phase 2 - Canonical 1m candle builder and rollups
+  - [ ] Trade deduplication, UTC buckets, allowed lateness, closed-candle publication
+  - [ ] Existing aggregation helper parity for all supported timeframes
+  - [ ] Startup backfill, gap repair, health states, Redis checkpoints
+- [ ] Phase 3 - Bounded REST parity service
+  - [ ] Sampling budget and publication-lag handling
+  - [ ] OHLCV tolerances, divergence quarantine, rolling metrics
+  - [ ] Seven-day production shadow-ingestion acceptance run
+- [ ] Phase 4 - Bot subscription index and shadow evaluator
+  - [ ] Incremental/reconciled bot subscription index
+  - [ ] Closed multi-timeframe evaluation semantics
+  - [ ] Restart-safe prior state and bounded shadow-result comparison
+  - [ ] Same-user second-account and different-user isolation tests
+- [ ] Phase 5 - Canary execution owner
+  - [ ] Authoritative engine configuration and bot allowlist
+  - [ ] REST/stream ownership fence and decision idempotency
+  - [ ] Stopped bot, paper bot, then explicitly approved real canary
+- [ ] Phase 6 - UI and operational observability
+  - [ ] Stream health/admin endpoint, metrics, alerts, per-bot engine/coverage UI
+- [ ] Phase 7 - REST monitor reduction
+  - [ ] Remove stream-owned new-entry pairs from normal REST slices
+  - [ ] Preserve REST repair/fallback and rehearse global rollback
+
+**Handoff status (2026-07-12):** Phase 0 is complete on branch
+`prp/coinbase-streaming-market-data`; Phase 1 has not started. The focused Phase 0,
+application-settings, symbol-registry, and import-graph suite passes (44 tests), as do
+flake8, `npx tsc --noEmit`, symbol-registry verification, and `git diff --check`.
+The full backend suite was also started from the final tree, but its terminal session
+dropped the final captured summary after the process exited, so this checkpoint does
+not claim a full-suite result. No stream lifecycle, network connection, strategy call,
+or execution-path integration exists yet; production behavior and REST request volume
+remain unchanged.
+
 ### Phase 0 - Contracts, fixtures, and feature flags
 
 **Create**

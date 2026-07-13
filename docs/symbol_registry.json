@@ -650,10 +650,12 @@
       "Settings": [
         "convert_newlines",
         "get_cors_origins_list",
+        "get_stream_canary_bot_ids",
         "is_postgres",
         "parse_cors_origins",
         "require_non_default_secret_in_production",
-        "validate_process_role"
+        "validate_process_role",
+        "validate_stream_execution_gate"
       ]
     },
     "functions": []
@@ -1545,6 +1547,32 @@
       "unhandled_exception_handler",
       "websocket_endpoint"
     ]
+  },
+  "backend/app/market_stream/config.py": {
+    "classes": {
+      "StreamMarketDataConfig": [
+        "from_settings",
+        "validate_execution_gate"
+      ]
+    },
+    "functions": []
+  },
+  "backend/app/market_stream/models.py": {
+    "classes": {
+      "ClosedCandle": [
+        "__post_init__"
+      ],
+      "ProductStreamHealth": [
+        "__post_init__"
+      ],
+      "TickerEvent": [
+        "__post_init__"
+      ],
+      "TradeEvent": [
+        "__post_init__"
+      ]
+    },
+    "functions": []
   },
   "backend/app/middleware/datetime_timezone.py": {
     "classes": {
