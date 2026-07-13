@@ -1,12 +1,18 @@
 """Strict parsing for Coinbase Advanced Trade market-data messages."""
 
 import json
+import re
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from app.market_stream.models import ProductStatusEvent, TickerEvent, TradeEvent
+
+
+_GO_HEARTBEAT_TIME = re.compile(
+    r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d{1,9})? \+0000 UTC(?: m=\+\d+(?:\.\d+)?)?$"
+)
 
 
 class ProtocolParseError(ValueError):
@@ -20,6 +26,7 @@ class ParsedProtocolMessage:
     trades: tuple[TradeEvent, ...] = ()
     tickers: tuple[TickerEvent, ...] = ()
     statuses: tuple[ProductStatusEvent, ...] = ()
+    subscriptions: tuple[tuple[str, tuple[str, ...]], ...] = ()
     heartbeat: bool = False
     unknown: bool = False
 
@@ -38,6 +45,17 @@ def _parse_decimal(value: Any) -> Decimal:
     if not parsed.is_finite():
         raise ValueError("numeric value must be finite")
     return parsed
+
+
+def _validate_heartbeat_time(value: Any) -> None:
+    try:
+        _parse_timestamp(value)
+        return
+    except ValueError:
+        pass
+    if not isinstance(value, str) or not _GO_HEARTBEAT_TIME.fullmatch(value):
+        raise ValueError("heartbeat current_time is invalid")
+    datetime.strptime(value[:19], "%Y-%m-%d %H:%M:%S")
 
 
 def _parse_trades(payload: dict[str, Any], sequence_num: int | None) -> tuple[TradeEvent, ...]:
@@ -98,6 +116,23 @@ def _parse_statuses(payload: dict[str, Any], event_time: datetime) -> tuple[Prod
     return tuple(statuses)
 
 
+def _parse_subscriptions(payload: dict[str, Any]) -> tuple[tuple[str, tuple[str, ...]], ...]:
+    subscriptions: dict[str, set[str]] = {}
+    for event in payload["events"]:
+        if not isinstance(event, dict) or not isinstance(event.get("subscriptions"), dict):
+            raise ValueError("subscriptions event must contain a channel mapping")
+        for channel, products in event["subscriptions"].items():
+            if not isinstance(channel, str) or not channel or not isinstance(products, list):
+                raise ValueError("subscription channels and product lists are invalid")
+            if any(not isinstance(product, str) or not product for product in products):
+                raise ValueError("subscription product IDs must be non-empty strings")
+            subscriptions.setdefault(channel, set()).update(products)
+    return tuple(
+        (channel, tuple(sorted(products)))
+        for channel, products in sorted(subscriptions.items())
+    )
+
+
 def parse_coinbase_message(raw_message: str) -> ParsedProtocolMessage:
     """Parse one public market-data message without allowing partial records."""
     channel = "unknown"
@@ -128,8 +163,14 @@ def parse_coinbase_message(raw_message: str) -> ParsedProtocolMessage:
             if any(not isinstance(event, dict) or "current_time" not in event for event in events):
                 raise ValueError("heartbeat events must contain current_time")
             for event in events:
-                _parse_timestamp(event["current_time"])
+                _validate_heartbeat_time(event["current_time"])
             return ParsedProtocolMessage(channel, sequence_num, heartbeat=True)
+        if channel == "subscriptions":
+            return ParsedProtocolMessage(
+                channel,
+                sequence_num,
+                subscriptions=_parse_subscriptions(payload),
+            )
         return ParsedProtocolMessage(channel, sequence_num, unknown=True)
     except (InvalidOperation, KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
         raise ProtocolParseError(f"invalid Coinbase {channel} message: {exc}") from exc

@@ -296,6 +296,7 @@ when work is partial or a decision changes.
 - [ ] Phase 3 - Bounded REST parity service
   - [x] Sampling budget and publication-lag handling
   - [x] OHLCV tolerances, divergence quarantine, rolling metrics
+  - [x] Durable acceptance telemetry and fail-closed gate checker
   - [ ] Seven-day production shadow-ingestion acceptance run
 - [ ] Phase 4 - Bot subscription index and shadow evaluator
   - [ ] Incremental/reconciled bot subscription index
@@ -331,15 +332,15 @@ request was in flight. Reconnect/startup partial buckets are quarantined and onl
 series whose close was genuinely missed. Late events conservatively degrade every dependent
 series for authoritative repair.
 
-One supervisor-owned coordinator caps each repair run at its reserved 10 requests with concurrency two,
-rotates deferred series, retries errors or incomplete depth with exponential per-series
-backoff, and also backs off successful but unchanged thin-market responses. Repair-loop
-failures cannot terminate WebSocket ingestion. Compact Redis checkpoints remain bounded and
-contain no account state. The stream is still disabled by default and shadow-only: no
-strategy evaluation, signals, orders, extra normal-monitor REST traffic, or fair-slice
-reduction exists yet. Standing requirements are intentionally loaded once at startup in
-Phase 2; Phase 4 must implement incremental updates plus periodic DB reconciliation before
-the stream evaluator can own decisions.
+One supervisor-owned coordinator caps each repair run at its reserved 10 requests with
+concurrency two, rotates deferred series, retries errors or incomplete depth with
+exponential per-series backoff, and also backs off successful but unchanged thin-market
+responses. Repair-loop failures cannot terminate WebSocket ingestion. Compact Redis
+checkpoints remain bounded and contain no account state. The stream is still disabled by
+default and shadow-only: no strategy evaluation, signals, orders, extra normal-monitor
+REST traffic, or fair-slice reduction exists yet. Standing requirements are intentionally
+loaded once at startup in Phase 2; Phase 4 must implement incremental updates plus periodic
+DB reconciliation before the stream evaluator can own decisions.
 
 Phase 3 code now queues only the latest closed candle for each public product/timeframe,
 preserves stable round-robin order, and spends at most `STREAM_PARITY_SAMPLE_SIZE` public
@@ -362,6 +363,47 @@ capacity becomes available instead of latching permanently. The entire parity ta
 exception-contained. The seven-day
 production shadow-ingestion acceptance run is not complete, so Phase 3 remains unchecked
 and no stream evaluator/canary may be enabled.
+
+Phase 3 acceptance evidence now publishes to `zenith:market-stream:acceptance` with a
+15-day TTL and restores only when the exact configured series set matches and the prior
+observation is no more than 30 seconds old. A longer observation outage, requirement-set
+change, missing key, or malformed snapshot starts a new seven-day window. Every configured
+one-minute series contributes one expected close per full UTC minute; partial startup
+buckets are excluded. Emitted closes count as on-time only at `<= 2s`, and current
+WARMING/STALE/GAP repair requirements track a documented 300-second repair SLA. Any
+over-SLA incident remains a failed gate for the rest of that seven-day window even after
+the series heals; active and cumulative breach counts remain distinct. Snapshots publish
+at least every 20 seconds under the five-second maximum health-loop interval so the
+30-second freshness check is continuously satisfiable. State is bounded at 5,000 series
+and 25,000 pending publications; overflow is visible and conservatively becomes missing
+availability.
+
+Subscription coverage is not credited when the client merely sends a request. A product
+is confirmed only when Coinbase's `subscriptions` control envelope acknowledges it under
+`market_trades`, or when a valid `market_trades` event provides equivalent evidence on the
+requested shard. Coinbase sequence numbers are connection-global in observed public
+traffic, including `subscriptions` control messages, so every valid envelope advances one
+per-shard high-water mark. A forward gap conservatively marks every configured timeframe
+for every requested product on that shard as GAP and enters bounded repair; reconnect
+clears only the old connection's sequence high-water mark. Health also exposes
+requested/confirmed coverage,
+raw bytes, sequence gaps, out-of-order messages, heartbeats, reconnects, and shards. The
+protocol parser accepts Coinbase's documented Go-style heartbeat `current_time` while
+keeping envelope/trade/ticker/status timestamps strict ISO timestamps.
+
+After a tagged Phases 0-3 release is deployed and shadow ingestion is enabled, inspect the
+machine-readable gate without changing runtime state:
+
+```bash
+ssh zenithgrid-ls 'cd ~/ZenithGrid && \
+  backend/venv/bin/python3 scripts/check_stream_acceptance.py --json'
+```
+
+After separately reviewing CPU, RSS, socket bandwidth, and Redis usage against the agreed
+Lightsail budgets, rerun with `--resource-budget-reviewed`. The command exits nonzero until
+all automated gates and that explicit review pass. As of 2026-07-12, production remains on
+`v3.34.0`, shadow streaming is disabled, and the health/parity/acceptance Redis keys are
+absent; the seven-day clock has therefore not started.
 
 ### Phase 0 - Contracts, fixtures, and feature flags
 
@@ -530,9 +572,16 @@ Acceptance before Phase 4:
 - at least seven continuous production days in shadow mode;
 - >= 99.9% one-minute candle availability for online/liquid eligible products;
 - >= 99.9% closed-candle events emitted within two seconds of configured close;
-- no unresolved sequence/time gaps older than the repair SLA;
+- no sequence/time gap exceeds the repair SLA during the acceptance window;
 - parity meets the agreed threshold across sampled products/timeframes;
 - memory, CPU, socket bandwidth, and Redis usage remain within production budgets.
+
+The automated portion is evaluated by `scripts/check_stream_acceptance.py`. It requires
+fresh health (30s), acceptance (30s), and parity (180s) snapshots; shadow mode; a fresh
+heartbeat; every shard connected; 100% `market_trades`-confirmed intended products; all
+four seven-day/availability/latency/repair gates; >=99.9% comparable REST parity; zero
+parity quarantine; and available parity cardinality. Resource-budget approval remains an
+explicit manual input and cannot be inferred from a stale or partial snapshot.
 
 ### Phase 4 - Bot subscription index and shadow evaluator
 
@@ -840,6 +889,10 @@ The canonical deploy remains:
 ```bash
 deployment/ship-lightsail.sh vX.Y.Z --backend
 ```
+
+The Phase 3 acceptance clock starts only after the tagged release is deployed with
+`STREAM_MARKET_DATA_ENABLED=true` and `STREAM_SHADOW_MODE=true`. Do not mark Phase 3 or
+start Phase 4 from a development/local telemetry run.
 
 Do not start the fedora warm standby. Do not start a second trader or modify/bypass the
 trading-leader key.

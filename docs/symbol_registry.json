@@ -1548,6 +1548,37 @@
       "websocket_endpoint"
     ]
   },
+  "backend/app/market_stream/acceptance.py": {
+    "classes": {
+      "StreamAcceptanceTracker": [
+        "__init__",
+        "_audit_closed_buckets",
+        "_reset_window",
+        "_restore_active_breaches",
+        "_restore_counters",
+        "_restore_gaps",
+        "_restore_state",
+        "_update_repair_breaches",
+        "configure_series",
+        "observe",
+        "publish",
+        "record_candles",
+        "restore_snapshot",
+        "snapshot"
+      ]
+    },
+    "functions": [
+      "_deserialize_series",
+      "_is_fresh",
+      "_next_full_bucket",
+      "_parity_match_pct",
+      "_parse_aware",
+      "_ratio_pct",
+      "_require_aware",
+      "_serialize_series",
+      "assess_acceptance"
+    ]
+  },
   "backend/app/market_stream/candle_builder.py": {
     "classes": {
       "OneMinuteCandleBuilder": [
@@ -1604,9 +1635,11 @@
     "functions": [
       "_parse_decimal",
       "_parse_statuses",
+      "_parse_subscriptions",
       "_parse_tickers",
       "_parse_timestamp",
       "_parse_trades",
+      "_validate_heartbeat_time",
       "parse_coinbase_message"
     ]
   },
@@ -1647,12 +1680,15 @@
     "classes": {
       "StreamHealthTracker": [
         "__init__",
+        "_record_sequence",
         "publish",
         "record_connected",
         "record_disconnected",
         "record_message",
         "record_parse_failure",
+        "record_raw_message",
         "record_reconnect",
+        "record_subscription_requested",
         "register_products",
         "snapshot"
       ]
@@ -1726,6 +1762,7 @@
         "configure_requirements",
         "get_repair_fences",
         "get_repair_requirements",
+        "mark_products_gap",
         "process_trades",
         "quarantine_products",
         "restore"
