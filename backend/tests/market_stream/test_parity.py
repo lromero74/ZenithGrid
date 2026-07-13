@@ -135,6 +135,24 @@ async def test_missing_reference_inside_publication_grace_is_retried_not_diverge
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("loader_result", [None, RuntimeError("REST unavailable")])
+async def test_deferred_or_failed_reference_does_not_refresh_comparison_progress(loader_result):
+    loader = AsyncMock(
+        side_effect=loader_result if isinstance(loader_result, Exception) else None,
+        return_value=loader_result if loader_result is None else None,
+    )
+    service = CandleParityService(
+        reference_loader=loader,
+        publication_lag_seconds=30,
+    )
+    service.enqueue_candles((_candle(60),))
+
+    await service.run_ready(now=datetime.fromtimestamp(125, tz=timezone.utc))
+
+    assert service.snapshot()["last_comparison_at"] is None
+
+
+@pytest.mark.asyncio
 async def test_persistent_divergence_quarantines_and_three_matches_recover():
     references = [
         _candle(start, close="101") for start in (60, 120, 180)
@@ -198,6 +216,7 @@ async def test_snapshot_and_publish_keep_bounded_rolling_series_metrics():
     series = snapshot["series"]["BTC-USD|ONE_MINUTE"]
     assert series["sample_count"] == 2
     assert series["match_rate"] == 1.0
+    assert snapshot["last_comparison_at"] == datetime.fromtimestamp(245, tz=timezone.utc).isoformat()
     redis.set.assert_awaited_once()
     assert redis.set.await_args.kwargs["ex"] == 180
 

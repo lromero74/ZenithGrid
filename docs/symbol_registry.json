@@ -1557,17 +1557,20 @@
         "_restore_active_breaches",
         "_restore_counters",
         "_restore_gaps",
+        "_restore_pending_latency",
         "_restore_state",
         "_update_repair_breaches",
         "configure_series",
         "observe",
         "publish",
         "record_candles",
+        "record_trades",
         "restore_snapshot",
         "snapshot"
       ]
     },
     "functions": [
+      "_deserialize_bucket",
       "_deserialize_series",
       "_is_fresh",
       "_next_full_bucket",
@@ -1575,6 +1578,7 @@
       "_parse_aware",
       "_ratio_pct",
       "_require_aware",
+      "_serialize_bucket",
       "_serialize_series",
       "assess_acceptance"
     ]
@@ -1603,7 +1607,6 @@
       "CandleStore": [
         "__init__",
         "_capacity",
-        "_refresh_gap",
         "_trim",
         "_validate_candle",
         "_validated_time",
@@ -1760,8 +1763,10 @@
         "apply_parity_quarantine",
         "begin_observation",
         "configure_requirements",
+        "get_gap_requirements",
         "get_repair_fences",
         "get_repair_requirements",
+        "get_warming_requirements",
         "mark_products_gap",
         "process_trades",
         "quarantine_products",
@@ -1829,6 +1834,7 @@
         "_log_repair_result",
         "_observe_task",
         "_publish_health",
+        "_publish_parity",
         "_repair_candles",
         "_run",
         "_run_parity",

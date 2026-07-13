@@ -3,7 +3,7 @@
 from decimal import Decimal
 
 from app.market_stream.models import ClosedCandle
-from app.utils.candle_utils import TIMEFRAME_MAP, aggregate_candles
+from app.utils.candle_utils import TIMEFRAME_MAP, aggregate_candles, fill_candle_gaps
 
 
 SUPPORTED_STREAM_TIMEFRAMES = tuple(TIMEFRAME_MAP)
@@ -12,6 +12,9 @@ SUPPORTED_STREAM_TIMEFRAMES = tuple(TIMEFRAME_MAP)
 def rollup_closed_candles(
     one_minute_candles: list[ClosedCandle] | tuple[ClosedCandle, ...],
     timeframe: str,
+    *,
+    source_start: int | None = None,
+    source_end: int | None = None,
 ) -> tuple[ClosedCandle, ...]:
     if timeframe not in TIMEFRAME_MAP:
         raise ValueError(f"unsupported candle timeframe: {timeframe}")
@@ -33,6 +36,15 @@ def rollup_closed_candles(
         raise ValueError("rollup target must be a larger multiple of the source timeframe")
 
     factor = TIMEFRAME_MAP[timeframe] // source_interval
+    if (source_start is None) != (source_end is None):
+        raise ValueError("rollup source bounds must be provided together")
+    if source_start is not None and (
+        source_start < 0
+        or source_end <= source_start
+        or source_start % TIMEFRAME_MAP[timeframe]
+        or source_end % TIMEFRAME_MAP[timeframe]
+    ):
+        raise ValueError("rollup source bounds must contain complete UTC-aligned target windows")
     source = [
         {
             "start": candle.start,
@@ -43,8 +55,36 @@ def rollup_closed_candles(
             "volume": candle.volume,
             "trade_count": candle.trade_count,
         }
-        for candle in one_minute_candles
+        for candle in sorted(one_minute_candles, key=lambda item: item.start)
     ]
+    if source_start is not None:
+        if source[0]["start"] < source_start or source[-1]["start"] >= source_end:
+            raise ValueError("rollup candles must stay within the authoritative source bounds")
+        if source[0]["start"] > source_start:
+            opening_price = source[0]["open"]
+            source.insert(0, {
+                "start": source_start,
+                "open": opening_price,
+                "high": opening_price,
+                "low": opening_price,
+                "close": opening_price,
+                "volume": 0,
+                "trade_count": 0,
+            })
+        final_start = source_end - source_interval
+        if source[-1]["start"] < final_start:
+            closing_price = source[-1]["close"]
+            source.append({
+                "start": final_start,
+                "open": closing_price,
+                "high": closing_price,
+                "low": closing_price,
+                "close": closing_price,
+                "volume": 0,
+                "trade_count": 0,
+            })
+    span = ((source[-1]["start"] - source[0]["start"]) // source_interval) + 1
+    source = fill_candle_gaps(source, source_interval, max_candles=max(len(source), span))
     aggregated = aggregate_candles(
         source,
         factor,

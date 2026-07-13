@@ -11,7 +11,7 @@ class StreamMarketDataConfig(BaseModel):
     connection_shards: int = Field(default=6, ge=1, le=32)
     subscribe_chunk_size: int = Field(default=50, ge=1, le=250)
     subscribe_delay_seconds: float = Field(default=0.25, ge=0.125, le=10)
-    allowed_lateness_seconds: float = Field(default=2, ge=0, le=30)
+    allowed_lateness_seconds: float = Field(default=1, ge=0, le=30)
     repair_interval_seconds: int = Field(default=60, ge=1, le=300)
     stale_after_seconds: int = Field(default=10, ge=2, le=300)
     reconnect_max_seconds: int = Field(default=60, ge=5, le=600)

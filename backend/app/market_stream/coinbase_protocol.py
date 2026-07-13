@@ -63,6 +63,9 @@ def _parse_trades(payload: dict[str, Any], sequence_num: int | None) -> tuple[Tr
     for event in payload["events"]:
         if not isinstance(event, dict) or not isinstance(event.get("trades"), list):
             raise ValueError("market_trades event must contain a trade list")
+        event_type = event.get("type")
+        if event_type not in {"snapshot", "update"}:
+            raise ValueError("market_trades event type must be snapshot or update")
         for trade in event.get("trades", []):
             if not isinstance(trade, dict):
                 raise ValueError("market_trades records must be objects")
@@ -74,6 +77,7 @@ def _parse_trades(payload: dict[str, Any], sequence_num: int | None) -> tuple[Tr
                 side=trade["side"],
                 event_time=_parse_timestamp(trade["time"]),
                 sequence_num=sequence_num,
+                snapshot=event_type == "snapshot",
             ))
     return tuple(trades)
 

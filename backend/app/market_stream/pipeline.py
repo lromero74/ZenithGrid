@@ -22,7 +22,7 @@ class StreamCandlePipeline:
         self,
         *,
         redis: Any,
-        allowed_lateness_seconds: float = 2,
+        allowed_lateness_seconds: float = 1,
         checkpoint_store: CandleCheckpointStore | None = None,
         checkpoint_timeout_seconds: float = 1,
         restore_concurrency: int = 20,
@@ -122,7 +122,6 @@ class StreamCandlePipeline:
     ) -> dict[tuple[str, str], int]:
         degraded = {
             ProductStreamState.WARMING,
-            ProductStreamState.STALE,
             ProductStreamState.GAP,
         }
         return {
@@ -138,6 +137,20 @@ class StreamCandlePipeline:
                     ),
                     include_parity_quarantine=False,
                 ) in degraded
+        }
+
+    def get_gap_requirements(self) -> dict[tuple[str, str], int]:
+        return {
+            key: lookback
+            for key, lookback in self._requirements.items()
+            if self.store.get_health(*key, include_parity_quarantine=False) is ProductStreamState.GAP
+        }
+
+    def get_warming_requirements(self) -> dict[tuple[str, str], int]:
+        return {
+            key: lookback
+            for key, lookback in self._requirements.items()
+            if self.store.get_health(*key, include_parity_quarantine=False) is ProductStreamState.WARMING
         }
 
     async def apply_backfill(
@@ -160,7 +173,11 @@ class StreamCandlePipeline:
                     if fence is None or candle.start > fence:
                         merged[candle.start] = candle
                 history = tuple(merged[start] for start in sorted(merged))
-                self.store.replace_history(history, recorded_at=recorded_at)
+                self.store.replace_history(
+                    history,
+                    recorded_at=recorded_at,
+                    repaired_starts={candle.start for candle in candles},
+                )
                 if key[1] == "ONE_MINUTE":
                     self.builder.restore_closed(history[-1])
                 checkpoint_candles.append(history[-1])
@@ -212,6 +229,7 @@ class StreamCandlePipeline:
         *,
         received_at: datetime,
         product_ids: Iterable[str],
+        sweep_rollups: bool = True,
     ) -> tuple[ClosedCandle, ...]:
         products = tuple(product_ids)
         permitted = set(products)
@@ -230,11 +248,22 @@ class StreamCandlePipeline:
                 if event.reason != "late_after_close":
                     continue
                 for timeframe in self._required_timeframes.get(event.product_id, {"ONE_MINUTE"}):
-                    self.store.mark_gap(event.product_id, timeframe)
+                    interval = TIMEFRAME_MAP[timeframe]
+                    affected_start = (event.bucket_start // interval) * interval
+                    self.store.mark_gap(
+                        event.product_id,
+                        timeframe,
+                        bucket_start=affected_start,
+                        require_change=True,
+                    )
             closed = self.builder.close_ready(now=received_at, product_ids=products)
             for candle in closed:
                 self.store.append(candle, recorded_at=received_at)
-            rollups = self._rollup_ready_candles(closed, recorded_at=received_at)
+            rollups = self._rollup_ready_candles(
+                closed,
+                recorded_at=received_at,
+                product_ids=products if sweep_rollups else (),
+            )
             self._expire_quarantined_buckets(products, received_at)
         published = closed + rollups
         await asyncio.gather(*(self._save_checkpoint(candle) for candle in published))
@@ -245,9 +274,23 @@ class StreamCandlePipeline:
         one_minute_candles: tuple[ClosedCandle, ...],
         *,
         recorded_at: datetime,
+        product_ids: Iterable[str] = (),
     ) -> tuple[ClosedCandle, ...]:
         published = []
         pending = list(one_minute_candles)
+        pending_keys = {
+            (candle.product_id, candle.timeframe, candle.start) for candle in pending
+        }
+        for product_id in product_ids:
+            for source_timeframe in self._rollup_targets.get(product_id, {}):
+                history = self.store.get_history(product_id, source_timeframe)
+                if not history:
+                    continue
+                latest = history[-1]
+                key = (latest.product_id, latest.timeframe, latest.start)
+                if key not in pending_keys:
+                    pending.append(latest)
+                    pending_keys.add(key)
         while pending:
             source_candle = pending.pop(0)
             product_id = source_candle.product_id
@@ -259,19 +302,29 @@ class StreamCandlePipeline:
                 key=TIMEFRAME_MAP.__getitem__,
             ):
                 interval = TIMEFRAME_MAP[timeframe]
-                source_interval = TIMEFRAME_MAP[source_timeframe]
-                if (source_candle.start + source_interval) % interval:
+                target_end = int(
+                    (recorded_at.timestamp() - self.builder.allowed_lateness_seconds) // interval
+                ) * interval
+                target_start = target_end - interval
+                if target_start < 0:
                     continue
-                factor = interval // source_interval
+                target_history = self.store.get_history(product_id, timeframe)
+                if target_history and target_history[-1].start >= target_start:
+                    continue
                 history = tuple(
                     candle for candle in self.store.get_history(product_id, source_timeframe)
-                    if candle.start <= source_candle.start
-                )[-factor:]
-                rolled = rollup_closed_candles(history, timeframe)
+                    if target_start <= candle.start < target_end
+                )
+                rolled = rollup_closed_candles(
+                    history,
+                    timeframe,
+                    source_start=target_start,
+                    source_end=target_end,
+                )
                 if not rolled:
                     continue
                 candidate = rolled[-1]
-                if candidate.start != source_candle.start + source_interval - interval:
+                if candidate.start != target_start:
                     continue
                 if self.store.append(candidate, recorded_at=recorded_at):
                     published.append(candidate)
@@ -305,7 +358,8 @@ class StreamCandlePipeline:
             for timeframe in self._required_timeframes.get(product_id, {"ONE_MINUTE"}):
                 interval = TIMEFRAME_MAP[timeframe]
                 if timeframe == "ONE_MINUTE" or (bucket_start + ONE_MINUTE_SECONDS) % interval == 0:
-                    self.store.mark_gap(product_id, timeframe)
+                    affected_start = (bucket_start // interval) * interval
+                    self.store.mark_gap(product_id, timeframe, bucket_start=affected_start)
         self._quarantined_buckets = {
             key for key in self._quarantined_buckets
             if key[0] not in permitted or key[1] + deadline_offset > now.timestamp()

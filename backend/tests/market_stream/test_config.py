@@ -10,6 +10,7 @@ def test_stream_config_is_disabled_and_shadow_only_by_default():
 
     assert config.enabled is False
     assert config.shadow_mode is True
+    assert config.allowed_lateness_seconds == 1
     assert config.repair_interval_seconds == 60
     assert config.canary_bot_ids == ()
 

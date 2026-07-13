@@ -191,6 +191,7 @@ class CoinbaseStreamSupervisor:
                 tasks.create_task(self._repair_candles())
             if self.parity_service is not None:
                 tasks.create_task(self._run_parity())
+                tasks.create_task(self._publish_parity())
 
     async def _repair_candles(self) -> None:
         while True:
@@ -272,15 +273,18 @@ class CoinbaseStreamSupervisor:
                 raise
             except Exception as exc:
                 logger.warning("Streaming candle parity iteration failed: %s", exc)
-            if self._parity_ticks % 12 == 0:
-                try:
-                    await self.parity_service.publish(self.redis, ttl_seconds=180)
-                except asyncio.CancelledError:
-                    raise
-                except Exception as exc:
-                    logger.warning("Streaming candle parity publish failed: %s", exc)
             self._parity_ticks += 1
             await self.sleep(5)
+
+    async def _publish_parity(self) -> None:
+        while True:
+            try:
+                await self.parity_service.publish(self.redis, ttl_seconds=180)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                logger.warning("Streaming candle parity publish failed: %s", exc)
+            await self.sleep(60)
 
     @staticmethod
     def _log_repair_result(result: Any) -> None:
@@ -330,7 +334,10 @@ class CoinbaseStreamSupervisor:
                             message.trades,
                             received_at=received_at,
                             product_ids=products,
+                            sweep_rollups=message.heartbeat,
                         )
+                        if self.acceptance_tracker is not None and message.trades:
+                            self.acceptance_tracker.record_trades(message.trades)
                         if self.parity_service is not None and published:
                             self.parity_service.enqueue_candles(published)
                         if self.acceptance_tracker is not None and published:
@@ -372,8 +379,13 @@ class CoinbaseStreamSupervisor:
             checked_at = datetime.now(timezone.utc)
             if self.acceptance_tracker is not None:
                 try:
-                    degraded = set(self.candle_pipeline.get_repair_requirements(now=checked_at))
-                    self.acceptance_tracker.observe(degraded_series=degraded, now=checked_at)
+                    degraded = set(self.candle_pipeline.get_gap_requirements())
+                    warming = set(self.candle_pipeline.get_warming_requirements())
+                    self.acceptance_tracker.observe(
+                        degraded_series=degraded,
+                        warming_series=warming,
+                        now=checked_at,
+                    )
                     if self._acceptance_ticks % 4 == 0:
                         await self.acceptance_tracker.publish(
                             self.redis,
