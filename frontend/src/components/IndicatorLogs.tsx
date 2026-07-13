@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { botsApi } from '../services/api'
 import { BarChart2, Check, X, Clock, Target, TrendingUp, TrendingDown, Minus } from 'lucide-react'
-import { formatDateTime } from '../utils/dateFormat'
+import { formatDateTime, parseUtcDate } from '../utils/dateFormat'
 import { formatConditionTimeframe } from '../utils/indicatorConditions'
 
 interface IndicatorLogsProps {
@@ -90,9 +90,9 @@ function IndicatorLogs({ botId, isOpen, onClose }: IndicatorLogsProps) {
   const totalNotMet = logs.filter((log: IndicatorLog) => !log.conditions_met).length
   const retainedLatestPass = telemetry
     ? logs.filter((log: IndicatorLog) => {
-        const timestamp = Date.parse(log.timestamp)
-        const started = Date.parse(telemetry.started_at)
-        const finished = telemetry.finished_at ? Date.parse(telemetry.finished_at) : Date.now()
+        const timestamp = parseUtcDate(log.timestamp)
+        const started = parseUtcDate(telemetry.started_at)
+        const finished = telemetry.finished_at ? parseUtcDate(telemetry.finished_at) : Date.now()
         return timestamp >= started && timestamp <= finished
       }).length
     : 0

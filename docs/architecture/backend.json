@@ -1402,8 +1402,8 @@
     },
     {
       "file": "services/bot_scan_telemetry.py",
-      "purpose": "Unreleased: process-local, in-memory latest monitor-pass snapshots keyed by bot_id. update_bot_scan_telemetry merges configured, eligible, selected, completed, timed-out, errored, not-completed, deferred, and pass timestamp fields; get_bot_scan_telemetry returns a defensive copy or null. The authorized bot indicator-log endpoint exposes the snapshot for operational visibility; data resets on process restart.",
-      "type": "trading"
+      "purpose": "Unreleased: Redis-backed latest monitor-pass snapshots keyed by bot_id (`zenith:bot-scan-telemetry:{bot_id}`) with a 24-hour TTL, shared across split trader and web processes. Async update_bot_scan_telemetry merges configured, eligible, selected, completed, timed-out, errored, not-completed, deferred, unsupported-reason, and pass timestamp fields; get_bot_scan_telemetry returns the decoded snapshot or null. Both paths fail open for observability outages by logging at debug and returning null. The authorized bot indicator-log endpoint exposes the snapshot.",
+      "type": "infrastructure"
     },
     {
       "file": "services/brand_service.py",
@@ -1929,7 +1929,7 @@
       },
       {
         "file": "monitor/bot_runner.py",
-        "purpose": "v3.33.30: BotRunnerMixin extracted from multi_bot_monitor.py — dispatches one bot through the right processor (bull-flag / AI batch / concurrent per-pair), AI decision logging, and the per-bot task wrapper that owns its DB session + exchange context. Also owns the task-local exchange contextvar (_ctx_exchange) used by monitor.exchange, moved here from module level in multi_bot_monitor.py. Unreleased: instruments each non-bull-flag bot pass through services/bot_scan_telemetry.py, recording configured/eligible/selected/deferred breadth before dispatch and completed/timed-out/error/not-completed outcomes plus start/finish timestamps after dispatch."
+        "purpose": "v3.33.30: BotRunnerMixin extracted from multi_bot_monitor.py — dispatches one bot through the right processor (bull-flag / AI batch / concurrent per-pair), AI decision logging, and the per-bot task wrapper that owns its DB session + exchange context. Also owns the task-local exchange contextvar (_ctx_exchange) used by monitor.exchange, moved here from module level in multi_bot_monitor.py. Unreleased: instruments each bot pass through Redis-backed services/bot_scan_telemetry.py, recording configured/eligible/selected/deferred breadth before dispatch and completed/timed-out/error/not-completed outcomes plus start/finish timestamps after dispatch. Bull-flag bots publish a completed unsupported snapshot directing users to scanner coverage logs; top-level batch failures count as errors rather than completed pair results."
       }
     ]
   },

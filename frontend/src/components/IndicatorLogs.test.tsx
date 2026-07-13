@@ -27,7 +27,17 @@ function renderWithQueryClient() {
 
 describe('IndicatorLogs', () => {
   test('shows latest pass coverage separately from retained logs', async () => {
-    vi.mocked(botsApi.getIndicatorLogs).mockResolvedValue([])
+    vi.mocked(botsApi.getIndicatorLogs).mockResolvedValue([{
+      id: 9,
+      bot_id: 47,
+      timestamp: '2026-07-13T02:01:00',
+      product_id: 'BTC-USD',
+      phase: 'base_order',
+      conditions_met: true,
+      current_price: 100000,
+      indicators_snapshot: null,
+      conditions_detail: [],
+    }])
     vi.mocked(botsApi.getScanTelemetry).mockResolvedValue({
       bot_id: 47,
       configured_pairs: 393,
@@ -38,8 +48,8 @@ describe('IndicatorLogs', () => {
       error_pairs: 0,
       not_completed_pairs: 0,
       deferred_pairs: 244,
-      started_at: '2026-07-13T02:00:00Z',
-      finished_at: '2026-07-13T02:02:00Z',
+      started_at: '2026-07-13T02:00:00',
+      finished_at: '2026-07-13T02:02:00',
     })
 
     renderWithQueryClient()
@@ -49,7 +59,7 @@ describe('IndicatorLogs', () => {
     expect(screen.getByText('36')).toBeInTheDocument()
     expect(screen.getByText('31')).toBeInTheDocument()
     expect(screen.getByText('244')).toBeInTheDocument()
-    expect(screen.getByText('Saved details')).toBeInTheDocument()
+    expect(screen.getByText('Saved details').parentElement).toHaveTextContent('1Saved details')
     expect(screen.getByText(/Routine no-signal evaluations are not stored/)).toBeInTheDocument()
   })
 

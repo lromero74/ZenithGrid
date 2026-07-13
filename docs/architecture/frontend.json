@@ -263,7 +263,7 @@
       },
       {
         "file": "components/IndicatorLogs.tsx",
-        "purpose": "Indicator calculation logs with search. Unreleased: polls latest bot scan telemetry alongside retained logs and shows configured, eligible, selected, completed, timed-out, error, not-completed, deferred, and saved-detail coverage for the latest pass; clarifies that routine no-signal evaluations are not persisted as diagnostic log rows."
+        "purpose": "Indicator calculation logs with search. Unreleased: polls latest bot scan telemetry alongside retained logs and shows configured, eligible, selected, completed, timed-out, error, not-completed, deferred, and saved-detail coverage for the latest pass; uses parseUtcDate for telemetry/log pass-window comparisons so timezone-less backend timestamps are interpreted as UTC, and clarifies that routine no-signal evaluations are not persisted as diagnostic log rows."
       }
     ],
     "news_and_media": [
