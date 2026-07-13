@@ -117,6 +117,36 @@ async def test_start_and_stop_load_once_and_close_socket_cleanly():
 
 
 @pytest.mark.asyncio
+async def test_supervisor_restores_and_forwards_messages_to_single_candle_pipeline():
+    trade = (FIXTURE_DIR / "market_trades_snapshot.json").read_text()
+    socket = BlockingSocket([trade])
+    pipeline = AsyncMock()
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True, subscribe_delay_seconds=0.125),
+        redis=AsyncMock(),
+        product_loader=AsyncMock(return_value=[
+            {"product_id": "BTC-USD", "status": "online", "trading_disabled": False},
+        ]),
+        connect=lambda _endpoint: SocketContext(socket),
+        candle_pipeline=pipeline,
+    )
+
+    await supervisor.start()
+    for _ in range(100):
+        if pipeline.process_trades.await_count:
+            break
+        await asyncio.sleep(0.01)
+    await supervisor.stop()
+
+    pipeline.restore.assert_awaited_once()
+    assert pipeline.restore.await_args.args == (("BTC-USD",),)
+    pipeline.begin_observation.assert_awaited_once()
+    trades = pipeline.process_trades.await_args.args[0]
+    assert trades[0].product_id == "BTC-USD"
+    assert pipeline.process_trades.await_args.kwargs["product_ids"] == ("BTC-USD",)
+
+
+@pytest.mark.asyncio
 async def test_start_rejects_empty_eligible_product_universe():
     supervisor = CoinbaseStreamSupervisor(
         StreamMarketDataConfig(enabled=True),
@@ -199,6 +229,25 @@ async def test_short_lived_connections_back_off_exponentially_until_valid_messag
         await supervisor._run_shard(0, ("BTC-USD",))
 
     assert backoffs == [1.0, 2.0, 4.0]
+
+
+@pytest.mark.asyncio
+async def test_disconnected_shard_quarantines_its_open_candles_before_reconnect():
+    pipeline = AsyncMock()
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True, subscribe_delay_seconds=0.125, reconnect_max_seconds=5),
+        redis=AsyncMock(),
+        product_loader=AsyncMock(),
+        connect=lambda _endpoint: SocketContext(ClosingSocket([])),
+        sleep=AsyncMock(side_effect=asyncio.CancelledError),
+        candle_pipeline=pipeline,
+    )
+
+    with pytest.raises(asyncio.CancelledError):
+        await supervisor._run_shard(0, ("BTC-USD",))
+
+    pipeline.quarantine_products.assert_awaited_once()
+    assert pipeline.quarantine_products.await_args.args == (("BTC-USD",),)
 
 
 @pytest.mark.asyncio

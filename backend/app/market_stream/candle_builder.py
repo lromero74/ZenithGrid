@@ -1,6 +1,7 @@
 """Deterministic one-minute candles built from Coinbase trade events."""
 
 from collections import defaultdict, deque
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal
@@ -124,14 +125,21 @@ class OneMinuteCandleBuilder:
         bucket.trades[trade.trade_id] = trade
         return TradeIngestResult(True, False, False, False, bucket_start)
 
-    def close_ready(self, *, now: datetime) -> tuple[ClosedCandle, ...]:
+    def close_ready(
+        self,
+        *,
+        now: datetime,
+        product_ids: Iterable[str] | None = None,
+    ) -> tuple[ClosedCandle, ...]:
         if now.tzinfo is None or now.utcoffset() is None:
             raise ValueError("now must be timezone-aware")
         now_epoch = now.timestamp()
+        permitted = set(product_ids) if product_ids is not None else None
         ready_keys = sorted(
             key
             for key in self._buckets
             if key[1] + ONE_MINUTE_SECONDS + self.allowed_lateness_seconds <= now_epoch
+            and (permitted is None or key[0] in permitted)
         )
         closed = []
         for key in ready_keys:
@@ -148,6 +156,21 @@ class OneMinuteCandleBuilder:
         events = tuple(self._repair_events)
         self._repair_events.clear()
         return events
+
+    def restore_closed(self, candle: ClosedCandle) -> None:
+        if candle.timeframe != "ONE_MINUTE" or candle.start % ONE_MINUTE_SECONDS != 0:
+            raise ValueError("restored candle must be an aligned one-minute candle")
+        self._last_closed_start[candle.product_id] = max(
+            candle.start,
+            self._last_closed_start.get(candle.product_id, -1),
+        )
+
+    def quarantine_open(self, product_ids: Iterable[str]) -> tuple[tuple[str, int], ...]:
+        products = set(product_ids)
+        matching = tuple(sorted(key for key in self._buckets if key[0] in products))
+        for key in matching:
+            del self._buckets[key]
+        return matching
 
     def _remember_trade_id(self, product_id: str, trade_id: str) -> None:
         recent_ids = self._recent_ids[product_id]

@@ -88,3 +88,7 @@ class TestStreamMarketDataSettings:
     def test_unsafe_connection_limit_is_rejected_at_settings_load(self):
         with pytest.raises(ValidationError, match="stream_connection_shards"):
             Settings(stream_connection_shards=0)
+
+    def test_negative_stream_lateness_is_rejected_at_settings_load(self):
+        with pytest.raises(ValidationError, match="stream_allowed_lateness_seconds"):
+            Settings(stream_allowed_lateness_seconds=-1)

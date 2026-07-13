@@ -234,6 +234,7 @@ STREAM_SHADOW_MODE=true
 STREAM_CONNECTION_SHARDS=6
 STREAM_SUBSCRIBE_CHUNK_SIZE=50
 STREAM_SUBSCRIBE_DELAY_SECONDS=0.25
+STREAM_ALLOWED_LATENESS_SECONDS=2
 STREAM_STALE_AFTER_SECONDS=10
 STREAM_RECONNECT_MAX_SECONDS=60
 STREAM_PARITY_SAMPLE_SIZE=20
@@ -289,7 +290,8 @@ when work is partial or a decision changes.
   - [x] Existing aggregation helper parity for all supported timeframes
   - [x] Bounded REST backfill, atomic gap repair, and stale/gap health states
   - [x] Compact, versioned, timeframe-aware Redis candle checkpoints
-  - [ ] Supervisor startup restore and runtime candle/checkpoint publication wiring
+  - [x] Supervisor checkpoint restore and runtime candle/checkpoint publication wiring
+  - [ ] Maximum shared-lookback reconciliation and supervisor startup REST repair
 - [ ] Phase 3 - Bounded REST parity service
   - [ ] Sampling budget and publication-lag handling
   - [ ] OHLCV tolerances, divergence quarantine, rolling metrics
@@ -315,20 +317,24 @@ immutable UTC-aligned one-minute candles with bounded trade deduplication, deter
 out-of-order OHLC, allowed-lateness closure, future-skew quarantine, and bounded repair
 events. A requirement-sized hard-capped store protects published history and gap state.
 All timeframes in the authoritative `TIMEFRAME_MAP` roll up through the existing shared
-aggregation formula using closed-only UTC groups and Decimal values. These components
-are not yet wired to the supervisor. Standalone recovery now includes deterministic,
-request-budgeted one-minute REST backfill, atomic gap replacement, retained-window gap
-and stale health transitions, and strict compact Redis checkpoints whose TTL covers at
-least two source intervals. REST responses reject duplicate, misaligned, or out-of-window
-candles, and empty responses remain errors rather than false recovery. The existing public
-client's global pacing remains authoritative, so this code adds no live Coinbase traffic
-until supervisor startup restore and runtime publication are explicitly integrated. Repeated
-backfill runs rotate their request-budget slice so a stable product universe cannot starve
-alphabetically later products. Supervisor integration must own exactly one recovery
-coordinator per trading process and must reconcile every bot's requirement to the maximum
-lookback for each shared product/timeframe before shrinking or repairing store history. No
-strategy evaluation, signal generation, order execution, or REST-monitor reduction exists
-yet.
+aggregation formula using closed-only UTC groups and Decimal values. One supervisor-owned
+shadow pipeline now restores the latest one-minute checkpoint for each eligible product,
+seeds the published boundary so restart-time late trades cannot mutate it, and quarantines
+the first observed bucket both before and after subscription readiness. Each shard closes
+only its own products on trade or heartbeat messages using a validated lateness setting.
+Disconnects preserve every exact dropped bucket in quarantine, including a prior minute
+still inside its lateness window, and force GAP health until atomic repair. Redis read/write
+operations are timeout-protected, restore/write concurrency is bounded, and write failures
+leave the closed in-memory candle available.
+Standalone recovery includes deterministic, request-budgeted one-minute REST backfill,
+atomic gap replacement, retained-window gap and stale health transitions, and strict compact
+Redis checkpoints whose TTL covers at least two source intervals. REST responses reject
+duplicate, misaligned, or out-of-window candles, and empty responses remain errors rather
+than false recovery. Repeated backfill runs rotate their request-budget slice so a stable
+product universe cannot starve alphabetically later products. Startup REST repair remains
+unwired until bot requirements can be reconciled to the maximum lookback for each shared
+product/timeframe. No strategy evaluation, signal generation, order execution, new REST
+traffic, or REST-monitor reduction exists yet.
 
 ### Phase 0 - Contracts, fixtures, and feature flags
 
