@@ -1,0 +1,812 @@
+# PRP: Coinbase Streaming Market Data and Event-Driven Bot Evaluation
+
+**Status:** Ready for phased implementation
+**Created:** 2026-07-12
+**Baseline:** v3.34.0
+**Priority:** Critical (entry-signal coverage / Coinbase REST scalability)
+**Confidence:** 8/10
+
+---
+
+## Context & Goal
+
+ZenithGrid currently discovers entry opportunities by scheduling due bots, filtering
+their configured products, selecting a fair slice, and fetching enough Coinbase REST
+candles to evaluate each selected pair. Recent releases improved fairness, caching,
+empty-response handling, timeout retries, category filtering, and observability, but
+the architecture still provides **eventual pair coverage**, not evaluation of every
+eligible pair on every relevant candle close.
+
+This matters for transient conditions such as:
+
+- RSI `increasing` on 1m/3m/5m candles;
+- `crossing_above` / `crossing_below` operators;
+- short-lived oversold/overbought combinations;
+- spread thresholds that can change between REST scans;
+- multi-timeframe conditions whose fastest timeframe closes while a pair is deferred.
+
+A representative production bot has nearly 400 configured USD products. A bounded
+fair slice protects Coinbase and other users, but a condition can appear and disappear
+before the pair rotates back into the slice. Increasing REST concurrency is not a
+durable solution: it amplifies rate-limit pressure, database sessions, duplicate candle
+assembly, and watchdog failures.
+
+The goal is to build a **single shared Coinbase market-data stream** that receives each
+public market event once, constructs canonical candles once, and triggers local bot
+evaluation at candle boundaries for every eligible bot/pair. REST becomes bounded
+startup backfill, gap repair, parity checking, and emergency fallback rather than the
+normal evaluation transport.
+
+### User outcome
+
+For stream-enabled Coinbase bots, every eligible pair is evaluated promptly whenever
+its fastest required timeframe closes, using the latest fully closed candles for all
+slower timeframes. Fair slicing no longer limits ordinary signal coverage.
+
+### Non-goals
+
+- Do not replace order execution, fill reconciliation, position management, or the
+  account-scoped exchange client path.
+- Do not enable the stream evaluator for non-Coinbase exchanges in this project.
+- Do not remove the REST monitor until shadow parity and canary acceptance gates pass.
+- Do not evaluate strategies from partial candles unless a strategy explicitly opts in
+  through a future, separate feature.
+- Do not run the REST and streaming evaluators as simultaneous execution owners for the
+  same bot.
+- Do not bypass the `zenith:trading-leader` lease or create a second trading role.
+
+---
+
+## External API Facts
+
+Official Coinbase Advanced Trade documentation, verified 2026-07-12:
+
+- Market-data WebSocket endpoint: `wss://advanced-trade-ws.coinbase.com`.
+- Public channels include `heartbeats`, `status`, `ticker`, `ticker_batch`,
+  `market_trades`, `candles`, and `level2`.
+- `market_trades` publishes trade batches approximately every 250 ms and includes
+  product, price, size, side, and time.
+- `ticker` includes current price, best bid, and best ask; `ticker_batch` does not include
+  best bid/ask and therefore cannot satisfy live spread conditions.
+- The Coinbase `candles` channel emits only five-minute buckets. ZenithGrid requires
+  1m and 3m inputs, so the stream engine must build a canonical one-minute candle from
+  trades and derive larger timeframes locally.
+- Heartbeats should be subscribed on every connection because quiet channels can close
+  after 60-90 seconds without updates.
+- Subscription/client messages are rate limited; product subscription messages must be
+  chunked and connections should be sharded rather than opened in a burst.
+
+References:
+
+- <https://docs.cdp.coinbase.com/coinbase-app/advanced-trade-apis/websocket/websocket-overview>
+- <https://docs.cdp.coinbase.com/coinbase-app/advanced-trade-apis/websocket/websocket-channels>
+- <https://docs.cdp.coinbase.com/coinbase-app/advanced-trade-apis/websocket/websocket-rate-limits>
+- <https://docs.cdp.coinbase.com/coinbase-business/advanced-trade-apis/rest-api>
+
+The API can add message types over time. Parsers must ignore unknown event/channel
+types safely and expose a metric rather than failing the stream.
+
+---
+
+## Existing ZenithGrid Primitives to Reuse
+
+| Concern | Existing source of truth |
+|---|---|
+| Trader ownership | `app.services.trading_leader.TradingLeaderLease`, key `zenith:trading-leader` |
+| Process roles | `PROCESS_ROLE` startup fencing in `app/main.py`; only `trader`/`combined` may own loops |
+| Product universe | `services/monitors/delisted_pair_monitor.py` and `monitor/pair_filters.py` |
+| Category filtering | `services/coin_category_filter.py` |
+| Required timeframes | `utils/candle_utils.get_timeframes_for_phases()` |
+| Timeframe aggregation | `utils/candle_utils.SYNTHETIC_TIMEFRAMES` and `aggregate_candles()` |
+| REST cache/fallback | `monitor/candle_cache.py` and Coinbase market-data clients |
+| Pair evaluation | `monitor/pair_processor.py` and `strategies/indicator_based.py` |
+| Per-bot prior state | `_previous_indicators_cache[(bot_id, product_id)]` plus position persistence |
+| Existing-position priority | `monitor/scannable_pairs.py` |
+| Account safety | `Bot.account_id`, account-scoped positions/exchange clients, existing access helpers |
+| Current telemetry | `services/bot_scan_telemetry.py` and Indicator Logs latest-pass UI |
+| WebSocket dependency | `websockets==13.1` already pinned in `backend/requirements.txt` |
+
+Do not duplicate indicator formulas, candle aggregation formulas, category parsing, or
+order-execution logic. The streaming path supplies market data to existing evaluators.
+
+---
+
+## Hard Correctness Rules
+
+### Closed-candle semantics
+
+For a strategy with mixed timeframes:
+
+> Evaluate on the close of the fastest required timeframe, using the latest fully
+> closed candle from every slower required timeframe.
+
+Examples:
+
+- A bot using 1m, 3m, 5m, 15m, and 4h conditions evaluates each minute.
+- At `12:07:00Z`, it uses the 1m candle ending at 12:07, the latest 3m candle ending at
+  12:06, latest 5m ending at 12:05, latest 15m ending at 12:00, and latest 4h ending at
+  12:00.
+- Candle buckets must be aligned to Unix/UTC boundaries, not process-start time.
+
+No partial slower candle may enter a closed-candle evaluation. This must match backtest
+semantics and prevent lookahead.
+
+### Stream health and fail-closed entry behavior
+
+A new entry must not execute when any required stream input is:
+
+- missing;
+- stale beyond its timeframe tolerance;
+- inside an unrepaired sequence/time gap;
+- inconsistent with the product's online/trading status;
+- still warming after restart;
+- awaiting REST parity/backfill.
+
+Existing positions must continue through the current risk-management/fallback path.
+Stream failure may defer new entries; it must never disable exits or DCA management
+silently.
+
+### Account isolation
+
+Public candles and tickers are global by `product_id`; this is safe because Coinbase
+public BTC-USD data does not vary by account. All trading decisions remain scoped:
+
+- eligibility and prior-indicator state: `bot_id + product_id`;
+- positions, budgets, balances, capacity gates, and exchange clients: `account_id`;
+- cooldowns and signal dedupe: at least `bot_id + product_id + phase/candle_close`;
+- order execution: existing bot/account exchange-client path only.
+
+Never store per-account balances, positions, budgets, or decisions in a product-only
+market-data key.
+
+### Exactly-once decision intent
+
+WebSocket delivery is not an exactly-once execution guarantee. ZenithGrid must enforce
+idempotency locally using a decision key such as:
+
+```text
+(bot_id, product_id, phase, fastest_timeframe, candle_close_timestamp)
+```
+
+Reconnect snapshots, duplicate trade messages, worker retries, and process restarts
+must not produce duplicate entry attempts for the same closed-candle decision.
+
+---
+
+## Proposed Architecture
+
+```text
+Coinbase Advanced Trade public WebSockets
+  market_trades + ticker + status + heartbeats
+                    |
+                    v
+          CoinbaseStreamSupervisor
+     connection shards / reconnect / health
+                    |
+                    v
+          StreamingMarketDataStore
+      latest ticker + current/closed 1m OHLCV
+                    |
+                    v
+             CandleRollupEngine
+      3m / 5m / 15m / 1h / 4h / 1d closed
+                    |
+                    v
+             CandleCloseEventBus
+                    |
+                    v
+          StreamEvaluationScheduler
+  product/timeframe -> bot subscription index
+                    |
+                    v
+       Existing pair/strategy evaluation path
+                    |
+                    v
+ Existing account-scoped execution/reconciliation
+```
+
+### Process ownership
+
+The stream supervisor, candle engine, and event-driven scheduler run only in the
+`trader` or `combined` process after it owns the existing trading-leader lease. The web
+process may read Redis health/telemetry but must never subscribe as an evaluation owner.
+
+If the trader loses the leader lease, stream evaluation and order submission stop
+fail-closed with the rest of trading ownership.
+
+### Connection sharding
+
+Use a deterministic shard assignment:
+
+```python
+shard = stable_hash(product_id) % configured_shard_count
+```
+
+Each shard maintains one market-data connection and subscribes in rate-limited chunks.
+Start with a conservative configurable product count per shard and tune from shadow
+metrics. Every shard also subscribes to heartbeats. Avoid connection-per-product.
+
+Suggested configuration (environment/settings, with safe defaults):
+
+```text
+STREAM_MARKET_DATA_ENABLED=false
+STREAM_SHADOW_MODE=true
+STREAM_CONNECTION_SHARDS=6
+STREAM_SUBSCRIBE_CHUNK_SIZE=50
+STREAM_SUBSCRIBE_DELAY_SECONDS=0.25
+STREAM_STALE_AFTER_SECONDS=10
+STREAM_RECONNECT_MAX_SECONDS=60
+STREAM_PARITY_SAMPLE_SIZE=20
+```
+
+Do not hardcode production product counts or shard sizes into logic.
+
+### Data storage
+
+Use process memory for the hot mutable candle builder and indicator inputs. Use Redis
+for cross-process observability and restart checkpoints, not for every raw trade.
+
+Suggested Redis keys:
+
+```text
+zenith:stream:health                         # supervisor summary, TTL
+zenith:stream:product:{product_id}:ticker    # latest price/bid/ask, short TTL
+zenith:stream:product:{product_id}:checkpoint # last closed 1m + sequence/time, TTL
+zenith:stream:decision:{bot_id}:{product_id}:{close_ts}:{phase} # SET NX, TTL
+```
+
+All market-data keys are product-global. Decision keys include `bot_id`. No account
+financial state belongs in these keys.
+
+Do not write every trade or every candle update to PostgreSQL. Existing market-data
+history persistence remains a separate bounded concern.
+
+---
+
+## Implementation Blueprint
+
+Implementation must be incremental. Every phase is independently deployable and
+disabled by default until its validation gate passes.
+
+### Phase 0 - Contracts, fixtures, and feature flags
+
+**Create**
+
+- `backend/app/market_stream/__init__.py`
+- `backend/app/market_stream/models.py`
+- `backend/app/market_stream/config.py`
+- `backend/tests/market_stream/fixtures/*.json`
+- `backend/tests/market_stream/test_models.py`
+- `backend/tests/market_stream/test_config.py`
+
+Define typed internal records:
+
+```python
+@dataclass(frozen=True)
+class TradeEvent:
+    product_id: str
+    trade_id: str
+    price: Decimal
+    size: Decimal
+    side: str
+    event_time: datetime
+    sequence_num: int | None
+
+@dataclass(frozen=True)
+class TickerEvent:
+    product_id: str
+    price: Decimal
+    best_bid: Decimal | None
+    best_ask: Decimal | None
+    event_time: datetime
+
+@dataclass(frozen=True)
+class ClosedCandle:
+    product_id: str
+    timeframe: str
+    start: int
+    open: Decimal
+    high: Decimal
+    low: Decimal
+    close: Decimal
+    volume: Decimal
+    trade_count: int
+```
+
+Use `Decimal` while ingesting/aggregating. Convert only at the existing strategy
+boundary if current indicator code requires floats.
+
+Add settings validation. `STREAM_MARKET_DATA_ENABLED` must not imply execution unless
+shadow mode is explicitly disabled and the canary allowlist is non-empty.
+
+Fixtures must cover snapshot/update messages, multiple trades per update, unknown
+message types, malformed numerics, out-of-order trades, duplicate trade IDs, missing
+bid/ask, and product status changes.
+
+### Phase 1 - WebSocket supervisor in shadow mode
+
+**Create**
+
+- `backend/app/market_stream/coinbase_protocol.py`
+- `backend/app/market_stream/connection.py`
+- `backend/app/market_stream/supervisor.py`
+- `backend/app/market_stream/health.py`
+- corresponding tests under `backend/tests/market_stream/`
+
+Responsibilities:
+
+1. Load the public eligible Coinbase product universe without account credentials.
+2. Deterministically assign products to shards.
+3. Connect to the official Advanced Trade market-data endpoint.
+4. Within five seconds, subscribe each shard to heartbeats, then chunked
+   `market_trades`, `ticker`, and `status` subscriptions.
+5. Parse snapshot/update events into typed internal records.
+6. Track last message time, last heartbeat, reconnect count, parse failures, unknown
+   event count, and per-product last event time.
+7. Reconnect with exponential backoff + jitter.
+8. Publish health to Redis with a short TTL.
+9. Never invoke a strategy or execution code in Phase 1.
+
+Lifecycle integration:
+
+- start only in `trader`/`combined` after acquiring trading leader;
+- stop before Redis closes and during leader-loss shutdown;
+- never start on the web role;
+- do not start on fedora warm standby;
+- test startup failure/cancellation and clean socket closure.
+
+### Phase 2 - Canonical 1m candle builder and rollups
+
+**Create**
+
+- `backend/app/market_stream/candle_builder.py`
+- `backend/app/market_stream/candle_store.py`
+- `backend/app/market_stream/rollups.py`
+- `backend/app/market_stream/gap_repair.py`
+- corresponding tests
+
+Requirements:
+
+- Align one-minute buckets to `floor(event_epoch / 60) * 60`.
+- Deduplicate trades by stable trade ID with a bounded per-product window.
+- Handle out-of-order trades deterministically within a configured lateness window.
+- Close a bucket only after the boundary plus allowed lateness.
+- Never mutate a published closed candle silently; late corrections trigger a health
+  event and parity/gap repair workflow.
+- Reuse or extend `aggregate_candles()` for higher timeframes; do not create a second
+  timeframe formula.
+- Maintain sufficient history based on the live maximum lookback requirement plus a
+  safety margin.
+- Backfill required history through existing bounded REST candle clients at startup.
+- Mark each product/timeframe `warming`, `healthy`, `stale`, `gap`, or `unsupported`.
+- Persist compact Redis checkpoints, not raw trade streams.
+
+Timeframes must include every value currently accepted by strategy configuration.
+Inventory them from `utils/candle_utils.py` and strategy parameter definitions rather
+than embedding only the representative bot's set.
+
+### Phase 3 - REST parity service
+
+**Create**
+
+- `backend/app/market_stream/parity.py`
+- `backend/tests/market_stream/test_parity.py`
+
+While still shadow-only:
+
+- sample products/timeframes after candle close;
+- fetch the matching REST candle through the existing cached client;
+- compare bucket alignment, OHLC, volume, and missing buckets;
+- define documented absolute/relative tolerances;
+- distinguish expected REST publication lag from real divergence;
+- publish rolling parity metrics by product/timeframe;
+- quarantine products with persistent divergence;
+- bound REST sampling globally so parity checks cannot recreate throttling.
+
+Acceptance before Phase 4:
+
+- at least seven continuous production days in shadow mode;
+- >= 99.9% one-minute candle availability for online/liquid eligible products;
+- >= 99.9% closed-candle events emitted within two seconds of configured close;
+- no unresolved sequence/time gaps older than the repair SLA;
+- parity meets the agreed threshold across sampled products/timeframes;
+- memory, CPU, socket bandwidth, and Redis usage remain within production budgets.
+
+### Phase 4 - Bot subscription index and shadow evaluator
+
+**Create**
+
+- `backend/app/market_stream/subscriptions.py`
+- `backend/app/market_stream/evaluation_scheduler.py`
+- `backend/app/market_stream/idempotency.py`
+- `backend/app/market_stream/shadow_results.py`
+- corresponding tests
+
+Build an index from active bot configuration:
+
+```text
+(product_id, fastest_required_timeframe) -> bot IDs
+bot_id -> account_id, allowed pairs, required timeframes, lookbacks
+```
+
+Rebuild incrementally when bots start/stop/edit, categories change, products list/delist,
+or account access changes. Periodically reconcile against the database as a safety net.
+
+For each fastest-timeframe close:
+
+1. Resolve the bot and confirm it remains active and account-valid.
+2. Reapply listed-product, stable-pair, category, rebalancer, capacity, cooldown, and
+   existing-position rules using current authoritative services.
+3. Verify all required candle inputs are healthy and fully closed.
+4. Load bot/pair prior-indicator state.
+5. Call the existing strategy analysis path in **shadow/no-execution mode**.
+6. Record a compact result keyed by bot/product/close timestamp.
+7. Compare with any REST-monitor evaluation for the same logical candle.
+
+Do not use the normal diagnostic-log suppression as the only parity record. Shadow
+results need bounded Redis storage or sampled database persistence with TTL/cleanup.
+
+Crossing/increasing state must survive restart. Define a compact Redis checkpoint per
+`bot_id + product_id`, or derive it from the last two fully closed candle evaluations.
+Open-position persistence remains the existing database source of truth.
+
+### Phase 5 - Canary execution owner
+
+Add explicit bot configuration/feature control, for example:
+
+```json
+{
+  "evaluation_engine": "rest" | "stream_shadow" | "stream"
+}
+```
+
+Backend validation is authoritative. The UI may expose this only after operational
+readiness; do not let arbitrary users enable an unfinished engine.
+
+Execution fencing:
+
+- only one engine may own new-entry evaluation for a bot;
+- REST monitor must skip new-entry scanning for a `stream` bot;
+- REST monitor continues existing-position management until the stream path has an
+  independently approved position-management migration;
+- an idempotency `SET NX` decision key is acquired before execution;
+- the normal order executor still enforces account budget, capacity, slippage, and
+  position checks immediately before placement;
+- stream health loss automatically disables new entries and optionally falls back to
+  REST only after an explicit, tested ownership handoff (never both).
+
+Canary progression:
+
+1. stopped development bot (verify subscriptions only);
+2. paper bot;
+3. one low-risk real bot/account with explicit user approval;
+4. selected indicator strategies;
+5. progressively larger product universes;
+6. all compatible Coinbase bots.
+
+Bots created during development remain stopped.
+
+### Phase 6 - UI and operational observability
+
+**Backend**
+
+- Add an authorized/admin health endpoint that reads Redis stream health.
+- Extend per-bot scan telemetry with engine, last candle close, evaluated pairs,
+  suppressed/stale/gap counts, evaluation latency, and coverage percentage.
+- Add Prometheus/internal performance counters without product-cardinality explosion.
+
+**Frontend**
+
+- Indicator Logs latest-pass card shows `Engine: Streaming` or `REST fallback`.
+- Show eligible/evaluated coverage for the latest candle and rolling window.
+- Show actionable degraded reasons: warming, disconnected, stale timeframe, gap repair,
+  product offline, category excluded, capacity gated.
+- Do not display raw connection shard internals to ordinary users.
+
+**Alerts**
+
+- no heartbeat/message by threshold;
+- reconnect loop;
+- subscription rejection;
+- candle-close delay SLA breach;
+- parity divergence;
+- product/timeframe gap repair failure;
+- duplicate decision prevented;
+- stream bot falling back or becoming entry-disabled.
+
+### Phase 7 - REST monitor reduction
+
+Only after canary acceptance:
+
+- remove streamed new-entry pairs from fair-slice REST scans;
+- retain REST backfill, repair, parity, and unsupported-strategy fallback;
+- retain existing-position management until separately migrated and proven;
+- reduce REST request budgets rather than immediately reallocating them to more polling;
+- keep a tested global kill switch that returns all bots to REST ownership safely.
+
+Do not delete fair slicing. It remains required for fallback exchanges and recovery.
+
+---
+
+## Expected Files
+
+Likely new backend package:
+
+```text
+backend/app/market_stream/
+  __init__.py
+  models.py
+  config.py
+  coinbase_protocol.py
+  connection.py
+  supervisor.py
+  health.py
+  candle_builder.py
+  candle_store.py
+  rollups.py
+  gap_repair.py
+  parity.py
+  subscriptions.py
+  evaluation_scheduler.py
+  idempotency.py
+  shadow_results.py
+```
+
+Likely modified:
+
+- `backend/app/main.py`
+- `backend/app/config.py`
+- `backend/app/monitor/bot_runner.py`
+- `backend/app/monitor/scannable_pairs.py`
+- `backend/app/monitor/candle_cache.py`
+- `backend/app/monitor/pair_processor.py`
+- `backend/app/services/trading_leader.py` only if lifecycle hooks cannot remain in main
+- `backend/app/services/bot_scan_telemetry.py`
+- bot CRUD/config validation and schemas
+- system/admin status router
+- `frontend/src/components/IndicatorLogs.tsx`
+- `frontend/src/services/api/bots.ts` and/or system API module
+- architecture docs, symbol registry, README/CHANGELOG as applicable
+
+Avoid a new database model in early phases. If later audit requirements need persistent
+shadow samples, add an idempotent migration only after explicitly defining retention,
+indexes, account/bot ownership, setup.py parity, backup, and service-stop procedure.
+
+---
+
+## Testing Strategy
+
+### Protocol fixtures
+
+- snapshot and update message parsing;
+- multiple products/trades in one event;
+- unknown channels/events ignored and counted;
+- malformed numeric/timestamp/product rejected without killing connection;
+- heartbeat and status handling;
+- subscription chunking and rate pacing;
+- reconnect/backoff cancellation.
+
+### Candle property tests
+
+- UTC boundary alignment;
+- OHLCV aggregation independent of arrival order inside lateness window;
+- duplicate trade IDs do not double volume;
+- 3m/5m/15m/1h/4h rollups equal existing `aggregate_candles()` results;
+- empty minute policy is explicit and matches strategy/backtest expectations;
+- daylight-saving/local timezone has no effect;
+- restart checkpoint/backfill produces identical closed history;
+- late event after publication is quarantined/repaired, never silently rewritten.
+
+### Scheduler tests
+
+- every eligible bot/pair receives one evaluation per fastest candle close;
+- no duplicate execution on reconnect/snapshot replay;
+- slower timeframes use latest fully closed bucket;
+- missing/stale/gap input blocks new entry with reason;
+- open positions retain management through fallback;
+- bot edits/start/stop/category changes update subscriptions;
+- same user, second account and different user do not share bot state, positions, budgets,
+  cooldowns, decisions, or execution clients;
+- shared public candle data remains safe across accounts;
+- split `web`/`trader` topology exposes health without starting a web-side evaluator;
+- leader lease loss stops evaluation and execution.
+
+### Shadow/canary tests
+
+- recorded stream inputs replay deterministically offline;
+- REST and stream strategy outputs match for identical closed candles;
+- paper bot produces expected decisions without live orders;
+- kill switch hands ownership back without duplicate entries;
+- restart during candle formation and during evaluation is idempotent;
+- Coinbase disconnect during a matching condition blocks entry rather than using stale
+  data.
+
+### Load tests
+
+Simulate at least the current full USD universe and production bot count:
+
+- high-volume and illiquid products together;
+- multiple bots sharing the same products/timeframes;
+- 400+ products, 1m close fan-out, mixed 3m/5m/15m/4h rules;
+- reconnect snapshot burst;
+- CPU/memory/Redis/network budgets on a Lightsail-equivalent 2 vCPU / 4 GB host;
+- API responsiveness while combined mode is still supported.
+
+---
+
+## Validation Gates
+
+Run after every phase, not only at final cutover:
+
+```bash
+# Symbol registry before and after new functions
+backend/venv/bin/python3 scripts/symbol_registry.py --check <name>
+backend/venv/bin/python3 scripts/symbol_registry.py --write
+backend/venv/bin/python3 scripts/symbol_registry.py --verify
+
+# Targeted stream tests
+backend/venv/bin/python3 -m pytest backend/tests/market_stream -v
+
+# Existing trading regressions
+backend/venv/bin/python3 -m pytest \
+  backend/tests/monitor \
+  backend/tests/trading_engine \
+  backend/tests/services/test_trading_leader.py -v
+
+# Multi-user/account isolation
+backend/venv/bin/python3 -m pytest \
+  backend/tests/services/test_portfolio_service.py \
+  backend/tests/routers/test_bot_indicator_logs_router.py -v
+
+# Import architecture
+backend/venv/bin/python3 -m pytest backend/tests/test_import_graph.py -v
+
+# Full backend
+backend/venv/bin/python3 -m pytest backend/tests -v
+
+# Python lint
+backend/venv/bin/python3 -m flake8 backend/app backend/tests --max-line-length=120
+
+# Frontend
+cd frontend
+npx tsc --noEmit
+npm test -- --run
+npm run lint
+
+# Release consistency
+backend/venv/bin/python3 scripts/check_version_consistency.py --expected vX.Y.Z
+```
+
+Tests must perform no live Coinbase calls. Use recorded fixtures and fake WebSocket/REST
+clients. All failures and new warnings block canary execution.
+
+---
+
+## Production Acceptance Gates
+
+Before enabling `evaluation_engine=stream` for a real bot:
+
+- [ ] Seven continuous days of shadow ingestion on Lightsail.
+- [ ] 100% intended online product subscriptions confirmed.
+- [ ] Heartbeat/reconnect/gap metrics visible and alertable.
+- [ ] >= 99.9% eligible 1m candle-close availability.
+- [ ] >= 99.9% candle-close publish latency <= 2 seconds.
+- [ ] REST parity passes agreed OHLCV tolerances.
+- [ ] No unresolved gap older than repair SLA.
+- [ ] Shadow strategy decisions match REST replay on identical candles.
+- [ ] Duplicate-event/reconnect tests produce no duplicate decision ownership.
+- [ ] Split-process topology test proves only trader evaluates and web can read health.
+- [ ] Same-user second-account and different-user isolation tests pass.
+- [ ] Paper canary runs for at least 72 hours.
+- [ ] Real canary has explicit user approval and conservative order limits.
+- [ ] Rollback/kill switch is rehearsed before real execution.
+
+---
+
+## Rollout and Deployment
+
+1. Ship Phases 0-3 with stream disabled by default.
+2. Enable `STREAM_MARKET_DATA_ENABLED=true`, `STREAM_SHADOW_MODE=true` on Lightsail.
+3. Observe ingestion/parity only; current REST monitor remains sole execution owner.
+4. Ship shadow evaluator; compare results without orders.
+5. Enable paper canary by bot allowlist.
+6. Enable one real canary only after acceptance review.
+7. Expand progressively; never bulk-switch all bots.
+
+The canonical deploy remains:
+
+```bash
+deployment/ship-lightsail.sh vX.Y.Z --backend
+```
+
+Do not start the fedora warm standby. Do not start a second trader or modify/bypass the
+trading-leader key.
+
+---
+
+## Rollback Plan
+
+Every phase must have an immediate configuration rollback:
+
+```text
+STREAM_MARKET_DATA_ENABLED=false
+STREAM_SHADOW_MODE=true
+all bots evaluation_engine=rest
+```
+
+Rollback behavior:
+
+1. Disable stream new-entry ownership.
+2. Stop stream evaluator/supervisor gracefully.
+3. Clear/expire stream decision and checkpoint keys only through versioned tooling; do
+   not delete the trading-leader lease.
+4. Restore REST monitor ownership after verifying no stream evaluation is in flight.
+5. Existing positions continue through the established monitor/order reconciliation
+   paths throughout rollback.
+6. Use the normal tagged rollback/deploy process; never hand-edit production code.
+
+No database rollback is expected for Phases 0-4 because no schema is proposed. If a
+later phase adds persistence, back up PostgreSQL with `pg_dump -Fc`, stop services, and
+provide a separately reviewed idempotent migration/rollback.
+
+---
+
+## Risks and Mitigations
+
+| Risk | Mitigation |
+|---|---|
+| Silent WebSocket gap causes false indicator state | Sequence/time gap detection, fail-closed entries, bounded REST repair |
+| Locally built candles diverge from Coinbase | Seven-day shadow parity, tolerances, quarantine, REST reference |
+| Duplicate reconnect events place duplicate orders | Stable trade dedupe plus bot/product/candle decision `SET NX` key |
+| Stream overload on 2 vCPU host | Sharded connections, bounded queues, recorded load tests, lag alerts |
+| High-volume ticker bandwidth | Subscribe only required products; evaluate ticker vs level2 needs; configurable shards |
+| Illiquid products close connections | Heartbeats on every shard, stale status, gap-fill policy tests |
+| Mixed partial/closed candles cause lookahead | One documented closed-candle rule used by live and backtest |
+| Stream and REST both execute | Per-bot engine owner, trading-leader lease, idempotency key, rehearsed handoff |
+| Cross-account contamination | Global public market data only; all bot/position/budget/execution state scoped and tested |
+| Split process reads stale local state | Redis health/checkpoints; evaluator only in trader process |
+| Redis unavailable | New entries fail closed or remain REST-owned; existing position management continues |
+| Product list changes | Status/product reconciliation updates subscription index deterministically |
+| Scope expands into full order WebSocket rewrite | User order channel explicitly out of scope for initial PRP |
+
+---
+
+## Commercialization Check
+
+- [x] Works for multiple users and many bots without duplicating public market-data calls.
+- [x] Keeps credentials out of public subscriptions; authenticated user channels are out
+  of initial scope.
+- [x] Preserves strict per-account trading state and execution.
+- [x] Improves a user-visible paid-product property: reliable, timely signal coverage.
+- [x] Differentiates ZenithGrid from polling-only retail bot engines.
+- [x] Provides measurable health/coverage rather than unverifiable “real-time” claims.
+
+---
+
+## Open Decisions Required Before Phase 1 Implementation
+
+These decisions should be resolved through shadow measurements, not guesses:
+
+1. Number of WebSocket shards and maximum products per shard on Lightsail.
+2. Allowed trade lateness window before closing a 1m candle.
+3. Exact empty-minute candle policy and parity implications.
+4. REST OHLCV parity tolerances, especially volume and late trades.
+5. Redis checkpoint history depth versus startup REST backfill volume.
+6. Whether live spread requires full `ticker` for every product or only products whose
+   non-spread conditions are close enough to evaluate; correctness comes before bandwidth.
+7. Which first paper and real canary bots are approved.
+
+None of these blocks building protocol fixtures, supervisor shadow ingestion, or the
+canonical candle builder behind disabled flags.
+
+---
+
+## Quality Score
+
+**8/10 confidence for one-pass implementation of Phases 0-3.**
+
+The repository patterns, Coinbase protocol, lifecycle fence, candle utilities, REST
+fallback, and validation gates are identified. Confidence is not 10/10 because shard
+capacity, late-trade behavior, and REST parity tolerances require production shadow data.
+Phases 4-7 intentionally require gated operational evidence and should be executed as
+separate reviewed releases rather than one large change.
