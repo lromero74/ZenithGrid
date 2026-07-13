@@ -34,13 +34,12 @@ from app.database import async_session_maker
 from app.exchange_clients.base import ExchangeClient
 from app.models import Bot, Position
 from app.monitor.bot_runner import BotRunnerMixin, _ctx_exchange
-from app.monitor.batch_analyzer import _BATCH_TIMEFRAMES
 from app.monitor.candle_cache import CandleCacheMixin
 from app.monitor.scannable_pairs import ScannablePairsMixin
 from app.performance_metrics import record_server_timing
 from app.services.exchange_paper import exchange_is_paper
-from app.strategies import StrategyRegistry
-from app.utils.candle_utils import calculate_bot_check_interval, get_timeframes_for_phases
+from app.services.candle_requirements import build_bot_candle_requirements
+from app.utils.candle_utils import calculate_bot_check_interval
 
 logger = logging.getLogger(__name__)
 
@@ -56,56 +55,6 @@ def clear_monitor_exchange_cache(account_id: Optional[int] = None):
         _active_monitor_instance._exchange_cache.pop(account_id, None)
     else:
         _active_monitor_instance._exchange_cache.clear()
-
-
-_INDICATOR_WARMUP_LOOKBACKS: Dict[str, int] = {
-    "ONE_MINUTE": 200,
-    "THREE_MINUTE": 200,
-    "FIVE_MINUTE": 200,
-    "TEN_MINUTE": 150,
-    "FIFTEEN_MINUTE": 150,
-    "THIRTY_MINUTE": 100,
-    "ONE_HOUR": 100,
-    "TWO_HOUR": 100,
-    "FOUR_HOUR": 100,
-    "SIX_HOUR": 100,
-    "ONE_DAY": 100,
-}
-
-
-def _build_candle_warmup_requests(bot: Bot, trading_pairs: List[str]) -> Dict[tuple[str, str], int]:
-    """Return deduped candle warm-up requests for a due bot."""
-    if bot.strategy_type == "bull_flag" or not trading_pairs:
-        return {}
-
-    config = bot.strategy_config or {}
-    strategy = StrategyRegistry.get_strategy(bot.strategy_type, {**config, "user_id": bot.user_id})
-    requests: Dict[tuple[str, str], int] = {}
-
-    def _add_timeframe(product_id: str, granularity: str, lookback: int) -> None:
-        key = (product_id, granularity)
-        requests[key] = max(requests.get(key, 0), lookback)
-
-    def _add_for_pairs(timeframes: List[str], lookback_map: Dict[str, int], fallback_lookback: int = 100) -> None:
-        for product_id in trading_pairs:
-            for granularity in timeframes:
-                _add_timeframe(product_id, granularity, lookback_map.get(granularity, fallback_lookback))
-
-    if hasattr(strategy, "analyze_multiple_pairs_batch") and len(trading_pairs) > 1:
-        _add_for_pairs([granularity for granularity, _lookback in _BATCH_TIMEFRAMES], dict(_BATCH_TIMEFRAMES))
-        return requests
-
-    phases = ["base_order_conditions", "safety_order_conditions", "take_profit_conditions"]
-    phase_timeframes = get_timeframes_for_phases(config, phases)
-    if config.get("indicators") or any(config.get(phase) for phase in phases):
-        if not phase_timeframes and config.get("timeframe"):
-            phase_timeframes = [config["timeframe"]]
-        _add_for_pairs(phase_timeframes, _INDICATOR_WARMUP_LOOKBACKS)
-        return requests
-
-    legacy_timeframe = config.get("timeframe", "FIVE_MINUTE")
-    _add_for_pairs([legacy_timeframe], {})
-    return requests
 
 
 class MultiBotMonitor(CandleCacheMixin, ScannablePairsMixin, BotRunnerMixin):
@@ -709,7 +658,7 @@ class MultiBotMonitor(CandleCacheMixin, ScannablePairsMixin, BotRunnerMixin):
                 bot_open_pairs = open_position_pairs_by_bot_account.get((bot.id, bot.account_id), set())
                 bot_pairs = bot.get_trading_pairs()
                 if bot_open_pairs or bot_pairs:
-                    bot_warmup_requests = _build_candle_warmup_requests(bot, bot_pairs)
+                    bot_warmup_requests = build_bot_candle_requirements(bot, bot_pairs)
                     for key, lookback in bot_warmup_requests.items():
                         warmup_requests[key] = max(warmup_requests.get(key, 0), lookback)
             except Exception as e:

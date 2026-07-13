@@ -9,7 +9,9 @@ from typing import Any
 from app.market_stream.candle_builder import ONE_MINUTE_SECONDS, OneMinuteCandleBuilder
 from app.market_stream.candle_store import CandleStore
 from app.market_stream.checkpoint import CandleCheckpointStore
-from app.market_stream.models import ClosedCandle, TradeEvent
+from app.market_stream.models import ClosedCandle, ProductStreamState, TradeEvent
+from app.market_stream.rollups import rollup_closed_candles
+from app.utils.candle_utils import SYNTHETIC_TIMEFRAMES, TIMEFRAME_MAP
 
 
 logger = logging.getLogger(__name__)
@@ -35,32 +37,146 @@ class StreamCandlePipeline:
         self.restore_failures = 0
         self.checkpoint_failures = 0
         self.quarantined_trade_count = 0
+        self.repair_event_count = 0
         self._mutation_lock = asyncio.Lock()
         self._restore_semaphore = asyncio.Semaphore(restore_concurrency)
         self._checkpoint_semaphore = asyncio.Semaphore(checkpoint_write_concurrency)
         self._quarantined_buckets: set[tuple[str, int]] = set()
+        self._required_timeframes: dict[str, set[str]] = {}
+        self._requirements: dict[tuple[str, str], int] = {}
+        self._rollup_targets: dict[str, dict[str, set[str]]] = {}
+
+    def configure_requirements(
+        self,
+        requirements: dict[tuple[str, str], int],
+    ) -> dict[tuple[str, str], int]:
+        health_requirements = dict(requirements)
+        retention: dict[tuple[str, str], int] = {}
+        rollup_targets: dict[str, dict[str, set[str]]] = {}
+        for (product_id, timeframe), lookback in requirements.items():
+            if timeframe not in TIMEFRAME_MAP:
+                raise ValueError(f"unsupported candle timeframe: {timeframe}")
+            if not product_id or lookback <= 0:
+                raise ValueError("candle requirements need a product and positive lookback")
+            pending = [timeframe]
+            visited = set()
+            while pending:
+                target = pending.pop()
+                if target == "ONE_MINUTE" or target in visited:
+                    continue
+                visited.add(target)
+                source = SYNTHETIC_TIMEFRAMES.get(target, ("ONE_MINUTE", 1))[0]
+                factor = TIMEFRAME_MAP[target] // TIMEFRAME_MAP[source]
+                source_key = (product_id, source)
+                health_requirements.setdefault(source_key, 1)
+                retention[source_key] = max(retention.get(source_key, 0), factor)
+                rollup_targets.setdefault(product_id, {}).setdefault(source, set()).add(target)
+                pending.append(source)
+        for (product_id, timeframe), lookback in health_requirements.items():
+            self.store.set_requirement(product_id, timeframe, lookback)
+        for (product_id, timeframe), candle_count in retention.items():
+            self.store.set_retention(product_id, timeframe, candle_count)
+        self._required_timeframes = {}
+        for product_id, timeframe in health_requirements:
+            self._required_timeframes.setdefault(product_id, set()).add(timeframe)
+        self._requirements = dict(requirements)
+        for key, candle_count in retention.items():
+            self._requirements[key] = max(self._requirements.get(key, 1), candle_count)
+        self._rollup_targets = rollup_targets
+        return dict(self._requirements)
+
+    def get_repair_fences(
+        self,
+        requirements: dict[tuple[str, str], int],
+    ) -> dict[tuple[str, str], int | None]:
+        return {
+            key: history[-1].start if (history := self.store.get_history(*key)) else None
+            for key in requirements
+        }
+
+    def get_repair_requirements(
+        self,
+        *,
+        now: datetime | None = None,
+    ) -> dict[tuple[str, str], int]:
+        degraded = {
+            ProductStreamState.WARMING,
+            ProductStreamState.STALE,
+            ProductStreamState.GAP,
+        }
+        return {
+            key: lookback
+            for key, lookback in self._requirements.items()
+            if len(self.store.get_history(*key)) < lookback
+            or self.store.get_health(
+                    *key,
+                    now=now,
+                    stale_after_seconds=max(
+                        300,
+                        (TIMEFRAME_MAP[key[1]] * 2) + self.builder.allowed_lateness_seconds,
+                    ),
+                ) in degraded
+        }
+
+    async def apply_backfill(
+        self,
+        completed: dict[tuple[str, str], tuple[ClosedCandle, ...]],
+        *,
+        recorded_at: datetime,
+        repair_fences: dict[tuple[str, str], int | None],
+    ) -> None:
+        checkpoint_candles = []
+        async with self._mutation_lock:
+            for key, candles in completed.items():
+                if key not in self._requirements:
+                    raise ValueError("backfill series is not configured for this pipeline")
+                existing = self.store.get_history(*key)
+                merged = {candle.start: candle for candle in existing}
+                merged.update({candle.start: candle for candle in candles})
+                fence = repair_fences.get(key)
+                for candle in existing:
+                    if fence is None or candle.start > fence:
+                        merged[candle.start] = candle
+                history = tuple(merged[start] for start in sorted(merged))
+                self.store.replace_history(history, recorded_at=recorded_at)
+                if key[1] == "ONE_MINUTE":
+                    self.builder.restore_closed(history[-1])
+                checkpoint_candles.append(history[-1])
+        await asyncio.gather(*(self._save_checkpoint(candle) for candle in checkpoint_candles))
 
     async def restore(self, product_ids: Iterable[str], *, started_at: datetime) -> int:
         if started_at.tzinfo is None or started_at.utcoffset() is None:
             raise ValueError("checkpoint restore started_at must be timezone-aware")
         products = tuple(product_ids)
         await self.begin_observation(products, observed_at=started_at)
-        checkpoints = await asyncio.gather(*(self._load_checkpoint(product_id) for product_id in products))
+        checkpoint_keys = tuple(
+            (product_id, timeframe)
+            for product_id in products
+            for timeframe in sorted(self._required_timeframes.get(product_id, {"ONE_MINUTE"}))
+        )
+        checkpoints = await asyncio.gather(*(
+            self._load_checkpoint(product_id, timeframe)
+            for product_id, timeframe in checkpoint_keys
+        ))
         restored = 0
         for candle in checkpoints:
             if candle is None:
                 continue
-            recorded_at = datetime.fromtimestamp(candle.start + 60, tz=timezone.utc)
+            recorded_at = datetime.fromtimestamp(
+                candle.start + TIMEFRAME_MAP[candle.timeframe],
+                tz=timezone.utc,
+            )
             self.store.append(candle, recorded_at=recorded_at)
-            self.builder.restore_closed(candle)
+            if candle.timeframe == "ONE_MINUTE":
+                self.builder.restore_closed(candle)
             restored += 1
         return restored
 
-    async def _load_checkpoint(self, product_id: str) -> ClosedCandle | None:
+    async def _load_checkpoint(self, product_id: str, timeframe: str) -> ClosedCandle | None:
         try:
             async with self._restore_semaphore:
                 return await asyncio.wait_for(
-                    self.checkpoints.load_checkpoint(product_id, "ONE_MINUTE"),
+                    self.checkpoints.load_checkpoint(product_id, timeframe),
                     timeout=self.checkpoint_timeout_seconds,
                 )
         except Exception as exc:
@@ -86,12 +202,59 @@ class StreamCandlePipeline:
                     self.quarantined_trade_count += 1
                     continue
                 self.builder.ingest_trade(trade, received_at=received_at)
+            repair_events = self.builder.drain_repair_events()
+            self.repair_event_count += len(repair_events)
+            for event in repair_events:
+                if event.reason != "late_after_close":
+                    continue
+                for timeframe in self._required_timeframes.get(event.product_id, {"ONE_MINUTE"}):
+                    self.store.mark_gap(event.product_id, timeframe)
             closed = self.builder.close_ready(now=received_at, product_ids=products)
             for candle in closed:
                 self.store.append(candle, recorded_at=received_at)
+            rollups = self._rollup_ready_candles(closed, recorded_at=received_at)
             self._expire_quarantined_buckets(products, received_at)
-        await asyncio.gather(*(self._save_checkpoint(candle) for candle in closed))
-        return closed
+        published = closed + rollups
+        await asyncio.gather(*(self._save_checkpoint(candle) for candle in published))
+        return published
+
+    def _rollup_ready_candles(
+        self,
+        one_minute_candles: tuple[ClosedCandle, ...],
+        *,
+        recorded_at: datetime,
+    ) -> tuple[ClosedCandle, ...]:
+        published = []
+        pending = list(one_minute_candles)
+        while pending:
+            source_candle = pending.pop(0)
+            product_id = source_candle.product_id
+            source_timeframe = source_candle.timeframe
+            if self.store.get_health(product_id, source_timeframe) is not ProductStreamState.HEALTHY:
+                continue
+            for timeframe in sorted(
+                self._rollup_targets.get(product_id, {}).get(source_timeframe, set()),
+                key=TIMEFRAME_MAP.__getitem__,
+            ):
+                interval = TIMEFRAME_MAP[timeframe]
+                source_interval = TIMEFRAME_MAP[source_timeframe]
+                if (source_candle.start + source_interval) % interval:
+                    continue
+                factor = interval // source_interval
+                history = tuple(
+                    candle for candle in self.store.get_history(product_id, source_timeframe)
+                    if candle.start <= source_candle.start
+                )[-factor:]
+                rolled = rollup_closed_candles(history, timeframe)
+                if not rolled:
+                    continue
+                candidate = rolled[-1]
+                if candidate.start != source_candle.start + source_interval - interval:
+                    continue
+                if self.store.append(candidate, recorded_at=recorded_at):
+                    published.append(candidate)
+                    pending.append(candidate)
+        return tuple(published)
 
     async def begin_observation(self, product_ids: Iterable[str], *, observed_at: datetime) -> None:
         if observed_at.tzinfo is None or observed_at.utcoffset() is None:
@@ -100,8 +263,6 @@ class StreamCandlePipeline:
         bucket_start = int(observed_at.timestamp() // ONE_MINUTE_SECONDS) * ONE_MINUTE_SECONDS
         async with self._mutation_lock:
             self._quarantined_buckets.update((product_id, bucket_start) for product_id in products)
-            for product_id in products:
-                self.store.mark_gap(product_id, "ONE_MINUTE")
 
     async def quarantine_products(self, product_ids: Iterable[str], *, observed_at: datetime) -> int:
         products = tuple(product_ids)
@@ -114,6 +275,15 @@ class StreamCandlePipeline:
     def _expire_quarantined_buckets(self, product_ids: Iterable[str], now: datetime) -> None:
         permitted = set(product_ids)
         deadline_offset = ONE_MINUTE_SECONDS + self.builder.allowed_lateness_seconds
+        expired = {
+            key for key in self._quarantined_buckets
+            if key[0] in permitted and key[1] + deadline_offset <= now.timestamp()
+        }
+        for product_id, bucket_start in expired:
+            for timeframe in self._required_timeframes.get(product_id, {"ONE_MINUTE"}):
+                interval = TIMEFRAME_MAP[timeframe]
+                if timeframe == "ONE_MINUTE" or (bucket_start + ONE_MINUTE_SECONDS) % interval == 0:
+                    self.store.mark_gap(product_id, timeframe)
         self._quarantined_buckets = {
             key for key in self._quarantined_buckets
             if key[0] not in permitted or key[1] + deadline_offset > now.timestamp()

@@ -126,3 +126,73 @@ async def test_empty_backfill_is_reported_as_error_not_completed():
 
     assert result.completed == {}
     assert "BTC-USD" in result.errors
+
+
+@pytest.mark.asyncio
+async def test_requirement_backfill_aggregates_synthetic_timeframe_from_shared_base():
+    async def fetch(_product_id, start, end, granularity):
+        assert granularity == "ONE_MINUTE"
+        return [_rest_candle(value) for value in range(start, end, 60)]
+
+    service = BoundedCandleBackfill(fetch_candles=fetch, max_requests_per_run=2)
+
+    result = await service.backfill_requirements(
+        {("BTC-USD", "THREE_MINUTE"): 2},
+        end=360,
+    )
+
+    candles = result.completed[("BTC-USD", "THREE_MINUTE")]
+    assert len(candles) == 2
+    assert all(candle.timeframe == "THREE_MINUTE" for candle in candles)
+    assert result.request_count == 1
+
+
+@pytest.mark.asyncio
+async def test_requirement_backfill_budgets_complete_paginated_series_and_rotates_deferred():
+    async def fetch(_product_id, start, end, granularity):
+        interval = 3600 if granularity == "ONE_HOUR" else 60
+        return [_rest_candle(value) for value in range(start, end, interval)]
+
+    service = BoundedCandleBackfill(fetch_candles=fetch, max_concurrency=2, max_requests_per_run=2)
+    requirements = {
+        ("BTC-USD", "FOUR_HOUR"): 100,
+        ("ETH-USD", "ONE_MINUTE"): 1,
+    }
+
+    first = await service.backfill_requirements(requirements, end=1_440_000)
+    second = await service.backfill_requirements(requirements, end=1_440_060)
+
+    assert tuple(first.completed) == (("BTC-USD", "FOUR_HOUR"),)
+    assert first.deferred == (("ETH-USD", "ONE_MINUTE"),)
+    assert first.request_count == 2
+    assert len(first.completed[("BTC-USD", "FOUR_HOUR")]) == 100
+    assert tuple(second.completed) == (("ETH-USD", "ONE_MINUTE"),)
+    assert second.request_count == 1
+
+
+@pytest.mark.asyncio
+async def test_hierarchical_weekly_requirements_fit_one_global_repair_budget():
+    intervals = {"ONE_MINUTE": 60, "ONE_DAY": 86_400}
+
+    async def fetch(_product_id, start, end, granularity):
+        return [_rest_candle(value) for value in range(start, end, intervals[granularity])]
+
+    service = BoundedCandleBackfill(fetch_candles=fetch, max_concurrency=2, max_requests_per_run=20)
+
+    result = await service.backfill_requirements(
+        {
+            ("BTC-USD", "ONE_WEEK"): 100,
+            ("BTC-USD", "ONE_DAY"): 7,
+            ("BTC-USD", "ONE_MINUTE"): 1440,
+        },
+        end=60_480_000,
+    )
+
+    assert set(result.completed) == {
+        ("BTC-USD", "ONE_WEEK"),
+        ("BTC-USD", "ONE_DAY"),
+        ("BTC-USD", "ONE_MINUTE"),
+    }
+    assert result.deferred == ()
+    assert result.errors == {}
+    assert result.request_count == 9

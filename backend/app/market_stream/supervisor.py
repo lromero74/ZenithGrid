@@ -19,7 +19,9 @@ from app.market_stream.connection import (
     shard_products,
 )
 from app.market_stream.health import StreamHealthTracker
+from app.market_stream.gap_repair import BoundedCandleBackfill
 from app.market_stream.pipeline import StreamCandlePipeline
+from app.market_stream.requirements import StreamRequirementLoader
 
 
 logger = logging.getLogger(__name__)
@@ -38,7 +40,11 @@ class CoinbaseStreamSupervisor:
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
         jitter: Callable[[float, float], float] = random.uniform,
         candle_pipeline: StreamCandlePipeline | None = None,
+        requirement_loader: StreamRequirementLoader | None = None,
+        backfill: BoundedCandleBackfill | None = None,
     ) -> None:
+        if (requirement_loader is None) != (backfill is None):
+            raise ValueError("stream requirement loader and backfill coordinator must be configured together")
         self.config = config
         self.redis = redis
         self.product_loader = product_loader
@@ -49,6 +55,11 @@ class CoinbaseStreamSupervisor:
             redis=redis,
             allowed_lateness_seconds=config.allowed_lateness_seconds,
         )
+        self.requirement_loader = requirement_loader
+        self.backfill = backfill
+        self._requirements: dict[tuple[str, str], int] = {}
+        self._repair_failures: dict[tuple[str, str], int] = {}
+        self._repair_not_before: dict[tuple[str, str], float] = {}
         self.health = StreamHealthTracker(
             stale_after_seconds=config.stale_after_seconds,
             shadow_mode=config.shadow_mode,
@@ -65,8 +76,31 @@ class CoinbaseStreamSupervisor:
         products = eligible_product_ids(await self.product_loader())
         if not products:
             raise RuntimeError("Coinbase stream has no eligible public products")
+        if self.requirement_loader is not None:
+            requirements = await self.requirement_loader.load_requirements(products)
+            if not requirements:
+                raise RuntimeError("Coinbase stream has no active supported bot candle requirements")
+            self._requirements = self.candle_pipeline.configure_requirements(requirements)
+            required_products = {product_id for product_id, _timeframe in self._requirements}
+            products = tuple(product_id for product_id in products if product_id in required_products)
         self.health.register_products(products)
-        await self.candle_pipeline.restore(products, started_at=datetime.now(timezone.utc))
+        started_at = datetime.now(timezone.utc)
+        await self.candle_pipeline.restore(products, started_at=started_at)
+        if self.backfill is not None:
+            repair_end = int(started_at.timestamp() // 60) * 60
+            repair_fences = self.candle_pipeline.get_repair_fences(self._requirements)
+            repaired = await self.backfill.backfill_requirements(self._requirements, end=repair_end)
+            await self.candle_pipeline.apply_backfill(
+                repaired.completed,
+                recorded_at=datetime.fromtimestamp(repair_end, tz=timezone.utc),
+                repair_fences=repair_fences,
+            )
+            self._log_repair_result(repaired)
+            self._update_repair_backoff(
+                set(repaired.completed) | set(repaired.errors),
+                self.candle_pipeline.get_repair_requirements(now=started_at),
+                checked_at=started_at,
+            )
         shards = shard_products(products, self.config.connection_shards)
         longest_plan = max(
             len(build_subscription_messages(shard, self.config.subscribe_chunk_size))
@@ -113,6 +147,78 @@ class CoinbaseStreamSupervisor:
             for shard_id, products in enumerate(shards):
                 tasks.create_task(self._run_shard(shard_id, products))
             tasks.create_task(self._publish_health())
+            if self.backfill is not None:
+                tasks.create_task(self._repair_candles())
+
+    async def _repair_candles(self) -> None:
+        while True:
+            checked_at = datetime.now(timezone.utc)
+            pending = {}
+            try:
+                pending = self.candle_pipeline.get_repair_requirements(now=checked_at)
+                pending = {
+                    key: lookback
+                    for key, lookback in pending.items()
+                    if self._repair_not_before.get(key, 0) <= checked_at.timestamp()
+                }
+                if pending:
+                    repair_end = int(checked_at.timestamp() // 60) * 60
+                    repair_fences = self.candle_pipeline.get_repair_fences(pending)
+                    result = await self.backfill.backfill_requirements(pending, end=repair_end)
+                    await self.candle_pipeline.apply_backfill(
+                        result.completed,
+                        recorded_at=datetime.fromtimestamp(repair_end, tz=timezone.utc),
+                        repair_fences=repair_fences,
+                    )
+                    self._log_repair_result(result)
+                    unchanged = {
+                        key
+                        for key, candles in result.completed.items()
+                        if repair_fences.get(key) is not None
+                        and candles
+                        and candles[-1].start <= repair_fences[key]
+                    }
+                    self._update_repair_backoff(
+                        set(result.completed) | set(result.errors),
+                        self.candle_pipeline.get_repair_requirements(now=checked_at),
+                        checked_at=checked_at,
+                        unchanged=unchanged,
+                    )
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                self._update_repair_backoff(set(pending), pending, checked_at=checked_at)
+                logger.warning("Streaming candle repair iteration failed: %s", exc)
+            await self.sleep(self.config.repair_interval_seconds)
+
+    def _update_repair_backoff(
+        self,
+        attempted: set[tuple[str, str]],
+        degraded: dict[tuple[str, str], int],
+        *,
+        checked_at: datetime,
+        unchanged: set[tuple[str, str]] | None = None,
+    ) -> None:
+        unchanged = unchanged or set()
+        for key in attempted:
+            if key not in degraded and key not in unchanged:
+                self._repair_failures.pop(key, None)
+                self._repair_not_before.pop(key, None)
+                continue
+            failures = self._repair_failures.get(key, 0) + 1
+            self._repair_failures[key] = failures
+            delay = min(
+                self.config.repair_interval_seconds * (2 ** min(failures - 1, 6)),
+                3600,
+            )
+            self._repair_not_before[key] = checked_at.timestamp() + delay
+
+    @staticmethod
+    def _log_repair_result(result: Any) -> None:
+        if result.errors:
+            logger.warning("Streaming candle repair errors: series=%s", len(result.errors))
+        if result.deferred:
+            logger.info("Streaming candle repair deferred by request budget: series=%s", len(result.deferred))
 
     async def _run_shard(self, shard_id: int, products: tuple[str, ...]) -> None:
         reconnect_attempt = 0

@@ -20,6 +20,7 @@ class CandleStore:
         self.safety_margin = safety_margin
         self.max_history_candles = max_history_candles
         self._requirements: dict[tuple[str, str], int] = {}
+        self._retention: dict[tuple[str, str], int] = {}
         self._history: dict[tuple[str, str], list[ClosedCandle]] = defaultdict(list)
         self._gaps: set[tuple[str, str]] = set()
         self._forced_gaps: set[tuple[str, str]] = set()
@@ -30,10 +31,21 @@ class CandleStore:
             raise ValueError(f"unsupported candle timeframe: {timeframe}")
         if not product_id or lookback <= 0:
             raise ValueError("product_id and positive lookback are required")
-        if lookback + self.safety_margin > self.max_history_candles:
-            raise ValueError("lookback exceeds maximum candle history")
         key = (product_id, timeframe)
+        if max(lookback, self._retention.get(key, 0)) + self.safety_margin > self.max_history_candles:
+            raise ValueError("lookback exceeds maximum candle history")
         self._requirements[key] = lookback
+        self._trim(key)
+
+    def set_retention(self, product_id: str, timeframe: str, candle_count: int) -> None:
+        if timeframe not in TIMEFRAME_MAP:
+            raise ValueError(f"unsupported candle timeframe: {timeframe}")
+        if not product_id or candle_count <= 0:
+            raise ValueError("product_id and positive retention candle_count are required")
+        key = (product_id, timeframe)
+        if max(candle_count, self._requirements.get(key, 0)) + self.safety_margin > self.max_history_candles:
+            raise ValueError("retention exceeds maximum candle history")
+        self._retention[key] = candle_count
         self._trim(key)
 
     def append(self, candle: ClosedCandle, *, recorded_at: datetime | None = None) -> bool:
@@ -71,7 +83,7 @@ class CandleStore:
         if len({candle.start for candle in ordered}) != len(ordered):
             raise PublishedCandleConflict("replacement candle history contains duplicate starts")
 
-        capacity = self._requirements.get(key, 1) + self.safety_margin
+        capacity = self._capacity(key)
         self._history[key] = ordered[-capacity:]
         self._updated_at[key] = update_time
         self._forced_gaps.discard(key)
@@ -136,7 +148,7 @@ class CandleStore:
         return checked
 
     def _trim(self, key: tuple[str, str]) -> None:
-        capacity = self._requirements.get(key, 1) + self.safety_margin
+        capacity = self._capacity(key)
         history = self._history.get(key)
         if history is not None and len(history) > capacity:
             del history[:-capacity]
@@ -150,3 +162,6 @@ class CandleStore:
             self._gaps.add(key)
         else:
             self._gaps.discard(key)
+
+    def _capacity(self, key: tuple[str, str]) -> int:
+        return max(self._requirements.get(key, 1), self._retention.get(key, 0)) + self.safety_margin

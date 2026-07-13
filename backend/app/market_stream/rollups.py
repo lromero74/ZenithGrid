@@ -15,15 +15,24 @@ def rollup_closed_candles(
 ) -> tuple[ClosedCandle, ...]:
     if timeframe not in TIMEFRAME_MAP:
         raise ValueError(f"unsupported candle timeframe: {timeframe}")
-    if timeframe == "ONE_MINUTE":
-        return tuple(one_minute_candles)
     if not one_minute_candles:
         return ()
     product_ids = {candle.product_id for candle in one_minute_candles}
     if len(product_ids) != 1:
         raise ValueError("rollup candles must belong to one product")
+    source_timeframes = {candle.timeframe for candle in one_minute_candles}
+    if len(source_timeframes) != 1:
+        raise ValueError("rollup candles must use one source timeframe")
+    source_timeframe = next(iter(source_timeframes))
+    if source_timeframe not in TIMEFRAME_MAP:
+        raise ValueError(f"unsupported source candle timeframe: {source_timeframe}")
+    if timeframe == source_timeframe:
+        return tuple(one_minute_candles)
+    source_interval = TIMEFRAME_MAP[source_timeframe]
+    if TIMEFRAME_MAP[timeframe] <= source_interval or TIMEFRAME_MAP[timeframe] % source_interval:
+        raise ValueError("rollup target must be a larger multiple of the source timeframe")
 
-    factor = TIMEFRAME_MAP[timeframe] // TIMEFRAME_MAP["ONE_MINUTE"]
+    factor = TIMEFRAME_MAP[timeframe] // source_interval
     source = [
         {
             "start": candle.start,
@@ -39,7 +48,7 @@ def rollup_closed_candles(
     aggregated = aggregate_candles(
         source,
         factor,
-        base_interval_seconds=TIMEFRAME_MAP["ONE_MINUTE"],
+        base_interval_seconds=source_interval,
         include_partial=False,
         use_decimal=True,
     )

@@ -235,6 +235,7 @@ STREAM_CONNECTION_SHARDS=6
 STREAM_SUBSCRIBE_CHUNK_SIZE=50
 STREAM_SUBSCRIBE_DELAY_SECONDS=0.25
 STREAM_ALLOWED_LATENESS_SECONDS=2
+STREAM_REPAIR_INTERVAL_SECONDS=60
 STREAM_STALE_AFTER_SECONDS=10
 STREAM_RECONNECT_MAX_SECONDS=60
 STREAM_PARITY_SAMPLE_SIZE=20
@@ -285,13 +286,13 @@ when work is partial or a decision changes.
   - [x] Deterministic connection sharding and subscription pacing
   - [x] Heartbeat, reconnect/backoff, lifecycle, and Redis health
   - [x] Trader-role/leader ownership integration; no strategy/execution calls
-- [ ] Phase 2 - Canonical 1m candle builder and rollups
+- [x] Phase 2 - Canonical 1m candle builder and rollups
   - [x] Trade deduplication, UTC buckets, allowed lateness, closed-candle publication
   - [x] Existing aggregation helper parity for all supported timeframes
   - [x] Bounded REST backfill, atomic gap repair, and stale/gap health states
   - [x] Compact, versioned, timeframe-aware Redis candle checkpoints
   - [x] Supervisor checkpoint restore and runtime candle/checkpoint publication wiring
-  - [ ] Maximum shared-lookback reconciliation and supervisor startup REST repair
+  - [x] Maximum shared-lookback reconciliation and supervisor startup REST repair
 - [ ] Phase 3 - Bounded REST parity service
   - [ ] Sampling budget and publication-lag handling
   - [ ] OHLCV tolerances, divergence quarantine, rolling metrics
@@ -311,30 +312,33 @@ when work is partial or a decision changes.
   - [ ] Remove stream-owned new-entry pairs from normal REST slices
   - [ ] Preserve REST repair/fallback and rehearse global rollback
 
-**Handoff status (2026-07-12):** Phases 0 and 1 are complete and Phase 2 is in progress
-on branch `prp/coinbase-streaming-market-data`. The standalone Phase 2 core now builds
-immutable UTC-aligned one-minute candles with bounded trade deduplication, deterministic
-out-of-order OHLC, allowed-lateness closure, future-skew quarantine, and bounded repair
-events. A requirement-sized hard-capped store protects published history and gap state.
-All timeframes in the authoritative `TIMEFRAME_MAP` roll up through the existing shared
-aggregation formula using closed-only UTC groups and Decimal values. One supervisor-owned
-shadow pipeline now restores the latest one-minute checkpoint for each eligible product,
-seeds the published boundary so restart-time late trades cannot mutate it, and quarantines
-the first observed bucket both before and after subscription readiness. Each shard closes
-only its own products on trade or heartbeat messages using a validated lateness setting.
-Disconnects preserve every exact dropped bucket in quarantine, including a prior minute
-still inside its lateness window, and force GAP health until atomic repair. Redis read/write
-operations are timeout-protected, restore/write concurrency is bounded, and write failures
-leave the closed in-memory candle available.
-Standalone recovery includes deterministic, request-budgeted one-minute REST backfill,
-atomic gap replacement, retained-window gap and stale health transitions, and strict compact
-Redis checkpoints whose TTL covers at least two source intervals. REST responses reject
-duplicate, misaligned, or out-of-window candles, and empty responses remain errors rather
-than false recovery. Repeated backfill runs rotate their request-budget slice so a stable
-product universe cannot starve alphabetically later products. Startup REST repair remains
-unwired until bot requirements can be reconciled to the maximum lookback for each shared
-product/timeframe. No strategy evaluation, signal generation, order execution, new REST
-traffic, or REST-monitor reduction exists yet.
+**Handoff status (2026-07-12):** Phases 0-2 are complete on branch
+`prp/coinbase-streaming-market-data`; Phase 3 is next. One leader-owned shadow pipeline now
+loads the standing requirements of every active Coinbase/Coinbase-paper bot, applies the
+same listed/stable/category rules as the REST scanner, restores exact-account open-position
+pairs, and max-merges public `(product, timeframe)` lookbacks across bots and accounts. The
+REST monitor and stream loader share one authoritative requirement service, so batch and
+indicator warm-up sizes cannot drift.
+
+Startup restores every required timeframe checkpoint, performs one globally bounded REST
+repair, then subscribes only required public products. Runtime creates immutable UTC 1m
+candles and recursively derives complete higher intervals through the existing aggregation
+formula; long weekly/monthly horizons use bounded 1d intermediates instead of unbounded 1m
+history. REST application is serialized with stream publication and protected by a
+pre-fetch tail fence, so a delayed repair cannot overwrite a candle published while the
+request was in flight. Reconnect/startup partial buckets are quarantined and only mark the
+series whose close was genuinely missed. Late events conservatively degrade every dependent
+series for authoritative repair.
+
+One supervisor-owned coordinator caps each repair run at 20 requests with concurrency two,
+rotates deferred series, retries errors or incomplete depth with exponential per-series
+backoff, and also backs off successful but unchanged thin-market responses. Repair-loop
+failures cannot terminate WebSocket ingestion. Compact Redis checkpoints remain bounded and
+contain no account state. The stream is still disabled by default and shadow-only: no
+strategy evaluation, signals, orders, extra normal-monitor REST traffic, or fair-slice
+reduction exists yet. Standing requirements are intentionally loaded once at startup in
+Phase 2; Phase 4 must implement incremental updates plus periodic DB reconciliation before
+the stream evaluator can own decisions.
 
 ### Phase 0 - Contracts, fixtures, and feature flags
 
@@ -441,6 +445,10 @@ Requirements:
 - Close a bucket only after the boundary plus allowed lateness.
 - Never mutate a published closed candle silently; late corrections trigger a health
   event and parity/gap repair workflow.
+- Do not synthesize zero-volume candles for minutes with no observed trades. A missing or
+  quarantined minute remains fail-closed (`gap`/`stale`) until bounded REST repair supplies
+  authoritative history; repeated empty, sparse, or unchanged results use per-series
+  exponential backoff rather than being fetched every repair tick.
 - Reuse or extend `aggregate_candles()` for higher timeframes; do not create a second
   timeframe formula.
 - Maintain sufficient history based on the live maximum lookback requirement plus a

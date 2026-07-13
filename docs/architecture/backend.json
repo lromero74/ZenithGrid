@@ -1401,6 +1401,11 @@
       "type": "trading"
     },
     {
+      "file": "services/candle_requirements.py",
+      "purpose": "Authoritative candle-history requirement calculation shared by REST monitor warm-up and streaming. Defines the single batch timeframe/lookback set and indicator warm-up lookbacks; build_bot_candle_requirements derives one bot's static (product, timeframe) requirements without fair-slice/due-cycle throttling, and merge_candle_requirements validates series then takes the maximum lookback across bots. Consumed by MultiBotMonitor, batch_analyzer, pair_processor, and market_stream.requirements to prevent requirement drift.",
+      "type": "trading"
+    },
+    {
       "file": "services/bot_scan_telemetry.py",
       "purpose": "Unreleased: Redis-backed latest monitor-pass snapshots keyed by bot_id (`zenith:bot-scan-telemetry:{bot_id}`) with a 24-hour TTL, shared across split trader and web processes. Async update_bot_scan_telemetry merges configured, eligible, selected, completed, timed-out, errored, not-completed, deferred, unsupported-reason, and pass timestamp fields; get_bot_scan_telemetry returns the decoded snapshot or null. Both paths fail open for observability outages by logging at debug and returning null. The authorized bot indicator-log endpoint exposes the snapshot.",
       "type": "infrastructure"
@@ -1897,7 +1902,7 @@
     "monitor_modules": [
       {
         "file": "monitor/multi_bot_monitor.py",
-        "purpose": "Monitors prices for all active bots and dispatches strategy signals; scheduler closes the parent bot-discovery DB session before launching concurrent per-bot work, each bot reloads in its own session, and concurrent per-pair processing uses isolated per-pair DB sessions. v3.14.12: in-memory rebalancer gate state extracted to services/rebalance/rebalancer_gates.py and pair-filter helpers extracted from the monitor; as of v3.33.48, listed-product availability remains in monitor/pair_filters.py while category filtering is authoritative in services/coin_category_filter.py. v3.33.30: candle fetch/cache, scannable-pair resolution, and per-bot dispatch further extracted into three mixins — monitor/candle_cache.py (CandleCacheMixin), monitor/scannable_pairs.py (ScannablePairsMixin), monitor/bot_runner.py (BotRunnerMixin, which also owns the task-local exchange contextvar previously module-level in multi_bot_monitor.py) — all mixed into `class MultiBotMonitor(CandleCacheMixin, ScannablePairsMixin, BotRunnerMixin)`; the file itself is now 635 lines holding only the monitor loop/scheduling glue. Moved from app/ root into monitor/ during the package-reorganization refactor."
+        "purpose": "Monitors prices for all active bots and dispatches strategy signals; scheduler closes the parent bot-discovery DB session before launching concurrent per-bot work, each bot reloads in its own session, and concurrent per-pair processing uses isolated per-pair DB sessions. v3.14.12: in-memory rebalancer gate state extracted to services/rebalance/rebalancer_gates.py and pair-filter helpers extracted from the monitor; as of v3.33.48, listed-product availability remains in monitor/pair_filters.py while category filtering is authoritative in services/coin_category_filter.py. v3.33.30: candle fetch/cache, scannable-pair resolution, and per-bot dispatch further extracted into CandleCacheMixin, ScannablePairsMixin, and BotRunnerMixin. Phase 2 streaming work moves static warm-up requirement derivation to services/candle_requirements.py so the REST monitor and shadow stream share one source of truth; monitor execution still reads its existing candle cache."
       },
       {
         "file": "monitor/scheduler.py",
@@ -1905,11 +1910,11 @@
       },
       {
         "file": "monitor/batch_analyzer.py",
-        "purpose": "Batch analysis of multiple trading pairs using AI batch analysis (single API call); extracted from MultiBotMonitor.process_bot_batch()"
+        "purpose": "Batch analysis of multiple trading pairs using AI batch analysis (single API call); extracted from MultiBotMonitor.process_bot_batch(). Candle timeframe/lookback requirements come from services.candle_requirements.BATCH_CANDLE_REQUIREMENTS, shared with streaming requirement discovery."
       },
       {
         "file": "monitor/pair_processor.py",
-        "purpose": "Signal processing for a single bot/pair combination; extracted from MultiBotMonitor.process_bot_pair(). v3.11.0: safety-order placement gate and cascade use effective_max_safety_orders(config) so grace layers are respected at the monitor level."
+        "purpose": "Signal processing for a single bot/pair combination; extracted from MultiBotMonitor.process_bot_pair(). v3.11.0: safety-order placement gate and cascade use effective_max_safety_orders(config) so grace layers are respected at the monitor level. Indicator candle fetches use the authoritative INDICATOR_WARMUP_LOOKBACKS from services/candle_requirements.py."
       },
       {
         "file": "monitor/bull_flag_processor.py",
@@ -2102,11 +2107,11 @@
     },
     {
       "file": "config.py",
-      "purpose": "Pydantic settings loaded from .env (database URL, JWT secret, CORS, and validated combined/web/trader process role). v3.23.0 adds `single_user_mode: bool = False` \u2014 gates multi-user-only routers out of the single-person binary distribution; see main.py's MULTI_USER_ONLY_ROUTERS. Coinbase streaming settings are disabled-by-default and shadow-only, covering shard count, subscription pacing, allowed candle lateness (validated 0-30 seconds), staleness/reconnect limits, parity sampling, and a comma-separated positive bot-ID canary allowlist. Field bounds and the execution gate are validated while Settings loads: enabled non-shadow mode is rejected without explicit positive canary bot IDs."
+      "purpose": "Pydantic settings loaded from .env (database URL, JWT secret, CORS, and validated combined/web/trader process role). v3.23.0 adds `single_user_mode: bool = False` \u2014 gates multi-user-only routers out of the single-person binary distribution; see main.py's MULTI_USER_ONLY_ROUTERS. Coinbase streaming settings are disabled-by-default and shadow-only, covering shard count, subscription pacing, allowed candle lateness (0-30s), repair interval (1-300s), staleness/reconnect limits, parity sampling, and a positive bot-ID canary allowlist. Field bounds and the execution gate are validated while Settings loads."
     },
     {
       "file": "market_stream/config.py",
-      "purpose": "Coinbase streaming typed configuration contract. StreamMarketDataConfig validates shard/subscription pacing, allowed_lateness_seconds (0-30), staleness/reconnect/parity limits, and canary gates while building from application Settings; it rejects execution mode unless an explicit positive canary bot allowlist is present. Defaults remain disabled and shadow-only."
+      "purpose": "Coinbase streaming typed configuration contract. StreamMarketDataConfig validates shard/subscription pacing, allowed lateness, periodic repair interval, staleness/reconnect/parity limits, and canary gates while building from application Settings; it rejects execution mode unless an explicit positive canary bot allowlist is present. Defaults remain disabled and shadow-only."
     },
     {
       "file": "market_stream/candle_builder.py",
@@ -2114,11 +2119,11 @@
     },
     {
       "file": "market_stream/checkpoint.py",
-      "purpose": "Coinbase streaming Phase 2 compact Redis checkpoint store for only the latest closed candle per validated (product, timeframe). CandleCheckpointStore accepts uppercase multi-segment product IDs, requires supported timeframes, and writes strict versioned v1 JSON with aligned integer starts, integer trade counts, and Decimal values serialized as strings. Each key's effective TTL is max(configured minimum, 2 * timeframe seconds), so long-timeframe checkpoints cannot expire before two bars. Loading rejects booleans/type coercion, misalignment, malformed values, and unsupported versions as CheckpointError. It intentionally stores no raw trades or full history; the shadow pipeline restores ONE_MINUTE checkpoints at startup and persists closes best-effort through one pipeline-wide bounded SET semaphore with per-operation timeouts."
+      "purpose": "Coinbase streaming Phase 2 compact Redis checkpoint store for only the latest closed candle per validated (product, timeframe). CandleCheckpointStore accepts uppercase multi-segment product IDs, requires supported timeframes, and writes strict versioned v1 JSON with aligned integer starts, integer trade counts, and Decimal values serialized as strings. Each key's effective TTL is max(configured minimum, 2 * timeframe seconds), so long-timeframe checkpoints cannot expire before two bars. Loading rejects booleans/type coercion, misalignment, malformed values, and unsupported versions as CheckpointError. It stores no raw trades/full history; the configured pipeline restores every required timeframe checkpoint and persists source plus rollup closes best-effort through one bounded timed SET semaphore."
     },
     {
       "file": "market_stream/candle_store.py",
-      "purpose": "Coinbase streaming Phase 2 bounded immutable closed-candle history across every shared TIMEFRAME_MAP interval. CandleStore enforces aligned starts, exact shrinkable capped requirements, and atomic timestamp-validated mutation. Identical re-appends are idempotent and conflicts/reordering are rejected. mark_gap forces GAP after stream discontinuity even when retained candles look contiguous; only a fully validated atomic replace_history clears that forced marker and recomputes continuity from the retained repaired window. Health reports UNSUPPORTED, GAP, WARMING, STALE, or HEALTHY. The shadow pipeline uses ONE_MINUTE append/gap state, but strategy reads, REST serving, rollups, and execution remain unwired."
+      "purpose": "Coinbase streaming Phase 2 bounded immutable closed-candle history across every shared TIMEFRAME_MAP interval. CandleStore separately tracks live lookback requirements and source retention, caps capacity at max(requirement, retention) plus safety margin, enforces aligned starts and atomic timestamp-validated mutation, and rejects conflicts/reordering. mark_gap forces GAP after discontinuity; only validated atomic replace_history clears it and recomputes continuity from retained repair. Health reports UNSUPPORTED/GAP/WARMING/STALE/HEALTHY. The runtime stores ONE_MINUTE sources plus required rollups; strategy REST reads and execution remain unchanged."
     },
     {
       "file": "market_stream/coinbase_protocol.py",
@@ -2134,11 +2139,11 @@
     },
     {
       "file": "market_stream/gap_repair.py",
-      "purpose": "Coinbase streaming Phase 2 standalone coordinator-bounded public-REST one-minute gap backfill and atomic store repair. BoundedCandleBackfill caps each request at Coinbase's 300-candle limit, sorts/deduplicates products, rotates its max-requests-per-run selection cursor across calls so deferred products cannot starve, reports deferred products and per-product errors, and limits concurrent requests with one shared semaphore. Responses must stay inside the requested window and have unique, non-negative, one-minute-aligned starts; malformed, duplicate, or misaligned data fails the whole product repair. Valid rows become immutable Decimal ClosedCandle records with trade_count=0 meaning unknown, and repair_gap replaces CandleStore history only after a complete successful fetch/validation. Future supervisor wiring must instantiate one coordinator per trading process (not per bot) and aggregate each shared (product, timeframe) live lookback requirement to the maximum required across all bots before scheduling repair. Not yet scheduled or wired to the supervisor, strategies, REST serving, checkpoints, or execution."
+      "purpose": "Coinbase streaming Phase 2 coordinator-bounded public REST recovery for generalized (product, timeframe) requirements. BoundedCandleBackfill plans direct or synthetic-source pages, caps every Coinbase request at 300 candles, accounts for multi-page series against one rotating per-run request budget, limits all pages through one semaphore, and reports completed/deferred/error series without starvation. It strictly validates range, alignment, duplicates, and Decimal candles (REST trade_count=0 means unknown), rolls synthetic sources into UTC-aligned targets, and returns histories for atomic pipeline replacement. One coordinator is supervisor-owned per trading process."
     },
     {
       "file": "market_stream/lifecycle.py",
-      "purpose": "Leader-owned Coinbase shadow-stream lifecycle seam. start_market_stream is disabled unless the feature flag is on, refuses the fedora.local warm standby, builds the validated config and supervisor-owned shadow candle pipeline, and cleans up partial startup failures. stop_market_stream performs orderly cancellation and clears app state for normal shutdown. Lease loss deliberately does not await stream cleanup: TradingLeaderLease retains immediate fail-closed process termination, and process exit closes the sockets. No strategy or execution integration."
+      "purpose": "Leader-owned Coinbase shadow-stream lifecycle seam. start_market_stream is feature-gated, refuses fedora.local, and constructs one supervisor with one StreamRequirementLoader and one BoundedCandleBackfill coordinator for the trading process; partial startup is cleaned up. Normal stop cancels/clears state, while lease loss remains immediate fail-closed process termination. Streaming remains shadow-only and does not feed strategy decisions or execution."
     },
     {
       "file": "market_stream/models.py",
@@ -2146,15 +2151,19 @@
     },
     {
       "file": "market_stream/pipeline.py",
-      "purpose": "Phase 2 shadow-only StreamCandlePipeline assembly owned once per CoinbaseStreamSupervisor. One asyncio lock serializes builder/store mutation across shard tasks. Restore unconditionally begins observation quarantine for every product's current minute, including exact-boundary startup, while loading ONE_MINUTE checkpoints through bounded-concurrent timed reads. After actual subscription readiness the supervisor calls begin_observation again, so delayed setup quarantines the real first observable bucket. process_trades enforces shard ownership, skips quarantined buckets, performs product-scoped trade/heartbeat closure, and saves closes best-effort outside the mutation lock through one pipeline-wide bounded semaphore with timed Redis SETs. Disconnect quarantine drops open buckets and retains every exact dropped (product_id, bucket_start) key, including a prior-minute bucket still inside allowed lateness when disconnect occurs just after a boundary; it also records the current disconnect/reconnect observation bucket and marks GAP. Repeated readiness quarantine preserves the boundary across reconnects, and forced GAP remains until a fully validated atomic replace_history. It does not expose candles to strategies, REST, or execution. Startup public-REST repair, rollup integration, and max-lookback aggregation across bots remain pending."
+      "purpose": "Phase 2 shadow-only StreamCandlePipeline owned once per supervisor. configure_requirements applies max-across-bot lookbacks and constructs a hierarchical source graph: ordinary targets derive from retained ONE_MINUTE history while long synthetic horizons reuse bounded ONE_DAY intermediates. Serialized mutation preserves observation/disconnect quarantine and product-scoped closure; late events conservatively degrade dependent series while expired partial buckets mark only target boundaries actually missed. Startup restores all required-timeframe checkpoints, and apply_backfill uses a pre-fetch tail fence while atomically merging repair so REST cannot overwrite a candle published in flight. Healthy closed sources recursively generate only complete UTC-aligned required rollups; repaired and live source/rollup checkpoints persist through bounded timed writes. Strategies, REST serving, and execution still do not consume this store."
+    },
+    {
+      "file": "market_stream/requirements.py",
+      "purpose": "Process-level StreamRequirementLoader for standing candle requirements of active Coinbase and Coinbase-backed paper bots. In one DB session it selects active bots on active CEX accounts, scopes open positions by the exact (bot_id, account_id) tuples, filters configured pairs to the public universe plus stable/category policy, always preserves eligible open-position pairs for exit management, builds requirements through services.candle_requirements, and merges each shared (product, timeframe) to the maximum lookback across bots."
     },
     {
       "file": "market_stream/rollups.py",
-      "purpose": "Coinbase streaming Phase 2 standalone closed-candle rollups for every timeframe in the shared TIMEFRAME_MAP. rollup_closed_candles requires a single product, aligns groups to UTC epoch boundaries, excludes partial/gapped groups, preserves Decimal OHLCV and summed trade counts, and delegates aggregation math to utils/candle_utils.aggregate_candles. Not yet wired to the supervisor, store pipeline, strategies, REST, checkpoints, or execution."
+      "purpose": "Coinbase streaming Phase 2 closed-candle rollups between any supported source timeframe and a larger exact-multiple target in TIMEFRAME_MAP. rollup_closed_candles requires one product/source timeframe, aligns groups to UTC epoch boundaries, excludes partial/gapped groups, preserves Decimal OHLCV and summed trade counts, and delegates shared math to aggregate_candles. The pipeline uses it for required live rollups and generalized REST recovery; strategies/REST serving/execution remain unchanged."
     },
     {
       "file": "market_stream/supervisor.py",
-      "purpose": "Coinbase streaming shadow-only WebSocket supervisor. Owns exactly one serialized StreamCandlePipeline per trading process, restores the universe under unconditional observation quarantine, shards products deterministically, and repeats begin_observation after each shard's paced subscriptions actually complete so exact-boundary and delayed-subscription partial candles cannot publish. Every valid message carries only the calling shard's product set, preventing cross-shard closure. Every disconnect quarantines each exact open bucket key (including a still-late-eligible prior minute), forces GAP, and seeds the current disconnect minute before bounded-backoff reconnect; readiness repeats quarantine for the reconnect minute. Parse isolation, Redis health publication, and task-failure observation remain unchanged. No strategy, REST-serving, rollup, or execution wiring; startup REST repair and max-lookback aggregation remain pending."
+      "purpose": "Coinbase streaming shadow-only WebSocket supervisor. Loads max-merged standing requirements before narrowing the public universe, configures one pipeline, restores required checkpoints, performs coordinator-bounded startup REST recovery, then starts deterministic shards. Alongside shard/health tasks, a fully exception-contained periodic repair loop selects WARMING/STALE/GAP or under-depth required series, captures publication tail fences, applies bounded generalized recovery, rotates deferred work, and uses per-series exponential retry delays capped at one hour for errors, incomplete depth, and successful-but-unchanged thin markets. Shard observation quarantine/cross-shard closure isolation remain enforced. Runtime produces required rollups/checkpoints but does not feed strategy, REST-serving, or execution paths."
     },
     {
       "file": "constants.py",

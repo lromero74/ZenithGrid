@@ -4,6 +4,8 @@ import socket
 from typing import Any
 
 from app.market_stream.config import StreamMarketDataConfig
+from app.market_stream.gap_repair import BoundedCandleBackfill
+from app.market_stream.requirements import StreamRequirementLoader
 from app.market_stream.supervisor import CoinbaseStreamSupervisor
 
 
@@ -14,7 +16,12 @@ async def start_market_stream(app: Any, settings: Any, redis: Any) -> bool:
     if "fedora.local" in socket.getfqdn().lower():
         raise RuntimeError("Coinbase market stream cannot start on the fedora.local warm standby")
     config = StreamMarketDataConfig.from_settings(settings)
-    supervisor = CoinbaseStreamSupervisor(config, redis=redis)
+    supervisor = CoinbaseStreamSupervisor(
+        config,
+        redis=redis,
+        requirement_loader=StreamRequirementLoader(),
+        backfill=BoundedCandleBackfill(),
+    )
     try:
         started = await supervisor.start()
     except BaseException:

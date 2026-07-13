@@ -92,3 +92,7 @@ class TestStreamMarketDataSettings:
     def test_negative_stream_lateness_is_rejected_at_settings_load(self):
         with pytest.raises(ValidationError, match="stream_allowed_lateness_seconds"):
             Settings(stream_allowed_lateness_seconds=-1)
+
+    def test_zero_stream_repair_interval_is_rejected_at_settings_load(self):
+        with pytest.raises(ValidationError, match="stream_repair_interval_seconds"):
+            Settings(stream_repair_interval_seconds=0)
