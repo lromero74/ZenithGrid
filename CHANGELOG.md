@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Streaming market-data groundwork is now available behind disabled, shadow-only safety flags.** Typed trade, ticker, candle, and health contracts plus recorded protocol fixtures establish the testable foundation for moving broad pair evaluation away from per-cycle REST requests without changing live trading behavior.
 - **Coinbase stream messages and subscriptions now have tested, network-free building blocks.** The parser and planner strictly handle public trade, ticker, heartbeat, and product-status messages, deterministically balance products across connections, and produce paced heartbeat-first subscription plans without changing trading behavior.
 - **A disabled-by-default Coinbase shadow-stream supervisor can now collect broad market events without affecting trades.** When explicitly enabled on the fenced trading process, it uses bounded connection shards, paced subscriptions, capped reconnect backoff, and short-lived Redis health snapshots; it remains forcibly shadow-only and never invokes candle, strategy, signal, or execution paths.
+- **Streaming trades now have a standalone, bounded candle-construction core.** It deterministically builds immutable UTC one-minute candles despite duplicate or out-of-order events, quarantines late/future-skew corrections, retains requirement-sized history, and derives every supported closed timeframe through the existing aggregation formula; it is not yet connected to live strategy evaluation.
 
 ## [v3.34.0] - 2026-07-12
 

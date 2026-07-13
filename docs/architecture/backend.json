@@ -2109,6 +2109,14 @@
       "purpose": "Coinbase streaming typed configuration contract. StreamMarketDataConfig validates shard/subscription/staleness/reconnect/parity limits, builds from application Settings, and rejects execution mode unless an explicit positive canary bot allowlist is present. Defaults remain disabled and shadow-only; Phase 1 runtime wiring consumes this contract without feeding strategies, execution, or candles."
     },
     {
+      "file": "market_stream/candle_builder.py",
+      "purpose": "Coinbase streaming Phase 2 standalone deterministic one-minute event-time candle builder. OneMinuteCandleBuilder assigns trades to UTC epoch-minute buckets, derives OHLC by event time with numeric trade-ID tie ordering (lexical fallback for non-numeric IDs), sums Decimal volume, bounds per-product trade-ID deduplication, and closes only after the configured lateness deadline. Trades beyond the configured future-skew bound and trades arriving after close are quarantined as reason-coded CandleRepairEvent records in a bounded queue rather than entering or mutating published candles. It is not yet wired to the WebSocket supervisor, strategies, REST reads, checkpoints, or execution."
+    },
+    {
+      "file": "market_stream/candle_store.py",
+      "purpose": "Coinbase streaming Phase 2 standalone bounded immutable closed-candle history across every shared TIMEFRAME_MAP interval. CandleStore enforces non-negative timeframe-aligned starts, stores an exact shrinkable live lookback requirement per (product, timeframe), rejects requirements whose lookback plus safety margin exceeds the configured hard history cap, and trims immediately to that exact bounded capacity. It makes identical re-appends idempotent, rejects conflicting/reordered published candles, and reports UNSUPPORTED, GAP, WARMING, or HEALTHY from timeframe support, continuity, and retained depth. It is not yet wired to the supervisor, strategy candle reads, REST, persistence/checkpoints, or execution."
+    },
+    {
       "file": "market_stream/coinbase_protocol.py",
       "purpose": "Coinbase streaming Phase 1 strict protocol parser. parse_coinbase_message converts complete market_trades, ticker, status, and heartbeat envelopes into typed UTC-normalized records, reads status product identifiers from Coinbase's canonical products[].id field, preserves non-negative sequence numbers, marks unknown channels without failing, and rejects malformed nested event/list/record shapes or non-boolean status flags with ProtocolParseError rather than emitting partial data. Parsing itself is network-free and has no strategy, execution, candle, or cache dependency."
     },
@@ -2126,7 +2134,11 @@
     },
     {
       "file": "market_stream/models.py",
-      "purpose": "Coinbase streaming typed internal contracts: ProductStreamState health states plus immutable TradeEvent, TickerEvent, ProductStatusEvent, ClosedCandle, and ProductStreamHealth records. Trade/ticker/status/candle records validate non-empty identifiers, finite positive prices/sizes, timezone-aware event timestamps, trade side/sequence constraints, ordered bid/ask values, finite non-negative candle volume, positive trade count, and internally consistent OHLC bounds. Health records likewise require a product identifier, timezone-aware optional event time, and non-negative optional sequence. Phase 1 transports and observes these records only; strategies, execution, and candle construction do not consume them."
+      "purpose": "Coinbase streaming typed internal contracts: ProductStreamState health states plus immutable TradeEvent, TickerEvent, ProductStatusEvent, ClosedCandle, and ProductStreamHealth records. Trade/ticker/status/candle records validate non-empty identifiers, finite positive prices/sizes, timezone-aware event timestamps, trade side/sequence constraints, ordered bid/ask values, finite non-negative candle volume, positive trade count, and internally consistent OHLC bounds. Health records likewise require a product identifier, timezone-aware optional event time, and non-negative optional sequence. Phase 2 standalone candle modules consume these contracts, but the live supervisor, strategies, REST, checkpoints, and execution still do not consume the candle pipeline."
+    },
+    {
+      "file": "market_stream/rollups.py",
+      "purpose": "Coinbase streaming Phase 2 standalone closed-candle rollups for every timeframe in the shared TIMEFRAME_MAP. rollup_closed_candles requires a single product, aligns groups to UTC epoch boundaries, excludes partial/gapped groups, preserves Decimal OHLCV and summed trade counts, and delegates aggregation math to utils/candle_utils.aggregate_candles. Not yet wired to the supervisor, store pipeline, strategies, REST, checkpoints, or execution."
     },
     {
       "file": "market_stream/supervisor.py",
@@ -2355,7 +2367,7 @@
   "utils": [
     {
       "file": "utils/candle_utils.py",
-      "purpose": "Candle data utilities: timeframe aggregation, gap filling, synthetic timeframes"
+      "purpose": "Candle data utilities: timeframe aggregation, gap filling, synthetic timeframes. Phase 2 extends aggregate_candles with opt-in base-interval UTC alignment, partial-group exclusion, Decimal arithmetic, and trade-count summing for streaming rollups while preserving legacy call defaults and behavior."
     },
     {
       "file": "utils/robots_checker.py",

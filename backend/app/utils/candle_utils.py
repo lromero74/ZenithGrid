@@ -5,6 +5,7 @@ Utility functions for processing and manipulating OHLCV candle data.
 """
 
 import logging
+from decimal import Decimal
 from typing import Any, Dict, List
 
 logger = logging.getLogger(__name__)
@@ -57,7 +58,12 @@ def timeframe_to_seconds(timeframe: str) -> int:
 
 
 def aggregate_candles(
-    candles: List[Dict[str, Any]], aggregation_factor: int
+    candles: List[Dict[str, Any]],
+    aggregation_factor: int,
+    *,
+    base_interval_seconds: int | None = None,
+    include_partial: bool = True,
+    use_decimal: bool = False,
 ) -> List[Dict[str, Any]]:
     """
     Aggregate candles into larger timeframes.
@@ -74,12 +80,33 @@ def aggregate_candles(
     if not candles or aggregation_factor <= 1:
         return candles
 
-    aggregated = []
+    if base_interval_seconds is not None and base_interval_seconds <= 0:
+        raise ValueError("base_interval_seconds must be positive")
 
-    # Process candles in groups of aggregation_factor
-    for i in range(0, len(candles), aggregation_factor):
-        group = candles[i:i + aggregation_factor]
-        is_partial = len(group) < aggregation_factor
+    if base_interval_seconds is None:
+        groups = [(None, candles[i:i + aggregation_factor]) for i in range(0, len(candles), aggregation_factor)]
+    else:
+        target_seconds = base_interval_seconds * aggregation_factor
+        grouped: Dict[int, List[Dict[str, Any]]] = {}
+        for candle in sorted(candles, key=lambda item: int(item.get("start", item.get("time", 0)))):
+            start = int(candle.get("start", candle.get("time", 0)))
+            bucket_start = (start // target_seconds) * target_seconds
+            grouped.setdefault(bucket_start, []).append(candle)
+        groups = list(grouped.items())
+
+    aggregated = []
+    number = (lambda value: Decimal(str(value))) if use_decimal else float
+    for aligned_start, group in groups:
+        is_partial = len(group) != aggregation_factor
+        if aligned_start is not None:
+            actual_starts = {int(candle.get("start", candle.get("time", 0))) for candle in group}
+            expected_starts = {
+                aligned_start + (index * base_interval_seconds)
+                for index in range(aggregation_factor)
+            }
+            is_partial = is_partial or actual_starts != expected_starts
+        if is_partial and not include_partial:
+            continue
 
         # OHLCV aggregation logic:
         # Open: first candle's open
@@ -90,13 +117,15 @@ def aggregate_candles(
         # Count synthetic candles in this group for gap_fill_pct
         synthetic_count = sum(1 for c in group if c.get("_synthetic"))
         aggregated_candle = {
-            "start": group[0].get("start", group[0].get("time", 0)),
+            "start": aligned_start if aligned_start is not None else group[0].get("start", group[0].get("time", 0)),
             "open": group[0].get("open"),
-            "high": max(float(c.get("high", 0)) for c in group),
-            "low": min(float(c.get("low", float("inf"))) for c in group),
+            "high": max(number(c.get("high", 0)) for c in group),
+            "low": min(number(c.get("low", float("inf"))) for c in group),
             "close": group[-1].get("close"),
-            "volume": sum(float(c.get("volume", 0)) for c in group),
+            "volume": sum((number(c.get("volume", 0)) for c in group), start=number(0)),
         }
+        if any("trade_count" in candle for candle in group):
+            aggregated_candle["trade_count"] = sum(int(candle.get("trade_count", 0)) for candle in group)
         if synthetic_count > 0:
             aggregated_candle["_synthetic_count"] = synthetic_count
             aggregated_candle["_synthetic_total"] = len(group)

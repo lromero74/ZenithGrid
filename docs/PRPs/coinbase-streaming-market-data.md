@@ -285,8 +285,8 @@ when work is partial or a decision changes.
   - [x] Heartbeat, reconnect/backoff, lifecycle, and Redis health
   - [x] Trader-role/leader ownership integration; no strategy/execution calls
 - [ ] Phase 2 - Canonical 1m candle builder and rollups
-  - [ ] Trade deduplication, UTC buckets, allowed lateness, closed-candle publication
-  - [ ] Existing aggregation helper parity for all supported timeframes
+  - [x] Trade deduplication, UTC buckets, allowed lateness, closed-candle publication
+  - [x] Existing aggregation helper parity for all supported timeframes
   - [ ] Startup backfill, gap repair, health states, Redis checkpoints
 - [ ] Phase 3 - Bounded REST parity service
   - [ ] Sampling budget and publication-lag handling
@@ -307,17 +307,17 @@ when work is partial or a decision changes.
   - [ ] Remove stream-owned new-entry pairs from normal REST slices
   - [ ] Preserve REST repair/fallback and rehearse global rollback
 
-**Handoff status (2026-07-12):** Phases 0 and 1 are complete on branch
-`prp/coinbase-streaming-market-data`; Phase 2 has not started. The feature remains
-disabled by default and the Phase 1 supervisor refuses non-shadow mode. When explicitly
-enabled on the trading leader, it loads the existing cached public Coinbase product
-list once, filters online stream-supported products, opens deterministic WebSocket
-shards, sends heartbeat-first paced subscriptions, parses messages into typed records,
-reconnects with bounded exponential backoff, and overwrites one short-TTL Redis health
-key. Web-role and fedora warm-standby startup are blocked. Normal shutdown closes the
-stream before releasing leadership or Redis; lease loss retains immediate fail-closed
-process termination. No candle builder, strategy evaluation, signal generation, order
-execution, or REST-monitor reduction exists yet.
+**Handoff status (2026-07-12):** Phases 0 and 1 are complete and Phase 2 is in progress
+on branch `prp/coinbase-streaming-market-data`. The standalone Phase 2 core now builds
+immutable UTC-aligned one-minute candles with bounded trade deduplication, deterministic
+out-of-order OHLC, allowed-lateness closure, future-skew quarantine, and bounded repair
+events. A requirement-sized hard-capped store protects published history and gap state.
+All timeframes in the authoritative `TIMEFRAME_MAP` roll up through the existing shared
+aggregation formula using closed-only UTC groups and Decimal values. These components
+are not yet wired to the supervisor. Startup REST backfill, gap repair, Redis candle
+checkpoints, stale health transitions, and runtime publication remain unimplemented.
+No strategy evaluation, signal generation, order execution, or REST-monitor reduction
+exists yet.
 
 ### Phase 0 - Contracts, fixtures, and feature flags
 
