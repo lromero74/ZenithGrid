@@ -470,6 +470,23 @@ async def test_historical_snapshot_trade_does_not_gap_restored_history_but_late_
 
 
 @pytest.mark.asyncio
+async def test_backfill_discards_series_removed_while_rest_request_was_in_flight():
+    pipeline = StreamCandlePipeline(redis=AsyncMock(), checkpoint_store=AsyncMock())
+    pipeline.configure_requirements({("BTC-USD", "ONE_MINUTE"): 1})
+    stale = _checkpoint()
+    await pipeline.replace_requirements({("ETH-USD", "ONE_MINUTE"): 1})
+
+    await pipeline.apply_backfill(
+        {("BTC-USD", "ONE_MINUTE"): (stale,)},
+        recorded_at=BASE_TIME,
+        repair_fences={("BTC-USD", "ONE_MINUTE"): None},
+    )
+
+    assert pipeline.store.get_history("BTC-USD", "ONE_MINUTE") == ()
+    pipeline.checkpoints.save.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 async def test_late_trade_gap_is_not_cleared_by_backfill_missing_affected_bucket():
     pipeline = StreamCandlePipeline(redis=AsyncMock(), checkpoint_store=AsyncMock())
     requirement = {("BTC-USD", "ONE_MINUTE"): 1}
@@ -835,6 +852,50 @@ async def test_sequence_gap_marks_every_required_product_timeframe_for_repair():
     assert pipeline.store.get_health("BTC-USD", "ONE_MINUTE") is ProductStreamState.GAP
     assert pipeline.store.get_health("BTC-USD", "FIVE_MINUTE") is ProductStreamState.GAP
     assert pipeline.store.get_health("ETH-USD", "ONE_MINUTE") is ProductStreamState.WARMING
+
+
+@pytest.mark.asyncio
+async def test_runtime_requirement_replacement_prunes_removed_product_state_and_ignores_its_trades():
+    pipeline = StreamCandlePipeline(redis=AsyncMock(), checkpoint_store=AsyncMock())
+    pipeline.configure_requirements({
+        ("BTC-USD", "ONE_MINUTE"): 1,
+        ("ETH-USD", "ONE_MINUTE"): 1,
+    })
+    pipeline.store.append(_checkpoint("BTC-USD"), recorded_at=BASE_TIME)
+    pipeline.store.append(_checkpoint("ETH-USD"), recorded_at=BASE_TIME)
+    await pipeline.process_trades(
+        (_trade("eth-open", 61, "ETH-USD"),),
+        received_at=BASE_TIME + timedelta(seconds=61),
+        product_ids=("BTC-USD", "ETH-USD"),
+    )
+
+    replaced = await pipeline.replace_requirements({("BTC-USD", "ONE_MINUTE"): 1})
+    published = await pipeline.process_trades(
+        (_trade("eth-ignored", 121, "ETH-USD"),),
+        received_at=BASE_TIME + timedelta(seconds=182),
+        product_ids=("BTC-USD", "ETH-USD"),
+    )
+
+    assert replaced == {("BTC-USD", "ONE_MINUTE"): 1}
+    assert pipeline.store.get_history("ETH-USD", "ONE_MINUTE") == ()
+    assert all(candle.product_id != "ETH-USD" for candle in published)
+    assert all(key[0] != "ETH-USD" for key in pipeline.builder._buckets)
+    assert "ETH-USD" not in pipeline.builder._recent_ids
+
+
+def test_requirement_replacement_rejects_global_series_capacity_before_mutation():
+    pipeline = StreamCandlePipeline(redis=AsyncMock(), checkpoint_store=AsyncMock())
+    original = {("BTC-USD", "ONE_MINUTE"): 1}
+    pipeline.configure_requirements(original)
+    excessive = {
+        (f"COIN{index}-USD", "ONE_MINUTE"): 1
+        for index in range(5_001)
+    }
+
+    with pytest.raises(ValueError, match="series capacity"):
+        pipeline.configure_requirements(excessive)
+
+    assert pipeline._requirements == original
 
 
 async def _wait_forever(_candle):

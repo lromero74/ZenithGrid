@@ -24,7 +24,7 @@ from app.market_stream.gap_repair import BoundedCandleBackfill
 from app.market_stream.parity import CandleParityService
 from app.market_stream.pipeline import StreamCandlePipeline
 from app.market_stream.requirements import StreamRequirementLoader
-from app.market_stream.subscriptions import StreamSubscriptionIndex
+from app.market_stream.subscriptions import DEFAULT_MAX_SHADOW_ROUTES, StreamSubscriptionIndex
 
 
 logger = logging.getLogger(__name__)
@@ -70,6 +70,17 @@ class CoinbaseStreamSupervisor:
         self._repair_not_before: dict[tuple[str, str], float] = {}
         self._parity_ticks = 0
         self._acceptance_ticks = 0
+        self._eligible_products: tuple[str, ...] = ()
+        self._shard_products = {
+            shard_id: set() for shard_id in range(config.connection_shards)
+        }
+        self._socket_products = {
+            shard_id: set() for shard_id in range(config.connection_shards)
+        }
+        self._active_websockets: dict[int, Any] = {}
+        self._shard_locks = tuple(asyncio.Lock() for _ in range(config.connection_shards))
+        self._shard_update_events = tuple(asyncio.Event() for _ in range(config.connection_shards))
+        self._reconcile_lock = asyncio.Lock()
         self.health = StreamHealthTracker(
             stale_after_seconds=config.stale_after_seconds,
             shadow_mode=config.shadow_mode,
@@ -86,11 +97,12 @@ class CoinbaseStreamSupervisor:
         products = eligible_product_ids(await self.product_loader())
         if not products:
             raise RuntimeError("Coinbase stream has no eligible public products")
+        self._eligible_products = products
         if self.requirement_loader is not None:
             self.subscription_index = await self.requirement_loader.load_subscription_index(products)
+            if self.subscription_index.route_count > DEFAULT_MAX_SHADOW_ROUTES:
+                raise RuntimeError("Coinbase stream subscription routes exceed bounded capacity")
             requirements = self.subscription_index.requirements
-            if not requirements:
-                raise RuntimeError("Coinbase stream has no active supported bot candle requirements")
             self._requirements = self.candle_pipeline.configure_requirements(requirements)
             required_products = {product_id for product_id, _timeframe in self._requirements}
             products = tuple(product_id for product_id in products if product_id in required_products)
@@ -103,6 +115,7 @@ class CoinbaseStreamSupervisor:
                 await self.parity_service.restore_snapshot(self.redis)
             except Exception as exc:
                 logger.warning("Streaming candle parity snapshot restore failed; retaining fail-closed state: %s", exc)
+            self.parity_service.retain_series(self._requirements)
             transitions += self.parity_service.drain_quarantine_transitions()
             if self.parity_service.capacity_exhausted is True:
                 transitions += tuple(
@@ -115,7 +128,7 @@ class CoinbaseStreamSupervisor:
         self.health.register_products(products)
         started_at = datetime.now(timezone.utc)
         await self.candle_pipeline.restore(products, started_at=started_at)
-        if self.backfill is not None:
+        if self.backfill is not None and self._requirements:
             repair_end = int(started_at.timestamp() // 60) * 60
             repair_fences = self.candle_pipeline.get_repair_fences(self._requirements)
             repaired = await self.backfill.backfill_requirements(self._requirements, end=repair_end)
@@ -132,27 +145,32 @@ class CoinbaseStreamSupervisor:
             )
         if self.acceptance_tracker is not None:
             acceptance_started_at = datetime.now(timezone.utc)
-            try:
-                await self.acceptance_tracker.restore_snapshot(
-                    self.redis,
-                    self._requirements,
-                    now=acceptance_started_at,
-                )
-            except Exception as exc:
-                logger.warning("Streaming acceptance snapshot restore failed; starting a new window: %s", exc)
-                self.acceptance_tracker.configure_series(
-                    self._requirements,
-                    started_at=acceptance_started_at,
-                )
-        shards = shard_products(products, self.config.connection_shards)
+            if self._requirements:
+                try:
+                    await self.acceptance_tracker.restore_snapshot(
+                        self.redis,
+                        self._requirements,
+                        now=acceptance_started_at,
+                    )
+                except Exception as exc:
+                    logger.warning("Streaming acceptance snapshot restore failed; starting a new window: %s", exc)
+                    self.acceptance_tracker.configure_series(
+                        self._requirements,
+                        started_at=acceptance_started_at,
+                    )
+            else:
+                self.acceptance_tracker.clear_series()
+        shards = shard_products(products, self.config.connection_shards) if products else ()
+        for shard_id, shard in enumerate(shards):
+            self._shard_products[shard_id].update(shard)
         longest_plan = max(
             len(build_subscription_messages(shard, self.config.subscribe_chunk_size))
-            for shard in shards
-        )
+            for shard in shards if shard
+        ) if shards else 1
         subscription_seconds = (longest_plan - 1) * self.config.subscribe_delay_seconds
         if subscription_seconds > 5:
             raise RuntimeError("Coinbase stream subscription plan exceeds the five-second startup window")
-        self._task = asyncio.create_task(self._run(shards), name="coinbase-market-stream")
+        self._task = asyncio.create_task(self._run(), name="coinbase-market-stream")
         self._task.add_done_callback(self._observe_task)
         logger.info(
             "Coinbase shadow stream starting: products=%s shards=%s",
@@ -185,13 +203,15 @@ class CoinbaseStreamSupervisor:
         if exception is not None:
             logger.critical("Coinbase shadow stream task terminated unexpectedly", exc_info=exception)
 
-    async def _run(self, shards: tuple[tuple[str, ...], ...]) -> None:
+    async def _run(self) -> None:
         async with asyncio.TaskGroup() as tasks:
-            for shard_id, products in enumerate(shards):
-                tasks.create_task(self._run_shard(shard_id, products))
+            for shard_id in range(self.config.connection_shards):
+                tasks.create_task(self._run_shard(shard_id))
             tasks.create_task(self._publish_health())
             if self.backfill is not None:
                 tasks.create_task(self._repair_candles())
+            if self.requirement_loader is not None:
+                tasks.create_task(self._reconcile_subscriptions())
             if self.parity_service is not None:
                 tasks.create_task(self._run_parity())
                 tasks.create_task(self._publish_parity())
@@ -296,25 +316,146 @@ class CoinbaseStreamSupervisor:
         if result.deferred:
             logger.info("Streaming candle repair deferred by request budget: series=%s", len(result.deferred))
 
-    async def _run_shard(self, shard_id: int, products: tuple[str, ...]) -> None:
-        self.health.register_products(products)
-        reconnect_attempt = 0
-        messages = build_subscription_messages(products, self.config.subscribe_chunk_size)
+    async def reconcile_subscriptions(self) -> bool:
+        if self.requirement_loader is None or not self._eligible_products:
+            return False
+        async with self._reconcile_lock:
+            updated = await self.requirement_loader.load_subscription_index(self._eligible_products)
+            if updated.route_count > DEFAULT_MAX_SHADOW_ROUTES:
+                raise RuntimeError("Coinbase stream subscription routes exceed bounded capacity")
+            changed = updated.subscriptions != self.subscription_index.subscriptions
+            if changed:
+                required_products = {product_id for product_id, _timeframe in updated.requirements}
+                planned_shards = {
+                    shard_id: set(products)
+                    for shard_id, products in self._shard_products.items()
+                }
+                assigned = set().union(*planned_shards.values())
+                for product_id in sorted(required_products - assigned):
+                    shard_id = min(
+                        planned_shards,
+                        key=lambda candidate: (len(planned_shards[candidate]), candidate),
+                    )
+                    planned_shards[shard_id].add(product_id)
+                longest_plan = max(
+                    len(build_subscription_messages(products, self.config.subscribe_chunk_size))
+                    for products in planned_shards.values() if products
+                ) if any(planned_shards.values()) else 1
+                subscription_seconds = (longest_plan - 1) * self.config.subscribe_delay_seconds
+                if subscription_seconds > 5:
+                    raise RuntimeError("Coinbase stream subscription plan exceeds the five-second reconnect window")
+                requirements_changed = updated.requirements != self.subscription_index.requirements
+                if requirements_changed:
+                    previous_products = {product_id for product_id, _timeframe in self._requirements}
+                    requirements = await self.candle_pipeline.replace_requirements(updated.requirements)
+                    required_products = {product_id for product_id, _timeframe in requirements}
+                    added_products = tuple(sorted(required_products - previous_products))
+                    added_series = tuple(
+                        (product_id, timeframe, True)
+                        for product_id, timeframe in requirements
+                        if (product_id, timeframe) not in self._requirements
+                    )
+                    if self.parity_service is not None:
+                        self.parity_service.retain_series(requirements)
+                        if added_series:
+                            await self.candle_pipeline.apply_parity_quarantine(added_series)
+                    if added_products:
+                        await self.candle_pipeline.begin_observation(
+                            added_products,
+                            observed_at=datetime.now(timezone.utc),
+                        )
+                    if self.acceptance_tracker is not None:
+                        if requirements:
+                            self.acceptance_tracker.configure_series(
+                                requirements,
+                                started_at=datetime.now(timezone.utc),
+                            )
+                        else:
+                            self.acceptance_tracker.clear_series()
+                    self._requirements = requirements
+                    self._repair_failures = {
+                        key: value for key, value in self._repair_failures.items() if key in requirements
+                    }
+                    self._repair_not_before = {
+                        key: value for key, value in self._repair_not_before.items() if key in requirements
+                    }
+                self.subscription_index = updated
+            await self._subscribe_missing_products()
+            return changed
+
+    async def _reconcile_subscriptions(self) -> None:
         while True:
+            await self.sleep(self.config.subscription_reconcile_seconds)
+            try:
+                await self.reconcile_subscriptions()
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                logger.warning("Coinbase stream subscription reconciliation failed: %s", exc)
+
+    async def _subscribe_missing_products(self) -> None:
+        required_products = {product_id for product_id, _timeframe in self._requirements}
+        assigned = set().union(*self._shard_products.values())
+        for product_id in sorted(required_products - assigned):
+            shard_id = min(
+                self._shard_products,
+                key=lambda candidate: (len(self._shard_products[candidate]), candidate),
+            )
+            self._shard_products[shard_id].add(product_id)
+            self._shard_update_events[shard_id].set()
+            self.health.register_products((product_id,))
+
+        for shard_id, desired in self._shard_products.items():
+            async with self._shard_locks[shard_id]:
+                websocket = self._active_websockets.get(shard_id)
+                added = tuple(sorted(desired - self._socket_products[shard_id]))
+                if websocket is None or not added:
+                    continue
+                self.health.record_subscription_added(shard_id, added)
+                messages = build_subscription_messages(
+                    added,
+                    self.config.subscribe_chunk_size,
+                    include_heartbeat=False,
+                )
+                await send_subscription_messages(
+                    websocket,
+                    messages,
+                    self.config.subscribe_delay_seconds,
+                    sleep=self.sleep,
+                )
+                self._socket_products[shard_id].update(added)
+
+    async def _run_shard(self, shard_id: int, products: tuple[str, ...] | None = None) -> None:
+        if products:
+            self._shard_products[shard_id].update(products)
+        self.health.register_products(tuple(sorted(self._shard_products[shard_id])))
+        reconnect_attempt = 0
+        while True:
+            while not self._shard_products[shard_id]:
+                await self._shard_update_events[shard_id].wait()
+                self._shard_update_events[shard_id].clear()
             try:
                 async with self.connect(COINBASE_MARKET_DATA_URL) as websocket:
-                    self.health.record_connected(shard_id, len(products))
-                    await send_subscription_messages(
-                        websocket,
-                        messages,
-                        self.config.subscribe_delay_seconds,
-                        sleep=self.sleep,
-                    )
-                    self.health.record_subscription_requested(shard_id, products)
-                    await self.candle_pipeline.begin_observation(
-                        products,
-                        observed_at=datetime.now(timezone.utc),
-                    )
+                    async with self._shard_locks[shard_id]:
+                        connected_products = tuple(sorted(self._shard_products[shard_id]))
+                        messages = build_subscription_messages(
+                            connected_products,
+                            self.config.subscribe_chunk_size,
+                        )
+                        self.health.record_connected(shard_id, len(connected_products))
+                        await send_subscription_messages(
+                            websocket,
+                            messages,
+                            self.config.subscribe_delay_seconds,
+                            sleep=self.sleep,
+                        )
+                        self.health.record_subscription_requested(shard_id, connected_products)
+                        await self.candle_pipeline.begin_observation(
+                            connected_products,
+                            observed_at=datetime.now(timezone.utc),
+                        )
+                        self._active_websockets[shard_id] = websocket
+                        self._socket_products[shard_id] = set(connected_products)
                     async for raw_message in websocket:
                         raw_size = len(raw_message.encode()) if isinstance(raw_message, str) else len(raw_message)
                         self.health.record_raw_message(raw_size)
@@ -333,17 +474,19 @@ class CoinbaseStreamSupervisor:
                         )
                         if sequence_gaps:
                             await self.candle_pipeline.mark_products_gap(sequence_gaps)
+                        subscribed_products = tuple(sorted(self._shard_products[shard_id]))
                         published = await self.candle_pipeline.process_trades(
                             message.trades,
                             received_at=received_at,
-                            product_ids=products,
+                            product_ids=subscribed_products,
                             sweep_rollups=message.heartbeat,
                         )
-                        if self.acceptance_tracker is not None and message.trades:
+                        acceptance_active = self.requirement_loader is None or bool(self._requirements)
+                        if self.acceptance_tracker is not None and acceptance_active and message.trades:
                             self.acceptance_tracker.record_trades(message.trades)
                         if self.parity_service is not None and published:
                             self.parity_service.enqueue_candles(published)
-                        if self.acceptance_tracker is not None and published:
+                        if self.acceptance_tracker is not None and acceptance_active and published:
                             self.acceptance_tracker.record_candles(published, published_at=received_at)
                         if not message.unknown:
                             reconnect_attempt = 0
@@ -353,9 +496,12 @@ class CoinbaseStreamSupervisor:
                 logger.warning("Coinbase stream shard %s disconnected: %s", shard_id, exc)
             finally:
                 self.health.record_disconnected(shard_id)
+                async with self._shard_locks[shard_id]:
+                    self._active_websockets.pop(shard_id, None)
+                    self._socket_products[shard_id].clear()
                 try:
                     dropped = await self.candle_pipeline.quarantine_products(
-                        products,
+                        tuple(sorted(self._shard_products[shard_id])),
                         observed_at=datetime.now(timezone.utc),
                     )
                     if isinstance(dropped, int) and dropped:
@@ -382,13 +528,14 @@ class CoinbaseStreamSupervisor:
             checked_at = datetime.now(timezone.utc)
             if self.acceptance_tracker is not None:
                 try:
-                    degraded = set(self.candle_pipeline.get_gap_requirements())
-                    warming = set(self.candle_pipeline.get_warming_requirements())
-                    self.acceptance_tracker.observe(
-                        degraded_series=degraded,
-                        warming_series=warming,
-                        now=checked_at,
-                    )
+                    if self.requirement_loader is None or self._requirements:
+                        degraded = set(self.candle_pipeline.get_gap_requirements())
+                        warming = set(self.candle_pipeline.get_warming_requirements())
+                        self.acceptance_tracker.observe(
+                            degraded_series=degraded,
+                            warming_series=warming,
+                            now=checked_at,
+                        )
                     if self._acceptance_ticks % 4 == 0:
                         await self.acceptance_tracker.publish(
                             self.redis,

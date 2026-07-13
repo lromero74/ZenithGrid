@@ -34,14 +34,21 @@ def shard_products(product_ids: Iterable[str], shard_count: int) -> tuple[tuple[
     return tuple(tuple(shard) for shard in shards)
 
 
-def build_subscription_messages(product_ids: Iterable[str], chunk_size: int) -> tuple[dict[str, Any], ...]:
+def build_subscription_messages(
+    product_ids: Iterable[str],
+    chunk_size: int,
+    *,
+    include_heartbeat: bool = True,
+) -> tuple[dict[str, Any], ...]:
     if chunk_size <= 0:
         raise ValueError("chunk_size must be positive")
     products = sorted({product_id for product_id in product_ids if product_id})
     if not products:
         raise ValueError("at least one product is required")
 
-    messages: list[dict[str, Any]] = [{"type": "subscribe", "channel": "heartbeats"}]
+    messages: list[dict[str, Any]] = []
+    if include_heartbeat:
+        messages.append({"type": "subscribe", "channel": "heartbeats"})
     for channel in SUBSCRIPTION_CHANNELS:
         for start in range(0, len(products), chunk_size):
             messages.append({

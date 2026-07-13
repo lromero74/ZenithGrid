@@ -87,6 +87,24 @@ def test_subscription_coverage_and_raw_bandwidth_are_visible_and_disconnect_safe
     assert disconnected["subscription"]["active_products"] == 0
 
 
+def test_incremental_subscription_preserves_existing_confirmation_and_updates_coverage():
+    tracker = StreamHealthTracker(stale_after_seconds=10, shadow_mode=True)
+    tracker.register_products(["BTC-USD"])
+    tracker.record_connected(shard_id=0, product_count=1)
+    tracker.record_subscription_requested(shard_id=0, product_ids=("BTC-USD",))
+    acknowledgement = parse_coinbase_message((FIXTURE_DIR / "subscriptions.json").read_text())
+    tracker.record_message(acknowledgement, received_at=BASE_TIME, shard_id=0)
+
+    tracker.register_products(["ETH-USD"])
+    tracker.record_subscription_added(shard_id=0, product_ids=("ETH-USD",))
+    snapshot = tracker.snapshot(now=BASE_TIME)
+
+    assert snapshot["shards"]["0"]["product_count"] == 2
+    assert snapshot["subscription"]["requested_products"] == 2
+    assert snapshot["subscription"]["active_products"] == 1
+    assert "BTC-USD" in tracker._confirmed_products[0]
+
+
 def test_health_rejects_negative_raw_message_size():
     tracker = StreamHealthTracker(stale_after_seconds=10, shadow_mode=True)
 

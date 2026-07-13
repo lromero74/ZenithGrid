@@ -135,6 +135,26 @@ async def test_missing_reference_inside_publication_grace_is_retried_not_diverge
 
 
 @pytest.mark.asyncio
+async def test_removed_validated_series_restarts_fail_closed_when_readded():
+    service = CandleParityService(
+        reference_loader=AsyncMock(side_effect=lambda candle: candle),
+        recovery_threshold=1,
+    )
+    service.enqueue_candles((_candle(60),))
+    await service.run_ready(now=datetime.fromtimestamp(125, tz=timezone.utc))
+    service.drain_quarantine_transitions()
+    assert not service.is_quarantined("BTC-USD", "ONE_MINUTE")
+
+    service.retain_series(())
+
+    assert service.snapshot()["series"] == {}
+    assert service.is_quarantined("BTC-USD", "ONE_MINUTE")
+    service.enqueue_candles((_candle(120),))
+    await service.run_ready(now=datetime.fromtimestamp(185, tz=timezone.utc))
+    assert service.drain_quarantine_transitions() == (("BTC-USD", "ONE_MINUTE", False),)
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("loader_result", [None, RuntimeError("REST unavailable")])
 async def test_deferred_or_failed_reference_does_not_refresh_comparison_progress(loader_result):
     loader = AsyncMock(

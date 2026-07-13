@@ -24,6 +24,7 @@ from app.utils.candle_utils import SYNTHETIC_TIMEFRAMES, TIMEFRAME_MAP
 logger = logging.getLogger(__name__)
 
 MAX_SHADOW_SNAPSHOT_CANDLES = 2_000
+MAX_STREAM_CANDLE_SERIES = 5_000
 
 
 class SnapshotCapacityError(RuntimeError):
@@ -58,6 +59,7 @@ class StreamCandlePipeline:
         self._required_timeframes: dict[str, set[str]] = {}
         self._requirements: dict[tuple[str, str], int] = {}
         self._rollup_targets: dict[str, dict[str, set[str]]] = {}
+        self._requirements_configured = False
 
     def configure_requirements(
         self,
@@ -85,10 +87,10 @@ class StreamCandlePipeline:
                 retention[source_key] = max(retention.get(source_key, 0), factor)
                 rollup_targets.setdefault(product_id, {}).setdefault(source, set()).add(target)
                 pending.append(source)
-        for (product_id, timeframe), lookback in health_requirements.items():
-            self.store.set_requirement(product_id, timeframe, lookback)
-        for (product_id, timeframe), candle_count in retention.items():
-            self.store.set_retention(product_id, timeframe, candle_count)
+        if len(health_requirements) > MAX_STREAM_CANDLE_SERIES:
+            raise ValueError("stream candle series capacity exceeded")
+        previous_products = set(self._required_timeframes)
+        self.store.replace_configuration(health_requirements, retention)
         self._required_timeframes = {}
         for product_id, timeframe in health_requirements:
             self._required_timeframes.setdefault(product_id, set()).add(timeframe)
@@ -96,7 +98,20 @@ class StreamCandlePipeline:
         for key, candle_count in retention.items():
             self._requirements[key] = max(self._requirements.get(key, 1), candle_count)
         self._rollup_targets = rollup_targets
+        self._requirements_configured = True
+        removed_products = previous_products - set(self._required_timeframes)
+        self.builder.remove_products(removed_products)
+        self._quarantined_buckets = {
+            key for key in self._quarantined_buckets if key[0] not in removed_products
+        }
         return dict(self._requirements)
+
+    async def replace_requirements(
+        self,
+        requirements: dict[tuple[str, str], int],
+    ) -> dict[tuple[str, str], int]:
+        async with self._mutation_lock:
+            return self.configure_requirements(requirements)
 
     def get_repair_fences(
         self,
@@ -232,7 +247,7 @@ class StreamCandlePipeline:
         async with self._mutation_lock:
             for key, candles in completed.items():
                 if key not in self._requirements:
-                    raise ValueError("backfill series is not configured for this pipeline")
+                    continue
                 existing = self.store.get_history(*key)
                 merged = {candle.start: candle for candle in existing}
                 merged.update({candle.start: candle for candle in candles})
@@ -302,9 +317,12 @@ class StreamCandlePipeline:
         products = tuple(product_ids)
         permitted = set(products)
         async with self._mutation_lock:
+            required_products = set(self._required_timeframes) if self._requirements_configured else permitted
             for trade in trades:
                 if trade.product_id not in permitted:
                     raise ValueError("stream trade does not belong to the calling shard")
+                if trade.product_id not in required_products:
+                    continue
                 bucket_start = int(trade.event_time.timestamp() // ONE_MINUTE_SECONDS) * ONE_MINUTE_SECONDS
                 if (trade.product_id, bucket_start) in self._quarantined_buckets:
                     self.quarantined_trade_count += 1
@@ -324,7 +342,7 @@ class StreamCandlePipeline:
                         bucket_start=affected_start,
                         require_change=True,
                     )
-            closed = self.builder.close_ready(now=received_at, product_ids=products)
+            closed = self.builder.close_ready(now=received_at, product_ids=permitted & required_products)
             for candle in closed:
                 self.store.append(candle, recorded_at=received_at)
             rollups = self._rollup_ready_candles(

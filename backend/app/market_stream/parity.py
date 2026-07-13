@@ -283,6 +283,35 @@ class CandleParityService:
         self._quarantine_transitions.clear()
         return transitions
 
+    def retain_series(self, series: Iterable[tuple[str, str]]) -> None:
+        retained = set(series)
+        self._pending_by_series = {
+            key: candidate for key, candidate in self._pending_by_series.items() if key in retained
+        }
+        self._pending_order = deque(key for key in self._pending_order if key in retained)
+        self._recent_completed = deque(
+            key for key in self._recent_completed if key[:2] in retained
+        )
+        self._completed_keys = {key for key in self._completed_keys if key[:2] in retained}
+        for state in (
+            self._rolling,
+            self._last_status,
+            self._consecutive_divergences,
+            self._consecutive_matches,
+        ):
+            for key in tuple(state):
+                if key not in retained:
+                    state.pop(key, None)
+        self._quarantined.intersection_update(retained)
+        self._validated.intersection_update(retained)
+        self._known_series.intersection_update(retained)
+        self._series_order = deque(key for key in self._series_order if key in retained)
+        self._quarantine_transitions = deque(
+            transition for transition in self._quarantine_transitions if transition[:2] in retained
+        )
+        if len(self._known_series) < self.max_series:
+            self._capacity_exhausted = False
+
     def snapshot(self, *, now: datetime | None = None) -> dict[str, object]:
         checked_at = now or datetime.now(timezone.utc)
         series = {}
