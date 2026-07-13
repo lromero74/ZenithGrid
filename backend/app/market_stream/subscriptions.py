@@ -7,6 +7,9 @@ from app.services.candle_requirements import merge_candle_requirements
 from app.utils.candle_utils import TIMEFRAME_MAP
 
 
+DEFAULT_MAX_SHADOW_ROUTES = 5_000
+
+
 @dataclass(frozen=True)
 class BotStreamSubscription:
     bot_id: int

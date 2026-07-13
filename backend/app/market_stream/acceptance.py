@@ -81,6 +81,26 @@ class StreamAcceptanceTracker:
         self._readiness_observed = False
         self._reset_window(checked_at)
 
+    def clear_series(self) -> None:
+        self._requirements = ()
+        self._one_minute_products = ()
+        self._next_bucket.clear()
+        self._pending_latency.clear()
+        self._gap_started_at.clear()
+        self._active_repair_sla_breaches.clear()
+        self._warming_series.clear()
+        self._readiness_observed = False
+        self._last_trade_at = None
+        self._window_started_at = None
+        self._last_observed_at = None
+        self._expected_closes = 0
+        self._emitted_closes = 0
+        self._missing_closes = 0
+        self._on_time_closes = 0
+        self._early_closes = 0
+        self._dropped_pending_closes = 0
+        self._repair_sla_breach_count = 0
+
     def record_candles(self, candles: Iterable[ClosedCandle], *, published_at: datetime) -> int:
         checked_at = _require_aware(published_at, "acceptance candle publication time")
         if self._window_started_at is None:

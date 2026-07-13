@@ -14,14 +14,17 @@ from app.market_stream.shadow_state import (
     ShadowRoute,
     ShadowStatePendingError,
 )
-from app.market_stream.subscriptions import BotStreamSubscription, StreamSubscriptionIndex
+from app.market_stream.subscriptions import (
+    DEFAULT_MAX_SHADOW_ROUTES,
+    BotStreamSubscription,
+    StreamSubscriptionIndex,
+)
 from app.utils.candle_utils import TIMEFRAME_MAP
 
 
 logger = logging.getLogger(__name__)
 
 DEFAULT_SHADOW_WORKERS = 4
-DEFAULT_MAX_SHADOW_ROUTES = 5_000
 DEFAULT_MAX_PENDING_WORK = 5_000
 DEFAULT_MAX_PENDING_PER_ACCOUNT = 2_000
 DEFAULT_WORK_TIMEOUT_SECONDS = 20.0

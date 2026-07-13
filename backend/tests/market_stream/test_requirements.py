@@ -203,3 +203,116 @@ async def test_loader_restores_only_exact_account_open_position_pairs(db_session
     assert subscription.account_id == account.id
     assert subscription.open_position_product_ids == ("DELIST-USD",)
     assert all(requirement[0] != "LEAK-USD" for requirement in subscription.requirements)
+
+
+@pytest.mark.asyncio
+async def test_loader_keeps_stopped_bot_only_for_exact_account_open_positions(db_session):
+    user = User(email="stream-stopped@example.com", hashed_password="x", is_active=True, created_at=utcnow())
+    db_session.add(user)
+    await db_session.flush()
+    accounts = [
+        Account(user_id=user.id, name="Live", type="cex", exchange="coinbase", is_active=True),
+        Account(user_id=user.id, name="Other", type="cex", exchange="coinbase", is_active=True),
+    ]
+    db_session.add_all(accounts)
+    await db_session.flush()
+    bot = Bot(
+        user_id=user.id,
+        account_id=accounts[0].id,
+        name="Stopped with position",
+        strategy_type="indicator_based",
+        strategy_config={},
+        product_ids=["BTC-USD", "ETH-USD"],
+        is_active=False,
+    )
+    db_session.add(bot)
+    await db_session.flush()
+    db_session.add_all([
+        Position(
+            bot_id=bot.id, account_id=accounts[0].id, user_id=user.id,
+            product_id="ETH-USD", status="open",
+        ),
+        Position(
+            bot_id=bot.id, account_id=accounts[1].id, user_id=user.id,
+            product_id="BTC-USD", status="open",
+        ),
+    ])
+    await db_session.flush()
+
+    @asynccontextmanager
+    async def session_factory():
+        yield db_session
+
+    requirement_builder = MagicMock(
+        side_effect=lambda _bot, pairs: {(pair, "ONE_MINUTE"): 100 for pair in pairs},
+    )
+    loader = StreamRequirementLoader(
+        session_factory=session_factory,
+        category_filter=AsyncMock(),
+        requirement_builder=requirement_builder,
+        stable_pair_predicate=lambda _pair: False,
+    )
+
+    index = await loader.load_subscription_index({"BTC-USD", "ETH-USD"})
+
+    subscription = index.subscription_for_bot(bot.id)
+    assert subscription.account_id == accounts[0].id
+    assert subscription.open_position_product_ids == ("ETH-USD",)
+    assert subscription.requirements == (("ETH-USD", "ONE_MINUTE", 100),)
+    requirement_builder.assert_called_once_with(bot, ["ETH-USD"])
+
+
+@pytest.mark.asyncio
+async def test_loader_excludes_stopped_bot_with_only_foreign_account_positions(db_session):
+    owner = User(email="stream-stopped-owner@example.com", hashed_password="x", is_active=True, created_at=utcnow())
+    outsider = User(
+        email="stream-stopped-outsider@example.com", hashed_password="x", is_active=True, created_at=utcnow(),
+    )
+    db_session.add_all([owner, outsider])
+    await db_session.flush()
+    accounts = [
+        Account(user_id=owner.id, name="Bot account", type="cex", exchange="coinbase", is_active=True),
+        Account(user_id=owner.id, name="Same-user account", type="cex", exchange="coinbase", is_active=True),
+        Account(user_id=outsider.id, name="Outsider account", type="cex", exchange="coinbase", is_active=True),
+    ]
+    db_session.add_all(accounts)
+    await db_session.flush()
+    bot = Bot(
+        user_id=owner.id,
+        account_id=accounts[0].id,
+        name="Stopped without exact position",
+        strategy_type="indicator_based",
+        strategy_config={},
+        product_ids=["BTC-USD", "ETH-USD"],
+        is_active=False,
+    )
+    db_session.add(bot)
+    await db_session.flush()
+    db_session.add_all([
+        Position(
+            bot_id=bot.id, account_id=accounts[1].id, user_id=owner.id,
+            product_id="BTC-USD", status="open",
+        ),
+        Position(
+            bot_id=bot.id, account_id=accounts[2].id, user_id=outsider.id,
+            product_id="ETH-USD", status="open",
+        ),
+    ])
+    await db_session.flush()
+
+    @asynccontextmanager
+    async def session_factory():
+        yield db_session
+
+    requirement_builder = MagicMock()
+    loader = StreamRequirementLoader(
+        session_factory=session_factory,
+        category_filter=AsyncMock(),
+        requirement_builder=requirement_builder,
+        stable_pair_predicate=lambda _pair: False,
+    )
+
+    index = await loader.load_subscription_index({"BTC-USD", "ETH-USD"})
+
+    assert index.subscriptions == ()
+    requirement_builder.assert_not_called()

@@ -96,3 +96,7 @@ class TestStreamMarketDataSettings:
     def test_zero_stream_repair_interval_is_rejected_at_settings_load(self):
         with pytest.raises(ValidationError, match="stream_repair_interval_seconds"):
             Settings(stream_repair_interval_seconds=0)
+
+    def test_stream_subscription_reconciliation_interval_is_bounded(self):
+        with pytest.raises(ValidationError, match="stream_subscription_reconcile_seconds"):
+            Settings(stream_subscription_reconcile_seconds=4)

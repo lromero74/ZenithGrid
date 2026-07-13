@@ -1560,6 +1560,7 @@
         "_restore_pending_latency",
         "_restore_state",
         "_update_repair_breaches",
+        "clear_series",
         "configure_series",
         "observe",
         "publish",
@@ -1592,6 +1593,7 @@
         "drain_repair_events",
         "ingest_trade",
         "quarantine_open",
+        "remove_products",
         "restore_closed"
       ],
       "_OpenBucket": [
@@ -1614,6 +1616,7 @@
         "get_health",
         "get_history",
         "mark_gap",
+        "replace_configuration",
         "replace_history",
         "set_parity_quarantine",
         "set_requirement",
@@ -1717,6 +1720,7 @@
         "record_parse_failure",
         "record_raw_message",
         "record_reconnect",
+        "record_subscription_added",
         "record_subscription_requested",
         "register_products",
         "snapshot"
@@ -1778,6 +1782,7 @@
         "pending_count",
         "publish",
         "restore_snapshot",
+        "retain_series",
         "run_ready",
         "snapshot"
       ]
@@ -1806,6 +1811,7 @@
         "mark_products_gap",
         "process_trades",
         "quarantine_products",
+        "replace_requirements",
         "restore",
         "snapshot_as_of"
       ]
@@ -1917,11 +1923,14 @@
         "_observe_task",
         "_publish_health",
         "_publish_parity",
+        "_reconcile_subscriptions",
         "_repair_candles",
         "_run",
         "_run_parity",
         "_run_shard",
+        "_subscribe_missing_products",
         "_update_repair_backoff",
+        "reconcile_subscriptions",
         "start",
         "stop"
       ]

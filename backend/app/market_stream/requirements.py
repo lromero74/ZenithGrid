@@ -3,7 +3,7 @@
 from collections.abc import Awaitable, Callable, Iterable
 from typing import Any
 
-from sqlalchemy import or_, select, tuple_
+from sqlalchemy import exists, or_, select, tuple_
 from sqlalchemy.orm import selectinload
 
 from app.database import async_session_maker
@@ -38,12 +38,19 @@ class StreamRequirementLoader:
         if not eligible:
             return StreamSubscriptionIndex(())
         async with self.session_factory() as db:
+            has_open_position = exists(
+                select(Position.id).where(
+                    Position.bot_id == Bot.id,
+                    Position.account_id == Bot.account_id,
+                    Position.status == "open",
+                )
+            )
             result = await db.execute(
                 select(Bot)
                 .join(Account, Bot.account_id == Account.id)
                 .options(selectinload(Bot.products))
                 .where(
-                    Bot.is_active.is_(True),
+                    or_(Bot.is_active.is_(True), has_open_position),
                     Bot.user_id.is_not(None),
                     Bot.account_id.is_not(None),
                     Account.is_active.is_(True),
@@ -92,6 +99,8 @@ class StreamRequirementLoader:
         eligible: set[str],
         open_position_pairs: set[str],
     ) -> list[str]:
+        if not bot.is_active:
+            return sorted(open_position_pairs)
         pairs = list(dict.fromkeys(pair for pair in bot.get_trading_pairs() if pair in eligible))
         config = bot.strategy_config or {}
         if config.get("skip_stable_pairs", True):

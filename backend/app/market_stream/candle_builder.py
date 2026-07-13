@@ -174,6 +174,20 @@ class OneMinuteCandleBuilder:
             del self._buckets[key]
         return matching
 
+    def remove_products(self, product_ids: Iterable[str]) -> None:
+        products = set(product_ids)
+        for key in tuple(self._buckets):
+            if key[0] in products:
+                del self._buckets[key]
+        for product_id in products:
+            self._recent_ids.pop(product_id, None)
+            self._recent_order.pop(product_id, None)
+            self._last_closed_start.pop(product_id, None)
+        self._repair_events = deque(
+            (event for event in self._repair_events if event.product_id not in products),
+            maxlen=self.dedup_window_size,
+        )
+
     def _remember_trade_id(self, product_id: str, trade_id: str) -> None:
         recent_ids = self._recent_ids[product_id]
         recent_order = self._recent_order[product_id]

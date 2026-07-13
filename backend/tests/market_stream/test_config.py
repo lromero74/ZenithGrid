@@ -12,6 +12,7 @@ def test_stream_config_is_disabled_and_shadow_only_by_default():
     assert config.shadow_mode is True
     assert config.allowed_lateness_seconds == 1
     assert config.repair_interval_seconds == 60
+    assert config.subscription_reconcile_seconds == 60
     assert config.canary_bot_ids == ()
 
 
@@ -45,6 +46,7 @@ def test_stream_config_maps_all_application_settings():
         stream_subscribe_delay_seconds=0.5,
         stream_allowed_lateness_seconds=3.5,
         stream_repair_interval_seconds=7,
+        stream_subscription_reconcile_seconds=45,
         stream_stale_after_seconds=15,
         stream_reconnect_max_seconds=90,
         stream_parity_sample_size=12,
@@ -61,6 +63,7 @@ def test_stream_config_maps_all_application_settings():
         "subscribe_delay_seconds": 0.5,
         "allowed_lateness_seconds": 3.5,
         "repair_interval_seconds": 7,
+        "subscription_reconcile_seconds": 45,
         "stale_after_seconds": 15,
         "reconnect_max_seconds": 90,
         "parity_sample_size": 12,
@@ -77,6 +80,7 @@ def test_stream_config_rejects_unsafe_connection_limit_from_settings():
         stream_subscribe_delay_seconds=0.25,
         stream_allowed_lateness_seconds=2,
         stream_repair_interval_seconds=60,
+        stream_subscription_reconcile_seconds=60,
         stream_stale_after_seconds=10,
         stream_reconnect_max_seconds=60,
         stream_parity_sample_size=20,

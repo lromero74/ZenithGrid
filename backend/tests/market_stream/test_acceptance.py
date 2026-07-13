@@ -70,6 +70,23 @@ def test_acceptance_counts_exact_boundary_series_availability_and_close_latency(
     assert snapshot["oldest_degraded_age_seconds"] == 0.0
 
 
+def test_clear_series_disables_acceptance_until_requirements_return():
+    tracker = StreamAcceptanceTracker()
+    tracker.configure_series(REQUIREMENTS, started_at=BASE_TIME)
+
+    tracker.clear_series()
+    snapshot = tracker.snapshot(now=BASE_TIME + timedelta(days=8))
+
+    assert snapshot["series"] == []
+    assert snapshot["eligible_one_minute_series"] == 0
+    assert snapshot["window_age_seconds"] == 0.0
+    assert snapshot["gates"]["seven_day_window"] is False
+    assert snapshot["gates"]["history_ready_100"] is False
+    assert snapshot["gates"]["availability_99_9"] is False
+    with pytest.raises(RuntimeError, match="configured"):
+        tracker.record_trades((_trade("BTC-USD", BASE_START),))
+
+
 def test_quiet_product_interval_is_not_counted_as_a_missing_candle():
     tracker = StreamAcceptanceTracker(allowed_lateness_seconds=2)
     tracker.configure_series(REQUIREMENTS, started_at=BASE_TIME)

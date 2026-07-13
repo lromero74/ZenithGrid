@@ -49,6 +49,34 @@ class CandleStore:
         self._retention[key] = candle_count
         self._trim(key)
 
+    def replace_configuration(
+        self,
+        requirements: dict[tuple[str, str], int],
+        retention: dict[tuple[str, str], int],
+    ) -> None:
+        keys = set(requirements) | set(retention)
+        for product_id, timeframe in keys:
+            if timeframe not in TIMEFRAME_MAP or not product_id:
+                raise ValueError("candle configuration requires a product and supported timeframe")
+            requirement = requirements.get((product_id, timeframe), 0)
+            retained = retention.get((product_id, timeframe), 0)
+            if requirement < 0 or retained < 0 or max(requirement, retained) <= 0:
+                raise ValueError("candle configuration values must be positive")
+            if max(requirement, retained) + self.safety_margin > self.max_history_candles:
+                raise ValueError("candle configuration exceeds maximum history")
+
+        stale = (set(self._requirements) | set(self._retention) | set(self._history)) - keys
+        self._requirements = dict(requirements)
+        self._retention = dict(retention)
+        for key in stale:
+            self._history.pop(key, None)
+            self._forced_gaps.pop(key, None)
+            self._change_required_gaps.pop(key, None)
+            self._parity_quarantines.discard(key)
+            self._updated_at.pop(key, None)
+        for key in keys:
+            self._trim(key)
+
     def append(self, candle: ClosedCandle, *, recorded_at: datetime | None = None) -> bool:
         self._validate_candle(candle)
         update_time = self._validated_time(recorded_at)

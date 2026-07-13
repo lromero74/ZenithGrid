@@ -93,6 +93,18 @@ class StreamHealthTracker:
         self._requested_products[shard_id] = products
         self._confirmed_products[shard_id] = set()
 
+    def record_subscription_added(self, shard_id: int, product_ids: tuple[str, ...]) -> None:
+        state = self.shards.get(shard_id)
+        products = set(product_ids)
+        if state is None or state.get("connected") is not True:
+            raise ValueError("stream shard must be connected before adding subscriptions")
+        if not products or products - self.registered_products:
+            raise ValueError("added stream subscription products must be registered")
+        requested = self._requested_products.setdefault(shard_id, set())
+        requested.update(products)
+        self._confirmed_products.setdefault(shard_id, set())
+        state["product_count"] = len(requested)
+
     def record_reconnect(self, shard_id: int) -> None:
         self.reconnects += 1
         state = self.shards.setdefault(
