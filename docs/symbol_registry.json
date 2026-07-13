@@ -461,7 +461,8 @@
     "classes": {},
     "functions": [
       "get_indicator_logs",
-      "get_indicator_logs_summary"
+      "get_indicator_logs_summary",
+      "get_indicator_scan_telemetry"
     ]
   },
   "backend/app/bot_routers/bot_rebalancer_router.py": {
@@ -2729,6 +2730,13 @@
       "activate_bot",
       "check_seasonality_allows_bot",
       "deactivate_bot"
+    ]
+  },
+  "backend/app/services/bot_scan_telemetry.py": {
+    "classes": {},
+    "functions": [
+      "get_bot_scan_telemetry",
+      "update_bot_scan_telemetry"
     ]
   },
   "backend/app/services/bot_stats_service.py": {

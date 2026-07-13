@@ -71,6 +71,20 @@ export interface IndicatorLogEntry extends BotLogEntry {
   indicators_snapshot: Record<string, unknown> | null;
 }
 
+export interface BotScanTelemetry {
+  bot_id: number;
+  configured_pairs: number;
+  eligible_pairs: number;
+  selected_pairs: number;
+  completed_pairs: number;
+  timed_out_pairs: number;
+  error_pairs: number;
+  not_completed_pairs: number;
+  deferred_pairs: number;
+  started_at: string;
+  finished_at: string | null;
+}
+
 export interface BotTemplate {
   id?: number;
   name?: string;
@@ -163,6 +177,8 @@ export const botsApi = {
     if (since) params.append('since', since);
     return api.get<IndicatorLogEntry[]>(`/bots/${id}/indicator-logs?${params}`).then((res) => res.data);
   },
+  getScanTelemetry: (id: number) =>
+    api.get<BotScanTelemetry | null>(`/bots/${id}/indicator-logs/scan-telemetry`).then((res) => res.data),
   // Cancel all positions for a bot
   cancelAllPositions: (id: number, confirm = true) =>
     api.post<{ cancelled_count: number; failed_count: number; errors: string[] }>(

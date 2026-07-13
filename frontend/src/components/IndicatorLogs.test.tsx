@@ -7,6 +7,7 @@ import { botsApi } from '../services/api'
 vi.mock('../services/api', () => ({
   botsApi: {
     getIndicatorLogs: vi.fn(),
+    getScanTelemetry: vi.fn(),
   },
 }))
 
@@ -25,7 +26,35 @@ function renderWithQueryClient() {
 }
 
 describe('IndicatorLogs', () => {
+  test('shows latest pass coverage separately from retained logs', async () => {
+    vi.mocked(botsApi.getIndicatorLogs).mockResolvedValue([])
+    vi.mocked(botsApi.getScanTelemetry).mockResolvedValue({
+      bot_id: 47,
+      configured_pairs: 393,
+      eligible_pairs: 280,
+      selected_pairs: 36,
+      completed_pairs: 31,
+      timed_out_pairs: 5,
+      error_pairs: 0,
+      not_completed_pairs: 0,
+      deferred_pairs: 244,
+      started_at: '2026-07-13T02:00:00Z',
+      finished_at: '2026-07-13T02:02:00Z',
+    })
+
+    renderWithQueryClient()
+
+    await waitFor(() => expect(screen.getByText('Latest monitor pass')).toBeInTheDocument())
+    expect(screen.getByText('280')).toBeInTheDocument()
+    expect(screen.getByText('36')).toBeInTheDocument()
+    expect(screen.getByText('31')).toBeInTheDocument()
+    expect(screen.getByText('244')).toBeInTheDocument()
+    expect(screen.getByText('Saved details')).toBeInTheDocument()
+    expect(screen.getByText(/Routine no-signal evaluations are not stored/)).toBeInTheDocument()
+  })
+
   test('does not show a candle timeframe for live spread conditions', async () => {
+    vi.mocked(botsApi.getScanTelemetry).mockResolvedValue(null)
     vi.mocked(botsApi.getIndicatorLogs).mockResolvedValue([
       {
         id: 1,

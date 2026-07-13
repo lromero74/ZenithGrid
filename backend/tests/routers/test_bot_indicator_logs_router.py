@@ -70,6 +70,46 @@ async def _make_indicator_log(db_session, bot, product_id="ETH-BTC",
 
 
 # =============================================================================
+# GET /{bot_id}/indicator-logs/scan-telemetry
+# =============================================================================
+
+
+class TestGetIndicatorScanTelemetry:
+    @pytest.mark.asyncio
+    async def test_owner_can_read_latest_scan_telemetry(self, db_session):
+        from app.bot_routers.bot_indicator_logs_router import get_indicator_scan_telemetry
+        from app.services.bot_scan_telemetry import update_bot_scan_telemetry
+
+        user = _make_user()
+        db_session.add(user)
+        await db_session.flush()
+        bot = await _make_bot(db_session, user)
+        update_bot_scan_telemetry(bot.id, eligible_pairs=12, selected_pairs=6)
+
+        result = await get_indicator_scan_telemetry(bot.id, db_session, user)
+
+        assert result["eligible_pairs"] == 12
+        assert result["selected_pairs"] == 6
+
+    @pytest.mark.asyncio
+    async def test_unrelated_user_cannot_read_scan_telemetry(self, db_session):
+        from app.bot_routers.bot_indicator_logs_router import get_indicator_scan_telemetry
+
+        owner = _make_user()
+        other = User(
+            email="other-indicator@example.com", hashed_password="hashed", is_active=True,
+        )
+        db_session.add_all([owner, other])
+        await db_session.flush()
+        bot = await _make_bot(db_session, owner)
+
+        with pytest.raises(HTTPException) as exc:
+            await get_indicator_scan_telemetry(bot.id, db_session, other)
+
+        assert exc.value.status_code == 404
+
+
+# =============================================================================
 # GET /{bot_id}/indicator-logs
 # =============================================================================
 

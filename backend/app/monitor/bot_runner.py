@@ -24,6 +24,7 @@ from app.database import async_session_maker
 from app.exchange_clients.base import ExchangeClient
 from app.exchange_clients.paper_trading_client import simulate_slippage_ctx
 from app.models import Bot
+from app.services.bot_scan_telemetry import update_bot_scan_telemetry
 from app.monitor.batch_analyzer import process_bot_batch as _process_bot_batch
 from app.monitor.bull_flag_processor import process_bull_flag_bot as _process_bull_flag_bot
 from app.monitor.pair_processor import process_bot_pair as _process_bot_pair
@@ -70,6 +71,20 @@ class BotRunnerMixin:
                 return await _process_bull_flag_bot(self, db, bot)
             # Get all trading pairs for this bot (supports multi-pair)
             trading_pairs = bot.get_trading_pairs()
+            configured_pair_count = len(trading_pairs)
+            update_bot_scan_telemetry(
+                bot.id,
+                configured_pairs=configured_pair_count,
+                eligible_pairs=0,
+                selected_pairs=0,
+                completed_pairs=0,
+                timed_out_pairs=0,
+                error_pairs=0,
+                not_completed_pairs=0,
+                deferred_pairs=0,
+                started_at=utcnow().isoformat(),
+                finished_at=None,
+            )
             logger.debug(f"Got {len(trading_pairs)} trading pairs: {trading_pairs}")
 
             open_positions, pairs_with_positions = await _load_positions_and_feed_gate(
@@ -80,10 +95,18 @@ class BotRunnerMixin:
                 db, bot, trading_pairs, pairs_with_positions
             )
             if _early is not None:
+                update_bot_scan_telemetry(bot.id, finished_at=utcnow().isoformat())
                 return _early
 
+            eligible_pair_count = len(trading_pairs)
             trading_pairs = _apply_fair_pair_slice(
                 self, bot, trading_pairs, pairs_with_positions
+            )
+            update_bot_scan_telemetry(
+                bot.id,
+                eligible_pairs=eligible_pair_count,
+                selected_pairs=len(trading_pairs),
+                deferred_pairs=max(0, eligible_pair_count - len(trading_pairs)),
             )
 
             # Check if strategy supports batch analysis (AI strategies)
@@ -103,15 +126,33 @@ class BotRunnerMixin:
                 logger.info(f"🚀 Using BATCH analysis mode - {len(trading_pairs)} pairs in 1 API call!")
                 result = await _process_bot_batch(self, db, bot, trading_pairs, strategy, skip_ai_analysis)
                 logger.debug("process_bot_batch() returned")
-                return result
             else:
                 logger.info("Using sequential analysis mode")
-                return await _process_pairs_sequentially(
+                result = await _process_pairs_sequentially(
                     self, bot, trading_pairs, open_positions, skip_ai_analysis
                 )
 
+            result_values = result.values() if isinstance(result, dict) else []
+            pair_results = [value for value in result_values if isinstance(value, dict)]
+            errors = [str(value.get("error", "")) for value in pair_results if value.get("error")]
+            timed_out = sum("timed out" in error.lower() for error in errors)
+            update_bot_scan_telemetry(
+                bot.id,
+                completed_pairs=max(0, len(pair_results) - len(errors)),
+                timed_out_pairs=timed_out,
+                error_pairs=max(0, len(errors) - timed_out),
+                not_completed_pairs=max(0, len(trading_pairs) - len(pair_results)),
+                finished_at=utcnow().isoformat(),
+            )
+            return result
+
         except Exception as e:
             logger.error(f"Error processing bot {bot.name}: {e}", exc_info=True)
+            update_bot_scan_telemetry(
+                bot.id,
+                error_pairs=1,
+                finished_at=utcnow().isoformat(),
+            )
             return {"error": str(e)}
 
     async def log_ai_decision(
