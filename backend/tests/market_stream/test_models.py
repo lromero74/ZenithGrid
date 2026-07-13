@@ -42,7 +42,7 @@ def test_market_events_are_immutable():
         event.price = Decimal("1")
 
 
-def test_closed_candle_rejects_non_positive_trade_count():
+def test_closed_candle_rejects_negative_trade_count():
     with pytest.raises(ValueError, match="trade_count"):
         ClosedCandle(
             product_id="ETH-USD",
@@ -53,7 +53,7 @@ def test_closed_candle_rejects_non_positive_trade_count():
             low=Decimal("2999"),
             close=Decimal("3000.5"),
             volume=Decimal("2"),
-            trade_count=0,
+            trade_count=-1,
         )
 
 

@@ -1569,11 +1569,26 @@
     "classes": {
       "CandleStore": [
         "__init__",
+        "_refresh_gap",
         "_trim",
+        "_validate_candle",
+        "_validated_time",
         "append",
         "get_health",
         "get_history",
+        "replace_history",
         "set_requirement"
+      ]
+    },
+    "functions": []
+  },
+  "backend/app/market_stream/checkpoint.py": {
+    "classes": {
+      "CandleCheckpointStore": [
+        "__init__",
+        "checkpoint_key",
+        "load_checkpoint",
+        "save_checkpoint"
       ]
     },
     "functions": []
@@ -1606,6 +1621,18 @@
       "send_subscription_messages",
       "shard_products"
     ]
+  },
+  "backend/app/market_stream/gap_repair.py": {
+    "classes": {
+      "BoundedCandleBackfill": [
+        "__init__",
+        "_convert_rest_candle",
+        "backfill",
+        "backfill_many",
+        "repair_gap"
+      ]
+    },
+    "functions": []
   },
   "backend/app/market_stream/health.py": {
     "classes": {

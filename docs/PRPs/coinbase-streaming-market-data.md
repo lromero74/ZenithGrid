@@ -287,7 +287,9 @@ when work is partial or a decision changes.
 - [ ] Phase 2 - Canonical 1m candle builder and rollups
   - [x] Trade deduplication, UTC buckets, allowed lateness, closed-candle publication
   - [x] Existing aggregation helper parity for all supported timeframes
-  - [ ] Startup backfill, gap repair, health states, Redis checkpoints
+  - [x] Bounded REST backfill, atomic gap repair, and stale/gap health states
+  - [x] Compact, versioned, timeframe-aware Redis candle checkpoints
+  - [ ] Supervisor startup restore and runtime candle/checkpoint publication wiring
 - [ ] Phase 3 - Bounded REST parity service
   - [ ] Sampling budget and publication-lag handling
   - [ ] OHLCV tolerances, divergence quarantine, rolling metrics
@@ -314,10 +316,19 @@ out-of-order OHLC, allowed-lateness closure, future-skew quarantine, and bounded
 events. A requirement-sized hard-capped store protects published history and gap state.
 All timeframes in the authoritative `TIMEFRAME_MAP` roll up through the existing shared
 aggregation formula using closed-only UTC groups and Decimal values. These components
-are not yet wired to the supervisor. Startup REST backfill, gap repair, Redis candle
-checkpoints, stale health transitions, and runtime publication remain unimplemented.
-No strategy evaluation, signal generation, order execution, or REST-monitor reduction
-exists yet.
+are not yet wired to the supervisor. Standalone recovery now includes deterministic,
+request-budgeted one-minute REST backfill, atomic gap replacement, retained-window gap
+and stale health transitions, and strict compact Redis checkpoints whose TTL covers at
+least two source intervals. REST responses reject duplicate, misaligned, or out-of-window
+candles, and empty responses remain errors rather than false recovery. The existing public
+client's global pacing remains authoritative, so this code adds no live Coinbase traffic
+until supervisor startup restore and runtime publication are explicitly integrated. Repeated
+backfill runs rotate their request-budget slice so a stable product universe cannot starve
+alphabetically later products. Supervisor integration must own exactly one recovery
+coordinator per trading process and must reconcile every bot's requirement to the maximum
+lookback for each shared product/timeframe before shrinking or repairing store history. No
+strategy evaluation, signal generation, order execution, or REST-monitor reduction exists
+yet.
 
 ### Phase 0 - Contracts, fixtures, and feature flags
 
@@ -428,7 +439,11 @@ Requirements:
   timeframe formula.
 - Maintain sufficient history based on the live maximum lookback requirement plus a
   safety margin.
+- Reconcile shared store requirements to the maximum lookback across every subscribed bot;
+  never let one bot's smaller requirement or repair window trim history another bot needs.
 - Backfill required history through existing bounded REST candle clients at startup.
+- Use one supervisor-owned recovery coordinator per trading process so per-run request and
+  concurrency budgets cannot be multiplied by bot count; rotate deferred products fairly.
 - Mark each product/timeframe `warming`, `healthy`, `stale`, `gap`, or `unsupported`.
 - Persist compact Redis checkpoints, not raw trade streams.
 
