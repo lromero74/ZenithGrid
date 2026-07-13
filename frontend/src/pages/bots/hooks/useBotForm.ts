@@ -58,6 +58,7 @@ export function useBotForm({
       QUESTIONABLE: 0,
       MEME: 0,
       BLACKLISTED: 0,
+      DELIST_RISK: 0,
     })
   const [overriddenCoins, setOverriddenCoins] =
     useState<Set<string>>(new Set())
@@ -66,7 +67,7 @@ export function useBotForm({
   useEffect(() => {
     const fetchCategories = async () => {
       try {
-        const blacklist = await blacklistApi.getAll()
+        const blacklist = await blacklistApi.getAll(selectedAccount?.id)
         const categoryMap: Record<string, string> = {}
         const overridden = new Set<string>()
         const counts: Record<string, number> = {
@@ -75,6 +76,7 @@ export function useBotForm({
           QUESTIONABLE: 0,
           MEME: 0,
           BLACKLISTED: 0,
+          DELIST_RISK: 0,
         }
 
         blacklist.forEach((entry: BlacklistEntry) => {
@@ -89,6 +91,8 @@ export function useBotForm({
             globalCategory = 'QUESTIONABLE'
           else if (reason.startsWith('[MEME]'))
             globalCategory = 'MEME'
+          else if (reason.startsWith('[DELIST_RISK]'))
+            globalCategory = 'DELIST_RISK'
 
           const effectiveCategory =
             entry.user_override_category || globalCategory
@@ -112,7 +116,7 @@ export function useBotForm({
     if (showModal) {
       fetchCategories()
     }
-  }, [showModal])
+  }, [showModal, selectedAccount?.id])
 
   // Calculate sensible maximum for concurrent deals
   const effectiveMaxDeals = useMemo(() => {

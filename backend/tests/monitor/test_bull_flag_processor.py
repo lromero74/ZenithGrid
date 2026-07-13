@@ -181,7 +181,7 @@ class TestBullFlagExitSignals:
             new_callable=AsyncMock,
             return_value=[],
         ), patch(
-            "app.monitor.pair_filters.filter_pairs_by_allowed_categories",
+            "app.services.coin_category_filter.filter_pairs_by_allowed_categories",
             new_callable=AsyncMock,
             return_value=[],
         ):
@@ -218,7 +218,7 @@ class TestBullFlagExitSignals:
             new_callable=AsyncMock,
             return_value=[],
         ), patch(
-            "app.monitor.pair_filters.filter_pairs_by_allowed_categories",
+            "app.services.coin_category_filter.filter_pairs_by_allowed_categories",
             new_callable=AsyncMock,
             return_value=[],
         ):
@@ -246,7 +246,7 @@ class TestBullFlagExitSignals:
             new_callable=AsyncMock,
             return_value=[],
         ), patch(
-            "app.monitor.pair_filters.filter_pairs_by_allowed_categories",
+            "app.services.coin_category_filter.filter_pairs_by_allowed_categories",
             new_callable=AsyncMock,
             return_value=[],
         ):
@@ -283,7 +283,7 @@ class TestBullFlagExitSignals:
             new_callable=AsyncMock,
             return_value=[],
         ), patch(
-            "app.monitor.pair_filters.filter_pairs_by_allowed_categories",
+            "app.services.coin_category_filter.filter_pairs_by_allowed_categories",
             new_callable=AsyncMock,
             return_value=[],
         ):
@@ -320,7 +320,7 @@ class TestBullFlagExitSignals:
             new_callable=AsyncMock,
             return_value=[],
         ), patch(
-            "app.monitor.pair_filters.filter_pairs_by_allowed_categories",
+            "app.services.coin_category_filter.filter_pairs_by_allowed_categories",
             new_callable=AsyncMock,
             return_value=[],
         ):
@@ -454,7 +454,7 @@ class TestBullFlagScanning:
             new_callable=AsyncMock,
             return_value=opportunities,
         ), patch(
-            "app.monitor.pair_filters.filter_pairs_by_allowed_categories",
+            "app.services.coin_category_filter.filter_pairs_by_allowed_categories",
             new_callable=AsyncMock,
             return_value=["SOL-USD", "AVAX-USD", "LOW-USD"],
         ), patch(
@@ -499,7 +499,7 @@ class TestBullFlagEntry:
             new_callable=AsyncMock,
             return_value=[opp],
         ), patch(
-            "app.monitor.pair_filters.filter_pairs_by_allowed_categories",
+            "app.services.coin_category_filter.filter_pairs_by_allowed_categories",
             new_callable=AsyncMock,
             return_value=["SOL-USD"],
         ), patch(
@@ -551,7 +551,7 @@ class TestBullFlagEntry:
             new_callable=AsyncMock,
             return_value=[opp],
         ), patch(
-            "app.monitor.pair_filters.filter_pairs_by_allowed_categories",
+            "app.services.coin_category_filter.filter_pairs_by_allowed_categories",
             new_callable=AsyncMock,
             return_value=["SOL-USD"],
         ):
@@ -593,7 +593,7 @@ class TestBullFlagEntry:
             new_callable=AsyncMock,
             return_value=[opp],
         ), patch(
-            "app.monitor.pair_filters.filter_pairs_by_allowed_categories",
+            "app.services.coin_category_filter.filter_pairs_by_allowed_categories",
             new_callable=AsyncMock,
             return_value=["SOL-USD"],
         ):
@@ -639,7 +639,7 @@ class TestBullFlagEntry:
             new_callable=AsyncMock,
             return_value=opps,
         ), patch(
-            "app.monitor.pair_filters.filter_pairs_by_allowed_categories",
+            "app.services.coin_category_filter.filter_pairs_by_allowed_categories",
             new_callable=AsyncMock,
             return_value=["SOL-USD", "AVAX-USD", "LINK-USD"],
         ), patch(
@@ -676,7 +676,7 @@ class TestBullFlagEntry:
             new_callable=AsyncMock,
             return_value=[opp],
         ), patch(
-            "app.monitor.pair_filters.filter_pairs_by_allowed_categories",
+            "app.services.coin_category_filter.filter_pairs_by_allowed_categories",
             new_callable=AsyncMock,
             return_value=["SOL-USD"],
         ):
@@ -707,7 +707,7 @@ class TestBullFlagEntry:
             new_callable=AsyncMock,
             return_value=[_make_opportunity("SOL-USD")],
         ), patch(
-            "app.monitor.pair_filters.filter_pairs_by_allowed_categories",
+            "app.services.coin_category_filter.filter_pairs_by_allowed_categories",
             new_callable=AsyncMock,
             return_value=["SOL-USD"],
         ), _patch_reconcile(zero), _patch_buy_trade() as mock_trade:
@@ -746,7 +746,7 @@ class TestBullFlagEntry:
             new_callable=AsyncMock,
             return_value=[opp],
         ), patch(
-            "app.monitor.pair_filters.filter_pairs_by_allowed_categories",
+            "app.services.coin_category_filter.filter_pairs_by_allowed_categories",
             new_callable=AsyncMock,
             return_value=["SOL-USD"],
         ), patch(
@@ -801,7 +801,7 @@ class TestBullFlagCategoryFilter:
             new_callable=AsyncMock,
             return_value=opps,
         ), patch(
-            "app.monitor.pair_filters.filter_pairs_by_allowed_categories",
+            "app.services.coin_category_filter.filter_pairs_by_allowed_categories",
             new_callable=AsyncMock,
             return_value=["SOL-USD"],
         ), patch(

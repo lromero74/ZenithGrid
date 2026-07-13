@@ -13,10 +13,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.constants import BOT_PAIR_SLICE_MAX
 from app.models import Bot
-from app.monitor.pair_filters import (
-    filter_pairs_by_allowed_categories,
-    get_available_trading_products,
-)
+from app.monitor.pair_filters import get_available_trading_products
+from app.services.coin_category_filter import filter_pairs_by_allowed_categories
 from app.services.rebalance.rebalance_monitor import (
     get_account_gate_data as _get_account_gate_data,
     quote_is_overweight as _quote_is_overweight,
@@ -100,7 +98,19 @@ class ScannablePairsMixin:
                 "priority_pairs_remaining": [],
             }
 
-        prioritized_count = min(len(priority_pairs), max_new_pairs)
+        if priority_pairs and ranked_new_pairs and max_new_pairs == 1:
+            if bot_id in self._timeout_retry_only_last_cycle:
+                prioritized_count = 0
+                self._timeout_retry_only_last_cycle.discard(bot_id)
+            else:
+                prioritized_count = 1
+                self._timeout_retry_only_last_cycle.add(bot_id)
+        elif priority_pairs and ranked_new_pairs:
+            prioritized_count = min(len(priority_pairs), max_new_pairs - 1)
+            self._timeout_retry_only_last_cycle.discard(bot_id)
+        else:
+            prioritized_count = min(len(priority_pairs), max_new_pairs)
+            self._timeout_retry_only_last_cycle.discard(bot_id)
         selected_priority_pairs = priority_pairs[:prioritized_count]
         regular_capacity = max_new_pairs - prioritized_count
         current_cursor = self._bot_pair_scan_cursor.get(bot_id, 0) % max(1, len(ranked_new_pairs))

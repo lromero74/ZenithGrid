@@ -5,6 +5,12 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.33.48] - 2026-07-12
+
+### Fixed
+- **Delist-risk coins now stay distinct from manually blacklisted coins in bot configuration.** The bot editor shows the same account-aware DELIST_RISK count as Settings, and bots only scan those pairs when DELIST_RISK is explicitly enabled while continuing to manage any existing open positions.
+- **Repeated timeout retries can no longer consume every fair-scan slot indefinitely.** Retry pairs still run first, while normal pair coverage keeps advancing even when the same markets repeatedly hit the watchdog.
+
 ## [v3.33.47] - 2026-07-12
 
 ### Changed

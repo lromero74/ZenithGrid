@@ -182,6 +182,7 @@ class MultiBotMonitor(CandleCacheMixin, ScannablePairsMixin, BotRunnerMixin):
         # cycle. These get retried ahead of the normal fair slice so hot pairs
         # are not stranded behind broad scan breadth.
         self._timed_out_pair_priority: Dict[int, List[str]] = {}
+        self._timeout_retry_only_last_cycle: set[int] = set()
 
         # Per-cycle observability for scan fairness and candle cache behavior.
         self._monitor_cycle_metrics: Dict[str, int] = self._empty_monitor_cycle_metrics()
@@ -237,6 +238,7 @@ class MultiBotMonitor(CandleCacheMixin, ScannablePairsMixin, BotRunnerMixin):
         ] if active_bot_ids else []
         for bot_id in stale_timeout_priorities:
             del self._timed_out_pair_priority[bot_id]
+            self._timeout_retry_only_last_cycle.discard(bot_id)
 
         # Exchange cache — remove clients for accounts with no active bots
         stale_exchange = []

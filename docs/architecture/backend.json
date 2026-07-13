@@ -1436,6 +1436,11 @@
       "type": "infrastructure"
     },
     {
+      "file": "services/coin_category_filter.py",
+      "purpose": "v3.33.48: authoritative filter_pairs_by_allowed_categories service shared by monitor and strategy paths. Resolves global coin categories plus user-specific overrides, recognizes DELIST_RISK as distinct from BLACKLISTED, and excludes uncategorized coins when an allowlist is active. Located in services to preserve dependency direction and avoid a strategies-to-monitor import cycle.",
+      "type": "trading"
+    },
+    {
       "file": "services/coin_review_service.py",
       "purpose": "Weekly AI-powered coin status review and categorization. v3.30.0: extracts _resolve_ai_call_func() as the single provider-dispatch helper (shared by the weekly review and the new delist-risk AI pass), adds DELIST_REVIEW_PROMPT and ai_review_delist_candidates(candidates: Dict[symbol, List[reasons]]) -> Dict[symbol, {risk, reason}] which re-reviews only the metric-screen candidates passed from services.delist_risk.classifier for fundamentals-based delisting risk (gated to keep AI calls cheap). update_coin_statuses() now skips (never clobbers) any coin whose current reason already starts with '[DELIST_RISK]' \u2014 the classifier owns that category exclusively.",
       "type": "analysis"
@@ -1887,7 +1892,7 @@
     "monitor_modules": [
       {
         "file": "monitor/multi_bot_monitor.py",
-        "purpose": "Monitors prices for all active bots and dispatches strategy signals; scheduler closes the parent bot-discovery DB session before launching concurrent per-bot work, each bot reloads in its own session, and concurrent per-pair processing uses isolated per-pair DB sessions. v3.14.12: in-memory rebalancer gate state extracted to services/rebalance/rebalancer_gates.py and pair-filter helpers (get_available_trading_products, filter_pairs_by_allowed_categories) extracted to monitor/pair_filters.py. v3.33.30: candle fetch/cache, scannable-pair resolution, and per-bot dispatch further extracted into three mixins — monitor/candle_cache.py (CandleCacheMixin), monitor/scannable_pairs.py (ScannablePairsMixin), monitor/bot_runner.py (BotRunnerMixin, which also owns the task-local exchange contextvar previously module-level in multi_bot_monitor.py) — all mixed into `class MultiBotMonitor(CandleCacheMixin, ScannablePairsMixin, BotRunnerMixin)`; the file itself is now 635 lines holding only the monitor loop/scheduling glue. Moved from app/ root into monitor/ during the package-reorganization refactor."
+        "purpose": "Monitors prices for all active bots and dispatches strategy signals; scheduler closes the parent bot-discovery DB session before launching concurrent per-bot work, each bot reloads in its own session, and concurrent per-pair processing uses isolated per-pair DB sessions. v3.14.12: in-memory rebalancer gate state extracted to services/rebalance/rebalancer_gates.py and pair-filter helpers extracted from the monitor; as of v3.33.48, listed-product availability remains in monitor/pair_filters.py while category filtering is authoritative in services/coin_category_filter.py. v3.33.30: candle fetch/cache, scannable-pair resolution, and per-bot dispatch further extracted into three mixins — monitor/candle_cache.py (CandleCacheMixin), monitor/scannable_pairs.py (ScannablePairsMixin), monitor/bot_runner.py (BotRunnerMixin, which also owns the task-local exchange contextvar previously module-level in multi_bot_monitor.py) — all mixed into `class MultiBotMonitor(CandleCacheMixin, ScannablePairsMixin, BotRunnerMixin)`; the file itself is now 635 lines holding only the monitor loop/scheduling glue. Moved from app/ root into monitor/ during the package-reorganization refactor."
       },
       {
         "file": "monitor/scheduler.py",
@@ -1907,7 +1912,7 @@
       },
       {
         "file": "monitor/pair_filters.py",
-        "purpose": "Trading pair filter helpers extracted from multi_bot_monitor.py in v3.14.12. Public API: get_available_trading_products, filter_pairs_by_allowed_categories."
+        "purpose": "Listed-product availability helper extracted from multi_bot_monitor.py in v3.14.12. Public API: get_available_trading_products. v3.33.48: category filtering moved to services/coin_category_filter.py so strategy code can share it without importing the monitor layer."
       },
       {
         "file": "monitor/candle_cache.py",
@@ -1915,7 +1920,7 @@
       },
       {
         "file": "monitor/scannable_pairs.py",
-        "purpose": "v3.33.30: ScannablePairsMixin extracted from multi_bot_monitor.py — narrows a bot's configured pairs to what should actually be scanned this cycle (delisted/stable/category filters via monitor/pair_filters.py, stopped-bot and rebalancer/overweight gates via services/rebalance/rebalancer_gates.py and services/rebalance/rebalance_monitor.py) plus the wide-bot fair slice."
+        "purpose": "v3.33.30: ScannablePairsMixin extracted from multi_bot_monitor.py — narrows a bot's configured pairs to what should actually be scanned this cycle (listed-product availability via monitor/pair_filters.py, category filtering via services/coin_category_filter.py, stopped-bot and rebalancer/overweight gates via services/rebalance/rebalancer_gates.py and services/rebalance/rebalance_monitor.py) plus the wide-bot fair slice. v3.33.48: timeout carry-forward reserves normal breadth capacity when multiple slots are available and alternates timeout retry vs. normal breadth when only one slot is available, preventing endless replay from starving unvisited pairs."
       },
       {
         "file": "monitor/bot_runner.py",
@@ -2041,7 +2046,7 @@
     {
       "file": "strategies/bull_flag_scanner.py",
       "class": "N/A (utility)",
-      "purpose": "Volume spike and bull flag pattern detection for USD pairs"
+      "purpose": "Volume spike and bull flag pattern detection for USD pairs. v3.33.48: candidate discovery accepts and case-normalizes the bot's allowed_categories, then applies the shared, user-scoped category filter before Coinbase market-data requests so excluded DELIST_RISK pairs are not scanned; missing or empty bot category lists fall back to Settings for legacy compatibility."
     },
     {
       "file": "strategies/condition_mirror.py",

@@ -2,7 +2,8 @@
 import pytest
 from unittest.mock import AsyncMock, MagicMock
 
-from app.monitor.pair_filters import filter_pairs_by_allowed_categories
+from app.services.coin_category_filter import filter_pairs_by_allowed_categories
+from app.models import BlacklistedCoin, User
 
 
 # ===========================================================================
@@ -48,6 +49,37 @@ class TestFilterPairsByCategoriesAdvanced:
             db_session, pairs, ["APPROVED"], user_id=42,
         )
         assert "DOGE-BTC" in result
+
+    @pytest.mark.asyncio
+    async def test_user_delist_risk_override_does_not_bleed_to_other_user(self, db_session):
+        """Category overrides stay isolated to their owning user."""
+        first_user = User(
+            email="pair-filter-one@example.com", hashed_password="hashed", is_active=True,
+        )
+        second_user = User(
+            email="pair-filter-two@example.com", hashed_password="hashed", is_active=True,
+        )
+        db_session.add_all([first_user, second_user])
+        await db_session.flush()
+        db_session.add_all([
+            BlacklistedCoin(symbol="RISK", reason="[APPROVED] Global review", user_id=None),
+            BlacklistedCoin(
+                symbol="RISK",
+                reason="[DELIST_RISK] First user's override",
+                user_id=first_user.id,
+            ),
+        ])
+        await db_session.flush()
+
+        first_result = await filter_pairs_by_allowed_categories(
+            db_session, ["RISK-USD"], ["APPROVED"], user_id=first_user.id,
+        )
+        second_result = await filter_pairs_by_allowed_categories(
+            db_session, ["RISK-USD"], ["APPROVED"], user_id=second_user.id,
+        )
+
+        assert first_result == []
+        assert second_result == ["RISK-USD"]
 
 
 # ===========================================================================
@@ -112,3 +144,39 @@ class TestFilterPairsByAllowedCategories:
         result = await filter_pairs_by_allowed_categories(db_session, pairs, ["APPROVED"])
         assert "ETH-BTC" in result
         assert "NEWCOIN-BTC" not in result
+
+    @pytest.mark.asyncio
+    async def test_delist_risk_is_not_treated_as_blacklisted(self, db_session):
+        """A bot allowing BLACKLISTED must not scan DELIST_RISK coins."""
+        mock_risk = MagicMock()
+        mock_risk.symbol = "RISK"
+        mock_risk.reason = "[DELIST_RISK] Thin liquidity (was APPROVED)"
+        mock_risk.user_id = None
+
+        mock_result = MagicMock()
+        mock_result.scalars.return_value.all.return_value = [mock_risk]
+        db_session.execute = AsyncMock(return_value=mock_result)
+
+        result = await filter_pairs_by_allowed_categories(
+            db_session, ["RISK-USD"], ["BLACKLISTED"]
+        )
+
+        assert result == []
+
+    @pytest.mark.asyncio
+    async def test_delist_risk_pair_requires_explicit_allow(self, db_session):
+        """DELIST_RISK pairs pass only when that distinct category is enabled."""
+        mock_risk = MagicMock()
+        mock_risk.symbol = "RISK"
+        mock_risk.reason = "[DELIST_RISK] Thin liquidity (was APPROVED)"
+        mock_risk.user_id = None
+
+        mock_result = MagicMock()
+        mock_result.scalars.return_value.all.return_value = [mock_risk]
+        db_session.execute = AsyncMock(return_value=mock_result)
+
+        result = await filter_pairs_by_allowed_categories(
+            db_session, ["RISK-USD"], ["DELIST_RISK"]
+        )
+
+        assert result == ["RISK-USD"]
