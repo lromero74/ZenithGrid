@@ -1,5 +1,6 @@
 import asyncio
 import json
+import math
 import shutil
 import subprocess
 from datetime import datetime, timezone
@@ -15,6 +16,7 @@ from app.market_stream.shadow_state import (
     ShadowClaim,
     ShadowEvaluationResult,
     ShadowRoute,
+    ShadowStatePendingError,
     ShadowStateCapacityError,
     ShadowStateStore,
 )
@@ -81,6 +83,31 @@ async def test_duplicate_claim_returns_none_and_capacity_fails_closed():
     assert await store.claim_route(_route(), START) is None
     with pytest.raises(ShadowStateCapacityError):
         await store.claim_route(_route(account_id=20), START)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("response", [True, "1", [3], [3, "soon"], {"claimed": 1}])
+async def test_claim_rejects_malformed_redis_responses(response):
+    redis = AsyncMock()
+    redis.eval.return_value = response
+    store = ShadowStateStore(redis)
+
+    with pytest.raises(ValueError, match="response is malformed"):
+        await store.claim_route(_route(), START)
+
+
+@pytest.mark.asyncio
+async def test_claim_rejects_explicit_empty_token_instead_of_replacing_it():
+    store = ShadowStateStore(AsyncMock())
+
+    with pytest.raises(ValueError, match="token is invalid"):
+        await store.claim_route(_route(), START, token="")
+
+
+@pytest.mark.parametrize("retry_after", [math.inf, -math.inf, math.nan])
+def test_pending_error_rejects_nonfinite_retry_delay(retry_after):
+    with pytest.raises(ValueError, match="finite"):
+        ShadowStatePendingError(retry_after)
 
 
 @pytest.mark.asyncio
@@ -214,10 +241,39 @@ async def test_real_redis_keeps_accounts_independent_and_rejects_parallel_pendin
     stale = ShadowClaim(route=first.route, candle_start=first.candle_start, token="stale-token")
     assert await store.commit_result(stale, _result(stale.route)) is False
     assert await store.release_claim(stale) is False
-    assert await store.claim_route(_route(account_id=10), START + 60) is None
+    with pytest.raises(ShadowStatePendingError):
+        await store.claim_route(_route(account_id=10), START + 60)
     assert await store.claim_route(_route(account_id=20), START) is not None
     with pytest.raises(ShadowStateCapacityError):
         await store.claim_route(_route(account_id=10, bot_id=8), START)
+
+
+@pytest.mark.asyncio
+async def test_real_redis_resumes_same_token_and_distinguishes_other_pending_claim(real_redis):
+    store = ShadowStateStore(real_redis, pending_lease_seconds=2)
+    route = _route()
+
+    first = await store.claim_route(route, START, token="stable-token")
+    resumed = await store.claim_route(route, START, token="stable-token")
+
+    assert resumed == first
+    with pytest.raises(ShadowStatePendingError) as pending:
+        await store.claim_route(route, START, token="different-token")
+    assert 0 < pending.value.retry_after_seconds <= 2
+
+
+@pytest.mark.asyncio
+async def test_real_redis_same_token_resume_renews_pending_lease(real_redis):
+    store = ShadowStateStore(real_redis, pending_lease_seconds=1)
+    route = _route()
+    claim = await store.claim_route(route, START, token="stable-token")
+    await asyncio.sleep(0.7)
+
+    resumed = await store.claim_route(route, START, token="stable-token")
+    await asyncio.sleep(0.5)
+
+    assert resumed == claim
+    assert await store.commit_result(resumed, _result(route)) is True
 
 
 @pytest.mark.asyncio

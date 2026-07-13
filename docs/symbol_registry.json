@@ -1664,6 +1664,32 @@
       "shard_products"
     ]
   },
+  "backend/app/market_stream/evaluation_scheduler.py": {
+    "classes": {
+      "ShadowEvaluationScheduler": [
+        "__init__",
+        "_decrement_account",
+        "_process_work",
+        "_run_with_retries",
+        "_worker_for",
+        "enqueue_snapshot",
+        "enqueue_work",
+        "join",
+        "replace_subscription_index",
+        "run_worker",
+        "start",
+        "stop",
+        "subscription_index"
+      ],
+      "ShadowEvaluationWork": [
+        "__post_init__",
+        "route_key",
+        "shadow_route",
+        "work_key"
+      ]
+    },
+    "functions": []
+  },
   "backend/app/market_stream/gap_repair.py": {
     "classes": {
       "BoundedCandleBackfill": [
@@ -1707,6 +1733,14 @@
   },
   "backend/app/market_stream/models.py": {
     "classes": {
+      "AsOfCandleSeries": [
+        "__post_init__"
+      ],
+      "AsOfCandleSnapshot": [
+        "__post_init__",
+        "candles_for",
+        "ready"
+      ],
       "ClosedCandle": [
         "__post_init__"
       ],
@@ -1772,7 +1806,8 @@
         "mark_products_gap",
         "process_trades",
         "quarantine_products",
-        "restore"
+        "restore",
+        "snapshot_as_of"
       ]
     },
     "functions": []
@@ -1843,6 +1878,9 @@
         "__post_init__",
         "route_field"
       ],
+      "ShadowStatePendingError": [
+        "__init__"
+      ],
       "ShadowStateStore": [
         "__init__",
         "claim_route",
@@ -1862,6 +1900,8 @@
       "StreamSubscriptionIndex": [
         "__init__",
         "requirements",
+        "requirements_for_close",
+        "route_count",
         "subscription_for_bot",
         "subscriptions",
         "subscriptions_for_close"

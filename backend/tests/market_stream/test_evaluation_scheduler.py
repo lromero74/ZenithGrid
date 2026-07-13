@@ -1,0 +1,860 @@
+import asyncio
+from datetime import datetime, timezone
+from decimal import Decimal
+from unittest.mock import AsyncMock
+
+import pytest
+
+from app.market_stream.evaluation_scheduler import (
+    SchedulerCapacityError,
+    ShadowEvaluationScheduler,
+    ShadowEvaluationWork,
+)
+from app.market_stream.models import ClosedCandle, ProductStreamState
+from app.market_stream.pipeline import SnapshotCapacityError, StreamCandlePipeline
+from app.market_stream.shadow_state import (
+    ShadowClaim,
+    ShadowEvaluationResult,
+    ShadowRoute,
+    ShadowStatePendingError,
+)
+from app.market_stream.subscriptions import BotStreamSubscription, StreamSubscriptionIndex
+
+
+NOW = datetime(2026, 7, 13, 12, 0, tzinfo=timezone.utc)
+
+
+class FakeStateStore:
+    def __init__(self):
+        self.pending_lease_ms = 30_000
+        self.active = {}
+        self.completed = set()
+        self.claimed_routes = []
+        self.claim_tokens = []
+
+    async def claim_route(self, route, candle_start, *, token=None):
+        key = (route, candle_start)
+        self.claimed_routes.append(route)
+        self.claim_tokens.append(token)
+        if key in self.completed:
+            return None
+        if key in self.active:
+            if self.active[key].token == token:
+                return self.active[key]
+            raise ShadowStatePendingError(0.01)
+        claim = ShadowClaim(
+            route=route,
+            candle_start=candle_start,
+            token=token or f"token-{len(self.claimed_routes)}",
+        )
+        self.active[key] = claim
+        return claim
+
+    async def commit_result(self, claim, _result):
+        key = (claim.route, claim.candle_start)
+        if self.active.pop(key, None) != claim:
+            return False
+        self.completed.add(key)
+        return True
+
+    async def release_claim(self, claim):
+        return self.active.pop((claim.route, claim.candle_start), None) == claim
+
+
+def _candle(start: int, *, timeframe: str = "ONE_MINUTE", product_id: str = "BTC-USD") -> ClosedCandle:
+    price = Decimal(start + 100)
+    return ClosedCandle(
+        product_id=product_id,
+        timeframe=timeframe,
+        start=start,
+        open=price,
+        high=price,
+        low=price,
+        close=price,
+        volume=Decimal("1"),
+        trade_count=1,
+    )
+
+
+def _subscription(
+    *,
+    bot_id: int = 1,
+    account_id: int = 10,
+    category_user_id: int = 100,
+    product_id: str = "BTC-USD",
+    requirements: tuple[tuple[str, int], ...] = (("ONE_MINUTE", 2),),
+) -> BotStreamSubscription:
+    return BotStreamSubscription(
+        bot_id=bot_id,
+        account_id=account_id,
+        category_user_id=category_user_id,
+        strategy_type="indicator_based",
+        requirements=tuple((product_id, timeframe, lookback) for timeframe, lookback in requirements),
+        open_position_product_ids=(),
+    )
+
+
+async def _snapshot(
+    pipeline: StreamCandlePipeline,
+    *,
+    product_id: str = "BTC-USD",
+    as_of_end: int = 180,
+    requirements: dict[str, int] | None = None,
+):
+    return await pipeline.snapshot_as_of(
+        product_id,
+        requirements or {"ONE_MINUTE": 2},
+        as_of_end=as_of_end,
+    )
+
+
+def _result(work: ShadowEvaluationWork) -> ShadowEvaluationResult:
+    return ShadowEvaluationResult(
+        route=ShadowRoute(
+            account_id=work.subscription.account_id,
+            bot_id=work.subscription.bot_id,
+            product_id=work.snapshot.product_id,
+            timeframe=work.trigger_timeframe,
+        ),
+        candle_start=work.trigger_start,
+        status="evaluated" if work.snapshot.ready else "suppressed",
+        action="hold" if work.snapshot.ready else "skip",
+        reason="conditions_not_met" if work.snapshot.ready else "stream_input_unhealthy",
+        evaluated_at=NOW,
+    )
+
+
+def _scheduler(index, handler, *, state_store=None, **kwargs):
+    async def checked_handler(work):
+        result = await handler(work)
+        return result if isinstance(result, ShadowEvaluationResult) else _result(work)
+
+    return ShadowEvaluationScheduler(index, state_store or FakeStateStore(), checked_handler, **kwargs)
+
+
+def test_scheduler_rejects_time_budget_that_can_outlive_actual_state_lease():
+    index = StreamSubscriptionIndex((_subscription(),))
+    state_store = FakeStateStore()
+    state_store.pending_lease_ms = 1_000
+
+    with pytest.raises(ValueError, match="lease"):
+        _scheduler(
+            index,
+            AsyncMock(),
+            state_store=state_store,
+            work_timeout_seconds=0.8,
+            redis_timeout_seconds=0.1,
+        )
+
+    state_store.pending_lease_ms = 10_000
+    with pytest.raises(ValueError, match="lease"):
+        _scheduler(
+            index,
+            AsyncMock(),
+            state_store=state_store,
+            work_timeout_seconds=5,
+            redis_timeout_seconds=2,
+            max_attempts=2,
+            retry_delay_seconds=0.1,
+        )
+
+
+@pytest.mark.asyncio
+async def test_snapshot_is_immutable_uses_exact_as_of_boundary_and_excludes_future_candles():
+    pipeline = StreamCandlePipeline(redis=AsyncMock())
+    pipeline.configure_requirements({("BTC-USD", "ONE_MINUTE"): 3, ("BTC-USD", "FIVE_MINUTE"): 1})
+    for start in (0, 60, 120, 180, 240, 300, 360):
+        pipeline.store.append(_candle(start), recorded_at=NOW)
+    pipeline.store.append(_candle(0, timeframe="FIVE_MINUTE"), recorded_at=NOW)
+
+    snapshot = await _snapshot(
+        pipeline,
+        as_of_end=360,
+        requirements={"ONE_MINUTE": 2, "FIVE_MINUTE": 1},
+    )
+
+    assert snapshot.ready is True
+    assert [candle.start for candle in snapshot.candles_for("ONE_MINUTE", 2)] == [240, 300]
+    assert [candle.start for candle in snapshot.candles_for("FIVE_MINUTE", 1)] == [0]
+    pipeline.store.replace_history([_candle(360), _candle(420)], recorded_at=NOW)
+    assert [candle.start for candle in snapshot.candles_for("ONE_MINUTE", 2)] == [240, 300]
+
+
+@pytest.mark.asyncio
+async def test_snapshot_fails_closed_for_gap_or_missing_latest_fully_closed_bucket():
+    pipeline = StreamCandlePipeline(redis=AsyncMock())
+    pipeline.configure_requirements({("BTC-USD", "ONE_MINUTE"): 2, ("BTC-USD", "FIVE_MINUTE"): 1})
+    pipeline.store.append(_candle(60), recorded_at=NOW)
+    pipeline.store.append(_candle(120), recorded_at=NOW)
+    pipeline.store.append(_candle(300, timeframe="FIVE_MINUTE"), recorded_at=NOW)
+    pipeline.store.mark_gap("BTC-USD", "ONE_MINUTE", bucket_start=120)
+
+    snapshot = await _snapshot(
+        pipeline,
+        as_of_end=600,
+        requirements={"ONE_MINUTE": 2, "FIVE_MINUTE": 1},
+    )
+
+    assert snapshot.ready is False
+    assert "ONE_MINUTE:gap" in snapshot.blocked_reasons
+    assert "ONE_MINUTE:latest_closed_bucket_missing" in snapshot.blocked_reasons
+
+
+@pytest.mark.asyncio
+async def test_snapshot_uses_requested_lookback_instead_of_larger_global_store_requirement():
+    pipeline = StreamCandlePipeline(redis=AsyncMock())
+    pipeline.configure_requirements({("BTC-USD", "ONE_MINUTE"): 5})
+    pipeline.store.append(_candle(60), recorded_at=NOW)
+    pipeline.store.append(_candle(120), recorded_at=NOW)
+
+    snapshot = await _snapshot(pipeline, as_of_end=180, requirements={"ONE_MINUTE": 2})
+
+    assert pipeline.store.get_health("BTC-USD", "ONE_MINUTE") is ProductStreamState.WARMING
+    assert snapshot.ready is True
+    assert [candle.start for candle in snapshot.candles_for("ONE_MINUTE", 2)] == [60, 120]
+
+
+@pytest.mark.asyncio
+async def test_snapshot_preserves_legitimate_sparse_no_trade_history_when_no_gap_is_marked():
+    pipeline = StreamCandlePipeline(redis=AsyncMock())
+    pipeline.configure_requirements({("BTC-USD", "ONE_MINUTE"): 2})
+    pipeline.store.append(_candle(60), recorded_at=NOW)
+    pipeline.store.append(_candle(180), recorded_at=NOW)
+
+    snapshot = await _snapshot(pipeline, as_of_end=240, requirements={"ONE_MINUTE": 2})
+
+    assert snapshot.ready is True
+    assert [candle.start for candle in snapshot.candles_for("ONE_MINUTE", 2)] == [60, 180]
+
+
+@pytest.mark.asyncio
+async def test_snapshot_rejects_candle_reference_cardinality_above_memory_bound():
+    pipeline = StreamCandlePipeline(redis=AsyncMock())
+    pipeline.configure_requirements({("BTC-USD", "ONE_MINUTE"): 2_001})
+
+    with pytest.raises(SnapshotCapacityError, match="capacity"):
+        await _snapshot(pipeline, as_of_end=120, requirements={"ONE_MINUTE": 2_001})
+
+
+def test_subscription_index_counts_global_bot_product_routes():
+    first = _subscription(bot_id=1, account_id=10, product_id="BTC-USD")
+    second = _subscription(bot_id=2, account_id=20, product_id="BTC-USD")
+    third = _subscription(bot_id=3, account_id=30, product_id="ETH-USD")
+
+    assert StreamSubscriptionIndex((first, second, third)).route_count == 3
+
+
+def test_subscription_index_max_merges_only_requirements_routed_by_fastest_close():
+    first = _subscription(
+        bot_id=1,
+        account_id=10,
+        requirements=(("ONE_MINUTE", 2), ("FIVE_MINUTE", 5)),
+    )
+    second = _subscription(
+        bot_id=2,
+        account_id=20,
+        requirements=(("ONE_MINUTE", 3), ("FIVE_MINUTE", 2)),
+    )
+    slower = _subscription(
+        bot_id=3,
+        account_id=30,
+        requirements=(("FIVE_MINUTE", 9),),
+    )
+    index = StreamSubscriptionIndex((first, second, slower))
+
+    assert index.requirements_for_close("BTC-USD", "ONE_MINUTE") == {
+        "ONE_MINUTE": 3,
+        "FIVE_MINUTE": 5,
+    }
+    assert index.requirements_for_close("BTC-USD", "FIVE_MINUTE") == {"FIVE_MINUTE": 9}
+
+
+@pytest.mark.asyncio
+async def test_scheduler_preserves_fifo_per_route_with_multiple_workers():
+    subscription = _subscription(requirements=(("ONE_MINUTE", 1),))
+    index = StreamSubscriptionIndex((subscription,))
+    pipeline = StreamCandlePipeline(redis=AsyncMock())
+    pipeline.configure_requirements(index.requirements)
+    for start in (60, 120):
+        pipeline.store.append(_candle(start), recorded_at=NOW)
+    snapshots = [
+        await _snapshot(pipeline, as_of_end=120, requirements={"ONE_MINUTE": 1}),
+        await _snapshot(pipeline, as_of_end=180, requirements={"ONE_MINUTE": 1}),
+    ]
+    observed = []
+
+    async def evaluate(work):
+        if work.trigger_start == 60:
+            await asyncio.sleep(0.01)
+        observed.append(work.trigger_start)
+
+    scheduler = _scheduler(index, evaluate, worker_count=2)
+    await scheduler.start()
+    reports = [
+        scheduler.enqueue_work(ShadowEvaluationWork(subscription, "ONE_MINUTE", start, snapshot))
+        for start, snapshot in zip((60, 120), snapshots)
+    ]
+    await scheduler.join()
+    await scheduler.stop()
+
+    assert [report.accepted for report in reports] == [1, 1]
+    assert observed == [60, 120]
+
+
+@pytest.mark.asyncio
+async def test_scheduler_routes_same_pair_bots_by_exact_account_and_deduplicates_replay():
+    subscriptions = (
+        _subscription(bot_id=1, account_id=10, category_user_id=100, requirements=(("ONE_MINUTE", 1),)),
+        _subscription(bot_id=2, account_id=20, category_user_id=100, requirements=(("ONE_MINUTE", 1),)),
+        _subscription(bot_id=3, account_id=30, category_user_id=200, requirements=(("ONE_MINUTE", 1),)),
+    )
+    index = StreamSubscriptionIndex(subscriptions)
+    pipeline = StreamCandlePipeline(redis=AsyncMock())
+    pipeline.configure_requirements(index.requirements)
+    pipeline.store.append(_candle(60), recorded_at=NOW)
+    snapshot = await _snapshot(pipeline, as_of_end=120, requirements={"ONE_MINUTE": 1})
+    evaluated = []
+
+    async def evaluate(work):
+        evaluated.append((work.subscription.bot_id, work.subscription.account_id))
+
+    state_store = FakeStateStore()
+    scheduler = _scheduler(index, evaluate, state_store=state_store, worker_count=3)
+    await scheduler.start()
+    first = scheduler.enqueue_snapshot("ONE_MINUTE", 60, snapshot)
+    replay = scheduler.enqueue_snapshot("ONE_MINUTE", 60, snapshot)
+    await scheduler.join()
+    await scheduler.stop()
+
+    assert first.accepted == 3
+    assert replay.duplicates == 3
+    assert sorted(evaluated) == [(1, 10), (2, 20), (3, 30)]
+    assert sorted((route.bot_id, route.account_id) for route in state_store.claimed_routes) == [
+        (1, 10),
+        (2, 20),
+        (3, 30),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_scheduler_routes_every_product_once_at_each_bots_fastest_close():
+    multi_product = BotStreamSubscription(
+        bot_id=1,
+        account_id=10,
+        category_user_id=100,
+        strategy_type="indicator_based",
+        requirements=(("BTC-USD", "ONE_MINUTE", 1), ("ETH-USD", "FIVE_MINUTE", 1)),
+        open_position_product_ids=(),
+    )
+    shared_btc = _subscription(bot_id=2, account_id=20, category_user_id=100, requirements=(("ONE_MINUTE", 1),))
+    eth_fast = _subscription(
+        bot_id=3,
+        account_id=30,
+        category_user_id=200,
+        product_id="ETH-USD",
+        requirements=(("ONE_MINUTE", 1),),
+    )
+    index = StreamSubscriptionIndex((multi_product, shared_btc, eth_fast))
+    pipeline = StreamCandlePipeline(redis=AsyncMock())
+    pipeline.configure_requirements(index.requirements)
+    pipeline.store.append(_candle(60), recorded_at=NOW)
+    pipeline.store.append(_candle(60, product_id="ETH-USD"), recorded_at=NOW)
+    pipeline.store.append(_candle(0, timeframe="FIVE_MINUTE", product_id="ETH-USD"), recorded_at=NOW)
+    btc_snapshot = await _snapshot(pipeline, as_of_end=120, requirements={"ONE_MINUTE": 1})
+    eth_fast_snapshot = await _snapshot(
+        pipeline,
+        product_id="ETH-USD",
+        as_of_end=120,
+        requirements={"ONE_MINUTE": 1},
+    )
+    eth_slow_snapshot = await _snapshot(
+        pipeline,
+        product_id="ETH-USD",
+        as_of_end=300,
+        requirements={"FIVE_MINUTE": 1},
+    )
+    evaluated = []
+
+    async def evaluate(work):
+        evaluated.append((work.subscription.account_id, work.subscription.bot_id, work.snapshot.product_id))
+
+    scheduler = _scheduler(index, evaluate)
+    await scheduler.start()
+    scheduler.enqueue_snapshot("ONE_MINUTE", 60, btc_snapshot)
+    scheduler.enqueue_snapshot("ONE_MINUTE", 60, eth_fast_snapshot)
+    scheduler.enqueue_snapshot("FIVE_MINUTE", 0, eth_slow_snapshot)
+    await scheduler.join()
+    await scheduler.stop()
+
+    assert sorted(evaluated) == [
+        (10, 1, "BTC-USD"),
+        (10, 1, "ETH-USD"),
+        (20, 2, "BTC-USD"),
+        (30, 3, "ETH-USD"),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_scheduler_does_not_route_a_slower_publication_when_bot_fastest_close_is_one_minute():
+    subscription = _subscription(requirements=(("ONE_MINUTE", 1), ("FIVE_MINUTE", 1)))
+    index = StreamSubscriptionIndex((subscription,))
+    pipeline = StreamCandlePipeline(redis=AsyncMock())
+    pipeline.configure_requirements(index.requirements)
+    for start in (240, 300):
+        pipeline.store.append(_candle(start), recorded_at=NOW)
+    pipeline.store.append(_candle(0, timeframe="FIVE_MINUTE"), recorded_at=NOW)
+    snapshot = await _snapshot(
+        pipeline,
+        as_of_end=360,
+        requirements={"ONE_MINUTE": 1, "FIVE_MINUTE": 1},
+    )
+    scheduler = _scheduler(index, AsyncMock())
+
+    report = scheduler.enqueue_snapshot("FIVE_MINUTE", 0, snapshot)
+
+    assert report.accepted == 0
+    assert scheduler.pending_work == 0
+
+
+def test_scheduler_global_route_and_pending_caps_fail_closed():
+    subscriptions = (
+        _subscription(bot_id=1, account_id=10, requirements=(("ONE_MINUTE", 1),)),
+        _subscription(bot_id=2, account_id=20, requirements=(("ONE_MINUTE", 1),)),
+    )
+    index = StreamSubscriptionIndex(subscriptions)
+    with pytest.raises(SchedulerCapacityError, match="route"):
+        _scheduler(index, AsyncMock(), max_routes=1)
+
+
+@pytest.mark.asyncio
+async def test_scheduler_pending_overflow_is_counted_without_unbounded_storage():
+    subscriptions = (
+        _subscription(bot_id=1, account_id=10, requirements=(("ONE_MINUTE", 1),)),
+        _subscription(bot_id=2, account_id=20, requirements=(("ONE_MINUTE", 1),)),
+    )
+    index = StreamSubscriptionIndex(subscriptions)
+    pipeline = StreamCandlePipeline(redis=AsyncMock())
+    pipeline.configure_requirements(index.requirements)
+    pipeline.store.append(_candle(60), recorded_at=NOW)
+    snapshot = await _snapshot(pipeline, as_of_end=120, requirements={"ONE_MINUTE": 1})
+    scheduler = _scheduler(index, AsyncMock(), max_pending=1)
+
+    report = scheduler.enqueue_work(*(
+        ShadowEvaluationWork(subscription, "ONE_MINUTE", 60, snapshot)
+        for subscription in subscriptions
+    ))
+
+    assert report.accepted == 1
+    assert report.overflowed == 1
+    assert report.deferred == (
+        ShadowEvaluationWork(subscriptions[1], "ONE_MINUTE", 60, snapshot),
+    )
+    assert scheduler.pending_work == 1
+    assert scheduler.overflowed_work == 1
+
+
+@pytest.mark.asyncio
+async def test_scheduler_per_account_capacity_preserves_other_accounts_and_deferred_work_retries():
+    subscriptions = (
+        _subscription(bot_id=1, account_id=10, requirements=(("ONE_MINUTE", 1),)),
+        _subscription(bot_id=2, account_id=10, requirements=(("ONE_MINUTE", 1),)),
+        _subscription(bot_id=3, account_id=20, requirements=(("ONE_MINUTE", 1),)),
+    )
+    index = StreamSubscriptionIndex(subscriptions)
+    pipeline = StreamCandlePipeline(redis=AsyncMock())
+    pipeline.configure_requirements(index.requirements)
+    pipeline.store.append(_candle(60), recorded_at=NOW)
+    snapshot = await _snapshot(pipeline, as_of_end=120, requirements={"ONE_MINUTE": 1})
+    evaluated = []
+
+    async def evaluate(work):
+        evaluated.append((work.subscription.account_id, work.subscription.bot_id))
+
+    scheduler = _scheduler(index, evaluate, max_pending=3, max_pending_per_account=1)
+    await scheduler.start()
+    first = scheduler.enqueue_snapshot("ONE_MINUTE", 60, snapshot)
+    await scheduler.join()
+    retry = scheduler.enqueue_work(*first.deferred)
+    await scheduler.join()
+    await scheduler.stop()
+
+    assert first.accepted == 2
+    assert first.overflowed == 1
+    assert [(work.subscription.account_id, work.subscription.bot_id) for work in first.deferred] == [(10, 2)]
+    assert retry.accepted == 1
+    assert sorted(evaluated) == [(10, 1), (10, 2), (20, 3)]
+
+
+@pytest.mark.asyncio
+async def test_scheduler_deferred_route_prevents_newer_close_from_overtaking_oldest_work():
+    blocker = _subscription(bot_id=1, account_id=10, product_id="ETH-USD", requirements=(("ONE_MINUTE", 1),))
+    ordered = _subscription(bot_id=2, account_id=20, requirements=(("ONE_MINUTE", 1),))
+    index = StreamSubscriptionIndex((blocker, ordered))
+    pipeline = StreamCandlePipeline(redis=AsyncMock())
+    pipeline.configure_requirements(index.requirements)
+    pipeline.store.append(_candle(60, product_id="ETH-USD"), recorded_at=NOW)
+    pipeline.store.append(_candle(60), recorded_at=NOW)
+    pipeline.store.append(_candle(120), recorded_at=NOW)
+    blocker_snapshot = await _snapshot(
+        pipeline,
+        product_id="ETH-USD",
+        as_of_end=120,
+        requirements={"ONE_MINUTE": 1},
+    )
+    old_snapshot = await _snapshot(pipeline, as_of_end=120, requirements={"ONE_MINUTE": 1})
+    new_snapshot = await _snapshot(pipeline, as_of_end=180, requirements={"ONE_MINUTE": 1})
+    evaluated = []
+
+    async def evaluate(work):
+        evaluated.append((work.snapshot.product_id, work.trigger_start))
+
+    scheduler = _scheduler(index, evaluate, max_pending=1)
+    scheduler.enqueue_work(ShadowEvaluationWork(blocker, "ONE_MINUTE", 60, blocker_snapshot))
+    old = ShadowEvaluationWork(ordered, "ONE_MINUTE", 60, old_snapshot)
+    newer = ShadowEvaluationWork(ordered, "ONE_MINUTE", 120, new_snapshot)
+    first_deferred = scheduler.enqueue_work(old)
+    newer_deferred = scheduler.enqueue_work(newer)
+    await scheduler.start()
+    await scheduler.join()
+
+    old_retry = scheduler.enqueue_work(*first_deferred.deferred)
+    still_deferred = scheduler.enqueue_work(*newer_deferred.deferred)
+    await scheduler.join()
+    new_retry = scheduler.enqueue_work(*still_deferred.deferred)
+    await scheduler.join()
+    await scheduler.stop()
+
+    assert first_deferred.deferred == (old,)
+    assert newer_deferred.deferred == (newer,)
+    assert old_retry.accepted == 1
+    assert still_deferred.accepted == 0
+    assert new_retry.accepted == 1
+    assert evaluated == [("ETH-USD", 60), ("BTC-USD", 60), ("BTC-USD", 120)]
+
+
+@pytest.mark.asyncio
+async def test_scheduler_stop_returns_exact_queued_and_inflight_work_for_replay():
+    subscriptions = (
+        _subscription(bot_id=1, account_id=10, requirements=(("ONE_MINUTE", 1),)),
+        _subscription(bot_id=2, account_id=20, requirements=(("ONE_MINUTE", 1),)),
+    )
+    index = StreamSubscriptionIndex(subscriptions)
+    pipeline = StreamCandlePipeline(redis=AsyncMock())
+    pipeline.configure_requirements(index.requirements)
+    pipeline.store.append(_candle(60), recorded_at=NOW)
+    snapshot = await _snapshot(pipeline, as_of_end=120, requirements={"ONE_MINUTE": 1})
+    handler_started = asyncio.Event()
+
+    async def blocked_handler(_work):
+        handler_started.set()
+        await asyncio.Event().wait()
+
+    scheduler = _scheduler(index, blocked_handler, worker_count=1)
+    works = tuple(
+        ShadowEvaluationWork(subscription, "ONE_MINUTE", 60, snapshot)
+        for subscription in subscriptions
+    )
+    await scheduler.start()
+    scheduler.enqueue_work(*works)
+    await handler_started.wait()
+
+    drained = await scheduler.stop()
+
+    assert set(drained) == set(works)
+    assert scheduler.pending_work == 0
+
+
+@pytest.mark.asyncio
+async def test_scheduler_serializes_restart_until_stopping_workers_finish():
+    subscription = _subscription(requirements=(("ONE_MINUTE", 1),))
+    index = StreamSubscriptionIndex((subscription,))
+    pipeline = StreamCandlePipeline(redis=AsyncMock())
+    pipeline.configure_requirements(index.requirements)
+    pipeline.store.append(_candle(60), recorded_at=NOW)
+    snapshot = await _snapshot(pipeline, as_of_end=120, requirements={"ONE_MINUTE": 1})
+    handler_started = asyncio.Event()
+    release_started = asyncio.Event()
+    allow_release = asyncio.Event()
+
+    class BlockingReleaseStateStore(FakeStateStore):
+        async def release_claim(self, claim):
+            release_started.set()
+            await allow_release.wait()
+            return await super().release_claim(claim)
+
+    async def blocked_handler(_work):
+        handler_started.set()
+        await asyncio.Event().wait()
+
+    scheduler = _scheduler(index, blocked_handler, state_store=BlockingReleaseStateStore())
+    await scheduler.start()
+    scheduler.enqueue_snapshot("ONE_MINUTE", 60, snapshot)
+    await handler_started.wait()
+
+    stopping = asyncio.create_task(scheduler.stop())
+    await release_started.wait()
+    restarting = asyncio.create_task(scheduler.start())
+    await asyncio.sleep(0)
+
+    assert restarting.done() is False
+    allow_release.set()
+    assert await stopping
+    assert await restarting is True
+    await scheduler.stop()
+
+
+@pytest.mark.asyncio
+async def test_scheduler_has_fixed_concurrency_and_finite_timeout_retries():
+    subscriptions = tuple(
+        _subscription(bot_id=bot_id, account_id=bot_id + 100, requirements=(("ONE_MINUTE", 1),))
+        for bot_id in range(1, 6)
+    )
+    index = StreamSubscriptionIndex(subscriptions)
+    pipeline = StreamCandlePipeline(redis=AsyncMock())
+    pipeline.configure_requirements(index.requirements)
+    pipeline.store.append(_candle(60), recorded_at=NOW)
+    snapshot = await _snapshot(pipeline, as_of_end=120, requirements={"ONE_MINUTE": 1})
+    active = 0
+    peak = 0
+    calls = {}
+
+    async def evaluate(work):
+        nonlocal active, peak
+        calls[work.subscription.bot_id] = calls.get(work.subscription.bot_id, 0) + 1
+        active += 1
+        peak = max(peak, active)
+        try:
+            if work.subscription.bot_id == 1:
+                await asyncio.Event().wait()
+            await asyncio.sleep(0.005)
+        finally:
+            active -= 1
+
+    scheduler = _scheduler(
+        index,
+        evaluate,
+        worker_count=2,
+        work_timeout_seconds=0.02,
+        max_attempts=2,
+        retry_delay_seconds=0,
+    )
+    await scheduler.start()
+    scheduler.enqueue_work(*(
+        ShadowEvaluationWork(subscription, "ONE_MINUTE", 60, snapshot)
+        for subscription in subscriptions
+    ))
+    await scheduler.join()
+    await scheduler.stop()
+
+    assert peak <= 2
+    assert calls[1] == 2
+    assert scheduler.timed_out_work == 1
+    assert scheduler.failed_work == 1
+    assert scheduler.completed_work == 4
+    assert scheduler.pending_work == 0
+
+
+@pytest.mark.asyncio
+async def test_scheduler_redis_timeout_fails_without_invoking_analysis():
+    subscription = _subscription(requirements=(("ONE_MINUTE", 1),))
+    index = StreamSubscriptionIndex((subscription,))
+    pipeline = StreamCandlePipeline(redis=AsyncMock())
+    pipeline.configure_requirements(index.requirements)
+    pipeline.store.append(_candle(60), recorded_at=NOW)
+    snapshot = await _snapshot(pipeline, as_of_end=120, requirements={"ONE_MINUTE": 1})
+    state_store = AsyncMock()
+    state_store.pending_lease_ms = 30_000
+
+    async def blocked_claim(*_args, **_kwargs):
+        await asyncio.Event().wait()
+
+    state_store.claim_route.side_effect = blocked_claim
+    handler = AsyncMock()
+    scheduler = _scheduler(
+        index,
+        handler,
+        state_store=state_store,
+        redis_timeout_seconds=0.01,
+        max_attempts=2,
+        retry_delay_seconds=0,
+    )
+    await scheduler.start()
+    scheduler.enqueue_snapshot("ONE_MINUTE", 60, snapshot)
+    await scheduler.join()
+    await scheduler.stop()
+
+    handler.assert_not_awaited()
+    assert state_store.claim_route.await_count == 2
+    assert scheduler.timed_out_work == 1
+    assert scheduler.failed_work == 1
+
+
+@pytest.mark.asyncio
+async def test_scheduler_resumes_claim_when_redis_executes_but_first_reply_times_out():
+    subscription = _subscription(requirements=(("ONE_MINUTE", 1),))
+    index = StreamSubscriptionIndex((subscription,))
+    pipeline = StreamCandlePipeline(redis=AsyncMock())
+    pipeline.configure_requirements(index.requirements)
+    pipeline.store.append(_candle(60), recorded_at=NOW)
+    snapshot = await _snapshot(pipeline, as_of_end=120, requirements={"ONE_MINUTE": 1})
+
+    class LostReplyStateStore(FakeStateStore):
+        def __init__(self):
+            super().__init__()
+            self.first_reply = True
+
+        async def claim_route(self, route, candle_start, *, token=None):
+            claim = await super().claim_route(route, candle_start, token=token)
+            if self.first_reply:
+                self.first_reply = False
+                await asyncio.Event().wait()
+            return claim
+
+    state_store = LostReplyStateStore()
+    handler = AsyncMock(return_value=None)
+    scheduler = _scheduler(
+        index,
+        handler,
+        state_store=state_store,
+        redis_timeout_seconds=0.01,
+        max_attempts=2,
+        retry_delay_seconds=0,
+    )
+    await scheduler.start()
+    scheduler.enqueue_snapshot("ONE_MINUTE", 60, snapshot)
+    await scheduler.join()
+    await scheduler.stop()
+
+    handler.assert_awaited_once()
+    assert len(set(state_store.claim_tokens)) == 1
+    assert scheduler.completed_work == 1
+    assert scheduler.failed_work == 0
+
+
+@pytest.mark.asyncio
+async def test_scheduler_uses_durable_state_to_deduplicate_replay_after_completion():
+    subscription = _subscription(requirements=(("ONE_MINUTE", 1),))
+    index = StreamSubscriptionIndex((subscription,))
+    pipeline = StreamCandlePipeline(redis=AsyncMock())
+    pipeline.configure_requirements(index.requirements)
+    pipeline.store.append(_candle(60), recorded_at=NOW)
+    snapshot = await _snapshot(pipeline, as_of_end=120, requirements={"ONE_MINUTE": 1})
+    handler = AsyncMock(return_value=None)
+    scheduler = _scheduler(index, handler)
+    await scheduler.start()
+
+    scheduler.enqueue_snapshot("ONE_MINUTE", 60, snapshot)
+    await scheduler.join()
+    replay = scheduler.enqueue_snapshot("ONE_MINUTE", 60, snapshot)
+    await scheduler.join()
+    await scheduler.stop()
+
+    assert replay.accepted == 1
+    assert handler.await_count == 1
+    assert scheduler.deduplicated_work == 1
+
+
+@pytest.mark.asyncio
+async def test_scheduler_rejects_queued_work_after_subscription_identity_changes():
+    original = _subscription(bot_id=1, account_id=10, category_user_id=100, requirements=(("ONE_MINUTE", 1),))
+    moved = _subscription(bot_id=1, account_id=20, category_user_id=100, requirements=(("ONE_MINUTE", 1),))
+    pipeline = StreamCandlePipeline(redis=AsyncMock())
+    pipeline.configure_requirements(StreamSubscriptionIndex((original,)).requirements)
+    pipeline.store.append(_candle(60), recorded_at=NOW)
+    snapshot = await _snapshot(pipeline, as_of_end=120, requirements={"ONE_MINUTE": 1})
+    state_store = FakeStateStore()
+    handler = AsyncMock(return_value=None)
+    scheduler = _scheduler(StreamSubscriptionIndex((original,)), handler, state_store=state_store)
+    scheduler.enqueue_snapshot("ONE_MINUTE", 60, snapshot)
+
+    scheduler.replace_subscription_index(StreamSubscriptionIndex((moved,)))
+    await scheduler.start()
+    await scheduler.join()
+    await scheduler.stop()
+
+    handler.assert_not_awaited()
+    assert state_store.claimed_routes == []
+    assert scheduler.stale_work == 1
+
+
+@pytest.mark.parametrize("replacement_scope", [(20, 100), (10, 200), (None, None)])
+@pytest.mark.asyncio
+async def test_scheduler_rechecks_subscription_after_awaited_claim_before_handler(replacement_scope):
+    original = _subscription(bot_id=1, account_id=10, category_user_id=100, requirements=(("ONE_MINUTE", 1),))
+    pipeline = StreamCandlePipeline(redis=AsyncMock())
+    pipeline.configure_requirements(StreamSubscriptionIndex((original,)).requirements)
+    pipeline.store.append(_candle(60), recorded_at=NOW)
+    snapshot = await _snapshot(pipeline, as_of_end=120, requirements={"ONE_MINUTE": 1})
+    claim_started = asyncio.Event()
+    allow_claim = asyncio.Event()
+
+    class BlockingStateStore(FakeStateStore):
+        async def claim_route(self, route, candle_start, *, token=None):
+            claim_started.set()
+            await allow_claim.wait()
+            return await super().claim_route(route, candle_start, token=token)
+
+    state_store = BlockingStateStore()
+    handler = AsyncMock(return_value=None)
+    scheduler = _scheduler(StreamSubscriptionIndex((original,)), handler, state_store=state_store)
+    await scheduler.start()
+    scheduler.enqueue_snapshot("ONE_MINUTE", 60, snapshot)
+    await claim_started.wait()
+    account_id, category_user_id = replacement_scope
+    replacement = () if account_id is None else (
+        _subscription(
+            bot_id=1,
+            account_id=account_id,
+            category_user_id=category_user_id,
+            requirements=(("ONE_MINUTE", 1),),
+        ),
+    )
+
+    scheduler.replace_subscription_index(StreamSubscriptionIndex(replacement))
+    allow_claim.set()
+    await scheduler.join()
+    await scheduler.stop()
+
+    handler.assert_not_awaited()
+    assert state_store.active == {}
+    assert state_store.completed == set()
+    assert scheduler.stale_work == 1
+    assert scheduler.pending_work == 0
+
+
+def test_work_rejects_subscription_snapshot_or_trigger_scope_mismatch():
+    subscription = _subscription(requirements=(("ONE_MINUTE", 1),))
+    other_product = _subscription(product_id="ETH-USD", requirements=(("ONE_MINUTE", 1),))
+    from app.market_stream.models import AsOfCandleSnapshot, AsOfCandleSeries
+
+    snapshot = AsOfCandleSnapshot(
+        product_id="BTC-USD",
+        as_of_end=120,
+        series=(AsOfCandleSeries("ONE_MINUTE", 1, ProductStreamState.HEALTHY, (_candle(60),)),),
+        blocked_reasons=(),
+    )
+
+    with pytest.raises(ValueError, match="product"):
+        ShadowEvaluationWork(other_product, "ONE_MINUTE", 60, snapshot)
+    with pytest.raises(ValueError, match="fastest"):
+        ShadowEvaluationWork(subscription, "FIVE_MINUTE", 0, snapshot)
+
+
+def test_ready_snapshot_cannot_hide_degraded_or_incomplete_series():
+    from app.market_stream.models import AsOfCandleSnapshot, AsOfCandleSeries
+
+    with pytest.raises(ValueError, match="ready snapshot"):
+        AsOfCandleSnapshot(
+            product_id="BTC-USD",
+            as_of_end=120,
+            series=(AsOfCandleSeries("ONE_MINUTE", 1, ProductStreamState.GAP, (_candle(60),)),),
+            blocked_reasons=(),
+        )
+    incomplete = AsOfCandleSnapshot(
+        product_id="BTC-USD",
+        as_of_end=120,
+        series=(AsOfCandleSeries("ONE_MINUTE", 2, ProductStreamState.WARMING, (_candle(60),)),),
+        blocked_reasons=("ONE_MINUTE:warming", "ONE_MINUTE:insufficient_history"),
+    )
+    with pytest.raises(ValueError, match="does not contain"):
+        incomplete.candles_for("ONE_MINUTE", 2)

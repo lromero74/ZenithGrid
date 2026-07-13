@@ -9,12 +9,25 @@ from typing import Any
 from app.market_stream.candle_builder import ONE_MINUTE_SECONDS, OneMinuteCandleBuilder
 from app.market_stream.candle_store import CandleStore
 from app.market_stream.checkpoint import CandleCheckpointStore
-from app.market_stream.models import ClosedCandle, ProductStreamState, TradeEvent
+from app.market_stream.models import (
+    AsOfCandleSeries,
+    AsOfCandleSnapshot,
+    ClosedCandle,
+    ProductStreamState,
+    TradeEvent,
+    is_valid_product_id,
+)
 from app.market_stream.rollups import rollup_closed_candles
 from app.utils.candle_utils import SYNTHETIC_TIMEFRAMES, TIMEFRAME_MAP
 
 
 logger = logging.getLogger(__name__)
+
+MAX_SHADOW_SNAPSHOT_CANDLES = 2_000
+
+
+class SnapshotCapacityError(RuntimeError):
+    """An immutable shadow snapshot would exceed its candle-reference bound."""
 
 
 class StreamCandlePipeline:
@@ -152,6 +165,61 @@ class StreamCandlePipeline:
             for key, lookback in self._requirements.items()
             if self.store.get_health(*key, include_parity_quarantine=False) is ProductStreamState.WARMING
         }
+
+    async def snapshot_as_of(
+        self,
+        product_id: str,
+        requirements: dict[str, int],
+        *,
+        as_of_end: int,
+    ) -> AsOfCandleSnapshot:
+        if not is_valid_product_id(product_id) or not requirements:
+            raise ValueError("as-of snapshot requires a product and candle requirements")
+        if not isinstance(as_of_end, int) or isinstance(as_of_end, bool) or as_of_end <= 0:
+            raise ValueError("as-of snapshot boundary must be a positive integer")
+        checked_requirements = {}
+        for timeframe, lookback in requirements.items():
+            if (
+                timeframe not in TIMEFRAME_MAP
+                or not isinstance(lookback, int)
+                or isinstance(lookback, bool)
+                or lookback <= 0
+            ):
+                raise ValueError("as-of snapshot requirements are invalid")
+            if (product_id, timeframe) not in self._requirements:
+                raise ValueError("as-of snapshot series is not configured")
+            checked_requirements[timeframe] = lookback
+        if sum(checked_requirements.values()) > MAX_SHADOW_SNAPSHOT_CANDLES:
+            raise SnapshotCapacityError("as-of snapshot candle capacity exceeded")
+
+        series = []
+        blocked_reasons = []
+        async with self._mutation_lock:
+            for timeframe, lookback in sorted(checked_requirements.items(), key=lambda item: TIMEFRAME_MAP[item[0]]):
+                interval = TIMEFRAME_MAP[timeframe]
+                history = tuple(
+                    candle
+                    for candle in self.store.get_history(product_id, timeframe)
+                    if candle.start + interval <= as_of_end
+                )
+                candles = history[-lookback:]
+                health = self.store.get_health(product_id, timeframe)
+                if health is ProductStreamState.WARMING and len(candles) >= lookback:
+                    health = ProductStreamState.HEALTHY
+                if health is not ProductStreamState.HEALTHY:
+                    blocked_reasons.append(f"{timeframe}:{health.value}")
+                if len(candles) < lookback:
+                    blocked_reasons.append(f"{timeframe}:insufficient_history")
+                expected_start = ((as_of_end // interval) * interval) - interval
+                if expected_start < 0 or not candles or candles[-1].start != expected_start:
+                    blocked_reasons.append(f"{timeframe}:latest_closed_bucket_missing")
+                series.append(AsOfCandleSeries(timeframe, lookback, health, candles))
+        return AsOfCandleSnapshot(
+            product_id=product_id,
+            as_of_end=as_of_end,
+            series=tuple(series),
+            blocked_reasons=tuple(dict.fromkeys(blocked_reasons)),
+        )
 
     async def apply_backfill(
         self,

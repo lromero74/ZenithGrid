@@ -310,8 +310,9 @@ when work is partial or a decision changes.
   - [ ] Incremental/reconciled bot subscription index
   - [x] Bounded per-route account-scoped claims/results with atomic pending lease commit/release
   - [ ] Global route/memory ceiling and usage telemetry before scheduler activation
-  - [ ] Fixed-worker fan-out with evaluator/Redis timeouts outside shard ingestion
-  - [ ] Immutable as-of candle snapshots using each bot's own lookbacks
+  - [x] Unwired fixed-worker FIFO scheduler with bounded evaluator/Redis stages and replay-safe overflow
+  - [x] Immutable as-of candle snapshots using each bot's own lookbacks
+  - [ ] Supervisor close capture/fan-out activation after reconciliation and authoritative handler work
   - [ ] Authoritative bot reload, filters, and existing strategy analysis invocation
   - [ ] Closed multi-timeframe prior-indicator state and REST decision comparison
   - [ ] Restart-safe prior state and bounded shadow-result comparison
@@ -337,13 +338,40 @@ indicator warm-up sizes cannot drift.
 
 Phase 4 now also has an unwired Redis state foundation for shadow evaluation. It keeps one
 route hash plus one expiry index per exact `account_id`, caps each account at 5,000 routes,
-uses Redis server time for 30-second fencing leases, and rejects another candle while a
-route lease is active. Compact monotonic watermarks survive the 48-hour result-payload TTL;
+uses Redis server time for 30-second fencing leases, resumes an ambiguous claim retry only
+with the same stable token while renewing that token's full lease, and reports the remaining
+lease when another token owns the route. Compact monotonic watermarks survive the 48-hour result-payload TTL;
 both account keys expire after the longest retained route, with 60 days covering two
 `ONE_MONTH` intervals. The keys share an account hash tag for Redis Cluster compatibility.
 Real-Redis tests cover token fencing, account isolation, capacity, watermark retention,
 malformed state, and inactive-key expiry. This state is not scheduler- or supervisor-wired,
 and Phase 4 must define and enforce a global route/Redis-memory ceiling before any fan-out.
+
+The next Phase 4 slice adds immutable as-of snapshots and an unwired scheduler without
+changing production behavior. A snapshot is captured under the candle pipeline mutation
+lock, excludes every candle beyond its close boundary, uses the requesting bot's own
+lookbacks instead of the largest global lookback, and caps each snapshot at 2,000 candle
+references. Sparse Coinbase histories remain valid when no explicit transport gap exists;
+unhealthy, short, or latest-bucket-missing series fail closed.
+
+The scheduler uses four long-lived workers by default rather than one task per bot/pair,
+deterministically shards exact `(account_id, bot_id, product, fastest_timeframe)` routes for
+FIFO processing, and caps configured routes, global pending work, and per-account pending
+work. It returns exact deferred items when capacity is reached, prevents a newer close from
+overtaking the oldest deferred close on a route, and returns queued plus in-flight items on
+shutdown for explicit replay. Stable claim tokens make a lost Redis response retryable;
+separate Redis and analysis timeouts reserve every lost-reply claim retry, retry delay, and
+commit margin inside the injected state store's actual lease. Scheduler start/stop is
+serialized, and stale reconciled subscriptions are checked both before and after the awaited
+claim. This component remains deliberately
+unwired: it does not reload bots, apply entry/exit/category filters, call strategies, emit
+decision logs, place orders, add Coinbase REST traffic, or reduce REST monitor breadth.
+Before activation, Phase 4 still requires periodic subscription reconciliation, the exact
+account/user-scoped authoritative bot handler, global usage telemetry and load evidence,
+decision comparison, supervisor lifecycle wiring, and a cancellation-cooperative handler.
+The supervisor must durably own every deferred/shutdown replay item and retry the oldest
+route close before accepting newer publications; returned work is intentionally not persisted
+inside this isolated scheduler foundation.
 
 Startup restores every required timeframe checkpoint, performs one globally bounded REST
 repair, then subscribes only required public products. Runtime creates immutable UTC 1m
