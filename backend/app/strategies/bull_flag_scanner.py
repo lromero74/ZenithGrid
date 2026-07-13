@@ -24,7 +24,11 @@ _volume_sma_cache: Dict[str, Tuple[float, datetime]] = {}
 VOLUME_SMA_CACHE_HOURS = 4
 
 
-async def get_tradeable_usd_coins(db: AsyncSession, user_id: Optional[int] = None) -> List[str]:
+async def get_tradeable_usd_coins(
+    db: AsyncSession,
+    user_id: Optional[int] = None,
+    allowed_categories: Optional[List[str]] = None,
+) -> List[str]:
     """
     Get USD pairs for coins in allowed categories.
 
@@ -35,6 +39,8 @@ async def get_tradeable_usd_coins(db: AsyncSession, user_id: Optional[int] = Non
         db: Database session
         user_id: If provided, include both global entries (user_id IS NULL)
                  and this user's entries. If None, only global entries.
+        allowed_categories: Bot-level category allowlist. Falls back to Settings
+                            when omitted for legacy callers.
 
     Returns:
         List of product IDs (e.g., ["ETH-USD", "SOL-USD", ...])
@@ -42,43 +48,30 @@ async def get_tradeable_usd_coins(db: AsyncSession, user_id: Optional[int] = Non
     # Import here to avoid circular import
     from app.services.settings_service import get_allowed_categories
 
-    # Get allowed categories from Settings
-    allowed = await get_allowed_categories(db)
+    # Bot-level categories are authoritative; Settings remains the legacy fallback.
+    allowed = allowed_categories if allowed_categories is not None else await get_allowed_categories(db)
+    allowed = [str(category).upper() for category in allowed]
     logger.debug(f"Allowed categories: {allowed}")
 
     if not allowed:
         logger.warning("No allowed categories configured, defaulting to APPROVED")
         allowed = ["APPROVED"]
 
-    # Build query conditions for each allowed category
-    conditions = []
-    for cat in allowed:
-        cat_upper = cat.upper()
-        if cat_upper == "BLACKLISTED":
-            # No prefix means blacklisted (legacy behavior)
-            # Match entries where reason doesn't start with [CATEGORY]
-            conditions.append(
-                ~BlacklistedCoin.reason.like("[%]%") | BlacklistedCoin.reason.is_(None)
-            )
-        else:
-            # Match entries with [CATEGORY] prefix
-            conditions.append(BlacklistedCoin.reason.like(f"[{cat_upper}]%"))
-
-    if not conditions:
-        return []
-
-    # Query coins matching any allowed category, scoped to global + user
-    category_filter = or_(*conditions)
+    # Load the scoped symbol universe, then use the monitor's authoritative
+    # category filter so per-user rows correctly override global categories.
     if user_id is not None:
         ownership_filter = or_(BlacklistedCoin.user_id.is_(None), BlacklistedCoin.user_id == user_id)
-        query = select(BlacklistedCoin.symbol).where(category_filter, ownership_filter)
+        query = select(BlacklistedCoin.symbol).where(ownership_filter)
     else:
-        query = select(BlacklistedCoin.symbol).where(category_filter, BlacklistedCoin.user_id.is_(None))
+        query = select(BlacklistedCoin.symbol).where(BlacklistedCoin.user_id.is_(None))
     result = await db.execute(query)
-    symbols = [row[0] for row in result.fetchall()]
+    symbols = list(dict.fromkeys(row[0] for row in result.fetchall()))
 
-    # Build USD product IDs
     product_ids = [f"{symbol}-USD" for symbol in symbols]
+    from app.services.coin_category_filter import filter_pairs_by_allowed_categories
+    product_ids = await filter_pairs_by_allowed_categories(
+        db, product_ids, allowed, user_id=user_id,
+    )
     logger.info(f"Found {len(product_ids)} tradeable USD coins in categories {allowed}")
 
     return product_ids
@@ -585,7 +578,16 @@ async def scan_for_bull_flag_opportunities(
         List of opportunities with product_id and pattern data
     """
     # Get tradeable coins from allowed categories (scoped to user)
-    product_ids = await get_tradeable_usd_coins(db, user_id=user_id)
+    configured_categories = config.get("allowed_categories") or None
+    normalized_categories = (
+        [str(category).upper() for category in configured_categories]
+        if configured_categories else None
+    )
+    product_ids = await get_tradeable_usd_coins(
+        db,
+        user_id=user_id,
+        allowed_categories=normalized_categories,
+    )
     if not product_ids:
         logger.warning("No tradeable USD coins found")
         return []

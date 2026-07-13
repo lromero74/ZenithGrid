@@ -1716,7 +1716,6 @@
   "backend/app/monitor/pair_filters.py": {
     "classes": {},
     "functions": [
-      "filter_pairs_by_allowed_categories",
       "get_available_trading_products"
     ]
   },
@@ -1740,7 +1739,10 @@
   "backend/app/monitor/scannable_pairs.py": {
     "classes": {
       "ScannablePairsMixin": [
+        "_pop_timed_out_pairs",
+        "_push_timed_out_pairs",
         "_rank_new_entry_pairs",
+        "_record_timed_out_pair",
         "_resolve_scannable_pairs",
         "_slice_new_entry_pairs"
       ]
@@ -2916,6 +2918,12 @@
       "handle_game_message",
       "handle_player_disconnect",
       "prune_game_rate_timestamps"
+    ]
+  },
+  "backend/app/services/coin_category_filter.py": {
+    "classes": {},
+    "functions": [
+      "filter_pairs_by_allowed_categories"
     ]
   },
   "backend/app/services/coin_review_service.py": {

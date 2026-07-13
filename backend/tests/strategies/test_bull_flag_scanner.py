@@ -635,6 +635,69 @@ class TestScanForBullFlagOpportunities:
         assert result == []
 
     @pytest.mark.asyncio
+    async def test_bot_categories_limit_universe_before_market_data_scan(self, db_session):
+        """Excluded categories never enter the Coinbase-intensive scan phases."""
+        mock_client = AsyncMock()
+
+        with patch(
+            "app.strategies.bull_flag_scanner.get_tradeable_usd_coins",
+            new_callable=AsyncMock,
+            return_value=[],
+        ) as get_coins:
+            result = await scan_for_bull_flag_opportunities(
+                db=db_session,
+                exchange_client=mock_client,
+                config={"allowed_categories": ["APPROVED", "BORDERLINE"]},
+                user_id=42,
+            )
+
+        assert result == []
+        get_coins.assert_awaited_once_with(
+            db_session,
+            user_id=42,
+            allowed_categories=["APPROVED", "BORDERLINE"],
+        )
+        mock_client.get_candles.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_bot_categories_are_normalized_before_universe_filter(self, db_session):
+        mock_client = AsyncMock()
+
+        with patch(
+            "app.strategies.bull_flag_scanner.get_tradeable_usd_coins",
+            new_callable=AsyncMock,
+            return_value=[],
+        ) as get_coins:
+            await scan_for_bull_flag_opportunities(
+                db=db_session,
+                exchange_client=mock_client,
+                config={"allowed_categories": ["approved"]},
+            )
+
+        get_coins.assert_awaited_once_with(
+            db_session, user_id=None, allowed_categories=["APPROVED"],
+        )
+
+    @pytest.mark.asyncio
+    async def test_empty_bot_categories_use_legacy_settings_fallback(self, db_session):
+        mock_client = AsyncMock()
+
+        with patch(
+            "app.strategies.bull_flag_scanner.get_tradeable_usd_coins",
+            new_callable=AsyncMock,
+            return_value=[],
+        ) as get_coins:
+            await scan_for_bull_flag_opportunities(
+                db=db_session,
+                exchange_client=mock_client,
+                config={"allowed_categories": []},
+            )
+
+        get_coins.assert_awaited_once_with(
+            db_session, user_id=None, allowed_categories=None,
+        )
+
+    @pytest.mark.asyncio
     async def test_no_volume_spikes_returns_empty(self, db_session):
         """If no coins pass volume check, return empty list."""
         mock_client = AsyncMock()

@@ -277,6 +277,7 @@ async def _load_positions_and_feed_gate(runner, db: AsyncSession, bot: Bot):
 def _apply_fair_pair_slice(runner, bot: Bot, trading_pairs, pairs_with_positions):
     """Cap new-entry pairs per cycle so large bots can't starve others."""
     original_pair_count = len(trading_pairs)
+    priority_pairs = runner._pop_timed_out_pairs(bot.id)
     if original_pair_count <= BOT_PAIR_SLICE_MAX:
         runner._record_monitor_cycle_metrics(
             pairs_requested=original_pair_count,
@@ -330,7 +331,10 @@ def _apply_fair_pair_slice(runner, bot: Bot, trading_pairs, pairs_with_positions
         trading_pairs=trading_pairs,
         pairs_with_positions=pairs_with_positions,
         max_new_pairs=max_new_pairs,
+        priority_pairs=priority_pairs,
     )
+    if slice_meta["priority_pairs_remaining"]:
+        runner._push_timed_out_pairs(bot.id, slice_meta["priority_pairs_remaining"])
     if slice_meta["pairs_deferred"] > 0:
         logger.info(
             "  Fair pair slice: bot=%s account=%s processed=%s/%s "
@@ -406,6 +410,7 @@ async def _process_pairs_sequentially(
                     logger.warning(
                         f"  ⏱ Pair task timed out after {PAIR_TASK_TIMEOUT_SECONDS}s: {product_id}"
                     )
+                    runner._record_timed_out_pair(bot.id, product_id)
                     result = {"error": f"pair task timed out after {PAIR_TASK_TIMEOUT_SECONDS}s"}
                 except Exception as e:
                     logger.error(f"  Error processing {product_id}: {e}")

@@ -13,10 +13,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.constants import BOT_PAIR_SLICE_MAX
 from app.models import Bot
-from app.monitor.pair_filters import (
-    filter_pairs_by_allowed_categories,
-    get_available_trading_products,
-)
+from app.monitor.pair_filters import get_available_trading_products
+from app.services.coin_category_filter import filter_pairs_by_allowed_categories
 from app.services.rebalance.rebalance_monitor import (
     get_account_gate_data as _get_account_gate_data,
     quote_is_overweight as _quote_is_overweight,
@@ -61,6 +59,7 @@ class ScannablePairsMixin:
         trading_pairs: List[str],
         pairs_with_positions: set,
         max_new_pairs: int = BOT_PAIR_SLICE_MAX,
+        priority_pairs: Optional[List[str]] = None,
     ) -> Tuple[List[str], Dict[str, Any]]:
         """Return open-position pairs plus a rotating slice of new-entry pairs.
 
@@ -72,38 +71,94 @@ class ScannablePairsMixin:
             max_new_pairs = 1
 
         open_pairs = [p for p in trading_pairs if p in pairs_with_positions]
-        new_pairs = [p for p in trading_pairs if p not in pairs_with_positions]
+        priority_pairs = list(dict.fromkeys(
+            p for p in (priority_pairs or [])
+            if p in trading_pairs and p not in pairs_with_positions
+        ))
+        priority_pair_set = set(priority_pairs)
+        new_pairs = [
+            p for p in trading_pairs
+            if p not in pairs_with_positions and p not in priority_pair_set
+        ]
         ranked_new_pairs = self._rank_new_entry_pairs(new_pairs)
+        total_new_pairs = priority_pairs + ranked_new_pairs
 
-        if len(ranked_new_pairs) <= max_new_pairs:
+        if len(total_new_pairs) <= max_new_pairs:
             self._bot_pair_scan_cursor[bot_id] = 0
-            result = open_pairs + list(ranked_new_pairs)
+            result = open_pairs + total_new_pairs
             return result, {
                 "pairs_total": len(trading_pairs),
                 "open_position_pairs": len(open_pairs),
-                "new_pairs_total": len(ranked_new_pairs),
-                "new_pairs_processed": len(ranked_new_pairs),
+                "new_pairs_total": len(total_new_pairs),
+                "new_pairs_processed": len(total_new_pairs),
                 "pairs_processed": len(result),
                 "pairs_deferred": 0,
                 "cursor_next": 0,
+                "priority_pairs_processed": len(priority_pairs),
+                "priority_pairs_remaining": [],
             }
 
-        start = self._bot_pair_scan_cursor.get(bot_id, 0) % len(ranked_new_pairs)
-        end = min(start + max_new_pairs, len(ranked_new_pairs))
-        new_slice = ranked_new_pairs[start:end]
-        cursor_next = 0 if end >= len(ranked_new_pairs) else end
+        if priority_pairs and ranked_new_pairs and max_new_pairs == 1:
+            if bot_id in self._timeout_retry_only_last_cycle:
+                prioritized_count = 0
+                self._timeout_retry_only_last_cycle.discard(bot_id)
+            else:
+                prioritized_count = 1
+                self._timeout_retry_only_last_cycle.add(bot_id)
+        elif priority_pairs and ranked_new_pairs:
+            prioritized_count = min(len(priority_pairs), max_new_pairs - 1)
+            self._timeout_retry_only_last_cycle.discard(bot_id)
+        else:
+            prioritized_count = min(len(priority_pairs), max_new_pairs)
+            self._timeout_retry_only_last_cycle.discard(bot_id)
+        selected_priority_pairs = priority_pairs[:prioritized_count]
+        regular_capacity = max_new_pairs - prioritized_count
+        current_cursor = self._bot_pair_scan_cursor.get(bot_id, 0) % max(1, len(ranked_new_pairs))
+        if regular_capacity > 0 and ranked_new_pairs:
+            end = min(current_cursor + regular_capacity, len(ranked_new_pairs))
+            selected_regular_pairs = ranked_new_pairs[current_cursor:end]
+            cursor_next = 0 if end >= len(ranked_new_pairs) else end
+        else:
+            selected_regular_pairs = []
+            cursor_next = current_cursor if ranked_new_pairs else 0
         self._bot_pair_scan_cursor[bot_id] = cursor_next
 
-        result = open_pairs + list(new_slice)
+        remaining_priority_pairs = priority_pairs[prioritized_count:]
+        selected_new_pairs = list(selected_priority_pairs) + list(selected_regular_pairs)
+        result = open_pairs + selected_new_pairs
         return result, {
             "pairs_total": len(trading_pairs),
             "open_position_pairs": len(open_pairs),
-            "new_pairs_total": len(ranked_new_pairs),
-            "new_pairs_processed": len(new_slice),
+            "new_pairs_total": len(total_new_pairs),
+            "new_pairs_processed": len(selected_new_pairs),
             "pairs_processed": len(result),
-            "pairs_deferred": len(ranked_new_pairs) - len(new_slice),
+            "pairs_deferred": len(total_new_pairs) - len(selected_new_pairs),
             "cursor_next": cursor_next,
+            "priority_pairs_processed": len(selected_priority_pairs),
+            "priority_pairs_remaining": remaining_priority_pairs,
         }
+
+    def _record_timed_out_pair(self, bot_id: int, product_id: str) -> None:
+        """Remember a timed-out pair so the next cycle retries it first."""
+        if not product_id:
+            return
+        queue = self._timed_out_pair_priority.setdefault(bot_id, [])
+        if product_id not in queue:
+            queue.append(product_id)
+
+    def _pop_timed_out_pairs(self, bot_id: int) -> List[str]:
+        """Return and clear the timed-out pair priority queue for one bot."""
+        queue = self._timed_out_pair_priority.pop(bot_id, [])
+        return list(queue)
+
+    def _push_timed_out_pairs(self, bot_id: int, product_ids: List[str]) -> None:
+        """Restore unprocessed timed-out pairs back into the priority queue."""
+        if not product_ids:
+            return
+        queue = self._timed_out_pair_priority.setdefault(bot_id, [])
+        for product_id in product_ids:
+            if product_id and product_id not in queue:
+                queue.append(product_id)
 
     async def _resolve_scannable_pairs(
         self, db: AsyncSession, bot: Bot, trading_pairs: list, pairs_with_positions: set,
