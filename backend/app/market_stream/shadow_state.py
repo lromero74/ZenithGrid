@@ -1,0 +1,364 @@
+"""Strictly bounded Redis state for account-scoped shadow evaluations."""
+
+import json
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any
+from uuid import uuid4
+
+from app.market_stream.models import is_valid_product_id
+from app.utils.candle_utils import TIMEFRAME_MAP
+
+
+SHADOW_STATE_PREFIX = "zenith:market-stream:shadow"
+DEFAULT_PENDING_LEASE_SECONDS = 30
+DEFAULT_RESULT_TTL_SECONDS = 48 * 60 * 60
+DEFAULT_ROUTE_RETENTION_SECONDS = 2 * max(TIMEFRAME_MAP.values())
+DEFAULT_MAX_ROUTES = 5_000
+
+
+_CLAIM_SCRIPT = """
+local redis_time = redis.call('TIME')
+local now_ms = (tonumber(redis_time[1]) * 1000) + math.floor(tonumber(redis_time[2]) / 1000)
+local expired = redis.call('ZRANGEBYSCORE', KEYS[2], '-inf', now_ms, 'LIMIT', 0, 1000)
+for _, field in ipairs(expired) do
+    redis.call('HDEL', KEYS[1], field)
+    redis.call('ZREM', KEYS[2], field)
+end
+
+local raw = redis.call('HGET', KEYS[1], ARGV[1])
+local state = {}
+if raw then
+    local ok, decoded = pcall(cjson.decode, raw)
+    if not ok or type(decoded) ~= 'table' then
+        return -2
+    end
+    state = decoded
+end
+
+local result_empty = state.result_payload == nil and state.result_expires_ms == nil
+local result_full = type(state.result_payload) == 'string' and type(state.result_expires_ms) == 'number'
+local pending_empty = state.pending_start == nil and state.pending_token == nil and state.pending_deadline_ms == nil
+local pending_full = type(state.pending_start) == 'number'
+    and type(state.pending_token) == 'string'
+    and type(state.pending_deadline_ms) == 'number'
+if (state.watermark_start ~= nil and type(state.watermark_start) ~= 'number')
+    or (state.route_expires_ms ~= nil and type(state.route_expires_ms) ~= 'number')
+    or (not result_empty and not result_full)
+    or (not pending_empty and not pending_full) then
+    return -2
+end
+
+local candle_start = tonumber(ARGV[2])
+if state.result_expires_ms and state.result_expires_ms <= now_ms then
+    state.result_payload = nil
+    state.result_expires_ms = nil
+end
+if state.watermark_start and state.watermark_start >= candle_start then
+    return 0
+end
+if state.pending_deadline_ms and state.pending_deadline_ms <= now_ms then
+    state.pending_start = nil
+    state.pending_token = nil
+    state.pending_deadline_ms = nil
+end
+if state.pending_start then
+    return 0
+end
+if not raw and redis.call('HLEN', KEYS[1]) >= tonumber(ARGV[5]) then
+    return -1
+end
+
+state.pending_start = candle_start
+state.pending_token = ARGV[3]
+state.pending_deadline_ms = now_ms + tonumber(ARGV[4])
+local expires_ms = state.pending_deadline_ms
+if state.route_expires_ms and state.route_expires_ms > expires_ms then
+    expires_ms = state.route_expires_ms
+end
+redis.call('HSET', KEYS[1], ARGV[1], cjson.encode(state))
+redis.call('ZADD', KEYS[2], expires_ms, ARGV[1])
+local latest = redis.call('ZREVRANGE', KEYS[2], 0, 0, 'WITHSCORES')
+expires_ms = tonumber(latest[2])
+redis.call('PEXPIREAT', KEYS[1], expires_ms)
+redis.call('PEXPIREAT', KEYS[2], expires_ms)
+return 1
+"""
+
+
+_COMMIT_SCRIPT = """
+local raw = redis.call('HGET', KEYS[1], ARGV[1])
+if not raw then
+    return 0
+end
+local ok, state = pcall(cjson.decode, raw)
+if not ok or type(state) ~= 'table' then
+    return -1
+end
+local pending_empty = state.pending_start == nil and state.pending_token == nil and state.pending_deadline_ms == nil
+local pending_full = type(state.pending_start) == 'number'
+    and type(state.pending_token) == 'string'
+    and type(state.pending_deadline_ms) == 'number'
+local result_empty = state.result_payload == nil and state.result_expires_ms == nil
+local result_full = type(state.result_payload) == 'string' and type(state.result_expires_ms) == 'number'
+if (not pending_empty and not pending_full)
+    or (state.watermark_start ~= nil and type(state.watermark_start) ~= 'number')
+    or (state.route_expires_ms ~= nil and type(state.route_expires_ms) ~= 'number')
+    or (not result_empty and not result_full) then
+    return -1
+end
+if pending_empty then
+    return 0
+end
+local redis_time = redis.call('TIME')
+local now_ms = (tonumber(redis_time[1]) * 1000) + math.floor(tonumber(redis_time[2]) / 1000)
+if state.pending_token ~= ARGV[2]
+    or state.pending_start ~= tonumber(ARGV[3])
+    or state.pending_deadline_ms <= now_ms then
+    return 0
+end
+state.watermark_start = tonumber(ARGV[3])
+state.result_payload = ARGV[4]
+state.result_expires_ms = now_ms + tonumber(ARGV[5])
+state.route_expires_ms = now_ms + tonumber(ARGV[6])
+state.pending_start = nil
+state.pending_token = nil
+state.pending_deadline_ms = nil
+redis.call('HSET', KEYS[1], ARGV[1], cjson.encode(state))
+redis.call('ZADD', KEYS[2], state.route_expires_ms, ARGV[1])
+local latest = redis.call('ZREVRANGE', KEYS[2], 0, 0, 'WITHSCORES')
+local expires_ms = tonumber(latest[2])
+redis.call('PEXPIREAT', KEYS[1], expires_ms)
+redis.call('PEXPIREAT', KEYS[2], expires_ms)
+return 1
+"""
+
+
+_RELEASE_SCRIPT = """
+local raw = redis.call('HGET', KEYS[1], ARGV[1])
+if not raw then
+    return 0
+end
+local ok, state = pcall(cjson.decode, raw)
+if not ok or type(state) ~= 'table' then
+    return -1
+end
+local pending_empty = state.pending_start == nil and state.pending_token == nil and state.pending_deadline_ms == nil
+local pending_full = type(state.pending_start) == 'number'
+    and type(state.pending_token) == 'string'
+    and type(state.pending_deadline_ms) == 'number'
+local result_empty = state.result_payload == nil and state.result_expires_ms == nil
+local result_full = type(state.result_payload) == 'string' and type(state.result_expires_ms) == 'number'
+if (not pending_empty and not pending_full)
+    or (state.watermark_start ~= nil and type(state.watermark_start) ~= 'number')
+    or (state.route_expires_ms ~= nil and type(state.route_expires_ms) ~= 'number')
+    or (not result_empty and not result_full) then
+    return -1
+end
+if pending_empty then
+    return 0
+end
+if state.pending_token ~= ARGV[2] then
+    return 0
+end
+state.pending_start = nil
+state.pending_token = nil
+state.pending_deadline_ms = nil
+local redis_time = redis.call('TIME')
+local now_ms = (tonumber(redis_time[1]) * 1000) + math.floor(tonumber(redis_time[2]) / 1000)
+if state.watermark_start and state.route_expires_ms and state.route_expires_ms > now_ms then
+    redis.call('HSET', KEYS[1], ARGV[1], cjson.encode(state))
+    redis.call('ZADD', KEYS[2], state.route_expires_ms, ARGV[1])
+else
+    redis.call('HDEL', KEYS[1], ARGV[1])
+    redis.call('ZREM', KEYS[2], ARGV[1])
+end
+local latest = redis.call('ZREVRANGE', KEYS[2], 0, 0, 'WITHSCORES')
+if #latest == 0 then
+    redis.call('DEL', KEYS[1], KEYS[2])
+else
+    local expires_ms = tonumber(latest[2])
+    redis.call('PEXPIREAT', KEYS[1], expires_ms)
+    redis.call('PEXPIREAT', KEYS[2], expires_ms)
+end
+return 1
+"""
+
+
+class ShadowStateCapacityError(RuntimeError):
+    """The bounded route state cannot safely accept another route."""
+
+
+@dataclass(frozen=True)
+class ShadowRoute:
+    account_id: int
+    bot_id: int
+    product_id: str
+    timeframe: str
+
+    def __post_init__(self) -> None:
+        identities = (self.account_id, self.bot_id)
+        if any(not isinstance(value, int) or isinstance(value, bool) for value in identities):
+            raise ValueError("shadow route account and bot identities must be integers")
+        if self.account_id <= 0 or self.bot_id <= 0:
+            raise ValueError("shadow route requires positive account and bot identities")
+        if not is_valid_product_id(self.product_id):
+            raise ValueError("shadow route product is invalid")
+        if self.timeframe not in TIMEFRAME_MAP:
+            raise ValueError("shadow route timeframe is invalid")
+
+    @property
+    def route_field(self) -> str:
+        return f"bot:{self.bot_id}:product:{self.product_id}:timeframe:{self.timeframe}"
+
+
+@dataclass(frozen=True)
+class ShadowClaim:
+    route: ShadowRoute
+    candle_start: int
+    token: str
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.route, ShadowRoute):
+            raise ValueError("shadow claim route is invalid")
+        if not isinstance(self.candle_start, int) or isinstance(self.candle_start, bool):
+            raise ValueError("shadow claim candle start must be an integer")
+        if self.candle_start < 0 or self.candle_start % TIMEFRAME_MAP[self.route.timeframe]:
+            raise ValueError("shadow claim candle start must be non-negative and aligned")
+        if not isinstance(self.token, str) or not self.token or len(self.token) > 128:
+            raise ValueError("shadow claim token is invalid")
+
+
+@dataclass(frozen=True)
+class ShadowEvaluationResult:
+    route: ShadowRoute
+    candle_start: int
+    status: str
+    action: str
+    reason: str
+    evaluated_at: datetime
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.candle_start, int) or isinstance(self.candle_start, bool):
+            raise ValueError("shadow result candle start must be an integer")
+        if self.candle_start < 0 or self.candle_start % TIMEFRAME_MAP[self.route.timeframe]:
+            raise ValueError("shadow result candle start must be non-negative and aligned")
+        if self.status not in {"evaluated", "suppressed", "error"}:
+            raise ValueError("shadow result status is invalid")
+        if self.action not in {"buy", "sell", "hold", "skip"}:
+            raise ValueError("shadow result action is invalid")
+        if not isinstance(self.reason, str) or not self.reason or len(self.reason) > 500:
+            raise ValueError("shadow result reason is invalid")
+        if self.evaluated_at.tzinfo is None or self.evaluated_at.utcoffset() is None:
+            raise ValueError("shadow result timestamp must be timezone-aware")
+
+    def payload(self) -> str:
+        return json.dumps({
+            "account_id": self.route.account_id,
+            "bot_id": self.route.bot_id,
+            "product_id": self.route.product_id,
+            "timeframe": self.route.timeframe,
+            "candle_start": self.candle_start,
+            "status": self.status,
+            "action": self.action,
+            "reason": self.reason,
+            "evaluated_at": self.evaluated_at.isoformat(),
+        }, separators=(",", ":"))
+
+
+class ShadowStateStore:
+    def __init__(
+        self,
+        redis: Any,
+        *,
+        pending_lease_seconds: int = DEFAULT_PENDING_LEASE_SECONDS,
+        result_ttl_seconds: int = DEFAULT_RESULT_TTL_SECONDS,
+        route_retention_seconds: int = DEFAULT_ROUTE_RETENTION_SECONDS,
+        max_routes: int = DEFAULT_MAX_ROUTES,
+    ) -> None:
+        limits = (pending_lease_seconds, result_ttl_seconds, route_retention_seconds, max_routes)
+        if any(not isinstance(value, int) or isinstance(value, bool) or value <= 0 for value in limits):
+            raise ValueError("shadow state limits must be positive integers")
+        self.redis = redis
+        self.pending_lease_ms = pending_lease_seconds * 1000
+        self.result_ttl_ms = result_ttl_seconds * 1000
+        self.route_retention_ms = route_retention_seconds * 1000
+        self.max_routes = max_routes
+
+    async def claim_route(
+        self,
+        route: ShadowRoute,
+        candle_start: int,
+    ) -> ShadowClaim | None:
+        if not isinstance(candle_start, int) or isinstance(candle_start, bool):
+            raise ValueError("shadow claim candle start must be an integer")
+        if candle_start < 0 or candle_start % TIMEFRAME_MAP[route.timeframe]:
+            raise ValueError("shadow claim candle start must be non-negative and aligned")
+        token = str(uuid4())
+        state_key, expiry_key = shadow_state_keys(route.account_id)
+        claimed = await self.redis.eval(
+            _CLAIM_SCRIPT,
+            2,
+            state_key,
+            expiry_key,
+            route.route_field,
+            candle_start,
+            token,
+            self.pending_lease_ms,
+            self.max_routes,
+        )
+        if claimed == -2:
+            raise ValueError("stored shadow route state is malformed")
+        if claimed == -1:
+            raise ShadowStateCapacityError("shadow route state reached its configured capacity")
+        if claimed != 1:
+            return None
+        return ShadowClaim(route=route, candle_start=candle_start, token=token)
+
+    async def commit_result(
+        self,
+        claim: ShadowClaim,
+        result: ShadowEvaluationResult,
+    ) -> bool:
+        if claim.route != result.route or claim.candle_start != result.candle_start:
+            raise ValueError("shadow result does not match its claim scope")
+        state_key, expiry_key = shadow_state_keys(claim.route.account_id)
+        committed = await self.redis.eval(
+            _COMMIT_SCRIPT,
+            2,
+            state_key,
+            expiry_key,
+            claim.route.route_field,
+            claim.token,
+            claim.candle_start,
+            result.payload(),
+            self.result_ttl_ms,
+            max(
+                self.route_retention_ms,
+                self.result_ttl_ms,
+            ),
+        )
+        if committed == -1:
+            raise ValueError("stored shadow route state is malformed")
+        return committed == 1
+
+    async def release_claim(self, claim: ShadowClaim) -> bool:
+        state_key, expiry_key = shadow_state_keys(claim.route.account_id)
+        released = await self.redis.eval(
+            _RELEASE_SCRIPT,
+            2,
+            state_key,
+            expiry_key,
+            claim.route.route_field,
+            claim.token,
+        )
+        if released == -1:
+            raise ValueError("stored shadow route state is malformed")
+        return released == 1
+
+
+def shadow_state_keys(account_id: int) -> tuple[str, str]:
+    if not isinstance(account_id, int) or isinstance(account_id, bool) or account_id <= 0:
+        raise ValueError("shadow state keys require a positive integer account")
+    prefix = f"{SHADOW_STATE_PREFIX}:{{account:{account_id}}}"
+    return f"{prefix}:state", f"{prefix}:expiry"

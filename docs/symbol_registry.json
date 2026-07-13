@@ -1723,7 +1723,9 @@
         "__post_init__"
       ]
     },
-    "functions": []
+    "functions": [
+      "is_valid_product_id"
+    ]
   },
   "backend/app/market_stream/parity.py": {
     "classes": {
@@ -1826,6 +1828,30 @@
     "classes": {},
     "functions": [
       "rollup_closed_candles"
+    ]
+  },
+  "backend/app/market_stream/shadow_state.py": {
+    "classes": {
+      "ShadowClaim": [
+        "__post_init__"
+      ],
+      "ShadowEvaluationResult": [
+        "__post_init__",
+        "payload"
+      ],
+      "ShadowRoute": [
+        "__post_init__",
+        "route_field"
+      ],
+      "ShadowStateStore": [
+        "__init__",
+        "claim_route",
+        "commit_result",
+        "release_claim"
+      ]
+    },
+    "functions": [
+      "shadow_state_keys"
     ]
   },
   "backend/app/market_stream/subscriptions.py": {

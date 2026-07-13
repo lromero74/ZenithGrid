@@ -308,7 +308,8 @@ when work is partial or a decision changes.
 - [ ] Phase 4 - Bot subscription index and shadow evaluator
   - [x] Immutable account-scoped startup subscription index and supervisor retention
   - [ ] Incremental/reconciled bot subscription index
-  - [ ] Bounded per-route account-scoped claims/results with atomic pending lease commit/release
+  - [x] Bounded per-route account-scoped claims/results with atomic pending lease commit/release
+  - [ ] Global route/memory ceiling and usage telemetry before scheduler activation
   - [ ] Fixed-worker fan-out with evaluator/Redis timeouts outside shard ingestion
   - [ ] Immutable as-of candle snapshots using each bot's own lookbacks
   - [ ] Authoritative bot reload, filters, and existing strategy analysis invocation
@@ -333,6 +334,16 @@ same listed/stable/category rules as the REST scanner, restores exact-account op
 pairs, and max-merges public `(product, timeframe)` lookbacks across bots and accounts. The
 REST monitor and stream loader share one authoritative requirement service, so batch and
 indicator warm-up sizes cannot drift.
+
+Phase 4 now also has an unwired Redis state foundation for shadow evaluation. It keeps one
+route hash plus one expiry index per exact `account_id`, caps each account at 5,000 routes,
+uses Redis server time for 30-second fencing leases, and rejects another candle while a
+route lease is active. Compact monotonic watermarks survive the 48-hour result-payload TTL;
+both account keys expire after the longest retained route, with 60 days covering two
+`ONE_MONTH` intervals. The keys share an account hash tag for Redis Cluster compatibility.
+Real-Redis tests cover token fencing, account isolation, capacity, watermark retention,
+malformed state, and inactive-key expiry. This state is not scheduler- or supervisor-wired,
+and Phase 4 must define and enforce a global route/Redis-memory ceiling before any fan-out.
 
 Startup restores every required timeframe checkpoint, performs one globally bounded REST
 repair, then subscribes only required public products. Runtime creates immutable UTC 1m

@@ -1,16 +1,14 @@
 """Compact Redis checkpoints for the latest closed candle in each public series."""
 
 import json
-import re
 from decimal import Decimal
 from decimal import InvalidOperation
 from typing import Any
 
-from app.market_stream.models import ClosedCandle
+from app.market_stream.models import ClosedCandle, is_valid_product_id
 from app.utils.candle_utils import TIMEFRAME_MAP
 
 
-_PRODUCT_ID_PATTERN = re.compile(r"^[A-Z0-9]+(?:-[A-Z0-9]+)+$")
 _CHECKPOINT_PREFIX = "zenith:market-stream:candle"
 
 
@@ -26,7 +24,7 @@ class CandleCheckpointStore:
         self.ttl_seconds = ttl_seconds
 
     def checkpoint_key(self, product_id: str, timeframe: str) -> str:
-        if not _PRODUCT_ID_PATTERN.fullmatch(product_id):
+        if not is_valid_product_id(product_id):
             raise ValueError("checkpoint product_id is invalid")
         if timeframe not in TIMEFRAME_MAP:
             raise ValueError("checkpoint timeframe is unsupported")

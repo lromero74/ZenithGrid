@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - **Shadow evaluation now has account-scoped subscription routing.** An immutable multi-bot index preserves financial `account_id` scope across public candle requirements and fastest-close fan-out without enabling strategy calls, orders, or changing REST monitor ownership.
+- **Shadow evaluation state now has bounded atomic Redis primitives.** Two expiring, cluster-compatible keys per account hold capped route state and monotonic watermarks, while Redis-time token leases atomically claim, commit, release, and recover evaluations without creating keys per candle.
 
 ### Fixed
 - **Shadow streaming no longer mistakes quiet markets for missing Coinbase candles.** Acceptance now measures trade-bearing one-minute buckets, sparse REST histories and rollups remain valid, and only explicit transport or late-trade gaps enter bounded repair, preventing thin pairs from causing endless replay without increasing Coinbase request limits.
