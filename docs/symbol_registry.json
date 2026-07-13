@@ -1780,6 +1780,32 @@
     },
     "functions": []
   },
+  "backend/app/market_stream/resource_budget.py": {
+    "classes": {},
+    "functions": [
+      "_require_nonnegative_int",
+      "_require_number",
+      "_required_api_probe_count",
+      "_service_counters_monotonic",
+      "_sum_service_field",
+      "_validate_snapshot",
+      "assess_resource_window"
+    ]
+  },
+  "backend/app/market_stream/resource_sampler.py": {
+    "classes": {},
+    "functions": [
+      "_collect_redis_memory_batch",
+      "_collect_redis_stream_bytes",
+      "_count_log_events",
+      "_parse_systemctl_show",
+      "_probe_api_health",
+      "_run_command",
+      "collect_resource_snapshot",
+      "detect_stream_service_topology",
+      "sample_resource_window"
+    ]
+  },
   "backend/app/market_stream/rest_budget.py": {
     "classes": {
       "StreamRestRequestBudget": [

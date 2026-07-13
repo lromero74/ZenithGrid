@@ -1,0 +1,298 @@
+import json
+from collections.abc import AsyncIterator
+
+import pytest
+
+from app.market_stream.health import HEALTH_REDIS_KEY
+from app.market_stream.resource_budget import assess_resource_window
+from app.market_stream.resource_sampler import (
+    _collect_redis_stream_bytes,
+    _count_log_events,
+    _probe_api_health,
+    collect_resource_snapshot,
+    detect_stream_service_topology,
+    sample_resource_window,
+)
+
+
+class FakeRedis:
+    def __init__(self) -> None:
+        self.values = {
+            HEALTH_REDIS_KEY: json.dumps({"bytes_received": 123_456}),
+        }
+        self.memory = {
+            "zenith:market-stream:health": 1_000,
+            "zenith:market-stream:acceptance": 2_000,
+            "zenith:market-stream:other": None,
+        }
+        self.pipeline_count = 0
+
+    async def get(self, key: str):
+        return self.values.get(key)
+
+    async def scan_iter(self, *, match: str) -> AsyncIterator[str]:
+        assert match == "zenith:market-stream:*"
+        for key in self.memory:
+            yield key
+
+    async def memory_usage(self, key: str):
+        return self.memory[key]
+
+    def pipeline(self, *, transaction: bool):
+        assert transaction is False
+        self.pipeline_count += 1
+        return FakePipeline(self)
+
+
+class FakePipeline:
+    def __init__(self, redis: FakeRedis) -> None:
+        self.redis = redis
+        self.keys = []
+
+    def memory_usage(self, key: str):
+        self.keys.append(key)
+        return self
+
+    async def execute(self):
+        return [self.redis.memory[key] for key in self.keys]
+
+
+class FakeResponse:
+    def __init__(self, payload: dict) -> None:
+        self.payload = payload
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_args):
+        return None
+
+    def read(self) -> bytes:
+        return json.dumps(self.payload).encode()
+
+
+def _topology_runner(active_services: set[str]):
+    def run(args: tuple[str, ...], *, check: bool = True) -> str:
+        assert args[:2] == ("systemctl", "is-active")
+        service = args[2]
+        if service in active_services:
+            return "active\n"
+        if check:
+            raise AssertionError("topology detection must tolerate inactive services")
+        return "inactive\n"
+
+    return run
+
+
+def test_detect_stream_service_topology_supports_combined_and_split_units():
+    combined = detect_stream_service_topology(
+        run_command=_topology_runner({"zenithgrid.service"}),
+    )
+    split = detect_stream_service_topology(
+        run_command=_topology_runner({"zenithgrid-web.service", "zenithgrid-trader.service"}),
+    )
+
+    assert combined == ("combined", ("zenithgrid.service",))
+    assert split == ("split", ("zenithgrid-web.service", "zenithgrid-trader.service"))
+
+
+@pytest.mark.parametrize(
+    "active_services",
+    [
+        set(),
+        {"zenithgrid.service", "zenithgrid-web.service", "zenithgrid-trader.service"},
+        {"zenithgrid-web.service"},
+    ],
+)
+def test_detect_stream_service_topology_rejects_inactive_or_ambiguous_ownership(active_services):
+    with pytest.raises(RuntimeError, match="topology"):
+        detect_stream_service_topology(run_command=_topology_runner(active_services))
+
+
+@pytest.mark.asyncio
+async def test_collect_resource_snapshot_aggregates_active_services_and_redis_keys():
+    outputs = {
+        "zenithgrid-web.service": (
+            "CPUUsageNSec=100\nMemoryCurrent=200\nMemoryPeak=300\nNRestarts=0\n"
+        ),
+        "zenithgrid-trader.service": (
+            "CPUUsageNSec=400\nMemoryCurrent=500\nMemoryPeak=600\nNRestarts=1\n"
+        ),
+    }
+
+    def run(args: tuple[str, ...], *, check: bool = True) -> str:
+        assert check is True
+        return outputs[args[2]]
+
+    snapshot = await collect_resource_snapshot(
+        FakeRedis(),
+        topology="split",
+        services=("zenithgrid-web.service", "zenithgrid-trader.service"),
+        sampled_at=1_234.5,
+        redis_peak_bytes=2_500,
+        api_probe_count=30,
+        api_probe_failures=0,
+        api_latency_max_seconds=0.2,
+        api_probe_max_gap_seconds=30.0,
+        leader_loss_events=0,
+        oom_events=0,
+        run_command=run,
+    )
+
+    assert snapshot["sampled_at"] == 1_234.5
+    assert snapshot["stream_bytes_received"] == 123_456
+    assert snapshot["redis_stream_bytes"] == 3_000
+    assert snapshot["redis_stream_peak_bytes"] == 3_000
+    assert snapshot["services"]["zenithgrid-trader.service"]["memory_peak_bytes"] == 600
+    assert snapshot["api_probe_count"] == 30
+    assert snapshot["api_probe_max_gap_seconds"] == 30.0
+
+
+@pytest.mark.asyncio
+async def test_collect_resource_snapshot_rejects_missing_or_malformed_health_evidence():
+    redis = FakeRedis()
+    redis.values[HEALTH_REDIS_KEY] = json.dumps({"bytes_received": "123"})
+
+    with pytest.raises(RuntimeError, match="bytes_received"):
+        await collect_resource_snapshot(
+            redis,
+            topology="combined",
+            services=("zenithgrid.service",),
+            sampled_at=1,
+            run_command=lambda _args, check=True: (
+                "CPUUsageNSec=1\nMemoryCurrent=1\nMemoryPeak=1\nNRestarts=0\n"
+            ),
+        )
+
+
+@pytest.mark.asyncio
+async def test_redis_memory_collection_uses_bounded_pipeline_batches():
+    redis = FakeRedis()
+    redis.memory = {
+        f"zenith:market-stream:candle:{index}": 10
+        for index in range(501)
+    }
+
+    total = await _collect_redis_stream_bytes(redis)
+
+    assert total == 5_010
+    assert redis.pipeline_count == 3
+
+
+def test_api_probe_requires_healthy_status_and_expected_process_role():
+    times = iter((10.0, 10.25, 20.0, 20.5))
+
+    healthy = _probe_api_health(
+        "combined",
+        opener=lambda _url, timeout: FakeResponse({"status": "ok", "process_role": "combined"}),
+        monotonic=lambda: next(times),
+    )
+    degraded = _probe_api_health(
+        "combined",
+        opener=lambda _url, timeout: FakeResponse({"status": "degraded", "process_role": "combined"}),
+        monotonic=lambda: next(times),
+    )
+
+    assert healthy == (True, 0.25)
+    assert degraded == (False, 0.5)
+
+
+def test_api_probe_checks_both_split_process_roles():
+    requested_urls = []
+    times = iter((10.0, 10.25))
+
+    def opener(url: str, timeout: int):
+        requested_urls.append((url, timeout))
+        role = "web" if url.endswith(":8100/api/health") else "trader"
+        return FakeResponse({"status": "ok", "process_role": role})
+
+    result = _probe_api_health("split", opener=opener, monotonic=lambda: next(times))
+
+    assert result == (True, 0.25)
+    assert requested_urls == [
+        ("http://127.0.0.1:8100/api/health", 5),
+        ("http://127.0.0.1:8101/api/health", 5),
+    ]
+
+
+def test_log_event_count_matches_both_trading_leader_loss_signatures():
+    output = "\n".join((
+        "Trading leader renewal failing (2.0s remaining); terminating fail-closed",
+        "Trading leader lease lost; terminating fail-closed",
+    ))
+
+    count = _count_log_events(
+        ("zenithgrid.service",),
+        started_at=1_000,
+        patterns=("trading leader lease lost", "trading leader renewal failing"),
+        run_command=lambda _args, check=True: output,
+    )
+
+    assert count == 2
+
+
+@pytest.mark.asyncio
+async def test_sample_resource_window_takes_paired_samples_and_repeated_api_probes():
+    now = [1_000.0]
+    monotonic_now = [100.0]
+
+    async def sleep(seconds: float) -> None:
+        now[0] += seconds + 0.001
+        monotonic_now[0] += seconds + 0.001
+
+    def opener(_url: str, timeout: int):
+        now[0] += 0.2
+        monotonic_now[0] += 0.2
+        return FakeResponse({"status": "ok", "process_role": "combined"})
+
+    def run(args: tuple[str, ...], *, check: bool = True) -> str:
+        if args[:2] == ("systemctl", "is-active"):
+            return "active\n" if args[2] == "zenithgrid.service" else "inactive\n"
+        if args[:2] == ("systemctl", "show"):
+            return "CPUUsageNSec=100\nMemoryCurrent=200\nMemoryPeak=300\nNRestarts=0\n"
+        if args[0] == "journalctl":
+            return ""
+        raise AssertionError(args)
+
+    before, after = await sample_resource_window(
+        FakeRedis(),
+        duration_seconds=900,
+        interval_seconds=30,
+        sleep=sleep,
+        clock=lambda: now[0],
+        monotonic=lambda: monotonic_now[0],
+        run_command=run,
+        opener=opener,
+    )
+
+    assert before["sampled_at"] == 1_000
+    assert after["sampled_at"] == pytest.approx(1_900, abs=0.01)
+    assert after["api_probe_count"] == 30
+    assert after["api_probe_failures"] == 0
+    assert after["api_latency_max_seconds"] == pytest.approx(0.2)
+    assert after["api_probe_max_gap_seconds"] <= 31
+    assert assess_resource_window(before, after)["ready_for_resource_review"] is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("duration_seconds", "interval_seconds"),
+    [
+        (899, 30),
+        (3_601, 30),
+        (900, 4.999),
+        (900, 30.001),
+        (float("inf"), 30),
+        (900, float("nan")),
+    ],
+)
+async def test_sample_resource_window_rejects_unsafe_duration_or_probe_cadence(
+    duration_seconds,
+    interval_seconds,
+):
+    with pytest.raises(ValueError, match="resource sample"):
+        await sample_resource_window(
+            FakeRedis(),
+            duration_seconds=duration_seconds,
+            interval_seconds=interval_seconds,
+        )
