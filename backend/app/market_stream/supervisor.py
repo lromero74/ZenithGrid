@@ -1,0 +1,157 @@
+"""Shadow-only Coinbase WebSocket supervisor with bounded reconnect behavior."""
+
+import asyncio
+import logging
+import random
+from collections.abc import Awaitable, Callable
+from datetime import datetime, timezone
+from typing import Any
+
+import websockets
+
+from app.coinbase_api.public_market_data import list_products
+from app.market_stream.coinbase_protocol import ProtocolParseError, parse_coinbase_message
+from app.market_stream.config import StreamMarketDataConfig
+from app.market_stream.connection import (
+    build_subscription_messages,
+    eligible_product_ids,
+    send_subscription_messages,
+    shard_products,
+)
+from app.market_stream.health import StreamHealthTracker
+
+
+logger = logging.getLogger(__name__)
+
+COINBASE_MARKET_DATA_URL = "wss://advanced-trade-ws.coinbase.com"
+
+
+class CoinbaseStreamSupervisor:
+    def __init__(
+        self,
+        config: StreamMarketDataConfig,
+        *,
+        redis: Any,
+        product_loader: Callable[[], Awaitable[list[dict[str, Any]]]] = list_products,
+        connect: Callable[[str], Any] = websockets.connect,
+        sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+        jitter: Callable[[float, float], float] = random.uniform,
+    ) -> None:
+        self.config = config
+        self.redis = redis
+        self.product_loader = product_loader
+        self.connect = connect
+        self.sleep = sleep
+        self.jitter = jitter
+        self.health = StreamHealthTracker(
+            stale_after_seconds=config.stale_after_seconds,
+            shadow_mode=config.shadow_mode,
+        )
+        self._task: asyncio.Task | None = None
+
+    async def start(self) -> bool:
+        if not self.config.enabled:
+            return False
+        if not self.config.shadow_mode:
+            raise RuntimeError("Coinbase stream supervisor is restricted to shadow mode")
+        if self._task is not None and not self._task.done():
+            return True
+        products = eligible_product_ids(await self.product_loader())
+        if not products:
+            raise RuntimeError("Coinbase stream has no eligible public products")
+        self.health.register_products(products)
+        shards = shard_products(products, self.config.connection_shards)
+        longest_plan = max(
+            len(build_subscription_messages(shard, self.config.subscribe_chunk_size))
+            for shard in shards
+        )
+        subscription_seconds = (longest_plan - 1) * self.config.subscribe_delay_seconds
+        if subscription_seconds > 5:
+            raise RuntimeError("Coinbase stream subscription plan exceeds the five-second startup window")
+        self._task = asyncio.create_task(self._run(shards), name="coinbase-market-stream")
+        self._task.add_done_callback(self._observe_task)
+        logger.info(
+            "Coinbase shadow stream starting: products=%s shards=%s",
+            len(products),
+            len(shards),
+        )
+        return True
+
+    async def stop(self) -> None:
+        if self._task is None:
+            return
+        self._task.cancel()
+        try:
+            await self._task
+        except asyncio.CancelledError:
+            pass
+        except Exception:
+            logger.exception("Coinbase shadow stream task failed during shutdown")
+        self._task = None
+        logger.info("Coinbase shadow stream stopped")
+
+    @staticmethod
+    def _observe_task(task: asyncio.Task) -> None:
+        if task.cancelled():
+            return
+        try:
+            exception = task.exception()
+        except asyncio.CancelledError:
+            return
+        if exception is not None:
+            logger.critical("Coinbase shadow stream task terminated unexpectedly", exc_info=exception)
+
+    async def _run(self, shards: tuple[tuple[str, ...], ...]) -> None:
+        async with asyncio.TaskGroup() as tasks:
+            for shard_id, products in enumerate(shards):
+                tasks.create_task(self._run_shard(shard_id, products))
+            tasks.create_task(self._publish_health())
+
+    async def _run_shard(self, shard_id: int, products: tuple[str, ...]) -> None:
+        reconnect_attempt = 0
+        messages = build_subscription_messages(products, self.config.subscribe_chunk_size)
+        while True:
+            try:
+                async with self.connect(COINBASE_MARKET_DATA_URL) as websocket:
+                    self.health.record_connected(shard_id, len(products))
+                    await send_subscription_messages(
+                        websocket,
+                        messages,
+                        self.config.subscribe_delay_seconds,
+                        sleep=self.sleep,
+                    )
+                    async for raw_message in websocket:
+                        try:
+                            message = parse_coinbase_message(raw_message)
+                        except ProtocolParseError as exc:
+                            self.health.record_parse_failure()
+                            if self.health.parse_failures == 1 or self.health.parse_failures % 100 == 0:
+                                logger.warning("Coinbase stream parse failure on shard %s: %s", shard_id, exc)
+                            continue
+                        self.health.record_message(message, received_at=datetime.now(timezone.utc))
+                        if not message.unknown:
+                            reconnect_attempt = 0
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                logger.warning("Coinbase stream shard %s disconnected: %s", shard_id, exc)
+            finally:
+                self.health.record_disconnected(shard_id)
+
+            self.health.record_reconnect(shard_id)
+            base_delay = min(2 ** min(reconnect_attempt, 10), self.config.reconnect_max_seconds)
+            delay = min(base_delay * self.jitter(0.8, 1.2), self.config.reconnect_max_seconds)
+            reconnect_attempt = min(reconnect_attempt + 1, 10)
+            await self.sleep(delay)
+
+    async def _publish_health(self) -> None:
+        interval = max(1.0, min(5.0, self.config.stale_after_seconds / 2))
+        ttl_seconds = max(15, self.config.stale_after_seconds * 3)
+        while True:
+            try:
+                await self.health.publish(self.redis, ttl_seconds=ttl_seconds)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                logger.warning("Coinbase stream health publish failed: %s", exc)
+            await self.sleep(interval)

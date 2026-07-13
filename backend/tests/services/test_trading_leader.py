@@ -111,6 +111,7 @@ async def test_web_role_never_starts_trading_monitors():
 
     price_monitor = MagicMock()
     price_monitor.start_async = AsyncMock()
+    stream_start = AsyncMock()
     with (
         patch.object(settings, "process_role", "web"),
         patch.object(settings, "jwt_secret_key", "test-secret"),
@@ -121,6 +122,7 @@ async def test_web_role_never_starts_trading_monitors():
         patch("app.auth_routers.rate_limit_backend.rate_limit_backend"),
         patch("app.services.broadcast_backend.broadcast_backend"),
         patch("app.main.price_monitor", price_monitor),
+        patch("app.main.start_market_stream", new=stream_start),
         patch("app.main.build_changelog_cache"),
         patch("app.main.get_git_version_cached"),
         patch("app.main.get_latest_git_tag_cached"),
@@ -129,6 +131,7 @@ async def test_web_role_never_starts_trading_monitors():
         await startup_event()
 
     price_monitor.start_async.assert_not_awaited()
+    stream_start.assert_not_awaited()
     del app.state.redis_subscriber_task
 
 
@@ -139,6 +142,7 @@ async def test_trader_role_does_not_start_monitors_without_leadership():
 
     price_monitor = MagicMock()
     price_monitor.start_async = AsyncMock()
+    stream_start = AsyncMock()
     lease = MagicMock()
     lease.acquire = AsyncMock(side_effect=RuntimeError("another trading process is already active"))
     with (
@@ -153,9 +157,41 @@ async def test_trader_role_does_not_start_monitors_without_leadership():
         patch("app.services.broadcast_backend.broadcast_backend"),
         patch("app.main.TradingLeaderLease", return_value=lease),
         patch("app.main.price_monitor", price_monitor),
+        patch("app.main.start_market_stream", new=stream_start),
     ):
         with pytest.raises(RuntimeError, match="already active"):
             await startup_event()
 
     price_monitor.start_async.assert_not_awaited()
+    stream_start.assert_not_awaited()
+    del app.state.redis_subscriber_task
+
+
+@pytest.mark.asyncio
+async def test_stream_startup_failure_releases_trading_leadership():
+    from app.config import settings
+    from app.main import app, startup_event
+
+    lease = MagicMock()
+    lease.acquire = AsyncMock()
+    lease.release = AsyncMock()
+    with (
+        patch.object(settings, "process_role", "trader"),
+        patch.object(settings, "jwt_secret_key", "test-secret"),
+        patch("app.redis_client.init_redis", new=AsyncMock()),
+        patch("app.redis_client.get_redis", new=AsyncMock()),
+        patch("app.main.init_db", new=AsyncMock()),
+        patch("app.main.asyncio.create_task", side_effect=_discard_task),
+        patch("app.registry._default_registry"),
+        patch("app.auth_routers.rate_limit_backend.rate_limit_backend"),
+        patch("app.services.broadcast_backend.broadcast_backend"),
+        patch("app.main.TradingLeaderLease", return_value=lease),
+        patch("app.main.start_market_stream", new=AsyncMock(side_effect=RuntimeError("stream failed"))),
+    ):
+        with pytest.raises(RuntimeError, match="stream failed"):
+            await startup_event()
+
+    lease.acquire.assert_awaited_once_with()
+    lease.release.assert_awaited_once_with()
+    assert app.state.trading_started is False
     del app.state.redis_subscriber_task

@@ -91,6 +91,7 @@ from app.startup_tasks import (
 from app.static_cache import CachedStaticFiles, HTML_CACHE_CONTROL
 from app.services.shutdown_manager import shutdown_manager
 from app.services.trading_leader import TradingLeaderLease
+from app.market_stream.lifecycle import start_market_stream, stop_market_stream
 from app.services.brand_service import get_brand
 from app.services.websocket_manager import ws_manager
 
@@ -103,7 +104,14 @@ _brand = get_brand()
 async def _lifespan(_app: FastAPI):
     # startup_event/shutdown_event are defined later in this module; the
     # forward references resolve at startup time, after the module is loaded.
-    await startup_event()
+    try:
+        await startup_event()
+    except BaseException:
+        try:
+            await shutdown_event()
+        except BaseException:
+            logger.exception("Application cleanup failed after startup error")
+        raise
     try:
         yield
     finally:
@@ -409,6 +417,7 @@ async def startup_event():
 
     app.state.trading_started = False
     app.state.trading_leader_lease = None
+    app.state.market_stream_supervisor = None
 
     if settings.process_role == "web":
         logger.info("PROCESS_ROLE=web — trading monitors and scheduler are disabled")
@@ -420,11 +429,20 @@ async def startup_event():
         logger.info("Web-only startup complete")
         return
 
-    trading_leader_lease = TradingLeaderLease(await _get_redis())
+    trading_redis = await _get_redis()
+    trading_leader_lease = TradingLeaderLease(trading_redis)
     await trading_leader_lease.acquire()
     app.state.trading_leader_lease = trading_leader_lease
     app.state.trading_started = True
     logger.info("PROCESS_ROLE=%s — exclusive trading leadership active", settings.process_role)
+
+    try:
+        await start_market_stream(app, settings, trading_redis)
+    except BaseException:
+        await trading_leader_lease.release()
+        app.state.trading_leader_lease = None
+        app.state.trading_started = False
+        raise
 
     # ── TIER 1: Start on main event loop (real-time trading) ─────────────────
     logger.info("Starting Tier 1 monitors (main event loop)...")
@@ -559,6 +577,10 @@ async def shutdown_event():
     # Close all cached exchange clients (releases httpx connections etc.)
     from app.services.exchange_service import clear_exchange_client_cache
     clear_exchange_client_cache()
+
+    # The stream is leader-owned and publishes through Redis, so stop it before
+    # releasing the trading fence or closing the shared Redis pool.
+    await stop_market_stream(app)
 
     trading_leader_lease = getattr(app.state, "trading_leader_lease", None)
     if trading_leader_lease is not None:
