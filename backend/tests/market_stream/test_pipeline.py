@@ -627,5 +627,27 @@ async def test_aged_required_series_becomes_repairable_on_candle_scale_not_socke
     }
 
 
+@pytest.mark.asyncio
+async def test_parity_quarantine_blocks_health_and_recovery_preserves_phase_two_gap():
+    pipeline = StreamCandlePipeline(redis=AsyncMock(), checkpoint_store=AsyncMock())
+    pipeline.configure_requirements({("BTC-USD", "ONE_MINUTE"): 1})
+    await pipeline.apply_backfill(
+        {("BTC-USD", "ONE_MINUTE"): (_checkpoint(),)},
+        recorded_at=BASE_TIME,
+        repair_fences={},
+    )
+
+    await pipeline.apply_parity_quarantine((("BTC-USD", "ONE_MINUTE", True),))
+    assert pipeline.store.get_health("BTC-USD", "ONE_MINUTE") is ProductStreamState.GAP
+    assert pipeline.get_repair_requirements(now=BASE_TIME) == {}
+
+    pipeline.store.mark_gap("BTC-USD", "ONE_MINUTE")
+    assert pipeline.get_repair_requirements(now=BASE_TIME) == {
+        ("BTC-USD", "ONE_MINUTE"): 1,
+    }
+    await pipeline.apply_parity_quarantine((("BTC-USD", "ONE_MINUTE", False),))
+    assert pipeline.store.get_health("BTC-USD", "ONE_MINUTE") is ProductStreamState.GAP
+
+
 async def _wait_forever(_candle):
     await asyncio.Event().wait()

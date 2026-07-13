@@ -196,3 +196,18 @@ def test_retention_capacity_can_exceed_health_lookback_requirement():
 
     assert len(store.get_history("BTC-USD", "ONE_MINUTE")) == 4
     assert store.get_health("BTC-USD", "ONE_MINUTE") is ProductStreamState.HEALTHY
+
+
+def test_parity_quarantine_is_independent_from_repair_gap_state():
+    store = CandleStore()
+    store.append(_candle(0))
+
+    store.set_parity_quarantine("BTC-USD", "ONE_MINUTE", True)
+    assert store.get_health("BTC-USD", "ONE_MINUTE") is ProductStreamState.GAP
+
+    store.mark_gap("BTC-USD", "ONE_MINUTE")
+    store.set_parity_quarantine("BTC-USD", "ONE_MINUTE", False)
+    assert store.get_health("BTC-USD", "ONE_MINUTE") is ProductStreamState.GAP
+
+    store.replace_history([_candle(0), _candle(60)])
+    assert store.get_health("BTC-USD", "ONE_MINUTE") is ProductStreamState.HEALTHY

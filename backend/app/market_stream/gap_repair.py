@@ -56,11 +56,17 @@ class BoundedCandleBackfill:
         fetch_candles: Callable[[str, int, int, str], Awaitable[list[dict[str, Any]]]] = get_candles,
         max_concurrency: int = 2,
         max_requests_per_run: int = 20,
+        request_permit: Callable[[str], Awaitable[None]] | None = None,
+        request_owner: str = "repair",
     ) -> None:
         if max_concurrency <= 0 or max_requests_per_run <= 0:
             raise ValueError("backfill concurrency and request budget must be positive")
+        if request_owner not in {"repair", "parity"}:
+            raise ValueError("backfill request owner must be repair or parity")
         self.fetch_candles = fetch_candles
         self.max_requests_per_run = max_requests_per_run
+        self.request_permit = request_permit
+        self.request_owner = request_owner
         self._semaphore = asyncio.Semaphore(max_concurrency)
         self._selection_cursor = 0
 
@@ -73,6 +79,8 @@ class BoundedCandleBackfill:
             raise ValueError("backfill end must be a positive one-minute boundary")
         start = end - (lookback * 60)
         async with self._semaphore:
+            if self.request_permit is not None:
+                await self.request_permit(self.request_owner)
             raw_candles = await self.fetch_candles(product_id, start, end, "ONE_MINUTE")
         try:
             candles = tuple(sorted(
@@ -199,6 +207,8 @@ class BoundedCandleBackfill:
 
         async def fetch_page(start: int, end: int):
             async with self._semaphore:
+                if self.request_permit is not None:
+                    await self.request_permit(self.request_owner)
                 return await self.fetch_candles(plan.product_id, start, end, plan.source_timeframe)
 
         pages = await asyncio.gather(*(fetch_page(start, end) for start, end in windows))

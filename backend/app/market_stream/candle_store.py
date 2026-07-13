@@ -24,6 +24,7 @@ class CandleStore:
         self._history: dict[tuple[str, str], list[ClosedCandle]] = defaultdict(list)
         self._gaps: set[tuple[str, str]] = set()
         self._forced_gaps: set[tuple[str, str]] = set()
+        self._parity_quarantines: set[tuple[str, str]] = set()
         self._updated_at: dict[tuple[str, str], datetime] = {}
 
     def set_requirement(self, product_id: str, timeframe: str, lookback: int) -> None:
@@ -94,6 +95,15 @@ class CandleStore:
             raise ValueError("gap marker requires a product and supported timeframe")
         self._forced_gaps.add((product_id, timeframe))
 
+    def set_parity_quarantine(self, product_id: str, timeframe: str, quarantined: bool) -> None:
+        if not product_id or timeframe not in TIMEFRAME_MAP:
+            raise ValueError("parity quarantine requires a product and supported timeframe")
+        key = (product_id, timeframe)
+        if quarantined:
+            self._parity_quarantines.add(key)
+        else:
+            self._parity_quarantines.discard(key)
+
     def get_history(
         self,
         product_id: str,
@@ -115,11 +125,16 @@ class CandleStore:
         *,
         now: datetime | None = None,
         stale_after_seconds: float | None = None,
+        include_parity_quarantine: bool = True,
     ) -> ProductStreamState:
         if timeframe not in TIMEFRAME_MAP:
             return ProductStreamState.UNSUPPORTED
         key = (product_id, timeframe)
-        if key in self._gaps or key in self._forced_gaps:
+        if (
+            key in self._gaps
+            or key in self._forced_gaps
+            or (include_parity_quarantine and key in self._parity_quarantines)
+        ):
             return ProductStreamState.GAP
         required = self._requirements.get(key, 1)
         if len(self._history.get(key, [])) < required:

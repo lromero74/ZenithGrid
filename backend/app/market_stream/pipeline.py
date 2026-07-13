@@ -94,6 +94,16 @@ class StreamCandlePipeline:
             for key in requirements
         }
 
+    async def apply_parity_quarantine(
+        self,
+        transitions: Iterable[tuple[str, str, bool]],
+    ) -> None:
+        async with self._mutation_lock:
+            for product_id, timeframe, quarantined in transitions:
+                if (product_id, timeframe) not in self._requirements:
+                    continue
+                self.store.set_parity_quarantine(product_id, timeframe, quarantined)
+
     def get_repair_requirements(
         self,
         *,
@@ -115,6 +125,7 @@ class StreamCandlePipeline:
                         300,
                         (TIMEFRAME_MAP[key[1]] * 2) + self.builder.allowed_lateness_seconds,
                     ),
+                    include_parity_quarantine=False,
                 ) in degraded
         }
 
