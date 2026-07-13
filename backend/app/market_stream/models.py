@@ -4,7 +4,15 @@ from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
 from enum import Enum
+import re
 from typing import Optional
+
+
+_PRODUCT_ID_PATTERN = re.compile(r"^[A-Z0-9]+(?:-[A-Z0-9]+)+$")
+
+
+def is_valid_product_id(product_id: object) -> bool:
+    return isinstance(product_id, str) and _PRODUCT_ID_PATTERN.fullmatch(product_id) is not None
 
 
 class ProductStreamState(str, Enum):
