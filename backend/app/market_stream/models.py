@@ -26,7 +26,9 @@ class TradeEvent:
     sequence_num: Optional[int]
 
     def __post_init__(self) -> None:
-        if not self.product_id or not self.trade_id:
+        if not isinstance(self.product_id, str) or not self.product_id:
+            raise ValueError("trade product_id and trade_id must be non-empty strings")
+        if not isinstance(self.trade_id, str) or not self.trade_id:
             raise ValueError("trade product_id and trade_id must be non-empty")
         if not self.price.is_finite() or self.price <= 0 or not self.size.is_finite() or self.size <= 0:
             raise ValueError("trade price and size must be finite and positive")
@@ -47,7 +49,7 @@ class TickerEvent:
     event_time: datetime
 
     def __post_init__(self) -> None:
-        if not self.product_id:
+        if not isinstance(self.product_id, str) or not self.product_id:
             raise ValueError("ticker product_id must be non-empty")
         values = (self.price, self.best_bid, self.best_ask)
         if any(value is not None and (not value.is_finite() or value <= 0) for value in values):
@@ -56,6 +58,24 @@ class TickerEvent:
             raise ValueError("ticker best_bid cannot exceed best_ask")
         if self.event_time.tzinfo is None or self.event_time.utcoffset() is None:
             raise ValueError("ticker event_time must be timezone-aware")
+
+
+@dataclass(frozen=True)
+class ProductStatusEvent:
+    product_id: str
+    status: str
+    trading_disabled: bool
+    event_time: datetime
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.product_id, str) or not self.product_id:
+            raise ValueError("status product_id and status must be non-empty strings")
+        if not isinstance(self.status, str) or not self.status:
+            raise ValueError("status product_id and status must be non-empty")
+        if not isinstance(self.trading_disabled, bool):
+            raise ValueError("status trading_disabled must be boolean")
+        if self.event_time.tzinfo is None or self.event_time.utcoffset() is None:
+            raise ValueError("status event_time must be timezone-aware")
 
 
 @dataclass(frozen=True)

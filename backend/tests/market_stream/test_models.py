@@ -6,6 +6,7 @@ import pytest
 
 from app.market_stream.models import (
     ClosedCandle,
+    ProductStatusEvent,
     ProductStreamHealth,
     ProductStreamState,
     TickerEvent,
@@ -136,3 +137,13 @@ def test_product_health_rejects_invalid_boundary_values(values, match):
 
     with pytest.raises(ValueError, match=match):
         ProductStreamHealth(**(defaults | values))
+
+
+def test_product_status_rejects_non_boolean_trading_disabled():
+    with pytest.raises(ValueError, match="boolean"):
+        ProductStatusEvent(
+            product_id="BTC-USD",
+            status="online",
+            trading_disabled="false",
+            event_time=datetime(2026, 7, 12, 12, 0, tzinfo=timezone.utc),
+        )
