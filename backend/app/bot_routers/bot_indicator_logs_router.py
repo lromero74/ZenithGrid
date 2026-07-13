@@ -19,9 +19,27 @@ from app.models import Bot, IndicatorLog, User
 from app.bot_routers.schemas import IndicatorLogResponse
 from app.auth.dependencies import get_current_user
 from app.services.account.account_access import accessible_account_ids
+from app.services.bot_scan_telemetry import get_bot_scan_telemetry
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
+
+
+@router.get("/{bot_id}/indicator-logs/scan-telemetry")
+async def get_indicator_scan_telemetry(
+    bot_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Return the latest in-memory monitor pass counts for an accessible bot."""
+    account_ids = await accessible_account_ids(db, current_user.id)
+    bot_result = await db.execute(select(Bot.id).where(
+        Bot.id == bot_id,
+        or_(Bot.user_id == current_user.id, Bot.account_id.in_(account_ids)),
+    ))
+    if bot_result.scalar_one_or_none() is None:
+        raise HTTPException(status_code=404, detail="Bot not found")
+    return get_bot_scan_telemetry(bot_id)
 
 
 @router.get("/{bot_id}/indicator-logs", response_model=List[IndicatorLogResponse])

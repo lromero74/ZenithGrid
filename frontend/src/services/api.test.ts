@@ -1035,6 +1035,14 @@ describe('botsApi', () => {
     expect(call[0]).toContain('conditions_met=true')
   })
 
+  test('getScanTelemetry requests bot indicator scan telemetry', async () => {
+    vi.mocked(api.get).mockResolvedValue({ data: null })
+
+    await botsApi.getScanTelemetry(47)
+
+    expect(api.get).toHaveBeenCalledWith('/bots/47/indicator-logs/scan-telemetry')
+  })
+
   test('cancelAllPositions sends correct params', async () => {
     vi.mocked(api.post).mockResolvedValue({
       data: { cancelled_count: 2, failed_count: 0, errors: [] },
