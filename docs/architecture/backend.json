@@ -2109,8 +2109,16 @@
       "purpose": "Coinbase streaming Phase 0 typed configuration contract. StreamMarketDataConfig validates shard/subscription/staleness/reconnect/parity limits, builds from application Settings, and rejects execution mode unless an explicit positive canary bot allowlist is present. Defaults remain disabled and shadow-only; no stream runtime is implemented in this phase."
     },
     {
+      "file": "market_stream/coinbase_protocol.py",
+      "purpose": "Coinbase streaming Phase 1 strict, network-free protocol parser. parse_coinbase_message converts complete market_trades, ticker, status, and heartbeat envelopes into typed UTC-normalized records, reads status product identifiers from Coinbase's canonical products[].id field, preserves non-negative sequence numbers, marks unknown channels without failing, and rejects malformed nested event/list/record shapes or non-boolean status flags with ProtocolParseError rather than emitting partial data. No socket, supervisor, lifecycle, cache, monitor, or trading integration is present."
+    },
+    {
+      "file": "market_stream/connection.py",
+      "purpose": "Coinbase streaming Phase 1 deterministic connection planning helpers: filter online/non-disabled public products while excluding unsupported *-USDC public-stream aliases except USDT-USDC and EURC-USDC, deduplicate and round-robin product IDs across bounded shards, build heartbeat plus chunked market_trades/ticker/status subscription messages, and send a prebuilt plan with injected pacing sleep. Despite the module name, it does not open sockets or implement reconnects, supervision, process lifecycle, market-data caching, or trading-path integration."
+    },
+    {
       "file": "market_stream/models.py",
-      "purpose": "Coinbase streaming Phase 0 typed internal contracts only: ProductStreamState health states plus immutable TradeEvent, TickerEvent, ClosedCandle, and ProductStreamHealth records. Trade/ticker/candle records validate non-empty identifiers, finite positive prices/sizes, timezone-aware event timestamps, trade side/sequence constraints, ordered bid/ask values, finite non-negative candle volume, positive trade count, and internally consistent OHLC bounds. Health records likewise require a product identifier, timezone-aware optional event time, and non-negative optional sequence. No socket client, candle builder, cache, monitor integration, or order-path behavior is implemented in this phase."
+      "purpose": "Coinbase streaming typed internal contracts: ProductStreamState health states plus immutable TradeEvent, TickerEvent, ProductStatusEvent, ClosedCandle, and ProductStreamHealth records. Trade/ticker/status/candle records validate non-empty identifiers, finite positive prices/sizes, timezone-aware event timestamps, trade side/sequence constraints, ordered bid/ask values, finite non-negative candle volume, positive trade count, and internally consistent OHLC bounds. Health records likewise require a product identifier, timezone-aware optional event time, and non-negative optional sequence. Through the Phase 1 checkpoint there is still no socket client, supervisor, lifecycle wiring, candle builder, cache, monitor integration, or order-path behavior."
     },
     {
       "file": "constants.py",

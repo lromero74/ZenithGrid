@@ -1,0 +1,135 @@
+"""Strict parsing for Coinbase Advanced Trade market-data messages."""
+
+import json
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from decimal import Decimal, InvalidOperation
+from typing import Any
+
+from app.market_stream.models import ProductStatusEvent, TickerEvent, TradeEvent
+
+
+class ProtocolParseError(ValueError):
+    """A Coinbase message cannot be safely converted to internal contracts."""
+
+
+@dataclass(frozen=True)
+class ParsedProtocolMessage:
+    channel: str
+    sequence_num: int | None
+    trades: tuple[TradeEvent, ...] = ()
+    tickers: tuple[TickerEvent, ...] = ()
+    statuses: tuple[ProductStatusEvent, ...] = ()
+    heartbeat: bool = False
+    unknown: bool = False
+
+
+def _parse_timestamp(value: Any) -> datetime:
+    if not isinstance(value, str) or not value:
+        raise ValueError("timestamp must be a non-empty string")
+    parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        raise ValueError("timestamp must include a timezone")
+    return parsed.astimezone(timezone.utc)
+
+
+def _parse_decimal(value: Any) -> Decimal:
+    parsed = Decimal(str(value))
+    if not parsed.is_finite():
+        raise ValueError("numeric value must be finite")
+    return parsed
+
+
+def _parse_trades(payload: dict[str, Any], sequence_num: int | None) -> tuple[TradeEvent, ...]:
+    trades = []
+    for event in payload["events"]:
+        if not isinstance(event, dict) or not isinstance(event.get("trades"), list):
+            raise ValueError("market_trades event must contain a trade list")
+        for trade in event.get("trades", []):
+            if not isinstance(trade, dict):
+                raise ValueError("market_trades records must be objects")
+            trades.append(TradeEvent(
+                product_id=trade["product_id"],
+                trade_id=trade["trade_id"],
+                price=_parse_decimal(trade["price"]),
+                size=_parse_decimal(trade["size"]),
+                side=trade["side"],
+                event_time=_parse_timestamp(trade["time"]),
+                sequence_num=sequence_num,
+            ))
+    return tuple(trades)
+
+
+def _parse_tickers(payload: dict[str, Any], event_time: datetime) -> tuple[TickerEvent, ...]:
+    tickers = []
+    for event in payload["events"]:
+        if not isinstance(event, dict) or not isinstance(event.get("tickers"), list):
+            raise ValueError("ticker event must contain a ticker list")
+        for ticker in event.get("tickers", []):
+            if not isinstance(ticker, dict):
+                raise ValueError("ticker records must be objects")
+            tickers.append(TickerEvent(
+                product_id=ticker["product_id"],
+                price=_parse_decimal(ticker["price"]),
+                best_bid=_parse_decimal(ticker["best_bid"]) if "best_bid" in ticker else None,
+                best_ask=_parse_decimal(ticker["best_ask"]) if "best_ask" in ticker else None,
+                event_time=event_time,
+            ))
+    return tuple(tickers)
+
+
+def _parse_statuses(payload: dict[str, Any], event_time: datetime) -> tuple[ProductStatusEvent, ...]:
+    statuses = []
+    for event in payload["events"]:
+        if not isinstance(event, dict) or not isinstance(event.get("products"), list):
+            raise ValueError("status event must contain a product list")
+        for product in event.get("products", []):
+            if not isinstance(product, dict):
+                raise ValueError("status records must be objects")
+            trading_disabled = product.get("trading_disabled", False)
+            if not isinstance(trading_disabled, bool):
+                raise ValueError("status trading_disabled must be boolean")
+            statuses.append(ProductStatusEvent(
+                product_id=product["id"],
+                status=product["status"],
+                trading_disabled=trading_disabled,
+                event_time=event_time,
+            ))
+    return tuple(statuses)
+
+
+def parse_coinbase_message(raw_message: str) -> ParsedProtocolMessage:
+    """Parse one public market-data message without allowing partial records."""
+    channel = "unknown"
+    try:
+        payload = json.loads(raw_message)
+        if not isinstance(payload, dict):
+            raise ValueError("message envelope must be an object")
+        channel = payload.get("channel")
+        if not isinstance(channel, str) or not channel:
+            raise ValueError("message channel must be a non-empty string")
+        events = payload.get("events")
+        if not isinstance(events, list) or not events:
+            raise ValueError("message events must be a non-empty list")
+        sequence_num = payload.get("sequence_num")
+        if sequence_num is not None and (
+            not isinstance(sequence_num, int) or isinstance(sequence_num, bool) or sequence_num < 0
+        ):
+            raise ValueError("sequence_num must be a non-negative integer")
+        event_time = _parse_timestamp(payload["timestamp"])
+
+        if channel == "market_trades":
+            return ParsedProtocolMessage(channel, sequence_num, trades=_parse_trades(payload, sequence_num))
+        if channel == "ticker":
+            return ParsedProtocolMessage(channel, sequence_num, tickers=_parse_tickers(payload, event_time))
+        if channel == "status":
+            return ParsedProtocolMessage(channel, sequence_num, statuses=_parse_statuses(payload, event_time))
+        if channel == "heartbeats":
+            if any(not isinstance(event, dict) or "current_time" not in event for event in events):
+                raise ValueError("heartbeat events must contain current_time")
+            for event in events:
+                _parse_timestamp(event["current_time"])
+            return ParsedProtocolMessage(channel, sequence_num, heartbeat=True)
+        return ParsedProtocolMessage(channel, sequence_num, unknown=True)
+    except (InvalidOperation, KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
+        raise ProtocolParseError(f"invalid Coinbase {channel} message: {exc}") from exc

@@ -1548,6 +1548,17 @@
       "websocket_endpoint"
     ]
   },
+  "backend/app/market_stream/coinbase_protocol.py": {
+    "classes": {},
+    "functions": [
+      "_parse_decimal",
+      "_parse_statuses",
+      "_parse_tickers",
+      "_parse_timestamp",
+      "_parse_trades",
+      "parse_coinbase_message"
+    ]
+  },
   "backend/app/market_stream/config.py": {
     "classes": {
       "StreamMarketDataConfig": [
@@ -1557,9 +1568,21 @@
     },
     "functions": []
   },
+  "backend/app/market_stream/connection.py": {
+    "classes": {},
+    "functions": [
+      "build_subscription_messages",
+      "eligible_product_ids",
+      "send_subscription_messages",
+      "shard_products"
+    ]
+  },
   "backend/app/market_stream/models.py": {
     "classes": {
       "ClosedCandle": [
+        "__post_init__"
+      ],
+      "ProductStatusEvent": [
         "__post_init__"
       ],
       "ProductStreamHealth": [

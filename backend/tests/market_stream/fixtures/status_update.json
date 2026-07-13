@@ -4,6 +4,6 @@
   "sequence_num": 107,
   "events": [{
     "type": "update",
-    "products": [{"product_id": "XYZ-USD", "status": "offline", "trading_disabled": true}]
+    "products": [{"id": "XYZ-USD", "status": "offline", "trading_disabled": true}]
   }]
 }

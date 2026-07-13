@@ -280,8 +280,8 @@ when work is partial or a decision changes.
   - [x] Recorded Coinbase protocol fixtures
   - [x] Phase 0 unit tests, lint, import check, symbol registry, architecture docs
 - [ ] Phase 1 - WebSocket supervisor in shadow mode
-  - [ ] Protocol parser and unknown-message handling
-  - [ ] Deterministic connection sharding and subscription pacing
+  - [x] Protocol parser and unknown-message handling
+  - [x] Deterministic connection sharding and subscription pacing
   - [ ] Heartbeat, reconnect/backoff, lifecycle, and Redis health
   - [ ] Trader-role/leader ownership integration; no strategy/execution calls
 - [ ] Phase 2 - Canonical 1m candle builder and rollups
@@ -307,15 +307,14 @@ when work is partial or a decision changes.
   - [ ] Remove stream-owned new-entry pairs from normal REST slices
   - [ ] Preserve REST repair/fallback and rehearse global rollback
 
-**Handoff status (2026-07-12):** Phase 0 is complete on branch
-`prp/coinbase-streaming-market-data`; Phase 1 has not started. The focused Phase 0,
-application-settings, symbol-registry, and import-graph suite passes (44 tests), as do
-flake8, `npx tsc --noEmit`, symbol-registry verification, and `git diff --check`.
-The full backend suite was also started from the final tree, but its terminal session
-dropped the final captured summary after the process exited, so this checkpoint does
-not claim a full-suite result. No stream lifecycle, network connection, strategy call,
-or execution-path integration exists yet; production behavior and REST request volume
-remain unchanged.
+**Handoff status (2026-07-12):** Phase 0 is complete and Phase 1 is in progress on
+branch `prp/coinbase-streaming-market-data`. Phase 1 now has a strict fixture-backed
+Coinbase protocol parser, explicit unknown/malformed handling, online/enabled public
+product filtering, deterministic balanced shards, heartbeat-first chunked subscription
+plans, and paced subscription sending. The socket supervisor, reconnect loop, Redis
+health publisher, and application lifecycle integration have not started. No network
+connection, strategy call, execution-path integration, or REST request-volume change
+exists yet.
 
 ### Phase 0 - Contracts, fixtures, and feature flags
 

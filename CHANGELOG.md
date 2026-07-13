@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - **Streaming market-data groundwork is now available behind disabled, shadow-only safety flags.** Typed trade, ticker, candle, and health contracts plus recorded protocol fixtures establish the testable foundation for moving broad pair evaluation away from per-cycle REST requests without changing live trading behavior.
+- **Coinbase stream messages and subscriptions now have tested, network-free building blocks.** The shadow-stream implementation can strictly parse public trade, ticker, heartbeat, and product-status messages, deterministically balance products across connections, and produce paced heartbeat-first subscription plans without yet opening sockets or changing trading behavior.
 
 ## [v3.34.0] - 2026-07-12
 
