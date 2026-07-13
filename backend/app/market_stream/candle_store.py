@@ -1,6 +1,7 @@
 """Bounded immutable history for closed streaming candles."""
 
 from collections import defaultdict
+from datetime import datetime, timezone
 
 from app.market_stream.models import ClosedCandle, ProductStreamState
 from app.utils.candle_utils import TIMEFRAME_MAP
@@ -21,6 +22,7 @@ class CandleStore:
         self._requirements: dict[tuple[str, str], int] = {}
         self._history: dict[tuple[str, str], list[ClosedCandle]] = defaultdict(list)
         self._gaps: set[tuple[str, str]] = set()
+        self._updated_at: dict[tuple[str, str], datetime] = {}
 
     def set_requirement(self, product_id: str, timeframe: str, lookback: int) -> None:
         if timeframe not in TIMEFRAME_MAP:
@@ -33,12 +35,9 @@ class CandleStore:
         self._requirements[key] = lookback
         self._trim(key)
 
-    def append(self, candle: ClosedCandle) -> bool:
-        if candle.timeframe not in TIMEFRAME_MAP:
-            raise ValueError(f"unsupported candle timeframe: {candle.timeframe}")
-        interval = TIMEFRAME_MAP[candle.timeframe]
-        if candle.start < 0 or candle.start % interval != 0:
-            raise ValueError(f"candle start must be non-negative and aligned to {candle.timeframe}")
+    def append(self, candle: ClosedCandle, *, recorded_at: datetime | None = None) -> bool:
+        self._validate_candle(candle)
+        update_time = self._validated_time(recorded_at)
         key = (candle.product_id, candle.timeframe)
         history = self._history[key]
         if history and candle.start <= history[-1].start:
@@ -48,11 +47,33 @@ class CandleStore:
             raise PublishedCandleConflict(
                 f"closed candle conflicts with published {candle.product_id} {candle.timeframe} history"
             )
-        if history and candle.start != history[-1].start + TIMEFRAME_MAP[candle.timeframe]:
-            self._gaps.add(key)
         history.append(candle)
+        self._updated_at[key] = update_time
         self._trim(key)
         return True
+
+    def replace_history(
+        self,
+        candles: list[ClosedCandle] | tuple[ClosedCandle, ...],
+        *,
+        recorded_at: datetime | None = None,
+    ) -> None:
+        if not candles:
+            raise ValueError("replacement candle history cannot be empty")
+        update_time = self._validated_time(recorded_at)
+        ordered = sorted(candles, key=lambda candle: candle.start)
+        key = (ordered[0].product_id, ordered[0].timeframe)
+        for candle in ordered:
+            self._validate_candle(candle)
+            if (candle.product_id, candle.timeframe) != key:
+                raise ValueError("replacement candles must belong to one product/timeframe")
+        if len({candle.start for candle in ordered}) != len(ordered):
+            raise PublishedCandleConflict("replacement candle history contains duplicate starts")
+
+        capacity = self._requirements.get(key, 1) + self.safety_margin
+        self._history[key] = ordered[-capacity:]
+        self._updated_at[key] = update_time
+        self._refresh_gap(key)
 
     def get_history(
         self,
@@ -68,7 +89,14 @@ class CandleStore:
             return ()
         return tuple(history[-limit:])
 
-    def get_health(self, product_id: str, timeframe: str) -> ProductStreamState:
+    def get_health(
+        self,
+        product_id: str,
+        timeframe: str,
+        *,
+        now: datetime | None = None,
+        stale_after_seconds: float | None = None,
+    ) -> ProductStreamState:
         if timeframe not in TIMEFRAME_MAP:
             return ProductStreamState.UNSUPPORTED
         key = (product_id, timeframe)
@@ -77,10 +105,41 @@ class CandleStore:
         required = self._requirements.get(key, 1)
         if len(self._history.get(key, [])) < required:
             return ProductStreamState.WARMING
+        if stale_after_seconds is not None:
+            if stale_after_seconds <= 0:
+                raise ValueError("stale_after_seconds must be positive")
+            checked_at = self._validated_time(now)
+            if (checked_at - self._updated_at[key]).total_seconds() > stale_after_seconds:
+                return ProductStreamState.STALE
         return ProductStreamState.HEALTHY
+
+    @staticmethod
+    def _validate_candle(candle: ClosedCandle) -> None:
+        if candle.timeframe not in TIMEFRAME_MAP:
+            raise ValueError(f"unsupported candle timeframe: {candle.timeframe}")
+        interval = TIMEFRAME_MAP[candle.timeframe]
+        if candle.start < 0 or candle.start % interval != 0:
+            raise ValueError(f"candle start must be non-negative and aligned to {candle.timeframe}")
+
+    @staticmethod
+    def _validated_time(value: datetime | None) -> datetime:
+        checked = value or datetime.now(timezone.utc)
+        if checked.tzinfo is None or checked.utcoffset() is None:
+            raise ValueError("candle store timestamps must be timezone-aware")
+        return checked
 
     def _trim(self, key: tuple[str, str]) -> None:
         capacity = self._requirements.get(key, 1) + self.safety_margin
         history = self._history.get(key)
         if history is not None and len(history) > capacity:
             del history[:-capacity]
+        self._refresh_gap(key)
+
+    def _refresh_gap(self, key: tuple[str, str]) -> None:
+        history = self._history.get(key, [])
+        interval = TIMEFRAME_MAP[key[1]]
+        has_gap = any(curr.start != prev.start + interval for prev, curr in zip(history, history[1:]))
+        if has_gap:
+            self._gaps.add(key)
+        else:
+            self._gaps.discard(key)

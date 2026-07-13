@@ -91,6 +91,8 @@ class ClosedCandle:
     trade_count: int
 
     def __post_init__(self) -> None:
+        if not isinstance(self.start, int) or isinstance(self.start, bool) or self.start < 0:
+            raise ValueError("candle start must be a non-negative integer")
         if not self.product_id or not self.timeframe:
             raise ValueError("candle product_id and timeframe must be non-empty")
         prices = (self.open, self.high, self.low, self.close)
@@ -100,8 +102,8 @@ class ClosedCandle:
             raise ValueError("candle OHLC values are inconsistent")
         if not self.volume.is_finite() or self.volume < 0:
             raise ValueError("candle volume must be finite and non-negative")
-        if self.trade_count <= 0:
-            raise ValueError("trade_count must be positive for a trade-built candle")
+        if not isinstance(self.trade_count, int) or isinstance(self.trade_count, bool) or self.trade_count < 0:
+            raise ValueError("trade_count cannot be negative")
 
 
 @dataclass(frozen=True)

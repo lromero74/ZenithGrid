@@ -2002,7 +2002,7 @@
       },
       {
         "file": "coinbase_api/public_market_data.py",
-        "purpose": "Public (no-auth) market data endpoints for paper trading and fallback; includes PublicMarketDataClient"
+        "purpose": "Public (no-auth) market data endpoints for paper trading and fallback; includes PublicMarketDataClient. Phase 2 gap repair uses get_candles for bounded ONE_MINUTE backfills; Coinbase REST candles do not expose trade counts, so the repair contract records trade_count=0 as unknown rather than inventing a count."
       }
     ],
     "unified_client": "exchange_clients/coinbase_unified_client.py (CoinbaseClient wrapper coordinating all API modules with CircuitBreaker). v3.26.0 adds get_transaction_summary() calling Coinbase Advanced Trade GET /api/v3/brokerage/transaction_summary for the account fee-tier badge. v3.27.0: limit order methods accept and forward post_only: bool = False to coinbase_api/order_api.py. Moved from app/ root into exchange_clients/ during the package-reorganization refactor."
@@ -2113,8 +2113,12 @@
       "purpose": "Coinbase streaming Phase 2 standalone deterministic one-minute event-time candle builder. OneMinuteCandleBuilder assigns trades to UTC epoch-minute buckets, derives OHLC by event time with numeric trade-ID tie ordering (lexical fallback for non-numeric IDs), sums Decimal volume, bounds per-product trade-ID deduplication, and closes only after the configured lateness deadline. Trades beyond the configured future-skew bound and trades arriving after close are quarantined as reason-coded CandleRepairEvent records in a bounded queue rather than entering or mutating published candles. It is not yet wired to the WebSocket supervisor, strategies, REST reads, checkpoints, or execution."
     },
     {
+      "file": "market_stream/checkpoint.py",
+      "purpose": "Coinbase streaming Phase 2 standalone compact Redis checkpoint store for only the latest closed candle per validated (product, timeframe). CandleCheckpointStore accepts uppercase multi-segment product IDs, requires supported timeframes, and writes strict versioned v1 JSON with aligned integer starts, integer trade counts, and Decimal values serialized as strings. Each key's effective TTL is max(configured minimum, 2 * timeframe seconds), so long-timeframe checkpoints cannot expire before two bars. Loading rejects booleans/type coercion, misalignment, malformed values, and unsupported versions as CheckpointError. It intentionally stores no raw trades or full candle history and is not yet wired to supervisor lifecycle or recovery."
+    },
+    {
       "file": "market_stream/candle_store.py",
-      "purpose": "Coinbase streaming Phase 2 standalone bounded immutable closed-candle history across every shared TIMEFRAME_MAP interval. CandleStore enforces non-negative timeframe-aligned starts, stores an exact shrinkable live lookback requirement per (product, timeframe), rejects requirements whose lookback plus safety margin exceeds the configured hard history cap, and trims immediately to that exact bounded capacity. It makes identical re-appends idempotent, rejects conflicting/reordered published candles, and reports UNSUPPORTED, GAP, WARMING, or HEALTHY from timeframe support, continuity, and retained depth. It is not yet wired to the supervisor, strategy candle reads, REST, persistence/checkpoints, or execution."
+      "purpose": "Coinbase streaming Phase 2 standalone bounded immutable closed-candle history across every shared TIMEFRAME_MAP interval. CandleStore enforces non-negative timeframe-aligned starts, stores an exact shrinkable live lookback requirement per (product, timeframe), rejects requirements whose lookback plus safety margin exceeds the configured hard history cap, and trims immediately to that exact bounded capacity. Append and replace_history validate timezone-aware recorded_at before mutating state; identical re-appends are idempotent, conflicts/reordering are rejected, and replacement validates one duplicate-free series before atomic assignment. Gap state is recomputed from the final retained window after every trim/replacement, so evicted historical gaps do not poison current health. Health reports UNSUPPORTED, GAP, WARMING, STALE, or HEALTHY from timeframe support, continuity, retained depth, and optional timezone-aware update age. It is not yet wired to the supervisor, strategy candle reads, REST serving, checkpoints, or execution."
     },
     {
       "file": "market_stream/coinbase_protocol.py",
@@ -2127,6 +2131,10 @@
     {
       "file": "market_stream/health.py",
       "purpose": "Coinbase streaming Phase 1 in-process health accounting with bounded Redis publication. StreamHealthTracker records message/unknown/parse-failure/reconnect counts, heartbeat/message timestamps, per-shard connection state, and per-product warming/healthy/stale state based on the configured age threshold; snapshots publish as compact JSON to zenith:market-stream:health with a required positive TTL. Observability only; no trading decisions consume it."
+    },
+    {
+      "file": "market_stream/gap_repair.py",
+      "purpose": "Coinbase streaming Phase 2 standalone coordinator-bounded public-REST one-minute gap backfill and atomic store repair. BoundedCandleBackfill caps each request at Coinbase's 300-candle limit, sorts/deduplicates products, rotates its max-requests-per-run selection cursor across calls so deferred products cannot starve, reports deferred products and per-product errors, and limits concurrent requests with one shared semaphore. Responses must stay inside the requested window and have unique, non-negative, one-minute-aligned starts; malformed, duplicate, or misaligned data fails the whole product repair. Valid rows become immutable Decimal ClosedCandle records with trade_count=0 meaning unknown, and repair_gap replaces CandleStore history only after a complete successful fetch/validation. Future supervisor wiring must instantiate one coordinator per trading process (not per bot) and aggregate each shared (product, timeframe) live lookback requirement to the maximum required across all bots before scheduling repair. Not yet scheduled or wired to the supervisor, strategies, REST serving, checkpoints, or execution."
     },
     {
       "file": "market_stream/lifecycle.py",
