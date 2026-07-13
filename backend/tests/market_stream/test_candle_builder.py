@@ -1,0 +1,125 @@
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal
+
+from app.market_stream.candle_builder import OneMinuteCandleBuilder
+from app.market_stream.models import TradeEvent
+
+
+BASE_TIME = datetime(2026, 7, 12, 12, 0, tzinfo=timezone.utc)
+
+
+def _trade(trade_id: str, seconds: float, price: str, size: str = "1") -> TradeEvent:
+    return TradeEvent(
+        product_id="BTC-USD",
+        trade_id=trade_id,
+        price=Decimal(price),
+        size=Decimal(size),
+        side="BUY",
+        event_time=BASE_TIME + timedelta(seconds=seconds),
+        sequence_num=None,
+    )
+
+
+def test_builder_aligns_bucket_to_utc_minute_and_uses_event_order_for_ohlc():
+    builder = OneMinuteCandleBuilder(allowed_lateness_seconds=2)
+
+    builder.ingest_trade(_trade("later", 40, "110", "2"), received_at=BASE_TIME + timedelta(seconds=40))
+    builder.ingest_trade(_trade("first", 10, "90", "1"), received_at=BASE_TIME + timedelta(seconds=41))
+    builder.ingest_trade(_trade("middle", 20, "100", "3"), received_at=BASE_TIME + timedelta(seconds=42))
+    candles = builder.close_ready(now=BASE_TIME + timedelta(seconds=62))
+
+    assert len(candles) == 1
+    candle = candles[0]
+    assert candle.start == int(BASE_TIME.timestamp())
+    assert candle.timeframe == "ONE_MINUTE"
+    assert candle.open == Decimal("90")
+    assert candle.high == Decimal("110")
+    assert candle.low == Decimal("90")
+    assert candle.close == Decimal("110")
+    assert candle.volume == Decimal("6")
+    assert candle.trade_count == 3
+
+
+def test_duplicate_trade_is_suppressed_after_global_dedup_ring_eviction():
+    builder = OneMinuteCandleBuilder(allowed_lateness_seconds=2, dedup_window_size=2)
+
+    for trade in [
+        _trade("one", 1, "100"),
+        _trade("two", 2, "101"),
+        _trade("three", 3, "102"),
+        _trade("one", 1, "100"),
+    ]:
+        builder.ingest_trade(trade, received_at=BASE_TIME + timedelta(seconds=4))
+    candle = builder.close_ready(now=BASE_TIME + timedelta(seconds=62))[0]
+
+    assert candle.trade_count == 3
+    assert candle.volume == Decimal("3")
+    assert builder.duplicate_count == 1
+
+
+def test_bucket_does_not_close_before_allowed_lateness_boundary():
+    builder = OneMinuteCandleBuilder(allowed_lateness_seconds=2)
+    builder.ingest_trade(_trade("one", 1, "100"), received_at=BASE_TIME + timedelta(seconds=1))
+
+    assert builder.close_ready(now=BASE_TIME + timedelta(seconds=61, milliseconds=999)) == ()
+    assert len(builder.close_ready(now=BASE_TIME + timedelta(seconds=62))) == 1
+
+
+def test_trade_after_close_deadline_emits_repair_event_without_mutating_candle():
+    builder = OneMinuteCandleBuilder(allowed_lateness_seconds=2)
+    builder.ingest_trade(_trade("one", 1, "100"), received_at=BASE_TIME + timedelta(seconds=1))
+    original = builder.close_ready(now=BASE_TIME + timedelta(seconds=62))[0]
+
+    result = builder.ingest_trade(
+        _trade("late", 30, "150"),
+        received_at=BASE_TIME + timedelta(seconds=63),
+    )
+
+    assert result.accepted is False
+    assert result.late_after_close is True
+    assert builder.close_ready(now=BASE_TIME + timedelta(seconds=64)) == ()
+    assert original.close == Decimal("100")
+    late_events = builder.drain_repair_events()
+    assert len(late_events) == 1
+    assert late_events[0].trade_id == "late"
+    assert late_events[0].bucket_start == original.start
+    assert late_events[0].reason == "late_after_close"
+    assert builder.drain_repair_events() == ()
+
+
+def test_trade_past_deadline_is_rejected_even_if_close_sweep_was_delayed():
+    builder = OneMinuteCandleBuilder(allowed_lateness_seconds=2)
+
+    result = builder.ingest_trade(
+        _trade("late", 20, "100"),
+        received_at=BASE_TIME + timedelta(seconds=70),
+    )
+
+    assert result.late_after_close is True
+    assert builder.close_ready(now=BASE_TIME + timedelta(seconds=70)) == ()
+
+
+def test_future_dated_trade_is_quarantined_without_creating_open_bucket():
+    builder = OneMinuteCandleBuilder(allowed_lateness_seconds=2, max_future_skew_seconds=5)
+
+    result = builder.ingest_trade(
+        _trade("future", 3600, "100"),
+        received_at=BASE_TIME,
+    )
+
+    assert result.accepted is False
+    assert result.future_skew is True
+    assert builder.close_ready(now=BASE_TIME + timedelta(hours=2)) == ()
+    assert builder.drain_repair_events()[0].reason == "future_skew"
+
+
+def test_equal_timestamp_numeric_trade_ids_use_numeric_order():
+    builder = OneMinuteCandleBuilder(allowed_lateness_seconds=2)
+    timestamp = 10
+
+    builder.ingest_trade(_trade("10", timestamp, "100"), received_at=BASE_TIME + timedelta(seconds=11))
+    builder.ingest_trade(_trade("9", timestamp, "90"), received_at=BASE_TIME + timedelta(seconds=11))
+    candle = builder.close_ready(now=BASE_TIME + timedelta(seconds=62))[0]
+
+    assert candle.open == Decimal("90")
+    assert candle.close == Decimal("100")

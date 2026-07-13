@@ -1,0 +1,158 @@
+"""Deterministic one-minute candles built from Coinbase trade events."""
+
+from collections import defaultdict, deque
+from dataclasses import dataclass, field
+from datetime import datetime
+from decimal import Decimal
+
+from app.market_stream.models import ClosedCandle, TradeEvent
+
+
+ONE_MINUTE_SECONDS = 60
+
+
+@dataclass(frozen=True)
+class TradeIngestResult:
+    accepted: bool
+    duplicate: bool
+    late_after_close: bool
+    future_skew: bool
+    bucket_start: int
+
+
+@dataclass(frozen=True)
+class CandleRepairEvent:
+    product_id: str
+    trade_id: str
+    bucket_start: int
+    received_at: datetime
+    reason: str
+
+
+@dataclass
+class _OpenBucket:
+    product_id: str
+    start: int
+    trades: dict[str, TradeEvent] = field(default_factory=dict)
+
+    def close(self) -> ClosedCandle:
+        ordered = sorted(self.trades.values(), key=_trade_sort_key)
+        return ClosedCandle(
+            product_id=self.product_id,
+            timeframe="ONE_MINUTE",
+            start=self.start,
+            open=ordered[0].price,
+            high=max(trade.price for trade in ordered),
+            low=min(trade.price for trade in ordered),
+            close=ordered[-1].price,
+            volume=sum((trade.size for trade in ordered), start=Decimal("0")),
+            trade_count=len(ordered),
+        )
+
+
+def _trade_sort_key(trade: TradeEvent) -> tuple:
+    try:
+        trade_id_order = (0, int(trade.trade_id))
+    except ValueError:
+        trade_id_order = (1, trade.trade_id)
+    return trade.event_time, trade_id_order
+
+
+class OneMinuteCandleBuilder:
+    def __init__(
+        self,
+        *,
+        allowed_lateness_seconds: float,
+        dedup_window_size: int = 10_000,
+        max_future_skew_seconds: float = 5,
+    ) -> None:
+        if allowed_lateness_seconds < 0:
+            raise ValueError("allowed_lateness_seconds cannot be negative")
+        if dedup_window_size <= 0:
+            raise ValueError("dedup_window_size must be positive")
+        if max_future_skew_seconds < 0:
+            raise ValueError("max_future_skew_seconds cannot be negative")
+        self.allowed_lateness_seconds = allowed_lateness_seconds
+        self.dedup_window_size = dedup_window_size
+        self.max_future_skew_seconds = max_future_skew_seconds
+        self.duplicate_count = 0
+        self.late_after_close_count = 0
+        self._buckets: dict[tuple[str, int], _OpenBucket] = {}
+        self._recent_ids: dict[str, set[str]] = defaultdict(set)
+        self._recent_order: dict[str, deque[str]] = defaultdict(deque)
+        self._last_closed_start: dict[str, int] = {}
+        self._repair_events: deque[CandleRepairEvent] = deque(maxlen=dedup_window_size)
+
+    def ingest_trade(self, trade: TradeEvent, *, received_at: datetime) -> TradeIngestResult:
+        if received_at.tzinfo is None or received_at.utcoffset() is None:
+            raise ValueError("received_at must be timezone-aware")
+        bucket_start = int(trade.event_time.timestamp() // ONE_MINUTE_SECONDS) * ONE_MINUTE_SECONDS
+        key = (trade.product_id, bucket_start)
+        bucket = self._buckets.get(key)
+        if trade.trade_id in self._recent_ids[trade.product_id] or (
+            bucket is not None and trade.trade_id in bucket.trades
+        ):
+            self.duplicate_count += 1
+            return TradeIngestResult(False, True, False, False, bucket_start)
+
+        self._remember_trade_id(trade.product_id, trade.trade_id)
+        if trade.event_time.timestamp() > received_at.timestamp() + self.max_future_skew_seconds:
+            self._repair_events.append(CandleRepairEvent(
+                product_id=trade.product_id,
+                trade_id=trade.trade_id,
+                bucket_start=bucket_start,
+                received_at=received_at,
+                reason="future_skew",
+            ))
+            return TradeIngestResult(False, False, False, True, bucket_start)
+        deadline = bucket_start + ONE_MINUTE_SECONDS + self.allowed_lateness_seconds
+        published = bucket_start <= self._last_closed_start.get(trade.product_id, -1)
+        if published or received_at.timestamp() >= deadline:
+            self.late_after_close_count += 1
+            self._repair_events.append(CandleRepairEvent(
+                product_id=trade.product_id,
+                trade_id=trade.trade_id,
+                bucket_start=bucket_start,
+                received_at=received_at,
+                reason="late_after_close",
+            ))
+            return TradeIngestResult(False, False, True, False, bucket_start)
+
+        if bucket is None:
+            bucket = _OpenBucket(product_id=trade.product_id, start=bucket_start)
+            self._buckets[key] = bucket
+        bucket.trades[trade.trade_id] = trade
+        return TradeIngestResult(True, False, False, False, bucket_start)
+
+    def close_ready(self, *, now: datetime) -> tuple[ClosedCandle, ...]:
+        if now.tzinfo is None or now.utcoffset() is None:
+            raise ValueError("now must be timezone-aware")
+        now_epoch = now.timestamp()
+        ready_keys = sorted(
+            key
+            for key in self._buckets
+            if key[1] + ONE_MINUTE_SECONDS + self.allowed_lateness_seconds <= now_epoch
+        )
+        closed = []
+        for key in ready_keys:
+            bucket = self._buckets.pop(key)
+            candle = bucket.close()
+            closed.append(candle)
+            self._last_closed_start[bucket.product_id] = max(
+                bucket.start,
+                self._last_closed_start.get(bucket.product_id, -1),
+            )
+        return tuple(closed)
+
+    def drain_repair_events(self) -> tuple[CandleRepairEvent, ...]:
+        events = tuple(self._repair_events)
+        self._repair_events.clear()
+        return events
+
+    def _remember_trade_id(self, product_id: str, trade_id: str) -> None:
+        recent_ids = self._recent_ids[product_id]
+        recent_order = self._recent_order[product_id]
+        recent_ids.add(trade_id)
+        recent_order.append(trade_id)
+        while len(recent_order) > self.dedup_window_size:
+            recent_ids.discard(recent_order.popleft())

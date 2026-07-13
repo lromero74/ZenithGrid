@@ -1548,6 +1548,36 @@
       "websocket_endpoint"
     ]
   },
+  "backend/app/market_stream/candle_builder.py": {
+    "classes": {
+      "OneMinuteCandleBuilder": [
+        "__init__",
+        "_remember_trade_id",
+        "close_ready",
+        "drain_repair_events",
+        "ingest_trade"
+      ],
+      "_OpenBucket": [
+        "close"
+      ]
+    },
+    "functions": [
+      "_trade_sort_key"
+    ]
+  },
+  "backend/app/market_stream/candle_store.py": {
+    "classes": {
+      "CandleStore": [
+        "__init__",
+        "_trim",
+        "append",
+        "get_health",
+        "get_history",
+        "set_requirement"
+      ]
+    },
+    "functions": []
+  },
   "backend/app/market_stream/coinbase_protocol.py": {
     "classes": {},
     "functions": [
@@ -1619,6 +1649,12 @@
       ]
     },
     "functions": []
+  },
+  "backend/app/market_stream/rollups.py": {
+    "classes": {},
+    "functions": [
+      "rollup_closed_candles"
+    ]
   },
   "backend/app/market_stream/supervisor.py": {
     "classes": {
