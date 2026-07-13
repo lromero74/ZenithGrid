@@ -9,11 +9,13 @@ def test_protocol_fixtures_are_valid_json_objects():
     fixture_paths = sorted(FIXTURE_DIR.glob("*.json"))
 
     assert {path.name for path in fixture_paths} == {
+        "heartbeat.json",
         "malformed_numeric.json",
         "market_trades_out_of_order_duplicate.json",
         "market_trades_snapshot.json",
         "market_trades_update_multiple.json",
         "status_update.json",
+        "subscriptions.json",
         "ticker_missing_bid_ask.json",
         "ticker_update.json",
         "unknown_channel.json",

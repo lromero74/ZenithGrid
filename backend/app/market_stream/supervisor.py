@@ -10,6 +10,7 @@ from typing import Any
 import websockets
 
 from app.coinbase_api.public_market_data import list_products
+from app.market_stream.acceptance import ACCEPTANCE_TTL_SECONDS, StreamAcceptanceTracker
 from app.market_stream.coinbase_protocol import ProtocolParseError, parse_coinbase_message
 from app.market_stream.config import StreamMarketDataConfig
 from app.market_stream.connection import (
@@ -44,6 +45,7 @@ class CoinbaseStreamSupervisor:
         requirement_loader: StreamRequirementLoader | None = None,
         backfill: BoundedCandleBackfill | None = None,
         parity_service: CandleParityService | None = None,
+        acceptance_tracker: StreamAcceptanceTracker | None = None,
     ) -> None:
         if (requirement_loader is None) != (backfill is None):
             raise ValueError("stream requirement loader and backfill coordinator must be configured together")
@@ -60,10 +62,12 @@ class CoinbaseStreamSupervisor:
         self.requirement_loader = requirement_loader
         self.backfill = backfill
         self.parity_service = parity_service
+        self.acceptance_tracker = acceptance_tracker
         self._requirements: dict[tuple[str, str], int] = {}
         self._repair_failures: dict[tuple[str, str], int] = {}
         self._repair_not_before: dict[tuple[str, str], float] = {}
         self._parity_ticks = 0
+        self._acceptance_ticks = 0
         self.health = StreamHealthTracker(
             stale_after_seconds=config.stale_after_seconds,
             shadow_mode=config.shadow_mode,
@@ -123,6 +127,20 @@ class CoinbaseStreamSupervisor:
                 self.candle_pipeline.get_repair_requirements(now=started_at),
                 checked_at=started_at,
             )
+        if self.acceptance_tracker is not None:
+            acceptance_started_at = datetime.now(timezone.utc)
+            try:
+                await self.acceptance_tracker.restore_snapshot(
+                    self.redis,
+                    self._requirements,
+                    now=acceptance_started_at,
+                )
+            except Exception as exc:
+                logger.warning("Streaming acceptance snapshot restore failed; starting a new window: %s", exc)
+                self.acceptance_tracker.configure_series(
+                    self._requirements,
+                    started_at=acceptance_started_at,
+                )
         shards = shard_products(products, self.config.connection_shards)
         longest_plan = max(
             len(build_subscription_messages(shard, self.config.subscribe_chunk_size))
@@ -272,6 +290,7 @@ class CoinbaseStreamSupervisor:
             logger.info("Streaming candle repair deferred by request budget: series=%s", len(result.deferred))
 
     async def _run_shard(self, shard_id: int, products: tuple[str, ...]) -> None:
+        self.health.register_products(products)
         reconnect_attempt = 0
         messages = build_subscription_messages(products, self.config.subscribe_chunk_size)
         while True:
@@ -284,11 +303,14 @@ class CoinbaseStreamSupervisor:
                         self.config.subscribe_delay_seconds,
                         sleep=self.sleep,
                     )
+                    self.health.record_subscription_requested(shard_id, products)
                     await self.candle_pipeline.begin_observation(
                         products,
                         observed_at=datetime.now(timezone.utc),
                     )
                     async for raw_message in websocket:
+                        raw_size = len(raw_message.encode()) if isinstance(raw_message, str) else len(raw_message)
+                        self.health.record_raw_message(raw_size)
                         try:
                             message = parse_coinbase_message(raw_message)
                         except ProtocolParseError as exc:
@@ -297,7 +319,13 @@ class CoinbaseStreamSupervisor:
                                 logger.warning("Coinbase stream parse failure on shard %s: %s", shard_id, exc)
                             continue
                         received_at = datetime.now(timezone.utc)
-                        self.health.record_message(message, received_at=received_at)
+                        sequence_gaps = self.health.record_message(
+                            message,
+                            received_at=received_at,
+                            shard_id=shard_id,
+                        )
+                        if sequence_gaps:
+                            await self.candle_pipeline.mark_products_gap(sequence_gaps)
                         published = await self.candle_pipeline.process_trades(
                             message.trades,
                             received_at=received_at,
@@ -305,6 +333,8 @@ class CoinbaseStreamSupervisor:
                         )
                         if self.parity_service is not None and published:
                             self.parity_service.enqueue_candles(published)
+                        if self.acceptance_tracker is not None and published:
+                            self.acceptance_tracker.record_candles(published, published_at=received_at)
                         if not message.unknown:
                             reconnect_attempt = 0
             except asyncio.CancelledError:
@@ -339,6 +369,22 @@ class CoinbaseStreamSupervisor:
         interval = max(1.0, min(5.0, self.config.stale_after_seconds / 2))
         ttl_seconds = max(15, self.config.stale_after_seconds * 3)
         while True:
+            checked_at = datetime.now(timezone.utc)
+            if self.acceptance_tracker is not None:
+                try:
+                    degraded = set(self.candle_pipeline.get_repair_requirements(now=checked_at))
+                    self.acceptance_tracker.observe(degraded_series=degraded, now=checked_at)
+                    if self._acceptance_ticks % 4 == 0:
+                        await self.acceptance_tracker.publish(
+                            self.redis,
+                            ttl_seconds=ACCEPTANCE_TTL_SECONDS,
+                            now=checked_at,
+                        )
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:
+                    logger.warning("Coinbase stream acceptance publication failed: %s", exc)
+                self._acceptance_ticks += 1
             try:
                 await self.health.publish(self.redis, ttl_seconds=ttl_seconds)
             except asyncio.CancelledError:

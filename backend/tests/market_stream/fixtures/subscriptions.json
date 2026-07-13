@@ -1,0 +1,10 @@
+{
+  "channel": "subscriptions",
+  "timestamp": "2026-07-12T12:00:00.384260635Z",
+  "sequence_num": 2,
+  "events": [{
+    "subscriptions": {
+      "market_trades": ["BTC-USD", "ETH-USD"]
+    }
+  }]
+}

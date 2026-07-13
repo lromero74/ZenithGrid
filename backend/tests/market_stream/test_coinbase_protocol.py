@@ -101,6 +101,21 @@ def test_heartbeat_message_is_recognized():
     assert result.sequence_num == 108
 
 
+def test_documented_coinbase_go_style_heartbeat_time_is_recognized():
+    result = parse_coinbase_message(_fixture("heartbeat.json"))
+
+    assert result.heartbeat is True
+    assert result.channel == "heartbeats"
+
+
+def test_live_coinbase_subscription_acknowledgement_is_strictly_parsed():
+    result = parse_coinbase_message(_fixture("subscriptions.json"))
+
+    assert result.channel == "subscriptions"
+    assert result.subscriptions == (("market_trades", ("BTC-USD", "ETH-USD")),)
+    assert result.unknown is False
+
+
 @pytest.mark.parametrize(
     "channel,event",
     [
@@ -108,6 +123,7 @@ def test_heartbeat_message_is_recognized():
         ("ticker", {"trades": []}),
         ("status", {"tickers": []}),
         ("heartbeats", None),
+        ("subscriptions", {"subscriptions": {"market_trades": [123]}}),
     ],
 )
 def test_known_channels_reject_wrong_event_shape(channel, event):

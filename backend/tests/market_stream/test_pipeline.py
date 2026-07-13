@@ -649,5 +649,22 @@ async def test_parity_quarantine_blocks_health_and_recovery_preserves_phase_two_
     assert pipeline.store.get_health("BTC-USD", "ONE_MINUTE") is ProductStreamState.GAP
 
 
+@pytest.mark.asyncio
+async def test_sequence_gap_marks_every_required_product_timeframe_for_repair():
+    pipeline = StreamCandlePipeline(redis=AsyncMock(), checkpoint_store=AsyncMock())
+    pipeline.configure_requirements({
+        ("BTC-USD", "ONE_MINUTE"): 1,
+        ("BTC-USD", "FIVE_MINUTE"): 1,
+        ("ETH-USD", "ONE_MINUTE"): 1,
+    })
+
+    marked = await pipeline.mark_products_gap(("BTC-USD",))
+
+    assert marked == 2
+    assert pipeline.store.get_health("BTC-USD", "ONE_MINUTE") is ProductStreamState.GAP
+    assert pipeline.store.get_health("BTC-USD", "FIVE_MINUTE") is ProductStreamState.GAP
+    assert pipeline.store.get_health("ETH-USD", "ONE_MINUTE") is ProductStreamState.WARMING
+
+
 async def _wait_forever(_candle):
     await asyncio.Event().wait()

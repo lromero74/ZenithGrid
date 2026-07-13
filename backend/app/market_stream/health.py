@@ -18,16 +18,28 @@ class StreamHealthTracker:
         self.unknown_messages = 0
         self.parse_failures = 0
         self.reconnects = 0
+        self.bytes_received = 0
+        self.sequence_gaps = 0
+        self.out_of_order_messages = 0
         self.last_message_at: datetime | None = None
         self.last_heartbeat_at: datetime | None = None
         self.registered_products: set[str] = set()
         self.product_last_event_at: dict[str, datetime] = {}
         self.shards: dict[int, dict[str, Any]] = {}
+        self._requested_products: dict[int, set[str]] = {}
+        self._confirmed_products: dict[int, set[str]] = {}
+        self._last_sequence: dict[int, int] = {}
 
     def register_products(self, product_ids: list[str] | tuple[str, ...]) -> None:
         self.registered_products.update(product_ids)
 
-    def record_message(self, message: ParsedProtocolMessage, *, received_at: datetime) -> None:
+    def record_message(
+        self,
+        message: ParsedProtocolMessage,
+        *,
+        received_at: datetime,
+        shard_id: int | None = None,
+    ) -> tuple[str, ...]:
         self.messages_received += 1
         self.last_message_at = received_at
         if message.unknown:
@@ -40,22 +52,74 @@ class StreamHealthTracker:
         }
         for product_id in product_ids:
             self.product_last_event_at[product_id] = received_at
+        sequence_gaps = self._record_sequence(message, shard_id=shard_id)
+        if shard_id is not None and message.channel == "market_trades":
+            requested = self._requested_products.get(shard_id, set())
+            self._confirmed_products.setdefault(shard_id, set()).update(product_ids & requested)
+        if shard_id is not None and message.channel == "subscriptions":
+            requested = self._requested_products.get(shard_id, set())
+            acknowledged = set(dict(message.subscriptions).get("market_trades", ()))
+            self._confirmed_products.setdefault(shard_id, set()).update(acknowledged & requested)
+        return sequence_gaps
+
+    def record_raw_message(self, byte_count: int) -> None:
+        if not isinstance(byte_count, int) or isinstance(byte_count, bool) or byte_count < 0:
+            raise ValueError("stream raw message byte count must be a non-negative integer")
+        self.bytes_received += byte_count
 
     def record_parse_failure(self) -> None:
         self.parse_failures += 1
 
     def record_connected(self, shard_id: int, product_count: int) -> None:
-        state = self.shards.setdefault(shard_id, {"reconnects": 0})
+        state = self.shards.setdefault(shard_id, {"reconnects": 0, "sequence_gaps": 0})
         state.update({"connected": True, "product_count": product_count})
 
     def record_disconnected(self, shard_id: int) -> None:
         state = self.shards.setdefault(shard_id, {"reconnects": 0})
         state["connected"] = False
+        self._requested_products.pop(shard_id, None)
+        self._confirmed_products.pop(shard_id, None)
+        self._last_sequence.pop(shard_id, None)
+
+    def record_subscription_requested(self, shard_id: int, product_ids: tuple[str, ...]) -> None:
+        state = self.shards.get(shard_id)
+        products = set(product_ids)
+        if state is None or state.get("connected") is not True:
+            raise ValueError("stream shard must be connected before subscription is recorded")
+        if not products or products - self.registered_products:
+            raise ValueError("stream subscription products must be registered")
+        if len(products) != state.get("product_count"):
+            raise ValueError("stream subscription coverage does not match the shard plan")
+        self._requested_products[shard_id] = products
+        self._confirmed_products[shard_id] = set()
 
     def record_reconnect(self, shard_id: int) -> None:
         self.reconnects += 1
-        state = self.shards.setdefault(shard_id, {"connected": False, "product_count": 0, "reconnects": 0})
+        state = self.shards.setdefault(
+            shard_id,
+            {"connected": False, "product_count": 0, "reconnects": 0, "sequence_gaps": 0},
+        )
         state["reconnects"] += 1
+
+    def _record_sequence(
+        self,
+        message: ParsedProtocolMessage,
+        *,
+        shard_id: int | None,
+    ) -> tuple[str, ...]:
+        if shard_id is None or message.sequence_num is None:
+            return ()
+        previous = self._last_sequence.get(shard_id)
+        if previous is not None and message.sequence_num <= previous:
+            self.out_of_order_messages += 1
+            return ()
+        gaps = ()
+        if previous is not None and message.sequence_num > previous + 1:
+            self.sequence_gaps += 1
+            self.shards[shard_id]["sequence_gaps"] += 1
+            gaps = tuple(sorted(self._requested_products.get(shard_id, set())))
+        self._last_sequence[shard_id] = message.sequence_num
+        return gaps
 
     def snapshot(self, *, now: datetime | None = None) -> dict[str, Any]:
         checked_at = now or datetime.now(timezone.utc)
@@ -70,6 +134,16 @@ class StreamHealthTracker:
                 "last_event_at": last_event_at.isoformat(),
                 "age_seconds": round(age, 3),
             }
+        requested_products = set().union(*self._requested_products.values()) if self._requested_products else set()
+        active_products = set().union(*self._confirmed_products.values()) if self._confirmed_products else set()
+        intended_count = len(self.registered_products)
+        requested_count = len(requested_products & self.registered_products)
+        active_count = len(active_products & self.registered_products)
+        request_coverage_pct = round((requested_count / intended_count) * 100, 6) if intended_count else None
+        coverage_pct = round((active_count / intended_count) * 100, 6) if intended_count else None
+        alerts = []
+        if intended_count and active_count != intended_count:
+            alerts.append("subscription_coverage_incomplete")
         return {
             "shadow_mode": self.shadow_mode,
             "checked_at": checked_at.isoformat(),
@@ -77,10 +151,21 @@ class StreamHealthTracker:
             "unknown_messages": self.unknown_messages,
             "parse_failures": self.parse_failures,
             "reconnects": self.reconnects,
+            "bytes_received": self.bytes_received,
+            "sequence_gaps": self.sequence_gaps,
+            "out_of_order_messages": self.out_of_order_messages,
             "last_message_at": self.last_message_at.isoformat() if self.last_message_at else None,
             "last_heartbeat_at": self.last_heartbeat_at.isoformat() if self.last_heartbeat_at else None,
             "products": products,
             "shards": {str(shard_id): dict(state) for shard_id, state in sorted(self.shards.items())},
+            "subscription": {
+                "intended_products": intended_count,
+                "requested_products": requested_count,
+                "active_products": active_count,
+                "request_coverage_pct": request_coverage_pct,
+                "coverage_pct": coverage_pct,
+            },
+            "alerts": alerts,
         }
 
     async def publish(self, redis: Any, *, ttl_seconds: int) -> None:

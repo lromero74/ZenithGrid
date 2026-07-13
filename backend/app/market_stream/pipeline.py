@@ -104,6 +104,17 @@ class StreamCandlePipeline:
                     continue
                 self.store.set_parity_quarantine(product_id, timeframe, quarantined)
 
+    async def mark_products_gap(self, product_ids: Iterable[str]) -> int:
+        products = set(product_ids)
+        marked = 0
+        async with self._mutation_lock:
+            for product_id, timeframe in self._requirements:
+                if product_id not in products:
+                    continue
+                self.store.mark_gap(product_id, timeframe)
+                marked += 1
+        return marked
+
     def get_repair_requirements(
         self,
         *,

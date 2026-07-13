@@ -28,6 +28,7 @@ async def test_enabled_lifecycle_starts_and_stores_supervisor():
     config = MagicMock(parity_sample_size=12)
     with (
         patch("app.market_stream.lifecycle.StreamMarketDataConfig.from_settings", return_value=config),
+        patch("app.market_stream.lifecycle.StreamAcceptanceTracker") as acceptance_class,
         patch("app.market_stream.lifecycle.CandleParityService") as parity_class,
         patch("app.market_stream.lifecycle.CoinbaseStreamSupervisor", return_value=supervisor) as supervisor_class,
     ):
@@ -41,6 +42,7 @@ async def test_enabled_lifecycle_starts_and_stores_supervisor():
     assert repair_backfill.max_requests_per_run == 10
     assert parity_backfill.request_permit.__self__ is repair_backfill.request_permit.__self__
     assert supervisor_class.call_args.kwargs["parity_service"] is parity_class.return_value
+    assert supervisor_class.call_args.kwargs["acceptance_tracker"] is acceptance_class.return_value
     supervisor.start.assert_awaited_once_with()
     assert app.state.market_stream_supervisor is supervisor
 
@@ -55,6 +57,7 @@ async def test_zero_parity_budget_disables_parity_without_disabling_stream_inges
 
     with (
         patch("app.market_stream.lifecycle.StreamMarketDataConfig.from_settings", return_value=config),
+        patch("app.market_stream.lifecycle.StreamAcceptanceTracker"),
         patch("app.market_stream.lifecycle.CandleParityService") as parity_class,
         patch("app.market_stream.lifecycle.CoinbaseStreamSupervisor", return_value=supervisor) as supervisor_class,
     ):

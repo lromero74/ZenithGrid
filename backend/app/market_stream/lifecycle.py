@@ -3,6 +3,7 @@
 import socket
 from typing import Any
 
+from app.market_stream.acceptance import StreamAcceptanceTracker
 from app.market_stream.config import StreamMarketDataConfig
 from app.market_stream.gap_repair import BoundedCandleBackfill
 from app.market_stream.parity import CandleParityService
@@ -40,12 +41,16 @@ async def start_market_stream(app: Any, settings: Any, redis: Any) -> bool:
         if config.parity_sample_size > 0
         else None
     )
+    acceptance_tracker = StreamAcceptanceTracker(
+        allowed_lateness_seconds=config.allowed_lateness_seconds,
+    )
     supervisor = CoinbaseStreamSupervisor(
         config,
         redis=redis,
         requirement_loader=StreamRequirementLoader(),
         backfill=repair,
         parity_service=parity_service,
+        acceptance_tracker=acceptance_tracker,
     )
     try:
         started = await supervisor.start()

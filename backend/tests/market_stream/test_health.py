@@ -10,6 +10,7 @@ from app.market_stream.health import StreamHealthTracker
 
 
 FIXTURE_DIR = Path(__file__).parent / "fixtures"
+BASE_TIME = datetime(2026, 7, 12, 12, 0, tzinfo=timezone.utc)
 
 
 def test_health_snapshot_tracks_messages_products_and_staleness():
@@ -51,6 +52,119 @@ def test_registered_product_is_warming_until_first_event():
 
     assert snapshot["products"]["BTC-USD"] == {"state": "warming", "last_event_at": None, "age_seconds": None}
     assert snapshot["products"]["ETH-USD"]["state"] == "warming"
+
+
+def test_subscription_coverage_and_raw_bandwidth_are_visible_and_disconnect_safe():
+    tracker = StreamHealthTracker(stale_after_seconds=10, shadow_mode=True)
+    tracker.register_products(["BTC-USD", "ETH-USD"])
+    tracker.record_connected(shard_id=0, product_count=1)
+    tracker.record_subscription_requested(shard_id=0, product_ids=("BTC-USD",))
+    tracker.record_raw_message(512)
+
+    requested = tracker.snapshot()
+    acknowledgement = parse_coinbase_message((FIXTURE_DIR / "subscriptions.json").read_text())
+    tracker.record_message(acknowledgement, received_at=datetime.now(timezone.utc), shard_id=0)
+    confirmed = tracker.snapshot()
+    tracker.record_disconnected(shard_id=0)
+    disconnected = tracker.snapshot()
+
+    assert requested["bytes_received"] == 512
+    assert requested["subscription"] == {
+        "intended_products": 2,
+        "requested_products": 1,
+        "active_products": 0,
+        "request_coverage_pct": 50.0,
+        "coverage_pct": 0.0,
+    }
+    assert confirmed["subscription"] == {
+        "intended_products": 2,
+        "requested_products": 1,
+        "active_products": 1,
+        "request_coverage_pct": 50.0,
+        "coverage_pct": 50.0,
+    }
+    assert confirmed["alerts"] == ["subscription_coverage_incomplete"]
+    assert disconnected["subscription"]["active_products"] == 0
+
+
+def test_health_rejects_negative_raw_message_size():
+    tracker = StreamHealthTracker(stale_after_seconds=10, shadow_mode=True)
+
+    with pytest.raises(ValueError, match="byte count"):
+        tracker.record_raw_message(-1)
+
+
+def test_forward_sequence_gap_is_reported_and_out_of_order_does_not_move_high_water_mark():
+    tracker = StreamHealthTracker(stale_after_seconds=10, shadow_mode=True)
+    tracker.register_products(["BTC-USD"])
+    tracker.record_connected(shard_id=0, product_count=1)
+    tracker.record_subscription_requested(shard_id=0, product_ids=("BTC-USD",))
+    first = parse_coinbase_message((FIXTURE_DIR / "market_trades_snapshot.json").read_text())
+    gap_payload = json.loads((FIXTURE_DIR / "market_trades_update_multiple.json").read_text())
+    gap_payload["sequence_num"] = 103
+    gap = parse_coinbase_message(json.dumps(gap_payload))
+    out_of_order_payload = dict(gap_payload)
+    out_of_order_payload["sequence_num"] = 102
+    out_of_order = parse_coinbase_message(json.dumps(out_of_order_payload))
+
+    assert tracker.record_message(first, received_at=BASE_TIME, shard_id=0) == ()
+    assert tracker.record_message(gap, received_at=BASE_TIME, shard_id=0) == ("BTC-USD",)
+    assert tracker.record_message(out_of_order, received_at=BASE_TIME, shard_id=0) == ()
+    snapshot = tracker.snapshot(now=BASE_TIME)
+
+    assert snapshot["sequence_gaps"] == 1
+    assert snapshot["out_of_order_messages"] == 1
+    assert snapshot["shards"]["0"]["sequence_gaps"] == 1
+
+
+def test_connection_global_control_message_advances_sequence_without_false_product_gap():
+    tracker = StreamHealthTracker(stale_after_seconds=10, shadow_mode=True)
+    tracker.register_products(["BTC-USD", "ETH-USD"])
+    tracker.record_connected(shard_id=0, product_count=2)
+    tracker.record_subscription_requested(shard_id=0, product_ids=("BTC-USD", "ETH-USD"))
+    first_payload = json.loads((FIXTURE_DIR / "market_trades_snapshot.json").read_text())
+    first_payload["sequence_num"] = 0
+    control = {
+        "channel": "subscriptions",
+        "timestamp": "2026-07-12T12:00:00Z",
+        "sequence_num": 1,
+        "events": [{"subscriptions": {"market_trades": ["BTC-USD", "ETH-USD"]}}],
+    }
+    update_payload = json.loads((FIXTURE_DIR / "market_trades_update_multiple.json").read_text())
+    update_payload["sequence_num"] = 2
+
+    tracker.record_message(parse_coinbase_message(json.dumps(first_payload)), received_at=BASE_TIME, shard_id=0)
+    tracker.record_message(parse_coinbase_message(json.dumps(control)), received_at=BASE_TIME, shard_id=0)
+    gaps = tracker.record_message(
+        parse_coinbase_message(json.dumps(update_payload)),
+        received_at=BASE_TIME,
+        shard_id=0,
+    )
+
+    assert gaps == ()
+    assert tracker.snapshot(now=BASE_TIME)["sequence_gaps"] == 0
+
+
+def test_disconnect_resets_sequence_high_water_mark_for_new_connection():
+    tracker = StreamHealthTracker(stale_after_seconds=10, shadow_mode=True)
+    tracker.register_products(["BTC-USD"])
+    tracker.record_connected(shard_id=0, product_count=1)
+    tracker.record_subscription_requested(shard_id=0, product_ids=("BTC-USD",))
+    first_payload = json.loads((FIXTURE_DIR / "market_trades_snapshot.json").read_text())
+    tracker.record_message(parse_coinbase_message(json.dumps(first_payload)), received_at=BASE_TIME, shard_id=0)
+    tracker.record_disconnected(shard_id=0)
+    tracker.record_connected(shard_id=0, product_count=1)
+    tracker.record_subscription_requested(shard_id=0, product_ids=("BTC-USD",))
+    first_payload["sequence_num"] = 500
+
+    gaps = tracker.record_message(
+        parse_coinbase_message(json.dumps(first_payload)),
+        received_at=BASE_TIME,
+        shard_id=0,
+    )
+
+    assert gaps == ()
+    assert tracker.snapshot(now=BASE_TIME)["sequence_gaps"] == 0
 
 
 @pytest.mark.asyncio
