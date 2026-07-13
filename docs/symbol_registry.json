@@ -1581,6 +1581,7 @@
         "get_history",
         "mark_gap",
         "replace_history",
+        "set_parity_quarantine",
         "set_requirement",
         "set_retention"
       ]
@@ -1685,6 +1686,32 @@
     },
     "functions": []
   },
+  "backend/app/market_stream/parity.py": {
+    "classes": {
+      "CandleParityService": [
+        "__init__",
+        "_candle_key",
+        "_ensure_series",
+        "_load_reference",
+        "_mark_completed",
+        "_record_result",
+        "_requeue",
+        "capacity_exhausted",
+        "drain_quarantine_transitions",
+        "enqueue_candles",
+        "is_quarantined",
+        "pending_count",
+        "publish",
+        "restore_snapshot",
+        "run_ready",
+        "snapshot"
+      ]
+    },
+    "functions": [
+      "_within_tolerance",
+      "compare_candles"
+    ]
+  },
   "backend/app/market_stream/pipeline.py": {
     "classes": {
       "StreamCandlePipeline": [
@@ -1694,6 +1721,7 @@
         "_rollup_ready_candles",
         "_save_checkpoint",
         "apply_backfill",
+        "apply_parity_quarantine",
         "begin_observation",
         "configure_requirements",
         "get_repair_fences",
@@ -1715,6 +1743,16 @@
     },
     "functions": []
   },
+  "backend/app/market_stream/rest_budget.py": {
+    "classes": {
+      "StreamRestRequestBudget": [
+        "__init__",
+        "reserve_request",
+        "snapshot"
+      ]
+    },
+    "functions": []
+  },
   "backend/app/market_stream/rollups.py": {
     "classes": {},
     "functions": [
@@ -1730,6 +1768,7 @@
         "_publish_health",
         "_repair_candles",
         "_run",
+        "_run_parity",
         "_run_shard",
         "_update_repair_backoff",
         "start",

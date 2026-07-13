@@ -25,14 +25,43 @@ async def test_enabled_lifecycle_starts_and_stores_supervisor():
     supervisor = MagicMock()
     supervisor.start = AsyncMock(return_value=True)
 
+    config = MagicMock(parity_sample_size=12)
     with (
-        patch("app.market_stream.lifecycle.StreamMarketDataConfig.from_settings", return_value=MagicMock()),
-        patch("app.market_stream.lifecycle.CoinbaseStreamSupervisor", return_value=supervisor),
+        patch("app.market_stream.lifecycle.StreamMarketDataConfig.from_settings", return_value=config),
+        patch("app.market_stream.lifecycle.CandleParityService") as parity_class,
+        patch("app.market_stream.lifecycle.CoinbaseStreamSupervisor", return_value=supervisor) as supervisor_class,
     ):
         assert await start_market_stream(app, settings, AsyncMock()) is True
 
+    assert parity_class.call_args.kwargs["max_requests_per_minute"] == 10
+    parity_backfill = parity_class.call_args.kwargs["reference_backfill"]
+    repair_backfill = supervisor_class.call_args.kwargs["backfill"]
+    assert parity_backfill.request_owner == "parity"
+    assert repair_backfill.request_owner == "repair"
+    assert repair_backfill.max_requests_per_run == 10
+    assert parity_backfill.request_permit.__self__ is repair_backfill.request_permit.__self__
+    assert supervisor_class.call_args.kwargs["parity_service"] is parity_class.return_value
     supervisor.start.assert_awaited_once_with()
     assert app.state.market_stream_supervisor is supervisor
+
+
+@pytest.mark.asyncio
+async def test_zero_parity_budget_disables_parity_without_disabling_stream_ingestion():
+    app = SimpleNamespace(state=SimpleNamespace())
+    settings = MagicMock(stream_market_data_enabled=True)
+    config = MagicMock(parity_sample_size=0)
+    supervisor = MagicMock()
+    supervisor.start = AsyncMock(return_value=True)
+
+    with (
+        patch("app.market_stream.lifecycle.StreamMarketDataConfig.from_settings", return_value=config),
+        patch("app.market_stream.lifecycle.CandleParityService") as parity_class,
+        patch("app.market_stream.lifecycle.CoinbaseStreamSupervisor", return_value=supervisor) as supervisor_class,
+    ):
+        assert await start_market_stream(app, settings, AsyncMock()) is True
+
+    parity_class.assert_not_called()
+    assert supervisor_class.call_args.kwargs["parity_service"] is None
 
 
 @pytest.mark.asyncio

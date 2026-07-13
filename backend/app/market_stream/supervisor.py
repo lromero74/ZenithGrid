@@ -20,6 +20,7 @@ from app.market_stream.connection import (
 )
 from app.market_stream.health import StreamHealthTracker
 from app.market_stream.gap_repair import BoundedCandleBackfill
+from app.market_stream.parity import CandleParityService
 from app.market_stream.pipeline import StreamCandlePipeline
 from app.market_stream.requirements import StreamRequirementLoader
 
@@ -42,6 +43,7 @@ class CoinbaseStreamSupervisor:
         candle_pipeline: StreamCandlePipeline | None = None,
         requirement_loader: StreamRequirementLoader | None = None,
         backfill: BoundedCandleBackfill | None = None,
+        parity_service: CandleParityService | None = None,
     ) -> None:
         if (requirement_loader is None) != (backfill is None):
             raise ValueError("stream requirement loader and backfill coordinator must be configured together")
@@ -57,9 +59,11 @@ class CoinbaseStreamSupervisor:
         )
         self.requirement_loader = requirement_loader
         self.backfill = backfill
+        self.parity_service = parity_service
         self._requirements: dict[tuple[str, str], int] = {}
         self._repair_failures: dict[tuple[str, str], int] = {}
         self._repair_not_before: dict[tuple[str, str], float] = {}
+        self._parity_ticks = 0
         self.health = StreamHealthTracker(
             stale_after_seconds=config.stale_after_seconds,
             shadow_mode=config.shadow_mode,
@@ -83,6 +87,24 @@ class CoinbaseStreamSupervisor:
             self._requirements = self.candle_pipeline.configure_requirements(requirements)
             required_products = {product_id for product_id, _timeframe in self._requirements}
             products = tuple(product_id for product_id in products if product_id in required_products)
+        if self.parity_service is not None:
+            transitions = tuple(
+                (product_id, timeframe, True)
+                for product_id, timeframe in self._requirements
+            )
+            try:
+                await self.parity_service.restore_snapshot(self.redis)
+            except Exception as exc:
+                logger.warning("Streaming candle parity snapshot restore failed; retaining fail-closed state: %s", exc)
+            transitions += self.parity_service.drain_quarantine_transitions()
+            if self.parity_service.capacity_exhausted is True:
+                transitions += tuple(
+                    (product_id, timeframe, True)
+                    for product_id, timeframe in self._requirements
+                )
+            await self.candle_pipeline.apply_parity_quarantine(
+                transitions,
+            )
         self.health.register_products(products)
         started_at = datetime.now(timezone.utc)
         await self.candle_pipeline.restore(products, started_at=started_at)
@@ -149,6 +171,8 @@ class CoinbaseStreamSupervisor:
             tasks.create_task(self._publish_health())
             if self.backfill is not None:
                 tasks.create_task(self._repair_candles())
+            if self.parity_service is not None:
+                tasks.create_task(self._run_parity())
 
     async def _repair_candles(self) -> None:
         while True:
@@ -213,6 +237,33 @@ class CoinbaseStreamSupervisor:
             )
             self._repair_not_before[key] = checked_at.timestamp() + delay
 
+    async def _run_parity(self) -> None:
+        while True:
+            try:
+                await self.parity_service.run_ready()
+                transitions = self.parity_service.drain_quarantine_transitions()
+                if self.parity_service.capacity_exhausted is True:
+                    transitions += tuple(
+                        (product_id, timeframe, True)
+                        for product_id, timeframe in self._requirements
+                    )
+                await self.candle_pipeline.apply_parity_quarantine(
+                    transitions,
+                )
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                logger.warning("Streaming candle parity iteration failed: %s", exc)
+            if self._parity_ticks % 12 == 0:
+                try:
+                    await self.parity_service.publish(self.redis, ttl_seconds=180)
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:
+                    logger.warning("Streaming candle parity publish failed: %s", exc)
+            self._parity_ticks += 1
+            await self.sleep(5)
+
     @staticmethod
     def _log_repair_result(result: Any) -> None:
         if result.errors:
@@ -247,11 +298,13 @@ class CoinbaseStreamSupervisor:
                             continue
                         received_at = datetime.now(timezone.utc)
                         self.health.record_message(message, received_at=received_at)
-                        await self.candle_pipeline.process_trades(
+                        published = await self.candle_pipeline.process_trades(
                             message.trades,
                             received_at=received_at,
                             product_ids=products,
                         )
+                        if self.parity_service is not None and published:
+                            self.parity_service.enqueue_candles(published)
                         if not message.unknown:
                             reconnect_attempt = 0
             except asyncio.CancelledError:

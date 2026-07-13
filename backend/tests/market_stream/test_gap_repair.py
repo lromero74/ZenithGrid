@@ -171,6 +171,28 @@ async def test_requirement_backfill_budgets_complete_paginated_series_and_rotate
 
 
 @pytest.mark.asyncio
+async def test_paginated_backfill_reserves_shared_budget_for_every_public_request():
+    permit = AsyncMock()
+
+    async def fetch(_product_id, start, end, _granularity):
+        return [_rest_candle(value) for value in range(start, end, 3600)]
+
+    service = BoundedCandleBackfill(
+        fetch_candles=fetch,
+        max_concurrency=2,
+        max_requests_per_run=2,
+        request_permit=permit,
+        request_owner="repair",
+    )
+
+    result = await service.backfill_requirements({("BTC-USD", "FOUR_HOUR"): 100}, end=1_440_000)
+
+    assert result.request_count == 2
+    assert permit.await_count == 2
+    assert all(call.args == ("repair",) for call in permit.await_args_list)
+
+
+@pytest.mark.asyncio
 async def test_hierarchical_weekly_requirements_fit_one_global_repair_budget():
     intervals = {"ONE_MINUTE": 60, "ONE_DAY": 86_400}
 

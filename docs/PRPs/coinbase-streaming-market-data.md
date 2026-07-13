@@ -294,8 +294,8 @@ when work is partial or a decision changes.
   - [x] Supervisor checkpoint restore and runtime candle/checkpoint publication wiring
   - [x] Maximum shared-lookback reconciliation and supervisor startup REST repair
 - [ ] Phase 3 - Bounded REST parity service
-  - [ ] Sampling budget and publication-lag handling
-  - [ ] OHLCV tolerances, divergence quarantine, rolling metrics
+  - [x] Sampling budget and publication-lag handling
+  - [x] OHLCV tolerances, divergence quarantine, rolling metrics
   - [ ] Seven-day production shadow-ingestion acceptance run
 - [ ] Phase 4 - Bot subscription index and shadow evaluator
   - [ ] Incremental/reconciled bot subscription index
@@ -313,7 +313,8 @@ when work is partial or a decision changes.
   - [ ] Preserve REST repair/fallback and rehearse global rollback
 
 **Handoff status (2026-07-12):** Phases 0-2 are complete on branch
-`prp/coinbase-streaming-market-data`; Phase 3 is next. One leader-owned shadow pipeline now
+`prp/coinbase-streaming-market-data`; Phase 3 code is implemented but its production
+acceptance window remains pending. One leader-owned shadow pipeline now
 loads the standing requirements of every active Coinbase/Coinbase-paper bot, applies the
 same listed/stable/category rules as the REST scanner, restores exact-account open-position
 pairs, and max-merges public `(product, timeframe)` lookbacks across bots and accounts. The
@@ -330,7 +331,7 @@ request was in flight. Reconnect/startup partial buckets are quarantined and onl
 series whose close was genuinely missed. Late events conservatively degrade every dependent
 series for authoritative repair.
 
-One supervisor-owned coordinator caps each repair run at 20 requests with concurrency two,
+One supervisor-owned coordinator caps each repair run at its reserved 10 requests with concurrency two,
 rotates deferred series, retries errors or incomplete depth with exponential per-series
 backoff, and also backs off successful but unchanged thin-market responses. Repair-loop
 failures cannot terminate WebSocket ingestion. Compact Redis checkpoints remain bounded and
@@ -339,6 +340,28 @@ strategy evaluation, signals, orders, extra normal-monitor REST traffic, or fair
 reduction exists yet. Standing requirements are intentionally loaded once at startup in
 Phase 2; Phase 4 must implement incremental updates plus periodic DB reconciliation before
 the stream evaluator can own decisions.
+
+Phase 3 code now queues only the latest closed candle for each public product/timeframe,
+preserves stable round-robin order, and spends at most `STREAM_PARITY_SAMPLE_SIZE` public
+REST requests per UTC minute (20 by default), subject to the stricter shared 20/minute
+repair-plus-parity budget. The shared budget reserves 10 requests/minute for repair and 10
+for parity by default, releases its lock while an owner waits, and spaces background
+requests by at least one second so neither background owner can starve the other and normal
+monitor calls retain the public request lane. Sampling waits five seconds after close; a
+missing REST candle through 30 seconds is classified as publication lag and retried, while
+a later absence is a parity failure. Three consecutive missing/divergent references
+quarantine the public series in the authoritative CandleStore health overlay and three
+consecutive matches recover it without clearing unrelated gap/stale state. New or
+restored-unproven series remain fail-closed until those three matches. Parity quarantine is
+independent from Phase 2 gap repair, so it cannot create a REST repair loop. Validated and
+explicitly quarantined states restore from Redis across restart; missing, expired, or
+malformed snapshots retain the startup fail-closed state. Compact rolling metrics are
+capped at 5,000 series and publish to Redis once per minute. Protected-capacity exhaustion
+fails closed, retains untracked samples for retry, and safely evicts recovered series when
+capacity becomes available instead of latching permanently. The entire parity task is
+exception-contained. The seven-day
+production shadow-ingestion acceptance run is not complete, so Phase 3 remains unchecked
+and no stream evaluator/canary may be enabled.
 
 ### Phase 0 - Contracts, fixtures, and feature flags
 
@@ -482,6 +505,25 @@ While still shadow-only:
 - publish rolling parity metrics by product/timeframe;
 - quarantine products with persistent divergence;
 - bound REST sampling globally so parity checks cannot recreate throttling.
+
+Implemented comparison policy:
+
+- price fields match when the absolute difference is at most the greater of `1e-8` and
+  `1e-6 * max(abs(stream), abs(REST))`;
+- volume matches when the absolute difference is at most the greater of `1e-8` and
+  `1e-3 * max(abs(stream), abs(REST))`;
+- product, timeframe, and UTC bucket start must match exactly; REST trade counts are not
+  compared because the public candle response does not provide an authoritative count;
+- every unproven series starts fail-closed; three consecutive matches validate it, three
+  consecutive missing/divergent samples explicitly quarantine a validated series, and
+  three later matches recover it; lag and transport errors do not alter the streak;
+- the parity sampler and repair coordinator share one process-level budget capped at 20
+  combined requests/minute with one-second spacing and default 10/minute owner sublimits,
+  then also pass through the public client's existing five-request/second reservation
+  guard;
+- parity-only quarantine never enters Phase 2 REST repair requirements, so divergence does
+  not manufacture repair traffic; bounded state exhaustion retains pending work and
+  recovers without reopening unknown or evicted series.
 
 Acceptance before Phase 4:
 

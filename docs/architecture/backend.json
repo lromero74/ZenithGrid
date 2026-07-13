@@ -2123,7 +2123,7 @@
     },
     {
       "file": "market_stream/candle_store.py",
-      "purpose": "Coinbase streaming Phase 2 bounded immutable closed-candle history across every shared TIMEFRAME_MAP interval. CandleStore separately tracks live lookback requirements and source retention, caps capacity at max(requirement, retention) plus safety margin, enforces aligned starts and atomic timestamp-validated mutation, and rejects conflicts/reordering. mark_gap forces GAP after discontinuity; only validated atomic replace_history clears it and recomputes continuity from retained repair. Health reports UNSUPPORTED/GAP/WARMING/STALE/HEALTHY. The runtime stores ONE_MINUTE sources plus required rollups; strategy REST reads and execution remain unchanged."
+      "purpose": "Coinbase streaming Phase 2 bounded immutable closed-candle history across every shared TIMEFRAME_MAP interval. CandleStore separately tracks requirements/source retention and caps capacity at max(requirement, retention)+margin with aligned atomic mutation. Phase 2 continuity/forced-gap state and Phase 3 parity quarantine are independent GAP overlays: replace_history clears only the repairable Phase 2 forced gap and recomputes continuity, while set_parity_quarantine must explicitly clear parity state after recovery. Thus a parity transition cannot erase a real disconnect/history gap. Strategy REST reads and execution remain unchanged."
     },
     {
       "file": "market_stream/coinbase_protocol.py",
@@ -2139,23 +2139,31 @@
     },
     {
       "file": "market_stream/gap_repair.py",
-      "purpose": "Coinbase streaming Phase 2 coordinator-bounded public REST recovery for generalized (product, timeframe) requirements. BoundedCandleBackfill plans direct or synthetic-source pages, caps every Coinbase request at 300 candles, accounts for multi-page series against one rotating per-run request budget, limits all pages through one semaphore, and reports completed/deferred/error series without starvation. It strictly validates range, alignment, duplicates, and Decimal candles (REST trade_count=0 means unknown), rolls synthetic sources into UTC-aligned targets, and returns histories for atomic pipeline replacement. One coordinator is supervisor-owned per trading process."
+      "purpose": "Coinbase streaming Phase 2 coordinator-bounded public REST recovery for generalized requirements. BoundedCandleBackfill plans direct/synthetic pages, caps Coinbase requests at 300 candles, rotates a per-run request budget, limits page concurrency, strictly validates results, and returns histories for atomic replacement. Every actual page optionally reserves from the shared StreamRestRequestBudget as owner=repair; parity uses the same class with owner=parity, so local concurrency cannot bypass the combined process rate/spacing limit."
     },
     {
       "file": "market_stream/lifecycle.py",
-      "purpose": "Leader-owned Coinbase shadow-stream lifecycle seam. start_market_stream is feature-gated, refuses fedora.local, and constructs one supervisor with one StreamRequirementLoader and one BoundedCandleBackfill coordinator for the trading process; partial startup is cleaned up. Normal stop cancels/clears state, while lease loss remains immediate fail-closed process termination. Streaming remains shadow-only and does not feed strategy decisions or execution."
+      "purpose": "Leader-owned Coinbase shadow-stream lifecycle seam. start_market_stream is feature-gated, refuses fedora.local, and constructs one process-wide StreamRestRequestBudget with a 20/minute shared cap, default 10/minute repair and 10/minute parity owner sublimits, and 1-second spacing; distinct repair/parity coordinators share its permit. Partial startup is cleaned up, normal stop cancels state, and lease loss remains immediate fail-closed termination. Streaming/parity remain shadow-only and do not feed strategy decisions or execution."
     },
     {
       "file": "market_stream/models.py",
       "purpose": "Coinbase streaming typed internal contracts: ProductStreamState health states plus immutable TradeEvent, TickerEvent, ProductStatusEvent, ClosedCandle, and ProductStreamHealth records. Trade/ticker/status/candle records validate non-empty identifiers, finite positive prices/sizes, timezone-aware event timestamps, trade side/sequence constraints, ordered bid/ask values, finite non-negative candle volume and trade count, and internally consistent OHLC bounds. Health records likewise require a product identifier, timezone-aware optional event time, and non-negative optional sequence. The shadow supervisor/pipeline/checkpoint path consumes TradeEvent and ClosedCandle; strategies, REST serving, and execution do not."
     },
     {
+      "file": "market_stream/parity.py",
+      "purpose": "Phase 3 shadow-candle parity observer. CandleParityService keeps a bounded fair latest-per-series queue; after 5 seconds it samples public REST under local/shared budgets with 30-second publication grace and exact price max(1e-8,1e-6 relative)/volume max(1e-8,1e-3 relative) tolerances. Redis persists rolling metrics, validated/quarantine state, eviction counters, and totals. Unknown series are fail-closed until three consecutive MATCH results validate/recover them; three DIVERGED/MISSING quarantine. State caps at 5,000 series: only non-quarantined/non-pending series are safely evicted. If no safe eviction exists, capacity exhaustion quarantines all configured series and retains/requeues the untracked sample; later safe eviction clears global exhaustion and restores only individually validated, non-quarantined series. Parity GAP overlays store health but is excluded from Phase 2 REST repair and cannot clear real continuity gaps. No trading/REST-serving/execution gate consumes it."
+    },
+    {
       "file": "market_stream/pipeline.py",
-      "purpose": "Phase 2 shadow-only StreamCandlePipeline owned once per supervisor. configure_requirements applies max-across-bot lookbacks and constructs a hierarchical source graph: ordinary targets derive from retained ONE_MINUTE history while long synthetic horizons reuse bounded ONE_DAY intermediates. Serialized mutation preserves observation/disconnect quarantine and product-scoped closure; late events conservatively degrade dependent series while expired partial buckets mark only target boundaries actually missed. Startup restores all required-timeframe checkpoints, and apply_backfill uses a pre-fetch tail fence while atomically merging repair so REST cannot overwrite a candle published in flight. Healthy closed sources recursively generate only complete UTC-aligned required rollups; repaired and live source/rollup checkpoints persist through bounded timed writes. Strategies, REST serving, and execution still do not consume this store."
+      "purpose": "Phase 2 shadow-only StreamCandlePipeline owned once per supervisor. It configures max-across-bot hierarchical requirements, serializes observation/disconnect quarantine and closure, restores checkpoints, applies tail-fenced atomic repair, publishes complete rollups, and persists bounded checkpoints. Phase 3 parity transitions overlay configured CandleStore health, but get_repair_requirements explicitly excludes parity quarantine when selecting WARMING/STALE/GAP recovery so parity-only divergence cannot trigger REST repair; independent Phase 2 gaps still repair normally. Strategies, REST serving, and execution do not consume this store."
     },
     {
       "file": "market_stream/requirements.py",
       "purpose": "Process-level StreamRequirementLoader for standing candle requirements of active Coinbase and Coinbase-backed paper bots. In one DB session it selects active bots on active CEX accounts, scopes open positions by the exact (bot_id, account_id) tuples, filters configured pairs to the public universe plus stable/category policy, always preserves eligible open-position pairs for exit management, builds requirements through services.candle_requirements, and merges each shared (product, timeframe) to the maximum lookback across bots."
+    },
+    {
+      "file": "market_stream/rest_budget.py",
+      "purpose": "Process-wide low-rate permit coordinator shared by stream repair and parity REST consumers. Defaults enforce 20 requests per monotonic minute total, 10 repair and 10 parity owner sublimits, and at least 1 second between all requests. StreamRestRequestBudget uses a lock only to inspect/reserve counters, releases it before sleeping for spacing/window rollover so one waiting owner cannot block the other, then retries atomically. Snapshot exposes global/per-owner limits and counters."
     },
     {
       "file": "market_stream/rollups.py",
@@ -2163,7 +2171,7 @@
     },
     {
       "file": "market_stream/supervisor.py",
-      "purpose": "Coinbase streaming shadow-only WebSocket supervisor. Loads max-merged standing requirements before narrowing the public universe, configures one pipeline, restores required checkpoints, performs coordinator-bounded startup REST recovery, then starts deterministic shards. Alongside shard/health tasks, a fully exception-contained periodic repair loop selects WARMING/STALE/GAP or under-depth required series, captures publication tail fences, applies bounded generalized recovery, rotates deferred work, and uses per-series exponential retry delays capped at one hour for errors, incomplete depth, and successful-but-unchanged thin markets. Shard observation quarantine/cross-shard closure isolation remain enforced. Runtime produces required rollups/checkpoints but does not feed strategy, REST-serving, or execution paths."
+      "purpose": "Coinbase streaming shadow-only WebSocket supervisor. Before startup restore it overlays fail-closed parity GAP on every configured series; valid Redis state selectively restores validated/quarantined transitions, while Redis loss or malformed snapshots retain the fail-closed baseline. Published candles enter parity's fair queue; evaluation runs every 5 seconds and Redis publication every 60 seconds (180-second TTL). Capacity exhaustion overlays all configured series; retained/retried samples can later create a safe eviction, clear exhaustion, and recover only validated non-quarantined series. Repair/parity share the 20/minute process budget with 10/10 sublimits. Neither streamed candles nor parity state feed strategy, REST serving, or execution."
     },
     {
       "file": "constants.py",

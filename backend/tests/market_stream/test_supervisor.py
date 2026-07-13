@@ -148,6 +148,86 @@ async def test_supervisor_restores_and_forwards_messages_to_single_candle_pipeli
 
 
 @pytest.mark.asyncio
+async def test_supervisor_enqueues_every_published_candle_for_shared_parity_service():
+    trade = (FIXTURE_DIR / "market_trades_snapshot.json").read_text()
+    socket = BlockingSocket([trade])
+    pipeline = AsyncMock()
+    published = (MagicMock(), MagicMock())
+    pipeline.process_trades.return_value = published
+    parity = MagicMock()
+    parity.run_ready = AsyncMock(return_value=())
+    parity.publish = AsyncMock()
+    parity.restore_snapshot = AsyncMock(return_value=0)
+    parity.drain_quarantine_transitions.return_value = ()
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True, subscribe_delay_seconds=0.125),
+        redis=AsyncMock(),
+        product_loader=AsyncMock(return_value=[
+            {"product_id": "BTC-USD", "status": "online", "trading_disabled": False},
+        ]),
+        connect=lambda _endpoint: SocketContext(socket),
+        candle_pipeline=pipeline,
+        parity_service=parity,
+    )
+
+    await supervisor.start()
+    for _ in range(100):
+        if parity.enqueue_candles.call_count:
+            break
+        await asyncio.sleep(0.01)
+    await supervisor.stop()
+
+    parity.enqueue_candles.assert_called_once_with(published)
+
+
+@pytest.mark.asyncio
+async def test_parity_loop_contains_failures_and_publishes_bounded_metrics():
+    parity = AsyncMock()
+    parity.run_ready.side_effect = RuntimeError("temporary parity failure")
+    parity.drain_quarantine_transitions = MagicMock(return_value=())
+    sleep = AsyncMock(side_effect=asyncio.CancelledError)
+    pipeline = MagicMock()
+    pipeline.apply_parity_quarantine = AsyncMock()
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True),
+        redis=AsyncMock(),
+        candle_pipeline=pipeline,
+        parity_service=parity,
+        sleep=sleep,
+    )
+
+    with pytest.raises(asyncio.CancelledError):
+        await supervisor._run_parity()
+
+    parity.run_ready.assert_awaited_once()
+    parity.publish.assert_awaited_once_with(supervisor.redis, ttl_seconds=180)
+    sleep.assert_awaited_once_with(5)
+
+
+@pytest.mark.asyncio
+async def test_parity_loop_applies_quarantine_transitions_to_pipeline_health():
+    transition = (("BTC-USD", "ONE_MINUTE", True),)
+    parity = AsyncMock()
+    parity.run_ready.return_value = ()
+    parity.drain_quarantine_transitions = MagicMock(return_value=transition)
+    pipeline = MagicMock()
+    pipeline.apply_parity_quarantine = AsyncMock()
+    sleep = AsyncMock(side_effect=asyncio.CancelledError)
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True),
+        redis=AsyncMock(),
+        candle_pipeline=pipeline,
+        parity_service=parity,
+        sleep=sleep,
+    )
+
+    with pytest.raises(asyncio.CancelledError):
+        await supervisor._run_parity()
+
+    pipeline.apply_parity_quarantine.assert_awaited_once_with(transition)
+
+
+@pytest.mark.asyncio
 async def test_supervisor_uses_one_requirement_loader_and_repair_coordinator():
     socket = BlockingSocket([])
     pipeline = AsyncMock()
@@ -188,6 +268,42 @@ async def test_supervisor_uses_one_requirement_loader_and_repair_coordinator():
     assert backfill.backfill_requirements.await_args.args == (requirements,)
     pipeline.apply_backfill.assert_awaited_once()
     assert all("ETH-USD" not in message for message in socket.sent)
+
+
+@pytest.mark.asyncio
+async def test_supervisor_keeps_required_series_fail_closed_when_parity_restore_fails():
+    socket = BlockingSocket([])
+    requirements = {("BTC-USD", "ONE_MINUTE"): 2}
+    pipeline = AsyncMock()
+    pipeline.configure_requirements = MagicMock(return_value=requirements)
+    pipeline.get_repair_requirements = MagicMock(return_value={})
+    pipeline.get_repair_fences = MagicMock(return_value={})
+    requirement_loader = AsyncMock()
+    requirement_loader.load_requirements.return_value = requirements
+    backfill = AsyncMock()
+    backfill.backfill_requirements.return_value = RequirementBackfillResult(
+        completed={}, deferred=tuple(requirements), errors={}, request_count=0,
+    )
+    parity = MagicMock()
+    parity.restore_snapshot = AsyncMock(side_effect=ConnectionError("redis unavailable"))
+    parity.drain_quarantine_transitions.return_value = ()
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True, subscribe_delay_seconds=0.125),
+        redis=AsyncMock(),
+        product_loader=AsyncMock(return_value=[
+            {"product_id": "BTC-USD", "status": "online", "trading_disabled": False},
+        ]),
+        connect=lambda _endpoint: SocketContext(socket),
+        candle_pipeline=pipeline,
+        requirement_loader=requirement_loader,
+        backfill=backfill,
+        parity_service=parity,
+    )
+
+    assert await supervisor.start() is True
+    await supervisor.stop()
+
+    pipeline.apply_parity_quarantine.assert_awaited_once_with((("BTC-USD", "ONE_MINUTE", True),))
 
 
 @pytest.mark.asyncio
