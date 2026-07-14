@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.36.1] - 2026-07-14
+
+### Fixed
+- **Idle stream subscription invalidation channels no longer reconnect every five seconds on Redis 8.** The listener now uses bounded nonblocking polls, preserving immediate cross-process reconciliation while retaining the periodic database fallback and retrying genuine Redis failures.
+
 ## [v3.36.0] - 2026-07-14
 
 ### Added
