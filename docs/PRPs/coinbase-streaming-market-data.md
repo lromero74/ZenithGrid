@@ -360,6 +360,17 @@ failure. `v3.36.2` caps suppression diagnostics at that existing storage boundar
 not change readiness, strategy decisions, or execution ownership. Evidence collection must
 restart after the corrective deploy and the durable failed work has replayed without errors.
 
+The `v3.36.2` evaluator/resource run then showed every selected history repair failing while
+1,325 retained series remained warming and 408 were degraded. A bounded production diagnostic
+confirmed Coinbase returns up to 301 rows for a 300-candle request, including a candle whose
+start equals the requested end. The loader incorrectly treated that API boundary behavior as
+out-of-window; paginated histories would also duplicate each inclusive page end. `v3.36.3`
+validates every response against its own inclusive page window, discards only the exact
+page-end candle, and still rejects any candle before the page start or after the page end. It
+does not increase the shared 20-request/minute ceiling, concurrency, request count, or REST
+monitor breadth. Acceptance evidence restarts after the corrective deploy and is not credited
+until retained histories warm and repair errors remain clear.
+
 Phase 4 now also has an unwired Redis state foundation for shadow evaluation. It keeps one
 route hash plus one expiry index per exact `account_id`, caps each account at 5,000 routes,
 uses Redis server time for 30-second fencing leases, resumes an ambiguous claim retry only

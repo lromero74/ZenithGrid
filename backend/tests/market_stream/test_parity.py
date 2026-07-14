@@ -57,14 +57,24 @@ def test_compare_candles_rejects_wrong_bucket_even_when_values_match():
 
 @pytest.mark.asyncio
 async def test_default_reference_loader_fetches_the_exact_closed_rest_bucket():
-    fetch = AsyncMock(return_value=[{
-        "start": "60",
-        "open": "100",
-        "high": "100",
-        "low": "100",
-        "close": "100",
-        "volume": "10",
-    }])
+    fetch = AsyncMock(return_value=[
+        {
+            "start": "60",
+            "open": "100",
+            "high": "100",
+            "low": "100",
+            "close": "100",
+            "volume": "10",
+        },
+        {
+            "start": "120",
+            "open": "200",
+            "high": "200",
+            "low": "200",
+            "close": "200",
+            "volume": "20",
+        },
+    ])
     service = CandleParityService(
         reference_backfill=BoundedCandleBackfill(
             fetch_candles=fetch,
