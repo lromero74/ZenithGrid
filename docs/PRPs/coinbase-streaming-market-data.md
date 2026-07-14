@@ -353,6 +353,13 @@ channel as a connection failure. `v3.36.1` changes that listener to one-second
 acceptance evidence must start after the `v3.36.1` restart so this correction is included in
 the continuous evidence cohort.
 
+The first evaluator-enabled production close on `v3.36.1` exposed a second fail-closed
+edge case: combining readiness reasons across many required timeframes could exceed the
+500-character result contract, converting a normal cold-history suppression into a retried
+failure. `v3.36.2` caps suppression diagnostics at that existing storage boundary. It does
+not change readiness, strategy decisions, or execution ownership. Evidence collection must
+restart after the corrective deploy and the durable failed work has replayed without errors.
+
 Phase 4 now also has an unwired Redis state foundation for shadow evaluation. It keeps one
 route hash plus one expiry index per exact `account_id`, caps each account at 5,000 routes,
 uses Redis server time for 30-second fencing leases, resumes an ambiguous claim retry only

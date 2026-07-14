@@ -18,7 +18,7 @@ from app.market_stream.decision_comparison import (
     strategy_signal_names,
 )
 from app.market_stream.evaluation_scheduler import ShadowEvaluationWork
-from app.market_stream.shadow_state import ShadowEvaluationResult
+from app.market_stream.shadow_state import MAX_SHADOW_RESULT_REASON_LENGTH, ShadowEvaluationResult
 from app.models import Account, Bot, Position, Trade
 from app.monitor.pair_filters import get_cached_available_trading_products
 from app.services.candle_requirements import build_bot_candle_requirements
@@ -353,6 +353,6 @@ class ShadowStrategyEvaluator:
             candle_start=work.trigger_start,
             status="suppressed",
             action="skip",
-            reason=reason,
+            reason=reason[:MAX_SHADOW_RESULT_REASON_LENGTH],
             evaluated_at=datetime.now(timezone.utc),
         )
