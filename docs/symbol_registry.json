@@ -1897,6 +1897,24 @@
       "rollup_closed_candles"
     ]
   },
+  "backend/app/market_stream/shadow_evaluator.py": {
+    "classes": {
+      "ShadowStrategyEvaluator": [
+        "__call__",
+        "__init__",
+        "_analyze",
+        "_candle_mapping",
+        "_current_suppression",
+        "_load_positions",
+        "_load_scope",
+        "_position_projection",
+        "_signal_summary",
+        "_suppressed",
+        "_uses_external_indicators"
+      ]
+    },
+    "functions": []
+  },
   "backend/app/market_stream/shadow_state.py": {
     "classes": {
       "ShadowClaim": [
@@ -1917,10 +1935,12 @@
         "__init__",
         "claim_route",
         "commit_result",
+        "load_previous_indicators",
         "release_claim"
       ]
     },
     "functions": [
+      "_validate_indicator_state",
       "shadow_state_keys"
     ]
   },
@@ -2143,7 +2163,8 @@
   "backend/app/monitor/pair_filters.py": {
     "classes": {},
     "functions": [
-      "get_available_trading_products"
+      "get_available_trading_products",
+      "get_cached_available_trading_products"
     ]
   },
   "backend/app/monitor/pair_processor.py": {

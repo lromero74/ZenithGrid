@@ -13,6 +13,8 @@ import pytest_asyncio
 from redis.asyncio import Redis
 
 from app.market_stream.shadow_state import (
+    DEFAULT_MAX_ROUTES,
+    MAX_INDICATOR_STATE_BYTES,
     ShadowClaim,
     ShadowEvaluationResult,
     ShadowRoute,
@@ -20,22 +22,35 @@ from app.market_stream.shadow_state import (
     ShadowStateCapacityError,
     ShadowStateStore,
 )
+from app.utils.candle_utils import TIMEFRAME_MAP
 
 
 START = 1_783_857_600
 NOW = datetime(2026, 7, 13, 12, 1, tzinfo=timezone.utc)
 
 
-def _route(*, account_id: int = 10, bot_id: int = 7, product_id: str = "BTC-USD") -> ShadowRoute:
+def _route(
+    *,
+    account_id: int = 10,
+    bot_id: int = 7,
+    category_user_id: int = 100,
+    product_id: str = "BTC-USD",
+) -> ShadowRoute:
     return ShadowRoute(
         account_id=account_id,
         bot_id=bot_id,
+        category_user_id=category_user_id,
         product_id=product_id,
         timeframe="ONE_MINUTE",
     )
 
 
-def _result(route: ShadowRoute, *, candle_start: int = START) -> ShadowEvaluationResult:
+def _result(
+    route: ShadowRoute,
+    *,
+    candle_start: int = START,
+    indicators: dict | None = None,
+) -> ShadowEvaluationResult:
     return ShadowEvaluationResult(
         route=route,
         candle_start=candle_start,
@@ -43,6 +58,7 @@ def _result(route: ShadowRoute, *, candle_start: int = START) -> ShadowEvaluatio
         action="hold",
         reason="conditions_not_met",
         evaluated_at=NOW,
+        indicators=indicators,
     )
 
 
@@ -126,6 +142,7 @@ async def test_commit_is_token_bound_and_payload_repeats_account_scope():
     assert json.loads(commit_args[7]) == {
         "account_id": 10,
         "bot_id": 7,
+        "category_user_id": 100,
         "product_id": "BTC-USD",
         "timeframe": "ONE_MINUTE",
         "candle_start": START,
@@ -134,6 +151,64 @@ async def test_commit_is_token_bound_and_payload_repeats_account_scope():
         "reason": "conditions_not_met",
         "evaluated_at": NOW.isoformat(),
     }
+
+
+@pytest.mark.asyncio
+async def test_previous_indicators_load_from_only_the_exact_account_route():
+    redis = AsyncMock()
+    stored = json.loads(_result(
+        _route(account_id=10),
+        indicators={"ONE_MINUTE_RSI": 29.5},
+    ).payload())
+    redis.hget.return_value = json.dumps({"indicator_payload": json.dumps({
+        "account_id": 10,
+        "bot_id": 7,
+        "category_user_id": 100,
+        "product_id": "BTC-USD",
+        "timeframe": "ONE_MINUTE",
+        "indicators": stored["indicators"],
+    })})
+    store = ShadowStateStore(redis)
+
+    indicators = await store.load_previous_indicators(_route(account_id=10))
+
+    assert indicators == {"ONE_MINUTE_RSI": 29.5}
+    assert redis.hget.await_args.args == (
+        "zenith:market-stream:shadow:{account:10}:state",
+        _route(account_id=10).route_field,
+    )
+
+
+@pytest.mark.asyncio
+async def test_previous_indicators_fail_closed_for_malformed_or_cross_scope_payload():
+    redis = AsyncMock()
+    store = ShadowStateStore(redis)
+    redis.hget.side_effect = [
+        "not-json",
+        json.dumps({"indicator_payload": json.dumps({
+            "account_id": 20,
+            "bot_id": 7,
+            "category_user_id": 100,
+            "product_id": "BTC-USD",
+            "timeframe": "ONE_MINUTE",
+            "indicators": {"ONE_MINUTE_RSI": 20},
+        })}),
+    ]
+
+    with pytest.raises(ValueError, match="malformed"):
+        await store.load_previous_indicators(_route(account_id=10))
+    with pytest.raises(ValueError, match="scope"):
+        await store.load_previous_indicators(_route(account_id=10))
+
+
+@pytest.mark.asyncio
+async def test_category_user_change_uses_a_distinct_prior_indicator_route():
+    redis = AsyncMock()
+    redis.hget.return_value = None
+    store = ShadowStateStore(redis)
+
+    assert await store.load_previous_indicators(_route(category_user_id=200)) is None
+    assert redis.hget.await_args.args[1] != _route(category_user_id=100).route_field
 
 
 @pytest.mark.asyncio
@@ -155,6 +230,8 @@ async def test_release_only_targets_matching_route_and_token():
         {"account_id": 10.0},
         {"bot_id": False},
         {"bot_id": 7.0},
+        {"category_user_id": False},
+        {"category_user_id": 100.0},
     ],
 )
 def test_route_rejects_noncanonical_identity_types(values):
@@ -168,6 +245,35 @@ def test_route_accepts_multi_segment_product_and_result_rejects_mismatched_claim
 
     with pytest.raises(ValueError, match="aligned"):
         _result(route, candle_start=1)
+
+
+@pytest.mark.parametrize(
+    "indicators,match",
+    [
+        ({"RSI": math.nan}, "finite JSON"),
+        ({"": 20}, "string-keyed"),
+        ({"RSI": "x" * 40_000}, "memory bound"),
+    ],
+)
+def test_result_rejects_invalid_or_unbounded_indicator_state(indicators, match):
+    with pytest.raises(ValueError, match=match):
+        _result(_route(), indicators=indicators)
+
+
+def test_result_defensively_snapshots_indicator_state_after_validation():
+    indicators = {"ONE_MINUTE_RSI": 20, "metadata": {"synthetic": False}}
+    result = _result(_route(), indicators=indicators)
+
+    indicators["ONE_MINUTE_RSI"] = math.nan
+    indicators["metadata"]["synthetic"] = True
+
+    assert result.indicators == {"ONE_MINUTE_RSI": 20, "metadata": {"synthetic": False}}
+
+
+def test_global_route_capacity_reserves_twelve_mib_beyond_indicator_payloads():
+    indicator_budget = DEFAULT_MAX_ROUTES * MAX_INDICATOR_STATE_BYTES
+
+    assert indicator_budget <= 20 * 1024 * 1024
 
 
 @pytest.mark.parametrize("candle_start,token", [(True, "token"), (START, ""), (START, 7)])
@@ -288,6 +394,72 @@ async def test_real_redis_preserves_watermark_after_payload_expiry(real_redis):
     assert await store.claim_route(route, START - 60) is None
     assert await store.claim_route(route, START) is None
     assert await store.claim_route(route, START + 60) is not None
+
+
+@pytest.mark.asyncio
+async def test_real_redis_restores_prior_indicators_across_store_restart(real_redis):
+    route = _route()
+    first_store = ShadowStateStore(real_redis)
+    claim = await first_store.claim_route(route, START)
+    assert await first_store.commit_result(
+        claim,
+        _result(route, indicators={"ONE_MINUTE_RSI": 29.5, "ONE_HOUR_MACD": None}),
+    ) is True
+
+    restarted_store = ShadowStateStore(real_redis)
+
+    assert await restarted_store.load_previous_indicators(route) == {
+        "ONE_MINUTE_RSI": 29.5,
+        "ONE_HOUR_MACD": None,
+    }
+
+
+@pytest.mark.asyncio
+async def test_real_redis_suppression_does_not_erase_prior_indicators(real_redis):
+    route = _route()
+    store = ShadowStateStore(real_redis)
+    first_claim = await store.claim_route(route, START)
+    assert await store.commit_result(
+        first_claim,
+        _result(route, indicators={"ONE_MINUTE_RSI": 29.5}),
+    ) is True
+    suppressed_claim = await store.claim_route(route, START + 60)
+    suppressed = ShadowEvaluationResult(
+        route=route,
+        candle_start=START + 60,
+        status="suppressed",
+        action="skip",
+        reason="temporary stream gap",
+        evaluated_at=NOW,
+    )
+    assert await store.commit_result(suppressed_claim, suppressed) is True
+
+    assert await ShadowStateStore(real_redis).load_previous_indicators(route) == {
+        "ONE_MINUTE_RSI": 29.5,
+    }
+
+
+@pytest.mark.asyncio
+async def test_real_redis_monthly_prior_outlives_short_result_payload_ttl(real_redis):
+    interval = TIMEFRAME_MAP["ONE_MONTH"]
+    start = (START // interval) * interval
+    route = ShadowRoute(
+        account_id=10,
+        bot_id=7,
+        category_user_id=100,
+        product_id="BTC-USD",
+        timeframe="ONE_MONTH",
+    )
+    store = ShadowStateStore(real_redis, result_ttl_seconds=1)
+    claim = await store.claim_route(route, start)
+    assert await store.commit_result(
+        claim,
+        _result(route, candle_start=start, indicators={"ONE_MONTH_RSI": 29.5}),
+    ) is True
+    await asyncio.sleep(1.1)
+    assert await store.claim_route(route, start + interval) is not None
+
+    assert await store.load_previous_indicators(route) == {"ONE_MONTH_RSI": 29.5}
 
 
 @pytest.mark.asyncio

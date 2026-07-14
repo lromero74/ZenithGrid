@@ -16,6 +16,7 @@ DEFAULT_PENDING_LEASE_SECONDS = 30
 DEFAULT_RESULT_TTL_SECONDS = 48 * 60 * 60
 DEFAULT_ROUTE_RETENTION_SECONDS = 2 * max(TIMEFRAME_MAP.values())
 DEFAULT_MAX_ROUTES = 5_000
+MAX_INDICATOR_STATE_BYTES = 4_096
 
 
 _CLAIM_SCRIPT = """
@@ -39,6 +40,7 @@ end
 
 local result_empty = state.result_payload == nil and state.result_expires_ms == nil
 local result_full = type(state.result_payload) == 'string' and type(state.result_expires_ms) == 'number'
+local indicator_valid = state.indicator_payload == nil or type(state.indicator_payload) == 'string'
 local pending_empty = state.pending_start == nil and state.pending_token == nil and state.pending_deadline_ms == nil
 local pending_full = type(state.pending_start) == 'number'
     and type(state.pending_token) == 'string'
@@ -46,6 +48,7 @@ local pending_full = type(state.pending_start) == 'number'
 if (state.watermark_start ~= nil and type(state.watermark_start) ~= 'number')
     or (state.route_expires_ms ~= nil and type(state.route_expires_ms) ~= 'number')
     or (not result_empty and not result_full)
+    or not indicator_valid
     or (not pending_empty and not pending_full) then
     return -2
 end
@@ -116,10 +119,14 @@ local pending_full = type(state.pending_start) == 'number'
     and type(state.pending_deadline_ms) == 'number'
 local result_empty = state.result_payload == nil and state.result_expires_ms == nil
 local result_full = type(state.result_payload) == 'string' and type(state.result_expires_ms) == 'number'
+local indicator_valid = state.indicator_payload == nil or type(state.indicator_payload) == 'string'
 if (not pending_empty and not pending_full)
     or (state.watermark_start ~= nil and type(state.watermark_start) ~= 'number')
     or (state.route_expires_ms ~= nil and type(state.route_expires_ms) ~= 'number')
     or (not result_empty and not result_full) then
+    return -1
+end
+if not indicator_valid then
     return -1
 end
 if pending_empty then
@@ -133,7 +140,22 @@ if state.pending_token ~= ARGV[2]
     return 0
 end
 state.watermark_start = tonumber(ARGV[3])
-state.result_payload = ARGV[4]
+local result_ok, result = pcall(cjson.decode, ARGV[4])
+if not result_ok or type(result) ~= 'table' then
+    return -1
+end
+if result.indicators ~= nil then
+    state.indicator_payload = cjson.encode({
+        account_id = result.account_id,
+        bot_id = result.bot_id,
+        category_user_id = result.category_user_id,
+        product_id = result.product_id,
+        timeframe = result.timeframe,
+        indicators = result.indicators,
+    })
+    result.indicators = nil
+end
+state.result_payload = cjson.encode(result)
 state.result_expires_ms = now_ms + tonumber(ARGV[5])
 state.route_expires_ms = now_ms + tonumber(ARGV[6])
 state.pending_start = nil
@@ -164,10 +186,14 @@ local pending_full = type(state.pending_start) == 'number'
     and type(state.pending_deadline_ms) == 'number'
 local result_empty = state.result_payload == nil and state.result_expires_ms == nil
 local result_full = type(state.result_payload) == 'string' and type(state.result_expires_ms) == 'number'
+local indicator_valid = state.indicator_payload == nil or type(state.indicator_payload) == 'string'
 if (not pending_empty and not pending_full)
     or (state.watermark_start ~= nil and type(state.watermark_start) ~= 'number')
     or (state.route_expires_ms ~= nil and type(state.route_expires_ms) ~= 'number')
     or (not result_empty and not result_full) then
+    return -1
+end
+if not indicator_valid then
     return -1
 end
 if pending_empty then
@@ -218,19 +244,34 @@ class ShadowStatePendingError(RuntimeError):
         super().__init__(f"shadow route is pending for {self.retry_after_seconds:.3f}s")
 
 
+def _validate_indicator_state(indicators: dict[str, Any] | None) -> dict[str, Any] | None:
+    if indicators is None:
+        return None
+    if not isinstance(indicators, dict) or any(not isinstance(key, str) or not key for key in indicators):
+        raise ValueError("shadow indicator state must be a string-keyed object")
+    try:
+        encoded = json.dumps(indicators, separators=(",", ":"), allow_nan=False)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("shadow indicator state must be finite JSON") from exc
+    if len(encoded.encode("utf-8")) > MAX_INDICATOR_STATE_BYTES:
+        raise ValueError("shadow indicator state exceeds its memory bound")
+    return json.loads(encoded)
+
+
 @dataclass(frozen=True)
 class ShadowRoute:
     account_id: int
     bot_id: int
+    category_user_id: int
     product_id: str
     timeframe: str
 
     def __post_init__(self) -> None:
-        identities = (self.account_id, self.bot_id)
+        identities = (self.account_id, self.bot_id, self.category_user_id)
         if any(not isinstance(value, int) or isinstance(value, bool) for value in identities):
             raise ValueError("shadow route account and bot identities must be integers")
-        if self.account_id <= 0 or self.bot_id <= 0:
-            raise ValueError("shadow route requires positive account and bot identities")
+        if self.account_id <= 0 or self.bot_id <= 0 or self.category_user_id <= 0:
+            raise ValueError("shadow route requires positive account, bot, and category-user identities")
         if not is_valid_product_id(self.product_id):
             raise ValueError("shadow route product is invalid")
         if self.timeframe not in TIMEFRAME_MAP:
@@ -238,7 +279,10 @@ class ShadowRoute:
 
     @property
     def route_field(self) -> str:
-        return f"bot:{self.bot_id}:product:{self.product_id}:timeframe:{self.timeframe}"
+        return (
+            f"bot:{self.bot_id}:user:{self.category_user_id}:"
+            f"product:{self.product_id}:timeframe:{self.timeframe}"
+        )
 
 
 @dataclass(frozen=True)
@@ -266,6 +310,8 @@ class ShadowEvaluationResult:
     action: str
     reason: str
     evaluated_at: datetime
+    indicators: dict[str, Any] | None = None
+    strategy_signals: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if not isinstance(self.candle_start, int) or isinstance(self.candle_start, bool):
@@ -280,11 +326,20 @@ class ShadowEvaluationResult:
             raise ValueError("shadow result reason is invalid")
         if self.evaluated_at.tzinfo is None or self.evaluated_at.utcoffset() is None:
             raise ValueError("shadow result timestamp must be timezone-aware")
+        object.__setattr__(self, "indicators", _validate_indicator_state(self.indicators))
+        allowed_signals = {"base_order", "safety_order", "take_profit"}
+        if (
+            not isinstance(self.strategy_signals, tuple)
+            or len(set(self.strategy_signals)) != len(self.strategy_signals)
+            or any(signal not in allowed_signals for signal in self.strategy_signals)
+        ):
+            raise ValueError("shadow strategy signals are invalid")
 
     def payload(self) -> str:
-        return json.dumps({
+        payload = {
             "account_id": self.route.account_id,
             "bot_id": self.route.bot_id,
+            "category_user_id": self.route.category_user_id,
             "product_id": self.route.product_id,
             "timeframe": self.route.timeframe,
             "candle_start": self.candle_start,
@@ -292,7 +347,12 @@ class ShadowEvaluationResult:
             "action": self.action,
             "reason": self.reason,
             "evaluated_at": self.evaluated_at.isoformat(),
-        }, separators=(",", ":"))
+        }
+        if self.indicators is not None:
+            payload["indicators"] = self.indicators
+        if self.strategy_signals:
+            payload["strategy_signals"] = self.strategy_signals
+        return json.dumps(payload, separators=(",", ":"), allow_nan=False)
 
 
 class ShadowStateStore:
@@ -379,6 +439,35 @@ class ShadowStateStore:
         if committed == -1:
             raise ValueError("stored shadow route state is malformed")
         return committed == 1
+
+    async def load_previous_indicators(self, route: ShadowRoute) -> dict[str, Any] | None:
+        if not isinstance(route, ShadowRoute):
+            raise ValueError("shadow prior route is invalid")
+        state_key, _expiry_key = shadow_state_keys(route.account_id)
+        raw = await self.redis.hget(state_key, route.route_field)
+        if raw is None:
+            return None
+        if isinstance(raw, bytes):
+            raw = raw.decode("utf-8")
+        try:
+            state = json.loads(raw)
+            if not isinstance(state, dict):
+                raise ValueError("shadow route state must be an object")
+            payload = json.loads(state["indicator_payload"]) if "indicator_payload" in state else None
+        except (KeyError, TypeError, ValueError, UnicodeDecodeError) as exc:
+            raise ValueError("stored shadow route state is malformed") from exc
+        if payload is None:
+            return None
+        expected_scope = {
+            "account_id": route.account_id,
+            "bot_id": route.bot_id,
+            "category_user_id": route.category_user_id,
+            "product_id": route.product_id,
+            "timeframe": route.timeframe,
+        }
+        if not isinstance(payload, dict) or any(payload.get(key) != value for key, value in expected_scope.items()):
+            raise ValueError("stored shadow indicator scope does not match its route")
+        return _validate_indicator_state(payload.get("indicators"))
 
     async def release_claim(self, claim: ShadowClaim) -> bool:
         state_key, expiry_key = shadow_state_keys(claim.route.account_id)

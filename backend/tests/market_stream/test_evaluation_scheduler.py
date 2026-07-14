@@ -31,6 +31,7 @@ class FakeStateStore:
         self.completed = set()
         self.claimed_routes = []
         self.claim_tokens = []
+        self.previous_indicators = {}
 
     async def claim_route(self, route, candle_start, *, token=None):
         key = (route, candle_start)
@@ -55,7 +56,12 @@ class FakeStateStore:
         if self.active.pop(key, None) != claim:
             return False
         self.completed.add(key)
+        self.previous_indicators[claim.route] = _result.indicators
         return True
+
+    async def load_previous_indicators(self, route):
+        indicators = self.previous_indicators.get(route)
+        return dict(indicators) if indicators else None
 
     async def release_claim(self, claim):
         return self.active.pop((claim.route, claim.candle_start), None) == claim
@@ -113,6 +119,7 @@ def _result(work: ShadowEvaluationWork) -> ShadowEvaluationResult:
         route=ShadowRoute(
             account_id=work.subscription.account_id,
             bot_id=work.subscription.bot_id,
+            category_user_id=work.subscription.category_user_id,
             product_id=work.snapshot.product_id,
             timeframe=work.trigger_timeframe,
         ),
@@ -152,11 +159,41 @@ def test_scheduler_rejects_time_budget_that_can_outlive_actual_state_lease():
             index,
             AsyncMock(),
             state_store=state_store,
-            work_timeout_seconds=5,
+            work_timeout_seconds=6,
             redis_timeout_seconds=2,
-            max_attempts=2,
+            max_attempts=10,
             retry_delay_seconds=0.1,
         )
+
+    scheduler = _scheduler(
+        index,
+        AsyncMock(),
+        state_store=state_store,
+        work_timeout_seconds=3,
+        redis_timeout_seconds=2,
+        max_attempts=10,
+        retry_delay_seconds=5,
+    )
+    assert scheduler.max_attempts == 10
+
+
+@pytest.mark.asyncio
+async def test_category_owner_reassignment_does_not_deduplicate_the_same_close():
+    original = _subscription(category_user_id=100, requirements=(("ONE_MINUTE", 1),))
+    replacement = _subscription(category_user_id=200, requirements=(("ONE_MINUTE", 1),))
+    pipeline = StreamCandlePipeline(redis=AsyncMock())
+    pipeline.configure_requirements({("BTC-USD", "ONE_MINUTE"): 1})
+    pipeline.store.append(_candle(60), recorded_at=NOW)
+    snapshot = await _snapshot(pipeline, as_of_end=120, requirements={"ONE_MINUTE": 1})
+    scheduler = _scheduler(StreamSubscriptionIndex((original,)), AsyncMock(), max_pending=2)
+
+    first = scheduler.enqueue_work(ShadowEvaluationWork(original, "ONE_MINUTE", 60, snapshot))
+    scheduler.replace_subscription_index(StreamSubscriptionIndex((replacement,)))
+    second = scheduler.enqueue_work(ShadowEvaluationWork(replacement, "ONE_MINUTE", 60, snapshot))
+
+    assert first.accepted == 1
+    assert second.accepted == 1
+    assert scheduler.pending_work == 2
 
 
 @pytest.mark.asyncio
@@ -299,6 +336,43 @@ async def test_scheduler_preserves_fifo_per_route_with_multiple_workers():
 
     assert [report.accepted for report in reports] == [1, 1]
     assert observed == [60, 120]
+
+
+@pytest.mark.asyncio
+async def test_scheduler_restores_committed_route_indicators_before_next_evaluation():
+    subscription = _subscription(requirements=(("ONE_MINUTE", 1),))
+    index = StreamSubscriptionIndex((subscription,))
+    pipeline = StreamCandlePipeline(redis=AsyncMock())
+    pipeline.configure_requirements(index.requirements)
+    for start in (60, 120):
+        pipeline.store.append(_candle(start), recorded_at=NOW)
+    snapshots = [
+        await _snapshot(pipeline, as_of_end=120, requirements={"ONE_MINUTE": 1}),
+        await _snapshot(pipeline, as_of_end=180, requirements={"ONE_MINUTE": 1}),
+    ]
+    observed = []
+
+    async def evaluate(work):
+        observed.append(work.previous_indicators)
+        return ShadowEvaluationResult(
+            route=work.shadow_route,
+            candle_start=work.trigger_start,
+            status="evaluated",
+            action="hold",
+            reason="conditions_not_met",
+            evaluated_at=NOW,
+            indicators={"ONE_MINUTE_RSI": 20 + len(observed)},
+        )
+
+    scheduler = _scheduler(index, evaluate, worker_count=1)
+    await scheduler.start()
+    scheduler.enqueue_work(ShadowEvaluationWork(subscription, "ONE_MINUTE", 60, snapshots[0]))
+    await scheduler.join()
+    scheduler.enqueue_work(ShadowEvaluationWork(subscription, "ONE_MINUTE", 120, snapshots[1]))
+    await scheduler.join()
+    await scheduler.stop()
+
+    assert observed == [None, {"ONE_MINUTE_RSI": 21}]
 
 
 @pytest.mark.asyncio
