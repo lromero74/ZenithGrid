@@ -104,6 +104,18 @@ async def test_repair_gap_atomically_replaces_store_history():
 
 
 @pytest.mark.asyncio
+async def test_repair_gap_only_clears_bucket_specific_gap_when_rest_returns_that_bucket():
+    fetch = AsyncMock(return_value=[_rest_candle(120)])
+    service = BoundedCandleBackfill(fetch_candles=fetch, max_requests_per_run=1)
+    store = CandleStore()
+    store.mark_gap("BTC-USD", "ONE_MINUTE", bucket_start=60)
+
+    await service.repair_gap(store, "BTC-USD", lookback=2, end=180)
+
+    assert store.get_health("BTC-USD", "ONE_MINUTE") is ProductStreamState.GAP
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "candles",
     [

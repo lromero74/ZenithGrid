@@ -1,0 +1,182 @@
+from decimal import Decimal
+from types import SimpleNamespace
+
+import pytest
+
+from app.market_stream.decision_comparison import (
+    candle_input_fingerprint,
+    decision_state_fingerprint,
+    position_decision_context,
+    strategy_decision_fingerprint,
+)
+from app.market_stream.models import ClosedCandle
+
+
+def _stream_candle(start, *, timeframe="ONE_MINUTE", close="100"):
+    return ClosedCandle(
+        product_id="BTC-USD",
+        timeframe=timeframe,
+        start=start,
+        open=Decimal("99"),
+        high=Decimal("101"),
+        low=Decimal("98"),
+        close=Decimal(close),
+        volume=Decimal("2.5"),
+        trade_count=3,
+    )
+
+
+def _rest_candle(start, *, close=100.0):
+    return {
+        "start": str(start),
+        "open": "99.0",
+        "high": 101,
+        "low": 98.0,
+        "close": close,
+        "volume": "2.5000",
+    }
+
+
+def test_candle_fingerprint_matches_rest_and_stream_for_identical_closed_inputs():
+    stream = {
+        "ONE_MINUTE": (_stream_candle(240), _stream_candle(300)),
+        "THREE_MINUTE": (_stream_candle(180, timeframe="THREE_MINUTE"),),
+    }
+    rest = {
+        "THREE_MINUTE": [_rest_candle(180)],
+        "ONE_MINUTE": [_rest_candle(240), _rest_candle(300)],
+    }
+    requirements = {"ONE_MINUTE": 2, "THREE_MINUTE": 1}
+
+    assert candle_input_fingerprint("BTC-USD", stream, requirements, as_of_end=360, current_price=100) == (
+        candle_input_fingerprint("BTC-USD", rest, requirements, as_of_end=360, current_price=100)
+    )
+
+
+def test_candle_fingerprint_binds_the_exact_strategy_current_price():
+    candles = {"ONE_MINUTE": [_rest_candle(60)]}
+    requirements = {"ONE_MINUTE": 1}
+
+    first = candle_input_fingerprint(
+        "BTC-USD", candles, requirements, as_of_end=120, current_price=100,
+    )
+    second = candle_input_fingerprint(
+        "BTC-USD", candles, requirements, as_of_end=120, current_price=101,
+    )
+
+    assert first != second
+
+
+def test_candle_fingerprint_fails_closed_on_missing_latest_or_insufficient_history():
+    requirements = {"ONE_MINUTE": 2}
+
+    with pytest.raises(ValueError, match="history"):
+        candle_input_fingerprint(
+            "BTC-USD",
+            {"ONE_MINUTE": [_rest_candle(60)]},
+            requirements,
+            as_of_end=120,
+            current_price=100,
+        )
+    with pytest.raises(ValueError, match="latest"):
+        candle_input_fingerprint(
+            "BTC-USD",
+            {"ONE_MINUTE": [_rest_candle(0), _rest_candle(60)]},
+            requirements,
+            as_of_end=180,
+            current_price=100,
+        )
+    with pytest.raises(ValueError, match="boundary"):
+        candle_input_fingerprint(
+            "BTC-USD",
+            {"ONE_MINUTE": [_rest_candle(0), _rest_candle(60), _rest_candle(120)]},
+            requirements,
+            as_of_end=120,
+            current_price=100,
+        )
+
+
+def test_strategy_decision_fingerprint_ignores_reasoning_but_detects_signal_or_indicator_changes():
+    first = {
+        "base_order_signal": True,
+        "safety_order_signal": False,
+        "take_profit_signal": False,
+        "signal_type": "buy",
+        "reasoning": "first prose",
+        "indicators": {"rsi_14": 29.5, "nested": {"cross": True}},
+    }
+    same = {**first, "reasoning": "different prose"}
+    changed_signal = {**first, "base_order_signal": False}
+    changed_indicator = {**first, "indicators": {"rsi_14": 30.0, "nested": {"cross": True}}}
+
+    assert strategy_decision_fingerprint(first) == strategy_decision_fingerprint(same)
+    assert strategy_decision_fingerprint(first) != strategy_decision_fingerprint(changed_signal)
+    assert strategy_decision_fingerprint(first) != strategy_decision_fingerprint(changed_indicator)
+
+
+@pytest.mark.parametrize("signal", [{"indicators": {"bad": float("nan")}}, {"indicators": [1, 2]}])
+def test_strategy_decision_fingerprint_rejects_non_finite_or_non_mapping_indicators(signal):
+    with pytest.raises(ValueError, match="indicator"):
+        strategy_decision_fingerprint(signal)
+
+
+def test_candle_fingerprint_detects_synthetic_metadata_and_rejects_bad_order_or_nonfinite_values():
+    requirements = {"ONE_MINUTE": 2}
+    plain = [_rest_candle(0), _rest_candle(60)]
+    synthetic = [dict(_rest_candle(0), _synthetic=True), _rest_candle(60)]
+
+    assert candle_input_fingerprint(
+        "BTC-USD", plain_by_tf := {"ONE_MINUTE": plain}, requirements, as_of_end=120, current_price=100,
+    ) != (
+        candle_input_fingerprint(
+            "BTC-USD", {"ONE_MINUTE": synthetic}, requirements, as_of_end=120, current_price=100,
+        )
+    )
+    with pytest.raises(ValueError, match="ordered"):
+        candle_input_fingerprint(
+            "BTC-USD", {"ONE_MINUTE": list(reversed(plain))}, requirements,
+            as_of_end=120, current_price=100,
+        )
+    bad = [dict(_rest_candle(0), close=float("inf")), _rest_candle(60)]
+    with pytest.raises(ValueError, match="close"):
+        candle_input_fingerprint(
+            "BTC-USD", {"ONE_MINUTE": bad}, requirements, as_of_end=120, current_price=100,
+        )
+    assert plain_by_tf["ONE_MINUTE"] is plain
+
+
+def test_decision_state_fingerprints_are_domain_separated_and_sensitive_to_exact_context():
+    config = {"threshold": 30.0, "conditions": [{"type": "rsi"}]}
+
+    assert decision_state_fingerprint("config", config) == decision_state_fingerprint(
+        "config", {"conditions": [{"type": "rsi"}], "threshold": 30}
+    )
+    assert decision_state_fingerprint("config", config) != decision_state_fingerprint(
+        "config", {**config, "threshold": 31}
+    )
+    assert decision_state_fingerprint("config", config) != decision_state_fingerprint("prior", config)
+    assert decision_state_fingerprint("position", None) != decision_state_fingerprint(
+        "position", {"position_id": 7, "direction": "long"}
+    )
+
+
+def test_decision_state_fingerprint_rejects_unknown_domain_and_unbounded_state():
+    with pytest.raises(ValueError, match="domain"):
+        decision_state_fingerprint("account", {})
+    with pytest.raises(ValueError, match="memory bound"):
+        decision_state_fingerprint("config", {"value": "x" * 70_000})
+
+
+def test_position_context_includes_strategy_consumed_fee_and_trade_price_inputs():
+    position = SimpleNamespace(
+        entry_fees_quote=Decimal("1.25"),
+        trades=[SimpleNamespace(
+            id=1, side="buy", price=Decimal("100"), quote_amount=Decimal("50"),
+            timestamp=None, dca_levels=1,
+        )],
+    )
+
+    context = position_decision_context(position)
+
+    assert context["position"]["entry_fees_quote"] == Decimal("1.25")
+    assert context["trades"][0]["price"] == Decimal("100")

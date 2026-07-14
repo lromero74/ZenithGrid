@@ -9,12 +9,26 @@ from typing import Any
 from app.market_stream.candle_builder import ONE_MINUTE_SECONDS, OneMinuteCandleBuilder
 from app.market_stream.candle_store import CandleStore
 from app.market_stream.checkpoint import CandleCheckpointStore
-from app.market_stream.models import ClosedCandle, ProductStreamState, TradeEvent
+from app.market_stream.models import (
+    AsOfCandleSeries,
+    AsOfCandleSnapshot,
+    ClosedCandle,
+    ProductStreamState,
+    TradeEvent,
+    is_valid_product_id,
+)
 from app.market_stream.rollups import rollup_closed_candles
 from app.utils.candle_utils import SYNTHETIC_TIMEFRAMES, TIMEFRAME_MAP
 
 
 logger = logging.getLogger(__name__)
+
+MAX_SHADOW_SNAPSHOT_CANDLES = 2_000
+MAX_STREAM_CANDLE_SERIES = 5_000
+
+
+class SnapshotCapacityError(RuntimeError):
+    """An immutable shadow snapshot would exceed its candle-reference bound."""
 
 
 class StreamCandlePipeline:
@@ -22,7 +36,7 @@ class StreamCandlePipeline:
         self,
         *,
         redis: Any,
-        allowed_lateness_seconds: float = 2,
+        allowed_lateness_seconds: float = 1,
         checkpoint_store: CandleCheckpointStore | None = None,
         checkpoint_timeout_seconds: float = 1,
         restore_concurrency: int = 20,
@@ -45,6 +59,7 @@ class StreamCandlePipeline:
         self._required_timeframes: dict[str, set[str]] = {}
         self._requirements: dict[tuple[str, str], int] = {}
         self._rollup_targets: dict[str, dict[str, set[str]]] = {}
+        self._requirements_configured = False
 
     def configure_requirements(
         self,
@@ -72,10 +87,10 @@ class StreamCandlePipeline:
                 retention[source_key] = max(retention.get(source_key, 0), factor)
                 rollup_targets.setdefault(product_id, {}).setdefault(source, set()).add(target)
                 pending.append(source)
-        for (product_id, timeframe), lookback in health_requirements.items():
-            self.store.set_requirement(product_id, timeframe, lookback)
-        for (product_id, timeframe), candle_count in retention.items():
-            self.store.set_retention(product_id, timeframe, candle_count)
+        if len(health_requirements) > MAX_STREAM_CANDLE_SERIES:
+            raise ValueError("stream candle series capacity exceeded")
+        previous_products = set(self._required_timeframes)
+        self.store.replace_configuration(health_requirements, retention)
         self._required_timeframes = {}
         for product_id, timeframe in health_requirements:
             self._required_timeframes.setdefault(product_id, set()).add(timeframe)
@@ -83,7 +98,20 @@ class StreamCandlePipeline:
         for key, candle_count in retention.items():
             self._requirements[key] = max(self._requirements.get(key, 1), candle_count)
         self._rollup_targets = rollup_targets
+        self._requirements_configured = True
+        removed_products = previous_products - set(self._required_timeframes)
+        self.builder.remove_products(removed_products)
+        self._quarantined_buckets = {
+            key for key in self._quarantined_buckets if key[0] not in removed_products
+        }
         return dict(self._requirements)
+
+    async def replace_requirements(
+        self,
+        requirements: dict[tuple[str, str], int],
+    ) -> dict[tuple[str, str], int]:
+        async with self._mutation_lock:
+            return self.configure_requirements(requirements)
 
     def get_repair_fences(
         self,
@@ -122,7 +150,6 @@ class StreamCandlePipeline:
     ) -> dict[tuple[str, str], int]:
         degraded = {
             ProductStreamState.WARMING,
-            ProductStreamState.STALE,
             ProductStreamState.GAP,
         }
         return {
@@ -140,6 +167,75 @@ class StreamCandlePipeline:
                 ) in degraded
         }
 
+    def get_gap_requirements(self) -> dict[tuple[str, str], int]:
+        return {
+            key: lookback
+            for key, lookback in self._requirements.items()
+            if self.store.get_health(*key, include_parity_quarantine=False) is ProductStreamState.GAP
+        }
+
+    def get_warming_requirements(self) -> dict[tuple[str, str], int]:
+        return {
+            key: lookback
+            for key, lookback in self._requirements.items()
+            if self.store.get_health(*key, include_parity_quarantine=False) is ProductStreamState.WARMING
+        }
+
+    async def snapshot_as_of(
+        self,
+        product_id: str,
+        requirements: dict[str, int],
+        *,
+        as_of_end: int,
+    ) -> AsOfCandleSnapshot:
+        if not is_valid_product_id(product_id) or not requirements:
+            raise ValueError("as-of snapshot requires a product and candle requirements")
+        if not isinstance(as_of_end, int) or isinstance(as_of_end, bool) or as_of_end <= 0:
+            raise ValueError("as-of snapshot boundary must be a positive integer")
+        checked_requirements = {}
+        for timeframe, lookback in requirements.items():
+            if (
+                timeframe not in TIMEFRAME_MAP
+                or not isinstance(lookback, int)
+                or isinstance(lookback, bool)
+                or lookback <= 0
+            ):
+                raise ValueError("as-of snapshot requirements are invalid")
+            if (product_id, timeframe) not in self._requirements:
+                raise ValueError("as-of snapshot series is not configured")
+            checked_requirements[timeframe] = lookback
+        if sum(checked_requirements.values()) > MAX_SHADOW_SNAPSHOT_CANDLES:
+            raise SnapshotCapacityError("as-of snapshot candle capacity exceeded")
+
+        series = []
+        blocked_reasons = []
+        async with self._mutation_lock:
+            for timeframe, lookback in sorted(checked_requirements.items(), key=lambda item: TIMEFRAME_MAP[item[0]]):
+                interval = TIMEFRAME_MAP[timeframe]
+                history = tuple(
+                    candle
+                    for candle in self.store.get_history(product_id, timeframe)
+                    if candle.start + interval <= as_of_end
+                )
+                candles = history[-lookback:]
+                health = self.store.get_health(product_id, timeframe)
+                if health is ProductStreamState.WARMING and len(candles) >= lookback:
+                    health = ProductStreamState.HEALTHY
+                if health is not ProductStreamState.HEALTHY:
+                    blocked_reasons.append(f"{timeframe}:{health.value}")
+                if len(candles) < lookback:
+                    blocked_reasons.append(f"{timeframe}:insufficient_history")
+                expected_start = ((as_of_end // interval) * interval) - interval
+                if expected_start < 0 or not candles or candles[-1].start != expected_start:
+                    blocked_reasons.append(f"{timeframe}:latest_closed_bucket_missing")
+                series.append(AsOfCandleSeries(timeframe, lookback, health, candles))
+        return AsOfCandleSnapshot(
+            product_id=product_id,
+            as_of_end=as_of_end,
+            series=tuple(series),
+            blocked_reasons=tuple(dict.fromkeys(blocked_reasons)),
+        )
+
     async def apply_backfill(
         self,
         completed: dict[tuple[str, str], tuple[ClosedCandle, ...]],
@@ -151,7 +247,7 @@ class StreamCandlePipeline:
         async with self._mutation_lock:
             for key, candles in completed.items():
                 if key not in self._requirements:
-                    raise ValueError("backfill series is not configured for this pipeline")
+                    continue
                 existing = self.store.get_history(*key)
                 merged = {candle.start: candle for candle in existing}
                 merged.update({candle.start: candle for candle in candles})
@@ -160,7 +256,11 @@ class StreamCandlePipeline:
                     if fence is None or candle.start > fence:
                         merged[candle.start] = candle
                 history = tuple(merged[start] for start in sorted(merged))
-                self.store.replace_history(history, recorded_at=recorded_at)
+                self.store.replace_history(
+                    history,
+                    recorded_at=recorded_at,
+                    repaired_starts={candle.start for candle in candles},
+                )
                 if key[1] == "ONE_MINUTE":
                     self.builder.restore_closed(history[-1])
                 checkpoint_candles.append(history[-1])
@@ -212,13 +312,17 @@ class StreamCandlePipeline:
         *,
         received_at: datetime,
         product_ids: Iterable[str],
+        sweep_rollups: bool = True,
     ) -> tuple[ClosedCandle, ...]:
         products = tuple(product_ids)
         permitted = set(products)
         async with self._mutation_lock:
+            required_products = set(self._required_timeframes) if self._requirements_configured else permitted
             for trade in trades:
                 if trade.product_id not in permitted:
                     raise ValueError("stream trade does not belong to the calling shard")
+                if trade.product_id not in required_products:
+                    continue
                 bucket_start = int(trade.event_time.timestamp() // ONE_MINUTE_SECONDS) * ONE_MINUTE_SECONDS
                 if (trade.product_id, bucket_start) in self._quarantined_buckets:
                     self.quarantined_trade_count += 1
@@ -230,11 +334,22 @@ class StreamCandlePipeline:
                 if event.reason != "late_after_close":
                     continue
                 for timeframe in self._required_timeframes.get(event.product_id, {"ONE_MINUTE"}):
-                    self.store.mark_gap(event.product_id, timeframe)
-            closed = self.builder.close_ready(now=received_at, product_ids=products)
+                    interval = TIMEFRAME_MAP[timeframe]
+                    affected_start = (event.bucket_start // interval) * interval
+                    self.store.mark_gap(
+                        event.product_id,
+                        timeframe,
+                        bucket_start=affected_start,
+                        require_change=True,
+                    )
+            closed = self.builder.close_ready(now=received_at, product_ids=permitted & required_products)
             for candle in closed:
                 self.store.append(candle, recorded_at=received_at)
-            rollups = self._rollup_ready_candles(closed, recorded_at=received_at)
+            rollups = self._rollup_ready_candles(
+                closed,
+                recorded_at=received_at,
+                product_ids=products if sweep_rollups else (),
+            )
             self._expire_quarantined_buckets(products, received_at)
         published = closed + rollups
         await asyncio.gather(*(self._save_checkpoint(candle) for candle in published))
@@ -245,9 +360,23 @@ class StreamCandlePipeline:
         one_minute_candles: tuple[ClosedCandle, ...],
         *,
         recorded_at: datetime,
+        product_ids: Iterable[str] = (),
     ) -> tuple[ClosedCandle, ...]:
         published = []
         pending = list(one_minute_candles)
+        pending_keys = {
+            (candle.product_id, candle.timeframe, candle.start) for candle in pending
+        }
+        for product_id in product_ids:
+            for source_timeframe in self._rollup_targets.get(product_id, {}):
+                history = self.store.get_history(product_id, source_timeframe)
+                if not history:
+                    continue
+                latest = history[-1]
+                key = (latest.product_id, latest.timeframe, latest.start)
+                if key not in pending_keys:
+                    pending.append(latest)
+                    pending_keys.add(key)
         while pending:
             source_candle = pending.pop(0)
             product_id = source_candle.product_id
@@ -259,19 +388,29 @@ class StreamCandlePipeline:
                 key=TIMEFRAME_MAP.__getitem__,
             ):
                 interval = TIMEFRAME_MAP[timeframe]
-                source_interval = TIMEFRAME_MAP[source_timeframe]
-                if (source_candle.start + source_interval) % interval:
+                target_end = int(
+                    (recorded_at.timestamp() - self.builder.allowed_lateness_seconds) // interval
+                ) * interval
+                target_start = target_end - interval
+                if target_start < 0:
                     continue
-                factor = interval // source_interval
+                target_history = self.store.get_history(product_id, timeframe)
+                if target_history and target_history[-1].start >= target_start:
+                    continue
                 history = tuple(
                     candle for candle in self.store.get_history(product_id, source_timeframe)
-                    if candle.start <= source_candle.start
-                )[-factor:]
-                rolled = rollup_closed_candles(history, timeframe)
+                    if target_start <= candle.start < target_end
+                )
+                rolled = rollup_closed_candles(
+                    history,
+                    timeframe,
+                    source_start=target_start,
+                    source_end=target_end,
+                )
                 if not rolled:
                     continue
                 candidate = rolled[-1]
-                if candidate.start != source_candle.start + source_interval - interval:
+                if candidate.start != target_start:
                     continue
                 if self.store.append(candidate, recorded_at=recorded_at):
                     published.append(candidate)
@@ -305,7 +444,8 @@ class StreamCandlePipeline:
             for timeframe in self._required_timeframes.get(product_id, {"ONE_MINUTE"}):
                 interval = TIMEFRAME_MAP[timeframe]
                 if timeframe == "ONE_MINUTE" or (bucket_start + ONE_MINUTE_SECONDS) % interval == 0:
-                    self.store.mark_gap(product_id, timeframe)
+                    affected_start = (bucket_start // interval) * interval
+                    self.store.mark_gap(product_id, timeframe, bucket_start=affected_start)
         self._quarantined_buckets = {
             key for key in self._quarantined_buckets
             if key[0] not in permitted or key[1] + deadline_offset > now.timestamp()

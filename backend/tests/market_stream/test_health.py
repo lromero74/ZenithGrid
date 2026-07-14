@@ -44,6 +44,74 @@ def test_health_counts_unknown_parse_failures_and_reconnects():
     assert snapshot["shards"]["2"]["reconnects"] == 1
 
 
+def test_health_snapshot_includes_bounded_shadow_evaluation_usage_and_alerts():
+    tracker = StreamHealthTracker(stale_after_seconds=10, shadow_mode=True, shadow_evaluation_enabled=True)
+    tracker.record_shadow_evaluation({
+        "enabled": True,
+        "routes": 4_500,
+        "route_capacity": 5_000,
+        "pending": 4_100,
+        "pending_capacity": 5_000,
+        "durable_pending": 4_100,
+        "durable_accounts": 2,
+        "durable_memory_bytes": 10_000,
+        "failures": 3,
+        "decision_comparisons": 10,
+        "decision_matches": 9,
+        "decision_divergences": 1,
+        "rest_comparison_overflowed": 2,
+        "comparison_pending": 100,
+        "comparison_results": 1_000,
+        "comparison_capacity": 2_000,
+        "commit_observer_failures": 1,
+    })
+
+    snapshot = tracker.snapshot(now=BASE_TIME)
+
+    assert snapshot["shadow_evaluation"]["route_usage_pct"] == 90.0
+    assert snapshot["shadow_evaluation"]["pending_usage_pct"] == 82.0
+    assert snapshot["shadow_evaluation"]["decision_matches"] == 9
+    assert snapshot["shadow_evaluation"]["rest_comparison_overflowed"] == 2
+    assert snapshot["shadow_evaluation"]["comparison_usage_pct"] == 55.0
+    assert "shadow_evaluation_capacity_high" in snapshot["alerts"]
+    assert "shadow_evaluation_failures" in snapshot["alerts"]
+    assert "decision_comparison_failures" in snapshot["alerts"]
+
+
+def test_health_shadow_evaluation_telemetry_drops_unapproved_account_scope_details():
+    tracker = StreamHealthTracker(stale_after_seconds=10, shadow_mode=True, shadow_evaluation_enabled=True)
+    tracker.record_shadow_evaluation({
+        "enabled": True,
+        "routes": 1,
+        "route_capacity": 5_000,
+        "pending": 1,
+        "pending_capacity": 5_000,
+        "durable_pending": 1,
+        "durable_accounts": 1,
+        "durable_memory_bytes": 512,
+        "failures": 0,
+        "account_ids": [10],
+        "per_account_pending": {"10": 1},
+    })
+
+    telemetry = tracker.snapshot(now=BASE_TIME)["shadow_evaluation"]
+
+    assert "account_ids" not in telemetry
+    assert "per_account_pending" not in telemetry
+
+
+def test_enabled_shadow_evaluation_fails_closed_when_telemetry_is_unavailable():
+    tracker = StreamHealthTracker(stale_after_seconds=10, shadow_mode=True, shadow_evaluation_enabled=True)
+
+    initial = tracker.snapshot(now=BASE_TIME)
+    tracker.record_shadow_evaluation_failure()
+    failed = tracker.snapshot(now=BASE_TIME)
+
+    assert initial["shadow_evaluation"] == {"enabled": True, "available": False}
+    assert failed["shadow_evaluation"]["telemetry_failures"] == 1
+    assert "shadow_evaluation_telemetry_unavailable" in failed["alerts"]
+
+
 def test_registered_product_is_warming_until_first_event():
     tracker = StreamHealthTracker(stale_after_seconds=10, shadow_mode=True)
 
@@ -85,6 +153,40 @@ def test_subscription_coverage_and_raw_bandwidth_are_visible_and_disconnect_safe
     }
     assert confirmed["alerts"] == ["subscription_coverage_incomplete"]
     assert disconnected["subscription"]["active_products"] == 0
+
+
+def test_incremental_subscription_preserves_existing_confirmation_and_updates_coverage():
+    tracker = StreamHealthTracker(stale_after_seconds=10, shadow_mode=True)
+    tracker.register_products(["BTC-USD"])
+    tracker.record_connected(shard_id=0, product_count=1)
+    tracker.record_subscription_requested(shard_id=0, product_ids=("BTC-USD",))
+    acknowledgement = parse_coinbase_message((FIXTURE_DIR / "subscriptions.json").read_text())
+    tracker.record_message(acknowledgement, received_at=BASE_TIME, shard_id=0)
+
+    tracker.register_products(["ETH-USD"])
+    tracker.record_subscription_added(shard_id=0, product_ids=("ETH-USD",))
+    snapshot = tracker.snapshot(now=BASE_TIME)
+
+    assert snapshot["shards"]["0"]["product_count"] == 2
+    assert snapshot["subscription"]["requested_products"] == 2
+    assert snapshot["subscription"]["active_products"] == 1
+    assert "BTC-USD" in tracker._confirmed_products[0]
+
+
+def test_retain_products_removes_stale_transport_and_health_membership():
+    tracker = StreamHealthTracker(stale_after_seconds=10, shadow_mode=True)
+    tracker.register_products(["BTC-USD", "ETH-USD"])
+    tracker.record_connected(shard_id=0, product_count=2)
+    tracker.record_subscription_requested(shard_id=0, product_ids=("BTC-USD", "ETH-USD"))
+
+    tracker.retain_products(("BTC-USD",))
+    tracker.record_subscription_removed(0, ("ETH-USD",))
+
+    snapshot = tracker.snapshot(now=BASE_TIME)
+    assert tracker.registered_products == {"BTC-USD"}
+    assert snapshot["shards"]["0"]["product_count"] == 1
+    assert snapshot["subscription"]["intended_products"] == 1
+    assert snapshot["subscription"]["requested_products"] == 1
 
 
 def test_health_rejects_negative_raw_message_size():

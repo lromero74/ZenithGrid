@@ -1,13 +1,18 @@
 import asyncio
 import json
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import ANY, AsyncMock, MagicMock, call
 
 import pytest
 
 from app.market_stream.config import StreamMarketDataConfig
 from app.market_stream.gap_repair import RequirementBackfillResult
+from app.market_stream.invalidation import STREAM_SUBSCRIPTION_INVALIDATION_CHANNEL
+from app.market_stream.models import ProductStatusEvent
+from app.market_stream.coinbase_protocol import parse_coinbase_message
 from app.market_stream.supervisor import CoinbaseStreamSupervisor
+from app.market_stream.subscriptions import BotStreamSubscription, StreamSubscriptionIndex
 
 
 FIXTURE_DIR = Path(__file__).parent / "fixtures"
@@ -37,6 +42,14 @@ class ClosingSocket(BlockingSocket):
         raise StopAsyncIteration
 
 
+class FiniteMessageSocket(BlockingSocket):
+    async def __anext__(self):
+        try:
+            return next(self.messages)
+        except StopIteration:
+            raise StopAsyncIteration
+
+
 class SocketContext:
     def __init__(self, socket):
         self.socket = socket
@@ -54,6 +67,29 @@ class FailingSocketContext:
 
     async def __aexit__(self, *_args):
         return None
+
+
+class FinitePubSub:
+    def __init__(self, messages):
+        self.messages = messages
+        self.subscribe = AsyncMock()
+        self.aclose = AsyncMock()
+
+    async def listen(self):
+        for message in self.messages:
+            yield message
+
+
+def _subscription_index(*product_ids):
+    subscription = BotStreamSubscription(
+        bot_id=1,
+        category_user_id=100,
+        account_id=10,
+        strategy_type="indicator_based",
+        requirements=tuple((product_id, "ONE_MINUTE", 100) for product_id in product_ids),
+        open_position_product_ids=(),
+    )
+    return StreamSubscriptionIndex((subscription,))
 
 
 @pytest.mark.asyncio
@@ -147,6 +183,32 @@ async def test_supervisor_restores_and_forwards_messages_to_single_candle_pipeli
     trades = pipeline.process_trades.await_args.args[0]
     assert trades[0].product_id == "BTC-USD"
     assert pipeline.process_trades.await_args.kwargs["product_ids"] == ("BTC-USD",)
+    assert pipeline.process_trades.await_args.kwargs["sweep_rollups"] is False
+
+
+@pytest.mark.asyncio
+async def test_supervisor_sweeps_quiet_rollups_on_heartbeat_only():
+    heartbeat = (FIXTURE_DIR / "heartbeat.json").read_text()
+    socket = BlockingSocket([heartbeat])
+    pipeline = AsyncMock()
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True, subscribe_delay_seconds=0.125),
+        redis=AsyncMock(),
+        product_loader=AsyncMock(return_value=[
+            {"product_id": "BTC-USD", "status": "online", "trading_disabled": False},
+        ]),
+        connect=lambda _endpoint: SocketContext(socket),
+        candle_pipeline=pipeline,
+    )
+
+    await supervisor.start()
+    for _ in range(100):
+        if pipeline.process_trades.await_count:
+            break
+        await asyncio.sleep(0.01)
+    await supervisor.stop()
+
+    assert pipeline.process_trades.await_args.kwargs["sweep_rollups"] is True
 
 
 @pytest.mark.asyncio
@@ -184,6 +246,8 @@ async def test_supervisor_enqueues_every_published_candle_for_shared_parity_serv
     socket = BlockingSocket([trade])
     pipeline = AsyncMock()
     pipeline.get_repair_requirements = MagicMock(return_value={})
+    pipeline.get_gap_requirements = MagicMock(return_value={})
+    pipeline.get_warming_requirements = MagicMock(return_value={})
     published = (MagicMock(), MagicMock())
     pipeline.process_trades.return_value = published
     parity = MagicMock()
@@ -194,6 +258,8 @@ async def test_supervisor_enqueues_every_published_candle_for_shared_parity_serv
     acceptance = MagicMock()
     acceptance.restore_snapshot = AsyncMock(return_value=False)
     acceptance.publish = AsyncMock()
+    evidence_started_at = datetime(2026, 7, 12, 12, 0, tzinfo=timezone.utc)
+    acceptance.window_started_at = evidence_started_at
     supervisor = CoinbaseStreamSupervisor(
         StreamMarketDataConfig(enabled=True, subscribe_delay_seconds=0.125),
         redis=AsyncMock(),
@@ -214,9 +280,72 @@ async def test_supervisor_enqueues_every_published_candle_for_shared_parity_serv
     await supervisor.stop()
 
     parity.enqueue_candles.assert_called_once_with(published)
+    acceptance.record_trades.assert_called_once()
     acceptance.record_candles.assert_called_once()
     assert acceptance.record_candles.call_args.args == (published,)
     assert "published_at" in acceptance.record_candles.call_args.kwargs
+    assert parity.retain_series.call_args.kwargs["evidence_started_at"] == evidence_started_at
+
+
+@pytest.mark.asyncio
+async def test_supervisor_durably_captures_published_closes_for_shadow_evaluation():
+    trade = (FIXTURE_DIR / "market_trades_snapshot.json").read_text()
+    socket = BlockingSocket([trade])
+    pipeline = AsyncMock()
+    pipeline.get_repair_requirements = MagicMock(return_value={})
+    pipeline.get_gap_requirements = MagicMock(return_value={})
+    pipeline.get_warming_requirements = MagicMock(return_value={})
+    published = (MagicMock(),)
+    pipeline.process_trades.return_value = published
+    coordinator = MagicMock()
+    coordinator.replace_subscription_index = AsyncMock()
+    coordinator.start = AsyncMock(return_value=True)
+    coordinator.stop = AsyncMock(return_value=())
+    coordinator.capture_closes = AsyncMock()
+    factory = MagicMock(return_value=coordinator)
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(
+            enabled=True,
+            shadow_evaluation_enabled=True,
+            subscribe_delay_seconds=0.125,
+        ),
+        redis=AsyncMock(),
+        product_loader=AsyncMock(return_value=[
+            {"product_id": "BTC-USD", "status": "online", "trading_disabled": False},
+        ]),
+        connect=lambda _endpoint: SocketContext(socket),
+        candle_pipeline=pipeline,
+        shadow_evaluation_factory=factory,
+    )
+
+    await supervisor.start()
+    for _ in range(100):
+        if coordinator.capture_closes.await_count:
+            break
+        await asyncio.sleep(0.01)
+    await supervisor.stop()
+
+    factory.assert_called_once_with(supervisor.subscription_index, pipeline)
+    coordinator.start.assert_awaited_once_with()
+    coordinator.capture_closes.assert_awaited_once_with(published)
+    coordinator.stop.assert_awaited_once_with()
+
+
+@pytest.mark.asyncio
+async def test_shadow_evaluation_failure_is_contained_without_reconnecting_ingestion():
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True),
+        redis=AsyncMock(),
+    )
+    coordinator = MagicMock()
+    coordinator.capture_closes = AsyncMock(side_effect=RuntimeError("journal unavailable"))
+    supervisor.shadow_evaluation_coordinator = coordinator
+    published = (MagicMock(),)
+
+    await supervisor._capture_shadow_closes(published)
+
+    coordinator.capture_closes.assert_awaited_once_with(published)
+    assert supervisor.shadow_evaluation_failures == 1
 
 
 @pytest.mark.asyncio
@@ -226,6 +355,8 @@ async def test_acceptance_loop_observes_repairs_and_publishes_durable_snapshot()
     pipeline = MagicMock()
     degraded = {("BTC-USD", "ONE_MINUTE"): 20}
     pipeline.get_repair_requirements.return_value = degraded
+    pipeline.get_gap_requirements.return_value = degraded
+    pipeline.get_warming_requirements.return_value = {}
     sleep = AsyncMock(side_effect=[None, None, None, None, asyncio.CancelledError])
     supervisor = CoinbaseStreamSupervisor(
         StreamMarketDataConfig(enabled=True),
@@ -240,8 +371,98 @@ async def test_acceptance_loop_observes_repairs_and_publishes_durable_snapshot()
 
     assert acceptance.observe.call_count == 5
     assert acceptance.observe.call_args.kwargs["degraded_series"] == set(degraded)
+    assert acceptance.observe.call_args.kwargs["warming_series"] == set()
     assert acceptance.publish.await_count == 2
     assert acceptance.publish.await_args.kwargs["ttl_seconds"] == 1_296_000
+
+
+@pytest.mark.asyncio
+async def test_health_loop_publishes_shadow_evaluation_capacity_and_contains_sampling_failure():
+    redis = AsyncMock()
+    coordinator = MagicMock()
+    coordinator.telemetry = AsyncMock(side_effect=[{
+        "enabled": True,
+        "routes": 10,
+        "route_capacity": 5_000,
+        "pending": 2,
+        "pending_capacity": 5_000,
+        "durable_pending": 2,
+        "durable_accounts": 2,
+        "durable_memory_bytes": 1_024,
+        "failures": 0,
+    }, RuntimeError("redis memory unavailable")])
+    sleep = AsyncMock(side_effect=[None, asyncio.CancelledError])
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True, shadow_evaluation_enabled=True),
+        redis=redis,
+        shadow_evaluation_factory=MagicMock(),
+        sleep=sleep,
+    )
+    supervisor.shadow_evaluation_coordinator = coordinator
+    supervisor.shadow_evaluation_failures = 2
+
+    with pytest.raises(asyncio.CancelledError):
+        await supervisor._publish_health()
+
+    assert coordinator.telemetry.await_count == 2
+    assert supervisor.shadow_evaluation_telemetry_failures == 1
+    payloads = [json.loads(call.args[1]) for call in redis.set.await_args_list]
+    assert payloads[0]["shadow_evaluation"]["durable_memory_bytes"] == 1_024
+    assert payloads[0]["shadow_evaluation"]["capture_failures"] == 2
+    assert payloads[0]["shadow_evaluation"]["failures"] == 2
+    assert "shadow_evaluation_telemetry_unavailable" in payloads[1]["alerts"]
+
+
+@pytest.mark.asyncio
+async def test_health_loop_times_out_shadow_telemetry_without_suppressing_base_health():
+    async def timeout(awaitable, *, timeout):
+        assert timeout == 2.0
+        awaitable.close()
+        raise asyncio.TimeoutError
+
+    redis = AsyncMock()
+    coordinator = MagicMock()
+    coordinator.telemetry = MagicMock(return_value=AsyncMock()())
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True, shadow_evaluation_enabled=True),
+        redis=redis,
+        shadow_evaluation_factory=MagicMock(),
+        sleep=AsyncMock(side_effect=asyncio.CancelledError),
+        wait_for=timeout,
+    )
+    supervisor.shadow_evaluation_coordinator = coordinator
+
+    with pytest.raises(asyncio.CancelledError):
+        await supervisor._publish_health()
+
+    payload = json.loads(redis.set.await_args.args[1])
+    assert supervisor.shadow_evaluation_telemetry_failures == 1
+    assert "shadow_evaluation_telemetry_unavailable" in payload["alerts"]
+
+
+@pytest.mark.asyncio
+async def test_acceptance_window_reset_resets_parity_evidence_generation():
+    acceptance = MagicMock()
+    acceptance.observe.return_value = False
+    acceptance.publish = AsyncMock()
+    parity = MagicMock()
+    pipeline = MagicMock()
+    pipeline.get_gap_requirements.return_value = {}
+    pipeline.get_warming_requirements.return_value = {("BTC-USD", "ONE_MINUTE"): 100}
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True),
+        redis=AsyncMock(),
+        candle_pipeline=pipeline,
+        acceptance_tracker=acceptance,
+        parity_service=parity,
+        sleep=AsyncMock(side_effect=asyncio.CancelledError),
+    )
+    supervisor._requirements = {("BTC-USD", "ONE_MINUTE"): 100}
+
+    with pytest.raises(asyncio.CancelledError):
+        await supervisor._publish_health()
+
+    parity.reset_evidence.assert_called_once()
 
 
 @pytest.mark.asyncio
@@ -264,8 +485,29 @@ async def test_parity_loop_contains_failures_and_publishes_bounded_metrics():
         await supervisor._run_parity()
 
     parity.run_ready.assert_awaited_once()
-    parity.publish.assert_awaited_once_with(supervisor.redis, ttl_seconds=180)
+    parity.publish.assert_not_awaited()
     sleep.assert_awaited_once_with(5)
+
+
+@pytest.mark.asyncio
+async def test_parity_publication_refreshes_independently_of_blocked_comparisons():
+    parity = AsyncMock()
+    sleep = AsyncMock(side_effect=[None, asyncio.CancelledError])
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True),
+        redis=AsyncMock(),
+        candle_pipeline=MagicMock(),
+        parity_service=parity,
+        sleep=sleep,
+    )
+
+    with pytest.raises(asyncio.CancelledError):
+        await supervisor._publish_parity()
+
+    assert parity.publish.await_count == 2
+    assert parity.publish.await_args.args == (supervisor.redis,)
+    assert parity.publish.await_args.kwargs == {"ttl_seconds": 180}
+    assert sleep.await_args_list == [call(60), call(60)]
 
 
 @pytest.mark.asyncio
@@ -298,10 +540,15 @@ async def test_supervisor_uses_one_requirement_loader_and_repair_coordinator():
     requirements = {("BTC-USD", "ONE_MINUTE"): 2}
     pipeline.configure_requirements = MagicMock(return_value=requirements)
     pipeline.get_repair_requirements = MagicMock(return_value={})
+    pipeline.get_gap_requirements = MagicMock(return_value={})
+    pipeline.get_warming_requirements = MagicMock(return_value={})
     pipeline.get_repair_fences = MagicMock(return_value={("BTC-USD", "ONE_MINUTE"): None})
     pipeline.apply_backfill = AsyncMock()
     requirement_loader = AsyncMock()
-    requirement_loader.load_requirements.return_value = requirements
+    subscription_index = MagicMock()
+    subscription_index.requirements = requirements
+    subscription_index.route_count = 1
+    requirement_loader.load_subscription_index.return_value = subscription_index
     backfill = AsyncMock()
     backfill.backfill_requirements.return_value = RequirementBackfillResult(
         completed={}, deferred=(("BTC-USD", "ONE_MINUTE"),), errors={}, request_count=0,
@@ -330,7 +577,8 @@ async def test_supervisor_uses_one_requirement_loader_and_repair_coordinator():
         await asyncio.sleep(0.01)
     await supervisor.stop()
 
-    requirement_loader.load_requirements.assert_awaited_once_with(("BTC-USD", "ETH-USD"))
+    requirement_loader.load_subscription_index.assert_awaited_once_with(("BTC-USD", "ETH-USD"))
+    assert supervisor.subscription_index is subscription_index
     pipeline.configure_requirements.assert_called_once_with(requirements)
     backfill.backfill_requirements.assert_awaited_once()
     assert backfill.backfill_requirements.await_args.args == (requirements,)
@@ -338,6 +586,907 @@ async def test_supervisor_uses_one_requirement_loader_and_repair_coordinator():
     acceptance.restore_snapshot.assert_awaited_once()
     assert acceptance.restore_snapshot.await_args.args == (supervisor.redis, requirements)
     assert all("ETH-USD" not in message for message in socket.sent)
+
+
+@pytest.mark.asyncio
+async def test_reconciliation_adds_and_removes_products_without_coinbase_reload():
+    initial = _subscription_index("BTC-USD")
+    expanded = _subscription_index("BTC-USD", "ETH-USD")
+    requirement_loader = AsyncMock()
+    requirement_loader.load_subscription_index.side_effect = [expanded, initial]
+    pipeline = AsyncMock()
+    pipeline.replace_requirements.side_effect = [expanded.requirements, initial.requirements]
+    acceptance = MagicMock()
+    websocket = AsyncMock()
+    product_loader = AsyncMock()
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True, connection_shards=1, subscribe_delay_seconds=0.125),
+        redis=AsyncMock(),
+        product_loader=product_loader,
+        candle_pipeline=pipeline,
+        requirement_loader=requirement_loader,
+        backfill=AsyncMock(),
+        acceptance_tracker=acceptance,
+    )
+    supervisor._eligible_products = ("BTC-USD", "ETH-USD")
+    supervisor.subscription_index = initial
+    supervisor._requirements = initial.requirements
+    supervisor._shard_products[0].add("BTC-USD")
+    supervisor._socket_products[0].add("BTC-USD")
+    supervisor._active_websockets[0] = websocket
+    supervisor.health.register_products(("BTC-USD",))
+    supervisor.health.record_connected(0, 1)
+    supervisor.health.record_subscription_requested(0, ("BTC-USD",))
+
+    async def assert_health_staged_before_send(_payload):
+        message = json.loads(_payload)
+        snapshot = supervisor.health.snapshot()
+        expected = 2 if message["type"] == "subscribe" else 1
+        assert snapshot["subscription"]["requested_products"] == expected
+
+    websocket.send.side_effect = assert_health_staged_before_send
+
+    assert await supervisor.reconcile_subscriptions() is True
+    assert await supervisor.reconcile_subscriptions() is True
+
+    sent = [json.loads(call.args[0]) for call in websocket.send.await_args_list]
+    assert [message["channel"] for message in sent] == [
+        "market_trades", "ticker", "status", "market_trades", "ticker", "status",
+    ]
+    assert [message["type"] for message in sent] == [
+        "subscribe", "subscribe", "subscribe", "unsubscribe", "unsubscribe", "unsubscribe",
+    ]
+    assert all(message.get("product_ids") == ["ETH-USD"] for message in sent)
+    assert supervisor._shard_products[0] == {"BTC-USD"}
+    assert supervisor._socket_products[0] == {"BTC-USD"}
+    assert supervisor.health.registered_products == {"BTC-USD"}
+    assert supervisor.subscription_index == initial
+    assert supervisor._requirements == initial.requirements
+    pipeline.replace_requirements.assert_has_awaits([
+        call(expanded.requirements),
+        call(initial.requirements),
+    ])
+    pipeline.begin_observation.assert_awaited_once_with(("ETH-USD",), observed_at=ANY)
+    assert acceptance.configure_series.call_count == 2
+    product_loader.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_reconciliation_updates_identity_without_resetting_unchanged_public_series():
+    initial = StreamSubscriptionIndex((BotStreamSubscription(
+        bot_id=1,
+        category_user_id=100,
+        account_id=10,
+        strategy_type="indicator_based",
+        requirements=(("BTC-USD", "THREE_MINUTE", 100),),
+        open_position_product_ids=(),
+    ),))
+    moved = StreamSubscriptionIndex((BotStreamSubscription(
+        bot_id=1,
+        category_user_id=101,
+        account_id=11,
+        strategy_type="indicator_based",
+        requirements=(("BTC-USD", "THREE_MINUTE", 100),),
+        open_position_product_ids=(),
+    ),))
+    requirement_loader = AsyncMock()
+    requirement_loader.load_subscription_index.return_value = moved
+    pipeline = AsyncMock()
+    acceptance = MagicMock()
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True),
+        redis=AsyncMock(),
+        candle_pipeline=pipeline,
+        requirement_loader=requirement_loader,
+        backfill=AsyncMock(),
+        acceptance_tracker=acceptance,
+    )
+    supervisor._eligible_products = ("BTC-USD",)
+    supervisor.subscription_index = initial
+    supervisor._requirements = {
+        ("BTC-USD", "ONE_MINUTE"): 3,
+        ("BTC-USD", "THREE_MINUTE"): 100,
+    }
+    supervisor._shard_products[0].add("BTC-USD")
+    coordinator = MagicMock()
+    coordinator.replace_subscription_index = AsyncMock()
+    supervisor.shadow_evaluation_coordinator = coordinator
+
+    assert await supervisor.reconcile_subscriptions() is True
+
+    assert supervisor.subscription_index == moved
+    coordinator.replace_subscription_index.assert_awaited_once_with(moved)
+    assert supervisor._requirements == {
+        ("BTC-USD", "ONE_MINUTE"): 3,
+        ("BTC-USD", "THREE_MINUTE"): 100,
+    }
+    pipeline.replace_requirements.assert_not_awaited()
+    pipeline.begin_observation.assert_not_awaited()
+    acceptance.configure_series.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_reconciliation_retries_activation_before_committing_subscription_index():
+    initial = _subscription_index("BTC-USD")
+    expanded = _subscription_index("BTC-USD", "ETH-USD")
+    requirement_loader = AsyncMock()
+    requirement_loader.load_subscription_index.return_value = expanded
+    pipeline = AsyncMock()
+    pipeline.replace_requirements.return_value = expanded.requirements
+    acceptance = MagicMock()
+    acceptance.configure_series.side_effect = [RuntimeError("telemetry unavailable"), None]
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True),
+        redis=AsyncMock(),
+        candle_pipeline=pipeline,
+        requirement_loader=requirement_loader,
+        backfill=AsyncMock(),
+        acceptance_tracker=acceptance,
+    )
+    supervisor._eligible_products = ("BTC-USD", "ETH-USD")
+    supervisor.subscription_index = initial
+    supervisor._requirements = initial.requirements
+    supervisor._shard_products[0].add("BTC-USD")
+
+    with pytest.raises(RuntimeError, match="telemetry"):
+        await supervisor.reconcile_subscriptions()
+    assert supervisor.subscription_index == initial
+    assert supervisor._requirements == initial.requirements
+
+    assert await supervisor.reconcile_subscriptions() is True
+    assert supervisor.subscription_index == expanded
+    assert supervisor._requirements == expanded.requirements
+    assert pipeline.replace_requirements.await_count == 2
+    assert pipeline.begin_observation.await_count == 2
+    assert acceptance.configure_series.call_count == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure_stage", ["parity", "observation"])
+async def test_reconciliation_retries_each_awaited_safety_stage(failure_stage):
+    initial = _subscription_index("BTC-USD")
+    expanded = _subscription_index("BTC-USD", "ETH-USD")
+    requirement_loader = AsyncMock()
+    requirement_loader.load_subscription_index.return_value = expanded
+    pipeline = AsyncMock()
+    pipeline.replace_requirements.return_value = expanded.requirements
+    parity = MagicMock()
+    if failure_stage == "parity":
+        pipeline.apply_parity_quarantine.side_effect = [RuntimeError("parity unavailable"), None]
+    else:
+        pipeline.begin_observation.side_effect = [RuntimeError("observation unavailable"), None]
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True, connection_shards=1),
+        redis=AsyncMock(),
+        candle_pipeline=pipeline,
+        requirement_loader=requirement_loader,
+        backfill=AsyncMock(),
+        parity_service=parity,
+    )
+    supervisor._eligible_products = ("BTC-USD", "ETH-USD")
+    supervisor.subscription_index = initial
+    supervisor._requirements = initial.requirements
+    supervisor._shard_products[0].add("BTC-USD")
+
+    with pytest.raises(RuntimeError, match=failure_stage):
+        await supervisor.reconcile_subscriptions()
+    assert supervisor.subscription_index == initial
+    assert supervisor._requirements == initial.requirements
+
+    assert await supervisor.reconcile_subscriptions() is True
+    assert supervisor.subscription_index == expanded
+    assert supervisor._requirements == expanded.requirements
+    assert pipeline.replace_requirements.await_count == 2
+    assert parity.retain_series.call_count == 2
+
+
+@pytest.mark.asyncio
+async def test_reconciliation_accepts_empty_index_and_unsubscribes_without_disconnect():
+    initial = _subscription_index("BTC-USD")
+    empty = StreamSubscriptionIndex(())
+    requirement_loader = AsyncMock()
+    requirement_loader.load_subscription_index.return_value = empty
+    pipeline = AsyncMock()
+    pipeline.replace_requirements.return_value = {}
+    acceptance = MagicMock()
+    websocket = AsyncMock()
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True, connection_shards=1),
+        redis=AsyncMock(),
+        candle_pipeline=pipeline,
+        requirement_loader=requirement_loader,
+        backfill=AsyncMock(),
+        acceptance_tracker=acceptance,
+    )
+    supervisor._eligible_products = ("BTC-USD",)
+    supervisor.subscription_index = initial
+    supervisor._requirements = initial.requirements
+    supervisor._shard_products[0].add("BTC-USD")
+    supervisor._socket_products[0].add("BTC-USD")
+    supervisor._active_websockets[0] = websocket
+
+    changed = await supervisor.reconcile_subscriptions()
+
+    assert changed is True
+    assert supervisor.subscription_index == empty
+    assert supervisor._requirements == {}
+    acceptance.clear_series.assert_called_once_with()
+    messages = [json.loads(call.args[0]) for call in websocket.send.await_args_list]
+    assert [message["type"] for message in messages] == ["unsubscribe", "unsubscribe", "unsubscribe"]
+    assert supervisor._active_websockets[0] is websocket
+    assert supervisor._shard_products[0] == set()
+    assert supervisor._socket_products[0] == set()
+
+
+@pytest.mark.asyncio
+async def test_unchanged_reconciliation_does_not_reset_pipeline_or_acceptance():
+    index = _subscription_index("BTC-USD")
+    requirement_loader = AsyncMock()
+    requirement_loader.load_subscription_index.return_value = index
+    pipeline = AsyncMock()
+    acceptance = MagicMock()
+    websocket = AsyncMock()
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True, connection_shards=1),
+        redis=AsyncMock(),
+        candle_pipeline=pipeline,
+        requirement_loader=requirement_loader,
+        backfill=AsyncMock(),
+        acceptance_tracker=acceptance,
+    )
+    supervisor._eligible_products = ("BTC-USD",)
+    supervisor.subscription_index = index
+    supervisor._requirements = index.requirements
+    supervisor._shard_products[0].add("BTC-USD")
+    supervisor._socket_products[0].add("BTC-USD")
+    supervisor._active_websockets[0] = websocket
+
+    assert await supervisor.reconcile_subscriptions() is False
+
+    pipeline.replace_requirements.assert_not_awaited()
+    acceptance.configure_series.assert_not_called()
+    acceptance.clear_series.assert_not_called()
+    websocket.send.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_reconciliation_retries_partial_delta_send_without_reloading_coinbase_products():
+    initial = _subscription_index("BTC-USD")
+    expanded = _subscription_index("BTC-USD", "ETH-USD")
+    requirement_loader = AsyncMock()
+    requirement_loader.load_subscription_index.return_value = expanded
+    pipeline = AsyncMock()
+    pipeline.replace_requirements.return_value = expanded.requirements
+    websocket = AsyncMock()
+    websocket.send.side_effect = [ConnectionError("lost socket")]
+    product_loader = AsyncMock()
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True, connection_shards=1),
+        redis=AsyncMock(),
+        product_loader=product_loader,
+        candle_pipeline=pipeline,
+        requirement_loader=requirement_loader,
+        backfill=AsyncMock(),
+    )
+    supervisor._eligible_products = ("BTC-USD", "ETH-USD")
+    supervisor.subscription_index = initial
+    supervisor._requirements = initial.requirements
+    supervisor._shard_products[0].add("BTC-USD")
+    supervisor._socket_products[0].add("BTC-USD")
+    supervisor._active_websockets[0] = websocket
+    supervisor.health.register_products(("BTC-USD",))
+    supervisor.health.record_connected(0, 1)
+    supervisor.health.record_subscription_requested(0, ("BTC-USD",))
+
+    with pytest.raises(ConnectionError, match="lost socket"):
+        await supervisor.reconcile_subscriptions()
+    websocket.send.side_effect = None
+    assert await supervisor.reconcile_subscriptions() is False
+
+    assert websocket.send.await_count == 4
+    assert supervisor._socket_products[0] == {"BTC-USD", "ETH-USD"}
+    pipeline.replace_requirements.assert_awaited_once_with(expanded.requirements)
+    product_loader.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_periodic_reconciliation_contains_failure_until_next_interval():
+    wait_for = AsyncMock(side_effect=[asyncio.TimeoutError, asyncio.CancelledError])
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True, subscription_reconcile_seconds=45),
+        redis=AsyncMock(),
+        candle_pipeline=AsyncMock(),
+        requirement_loader=AsyncMock(),
+        backfill=AsyncMock(),
+        wait_for=wait_for,
+    )
+    supervisor.reconcile_subscriptions = AsyncMock(side_effect=RuntimeError("database unavailable"))
+
+    with pytest.raises(asyncio.CancelledError):
+        await supervisor._reconcile_subscriptions()
+
+    supervisor.reconcile_subscriptions.assert_awaited_once_with()
+    assert [item.kwargs["timeout"] for item in wait_for.await_args_list] == [45, 45]
+
+
+@pytest.mark.asyncio
+async def test_redis_invalidation_listener_coalesces_tenant_free_wakeups():
+    pubsub = FinitePubSub([
+        {"type": "subscribe", "data": 1},
+        {"type": "message", "channel": STREAM_SUBSCRIPTION_INVALIDATION_CHANNEL, "data": "1"},
+        {"type": "message", "channel": STREAM_SUBSCRIPTION_INVALIDATION_CHANNEL, "data": "1"},
+    ])
+    redis = MagicMock()
+    redis.pubsub.return_value = pubsub
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True),
+        redis=redis,
+        candle_pipeline=AsyncMock(),
+        requirement_loader=AsyncMock(),
+        backfill=AsyncMock(),
+    )
+
+    await supervisor._listen_for_subscription_invalidations()
+
+    pubsub.subscribe.assert_awaited_once_with(STREAM_SUBSCRIPTION_INVALIDATION_CHANNEL)
+    pubsub.aclose.assert_awaited_once_with()
+    assert supervisor._subscription_invalidated.is_set()
+
+
+@pytest.mark.asyncio
+async def test_redis_invalidation_failure_retries_without_terminating_supervisor():
+    sleep = AsyncMock(return_value=None)
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True),
+        redis=AsyncMock(),
+        candle_pipeline=AsyncMock(),
+        requirement_loader=AsyncMock(),
+        backfill=AsyncMock(),
+        sleep=sleep,
+    )
+    supervisor._listen_for_subscription_invalidations = AsyncMock(
+        side_effect=[ConnectionError("Redis unavailable"), asyncio.CancelledError],
+    )
+
+    with pytest.raises(asyncio.CancelledError):
+        await supervisor._run_subscription_invalidation_listener()
+
+    assert supervisor._listen_for_subscription_invalidations.await_count == 2
+    sleep.assert_awaited_once_with(1)
+
+
+@pytest.mark.asyncio
+async def test_redis_subscribe_failure_closes_pubsub_before_retry():
+    pubsub = FinitePubSub([])
+    pubsub.subscribe.side_effect = ConnectionError("Redis unavailable")
+    redis = MagicMock()
+    redis.pubsub.return_value = pubsub
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True),
+        redis=redis,
+        candle_pipeline=AsyncMock(),
+        requirement_loader=AsyncMock(),
+        backfill=AsyncMock(),
+    )
+
+    with pytest.raises(ConnectionError, match="Redis unavailable"):
+        await supervisor._listen_for_subscription_invalidations()
+
+    pubsub.aclose.assert_awaited_once_with()
+
+
+@pytest.mark.asyncio
+async def test_invalidation_during_reconciliation_runs_one_immediate_followup_pass():
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True),
+        redis=AsyncMock(),
+        candle_pipeline=AsyncMock(),
+        requirement_loader=AsyncMock(),
+        backfill=AsyncMock(),
+    )
+    calls = 0
+
+    async def invalidate_then_cancel():
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            supervisor.request_subscription_reconciliation()
+            return True
+        raise asyncio.CancelledError
+
+    supervisor.reconcile_subscriptions = AsyncMock(side_effect=invalidate_then_cancel)
+    supervisor.request_subscription_reconciliation()
+
+    with pytest.raises(asyncio.CancelledError):
+        await supervisor._reconcile_subscriptions()
+
+    assert supervisor.reconcile_subscriptions.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_product_refresh_uses_shared_loader_once_and_reconciles_new_listing():
+    initial = _subscription_index("BTC-USD")
+    expanded = _subscription_index("BTC-USD", "ETH-USD")
+    requirement_loader = AsyncMock()
+    requirement_loader.load_subscription_index.return_value = expanded
+    product_loader = AsyncMock(return_value=[
+        {"product_id": "BTC-USD", "status": "online", "trading_disabled": False},
+        {"product_id": "ETH-USD", "status": "online", "trading_disabled": False},
+    ])
+    pipeline = AsyncMock()
+    pipeline.replace_requirements.return_value = expanded.requirements
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True, connection_shards=1),
+        redis=AsyncMock(),
+        product_loader=product_loader,
+        candle_pipeline=pipeline,
+        requirement_loader=requirement_loader,
+        backfill=AsyncMock(),
+    )
+    supervisor._product_universe = ("BTC-USD",)
+    supervisor._eligible_products = ("BTC-USD",)
+    supervisor.subscription_index = initial
+    supervisor._requirements = initial.requirements
+    supervisor._shard_products[0].add("BTC-USD")
+
+    assert await supervisor.refresh_product_universe() is True
+
+    product_loader.assert_awaited_once_with()
+    requirement_loader.load_subscription_index.assert_awaited_once_with(("BTC-USD", "ETH-USD"))
+    assert supervisor._product_universe == ("BTC-USD", "ETH-USD")
+    assert supervisor._eligible_products == ("BTC-USD", "ETH-USD")
+
+
+@pytest.mark.asyncio
+async def test_failed_product_refresh_preserves_last_known_universe():
+    product_loader = AsyncMock(side_effect=ConnectionError("Coinbase unavailable"))
+    requirement_loader = AsyncMock()
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True),
+        redis=AsyncMock(),
+        product_loader=product_loader,
+        candle_pipeline=AsyncMock(),
+        requirement_loader=requirement_loader,
+        backfill=AsyncMock(),
+    )
+    supervisor._product_universe = ("BTC-USD",)
+    supervisor._eligible_products = ("BTC-USD",)
+
+    with pytest.raises(ConnectionError, match="Coinbase"):
+        await supervisor.refresh_product_universe()
+
+    assert supervisor._product_universe == ("BTC-USD",)
+    assert supervisor._eligible_products == ("BTC-USD",)
+    requirement_loader.load_subscription_index.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_product_refresh_failure_is_contained_until_hourly_fallback_tick():
+    sleep = AsyncMock(side_effect=[None, asyncio.CancelledError])
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True, product_reconcile_seconds=1800),
+        redis=AsyncMock(),
+        candle_pipeline=AsyncMock(),
+        requirement_loader=AsyncMock(),
+        backfill=AsyncMock(),
+        sleep=sleep,
+    )
+    supervisor.refresh_product_universe = AsyncMock(side_effect=RuntimeError("cached source unavailable"))
+
+    with pytest.raises(asyncio.CancelledError):
+        await supervisor._reconcile_product_universe()
+
+    supervisor.refresh_product_universe.assert_awaited_once_with()
+    assert sleep.await_args_list == [call(1800), call(1800)]
+
+
+@pytest.mark.asyncio
+async def test_status_events_remove_restore_known_product_without_rest_and_ignore_stale_event():
+    initial = _subscription_index("BTC-USD", "ETH-USD")
+    reduced = _subscription_index("BTC-USD")
+    requirement_loader = AsyncMock()
+    requirement_loader.load_subscription_index.side_effect = [reduced, initial]
+    product_loader = AsyncMock()
+    pipeline = AsyncMock()
+    pipeline.replace_requirements.side_effect = [reduced.requirements, initial.requirements]
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True, connection_shards=1),
+        redis=AsyncMock(),
+        product_loader=product_loader,
+        candle_pipeline=pipeline,
+        requirement_loader=requirement_loader,
+        backfill=AsyncMock(),
+    )
+    supervisor._product_universe = ("BTC-USD", "ETH-USD")
+    supervisor._eligible_products = ("BTC-USD", "ETH-USD")
+    supervisor.subscription_index = initial
+    supervisor._requirements = initial.requirements
+    supervisor._shard_products[0].update(("BTC-USD", "ETH-USD"))
+    event_time = datetime(2026, 7, 13, 12, 0, tzinfo=timezone.utc)
+
+    assert await supervisor.reconcile_product_statuses((ProductStatusEvent(
+        product_id="ETH-USD", status="offline", trading_disabled=True, event_time=event_time,
+    ),)) is True
+    assert supervisor._eligible_products == ("BTC-USD",)
+    assert await supervisor.reconcile_product_statuses((ProductStatusEvent(
+        product_id="ETH-USD", status="online", trading_disabled=False,
+        event_time=event_time - timedelta(seconds=1),
+    ),)) is False
+    assert supervisor._eligible_products == ("BTC-USD",)
+    assert await supervisor.reconcile_product_statuses((ProductStatusEvent(
+        product_id="ETH-USD", status="online", trading_disabled=False,
+        event_time=event_time + timedelta(seconds=1),
+    ),)) is True
+    assert supervisor._eligible_products == ("BTC-USD", "ETH-USD")
+    product_loader.assert_not_awaited()
+    assert requirement_loader.load_subscription_index.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_offline_status_arriving_during_product_refresh_wins_after_refresh_completes():
+    initial = _subscription_index("BTC-USD", "ETH-USD")
+    reduced = _subscription_index("BTC-USD")
+    loader_started = asyncio.Event()
+    release_loader = asyncio.Event()
+
+    async def delayed_products():
+        loader_started.set()
+        await release_loader.wait()
+        return [
+            {"product_id": "BTC-USD", "status": "online", "trading_disabled": False},
+            {"product_id": "ETH-USD", "status": "online", "trading_disabled": False},
+        ]
+
+    requirement_loader = AsyncMock()
+    requirement_loader.load_subscription_index.side_effect = [initial, reduced]
+    pipeline = AsyncMock()
+    pipeline.replace_requirements.return_value = reduced.requirements
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True, connection_shards=1),
+        redis=AsyncMock(),
+        product_loader=delayed_products,
+        candle_pipeline=pipeline,
+        requirement_loader=requirement_loader,
+        backfill=AsyncMock(),
+    )
+    supervisor._product_universe = ("BTC-USD", "ETH-USD")
+    supervisor._eligible_products = ("BTC-USD", "ETH-USD")
+    supervisor.subscription_index = initial
+    supervisor._requirements = initial.requirements
+    supervisor._shard_products[0].update(("BTC-USD", "ETH-USD"))
+
+    refresh = asyncio.create_task(supervisor.refresh_product_universe())
+    await loader_started.wait()
+    status = asyncio.create_task(supervisor.reconcile_product_statuses((ProductStatusEvent(
+        product_id="ETH-USD", status="offline", trading_disabled=True,
+        event_time=datetime(2026, 7, 13, 12, 0, tzinfo=timezone.utc),
+    ),)))
+    await asyncio.sleep(0)
+    release_loader.set()
+    await refresh
+    await status
+
+    assert supervisor._eligible_products == ("BTC-USD",)
+    assert supervisor._disabled_products == {"ETH-USD"}
+
+
+@pytest.mark.asyncio
+async def test_product_refresh_preserves_newer_offline_status():
+    initial = _subscription_index("BTC-USD", "ETH-USD")
+    reduced = _subscription_index("BTC-USD")
+    requirement_loader = AsyncMock()
+    requirement_loader.load_subscription_index.side_effect = [reduced, reduced]
+    pipeline = AsyncMock()
+    pipeline.replace_requirements.return_value = reduced.requirements
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True, connection_shards=1),
+        redis=AsyncMock(),
+        product_loader=AsyncMock(return_value=[
+            {"product_id": "BTC-USD", "status": "online", "trading_disabled": False},
+            {"product_id": "ETH-USD", "status": "online", "trading_disabled": False},
+        ]),
+        candle_pipeline=pipeline,
+        requirement_loader=requirement_loader,
+        backfill=AsyncMock(),
+    )
+    supervisor._product_universe = ("BTC-USD", "ETH-USD")
+    supervisor._eligible_products = ("BTC-USD", "ETH-USD")
+    supervisor.subscription_index = initial
+    supervisor._requirements = initial.requirements
+    supervisor._shard_products[0].update(("BTC-USD", "ETH-USD"))
+
+    await supervisor.reconcile_product_statuses((ProductStatusEvent(
+        product_id="ETH-USD", status="offline", trading_disabled=True,
+        event_time=datetime(2026, 7, 13, 12, 0, tzinfo=timezone.utc),
+    ),))
+    await supervisor.refresh_product_universe()
+
+    assert supervisor._eligible_products == ("BTC-USD",)
+    assert supervisor._disabled_products == {"ETH-USD"}
+
+
+@pytest.mark.asyncio
+async def test_failed_status_reconciliation_remains_fail_closed_for_periodic_retry():
+    initial = _subscription_index("BTC-USD", "ETH-USD")
+    reduced = _subscription_index("BTC-USD")
+    requirement_loader = AsyncMock()
+    requirement_loader.load_subscription_index.side_effect = [ConnectionError("database unavailable"), reduced]
+    pipeline = AsyncMock()
+    pipeline.replace_requirements.return_value = reduced.requirements
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True, connection_shards=1),
+        redis=AsyncMock(),
+        candle_pipeline=pipeline,
+        requirement_loader=requirement_loader,
+        backfill=AsyncMock(),
+    )
+    supervisor._product_universe = ("BTC-USD", "ETH-USD")
+    supervisor._eligible_products = ("BTC-USD", "ETH-USD")
+    supervisor._desired_eligible_products = ("BTC-USD", "ETH-USD")
+    supervisor.subscription_index = initial
+    supervisor._requirements = initial.requirements
+    supervisor._shard_products[0].update(("BTC-USD", "ETH-USD"))
+
+    with pytest.raises(ConnectionError, match="database unavailable"):
+        await supervisor.reconcile_product_statuses((ProductStatusEvent(
+            product_id="ETH-USD", status="offline", trading_disabled=True,
+            event_time=datetime(2026, 7, 13, 12, 0, tzinfo=timezone.utc),
+        ),))
+
+    assert supervisor._desired_eligible_products == ("BTC-USD",)
+    assert supervisor._disabled_products == {"ETH-USD"}
+    assert await supervisor.reconcile_subscriptions() is True
+    requirement_loader.load_subscription_index.assert_awaited_with(("BTC-USD",))
+
+
+@pytest.mark.asyncio
+async def test_status_message_does_not_run_reconciliation_in_shard_receive_loop():
+    status = (FIXTURE_DIR / "status_update.json").read_text()
+    trade = (FIXTURE_DIR / "market_trades_snapshot.json").read_text()
+    socket = BlockingSocket([status, trade])
+    pipeline = AsyncMock()
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True, connection_shards=1, subscribe_delay_seconds=0.125),
+        redis=AsyncMock(),
+        connect=lambda _endpoint: SocketContext(socket),
+        candle_pipeline=pipeline,
+    )
+    supervisor._desired_eligible_products = ("BTC-USD", "XYZ-USD")
+    supervisor.reconcile_product_statuses = AsyncMock(side_effect=ConnectionError("database unavailable"))
+
+    task = asyncio.create_task(supervisor._run_shard(0, ("BTC-USD", "XYZ-USD")))
+    for _ in range(100):
+        if pipeline.process_trades.await_count >= 2:
+            break
+        await asyncio.sleep(0.01)
+
+    assert task.done() is False
+    supervisor.reconcile_product_statuses.assert_not_awaited()
+    assert pipeline.process_trades.await_count == 2
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+
+@pytest.mark.asyncio
+async def test_status_worker_retries_failure_without_terminating():
+    sleep = AsyncMock(return_value=None)
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True),
+        redis=AsyncMock(),
+        candle_pipeline=AsyncMock(),
+        requirement_loader=AsyncMock(),
+        backfill=AsyncMock(),
+        sleep=sleep,
+    )
+    supervisor._desired_eligible_products = ("BTC-USD",)
+    supervisor.reconcile_subscriptions = AsyncMock(
+        side_effect=[ConnectionError("database unavailable"), asyncio.CancelledError],
+    )
+    supervisor._product_status_invalidated.set()
+
+    with pytest.raises(asyncio.CancelledError):
+        await supervisor._reconcile_pending_product_statuses()
+
+    assert supervisor.reconcile_subscriptions.await_count == 2
+    supervisor.reconcile_subscriptions.assert_awaited_with(eligible_products=("BTC-USD",))
+    sleep.assert_awaited_once_with(1)
+
+
+@pytest.mark.asyncio
+async def test_offline_product_keeps_bounded_socket_watch_until_online_recovery():
+    initial = _subscription_index("BTC-USD", "ETH-USD")
+    reduced = _subscription_index("BTC-USD")
+    requirement_loader = AsyncMock()
+    requirement_loader.load_subscription_index.side_effect = [reduced, initial]
+    pipeline = AsyncMock()
+    pipeline.replace_requirements.side_effect = [reduced.requirements, initial.requirements]
+    websocket = AsyncMock()
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True, connection_shards=1),
+        redis=AsyncMock(),
+        candle_pipeline=pipeline,
+        requirement_loader=requirement_loader,
+        backfill=AsyncMock(),
+    )
+    supervisor._product_universe = ("BTC-USD", "ETH-USD")
+    supervisor._eligible_products = ("BTC-USD", "ETH-USD")
+    supervisor._desired_eligible_products = ("BTC-USD", "ETH-USD")
+    supervisor.subscription_index = initial
+    supervisor._requirements = initial.requirements
+    supervisor._shard_products[0].update(("BTC-USD", "ETH-USD"))
+    supervisor._socket_products[0].update(("BTC-USD", "ETH-USD"))
+    supervisor._active_websockets[0] = websocket
+    event_time = datetime(2026, 7, 13, 12, 0, tzinfo=timezone.utc)
+
+    supervisor.queue_product_statuses((ProductStatusEvent(
+        product_id="ETH-USD", status="offline", trading_disabled=True, event_time=event_time,
+    ),))
+    await supervisor.reconcile_subscriptions(eligible_products=supervisor._desired_eligible_products)
+
+    assert supervisor._desired_eligible_products == ("BTC-USD",)
+    assert supervisor._shard_products[0] == {"BTC-USD", "ETH-USD"}
+    assert supervisor._socket_products[0] == {"BTC-USD", "ETH-USD"}
+    websocket.send.assert_not_awaited()
+
+    supervisor.queue_product_statuses((ProductStatusEvent(
+        product_id="ETH-USD", status="online", trading_disabled=False,
+        event_time=event_time + timedelta(seconds=1),
+    ),))
+    await supervisor.reconcile_subscriptions(eligible_products=supervisor._desired_eligible_products)
+
+    assert supervisor._desired_eligible_products == ("BTC-USD", "ETH-USD")
+    assert supervisor.subscription_index == initial
+    websocket.send.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_product_universe_removal_prunes_offline_socket_watch():
+    initial = _subscription_index("BTC-USD", "ETH-USD")
+    reduced = _subscription_index("BTC-USD")
+    requirement_loader = AsyncMock()
+    requirement_loader.load_subscription_index.return_value = reduced
+    pipeline = AsyncMock()
+    pipeline.replace_requirements.return_value = reduced.requirements
+    websocket = AsyncMock()
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True, connection_shards=1),
+        redis=AsyncMock(),
+        product_loader=AsyncMock(return_value=[
+            {"product_id": "BTC-USD", "status": "online", "trading_disabled": False},
+        ]),
+        candle_pipeline=pipeline,
+        requirement_loader=requirement_loader,
+        backfill=AsyncMock(),
+    )
+    supervisor._product_universe = ("BTC-USD", "ETH-USD")
+    supervisor._eligible_products = ("BTC-USD", "ETH-USD")
+    supervisor._desired_eligible_products = ("BTC-USD",)
+    supervisor._disabled_products = {"ETH-USD"}
+    supervisor.subscription_index = initial
+    supervisor._requirements = initial.requirements
+    supervisor._shard_products[0].update(("BTC-USD", "ETH-USD"))
+    supervisor._socket_products[0].update(("BTC-USD", "ETH-USD"))
+    supervisor._active_websockets[0] = websocket
+
+    await supervisor.refresh_product_universe()
+
+    messages = [json.loads(call.args[0]) for call in websocket.send.await_args_list]
+    assert [message["type"] for message in messages] == ["unsubscribe", "unsubscribe", "unsubscribe"]
+    assert all(message["product_ids"] == ["ETH-USD"] for message in messages)
+    assert supervisor._shard_products[0] == {"BTC-USD"}
+    assert supervisor._socket_products[0] == {"BTC-USD"}
+    assert supervisor._disabled_products == set()
+
+
+@pytest.mark.asyncio
+async def test_running_reconciliation_activates_empty_shard_without_restarting_existing_socket():
+    initial = _subscription_index("BTC-USD")
+    expanded = _subscription_index("BTC-USD", "ETH-USD")
+    requirement_loader = AsyncMock()
+    requirement_loader.load_subscription_index.side_effect = [initial, expanded]
+    pipeline = AsyncMock()
+    pipeline.configure_requirements = MagicMock(return_value=initial.requirements)
+    pipeline.replace_requirements.return_value = expanded.requirements
+    pipeline.get_repair_fences = MagicMock(return_value={
+        ("BTC-USD", "ONE_MINUTE"): None,
+    })
+    pipeline.get_repair_requirements = MagicMock(return_value={})
+    backfill = AsyncMock()
+    backfill.backfill_requirements.return_value = RequirementBackfillResult(
+        completed={}, deferred=tuple(initial.requirements), errors={}, request_count=0,
+    )
+    first_socket = BlockingSocket([])
+    second_socket = BlockingSocket([])
+    connect = MagicMock(side_effect=[SocketContext(first_socket), SocketContext(second_socket)])
+    product_loader = AsyncMock(return_value=[
+        {"product_id": "BTC-USD", "status": "online", "trading_disabled": False},
+        {"product_id": "ETH-USD", "status": "online", "trading_disabled": False},
+    ])
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True, connection_shards=2, subscribe_delay_seconds=0.125),
+        redis=AsyncMock(),
+        product_loader=product_loader,
+        connect=connect,
+        candle_pipeline=pipeline,
+        requirement_loader=requirement_loader,
+        backfill=backfill,
+    )
+
+    await supervisor.start()
+    for _ in range(100):
+        if first_socket.sent:
+            break
+        await asyncio.sleep(0.01)
+    assert await supervisor.reconcile_subscriptions() is True
+    for _ in range(100):
+        if second_socket.sent:
+            break
+        await asyncio.sleep(0.01)
+    await supervisor.stop()
+
+    first_sent = [json.loads(payload) for payload in first_socket.sent]
+    second_sent = [json.loads(payload) for payload in second_socket.sent]
+    assert all(message.get("product_ids") != ["ETH-USD"] for message in first_sent)
+    assert second_sent[0] == {"type": "subscribe", "channel": "heartbeats"}
+    assert all(message.get("product_ids") == ["ETH-USD"] for message in second_sent[1:])
+    assert connect.call_count == 2
+    product_loader.assert_awaited_once_with()
+
+
+@pytest.mark.asyncio
+async def test_reconciliation_rejects_route_capacity_before_mutating_pipeline():
+    updated = MagicMock()
+    updated.route_count = 5_001
+    requirement_loader = AsyncMock()
+    requirement_loader.load_subscription_index.return_value = updated
+    pipeline = AsyncMock()
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True),
+        redis=AsyncMock(),
+        candle_pipeline=pipeline,
+        requirement_loader=requirement_loader,
+        backfill=AsyncMock(),
+    )
+    supervisor._eligible_products = ("BTC-USD",)
+
+    with pytest.raises(RuntimeError, match="bounded capacity"):
+        await supervisor.reconcile_subscriptions()
+
+    pipeline.replace_requirements.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_reconciliation_rejects_reconnect_plan_before_mutating_runtime_state():
+    initial = _subscription_index("BTC-USD")
+    expanded = _subscription_index("BTC-USD", "ETH-USD")
+    requirement_loader = AsyncMock()
+    requirement_loader.load_subscription_index.return_value = expanded
+    pipeline = AsyncMock()
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(
+            enabled=True,
+            connection_shards=1,
+            subscribe_chunk_size=1,
+            subscribe_delay_seconds=1,
+        ),
+        redis=AsyncMock(),
+        candle_pipeline=pipeline,
+        requirement_loader=requirement_loader,
+        backfill=AsyncMock(),
+    )
+    supervisor._eligible_products = ("BTC-USD", "ETH-USD")
+    supervisor.subscription_index = initial
+    supervisor._requirements = initial.requirements
+    supervisor._shard_products[0].add("BTC-USD")
+
+    with pytest.raises(RuntimeError, match="five-second"):
+        await supervisor.reconcile_subscriptions()
+
+    assert supervisor.subscription_index == initial
+    assert supervisor._requirements == initial.requirements
+    assert supervisor._shard_products[0] == {"BTC-USD"}
+    pipeline.replace_requirements.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -349,7 +1498,10 @@ async def test_supervisor_fails_closed_and_restarts_acceptance_window_when_telem
     pipeline.get_repair_requirements = MagicMock(return_value={})
     pipeline.get_repair_fences = MagicMock(return_value={})
     requirement_loader = AsyncMock()
-    requirement_loader.load_requirements.return_value = requirements
+    subscription_index = MagicMock()
+    subscription_index.requirements = requirements
+    subscription_index.route_count = 1
+    requirement_loader.load_subscription_index.return_value = subscription_index
     backfill = AsyncMock()
     backfill.backfill_requirements.return_value = RequirementBackfillResult(
         completed={}, deferred=tuple(requirements), errors={}, request_count=0,
@@ -501,6 +1653,35 @@ async def test_start_rejects_empty_eligible_product_universe():
 
 
 @pytest.mark.asyncio
+async def test_start_waits_for_future_bot_requirements_when_index_is_initially_empty():
+    empty = StreamSubscriptionIndex(())
+    requirement_loader = AsyncMock()
+    requirement_loader.load_subscription_index.return_value = empty
+    pipeline = AsyncMock()
+    pipeline.configure_requirements = MagicMock(return_value={})
+    acceptance = MagicMock()
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True, connection_shards=2),
+        redis=AsyncMock(),
+        product_loader=AsyncMock(return_value=[
+            {"product_id": "BTC-USD", "status": "online", "trading_disabled": False},
+        ]),
+        candle_pipeline=pipeline,
+        requirement_loader=requirement_loader,
+        backfill=AsyncMock(),
+        acceptance_tracker=acceptance,
+    )
+
+    assert await supervisor.start() is True
+    await supervisor.stop()
+
+    pipeline.configure_requirements.assert_called_once_with({})
+    pipeline.restore.assert_awaited_once_with((), started_at=ANY)
+    supervisor.backfill.backfill_requirements.assert_not_awaited()
+    acceptance.clear_series.assert_called_once_with()
+
+
+@pytest.mark.asyncio
 async def test_start_rejects_subscription_plan_over_five_seconds():
     supervisor = CoinbaseStreamSupervisor(
         StreamMarketDataConfig(enabled=True, subscribe_delay_seconds=10),
@@ -517,13 +1698,14 @@ async def test_start_rejects_subscription_plan_over_five_seconds():
 
 @pytest.mark.asyncio
 async def test_shard_reconnects_with_bounded_backoff_after_connection_failure():
-    socket = BlockingSocket([])
+    socket = BlockingSocket([(FIXTURE_DIR / "subscriptions.json").read_text()])
     contexts = iter([FailingSocketContext(), SocketContext(socket)])
     delays = []
 
     async def record_sleep(delay):
         delays.append(delay)
 
+    acceptance = MagicMock()
     supervisor = CoinbaseStreamSupervisor(
         StreamMarketDataConfig(enabled=True, subscribe_delay_seconds=0.125, reconnect_max_seconds=5),
         redis=AsyncMock(),
@@ -531,12 +1713,16 @@ async def test_shard_reconnects_with_bounded_backoff_after_connection_failure():
         connect=lambda _endpoint: next(contexts),
         sleep=record_sleep,
         jitter=lambda _low, _high: 1.0,
+        acceptance_tracker=acceptance,
     )
+    acceptance.window_started_at = datetime(2026, 7, 13, tzinfo=timezone.utc)
     task = asyncio.create_task(supervisor._run_shard(0, ("BTC-USD",)))
     for _ in range(100):
-        if socket.sent:
+        if supervisor._active_websockets:
             break
         await asyncio.sleep(0.01)
+    assert supervisor._pending_reconnect_recoveries == set()
+    acceptance.record_reconnect_recovery.assert_not_called()
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
@@ -545,6 +1731,32 @@ async def test_shard_reconnects_with_bounded_backoff_after_connection_failure():
     assert max(delays) <= 5
     assert supervisor.health.snapshot()["reconnects"] == 1
     assert socket.closed is True
+
+
+@pytest.mark.asyncio
+async def test_reconnect_recovery_requires_prior_live_connection_in_same_generation():
+    first = FiniteMessageSocket([(FIXTURE_DIR / "subscriptions.json").read_text()])
+    second = BlockingSocket([(FIXTURE_DIR / "subscriptions.json").read_text()])
+    contexts = iter([SocketContext(first), SocketContext(second)])
+    acceptance = MagicMock()
+    acceptance.window_started_at = datetime(2026, 7, 13, tzinfo=timezone.utc)
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True, subscribe_delay_seconds=0.125),
+        redis=AsyncMock(),
+        connect=lambda _endpoint: next(contexts),
+        sleep=AsyncMock(),
+        acceptance_tracker=acceptance,
+    )
+    task = asyncio.create_task(supervisor._run_shard(0, ("BTC-USD",)))
+    for _ in range(100):
+        if supervisor._pending_reconnect_recoveries:
+            break
+        await asyncio.sleep(0.01)
+
+    assert supervisor._pending_reconnect_recoveries == {0}
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
 
 
 @pytest.mark.asyncio
@@ -557,6 +1769,7 @@ async def test_short_lived_connections_back_off_exponentially_until_valid_messag
             if len(backoffs) == 3:
                 raise asyncio.CancelledError
 
+    acceptance = MagicMock()
     supervisor = CoinbaseStreamSupervisor(
         StreamMarketDataConfig(enabled=True, subscribe_delay_seconds=0.125, reconnect_max_seconds=5),
         redis=AsyncMock(),
@@ -564,12 +1777,52 @@ async def test_short_lived_connections_back_off_exponentially_until_valid_messag
         connect=lambda _endpoint: SocketContext(ClosingSocket([])),
         sleep=record_sleep,
         jitter=lambda _low, _high: 1.0,
+        acceptance_tracker=acceptance,
     )
 
     with pytest.raises(asyncio.CancelledError):
         await supervisor._run_shard(0, ("BTC-USD",))
 
     assert backoffs == [1.0, 2.0, 4.0]
+    acceptance.record_reconnect_recovery.assert_not_called()
+
+
+def test_reconnect_recovery_waits_for_its_shard_requirements_and_live_coverage():
+    acceptance = MagicMock()
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True, connection_shards=3),
+        redis=AsyncMock(),
+        acceptance_tracker=acceptance,
+    )
+    supervisor._requirements = {
+        ("BTC-USD", "ONE_MINUTE"): 100,
+        ("ETH-USD", "ONE_MINUTE"): 100,
+    }
+    supervisor._shard_products[0].add("BTC-USD")
+    supervisor._shard_products[1].add("ETH-USD")
+    supervisor._shard_products[2].add("STALE-USD")
+    supervisor._active_websockets[0] = MagicMock()
+    supervisor._active_websockets[1] = MagicMock()
+    supervisor._active_websockets[2] = MagicMock()
+    supervisor._pending_reconnect_recoveries = {0, 1, 2}
+    supervisor.health.register_products(("BTC-USD", "ETH-USD"))
+    subscription_message = parse_coinbase_message((FIXTURE_DIR / "subscriptions.json").read_text())
+    for shard_id, product_id in enumerate(("BTC-USD", "ETH-USD")):
+        supervisor.health.record_connected(shard_id, 1)
+        supervisor.health.record_subscription_requested(shard_id, (product_id,))
+        supervisor.health.record_message(
+            subscription_message,
+            received_at=datetime.now(timezone.utc),
+            shard_id=shard_id,
+        )
+
+    supervisor._record_recovered_reconnects({("BTC-USD", "ONE_MINUTE")}, set())
+
+    assert supervisor._pending_reconnect_recoveries == {0, 2}
+    acceptance.record_reconnect_recovery.assert_called_once_with()
+    supervisor._record_recovered_reconnects(set(), set())
+    assert acceptance.record_reconnect_recovery.call_count == 2
+    assert supervisor._pending_reconnect_recoveries == {2}
 
 
 @pytest.mark.asyncio

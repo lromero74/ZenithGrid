@@ -106,6 +106,8 @@ class OneMinuteCandleBuilder:
                 reason="future_skew",
             ))
             return TradeIngestResult(False, False, False, True, bucket_start)
+        if trade.snapshot:
+            return TradeIngestResult(False, False, False, False, bucket_start)
         deadline = bucket_start + ONE_MINUTE_SECONDS + self.allowed_lateness_seconds
         published = bucket_start <= self._last_closed_start.get(trade.product_id, -1)
         if published or received_at.timestamp() >= deadline:
@@ -171,6 +173,20 @@ class OneMinuteCandleBuilder:
         for key in matching:
             del self._buckets[key]
         return matching
+
+    def remove_products(self, product_ids: Iterable[str]) -> None:
+        products = set(product_ids)
+        for key in tuple(self._buckets):
+            if key[0] in products:
+                del self._buckets[key]
+        for product_id in products:
+            self._recent_ids.pop(product_id, None)
+            self._recent_order.pop(product_id, None)
+            self._last_closed_start.pop(product_id, None)
+        self._repair_events = deque(
+            (event for event in self._repair_events if event.product_id not in products),
+            maxlen=self.dedup_window_size,
+        )
 
     def _remember_trade_id(self, product_id: str, trade_id: str) -> None:
         recent_ids = self._recent_ids[product_id]

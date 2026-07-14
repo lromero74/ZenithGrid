@@ -65,6 +65,7 @@ class TestStreamMarketDataSettings:
 
         assert settings.stream_market_data_enabled is False
         assert settings.stream_shadow_mode is True
+        assert settings.stream_shadow_evaluation_enabled is False
         assert settings.get_stream_canary_bot_ids() == []
 
     def test_canary_ids_parse_from_comma_separated_setting(self):
@@ -96,3 +97,11 @@ class TestStreamMarketDataSettings:
     def test_zero_stream_repair_interval_is_rejected_at_settings_load(self):
         with pytest.raises(ValidationError, match="stream_repair_interval_seconds"):
             Settings(stream_repair_interval_seconds=0)
+
+    def test_stream_subscription_reconciliation_interval_is_bounded(self):
+        with pytest.raises(ValidationError, match="stream_subscription_reconcile_seconds"):
+            Settings(stream_subscription_reconcile_seconds=4)
+
+    def test_stream_product_reconciliation_interval_is_bounded(self):
+        with pytest.raises(ValidationError, match="stream_product_reconcile_seconds"):
+            Settings(stream_product_reconcile_seconds=299)
