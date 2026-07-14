@@ -12,6 +12,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - **Quiet reconnect buckets no longer remain permanently quarantined.** Bounded candle repair now anchors the existing fair-sliced request to the oldest unresolved bucket and carries the exact validated Coinbase request window into the candle store, so an absent candle proves an ordinary startup/reconnect bucket had no trades. Only a valid 200 candle payload provides proof; cached/live 404s and malformed responses fail closed. Late-trade gaps still require changed candle content, and request ceilings, concurrency, fair slicing, and normal monitor traffic are unchanged.
 
+### Added
+- **Stream canary ownership now has a disabled-by-default backend foundation.** Validated operator flags, a separate execution kill switch, and exact account/bot/category-user allowlisted routes resolve one authoritative REST, stream-shadow, or stream engine, while exact-account decision claims provide duplicate-safe `SET NX` fencing before future execution wiring.
+
+### Changed
+- **REST keeps managing existing positions when a future canary owns new entries.** The ownership boundary blocks only new base and simultaneous deals, preserving DCA and exit handling without reducing current REST scan breadth or changing production shadow behavior.
+
 ## [v3.36.4] - 2026-07-14
 
 ### Fixed

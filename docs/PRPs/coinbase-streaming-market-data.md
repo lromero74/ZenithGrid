@@ -328,8 +328,10 @@ when work is partial or a decision changes.
   - [x] Restart-safe prior state and bounded shadow-result comparison
   - [x] Same-user second-account, managed-account, and different-user routing isolation tests
 - [ ] Phase 5 - Canary execution owner
-  - [ ] Authoritative engine configuration and bot allowlist
-  - [ ] REST/stream ownership fence and decision idempotency
+  - [x] Authoritative operator-controlled engine configuration, execution kill switch, and exact-route allowlist
+  - [x] REST new-entry fence preserving existing-position management
+  - [x] Exact-account `SET NX` execution-decision claim primitive
+  - [ ] Stream execution handler claims before invoking the existing order executor
   - [ ] Stopped bot, paper bot, then explicitly approved real canary
 - [ ] Phase 6 - UI and operational observability
   - [ ] Stream health/admin endpoint, metrics, alerts, per-bot engine/coverage UI
@@ -396,6 +398,22 @@ request failures provide no proof. Late-trade `require_change` gaps still demand
 content, and empty histories remain WARMING with normal repair backoff. The fix does not add
 requests, raise the shared 20/minute or repair-owner 10/minute ceilings, change concurrency, or
 alter normal monitor breadth. Acceptance evidence must restart after the corrective deploy.
+
+Phase 5 now has a default-off ownership foundation on
+`feat/stream-canary-ownership-fence`. One pure selector maps validated operator flags and
+an exact `(account_id, bot_id, category_user_id)` canary route to `rest`, `stream_shadow`,
+or `stream`; users cannot set this through bot configuration. A separate default-off
+execution flag prevents non-shadow ingestion alone from transferring ownership. The REST
+pair processor consults that selector only at the
+new-entry boundary, so a future stream-owned bot cannot open a duplicate base/simultaneous
+deal while REST continues DCA and exits for every exact-account open position. A separate
+exact-account/user/bot/product/timeframe/close/phase `SET NX` claim with a 48-hour TTL is
+available for the future stream handler. It is intentionally unwired and not execution-ready:
+the supervisor still rejects non-shadow startup, ownership has no live readiness/lease handoff,
+and the claim needs a stable-token ambiguous-response contract plus real-Redis coverage before
+it can guard an order path. No stream execution handler or order path exists yet, production
+remains `stream_shadow`, and real execution still requires complete acceptance evidence plus
+explicit approval.
 
 Phase 4 now also has an unwired Redis state foundation for shadow evaluation. It keeps one
 route hash plus one expiry index per exact `account_id`, caps each account at 5,000 routes,
@@ -665,6 +683,21 @@ above keeps the shared repair/parity cap unchanged. The prior evidence is invali
 fresh schema-v3 evidence window only after the corrective release reports fresh parity,
 `history_ready_100=true`, and no explicit repair-SLA breach.
 
+**Evaluator-enabled production note (2026-07-14):** `v3.36.2` passed a fresh 900-second
+combined-topology Lightsail resource gate with shadow ingestion and evaluation enabled:
+43.60% CPU, 674,177,024-byte service memory peak, 2,304,746-byte stream Redis peak,
+66,917 bytes/second WebSocket ingress, 0.416-second maximum API latency, 30/30 healthy API
+probes, and zero restarts, trading-leader losses, or OOM events. All 272 intended products
+were confirmed across six connected shards with no reconnect or sequence gap. The
+evaluator replayed 646 previously failed cold routes and subsequently processed more than
+10,000 cold-history routes with zero failures, timeouts, overflows, capture failures, or
+health alerts; these are non-comparable suppressions and do not count toward the strategy
+decision gate. At the post-sample check, 1,325 retained series were still warming and 408
+were degraded, so `history_ready_100`, candle/parity progress, evidence duration/volume,
+recovery, and decision-comparison gates correctly remained false. Keep the shared
+20-request/minute REST ceiling unchanged and allow the production data to warm; do not
+credit or manually override this incomplete evidence window.
+
 Subscription coverage is not credited when the client merely sends a request. A product
 is confirmed only when Coinbase's `subscriptions` control envelope acknowledges it under
 `market_trades`, or when a valid `market_trades` event provides equivalent evidence on the
@@ -741,7 +774,8 @@ Use `Decimal` while ingesting/aggregating. Convert only at the existing strategy
 boundary if current indicator code requires floats.
 
 Add settings validation. `STREAM_MARKET_DATA_ENABLED` must not imply execution unless
-shadow mode is explicitly disabled and the canary allowlist is non-empty.
+shadow mode is explicitly disabled, `STREAM_EXECUTION_ENABLED` is explicitly true, and
+the exact account/bot/category-user canary route allowlist is non-empty.
 
 Fixtures must cover snapshot/update messages, multiple trades per update, unknown
 message types, malformed numerics, out-of-order trades, duplicate trade IDs, missing
@@ -963,7 +997,7 @@ Open-position persistence remains the existing database source of truth.
 
 ### Phase 5 - Canary execution owner
 
-Add explicit bot configuration/feature control, for example:
+Use operator-controlled configuration rather than user-editable bot configuration:
 
 ```json
 {
@@ -971,8 +1005,9 @@ Add explicit bot configuration/feature control, for example:
 }
 ```
 
-Backend validation is authoritative. The UI may expose this only after operational
-readiness; do not let arbitrary users enable an unfinished engine.
+Backend validation is authoritative. Stream ownership requires an independent execution
+kill switch and an exact account/bot/category-user route match. The UI may expose this only
+after operational readiness; do not let arbitrary users enable an unfinished engine.
 
 Execution fencing:
 
@@ -1226,7 +1261,7 @@ Before enabling `evaluation_engine=stream` for a real bot:
 2. Enable `STREAM_MARKET_DATA_ENABLED=true`, `STREAM_SHADOW_MODE=true` on Lightsail.
 3. Observe ingestion/parity only; current REST monitor remains sole execution owner.
 4. Ship shadow evaluator; compare results without orders.
-5. Enable paper canary by bot allowlist.
+5. Enable paper canary by exact account/bot/category-user route allowlist.
 6. Enable one real canary only after acceptance review.
 7. Expand progressively; never bulk-switch all bots.
 
@@ -1253,6 +1288,8 @@ Every phase must have an immediate configuration rollback:
 STREAM_MARKET_DATA_ENABLED=false
 STREAM_SHADOW_MODE=true
 STREAM_SHADOW_EVALUATION_ENABLED=false
+STREAM_EXECUTION_ENABLED=false
+STREAM_CANARY_ROUTES=
 all bots evaluation_engine=rest
 ```
 

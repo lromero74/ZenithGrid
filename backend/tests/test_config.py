@@ -66,7 +66,19 @@ class TestStreamMarketDataSettings:
         assert settings.stream_market_data_enabled is False
         assert settings.stream_shadow_mode is True
         assert settings.stream_shadow_evaluation_enabled is False
+        assert settings.stream_execution_enabled is False
+        assert settings.get_stream_canary_routes() == []
         assert settings.get_stream_canary_bot_ids() == []
+
+    def test_canary_routes_parse_exact_account_bot_and_category_user_scope(self):
+        settings = Settings(stream_canary_routes="10:41:7, 11:42:8")
+
+        assert settings.get_stream_canary_routes() == [(10, 41, 7), (11, 42, 8)]
+
+    @pytest.mark.parametrize("value", ["10:41", "10:41:7:9", "0:41:7", "10:-1:7", "10:41:nope"])
+    def test_canary_routes_reject_malformed_or_nonpositive_scope(self, value):
+        with pytest.raises((ValidationError, ValueError), match="canary|positive|invalid literal"):
+            Settings(stream_canary_routes=value)
 
     def test_canary_ids_parse_from_comma_separated_setting(self):
         settings = Settings(stream_canary_bot_ids="41, 42")
@@ -82,9 +94,32 @@ class TestStreamMarketDataSettings:
         with pytest.raises(ValueError):
             Settings(stream_canary_bot_ids="41,not-an-id")
 
-    def test_execution_mode_without_canaries_is_rejected_at_settings_load(self):
+    def test_nonshadow_mode_without_explicit_execution_gate_remains_rest_owned(self):
+        settings = Settings(
+            stream_market_data_enabled=True,
+            stream_shadow_mode=False,
+            stream_canary_routes="10:41:7",
+        )
+
+        assert settings.stream_execution_enabled is False
+
+    def test_execution_gate_requires_exact_canary_routes(self):
         with pytest.raises(ValidationError, match="canary"):
-            Settings(stream_market_data_enabled=True, stream_shadow_mode=False)
+            Settings(
+                stream_market_data_enabled=True,
+                stream_shadow_mode=False,
+                stream_execution_enabled=True,
+            )
+
+    def test_execution_gate_accepts_exact_canary_routes(self):
+        settings = Settings(
+            stream_market_data_enabled=True,
+            stream_shadow_mode=False,
+            stream_execution_enabled=True,
+            stream_canary_routes="10:41:7",
+        )
+
+        assert settings.get_stream_canary_routes() == [(10, 41, 7)]
 
     def test_unsafe_connection_limit_is_rejected_at_settings_load(self):
         with pytest.raises(ValidationError, match="stream_connection_shards"):
