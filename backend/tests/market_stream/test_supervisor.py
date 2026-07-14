@@ -74,6 +74,7 @@ class FinitePubSub:
         self.messages = messages
         self.subscribe = AsyncMock()
         self.aclose = AsyncMock()
+        self.get_message = AsyncMock(side_effect=[*messages, asyncio.CancelledError])
 
     async def listen(self):
         for message in self.messages:
@@ -911,8 +912,10 @@ async def test_periodic_reconciliation_contains_failure_until_next_interval():
 
 @pytest.mark.asyncio
 async def test_redis_invalidation_listener_coalesces_tenant_free_wakeups():
+    sleep = AsyncMock(return_value=None)
     pubsub = FinitePubSub([
         {"type": "subscribe", "data": 1},
+        None,
         {"type": "message", "channel": STREAM_SUBSCRIPTION_INVALIDATION_CHANNEL, "data": "1"},
         {"type": "message", "channel": STREAM_SUBSCRIPTION_INVALIDATION_CHANNEL, "data": "1"},
     ])
@@ -924,11 +927,15 @@ async def test_redis_invalidation_listener_coalesces_tenant_free_wakeups():
         candle_pipeline=AsyncMock(),
         requirement_loader=AsyncMock(),
         backfill=AsyncMock(),
+        sleep=sleep,
     )
 
-    await supervisor._listen_for_subscription_invalidations()
+    with pytest.raises(asyncio.CancelledError):
+        await supervisor._listen_for_subscription_invalidations()
 
     pubsub.subscribe.assert_awaited_once_with(STREAM_SUBSCRIPTION_INVALIDATION_CHANNEL)
+    assert all(item.kwargs == {"timeout": 1.0} for item in pubsub.get_message.await_args_list)
+    sleep.assert_awaited_once_with(0.1)
     pubsub.aclose.assert_awaited_once_with()
     assert supervisor._subscription_invalidated.is_set()
 
