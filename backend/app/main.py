@@ -448,7 +448,7 @@ async def startup_event():
     logger.info("PROCESS_ROLE=%s — exclusive trading leadership active", settings.process_role)
 
     try:
-        await start_market_stream(app, settings, trading_redis)
+        await start_market_stream(app, settings, trading_redis, rest_monitor=price_monitor)
     except BaseException:
         await trading_leader_lease.release()
         app.state.trading_leader_lease = None

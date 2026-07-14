@@ -10,6 +10,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from app.monitor.pair_processor import process_bot_pair, _log_indicator_evaluations
+from app.market_stream.decision_comparison import candle_input_fingerprint, decision_state_fingerprint
+from app.utils.timeutil import utcnow
 
 
 # ---------------------------------------------------------------------------
@@ -648,9 +650,130 @@ class TestPairProcessorIndicatorCache:
             await process_bot_pair(monitor, db_session, bot, "ETH-BTC")
 
         # Check that the cache was updated
-        cache_key = (bot.id, "ETH-BTC")
+        cache_key = (bot.account_id, bot.id, "ETH-BTC")
         assert cache_key in monitor._previous_indicators_cache
         assert monitor._previous_indicators_cache[cache_key]["rsi"] == 55.0
+
+    @pytest.mark.asyncio
+    async def test_previous_indicator_cache_does_not_read_another_account_scope(self, db_session):
+        monitor = _make_monitor()
+        bot = _make_bot()
+        bot.account_id = 20
+        monitor._previous_indicators_cache[(10, bot.id, "ETH-BTC")] = {"rsi": 5.0}
+        strategy = _make_strategy({
+            "base_order_signal": False,
+            "safety_order_signal": False,
+            "take_profit_signal": False,
+            "indicators": {"rsi": 55.0},
+        })
+
+        with patch(
+            "app.trading_engine.position_manager.get_active_positions_for_pair",
+            new_callable=AsyncMock,
+            return_value=[],
+        ), patch(
+            "app.monitor.pair_processor.StrategyRegistry.get_strategy",
+            return_value=strategy,
+        ), patch("app.monitor.pair_processor.StrategyTradingEngine") as engine_class:
+            engine_class.return_value.process_signal = AsyncMock(return_value=_make_engine_result())
+            await process_bot_pair(monitor, db_session, bot, "ETH-BTC")
+
+        assert strategy.analyze_signal.await_args.kwargs["previous_indicators_cache"] is None
+        assert monitor._previous_indicators_cache[(10, bot.id, "ETH-BTC")] == {"rsi": 5.0}
+        assert monitor._previous_indicators_cache[(20, bot.id, "ETH-BTC")] == {"rsi": 55.0}
+
+
+class TestRestDecisionComparisonObservation:
+    @pytest.mark.asyncio
+    async def test_observation_is_submitted_before_execution_without_changing_result(self, db_session):
+        monitor = _make_monitor()
+        bot = _make_bot(
+            strategy_type="indicator_based",
+            strategy_config={
+                "base_order_conditions": [
+                    {"type": "rsi", "timeframe": "TEN_MINUTE", "operator": "less_than", "value": 30},
+                ],
+            },
+        )
+        interval = 600
+        end = (int(utcnow().timestamp()) // interval) * interval
+        candles = [
+            {
+                "start": end - ((150 - index) * interval),
+                "open": 100, "high": 101, "low": 99, "close": 100.5, "volume": 2,
+            }
+            for index in range(150)
+        ]
+        monitor.get_candles_cached = AsyncMock(return_value=candles)
+        monitor._previous_indicators_cache[(bot.account_id, bot.id, "ETH-BTC")] = {}
+        events = []
+        recorder = MagicMock()
+        recorder.submit.side_effect = lambda observation: events.append(("observe", observation)) or True
+        monitor._rest_decision_recorder = recorder
+        strategy = _make_strategy({
+            "signal_type": "indicator_based_check",
+            "base_order_signal": True,
+            "safety_order_signal": False,
+            "take_profit_signal": False,
+            "indicators": {"rsi_14": 20.0},
+        })
+
+        async def analyze(*args, **kwargs):
+            events.append(("analyze", None))
+            return strategy.analyze_signal.return_value
+
+        strategy.analyze_signal.side_effect = analyze
+        with patch(
+            "app.trading_engine.position_manager.get_active_positions_for_pair",
+            new_callable=AsyncMock,
+            return_value=[],
+        ), patch(
+            "app.monitor.pair_processor.StrategyRegistry.get_strategy",
+            return_value=strategy,
+        ), patch("app.monitor.pair_processor.StrategyTradingEngine") as engine_class:
+            async def execute(*args, **kwargs):
+                events.append(("execute", None))
+                return _make_engine_result()
+
+            engine_class.return_value.process_signal = AsyncMock(side_effect=execute)
+            result = await process_bot_pair(monitor, db_session, bot, "ETH-BTC")
+
+        assert result == _make_engine_result()
+        assert [event[0] for event in events] == ["analyze", "observe", "execute"]
+        observation = recorder.submit.call_args.args[0]
+        assert observation.route.account_id == bot.account_id
+        assert observation.route.category_user_id == bot.user_id
+        assert observation.source == "rest"
+        assert observation.input_fingerprint == candle_input_fingerprint(
+            "ETH-BTC",
+            {"TEN_MINUTE": candles},
+            {"TEN_MINUTE": 150},
+            as_of_end=end,
+            current_price=100.5,
+        )
+        assert observation.route.timeframe == "TEN_MINUTE"
+        assert observation.prior_fingerprint == decision_state_fingerprint("prior", None)
+
+    @pytest.mark.asyncio
+    async def test_observer_failure_cannot_change_authoritative_trade_result(self, db_session):
+        monitor = _make_monitor()
+        monitor._rest_decision_recorder = MagicMock()
+        monitor._rest_decision_recorder.submit.side_effect = RuntimeError("queue unavailable")
+        bot = _make_bot()
+        strategy = _make_strategy()
+        with patch(
+            "app.trading_engine.position_manager.get_active_positions_for_pair",
+            new_callable=AsyncMock,
+            return_value=[],
+        ), patch(
+            "app.monitor.pair_processor.StrategyRegistry.get_strategy",
+            return_value=strategy,
+        ), patch("app.monitor.pair_processor.StrategyTradingEngine") as engine_class:
+            engine_class.return_value.process_signal = AsyncMock(return_value=_make_engine_result())
+            result = await process_bot_pair(monitor, db_session, bot, "ETH-BTC")
+
+        assert result == _make_engine_result()
+        engine_class.return_value.process_signal.assert_awaited_once()
 
 
 # ===========================================================================

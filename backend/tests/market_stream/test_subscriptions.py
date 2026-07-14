@@ -41,6 +41,27 @@ def test_index_routes_fastest_close_to_full_account_scoped_subscriptions():
     assert index.subscription_for_bot(2).account_id == 20
 
 
+def test_index_routes_on_phase_applicable_requirements_while_retaining_all_history():
+    subscription = BotStreamSubscription(
+        bot_id=1,
+        category_user_id=101,
+        account_id=10,
+        strategy_type="indicator_based",
+        requirements=(("BTC-USD", "ONE_MINUTE", 200), ("BTC-USD", "FIVE_MINUTE", 200)),
+        open_position_product_ids=(),
+        evaluation_requirements=(("BTC-USD", "FIVE_MINUTE", 200),),
+    )
+    index = StreamSubscriptionIndex((subscription,))
+
+    assert index.requirements == {
+        ("BTC-USD", "ONE_MINUTE"): 200,
+        ("BTC-USD", "FIVE_MINUTE"): 200,
+    }
+    assert index.subscriptions_for_close("BTC-USD", "ONE_MINUTE") == ()
+    assert index.subscriptions_for_close("BTC-USD", "FIVE_MINUTE") == (subscription,)
+    assert index.requirements_for_close("BTC-USD", "FIVE_MINUTE") == {"FIVE_MINUTE": 200}
+
+
 def test_index_rejects_duplicate_bot_or_missing_account_scope():
     subscription = _subscription(1, 10)
 
@@ -95,3 +116,19 @@ def test_subscription_fingerprint_is_order_independent_and_scope_sensitive():
     assert subscription_fingerprint(original) == subscription_fingerprint(reordered)
     assert len(subscription_fingerprint(original)) == 64
     assert subscription_fingerprint(original) != subscription_fingerprint(moved_account)
+
+
+def test_subscription_fingerprint_changes_with_phase_applicable_route_requirements():
+    retained = (("BTC-USD", "ONE_MINUTE", 200), ("BTC-USD", "FIVE_MINUTE", 200))
+    entry = BotStreamSubscription(
+        bot_id=1, category_user_id=101, account_id=10, strategy_type="indicator_based",
+        requirements=retained, open_position_product_ids=(),
+        evaluation_requirements=(("BTC-USD", "FIVE_MINUTE", 200),),
+    )
+    exit_route = BotStreamSubscription(
+        bot_id=1, category_user_id=101, account_id=10, strategy_type="indicator_based",
+        requirements=retained, open_position_product_ids=("BTC-USD",),
+        evaluation_requirements=(("BTC-USD", "ONE_MINUTE", 200),),
+    )
+
+    assert subscription_fingerprint(entry) != subscription_fingerprint(exit_route)

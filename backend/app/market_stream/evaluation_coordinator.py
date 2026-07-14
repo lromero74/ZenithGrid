@@ -42,6 +42,9 @@ class ShadowEvaluationCoordinator:
         handler: Callable[[ShadowEvaluationWork], Awaitable[ShadowEvaluationResult]],
         *,
         max_pending: int = DEFAULT_MAX_PENDING_WORK,
+        comparison_store=None,
+        rest_recorder=None,
+        comparison_observer=None,
         **scheduler_options,
     ) -> None:
         if (
@@ -58,11 +61,23 @@ class ShadowEvaluationCoordinator:
         self.candle_pipeline = candle_pipeline
         self.journal = journal
         self.max_pending = max_pending
+        if comparison_store is not None and any(
+            not callable(getattr(comparison_store, method, None))
+            for method in ("comparison_telemetry", "configure_route_capacities")
+        ):
+            raise ValueError("shadow coordinator comparison store is invalid")
+        self.comparison_store = comparison_store
+        if self.comparison_store is not None:
+            self.comparison_store.configure_route_capacities(subscription_index)
+        self.rest_recorder = rest_recorder
+        self.comparison_observer = comparison_observer
         self._coordination_lock = asyncio.Lock()
         self._deferred: dict[tuple[int, int, int, str, str, int], ShadowPendingWork] = {}
         self._replaying_routes: set[tuple[int, int, int, str, str]] = set()
         self._journal_usage = None
         self._journal_usage_refreshed_at = 0.0
+        self._comparison_usage = None
+        self._comparison_usage_refreshed_at = 0.0
         self.stale_journal_work = 0
         self.scheduler = ShadowEvaluationScheduler(
             subscription_index,
@@ -89,7 +104,7 @@ class ShadowEvaluationCoordinator:
             self._journal_usage = await self.journal.usage(max_accounts=self.max_pending)
             self._journal_usage_refreshed_at = now
         journal_usage = self._journal_usage
-        return {
+        telemetry = {
             "enabled": True,
             "routes": self.subscription_index.route_count,
             "route_capacity": self.scheduler.max_routes,
@@ -106,13 +121,41 @@ class ShadowEvaluationCoordinator:
             "timed_out": self.scheduler.timed_out_work,
             "overflowed": self.scheduler.overflowed_work,
             "stale": self.scheduler.stale_work + self.stale_journal_work,
-            "failures": self.scheduler.failed_work,
+            "commit_observer_failures": self.scheduler.commit_observer_failures,
+            "failures": self.scheduler.failed_work + self.scheduler.commit_observer_failures,
         }
+        if self.comparison_store is not None:
+            if (
+                self._comparison_usage is None
+                or now - self._comparison_usage_refreshed_at >= SHADOW_USAGE_REFRESH_SECONDS
+            ):
+                account_ids = tuple(sorted({item.account_id for item in self.subscription_index.subscriptions}))
+                self._comparison_usage = await self.comparison_store.comparison_telemetry(account_ids)
+                self._comparison_usage_refreshed_at = now
+            telemetry.update(self._comparison_usage)
+        if self.rest_recorder is not None:
+            telemetry.update({
+                "rest_comparison_accepted": self.rest_recorder.accepted,
+                "rest_comparison_completed": self.rest_recorder.completed,
+                "rest_comparison_failed": self.rest_recorder.failed,
+                "rest_comparison_overflowed": self.rest_recorder.overflowed,
+                "rest_comparison_not_comparable": self.rest_recorder.not_comparable,
+                "rest_comparison_rejected": self.rest_recorder.rejected,
+            })
+        if self.comparison_observer is not None:
+            telemetry.update({
+                "stream_comparison_recorded": self.comparison_observer.recorded,
+                "stream_comparison_not_comparable": self.comparison_observer.not_comparable,
+            })
+        return telemetry
 
     async def replace_subscription_index(self, subscription_index: StreamSubscriptionIndex) -> None:
         async with self._coordination_lock:
             self.scheduler.replace_subscription_index(subscription_index)
             self.subscription_index = subscription_index
+            self._comparison_usage = None
+            if self.comparison_store is not None:
+                self.comparison_store.configure_route_capacities(subscription_index)
 
     async def restore_pending(self) -> int:
         async with self._coordination_lock:
@@ -187,7 +230,7 @@ class ShadowEvaluationCoordinator:
     ) -> ShadowEvaluationWork:
         requirements = {
             timeframe: lookback
-            for product_id, timeframe, lookback in subscription.requirements
+            for product_id, timeframe, lookback in subscription.evaluation_requirements
             if product_id == pending.route.product_id
         }
         snapshot = await self.candle_pipeline.snapshot_as_of(
@@ -230,7 +273,7 @@ class ShadowEvaluationCoordinator:
         if subscription is None or subscription_fingerprint(subscription) != pending.subscription_fingerprint:
             return False
         products: dict[str, list[str]] = {}
-        for product_id, timeframe, _lookback in subscription.requirements:
+        for product_id, timeframe, _lookback in subscription.evaluation_requirements:
             products.setdefault(product_id, []).append(timeframe)
         timeframes = products.get(pending.route.product_id, [])
         return (

@@ -1,7 +1,8 @@
 import asyncio
 from datetime import datetime, timezone
 from decimal import Decimal
-from unittest.mock import AsyncMock
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
@@ -41,11 +42,26 @@ def _candle(start=60, product_id="BTC-USD"):
     )
 
 
+def _five_minute_candle(start=0, product_id="BTC-USD"):
+    return ClosedCandle(
+        product_id=product_id,
+        timeframe="FIVE_MINUTE",
+        start=start,
+        open=Decimal("100"),
+        high=Decimal("100"),
+        low=Decimal("100"),
+        close=Decimal("100"),
+        volume=Decimal("5"),
+        trade_count=5,
+    )
+
+
 class FakeStateStore:
     pending_lease_ms = 30_000
 
     def __init__(self):
         self.completed = set()
+        self.results = {}
 
     async def claim_route(self, route, candle_start, *, token=None):
         key = (route, candle_start)
@@ -53,12 +69,16 @@ class FakeStateStore:
             return None
         return ShadowClaim(route, candle_start, token)
 
-    async def commit_result(self, claim, _result):
+    async def commit_result(self, claim, result):
         self.completed.add((claim.route, claim.candle_start))
+        self.results[(claim.route, claim.candle_start)] = result
         return True
 
     async def load_previous_indicators(self, _route):
         return None
+
+    async def load_committed_result(self, route, candle_start):
+        return self.results.get((route, candle_start))
 
     async def release_claim(self, _claim):
         return True
@@ -158,6 +178,44 @@ async def test_close_is_durably_reserved_then_fans_out_to_exact_accounts():
 
 
 @pytest.mark.asyncio
+async def test_retained_exit_history_does_not_change_entry_evaluation_route():
+    subscription = BotStreamSubscription(
+        bot_id=1,
+        account_id=10,
+        category_user_id=100,
+        strategy_type="indicator_based",
+        requirements=(("BTC-USD", "ONE_MINUTE", 1), ("BTC-USD", "FIVE_MINUTE", 1)),
+        evaluation_requirements=(("BTC-USD", "FIVE_MINUTE", 1),),
+        open_position_product_ids=(),
+    )
+    index = StreamSubscriptionIndex((subscription,))
+    pipeline = StreamCandlePipeline(redis=AsyncMock())
+    pipeline.configure_requirements(index.requirements)
+    candle = _five_minute_candle()
+    pipeline.store.append(candle, recorded_at=NOW)
+    handler = AsyncMock(side_effect=_result)
+    coordinator = ShadowEvaluationCoordinator(
+        index,
+        pipeline,
+        FakeJournal(),
+        FakeStateStore(),
+        handler,
+    )
+    await coordinator.start()
+
+    one_minute_report = await coordinator.capture_closes((_candle(start=240),))
+    five_minute_report = await coordinator.capture_closes((candle,))
+    await coordinator.scheduler.join()
+    await coordinator.stop()
+
+    assert one_minute_report.reserved == 0
+    assert five_minute_report.reserved == 1
+    work = handler.await_args.args[0]
+    assert work.trigger_timeframe == "FIVE_MINUTE"
+    assert tuple(series.timeframe for series in work.snapshot.series) == ("FIVE_MINUTE",)
+
+
+@pytest.mark.asyncio
 async def test_failed_evaluation_stays_journaled_for_restart_replay():
     subscription = _subscription()
     index = StreamSubscriptionIndex((subscription,))
@@ -189,6 +247,53 @@ async def test_failed_evaluation_stays_journaled_for_restart_replay():
     assert second.replayed == 1
     assert second.admitted == 0
     assert [call.args[0].trigger_start for call in handler.await_args_list] == [60, 60, 120]
+    assert journal.pending == {}
+
+
+@pytest.mark.asyncio
+async def test_restart_replays_committed_observation_before_newer_close():
+    index = StreamSubscriptionIndex((_subscription(),))
+    pipeline = StreamCandlePipeline(redis=AsyncMock())
+    pipeline.configure_requirements(index.requirements)
+    pipeline.store.append(_candle(60), recorded_at=NOW)
+    journal = FakeJournal()
+    state = FakeStateStore()
+    handler = AsyncMock(side_effect=_result)
+    failed_observer = AsyncMock(side_effect=RuntimeError("comparison unavailable"))
+    first = ShadowEvaluationCoordinator(
+        index,
+        pipeline,
+        journal,
+        state,
+        handler,
+        committed_handler=failed_observer,
+        max_attempts=1,
+    )
+    await first.start()
+    await first.capture_closes((_candle(60),))
+    await first.scheduler.join()
+    await first.stop()
+    assert len(await journal.load_account(10)) == 1
+
+    pipeline.store.append(_candle(120), recorded_at=NOW)
+    recovered_observer = AsyncMock()
+    second = ShadowEvaluationCoordinator(
+        index,
+        pipeline,
+        journal,
+        state,
+        handler,
+        committed_handler=recovered_observer,
+        max_attempts=1,
+    )
+    await second.start()
+    report = await second.capture_closes((_candle(120),))
+    await second.scheduler.join()
+    await second.stop()
+
+    assert report.deferred == 1
+    assert [call.args[0].trigger_start for call in handler.await_args_list] == [60, 120]
+    assert [call.args[0].trigger_start for call in recovered_observer.await_args_list] == [60, 120]
     assert journal.pending == {}
 
 
@@ -352,6 +457,19 @@ async def test_telemetry_reports_bounded_global_usage_without_account_scope_deta
     index = StreamSubscriptionIndex((_subscription(),))
     pipeline = StreamCandlePipeline(redis=AsyncMock())
     pipeline.configure_requirements(index.requirements)
+    comparison_store = MagicMock()
+    comparison_store.comparison_telemetry = AsyncMock()
+    comparison_store.comparison_telemetry.return_value = {
+        "decision_comparisons": 3,
+        "decision_matches": 2,
+        "decision_divergences": 1,
+        "input_mismatches": 0,
+        "config_mismatches": 0,
+        "prior_mismatches": 0,
+        "position_mismatches": 0,
+    }
+    recorder = SimpleNamespace(accepted=5, completed=4, failed=1, overflowed=2, not_comparable=4, rejected=3)
+    observer = SimpleNamespace(recorded=3, not_comparable=2)
     coordinator = ShadowEvaluationCoordinator(
         index,
         pipeline,
@@ -362,6 +480,9 @@ async def test_telemetry_reports_bounded_global_usage_without_account_scope_deta
         ),)),
         FakeStateStore(),
         AsyncMock(),
+        comparison_store=comparison_store,
+        rest_recorder=recorder,
+        comparison_observer=observer,
     )
 
     telemetry = await coordinator.telemetry()
@@ -374,5 +495,18 @@ async def test_telemetry_reports_bounded_global_usage_without_account_scope_deta
     assert telemetry["durable_memory_bytes"] == 512
     assert cached["durable_memory_bytes"] == 512
     assert coordinator.journal.usage_calls == 1
+    comparison_store.comparison_telemetry.assert_awaited_with((10,))
+    assert comparison_store.comparison_telemetry.await_count == 1
+    assert telemetry["decision_comparisons"] == 3
+    assert telemetry["decision_matches"] == 2
+    assert telemetry["rest_comparison_accepted"] == 5
+    assert telemetry["rest_comparison_completed"] == 4
+    assert telemetry["rest_comparison_failed"] == 1
+    assert telemetry["rest_comparison_overflowed"] == 2
+    assert telemetry["rest_comparison_not_comparable"] == 4
+    assert telemetry["rest_comparison_rejected"] == 3
+    assert telemetry["commit_observer_failures"] == 0
+    assert telemetry["stream_comparison_recorded"] == 3
+    assert telemetry["stream_comparison_not_comparable"] == 2
     assert "account_ids" not in telemetry
     assert _pending.route.account_id == 10

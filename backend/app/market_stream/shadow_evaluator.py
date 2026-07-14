@@ -6,10 +6,17 @@ from types import SimpleNamespace
 from typing import Any
 
 from sqlalchemy import inspect as sqlalchemy_inspect
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import selectinload
 
 from app.database import async_session_maker
+from app.market_stream.decision_comparison import (
+    candle_input_fingerprint,
+    decision_state_fingerprint,
+    position_decision_context,
+    strategy_decision_fingerprint,
+    strategy_signal_names,
+)
 from app.market_stream.evaluation_scheduler import ShadowEvaluationWork
 from app.market_stream.shadow_state import ShadowEvaluationResult
 from app.models import Account, Bot, Position, Trade
@@ -17,9 +24,15 @@ from app.monitor.pair_filters import get_cached_available_trading_products
 from app.services.candle_requirements import build_bot_candle_requirements
 from app.services.coin_category_filter import filter_pairs_by_allowed_categories
 from app.services.monitors.delisted_pair_monitor import is_stable_pair
+from app.services.rebalance.rebalancer_gates import (
+    is_rebalancer_bot_overweight,
+    is_rebalancer_gated,
+)
+from app.services.strategy_config import build_effective_strategy_config
 from app.strategies import StrategyRegistry
 from app.strategies.indicator_based_helpers import needs_aggregate_indicators
 from app.trading_engine.execution_mode import strategy_needs_live_spread
+from app.trading_engine.position_manager import get_deal_cooldown_remaining
 
 
 SUPPORTED_SHADOW_STRATEGIES = frozenset({"conditional_dca", "indicator_based"})
@@ -41,6 +54,8 @@ class ShadowStrategyEvaluator:
         ),
         stable_pair_predicate: Callable[[str], bool] = is_stable_pair,
         strategy_loader: Callable[[str, dict[str, Any]], Any] = StrategyRegistry.get_strategy,
+        rebalancer_gate_predicate: Callable[[int], bool] = is_rebalancer_gated,
+        rebalancer_overweight_predicate: Callable[[int], bool] = is_rebalancer_bot_overweight,
     ) -> None:
         dependencies = (
             session_factory,
@@ -49,6 +64,8 @@ class ShadowStrategyEvaluator:
             requirement_builder,
             stable_pair_predicate,
             strategy_loader,
+            rebalancer_gate_predicate,
+            rebalancer_overweight_predicate,
         )
         if any(not callable(dependency) for dependency in dependencies):
             raise ValueError("shadow evaluator dependencies must be callable")
@@ -58,6 +75,8 @@ class ShadowStrategyEvaluator:
         self.requirement_builder = requirement_builder
         self.stable_pair_predicate = stable_pair_predicate
         self.strategy_loader = strategy_loader
+        self.rebalancer_gate_predicate = rebalancer_gate_predicate
+        self.rebalancer_overweight_predicate = rebalancer_overweight_predicate
 
     async def __call__(self, work: ShadowEvaluationWork) -> ShadowEvaluationResult:
         if not isinstance(work, ShadowEvaluationWork):
@@ -75,7 +94,10 @@ class ShadowStrategyEvaluator:
                 if len(positions) > 1:
                     return self._suppressed(work, "multiple same-pair positions are not shadow-safe")
                 position = positions[0] if positions else None
-                suppression = await self._current_suppression(db, bot, position, work)
+                open_position_count = await self._load_open_position_count(db, work)
+                suppression = await self._current_suppression(
+                    db, bot, position, open_position_count, work,
+                )
                 if suppression:
                     return self._suppressed(work, suppression)
                 return await self._analyze(bot, position, work)
@@ -117,11 +139,22 @@ class ShadowStrategyEvaluator:
         )
         return tuple(result.scalars().all())
 
+    async def _load_open_position_count(self, db: Any, work: ShadowEvaluationWork) -> int:
+        result = await db.execute(
+            select(func.count(Position.id)).where(
+                Position.bot_id == work.subscription.bot_id,
+                Position.account_id == work.subscription.account_id,
+                Position.status == "open",
+            )
+        )
+        return int(result.scalar() or 0)
+
     async def _current_suppression(
         self,
         db: Any,
         bot: Bot,
         position: Position | None,
+        open_position_count: int,
         work: ShadowEvaluationWork,
     ) -> str | None:
         product_id = work.snapshot.product_id
@@ -130,12 +163,20 @@ class ShadowStrategyEvaluator:
                 return "stopped bot has no exact-account open position"
             if product_id not in bot.get_trading_pairs():
                 return "product is no longer configured"
+            config = bot.strategy_config or {}
+            max_concurrent_deals = max(int(config.get("max_concurrent_deals", 1) or 1), 1)
+            if open_position_count >= max_concurrent_deals:
+                return "bot has no capacity for a new position"
+            if self.rebalancer_gate_predicate(bot.id) or self.rebalancer_overweight_predicate(bot.id):
+                return "new entries blocked by current rebalancer gate"
+            deal_cooldown = float(config.get("deal_cooldown_seconds", 0) or 0)
+            if await get_deal_cooldown_remaining(db, bot, product_id, deal_cooldown) > 0:
+                return "deal cooldown active for new entry"
             available_products = await self.available_products_loader(db)
             if available_products is None:
                 return "listed-product cache is unavailable"
             if product_id not in available_products:
                 return "product is no longer listed"
-            config = bot.strategy_config or {}
             if config.get("skip_stable_pairs", True) and self.stable_pair_predicate(product_id):
                 return "stable product excluded by current policy"
             allowed_categories = config.get("allowed_categories")
@@ -189,12 +230,7 @@ class ShadowStrategyEvaluator:
         position: Position | None,
         work: ShadowEvaluationWork,
     ) -> ShadowEvaluationResult:
-        config = (
-            position.strategy_config_snapshot.copy()
-            if position and position.strategy_config_snapshot is not None
-            else (bot.strategy_config or {}).copy()
-        )
-        config["user_id"] = bot.user_id
+        config = build_effective_strategy_config(bot, position)
         strategy = self.strategy_loader(bot.strategy_type, config)
         candles_by_timeframe = {
             item.timeframe: [self._candle_mapping(candle) for candle in item.candles]
@@ -210,6 +246,32 @@ class ShadowStrategyEvaluator:
         )
         if position_projection is not None and previous_indicators is not None:
             position_projection.previous_indicators = dict(previous_indicators)
+        effective_prior = previous_indicators
+        if effective_prior is None and position_projection is not None:
+            effective_prior = getattr(position_projection, "previous_indicators", None)
+        effective_prior = effective_prior or None
+        comparison_fingerprints = None
+        if not config.get("max_hold_hours") and not config.get("speculative_max_hold_hours"):
+            requirements = {
+                timeframe: lookback
+                for required_product, timeframe, lookback in work.subscription.evaluation_requirements
+                if required_product == work.snapshot.product_id
+            }
+            comparison_fingerprints = {
+                "input": candle_input_fingerprint(
+                    work.snapshot.product_id,
+                    {item.timeframe: item.candles for item in work.snapshot.series},
+                    requirements,
+                    as_of_end=work.snapshot.as_of_end,
+                    current_price=current_price,
+                ),
+                "config": decision_state_fingerprint("config", config),
+                "prior": decision_state_fingerprint("prior", effective_prior),
+                "position": decision_state_fingerprint(
+                    "position",
+                    position_decision_context(position),
+                ),
+            }
         signal = await strategy.analyze_signal(
             fastest_candles,
             current_price,
@@ -222,6 +284,8 @@ class ShadowStrategyEvaluator:
             spread_pct=None,
         )
         strategy_signals, reason = self._signal_summary(signal)
+        if comparison_fingerprints is not None:
+            comparison_fingerprints["decision"] = strategy_decision_fingerprint(signal)
         return ShadowEvaluationResult(
             route=work.shadow_route,
             candle_start=work.trigger_start,
@@ -235,6 +299,7 @@ class ShadowStrategyEvaluator:
                 else None
             ),
             strategy_signals=strategy_signals,
+            comparison_fingerprints=comparison_fingerprints,
         )
 
     @staticmethod
@@ -268,15 +333,7 @@ class ShadowStrategyEvaluator:
     def _signal_summary(signal: dict[str, Any] | None) -> tuple[tuple[str, ...], str]:
         if not signal:
             return (), "strategy returned no signal"
-        signals = tuple(
-            name
-            for name, key in (
-                ("base_order", "base_order_signal"),
-                ("safety_order", "safety_order_signal"),
-                ("take_profit", "take_profit_signal"),
-            )
-            if signal.get(key) is True
-        )
+        signals = strategy_signal_names(signal)
         reason = f"raw strategy signals: {','.join(signals)}" if signals else "no raw strategy signals"
         return signals, reason
 

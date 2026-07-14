@@ -56,14 +56,26 @@ def test_health_snapshot_includes_bounded_shadow_evaluation_usage_and_alerts():
         "durable_accounts": 2,
         "durable_memory_bytes": 10_000,
         "failures": 3,
+        "decision_comparisons": 10,
+        "decision_matches": 9,
+        "decision_divergences": 1,
+        "rest_comparison_overflowed": 2,
+        "comparison_pending": 100,
+        "comparison_results": 1_000,
+        "comparison_capacity": 2_000,
+        "commit_observer_failures": 1,
     })
 
     snapshot = tracker.snapshot(now=BASE_TIME)
 
     assert snapshot["shadow_evaluation"]["route_usage_pct"] == 90.0
     assert snapshot["shadow_evaluation"]["pending_usage_pct"] == 82.0
+    assert snapshot["shadow_evaluation"]["decision_matches"] == 9
+    assert snapshot["shadow_evaluation"]["rest_comparison_overflowed"] == 2
+    assert snapshot["shadow_evaluation"]["comparison_usage_pct"] == 55.0
     assert "shadow_evaluation_capacity_high" in snapshot["alerts"]
     assert "shadow_evaluation_failures" in snapshot["alerts"]
+    assert "decision_comparison_failures" in snapshot["alerts"]
 
 
 def test_health_shadow_evaluation_telemetry_drops_unapproved_account_scope_details():

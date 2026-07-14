@@ -65,6 +65,38 @@ def build_bot_candle_requirements(
     }
 
 
+def build_phase_candle_requirements(
+    bot: Any,
+    product_id: str,
+    positions: Iterable[Any],
+    *,
+    strategy_config: Mapping[str, Any] | None = None,
+) -> dict[tuple[str, str], int]:
+    """Return the candle inputs consumed for the pair's currently applicable phases."""
+    from app.strategies.safety_order_calculator import effective_max_safety_orders
+    from app.trading_engine.position_manager import all_positions_exhausted_safety_orders
+
+    config = dict(strategy_config) if strategy_config is not None else (bot.strategy_config or {})
+    active_positions = tuple(positions)
+    if active_positions:
+        phases = ["safety_order_conditions", "take_profit_conditions"]
+        max_same_pair = max(int(config.get("max_simultaneous_same_pair", 1) or 1), 1)
+        if (
+            len(active_positions) < max_same_pair
+            and all_positions_exhausted_safety_orders(active_positions, effective_max_safety_orders(config))
+        ):
+            phases.insert(0, "base_order_conditions")
+    else:
+        phases = ["base_order_conditions"]
+    timeframes = get_timeframes_for_phases(config, phases)
+    if not timeframes and config.get("timeframe"):
+        timeframes = {config["timeframe"]}
+    return {
+        (product_id, timeframe): INDICATOR_WARMUP_LOOKBACKS.get(timeframe, 100)
+        for timeframe in timeframes
+    }
+
+
 def merge_candle_requirements(
     requirement_sets: Iterable[Mapping[tuple[str, str], int]],
 ) -> dict[tuple[str, str], int]:

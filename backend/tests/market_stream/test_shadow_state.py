@@ -62,6 +62,32 @@ def _result(
     )
 
 
+def test_result_accepts_only_complete_bounded_comparison_fingerprints():
+    fingerprints = {
+        "input": "a" * 64,
+        "config": "b" * 64,
+        "prior": "c" * 64,
+        "position": "d" * 64,
+        "decision": "e" * 64,
+    }
+    result = ShadowEvaluationResult(
+        route=_route(),
+        candle_start=START,
+        status="evaluated",
+        action="hold",
+        reason="raw strategy signals: base_order",
+        evaluated_at=NOW,
+        comparison_fingerprints=fingerprints,
+    )
+
+    assert json.loads(result.payload())["comparison_fingerprints"] == fingerprints
+    with pytest.raises(ValueError, match="comparison fingerprint"):
+        ShadowEvaluationResult(
+            route=_route(), candle_start=START, status="evaluated", action="hold",
+            reason="invalid", evaluated_at=NOW, comparison_fingerprints={"input": "a" * 64},
+        )
+
+
 @pytest.mark.asyncio
 async def test_claim_uses_two_bounded_account_scoped_keys_and_route_field():
     redis = AsyncMock()
@@ -177,6 +203,30 @@ async def test_previous_indicators_load_from_only_the_exact_account_route():
         "zenith:market-stream:shadow:{account:10}:state",
         _route(account_id=10).route_field,
     )
+
+
+@pytest.mark.asyncio
+async def test_committed_result_load_rejects_wrong_close_and_reconstructs_exact_scope():
+    route = _route(account_id=10)
+    result = ShadowEvaluationResult(
+        route=route,
+        candle_start=START,
+        status="evaluated",
+        action="hold",
+        reason="raw strategy signals: base_order",
+        evaluated_at=NOW,
+        strategy_signals=("base_order",),
+        comparison_fingerprints={
+            "input": "a" * 64, "config": "b" * 64, "prior": "c" * 64,
+            "position": "d" * 64, "decision": "e" * 64,
+        },
+    )
+    redis = AsyncMock()
+    redis.eval.side_effect = [result.payload(), None]
+    store = ShadowStateStore(redis)
+
+    assert await store.load_committed_result(route, START) == result
+    assert await store.load_committed_result(route, START - 60) is None
 
 
 @pytest.mark.asyncio
@@ -394,6 +444,27 @@ async def test_real_redis_preserves_watermark_after_payload_expiry(real_redis):
     assert await store.claim_route(route, START - 60) is None
     assert await store.claim_route(route, START) is None
     assert await store.claim_route(route, START + 60) is not None
+
+
+@pytest.mark.asyncio
+async def test_real_redis_replays_committed_comparison_result_after_store_restart(real_redis):
+    route = _route()
+    fingerprints = {
+        "input": "a" * 64, "config": "b" * 64, "prior": "c" * 64,
+        "position": "d" * 64, "decision": "e" * 64,
+    }
+    result = ShadowEvaluationResult(
+        route=route, candle_start=START, status="evaluated", action="hold",
+        reason="no raw strategy signals", evaluated_at=NOW,
+        comparison_fingerprints=fingerprints,
+    )
+    first = ShadowStateStore(real_redis)
+    claim = await first.claim_route(route, START)
+    assert await first.commit_result(claim, result) is True
+
+    replayed = await ShadowStateStore(real_redis).load_committed_result(route, START)
+
+    assert replayed == result
 
 
 @pytest.mark.asyncio

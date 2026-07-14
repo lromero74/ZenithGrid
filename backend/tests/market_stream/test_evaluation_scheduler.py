@@ -29,6 +29,7 @@ class FakeStateStore:
         self.pending_lease_ms = 30_000
         self.active = {}
         self.completed = set()
+        self.results = {}
         self.claimed_routes = []
         self.claim_tokens = []
         self.previous_indicators = {}
@@ -56,12 +57,16 @@ class FakeStateStore:
         if self.active.pop(key, None) != claim:
             return False
         self.completed.add(key)
+        self.results[key] = _result
         self.previous_indicators[claim.route] = _result.indicators
         return True
 
     async def load_previous_indicators(self, route):
         indicators = self.previous_indicators.get(route)
         return dict(indicators) if indicators else None
+
+    async def load_committed_result(self, route, candle_start):
+        return self.results.get((route, candle_start))
 
     async def release_claim(self, claim):
         return self.active.pop((claim.route, claim.candle_start), None) == claim
@@ -175,6 +180,115 @@ def test_scheduler_rejects_time_budget_that_can_outlive_actual_state_lease():
         retry_delay_seconds=5,
     )
     assert scheduler.max_attempts == 10
+
+
+@pytest.mark.asyncio
+async def test_commit_observer_runs_only_after_fenced_result_commit():
+    index = StreamSubscriptionIndex((_subscription(),))
+    state = FakeStateStore()
+    observer = AsyncMock()
+
+    async def observe(work, result):
+        assert (result.route, result.candle_start) in state.completed
+        assert work.previous_indicators is None
+
+    observer.side_effect = observe
+    scheduler = _scheduler(index, AsyncMock(side_effect=_result), state_store=state, committed_handler=observer)
+    pipeline = StreamCandlePipeline(redis=AsyncMock())
+    pipeline.configure_requirements(index.requirements)
+    for start in (60, 120):
+        pipeline.store.append(_candle(start), recorded_at=NOW)
+    work = ShadowEvaluationWork(index.subscriptions[0], "ONE_MINUTE", 120, await _snapshot(pipeline))
+
+    await scheduler.start()
+    scheduler.enqueue_work(work)
+    await scheduler.join()
+    await scheduler.stop()
+
+    observer.assert_awaited_once()
+    assert scheduler.commit_observer_failures == 0
+
+
+@pytest.mark.asyncio
+async def test_commit_observer_failure_keeps_work_durable_without_retrying_strategy():
+    index = StreamSubscriptionIndex((_subscription(),))
+    handler = AsyncMock(side_effect=_result)
+    observer = AsyncMock(side_effect=RuntimeError("comparison redis unavailable"))
+    scheduler = _scheduler(index, handler, committed_handler=observer, max_attempts=3)
+    pipeline = StreamCandlePipeline(redis=AsyncMock())
+    pipeline.configure_requirements(index.requirements)
+    for start in (60, 120):
+        pipeline.store.append(_candle(start), recorded_at=NOW)
+    work = ShadowEvaluationWork(index.subscriptions[0], "ONE_MINUTE", 120, await _snapshot(pipeline))
+
+    await scheduler.start()
+    scheduler.enqueue_work(work)
+    await scheduler.join()
+    await scheduler.stop()
+
+    assert handler.await_count == 1
+    assert observer.await_count == 3
+    assert scheduler.completed_work == 0
+    assert scheduler.failed_work == 1
+    assert scheduler.commit_observer_failures == 3
+
+
+@pytest.mark.asyncio
+async def test_committed_observation_replays_without_rerunning_strategy():
+    index = StreamSubscriptionIndex((_subscription(),))
+    handler = AsyncMock(side_effect=_result)
+    observer = AsyncMock(side_effect=[RuntimeError("comparison unavailable"), None])
+    scheduler = _scheduler(index, handler, committed_handler=observer, max_attempts=2)
+    pipeline = StreamCandlePipeline(redis=AsyncMock())
+    pipeline.configure_requirements(index.requirements)
+    for start in (60, 120):
+        pipeline.store.append(_candle(start), recorded_at=NOW)
+    work = ShadowEvaluationWork(index.subscriptions[0], "ONE_MINUTE", 120, await _snapshot(pipeline))
+
+    await scheduler.start()
+    scheduler.enqueue_work(work)
+    await scheduler.join()
+    await scheduler.stop()
+
+    assert handler.await_count == 1
+    assert observer.await_count == 2
+    assert scheduler.deduplicated_work == 1
+    assert scheduler.failed_work == 0
+
+
+@pytest.mark.asyncio
+async def test_subscription_change_during_analysis_cannot_commit_stale_result():
+    original = _subscription(category_user_id=100)
+    replacement = _subscription(category_user_id=200)
+    index = StreamSubscriptionIndex((original,))
+    state = FakeStateStore()
+    analysis_started = asyncio.Event()
+    release_analysis = asyncio.Event()
+
+    async def handler(work):
+        analysis_started.set()
+        await release_analysis.wait()
+        return _result(work)
+
+    observer = AsyncMock()
+    scheduler = _scheduler(index, handler, state_store=state, committed_handler=observer)
+    pipeline = StreamCandlePipeline(redis=AsyncMock())
+    pipeline.configure_requirements(index.requirements)
+    for start in (60, 120):
+        pipeline.store.append(_candle(start), recorded_at=NOW)
+    work = ShadowEvaluationWork(original, "ONE_MINUTE", 120, await _snapshot(pipeline))
+
+    await scheduler.start()
+    scheduler.enqueue_work(work)
+    await analysis_started.wait()
+    scheduler.replace_subscription_index(StreamSubscriptionIndex((replacement,)))
+    release_analysis.set()
+    await scheduler.join()
+    await scheduler.stop()
+
+    assert state.completed == set()
+    observer.assert_not_awaited()
+    assert scheduler.stale_work == 1
 
 
 @pytest.mark.asyncio

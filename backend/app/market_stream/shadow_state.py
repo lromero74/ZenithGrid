@@ -17,6 +17,7 @@ DEFAULT_RESULT_TTL_SECONDS = 48 * 60 * 60
 DEFAULT_ROUTE_RETENTION_SECONDS = 2 * max(TIMEFRAME_MAP.values())
 DEFAULT_MAX_ROUTES = 5_000
 MAX_INDICATOR_STATE_BYTES = 4_096
+_COMPARISON_FINGERPRINT_KEYS = {"input", "config", "prior", "position", "decision"}
 
 
 _CLAIM_SCRIPT = """
@@ -226,6 +227,28 @@ return 1
 """
 
 
+_LOAD_RESULT_SCRIPT = """
+local raw = redis.call('HGET', KEYS[1], ARGV[1])
+if not raw then return nil end
+local ok, state = pcall(cjson.decode, raw)
+if not ok or type(state) ~= 'table' then return {-1} end
+if state.watermark_start ~= tonumber(ARGV[2]) then return nil end
+local result_empty = state.result_payload == nil and state.result_expires_ms == nil
+local result_full = type(state.result_payload) == 'string' and type(state.result_expires_ms) == 'number'
+if not result_empty and not result_full then return {-1} end
+if result_empty then return nil end
+local redis_time = redis.call('TIME')
+local now_ms = (tonumber(redis_time[1]) * 1000) + math.floor(tonumber(redis_time[2]) / 1000)
+if state.result_expires_ms <= now_ms then
+    state.result_payload = nil
+    state.result_expires_ms = nil
+    redis.call('HSET', KEYS[1], ARGV[1], cjson.encode(state))
+    return nil
+end
+return state.result_payload
+"""
+
+
 class ShadowStateCapacityError(RuntimeError):
     """The bounded route state cannot safely accept another route."""
 
@@ -312,6 +335,7 @@ class ShadowEvaluationResult:
     evaluated_at: datetime
     indicators: dict[str, Any] | None = None
     strategy_signals: tuple[str, ...] = ()
+    comparison_fingerprints: dict[str, str] | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.candle_start, int) or isinstance(self.candle_start, bool):
@@ -334,6 +358,21 @@ class ShadowEvaluationResult:
             or any(signal not in allowed_signals for signal in self.strategy_signals)
         ):
             raise ValueError("shadow strategy signals are invalid")
+        if self.comparison_fingerprints is not None:
+            fingerprints = self.comparison_fingerprints
+            if (
+                self.status != "evaluated"
+                or not isinstance(fingerprints, dict)
+                or set(fingerprints) != _COMPARISON_FINGERPRINT_KEYS
+                or any(
+                    not isinstance(value, str)
+                    or len(value) != 64
+                    or any(character not in "0123456789abcdef" for character in value)
+                    for value in fingerprints.values()
+                )
+            ):
+                raise ValueError("shadow comparison fingerprint state is invalid")
+            object.__setattr__(self, "comparison_fingerprints", dict(fingerprints))
 
     def payload(self) -> str:
         payload = {
@@ -352,6 +391,8 @@ class ShadowEvaluationResult:
             payload["indicators"] = self.indicators
         if self.strategy_signals:
             payload["strategy_signals"] = self.strategy_signals
+        if self.comparison_fingerprints is not None:
+            payload["comparison_fingerprints"] = self.comparison_fingerprints
         return json.dumps(payload, separators=(",", ":"), allow_nan=False)
 
 
@@ -469,6 +510,28 @@ class ShadowStateStore:
             raise ValueError("stored shadow indicator scope does not match its route")
         return _validate_indicator_state(payload.get("indicators"))
 
+    async def load_committed_result(
+        self,
+        route: ShadowRoute,
+        candle_start: int,
+    ) -> ShadowEvaluationResult | None:
+        if not isinstance(route, ShadowRoute):
+            raise ValueError("committed shadow result route is invalid")
+        if (
+            not isinstance(candle_start, int)
+            or isinstance(candle_start, bool)
+            or candle_start < 0
+            or candle_start % TIMEFRAME_MAP[route.timeframe]
+        ):
+            raise ValueError("committed shadow result start is invalid")
+        state_key, _expiry_key = shadow_state_keys(route.account_id)
+        raw = await self.redis.eval(_LOAD_RESULT_SCRIPT, 1, state_key, route.route_field, candle_start)
+        if raw is None:
+            return None
+        if isinstance(raw, (list, tuple)) and raw == [-1]:
+            raise ValueError("stored shadow route state is malformed")
+        return _parse_shadow_evaluation_result(raw, route, candle_start)
+
     async def release_claim(self, claim: ShadowClaim) -> bool:
         state_key, expiry_key = shadow_state_keys(claim.route.account_id)
         released = await self.redis.eval(
@@ -489,3 +552,41 @@ def shadow_state_keys(account_id: int) -> tuple[str, str]:
         raise ValueError("shadow state keys require a positive integer account")
     prefix = f"{SHADOW_STATE_PREFIX}:{{account:{account_id}}}"
     return f"{prefix}:state", f"{prefix}:expiry"
+
+
+def _parse_shadow_evaluation_result(
+    raw: Any,
+    expected_route: ShadowRoute,
+    expected_start: int,
+) -> ShadowEvaluationResult:
+    if isinstance(raw, bytes):
+        raw = raw.decode("utf-8")
+    try:
+        payload = json.loads(raw)
+        if not isinstance(payload, dict):
+            raise ValueError("result payload must be an object")
+        required = {
+            "account_id", "bot_id", "category_user_id", "product_id", "timeframe",
+            "candle_start", "status", "action", "reason", "evaluated_at",
+        }
+        optional = {"strategy_signals", "comparison_fingerprints"}
+        if not required.issubset(payload) or set(payload) - required - optional:
+            raise ValueError("result payload fields are invalid")
+        result = ShadowEvaluationResult(
+            route=ShadowRoute(
+                payload["account_id"], payload["bot_id"], payload["category_user_id"],
+                payload["product_id"], payload["timeframe"],
+            ),
+            candle_start=payload["candle_start"],
+            status=payload["status"],
+            action=payload["action"],
+            reason=payload["reason"],
+            evaluated_at=datetime.fromisoformat(payload["evaluated_at"]),
+            strategy_signals=tuple(payload.get("strategy_signals", ())),
+            comparison_fingerprints=payload.get("comparison_fingerprints"),
+        )
+    except (KeyError, TypeError, ValueError, UnicodeDecodeError) as exc:
+        raise ValueError("stored shadow result payload is malformed") from exc
+    if result.route != expected_route or result.candle_start != expected_start:
+        raise ValueError("stored shadow result scope does not match its route")
+    return result

@@ -9,7 +9,11 @@ from sqlalchemy.orm import selectinload
 from app.database import async_session_maker
 from app.models import Account, Bot, Position
 from app.market_stream.subscriptions import BotStreamSubscription, StreamSubscriptionIndex
-from app.services.candle_requirements import build_bot_candle_requirements, merge_candle_requirements
+from app.services.candle_requirements import (
+    build_bot_candle_requirements,
+    build_phase_candle_requirements,
+    merge_candle_requirements,
+)
 from app.services.coin_category_filter import filter_pairs_by_allowed_categories
 from app.services.monitors.delisted_pair_monitor import is_stable_pair
 
@@ -26,12 +30,16 @@ class StreamRequirementLoader:
         frozen_requirement_builder: Callable[..., dict[tuple[str, str], int]] = (
             build_bot_candle_requirements
         ),
+        phase_requirement_builder: Callable[..., dict[tuple[str, str], int]] = (
+            build_phase_candle_requirements
+        ),
         stable_pair_predicate: Callable[[str], bool] = is_stable_pair,
     ) -> None:
         self.session_factory = session_factory
         self.category_filter = category_filter
         self.requirement_builder = requirement_builder
         self.frozen_requirement_builder = frozen_requirement_builder
+        self.phase_requirement_builder = phase_requirement_builder
         self.stable_pair_predicate = stable_pair_predicate
 
     async def load_requirements(self, eligible_product_ids: Iterable[str]) -> dict[tuple[str, str], int]:
@@ -65,31 +73,29 @@ class StreamRequirementLoader:
             )
             bots = list(result.scalars().all())
             bot_accounts = [(bot.id, bot.account_id) for bot in bots]
-            open_positions_by_bot: dict[int, list[tuple[str, dict | None]]] = {bot.id: [] for bot in bots}
+            open_positions_by_bot: dict[int, list[Position]] = {bot.id: [] for bot in bots}
             if bot_accounts:
                 position_result = await db.execute(
-                    select(
-                        Position.bot_id,
-                        Position.product_id,
-                        Position.strategy_config_snapshot,
-                    ).where(
+                    select(Position).options(selectinload(Position.trades)).where(
                         tuple_(Position.bot_id, Position.account_id).in_(bot_accounts),
                         Position.status == "open",
                         Position.product_id.in_(eligible),
                     )
                 )
-                for bot_id, product_id, strategy_config_snapshot in position_result.all():
-                    if product_id:
-                        open_positions_by_bot[bot_id].append((product_id, strategy_config_snapshot))
+                for position in position_result.scalars().all():
+                    if position.product_id:
+                        open_positions_by_bot[position.bot_id].append(position)
             subscriptions = []
             for bot in bots:
                 open_positions = open_positions_by_bot[bot.id]
-                open_position_pairs = {product_id for product_id, _config in open_positions}
+                open_position_pairs = {position.product_id for position in open_positions}
                 entry_pairs = await self._eligible_pairs(db, bot, eligible, open_position_pairs)
                 requirement_sets = []
                 if entry_pairs:
                     requirement_sets.append(self.requirement_builder(bot, entry_pairs))
-                for product_id, frozen_config in open_positions:
+                for position in open_positions:
+                    product_id = position.product_id
+                    frozen_config = position.strategy_config_snapshot
                     if frozen_config is not None:
                         requirement_sets.append(self.frozen_requirement_builder(
                             bot,
@@ -101,6 +107,29 @@ class StreamRequirementLoader:
                 requirements = merge_candle_requirements(requirement_sets)
                 if not requirements:
                     continue
+                positions_by_product = {
+                    product_id: [position for position in open_positions if position.product_id == product_id]
+                    for product_id in {product for product, _timeframe in requirements}
+                }
+                evaluation_sets = []
+                for product_id in sorted(positions_by_product):
+                    pair_positions = positions_by_product[product_id]
+                    frozen_config = (
+                        pair_positions[0].strategy_config_snapshot
+                        if pair_positions and pair_positions[0].strategy_config_snapshot is not None
+                        else None
+                    )
+                    evaluation_sets.append(self.phase_requirement_builder(
+                        bot,
+                        product_id,
+                        pair_positions,
+                        strategy_config=frozen_config,
+                    ))
+                evaluation_requirements = merge_candle_requirements(evaluation_sets)
+                if not evaluation_requirements or any(
+                    requirements.get(key) != lookback for key, lookback in evaluation_requirements.items()
+                ):
+                    evaluation_requirements = requirements
                 subscriptions.append(BotStreamSubscription(
                     bot_id=bot.id,
                     category_user_id=bot.user_id,
@@ -111,6 +140,10 @@ class StreamRequirementLoader:
                         for (product_id, timeframe), lookback in sorted(requirements.items())
                     ),
                     open_position_product_ids=tuple(sorted(open_position_pairs)),
+                    evaluation_requirements=tuple(
+                        (product_id, timeframe, lookback)
+                        for (product_id, timeframe), lookback in sorted(evaluation_requirements.items())
+                    ),
                 ))
         return StreamSubscriptionIndex(subscriptions)
 

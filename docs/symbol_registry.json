@@ -1671,6 +1671,67 @@
       "shard_products"
     ]
   },
+  "backend/app/market_stream/decision_comparison.py": {
+    "classes": {
+      "DecisionComparisonResult": [
+        "__post_init__",
+        "comparable"
+      ],
+      "StrategyAnalysisObservation": [
+        "__post_init__",
+        "_payload",
+        "comparison_field",
+        "observation_fingerprint",
+        "serialized_payload"
+      ]
+    },
+    "functions": [
+      "_canonical_json_value",
+      "_encoded",
+      "_fingerprint",
+      "_normalize_candle",
+      "candle_input_fingerprint",
+      "decision_state_fingerprint",
+      "position_decision_context",
+      "strategy_decision_fingerprint",
+      "strategy_signal_names"
+    ]
+  },
+  "backend/app/market_stream/decision_comparison_store.py": {
+    "classes": {
+      "BoundedRestDecisionRecorder": [
+        "__init__",
+        "_worker",
+        "close_admission",
+        "join",
+        "record_not_comparable",
+        "start",
+        "stop",
+        "submit"
+      ],
+      "ShadowCommittedDecisionObserver": [
+        "__call__",
+        "__init__"
+      ],
+      "ShadowDecisionComparisonStore": [
+        "__init__",
+        "accepts_route",
+        "comparison_capacity_for_account",
+        "comparison_telemetry",
+        "configure_route_capacities",
+        "load_result",
+        "record_observation"
+      ]
+    },
+    "functions": [
+      "_load_json_object",
+      "_parse_result",
+      "classify_decision_observations",
+      "decision_comparison_keys",
+      "decision_comparison_latest_key",
+      "decision_comparison_metrics_key"
+    ]
+  },
   "backend/app/market_stream/evaluation_coordinator.py": {
     "classes": {
       "ShadowEvaluationCoordinator": [
@@ -1697,6 +1758,7 @@
       "ShadowEvaluationScheduler": [
         "__init__",
         "_decrement_account",
+        "_notify_committed",
         "_notify_terminal",
         "_process_work",
         "_run_with_retries",
@@ -1929,6 +1991,7 @@
         "_analyze",
         "_candle_mapping",
         "_current_suppression",
+        "_load_open_position_count",
         "_load_positions",
         "_load_scope",
         "_position_projection",
@@ -1959,11 +2022,13 @@
         "__init__",
         "claim_route",
         "commit_result",
+        "load_committed_result",
         "load_previous_indicators",
         "release_claim"
       ]
     },
     "functions": [
+      "_parse_shadow_evaluation_result",
       "_validate_indicator_state",
       "shadow_state_keys"
     ]
@@ -2229,6 +2294,7 @@
       "_log_indicator_evaluations",
       "_log_signal_decisions",
       "_resolve_strategy",
+      "_submit_rest_decision_observation",
       "process_bot_pair"
     ]
   },
@@ -3310,6 +3376,7 @@
     "classes": {},
     "functions": [
       "build_bot_candle_requirements",
+      "build_phase_candle_requirements",
       "merge_candle_requirements"
     ]
   },
@@ -4500,6 +4567,12 @@
       "propose_weights"
     ]
   },
+  "backend/app/services/strategy_config.py": {
+    "classes": {},
+    "functions": [
+      "build_effective_strategy_config"
+    ]
+  },
   "backend/app/services/telegram_service.py": {
     "classes": {},
     "functions": [
@@ -4931,7 +5004,9 @@
       "compute_grace_expanded_budget",
       "create_position",
       "get_active_position",
+      "get_active_positions",
       "get_active_positions_for_pair",
+      "get_deal_cooldown_remaining",
       "get_next_user_attempt_number",
       "get_next_user_deal_number",
       "get_open_positions_count"

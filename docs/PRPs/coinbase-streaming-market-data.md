@@ -322,9 +322,9 @@ when work is partial or a decision changes.
   - [x] Bounded restart-safe prior-indicator checkpoint committed with the route watermark
   - [x] Exact-account frozen-position candle requirements merged into standing subscriptions
   - [x] Supervisor close capture/fan-out activation after reconciliation and authoritative handler work
-  - [ ] Authoritative bot reload, filters, and existing strategy analysis invocation
-  - [ ] Closed multi-timeframe prior-indicator state and REST decision comparison
-  - [ ] Restart-safe prior state and bounded shadow-result comparison
+  - [x] Authoritative bot reload, filters, and existing strategy analysis invocation
+  - [x] Closed multi-timeframe prior-indicator state and REST decision comparison
+  - [x] Restart-safe prior state and bounded shadow-result comparison
   - [x] Same-user second-account, managed-account, and different-user routing isolation tests
 - [ ] Phase 5 - Canary execution owner
   - [ ] Authoritative engine configuration and bot allowlist
@@ -336,7 +336,7 @@ when work is partial or a decision changes.
   - [ ] Remove stream-owned new-entry pairs from normal REST slices
   - [ ] Preserve REST repair/fallback and rehearse global rollback
 
-**Handoff status (2026-07-13):** Phases 0-2 shipped in `v3.35.0`; Phase 3 code is
+**Handoff status (2026-07-14):** Phases 0-2 shipped in `v3.35.0`; Phase 3 code is
 implemented but its production acceptance window remains pending. Corrective work after
 the first production shadow run is on `fix/stream-shadow-acceptance`. One leader-owned shadow pipeline now
 loads the standing requirements of every active Coinbase/Coinbase-paper bot, applies the
@@ -441,9 +441,10 @@ standing subscription, while current bot requirements apply only to new-entry pa
 adapter revalidates coverage at evaluation time and explicitly suppresses stale/incomplete
 work rather than analyzing a position with the current bot's incompatible history.
 
-Do not mark the broader authoritative-handler or prior/comparison checklist rows complete
-yet. The adapter still needs pure read-only rebalancer/capacity/cooldown decision gates and
-paired REST-result comparison.
+The authoritative handler now applies exact-account capacity, deal-cooldown, and current rebalancer
+suppression before new-entry analysis. Raw strategy flags remain non-executable because budget,
+direction, and final order preflight stay in the existing trading engine until Phase 5. The comparison
+and restart requirements are closed by the dated proof summary below; production evidence is pending.
 
 The durable Phase 4 runtime slice is now wired behind the independent, default-off
 `STREAM_SHADOW_EVALUATION_ENABLED` flag. Lifecycle creates one read-only evaluator,
@@ -476,6 +477,45 @@ failures and unavailable journal telemetry have distinct alerts. Sampling errors
 inside the health loop and cannot reconnect Coinbase, stop candle ingestion, or add REST calls.
 The account-count/byte scan is cached for 60 seconds while in-memory counters remain live, and
 each refresh has a two-second timeout so base stream health cannot expire behind Redis latency.
+
+REST and stream analysis now emit one canonical observation only for supported, fully local
+indicator evaluations. REST captures config, prior indicators, exact position/trade context,
+canonical closed candle tails, and raw strategy output immediately after analysis and before
+the monitor cache or execution path mutates; the stream side emits the same fingerprints only
+after its fenced route result commits. Both use the shared authoritative candle-lookback
+builder; oversized REST responses are excluded until analysis itself consumes the same bounded
+tail. Live-spread, external-indicator, max-hold, pre-analyzed, and ambiguous multi-position routes remain visibly
+not comparable instead of producing false parity.
+
+One bounded nonblocking REST queue keeps Redis latency off trading and caps queued plus in-flight
+work per account so one tenant cannot monopolize evidence admission. The account-hash-tagged Redis
+store accepts only routes in the current immutable stream index, assigns two slots per active route
+up to 2,000/account, and coalesces each route/source to its newest unmatched close. Delayed REST fair
+slices therefore compare the current close instead of wedging behind fast stream publications.
+Atomic Lua finalization uses Redis time, classifies input, config, prior, position, and decision
+differences, and increments per-account counters once. Removed/unsupported routes receive zero new
+capacity. Coordinator health caches scoped sampling for 60 seconds and exposes aggregate capacity,
+rejection, non-comparable, and failure counters without account/product identifiers.
+
+**Decision-comparison closure (2026-07-14):**
+
+- retention requirements and phase-applicable evaluation requirements are distinct; both REST and
+  stream use the same phase builder and an end-to-end test proves identical route/input fingerprints;
+- exact analyzed history length and current price are fingerprinted with config, prior, position/trade,
+  and raw decision state;
+- post-commit observer failure remains journaled, reloads the committed result after restart, and
+  replays before a queued newer close without rerunning strategy;
+- one account-slot Lua operation makes concurrent finalization idempotent, while latest-source
+  coalescing prevents fair-slice starvation under the bounded route allocation;
+- recorder admission is exact-route/account scoped, per-account admission-capped, detached before a five-second
+  shutdown drain, and cleaned on constructor, exception, or false-start paths;
+- exact-account position/cooldown predicates and pre-commit subscription revalidation have same-user
+  second-account and different-user regression coverage.
+
+Phase 4 remains globally unchecked until the evidence-sufficient production shadow run proves the
+volume, breadth, decision-comparison, recovery, and resource gates. Per the 2026-07-14 operator
+decision, acceptance is data-driven: no arbitrary seven-day wait is required, but the documented
+six-hour minimum plus close/sample diversity and forced edge cases remain mandatory.
 
 Startup restores every required timeframe checkpoint, performs one globally bounded REST
 repair, then subscribes only required public products. Runtime creates immutable UTC 1m
@@ -1113,9 +1153,12 @@ Before enabling `evaluation_engine=stream` for a real bot:
 - [ ] 100% intended stream-routed history requirements warmed before evidence collection.
 - [ ] >= 99.9% candle-close publish latency <= 2 seconds.
 - [ ] At least 10,000 REST comparisons with 100% required-series validation and >=99.9% parity.
+- [ ] At least 10,000 paired shadow/REST strategy decisions with >=99.9% decision matches among
+      context-identical comparisons; every input/config/prior/position mismatch is investigated and
+      no unexplained mismatch remains.
 - [ ] No unresolved gap older than repair SLA.
 - [ ] At least one bounded gap recovery, continuity-preserving restart, and successful reconnect recovery observed.
-- [ ] Shadow strategy decisions match REST replay on identical candles.
+- [ ] Shadow strategy decisions meet the quantified paired-comparison gate on identical context.
 - [ ] Duplicate-event/reconnect tests produce no duplicate decision ownership.
 - [ ] Split-process topology test proves only trader evaluates and web can read health.
 - [ ] Same-user second-account and different-user isolation tests pass.

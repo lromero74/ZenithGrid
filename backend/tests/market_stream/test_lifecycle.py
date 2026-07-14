@@ -81,6 +81,7 @@ async def test_shadow_evaluation_factory_is_only_wired_by_explicit_flag():
         patch("app.market_stream.lifecycle.ShadowWorkJournal") as journal_class,
         patch("app.market_stream.lifecycle.ShadowStateStore") as state_class,
         patch("app.market_stream.lifecycle.ShadowStrategyEvaluator") as evaluator_class,
+        patch("app.market_stream.lifecycle.ShadowCommittedDecisionObserver") as observer_class,
         patch("app.market_stream.lifecycle.ShadowEvaluationCoordinator") as coordinator_class,
         patch("app.market_stream.lifecycle.CoinbaseStreamSupervisor", return_value=supervisor) as supervisor_class,
     ):
@@ -100,7 +101,110 @@ async def test_shadow_evaluation_factory_is_only_wired_by_explicit_flag():
         journal=journal_class.return_value,
         state_store=state_class.return_value,
         handler=evaluator_class.return_value,
+        committed_handler=observer_class.return_value,
+        comparison_store=observer_class.call_args.args[0],
+        rest_recorder=None,
+        comparison_observer=observer_class.return_value,
     )
+
+
+@pytest.mark.asyncio
+async def test_shadow_comparison_wires_both_sources_to_one_store():
+    app = SimpleNamespace(state=SimpleNamespace())
+    monitor = SimpleNamespace(_rest_decision_recorder=None)
+    settings = MagicMock(stream_market_data_enabled=True)
+    config = MagicMock(parity_sample_size=0, shadow_evaluation_enabled=True)
+    supervisor = MagicMock(start=AsyncMock(return_value=True))
+    recorder = MagicMock(start=AsyncMock(return_value=True))
+
+    with (
+        patch("app.market_stream.lifecycle.StreamMarketDataConfig.from_settings", return_value=config),
+        patch("app.market_stream.lifecycle.StreamAcceptanceTracker"),
+        patch("app.market_stream.lifecycle.ShadowDecisionComparisonStore") as store_class,
+        patch("app.market_stream.lifecycle.BoundedRestDecisionRecorder", return_value=recorder),
+        patch("app.market_stream.lifecycle.ShadowCommittedDecisionObserver") as observer_class,
+        patch("app.market_stream.lifecycle.ShadowEvaluationCoordinator") as coordinator_class,
+        patch("app.market_stream.lifecycle.CoinbaseStreamSupervisor", return_value=supervisor) as supervisor_class,
+    ):
+        redis = AsyncMock()
+        assert await start_market_stream(app, settings, redis, rest_monitor=monitor) is True
+        factory = supervisor_class.call_args.kwargs["shadow_evaluation_factory"]
+        index = MagicMock()
+        pipeline = MagicMock()
+        factory(index, pipeline)
+
+    store_class.assert_called_once_with(redis)
+    recorder.start.assert_awaited_once_with()
+    assert monitor._rest_decision_recorder is recorder
+    assert app.state.market_stream_rest_decision_recorder is recorder
+    assert app.state.market_stream_rest_monitor is monitor
+    coordinator_class.assert_called_once()
+    assert coordinator_class.call_args.kwargs["committed_handler"] is observer_class.return_value
+    assert coordinator_class.call_args.kwargs["comparison_store"] is store_class.return_value
+    assert coordinator_class.call_args.kwargs["rest_recorder"] is recorder
+    assert coordinator_class.call_args.kwargs["comparison_observer"] is observer_class.return_value
+
+
+@pytest.mark.asyncio
+async def test_shadow_comparison_is_detached_when_supervisor_start_fails():
+    app = SimpleNamespace(state=SimpleNamespace())
+    monitor = SimpleNamespace(_rest_decision_recorder=None)
+    settings = MagicMock(stream_market_data_enabled=True)
+    config = MagicMock(parity_sample_size=0, shadow_evaluation_enabled=True)
+    supervisor = MagicMock(
+        start=AsyncMock(side_effect=RuntimeError("stream failed")),
+        stop=AsyncMock(),
+    )
+    recorder = MagicMock(start=AsyncMock(return_value=True), stop=AsyncMock(return_value=()))
+
+    with (
+        patch("app.market_stream.lifecycle.StreamMarketDataConfig.from_settings", return_value=config),
+        patch("app.market_stream.lifecycle.StreamAcceptanceTracker"),
+        patch("app.market_stream.lifecycle.BoundedRestDecisionRecorder", return_value=recorder),
+        patch("app.market_stream.lifecycle.CoinbaseStreamSupervisor", return_value=supervisor),
+    ):
+        with pytest.raises(RuntimeError, match="stream failed"):
+            await start_market_stream(app, settings, AsyncMock(), rest_monitor=monitor)
+
+    supervisor.stop.assert_awaited_once_with()
+    recorder.stop.assert_awaited_once_with()
+    assert monitor._rest_decision_recorder is None
+    assert app.state.market_stream_rest_decision_recorder is None
+    assert app.state.market_stream_rest_monitor is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure_mode", ["constructor", "false_start"])
+async def test_shadow_comparison_cleans_up_for_supervisor_construction_or_false_start(failure_mode):
+    app = SimpleNamespace(state=SimpleNamespace())
+    monitor = SimpleNamespace(_rest_decision_recorder=None)
+    settings = MagicMock(stream_market_data_enabled=True)
+    config = MagicMock(parity_sample_size=0, shadow_evaluation_enabled=True)
+    recorder = MagicMock(
+        start=AsyncMock(return_value=True),
+        stop=AsyncMock(return_value=()),
+        close_admission=MagicMock(),
+    )
+    supervisor = MagicMock(start=AsyncMock(return_value=False), stop=AsyncMock())
+    supervisor_result = RuntimeError("constructor failed") if failure_mode == "constructor" else supervisor
+
+    with (
+        patch("app.market_stream.lifecycle.StreamMarketDataConfig.from_settings", return_value=config),
+        patch("app.market_stream.lifecycle.StreamAcceptanceTracker"),
+        patch("app.market_stream.lifecycle.BoundedRestDecisionRecorder", return_value=recorder),
+        patch("app.market_stream.lifecycle.CoinbaseStreamSupervisor", side_effect=(
+            RuntimeError("constructor failed") if failure_mode == "constructor" else None
+        ), return_value=(supervisor_result if failure_mode != "constructor" else None)),
+    ):
+        if failure_mode == "constructor":
+            with pytest.raises(RuntimeError, match="constructor failed"):
+                await start_market_stream(app, settings, AsyncMock(), rest_monitor=monitor)
+        else:
+            assert await start_market_stream(app, settings, AsyncMock(), rest_monitor=monitor) is False
+
+    recorder.close_admission.assert_called_once_with()
+    recorder.stop.assert_awaited_once_with()
+    assert monitor._rest_decision_recorder is None
 
 
 @pytest.mark.asyncio
@@ -113,6 +217,35 @@ async def test_stop_lifecycle_closes_and_clears_supervisor():
 
     supervisor.stop.assert_awaited_once_with()
     assert app.state.market_stream_supervisor is None
+
+
+@pytest.mark.asyncio
+async def test_stop_lifecycle_drains_comparisons_and_detaches_monitor():
+    events = []
+    supervisor = MagicMock()
+    supervisor.stop = AsyncMock(side_effect=lambda: events.append("supervisor"))
+    recorder = MagicMock()
+    recorder.close_admission = MagicMock(side_effect=lambda: events.append("close"))
+
+    async def join():
+        assert monitor._rest_decision_recorder is None
+        events.append("join")
+
+    recorder.join = AsyncMock(side_effect=join)
+    recorder.stop = AsyncMock(side_effect=lambda: events.append("recorder"), return_value=())
+    monitor = SimpleNamespace(_rest_decision_recorder=recorder)
+    app = SimpleNamespace(state=SimpleNamespace(
+        market_stream_supervisor=supervisor,
+        market_stream_rest_decision_recorder=recorder,
+        market_stream_rest_monitor=monitor,
+    ))
+
+    await stop_market_stream(app)
+
+    assert events == ["close", "supervisor", "join", "recorder"]
+    assert monitor._rest_decision_recorder is None
+    assert app.state.market_stream_rest_decision_recorder is None
+    assert app.state.market_stream_rest_monitor is None
 
 
 @pytest.mark.asyncio
