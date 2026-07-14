@@ -5,7 +5,7 @@ import logging
 import math
 import zlib
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from uuid import uuid4
 
 from app.market_stream.models import AsOfCandleSnapshot
@@ -47,6 +47,7 @@ class ShadowEvaluationWork:
     trigger_timeframe: str
     trigger_start: int
     snapshot: AsOfCandleSnapshot
+    previous_indicators: dict | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.subscription, BotStreamSubscription):
@@ -62,6 +63,8 @@ class ShadowEvaluationWork:
             raise ValueError("shadow work trigger start is invalid")
         if not isinstance(self.snapshot, AsOfCandleSnapshot):
             raise ValueError("shadow work snapshot is invalid")
+        if self.previous_indicators is not None and not isinstance(self.previous_indicators, dict):
+            raise ValueError("shadow work prior indicators are invalid")
         requirements = {
             timeframe: lookback
             for product_id, timeframe, lookback in self.subscription.requirements
@@ -79,16 +82,17 @@ class ShadowEvaluationWork:
             raise ValueError("shadow work snapshot does not cover subscription lookbacks")
 
     @property
-    def route_key(self) -> tuple[int, int, str, str]:
+    def route_key(self) -> tuple[int, int, int, str, str]:
         return (
             self.subscription.account_id,
             self.subscription.bot_id,
+            self.subscription.category_user_id,
             self.snapshot.product_id,
             self.trigger_timeframe,
         )
 
     @property
-    def work_key(self) -> tuple[int, int, str, str, int]:
+    def work_key(self) -> tuple[int, int, int, str, str, int]:
         return (*self.route_key, self.trigger_start)
 
     @property
@@ -96,6 +100,7 @@ class ShadowEvaluationWork:
         return ShadowRoute(
             account_id=self.subscription.account_id,
             bot_id=self.subscription.bot_id,
+            category_user_id=self.subscription.category_user_id,
             product_id=self.snapshot.product_id,
             timeframe=self.trigger_timeframe,
         )
@@ -137,7 +142,7 @@ class ShadowEvaluationScheduler:
             or retry_delay_seconds < 0
         ):
             raise ValueError("shadow scheduler timing limits are invalid")
-        state_methods = ("claim_route", "commit_result", "release_claim")
+        state_methods = ("claim_route", "commit_result", "load_previous_indicators", "release_claim")
         if (
             not isinstance(subscription_index, StreamSubscriptionIndex)
             or not callable(handler)
@@ -149,8 +154,7 @@ class ShadowEvaluationScheduler:
             raise ValueError("shadow scheduler state lease is invalid")
         lease_budget_seconds = (
             work_timeout_seconds
-            + ((max_attempts + 1) * redis_timeout_seconds)
-            + ((max_attempts - 1) * retry_delay_seconds)
+            + (3 * redis_timeout_seconds)
         )
         if lease_budget_seconds >= pending_lease_ms / 1000:
             raise ValueError("shadow scheduler time budget must remain within the state lease")
@@ -170,9 +174,9 @@ class ShadowEvaluationScheduler:
         self._queues = tuple(asyncio.Queue(maxsize=max_pending) for _ in range(worker_count))
         self._lifecycle_lock = asyncio.Lock()
         self._tasks: tuple[asyncio.Task, ...] = ()
-        self._known_work: set[tuple[int, int, str, str, int]] = set()
-        self._claim_tokens: dict[tuple[int, int, str, str, int], str] = {}
-        self._deferred_route_starts: dict[tuple[int, int, str, str], int] = {}
+        self._known_work: set[tuple[int, int, int, str, str, int]] = set()
+        self._claim_tokens: dict[tuple[int, int, int, str, str, int], str] = {}
+        self._deferred_route_starts: dict[tuple[int, int, int, str, str], int] = {}
         self._active_work: dict[int, ShadowEvaluationWork] = {}
         self._pending_by_account: dict[int, int] = {}
         self.pending_work = 0
@@ -202,6 +206,7 @@ class ShadowEvaluationScheduler:
                 current_routes.add((
                     subscription.account_id,
                     subscription.bot_id,
+                    subscription.category_user_id,
                     product_id,
                     min(timeframes, key=TIMEFRAME_MAP.__getitem__),
                 ))
@@ -392,8 +397,13 @@ class ShadowEvaluationScheduler:
             current = self.subscription_index.subscription_for_bot(work.subscription.bot_id)
             if current != work.subscription:
                 raise _StaleShadowWork("shadow work subscription changed while claiming its route")
+            previous_indicators = await asyncio.wait_for(
+                self.state_store.load_previous_indicators(work.shadow_route),
+                timeout=self.redis_timeout_seconds,
+            )
+            work_with_prior = replace(work, previous_indicators=previous_indicators)
             result = await asyncio.wait_for(
-                self.handler(work),
+                self.handler(work_with_prior),
                 timeout=self.work_timeout_seconds,
             )
             if not isinstance(result, ShadowEvaluationResult):

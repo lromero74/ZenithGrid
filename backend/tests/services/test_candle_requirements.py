@@ -52,6 +52,20 @@ def test_batch_requirements_reuse_shared_batch_timeframe_contract():
     }
 
 
+def test_position_snapshot_config_can_derive_frozen_requirements_without_mutating_bot():
+    bot = _bot(config={
+        "base_order_conditions": [{"indicator": "rsi", "timeframe": "ONE_MINUTE"}],
+    })
+    frozen = {
+        "take_profit_conditions": [{"indicator": "macd", "timeframe": "FOUR_HOUR"}],
+    }
+
+    requirements = build_bot_candle_requirements(bot, ["BTC-USD"], strategy_config=frozen)
+
+    assert requirements == {("BTC-USD", "FOUR_HOUR"): 100}
+    assert bot.strategy_config["base_order_conditions"][0]["timeframe"] == "ONE_MINUTE"
+
+
 def test_merge_requirements_keeps_largest_multi_bot_lookback():
     merged = merge_candle_requirements([
         {("BTC-USD", "ONE_MINUTE"): 100, ("ETH-USD", "FIVE_MINUTE"): 50},

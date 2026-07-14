@@ -32,12 +32,17 @@ INDICATOR_WARMUP_LOOKBACKS = {
 }
 
 
-def build_bot_candle_requirements(bot: Any, trading_pairs: Iterable[str]) -> dict[tuple[str, str], int]:
+def build_bot_candle_requirements(
+    bot: Any,
+    trading_pairs: Iterable[str],
+    *,
+    strategy_config: Mapping[str, Any] | None = None,
+) -> dict[tuple[str, str], int]:
     """Return one bot's static candle requirements without fair-slice or due-cycle gates."""
     pairs = tuple(dict.fromkeys(product_id for product_id in trading_pairs if product_id))
     if bot.strategy_type == "bull_flag" or not pairs:
         return {}
-    config = bot.strategy_config or {}
+    config = dict(strategy_config) if strategy_config is not None else (bot.strategy_config or {})
     strategy = StrategyRegistry.get_strategy(bot.strategy_type, {**config, "user_id": bot.user_id})
     if hasattr(strategy, "analyze_multiple_pairs_batch") and len(pairs) > 1:
         timeframe_lookbacks = dict(BATCH_CANDLE_REQUIREMENTS)

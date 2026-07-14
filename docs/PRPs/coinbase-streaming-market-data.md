@@ -317,6 +317,8 @@ when work is partial or a decision changes.
   - [ ] Global route/memory ceiling and usage telemetry before scheduler activation
   - [x] Unwired fixed-worker FIFO scheduler with bounded evaluator/Redis stages and replay-safe overflow
   - [x] Immutable as-of candle snapshots using each bot's own lookbacks
+  - [x] Unwired exact-account read-only strategy adapter with external-data suppression
+  - [x] Bounded restart-safe prior-indicator checkpoint committed with the route watermark
   - [ ] Supervisor close capture/fan-out activation after reconciliation and authoritative handler work
   - [ ] Authoritative bot reload, filters, and existing strategy analysis invocation
   - [ ] Closed multi-timeframe prior-indicator state and REST decision comparison
@@ -396,11 +398,50 @@ its existing bounded full socket subscription so a newer online status can resto
 are filtered before the pipeline; once the public universe confirms removal, it is unsubscribed and
 leaves shard reconnect plans and health denominators.
 
-Before activation, Phase 4 still requires the exact account/user-scoped authoritative bot handler, global usage telemetry and load evidence,
-decision comparison, supervisor lifecycle wiring, and a cancellation-cooperative handler.
+Before activation, Phase 4 still requires the remaining read-only authoritative decision gates,
+global usage telemetry and load evidence, decision comparison, supervisor lifecycle wiring,
+and cancellation proof for the exact account/user-scoped handler.
 The supervisor must durably own every deferred/shutdown replay item and retry the oldest
 route close before accepting newer publications; returned work is intentionally not persisted
 inside this isolated scheduler foundation.
+
+The next Phase 4 slice now has that handler foundation, still deliberately unwired. It
+reloads `Bot` through the exact queued `bot_id + account_id + category_user_id`, accepts
+only active CEX accounts that are Coinbase or marked paper, loads open positions through exact
+`bot_id + account_id + product_id`, and uses a detached projection under an unconditional
+rollback. New-entry routes reapply current bot activity, configured-product, cache-only listed,
+stable, category-owner, and candle-requirement policy; exact-account open positions keep
+exit/DCA analysis available for stopped or newly excluded bots. AI/fear-greed and live
+spread configurations are explicitly suppressed, and a missing listed-product cache fails
+closed, so the adapter cannot add Coinbase or external-provider calls. It invokes only the
+existing strategy analysis method and cannot
+reach diagnostic logging, trading-engine preflight, order execution, monitor cursors, or
+timeout carry-forward state.
+
+Each evaluated result may carry at most 4 KiB of finite JSON prior-indicator state. The
+state is stored in a separately retained field inside the existing exact-account route by
+the same token-fenced Lua
+commit as its monotonic candle watermark, then restored after the next claim under the
+scheduler's bounded Redis timeout. Suppressed/short-lived result payloads do not erase it,
+and route retention covers the next supported monthly close. Exact
+`account + bot + category-user + product + timeframe` identity is revalidated on read. Shadow
+state overrides the detached position's older indicator snapshot, while the first shadow
+evaluation may still seed from authoritative position state. Real-Redis tests prove the
+state survives a store/process restart; same-user second-account, different-user, and
+managed-account tests prove it does not cross tenant/account/category boundaries.
+
+The adapter records raw `base_order`, `safety_order`, and `take_profit` strategy flags but
+keeps `action=hold`; it does not claim those flags are executable buy/sell decisions before
+direction, phase applicability, capacity, cooldown, budget, and rebalancer gates exist.
+More than one open position for the same exact route is suppressed. A frozen position
+configuration is evaluated only when the queued snapshot covers its own required
+timeframes/lookbacks; otherwise it is explicitly suppressed rather than analyzed with the
+current bot's incompatible history.
+
+Do not mark the broader authoritative-handler or prior/comparison checklist rows complete
+yet. The adapter still needs pure read-only rebalancer/capacity/cooldown decision gates,
+paired REST-result comparison, durable supervisor ownership of deferred/shutdown work,
+global route/Redis usage telemetry, and lifecycle fan-out wiring.
 
 Startup restores every required timeframe checkpoint, performs one globally bounded REST
 repair, then subscribes only required public products. Runtime creates immutable UTC 1m
