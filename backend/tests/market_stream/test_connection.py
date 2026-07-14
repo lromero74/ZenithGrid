@@ -53,6 +53,18 @@ def test_subscription_plan_rejects_empty_products():
         raise AssertionError("empty product list must be rejected")
 
 
+def test_incremental_subscription_plan_omits_duplicate_heartbeat():
+    messages = build_subscription_messages(
+        ["ETH-USD", "BTC-USD"],
+        chunk_size=1,
+        include_heartbeat=False,
+    )
+
+    assert len(messages) == 6
+    assert all(message["type"] == "subscribe" for message in messages)
+    assert all(message["channel"] != "heartbeats" for message in messages)
+
+
 def test_eligible_products_exclude_disabled_offline_and_malformed_records():
     products = [
         {"product_id": "BTC-USD", "status": "online", "trading_disabled": False},

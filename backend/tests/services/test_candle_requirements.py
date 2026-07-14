@@ -1,7 +1,9 @@
 from unittest.mock import MagicMock, patch
+from types import SimpleNamespace
 
 from app.services.candle_requirements import (
     BATCH_CANDLE_REQUIREMENTS,
+    build_phase_candle_requirements,
     build_bot_candle_requirements,
     merge_candle_requirements,
 )
@@ -52,6 +54,20 @@ def test_batch_requirements_reuse_shared_batch_timeframe_contract():
     }
 
 
+def test_position_snapshot_config_can_derive_frozen_requirements_without_mutating_bot():
+    bot = _bot(config={
+        "base_order_conditions": [{"indicator": "rsi", "timeframe": "ONE_MINUTE"}],
+    })
+    frozen = {
+        "take_profit_conditions": [{"indicator": "macd", "timeframe": "FOUR_HOUR"}],
+    }
+
+    requirements = build_bot_candle_requirements(bot, ["BTC-USD"], strategy_config=frozen)
+
+    assert requirements == {("BTC-USD", "FOUR_HOUR"): 100}
+    assert bot.strategy_config["base_order_conditions"][0]["timeframe"] == "ONE_MINUTE"
+
+
 def test_merge_requirements_keeps_largest_multi_bot_lookback():
     merged = merge_candle_requirements([
         {("BTC-USD", "ONE_MINUTE"): 100, ("ETH-USD", "FIVE_MINUTE"): 50},
@@ -69,3 +85,31 @@ def test_bull_flag_remains_explicitly_rest_only():
     bot = _bot(config={}, strategy_type="bull_flag")
 
     assert build_bot_candle_requirements(bot, ["BTC-USD"]) == {}
+
+
+def test_phase_requirements_use_entry_timeframes_without_an_open_position():
+    bot = _bot(config={
+        "base_order_conditions": [{"indicator": "rsi", "timeframe": "FIVE_MINUTE"}],
+        "safety_order_conditions": [{"indicator": "rsi", "timeframe": "ONE_MINUTE"}],
+        "take_profit_conditions": [{"indicator": "rsi", "timeframe": "FIFTEEN_MINUTE"}],
+    })
+
+    assert build_phase_candle_requirements(bot, "BTC-USD", []) == {
+        ("BTC-USD", "FIVE_MINUTE"): 200,
+    }
+
+
+def test_phase_requirements_use_dca_and_exit_timeframes_for_active_position():
+    bot = _bot(config={
+        "base_order_conditions": [{"indicator": "rsi", "timeframe": "FIVE_MINUTE"}],
+        "safety_order_conditions": [{"indicator": "rsi", "timeframe": "ONE_MINUTE"}],
+        "take_profit_conditions": [{"indicator": "rsi", "timeframe": "FIFTEEN_MINUTE"}],
+        "max_safety_orders": 3,
+        "max_simultaneous_same_pair": 1,
+    })
+    position = SimpleNamespace(direction="long", trades=[])
+
+    assert build_phase_candle_requirements(bot, "BTC-USD", [position]) == {
+        ("BTC-USD", "ONE_MINUTE"): 200,
+        ("BTC-USD", "FIFTEEN_MINUTE"): 150,
+    }

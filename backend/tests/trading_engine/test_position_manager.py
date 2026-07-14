@@ -1,8 +1,10 @@
 """Tests for trading_engine/position_manager.py"""
 
 import pytest
+from datetime import timedelta
 from unittest.mock import MagicMock
 
+from app.models import Account, Bot, Position, User
 from app.strategies.safety_order_calculator import (
     calculate_safety_order_size,
     resolve_fixed_base_order_size,
@@ -12,7 +14,99 @@ from app.trading_engine.position_manager import (
     calculate_expected_position_budget,
     calculate_max_deal_cost,
     compute_grace_expanded_budget,
+    get_active_position,
+    get_active_positions,
+    get_active_positions_for_pair,
+    get_deal_cooldown_remaining,
+    get_open_positions_count,
 )
+from app.utils.timeutil import utcnow
+
+
+@pytest.mark.asyncio
+async def test_active_position_queries_exclude_same_user_and_different_user_accounts(db_session):
+    owner = User(email="position-scope-owner@example.com", hashed_password="x", created_at=utcnow())
+    outsider = User(email="position-scope-outsider@example.com", hashed_password="x", created_at=utcnow())
+    db_session.add_all([owner, outsider])
+    await db_session.flush()
+    accounts = [
+        Account(user_id=owner.id, name="Target", type="cex", exchange="coinbase"),
+        Account(user_id=owner.id, name="Same user", type="cex", exchange="coinbase"),
+        Account(user_id=outsider.id, name="Different user", type="cex", exchange="coinbase"),
+    ]
+    db_session.add_all(accounts)
+    await db_session.flush()
+    bot = Bot(
+        user_id=owner.id,
+        account_id=accounts[0].id,
+        name="Scoped bot",
+        strategy_type="indicator_based",
+        strategy_config={},
+        product_ids=["BTC-USD"],
+    )
+    db_session.add(bot)
+    await db_session.flush()
+    positions = [
+        Position(
+            bot_id=bot.id, account_id=account.id, user_id=account.user_id,
+            product_id="BTC-USD", status="open",
+        )
+        for account in accounts
+    ]
+    db_session.add_all(positions)
+    await db_session.flush()
+
+    assert await get_active_position(db_session, bot, "BTC-USD") is positions[0]
+    assert await get_active_positions_for_pair(db_session, bot, "BTC-USD") == [positions[0]]
+    assert await get_active_positions(db_session, bot) == [positions[0]]
+    assert await get_open_positions_count(db_session, bot) == 1
+
+
+@pytest.mark.asyncio
+async def test_deal_cooldown_uses_only_exact_account_closed_positions(db_session):
+    owner = User(email="cooldown-scope-owner@example.com", hashed_password="x", created_at=utcnow())
+    outsider = User(email="cooldown-scope-outsider@example.com", hashed_password="x", created_at=utcnow())
+    db_session.add_all([owner, outsider])
+    await db_session.flush()
+    accounts = [
+        Account(user_id=owner.id, name="Target", type="cex", exchange="coinbase"),
+        Account(user_id=owner.id, name="Same user", type="cex", exchange="coinbase"),
+        Account(user_id=outsider.id, name="Different user", type="cex", exchange="coinbase"),
+    ]
+    db_session.add_all(accounts)
+    await db_session.flush()
+    bot = Bot(
+        user_id=owner.id,
+        account_id=accounts[0].id,
+        name="Cooldown bot",
+        strategy_type="indicator_based",
+        strategy_config={},
+        product_ids=["BTC-USD"],
+    )
+    db_session.add(bot)
+    await db_session.flush()
+    now = utcnow()
+    db_session.add_all([
+        Position(
+            bot_id=bot.id, account_id=accounts[1].id, user_id=owner.id,
+            product_id="BTC-USD", status="closed", closed_at=now - timedelta(seconds=1),
+        ),
+        Position(
+            bot_id=bot.id, account_id=accounts[2].id, user_id=outsider.id,
+            product_id="BTC-USD", status="closed", closed_at=now - timedelta(seconds=1),
+        ),
+    ])
+    await db_session.flush()
+
+    assert await get_deal_cooldown_remaining(db_session, bot, "BTC-USD", 60, now=now) == 0
+
+    db_session.add(Position(
+        bot_id=bot.id, account_id=accounts[0].id, user_id=owner.id,
+        product_id="BTC-USD", status="closed", closed_at=now - timedelta(seconds=10),
+    ))
+    await db_session.flush()
+
+    assert await get_deal_cooldown_remaining(db_session, bot, "BTC-USD", 60, now=now) == 50
 
 
 # ---------------------------------------------------------------------------

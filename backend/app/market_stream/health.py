@@ -11,7 +11,13 @@ HEALTH_REDIS_KEY = "zenith:market-stream:health"
 
 
 class StreamHealthTracker:
-    def __init__(self, *, stale_after_seconds: int, shadow_mode: bool) -> None:
+    def __init__(
+        self,
+        *,
+        stale_after_seconds: int,
+        shadow_mode: bool,
+        shadow_evaluation_enabled: bool = False,
+    ) -> None:
         self.stale_after_seconds = stale_after_seconds
         self.shadow_mode = shadow_mode
         self.messages_received = 0
@@ -29,9 +35,68 @@ class StreamHealthTracker:
         self._requested_products: dict[int, set[str]] = {}
         self._confirmed_products: dict[int, set[str]] = {}
         self._last_sequence: dict[int, int] = {}
+        self._shadow_evaluation: dict[str, Any] = {
+            "enabled": shadow_evaluation_enabled,
+            "available": not shadow_evaluation_enabled,
+        }
+
+    def record_shadow_evaluation(self, telemetry: dict[str, Any]) -> None:
+        required = {
+            "enabled", "routes", "route_capacity", "pending", "pending_capacity",
+            "durable_pending", "durable_accounts", "durable_memory_bytes", "failures",
+        }
+        allowed = required | {
+            "scheduler_pending", "deferred_pending", "completed", "deduplicated",
+            "failed", "timed_out", "overflowed", "stale", "capture_failures",
+            "commit_observer_failures",
+            "decision_comparisons", "decision_matches", "decision_divergences",
+            "input_mismatches", "config_mismatches", "prior_mismatches", "position_mismatches",
+            "rest_comparison_accepted", "rest_comparison_completed", "rest_comparison_failed",
+            "rest_comparison_overflowed",
+            "comparison_pending", "comparison_results", "comparison_capacity",
+            "rest_comparison_not_comparable", "stream_comparison_recorded",
+            "stream_comparison_not_comparable", "rest_comparison_rejected",
+        }
+        if not isinstance(telemetry, dict) or not required.issubset(telemetry):
+            raise ValueError("shadow evaluation telemetry is incomplete")
+        if telemetry["enabled"] is not True:
+            raise ValueError("active shadow evaluation telemetry must be enabled")
+        for field in (allowed - {"enabled"}) & telemetry.keys():
+            value = telemetry[field]
+            if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+                raise ValueError("shadow evaluation telemetry counters must be non-negative integers")
+        if telemetry["route_capacity"] <= 0 or telemetry["pending_capacity"] <= 0:
+            raise ValueError("shadow evaluation telemetry capacities must be positive")
+        if telemetry["routes"] > telemetry["route_capacity"] or telemetry["pending"] > telemetry["pending_capacity"]:
+            raise ValueError("shadow evaluation telemetry exceeds configured capacity")
+        recorded = {field: telemetry[field] for field in allowed if field in telemetry}
+        recorded["available"] = True
+        recorded["telemetry_failures"] = self._shadow_evaluation.get("telemetry_failures", 0)
+        recorded["route_usage_pct"] = round((telemetry["routes"] / telemetry["route_capacity"]) * 100, 6)
+        recorded["pending_usage_pct"] = round((telemetry["pending"] / telemetry["pending_capacity"]) * 100, 6)
+        comparison_capacity = telemetry.get("comparison_capacity", 0)
+        if comparison_capacity > 0:
+            comparison_used = telemetry.get("comparison_pending", 0) + telemetry.get("comparison_results", 0)
+            recorded["comparison_usage_pct"] = round((comparison_used / comparison_capacity) * 100, 6)
+        self._shadow_evaluation = recorded
+
+    def record_shadow_evaluation_failure(self) -> None:
+        if self._shadow_evaluation.get("enabled") is not True:
+            raise ValueError("shadow evaluation telemetry is not enabled")
+        self._shadow_evaluation["available"] = False
+        self._shadow_evaluation["telemetry_failures"] = self._shadow_evaluation.get("telemetry_failures", 0) + 1
 
     def register_products(self, product_ids: list[str] | tuple[str, ...]) -> None:
         self.registered_products.update(product_ids)
+
+    def retain_products(self, product_ids: tuple[str, ...]) -> None:
+        retained = set(product_ids)
+        self.registered_products.intersection_update(retained)
+        self.product_last_event_at = {
+            product_id: event_at
+            for product_id, event_at in self.product_last_event_at.items()
+            if product_id in retained
+        }
 
     def record_message(
         self,
@@ -93,6 +158,27 @@ class StreamHealthTracker:
         self._requested_products[shard_id] = products
         self._confirmed_products[shard_id] = set()
 
+    def record_subscription_added(self, shard_id: int, product_ids: tuple[str, ...]) -> None:
+        state = self.shards.get(shard_id)
+        products = set(product_ids)
+        if state is None or state.get("connected") is not True:
+            raise ValueError("stream shard must be connected before adding subscriptions")
+        if not products or products - self.registered_products:
+            raise ValueError("added stream subscription products must be registered")
+        requested = self._requested_products.setdefault(shard_id, set())
+        requested.update(products)
+        self._confirmed_products.setdefault(shard_id, set())
+        state["product_count"] = len(requested)
+
+    def record_subscription_removed(self, shard_id: int, product_ids: tuple[str, ...]) -> None:
+        removed = set(product_ids)
+        requested = self._requested_products.setdefault(shard_id, set())
+        requested.difference_update(removed)
+        self._confirmed_products.setdefault(shard_id, set()).difference_update(removed)
+        state = self.shards.get(shard_id)
+        if state is not None:
+            state["product_count"] = len(requested)
+
     def record_reconnect(self, shard_id: int) -> None:
         self.reconnects += 1
         state = self.shards.setdefault(
@@ -144,6 +230,20 @@ class StreamHealthTracker:
         alerts = []
         if intended_count and active_count != intended_count:
             alerts.append("subscription_coverage_incomplete")
+        if (
+            self._shadow_evaluation.get("route_usage_pct", 0) >= 80
+            or self._shadow_evaluation.get("pending_usage_pct", 0) >= 80
+        ):
+            alerts.append("shadow_evaluation_capacity_high")
+        if self._shadow_evaluation.get("failures", 0) > 0:
+            alerts.append("shadow_evaluation_failures")
+        if (
+            self._shadow_evaluation.get("commit_observer_failures", 0) > 0
+            or self._shadow_evaluation.get("rest_comparison_overflowed", 0) > 0
+        ):
+            alerts.append("decision_comparison_failures")
+        if self._shadow_evaluation.get("enabled") is True and self._shadow_evaluation.get("available") is not True:
+            alerts.append("shadow_evaluation_telemetry_unavailable")
         return {
             "shadow_mode": self.shadow_mode,
             "checked_at": checked_at.isoformat(),
@@ -165,6 +265,7 @@ class StreamHealthTracker:
                 "request_coverage_pct": request_coverage_pct,
                 "coverage_pct": coverage_pct,
             },
+            "shadow_evaluation": dict(self._shadow_evaluation),
             "alerts": alerts,
         }
 

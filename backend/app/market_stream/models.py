@@ -4,7 +4,17 @@ from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
 from enum import Enum
+import re
 from typing import Optional
+
+from app.utils.candle_utils import TIMEFRAME_MAP
+
+
+_PRODUCT_ID_PATTERN = re.compile(r"^[A-Z0-9]+(?:-[A-Z0-9]+)+$")
+
+
+def is_valid_product_id(product_id: object) -> bool:
+    return isinstance(product_id, str) and _PRODUCT_ID_PATTERN.fullmatch(product_id) is not None
 
 
 class ProductStreamState(str, Enum):
@@ -24,6 +34,7 @@ class TradeEvent:
     side: str
     event_time: datetime
     sequence_num: Optional[int]
+    snapshot: bool = False
 
     def __post_init__(self) -> None:
         if not isinstance(self.product_id, str) or not self.product_id:
@@ -38,6 +49,8 @@ class TradeEvent:
             raise ValueError("trade event_time must be timezone-aware")
         if self.sequence_num is not None and self.sequence_num < 0:
             raise ValueError("trade sequence_num cannot be negative")
+        if not isinstance(self.snapshot, bool):
+            raise ValueError("trade snapshot must be boolean")
 
 
 @dataclass(frozen=True)
@@ -104,6 +117,87 @@ class ClosedCandle:
             raise ValueError("candle volume must be finite and non-negative")
         if not isinstance(self.trade_count, int) or isinstance(self.trade_count, bool) or self.trade_count < 0:
             raise ValueError("trade_count cannot be negative")
+
+
+@dataclass(frozen=True)
+class AsOfCandleSeries:
+    timeframe: str
+    required_lookback: int
+    health: ProductStreamState
+    candles: tuple[ClosedCandle, ...]
+
+    def __post_init__(self) -> None:
+        if self.timeframe not in TIMEFRAME_MAP:
+            raise ValueError("snapshot series timeframe is unsupported")
+        if (
+            not isinstance(self.required_lookback, int)
+            or isinstance(self.required_lookback, bool)
+            or self.required_lookback <= 0
+        ):
+            raise ValueError("snapshot series lookback must be a positive integer")
+        if not isinstance(self.health, ProductStreamState):
+            raise ValueError("snapshot series health is invalid")
+        if any(candle.timeframe != self.timeframe for candle in self.candles):
+            raise ValueError("snapshot series candles must share its timeframe")
+        starts = tuple(candle.start for candle in self.candles)
+        if starts != tuple(sorted(starts)) or len(starts) != len(set(starts)):
+            raise ValueError("snapshot series candles must be unique and ordered")
+        if len(self.candles) > self.required_lookback:
+            raise ValueError("snapshot series exceeds its requested lookback")
+
+
+@dataclass(frozen=True)
+class AsOfCandleSnapshot:
+    product_id: str
+    as_of_end: int
+    series: tuple[AsOfCandleSeries, ...]
+    blocked_reasons: tuple[str, ...]
+
+    def __post_init__(self) -> None:
+        if not is_valid_product_id(self.product_id):
+            raise ValueError("snapshot product is invalid")
+        if not isinstance(self.as_of_end, int) or isinstance(self.as_of_end, bool) or self.as_of_end <= 0:
+            raise ValueError("snapshot as-of end must be a positive integer")
+        timeframes = tuple(item.timeframe for item in self.series)
+        if not self.series or len(timeframes) != len(set(timeframes)):
+            raise ValueError("snapshot requires unique candle series")
+        for item in self.series:
+            if any(candle.product_id != self.product_id for candle in item.candles):
+                raise ValueError("snapshot candles must share its product")
+            if any(candle.start + TIMEFRAME_MAP[item.timeframe] > self.as_of_end for candle in item.candles):
+                raise ValueError("snapshot contains a candle beyond its as-of boundary")
+        if (
+            len(self.blocked_reasons) != len(set(self.blocked_reasons))
+            or any(not isinstance(reason, str) or not reason for reason in self.blocked_reasons)
+        ):
+            raise ValueError("snapshot blocked reasons must be unique non-empty strings")
+        if not self.blocked_reasons:
+            for item in self.series:
+                interval = TIMEFRAME_MAP[item.timeframe]
+                expected_start = ((self.as_of_end // interval) * interval) - interval
+                if (
+                    item.health is not ProductStreamState.HEALTHY
+                    or len(item.candles) != item.required_lookback
+                    or not item.candles
+                    or item.candles[-1].start != expected_start
+                ):
+                    raise ValueError("ready snapshot must contain complete healthy latest series")
+
+    @property
+    def ready(self) -> bool:
+        return not self.blocked_reasons
+
+    def candles_for(self, timeframe: str, lookback: int) -> tuple[ClosedCandle, ...]:
+        if not isinstance(lookback, int) or isinstance(lookback, bool) or lookback <= 0:
+            raise ValueError("snapshot candle lookback must be a positive integer")
+        for item in self.series:
+            if item.timeframe == timeframe:
+                if lookback > item.required_lookback:
+                    raise ValueError("snapshot candle lookback exceeds captured requirements")
+                if len(item.candles) < lookback:
+                    raise ValueError("snapshot does not contain the requested candle lookback")
+                return item.candles[-lookback:]
+        raise KeyError(f"snapshot has no {timeframe} series")
 
 
 @dataclass(frozen=True)

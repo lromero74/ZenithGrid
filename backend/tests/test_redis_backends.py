@@ -305,22 +305,25 @@ class TestRedisClient:
         assert client is not None
 
     @pytest.mark.asyncio
-    async def test_get_redis_async_returns_client(self):
+    async def test_get_redis_async_returns_client(self, monkeypatch):
         """Happy path: async get_redis returns a client."""
-        from app.redis_client import get_redis
-        client = await get_redis()
+        from app import redis_client
+        monkeypatch.setattr(redis_client, "_redis", None)
+        client = await redis_client.get_redis()
         assert client is not None
-        await client.aclose()
+        await redis_client.close_redis()
+        assert redis_client._redis is None
 
     @pytest.mark.skipif(not _redis_server_reachable(), reason="requires a running Redis server")
     @pytest.mark.asyncio
-    async def test_redis_ping(self):
+    async def test_redis_ping(self, monkeypatch):
         """Integration: Redis responds to PING (requires Redis running)."""
-        from app.redis_client import get_redis
-        client = await get_redis()
+        from app import redis_client
+        monkeypatch.setattr(redis_client, "_redis", None)
+        client = await redis_client.get_redis()
         result = await client.ping()
         assert result is True
-        await client.aclose()
+        await redis_client.close_redis()
 
 
 # ---------------------------------------------------------------------------

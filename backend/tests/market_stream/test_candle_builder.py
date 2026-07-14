@@ -8,7 +8,14 @@ from app.market_stream.models import ClosedCandle, TradeEvent
 BASE_TIME = datetime(2026, 7, 12, 12, 0, tzinfo=timezone.utc)
 
 
-def _trade(trade_id: str, seconds: float, price: str, size: str = "1") -> TradeEvent:
+def _trade(
+    trade_id: str,
+    seconds: float,
+    price: str,
+    size: str = "1",
+    *,
+    snapshot: bool = False,
+) -> TradeEvent:
     return TradeEvent(
         product_id="BTC-USD",
         trade_id=trade_id,
@@ -17,6 +24,7 @@ def _trade(trade_id: str, seconds: float, price: str, size: str = "1") -> TradeE
         side="BUY",
         event_time=BASE_TIME + timedelta(seconds=seconds),
         sequence_num=None,
+        snapshot=snapshot,
     )
 
 
@@ -63,6 +71,27 @@ def test_bucket_does_not_close_before_allowed_lateness_boundary():
 
     assert builder.close_ready(now=BASE_TIME + timedelta(seconds=61, milliseconds=999)) == ()
     assert len(builder.close_ready(now=BASE_TIME + timedelta(seconds=62))) == 1
+
+
+def test_snapshot_subset_never_builds_candle_but_open_bucket_update_does():
+    builder = OneMinuteCandleBuilder(allowed_lateness_seconds=2)
+
+    snapshot = builder.ingest_trade(
+        _trade("snapshot", 59, "100", snapshot=True),
+        received_at=BASE_TIME + timedelta(seconds=61),
+    )
+    update = builder.ingest_trade(
+        _trade("update", 59.5, "101"),
+        received_at=BASE_TIME + timedelta(seconds=61.5),
+    )
+    candles = builder.close_ready(now=BASE_TIME + timedelta(seconds=62))
+
+    assert snapshot.accepted is False
+    assert snapshot.late_after_close is False
+    assert update.accepted is True
+    assert len(candles) == 1
+    assert candles[0].open == Decimal("101")
+    assert candles[0].trade_count == 1
 
 
 def test_trade_after_close_deadline_emits_repair_event_without_mutating_candle():

@@ -230,7 +230,12 @@ class BoundedCandleBackfill:
             raise BackfillError(f"REST candle response for {plan.product_id} has duplicate or misaligned starts")
         if plan.aggregation_factor == 1:
             return source
-        return rollup_closed_candles(source, plan.timeframe)
+        return rollup_closed_candles(
+            source,
+            plan.timeframe,
+            source_start=plan.source_start,
+            source_end=plan.source_end,
+        )
 
     async def repair_gap(
         self,
@@ -243,7 +248,11 @@ class BoundedCandleBackfill:
         candles = await self.backfill(product_id, lookback=lookback, end=end)
         if not candles:
             raise BackfillError(f"REST gap repair returned no candles for {product_id}")
-        store.replace_history(candles, recorded_at=datetime.fromtimestamp(end, tz=timezone.utc))
+        store.replace_history(
+            candles,
+            recorded_at=datetime.fromtimestamp(end, tz=timezone.utc),
+            repaired_starts={candle.start for candle in candles},
+        )
         return candles
 
     @staticmethod

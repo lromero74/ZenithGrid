@@ -6,6 +6,7 @@ rate-limited requests, product listing, ticker, pricing, stats,
 candles, and the PublicMarketDataClient duck-type wrapper.
 """
 
+import asyncio
 import logging
 
 import httpx
@@ -182,6 +183,39 @@ class TestListProducts:
 
         assert len(result) == 1
         assert mock_request.call_count == 1
+
+    @pytest.mark.asyncio
+    async def test_public_products_do_not_consume_authenticated_cache(self):
+        from app.cache import api_cache
+
+        await api_cache.set("all_products", [{"product_id": "FOREIGN-USD"}], ttl_seconds=3600)
+        mock_request = AsyncMock(return_value={"products": [{"product_id": "BTC-USD"}]})
+
+        with patch("app.coinbase_api.public_market_data._public_request", mock_request):
+            result = await list_products()
+
+        assert result == [{"product_id": "BTC-USD"}]
+        mock_request.assert_awaited_once_with("/api/v3/brokerage/market/products")
+
+    @pytest.mark.asyncio
+    async def test_concurrent_public_product_loads_share_one_request(self):
+        release = asyncio.Event()
+
+        async def delayed_request(_endpoint):
+            await release.wait()
+            return {"products": [{"product_id": "BTC-USD"}]}
+
+        with patch("app.coinbase_api.public_market_data._public_request", side_effect=delayed_request) as request:
+            first = asyncio.create_task(list_products())
+            second = asyncio.create_task(list_products())
+            await asyncio.sleep(0)
+            release.set()
+            assert await asyncio.gather(first, second) == [
+                [{"product_id": "BTC-USD"}],
+                [{"product_id": "BTC-USD"}],
+            ]
+
+        request.assert_awaited_once_with("/api/v3/brokerage/market/products")
 
 
 class TestBulkPricesForProducts:

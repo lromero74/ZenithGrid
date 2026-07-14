@@ -135,6 +135,44 @@ async def test_missing_reference_inside_publication_grace_is_retried_not_diverge
 
 
 @pytest.mark.asyncio
+async def test_removed_validated_series_restarts_fail_closed_when_readded():
+    service = CandleParityService(
+        reference_loader=AsyncMock(side_effect=lambda candle: candle),
+        recovery_threshold=1,
+    )
+    service.enqueue_candles((_candle(60),))
+    await service.run_ready(now=datetime.fromtimestamp(125, tz=timezone.utc))
+    service.drain_quarantine_transitions()
+    assert not service.is_quarantined("BTC-USD", "ONE_MINUTE")
+
+    service.retain_series(())
+
+    assert service.snapshot()["series"] == {}
+    assert service.is_quarantined("BTC-USD", "ONE_MINUTE")
+    service.enqueue_candles((_candle(120),))
+    await service.run_ready(now=datetime.fromtimestamp(185, tz=timezone.utc))
+    assert service.drain_quarantine_transitions() == (("BTC-USD", "ONE_MINUTE", False),)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("loader_result", [None, RuntimeError("REST unavailable")])
+async def test_deferred_or_failed_reference_does_not_refresh_comparison_progress(loader_result):
+    loader = AsyncMock(
+        side_effect=loader_result if isinstance(loader_result, Exception) else None,
+        return_value=loader_result if loader_result is None else None,
+    )
+    service = CandleParityService(
+        reference_loader=loader,
+        publication_lag_seconds=30,
+    )
+    service.enqueue_candles((_candle(60),))
+
+    await service.run_ready(now=datetime.fromtimestamp(125, tz=timezone.utc))
+
+    assert service.snapshot()["last_comparison_at"] is None
+
+
+@pytest.mark.asyncio
 async def test_persistent_divergence_quarantines_and_three_matches_recover():
     references = [
         _candle(start, close="101") for start in (60, 120, 180)
@@ -188,6 +226,7 @@ async def test_snapshot_and_publish_keep_bounded_rolling_series_metrics():
     loader = AsyncMock(side_effect=lambda candle: candle)
     redis = AsyncMock()
     service = CandleParityService(reference_loader=loader, max_requests_per_minute=20, rolling_window=2)
+    service.retain_series((("BTC-USD", "ONE_MINUTE"),))
     for start in (60, 120, 180):
         service.enqueue_candles((_candle(start),))
         await service.run_ready(now=datetime.fromtimestamp(start + 65, tz=timezone.utc))
@@ -198,8 +237,163 @@ async def test_snapshot_and_publish_keep_bounded_rolling_series_metrics():
     series = snapshot["series"]["BTC-USD|ONE_MINUTE"]
     assert series["sample_count"] == 2
     assert series["match_rate"] == 1.0
+    assert snapshot["last_comparison_at"] == datetime.fromtimestamp(245, tz=timezone.utc).isoformat()
+    assert snapshot["required_series_count"] == 1
+    assert snapshot["validated_series_count"] == 1
+    assert snapshot["required_series"] == ["BTC-USD|ONE_MINUTE"]
     redis.set.assert_awaited_once()
     assert redis.set.await_args.kwargs["ex"] == 180
+
+
+@pytest.mark.asyncio
+async def test_evidence_totals_restore_only_for_exact_requirement_generation():
+    service = CandleParityService(reference_loader=AsyncMock(side_effect=lambda candle: candle))
+    service.retain_series((("BTC-USD", "ONE_MINUTE"),), evidence_started_at=BASE_TIME)
+    first_start = int(BASE_TIME.timestamp())
+    for start in (first_start, first_start + 60, first_start + 120):
+        service.enqueue_candles((_candle(start),))
+        await service.run_ready(now=datetime.fromtimestamp(start + 65, tz=timezone.utc))
+    payload = service.snapshot(now=BASE_TIME + timedelta(minutes=4))
+    redis = AsyncMock()
+    redis.get.return_value = json.dumps(payload)
+    restored = CandleParityService(reference_loader=AsyncMock())
+    restored.retain_series((("BTC-USD", "ONE_MINUTE"),), evidence_started_at=BASE_TIME)
+
+    assert await restored.restore_snapshot(redis, now=BASE_TIME + timedelta(minutes=5)) == 1
+    snapshot = restored.snapshot(now=BASE_TIME + timedelta(minutes=5))
+    assert snapshot["totals"]["match"] == 3
+    assert snapshot["last_comparison_at"] == payload["last_comparison_at"]
+    assert snapshot["evidence_started_at"] == BASE_TIME.isoformat()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("evidence_version", True),
+        ("evidence_started_at", (BASE_TIME + timedelta(minutes=1)).isoformat()),
+        ("required_series", ["ETH-USD|ONE_MINUTE"]),
+        ("last_comparison_at", (BASE_TIME + timedelta(days=1)).isoformat()),
+        ("totals", {"match": True, "publication_lag": 0, "missing": 0, "diverged": 0, "error": 0}),
+        ("series", {
+            "BTC-USD|ONE_MINUTE": {
+                "sample_count": 1,
+                "match_rate": 1.0,
+                "last_status": "match",
+                "consecutive_divergences": 0,
+                "consecutive_matches": 0,
+                "quarantined": False,
+                "validated": True,
+            },
+        }),
+    ],
+)
+async def test_malformed_or_wrong_generation_evidence_never_restores_totals_or_validation(field, value):
+    source = CandleParityService(reference_loader=AsyncMock(side_effect=lambda candle: candle), recovery_threshold=1)
+    source.retain_series((("BTC-USD", "ONE_MINUTE"),), evidence_started_at=BASE_TIME)
+    source.enqueue_candles((_candle(60),))
+    await source.run_ready(now=BASE_TIME + timedelta(seconds=65))
+    payload = source.snapshot(now=BASE_TIME + timedelta(minutes=1))
+    payload[field] = value
+    redis = AsyncMock()
+    redis.get.return_value = json.dumps(payload)
+    restored = CandleParityService(reference_loader=AsyncMock(), recovery_threshold=1)
+    restored.retain_series((("BTC-USD", "ONE_MINUTE"),), evidence_started_at=BASE_TIME)
+
+    restored_count = await restored.restore_snapshot(redis, now=BASE_TIME + timedelta(minutes=2))
+
+    snapshot = restored.snapshot(now=BASE_TIME + timedelta(minutes=2))
+    assert restored_count == 0
+    assert snapshot["totals"]["match"] == 0
+    assert snapshot["validated_series_count"] == 0
+    assert snapshot["last_comparison_at"] is None
+    assert snapshot["series"] == {}
+
+
+@pytest.mark.asyncio
+async def test_missing_evidence_version_is_atomic_when_requirements_are_configured():
+    source = CandleParityService(reference_loader=AsyncMock(side_effect=lambda candle: candle), recovery_threshold=1)
+    source.retain_series((("BTC-USD", "ONE_MINUTE"),), evidence_started_at=BASE_TIME)
+    source.enqueue_candles((_candle(60),))
+    await source.run_ready(now=BASE_TIME + timedelta(seconds=65))
+    payload = source.snapshot(now=BASE_TIME + timedelta(minutes=1))
+    payload.pop("evidence_version")
+    redis = AsyncMock()
+    redis.get.return_value = json.dumps(payload)
+    restored = CandleParityService(reference_loader=AsyncMock(), recovery_threshold=1)
+    restored.retain_series((("BTC-USD", "ONE_MINUTE"),), evidence_started_at=BASE_TIME)
+
+    assert await restored.restore_snapshot(redis, now=BASE_TIME + timedelta(minutes=2)) == 0
+    assert restored.snapshot()["series"] == {}
+
+
+@pytest.mark.asyncio
+async def test_exact_generation_restores_validated_series_during_subthreshold_divergence():
+    references = [_candle(start) for start in (60, 120, 180)] + [_candle(240, close="101")]
+    source = CandleParityService(reference_loader=AsyncMock(side_effect=references))
+    source.retain_series((("BTC-USD", "ONE_MINUTE"),), evidence_started_at=BASE_TIME)
+    for start in (60, 120, 180, 240):
+        source.enqueue_candles((_candle(start),))
+        await source.run_ready(now=BASE_TIME + timedelta(seconds=start + 65))
+    payload = source.snapshot(now=BASE_TIME + timedelta(minutes=6))
+    assert payload["series"]["BTC-USD|ONE_MINUTE"]["validated"] is True
+    assert payload["series"]["BTC-USD|ONE_MINUTE"]["last_status"] == "diverged"
+    redis = AsyncMock()
+    redis.get.return_value = json.dumps(payload)
+    restored = CandleParityService(reference_loader=AsyncMock())
+    restored.retain_series((("BTC-USD", "ONE_MINUTE"),), evidence_started_at=BASE_TIME)
+
+    assert await restored.restore_snapshot(redis, now=BASE_TIME + timedelta(minutes=7)) == 1
+    assert restored.snapshot()["validated_series_count"] == 1
+
+
+@pytest.mark.asyncio
+async def test_exact_generation_restores_validated_and_quarantined_latches_after_transient_error():
+    for should_validate in (True, False):
+        references = (
+            [_candle(start) for start in (60, 120, 180)]
+            if should_validate
+            else [_candle(60, close="101"), _candle(120, close="101"), _candle(180, close="101")]
+        )
+        loader = AsyncMock(side_effect=[*references, RuntimeError("REST unavailable")])
+        source = CandleParityService(reference_loader=loader)
+        source.retain_series((("BTC-USD", "ONE_MINUTE"),), evidence_started_at=BASE_TIME)
+        for start in (60, 120, 180, 240):
+            source.enqueue_candles((_candle(start),))
+            await source.run_ready(now=BASE_TIME + timedelta(seconds=start + 65))
+        payload = source.snapshot(now=BASE_TIME + timedelta(minutes=6))
+        redis = AsyncMock()
+        redis.get.return_value = json.dumps(payload)
+        restored = CandleParityService(reference_loader=AsyncMock())
+        restored.retain_series((("BTC-USD", "ONE_MINUTE"),), evidence_started_at=BASE_TIME)
+
+        assert await restored.restore_snapshot(redis, now=BASE_TIME + timedelta(minutes=7)) == 1
+        state = restored.snapshot()["series"]["BTC-USD|ONE_MINUTE"]
+        assert state["last_status"] == "error"
+        assert state["validated"] is should_validate
+        assert state["quarantined"] is not should_validate
+
+
+@pytest.mark.asyncio
+async def test_requirement_change_resets_parity_evidence_and_validation():
+    service = CandleParityService(reference_loader=AsyncMock(side_effect=lambda candle: candle))
+    service.retain_series((("BTC-USD", "ONE_MINUTE"),), evidence_started_at=BASE_TIME)
+    first_start = int(BASE_TIME.timestamp())
+    for start in (first_start, first_start + 60, first_start + 120):
+        service.enqueue_candles((_candle(start),))
+        await service.run_ready(now=datetime.fromtimestamp(start + 65, tz=timezone.utc))
+
+    changed_at = BASE_TIME + timedelta(hours=1)
+    service.retain_series(
+        (("BTC-USD", "ONE_MINUTE"), ("ETH-USD", "ONE_MINUTE")),
+        evidence_started_at=changed_at,
+    )
+    snapshot = service.snapshot(now=changed_at)
+
+    assert snapshot["totals"]["match"] == 0
+    assert snapshot["validated_series_count"] == 0
+    assert snapshot["last_comparison_at"] is None
+    assert snapshot["evidence_started_at"] == changed_at.isoformat()
 
 
 @pytest.mark.asyncio

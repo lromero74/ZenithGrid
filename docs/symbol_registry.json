@@ -1557,17 +1557,23 @@
         "_restore_active_breaches",
         "_restore_counters",
         "_restore_gaps",
+        "_restore_pending_latency",
         "_restore_state",
         "_update_repair_breaches",
+        "clear_series",
         "configure_series",
         "observe",
         "publish",
         "record_candles",
+        "record_reconnect_recovery",
+        "record_trades",
         "restore_snapshot",
-        "snapshot"
+        "snapshot",
+        "window_started_at"
       ]
     },
     "functions": [
+      "_deserialize_bucket",
       "_deserialize_series",
       "_is_fresh",
       "_next_full_bucket",
@@ -1575,7 +1581,10 @@
       "_parse_aware",
       "_ratio_pct",
       "_require_aware",
+      "_same_evidence_generation",
+      "_serialize_bucket",
       "_serialize_series",
+      "_valid_parity_series_coverage",
       "assess_acceptance"
     ]
   },
@@ -1588,6 +1597,7 @@
         "drain_repair_events",
         "ingest_trade",
         "quarantine_open",
+        "remove_products",
         "restore_closed"
       ],
       "_OpenBucket": [
@@ -1603,7 +1613,6 @@
       "CandleStore": [
         "__init__",
         "_capacity",
-        "_refresh_gap",
         "_trim",
         "_validate_candle",
         "_validated_time",
@@ -1611,6 +1620,7 @@
         "get_health",
         "get_history",
         "mark_gap",
+        "replace_configuration",
         "replace_history",
         "set_parity_quarantine",
         "set_requirement",
@@ -1661,6 +1671,116 @@
       "shard_products"
     ]
   },
+  "backend/app/market_stream/decision_comparison.py": {
+    "classes": {
+      "DecisionComparisonResult": [
+        "__post_init__",
+        "comparable"
+      ],
+      "StrategyAnalysisObservation": [
+        "__post_init__",
+        "_payload",
+        "comparison_field",
+        "observation_fingerprint",
+        "serialized_payload"
+      ]
+    },
+    "functions": [
+      "_canonical_json_value",
+      "_encoded",
+      "_fingerprint",
+      "_normalize_candle",
+      "candle_input_fingerprint",
+      "decision_state_fingerprint",
+      "position_decision_context",
+      "strategy_decision_fingerprint",
+      "strategy_signal_names"
+    ]
+  },
+  "backend/app/market_stream/decision_comparison_store.py": {
+    "classes": {
+      "BoundedRestDecisionRecorder": [
+        "__init__",
+        "_worker",
+        "close_admission",
+        "join",
+        "record_not_comparable",
+        "start",
+        "stop",
+        "submit"
+      ],
+      "ShadowCommittedDecisionObserver": [
+        "__call__",
+        "__init__"
+      ],
+      "ShadowDecisionComparisonStore": [
+        "__init__",
+        "accepts_route",
+        "comparison_capacity_for_account",
+        "comparison_telemetry",
+        "configure_route_capacities",
+        "load_result",
+        "record_observation"
+      ]
+    },
+    "functions": [
+      "_load_json_object",
+      "_parse_result",
+      "classify_decision_observations",
+      "decision_comparison_keys",
+      "decision_comparison_latest_key",
+      "decision_comparison_metrics_key"
+    ]
+  },
+  "backend/app/market_stream/evaluation_coordinator.py": {
+    "classes": {
+      "ShadowEvaluationCoordinator": [
+        "__init__",
+        "_acknowledge_terminal",
+        "_admit_deferred",
+        "_pending_for_work",
+        "_subscription_matches_pending",
+        "_work_from_pending",
+        "capture_closes",
+        "replace_subscription_index",
+        "restore_pending",
+        "start",
+        "stop",
+        "telemetry"
+      ]
+    },
+    "functions": [
+      "pending_work_key"
+    ]
+  },
+  "backend/app/market_stream/evaluation_scheduler.py": {
+    "classes": {
+      "ShadowEvaluationScheduler": [
+        "__init__",
+        "_decrement_account",
+        "_notify_committed",
+        "_notify_terminal",
+        "_process_work",
+        "_run_with_retries",
+        "_worker_for",
+        "enqueue_snapshot",
+        "enqueue_work",
+        "join",
+        "replace_subscription_index",
+        "run_worker",
+        "start",
+        "stop",
+        "subscription_index"
+      ],
+      "ShadowEvaluationWork": [
+        "__post_init__",
+        "route_key",
+        "shadow_route",
+        "work_key"
+      ]
+    },
+    "functions": []
+  },
   "backend/app/market_stream/gap_repair.py": {
     "classes": {
       "BoundedCandleBackfill": [
@@ -1688,9 +1808,31 @@
         "record_parse_failure",
         "record_raw_message",
         "record_reconnect",
+        "record_shadow_evaluation",
+        "record_shadow_evaluation_failure",
+        "record_subscription_added",
+        "record_subscription_removed",
         "record_subscription_requested",
         "register_products",
+        "retain_products",
         "snapshot"
+      ]
+    },
+    "functions": []
+  },
+  "backend/app/market_stream/invalidation.py": {
+    "classes": {
+      "StreamSubscriptionInvalidationPublisher": [
+        "__init__",
+        "_after_commit",
+        "_after_rollback",
+        "_before_flush",
+        "_changed",
+        "_do_orm_execute",
+        "_is_relevant",
+        "_publish",
+        "close",
+        "install"
       ]
     },
     "functions": []
@@ -1704,6 +1846,14 @@
   },
   "backend/app/market_stream/models.py": {
     "classes": {
+      "AsOfCandleSeries": [
+        "__post_init__"
+      ],
+      "AsOfCandleSnapshot": [
+        "__post_init__",
+        "candles_for",
+        "ready"
+      ],
       "ClosedCandle": [
         "__post_init__"
       ],
@@ -1720,7 +1870,9 @@
         "__post_init__"
       ]
     },
-    "functions": []
+    "functions": [
+      "is_valid_product_id"
+    ]
   },
   "backend/app/market_stream/parity.py": {
     "classes": {
@@ -1738,12 +1890,16 @@
         "is_quarantined",
         "pending_count",
         "publish",
+        "reset_evidence",
         "restore_snapshot",
+        "retain_series",
         "run_ready",
         "snapshot"
       ]
     },
     "functions": [
+      "_parse_aware_timestamp",
+      "_valid_evidence_series",
       "_within_tolerance",
       "compare_candles"
     ]
@@ -1760,12 +1916,16 @@
         "apply_parity_quarantine",
         "begin_observation",
         "configure_requirements",
+        "get_gap_requirements",
         "get_repair_fences",
         "get_repair_requirements",
+        "get_warming_requirements",
         "mark_products_gap",
         "process_trades",
         "quarantine_products",
-        "restore"
+        "replace_requirements",
+        "restore",
+        "snapshot_as_of"
       ]
     },
     "functions": []
@@ -1775,7 +1935,8 @@
       "StreamRequirementLoader": [
         "__init__",
         "_eligible_pairs",
-        "load_requirements"
+        "load_requirements",
+        "load_subscription_index"
       ]
     },
     "functions": []
@@ -1822,18 +1983,123 @@
       "rollup_closed_candles"
     ]
   },
+  "backend/app/market_stream/shadow_evaluator.py": {
+    "classes": {
+      "ShadowStrategyEvaluator": [
+        "__call__",
+        "__init__",
+        "_analyze",
+        "_candle_mapping",
+        "_current_suppression",
+        "_load_open_position_count",
+        "_load_positions",
+        "_load_scope",
+        "_position_projection",
+        "_signal_summary",
+        "_suppressed",
+        "_uses_external_indicators"
+      ]
+    },
+    "functions": []
+  },
+  "backend/app/market_stream/shadow_state.py": {
+    "classes": {
+      "ShadowClaim": [
+        "__post_init__"
+      ],
+      "ShadowEvaluationResult": [
+        "__post_init__",
+        "payload"
+      ],
+      "ShadowRoute": [
+        "__post_init__",
+        "route_field"
+      ],
+      "ShadowStatePendingError": [
+        "__init__"
+      ],
+      "ShadowStateStore": [
+        "__init__",
+        "claim_route",
+        "commit_result",
+        "load_committed_result",
+        "load_previous_indicators",
+        "release_claim"
+      ]
+    },
+    "functions": [
+      "_parse_shadow_evaluation_result",
+      "_validate_indicator_state",
+      "shadow_state_keys"
+    ]
+  },
+  "backend/app/market_stream/shadow_work_journal.py": {
+    "classes": {
+      "ShadowPendingWork": [
+        "__post_init__",
+        "serialized_payload",
+        "work_field"
+      ],
+      "ShadowWorkJournal": [
+        "__init__",
+        "acknowledge",
+        "load_account",
+        "pending_account_ids",
+        "reserve",
+        "reserve_many",
+        "usage"
+      ]
+    },
+    "functions": [
+      "shadow_work_journal_key"
+    ]
+  },
+  "backend/app/market_stream/subscriptions.py": {
+    "classes": {
+      "BotStreamSubscription": [
+        "__post_init__"
+      ],
+      "StreamSubscriptionIndex": [
+        "__init__",
+        "requirements",
+        "requirements_for_close",
+        "route_count",
+        "subscription_for_bot",
+        "subscriptions",
+        "subscriptions_for_close"
+      ]
+    },
+    "functions": [
+      "subscription_fingerprint"
+    ]
+  },
   "backend/app/market_stream/supervisor.py": {
     "classes": {
       "CoinbaseStreamSupervisor": [
         "__init__",
+        "_apply_product_statuses",
+        "_capture_shadow_closes",
+        "_listen_for_subscription_invalidations",
         "_log_repair_result",
         "_observe_task",
         "_publish_health",
+        "_publish_parity",
+        "_reconcile_pending_product_statuses",
+        "_reconcile_product_universe",
+        "_reconcile_subscriptions",
+        "_record_recovered_reconnects",
         "_repair_candles",
         "_run",
         "_run_parity",
         "_run_shard",
+        "_run_subscription_invalidation_listener",
+        "_subscribe_missing_products",
         "_update_repair_backoff",
+        "queue_product_statuses",
+        "reconcile_product_statuses",
+        "reconcile_subscriptions",
+        "refresh_product_universe",
+        "request_subscription_reconciliation",
         "start",
         "stop"
       ]
@@ -2010,7 +2276,8 @@
   "backend/app/monitor/pair_filters.py": {
     "classes": {},
     "functions": [
-      "get_available_trading_products"
+      "get_available_trading_products",
+      "get_cached_available_trading_products"
     ]
   },
   "backend/app/monitor/pair_processor.py": {
@@ -2027,6 +2294,7 @@
       "_log_indicator_evaluations",
       "_log_signal_decisions",
       "_resolve_strategy",
+      "_submit_rest_decision_observation",
       "process_bot_pair"
     ]
   },
@@ -3108,6 +3376,7 @@
     "classes": {},
     "functions": [
       "build_bot_candle_requirements",
+      "build_phase_candle_requirements",
       "merge_candle_requirements"
     ]
   },
@@ -4298,6 +4567,12 @@
       "propose_weights"
     ]
   },
+  "backend/app/services/strategy_config.py": {
+    "classes": {},
+    "functions": [
+      "build_effective_strategy_config"
+    ]
+  },
   "backend/app/services/telegram_service.py": {
     "classes": {},
     "functions": [
@@ -4729,7 +5004,9 @@
       "compute_grace_expanded_budget",
       "create_position",
       "get_active_position",
+      "get_active_positions",
       "get_active_positions_for_pair",
+      "get_deal_cooldown_remaining",
       "get_next_user_attempt_number",
       "get_next_user_deal_number",
       "get_open_positions_count"

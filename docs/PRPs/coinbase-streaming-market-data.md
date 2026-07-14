@@ -231,11 +231,14 @@ Suggested configuration (environment/settings, with safe defaults):
 ```text
 STREAM_MARKET_DATA_ENABLED=false
 STREAM_SHADOW_MODE=true
+STREAM_SHADOW_EVALUATION_ENABLED=false
 STREAM_CONNECTION_SHARDS=6
 STREAM_SUBSCRIBE_CHUNK_SIZE=50
 STREAM_SUBSCRIBE_DELAY_SECONDS=0.25
-STREAM_ALLOWED_LATENESS_SECONDS=2
+STREAM_ALLOWED_LATENESS_SECONDS=1
 STREAM_REPAIR_INTERVAL_SECONDS=60
+STREAM_SUBSCRIPTION_RECONCILE_SECONDS=60
+STREAM_PRODUCT_RECONCILE_SECONDS=3600
 STREAM_STALE_AFTER_SECONDS=10
 STREAM_RECONNECT_MAX_SECONDS=60
 STREAM_PARITY_SAMPLE_SIZE=20
@@ -297,12 +300,32 @@ when work is partial or a decision changes.
   - [x] Sampling budget and publication-lag handling
   - [x] OHLCV tolerances, divergence quarantine, rolling metrics
   - [x] Durable acceptance telemetry and fail-closed gate checker
-  - [ ] Seven-day production shadow-ingestion acceptance run
+  - [x] Production shadow resource-budget acceptance sample
+  - [x] Quiet-market/sparse-history acceptance and repair correction
+  - [x] Parity telemetry refresh independent from REST comparison latency
+  - [x] Cold-history readiness gate separated from post-ready repair SLA
+  - [x] Bucket-specific authoritative REST repair evidence
+  - [x] Sparse no-trade rollups through shared candle-gap filling
+  - [x] Independent parity-comparison and candle-progress freshness gates
+  - [x] Evidence-volume, product-breadth, exact-cohort, and recovery acceptance gates
+  - [ ] Evidence-sufficient production shadow-ingestion acceptance run
 - [ ] Phase 4 - Bot subscription index and shadow evaluator
-  - [ ] Incremental/reconciled bot subscription index
-  - [ ] Closed multi-timeframe evaluation semantics
-  - [ ] Restart-safe prior state and bounded shadow-result comparison
-  - [ ] Same-user second-account and different-user isolation tests
+  - [x] Immutable account-scoped startup subscription index and supervisor retention
+  - [x] Bounded periodic DB subscription reconciliation and additive socket deltas
+  - [x] Event-driven bot/category/account subscription invalidation
+  - [x] Product list/delist universe reconciliation under a bounded shared source
+  - [x] Bounded per-route account-scoped claims/results with atomic pending lease commit/release
+  - [x] Global route/memory ceiling and usage telemetry before scheduler activation
+  - [x] Fixed-worker FIFO scheduler with bounded evaluator/Redis stages and replay-safe overflow
+  - [x] Immutable as-of candle snapshots using each bot's own lookbacks
+  - [x] Exact-account read-only strategy adapter with external-data suppression
+  - [x] Bounded restart-safe prior-indicator checkpoint committed with the route watermark
+  - [x] Exact-account frozen-position candle requirements merged into standing subscriptions
+  - [x] Supervisor close capture/fan-out activation after reconciliation and authoritative handler work
+  - [x] Authoritative bot reload, filters, and existing strategy analysis invocation
+  - [x] Closed multi-timeframe prior-indicator state and REST decision comparison
+  - [x] Restart-safe prior state and bounded shadow-result comparison
+  - [x] Same-user second-account, managed-account, and different-user routing isolation tests
 - [ ] Phase 5 - Canary execution owner
   - [ ] Authoritative engine configuration and bot allowlist
   - [ ] REST/stream ownership fence and decision idempotency
@@ -313,14 +336,186 @@ when work is partial or a decision changes.
   - [ ] Remove stream-owned new-entry pairs from normal REST slices
   - [ ] Preserve REST repair/fallback and rehearse global rollback
 
-**Handoff status (2026-07-13):** Phases 0-2 are complete on branch
-`prp/coinbase-streaming-market-data`; Phase 3 code is implemented but its production
-acceptance window remains pending. One leader-owned shadow pipeline now
+**Handoff status (2026-07-14):** Phases 0-2 shipped in `v3.35.0`; Phase 3 code is
+implemented but its production acceptance window remains pending. Corrective work after
+the first production shadow run is on `fix/stream-shadow-acceptance`. One leader-owned shadow pipeline now
 loads the standing requirements of every active Coinbase/Coinbase-paper bot, applies the
 same listed/stable/category rules as the REST scanner, restores exact-account open-position
 pairs, and max-merges public `(product, timeframe)` lookbacks across bots and accounts. The
 REST monitor and stream loader share one authoritative requirement service, so batch and
 indicator warm-up sizes cannot drift.
+
+Phase 4 now also has an unwired Redis state foundation for shadow evaluation. It keeps one
+route hash plus one expiry index per exact `account_id`, caps each account at 5,000 routes,
+uses Redis server time for 30-second fencing leases, resumes an ambiguous claim retry only
+with the same stable token while renewing that token's full lease, and reports the remaining
+lease when another token owns the route. Compact monotonic watermarks survive the 48-hour result-payload TTL;
+both account keys expire after the longest retained route, with 60 days covering two
+`ONE_MONTH` intervals. The keys share an account hash tag for Redis Cluster compatibility.
+Real-Redis tests cover token fencing, account isolation, capacity, watermark retention,
+malformed state, and inactive-key expiry. This state is not scheduler- or supervisor-wired,
+and Phase 4 must define and enforce a global route/Redis-memory ceiling before any fan-out.
+
+The next Phase 4 slice adds immutable as-of snapshots and an unwired scheduler without
+changing production behavior. A snapshot is captured under the candle pipeline mutation
+lock, excludes every candle beyond its close boundary, uses the requesting bot's own
+lookbacks instead of the largest global lookback, and caps each snapshot at 2,000 candle
+references. Sparse Coinbase histories remain valid when no explicit transport gap exists;
+unhealthy, short, or latest-bucket-missing series fail closed.
+
+The scheduler uses four long-lived workers by default rather than one task per bot/pair,
+deterministically shards exact `(account_id, bot_id, product, fastest_timeframe)` routes for
+FIFO processing, and caps configured routes, global pending work, and per-account pending
+work. It returns exact deferred items when capacity is reached, prevents a newer close from
+overtaking the oldest deferred close on a route, and returns queued plus in-flight items on
+shutdown for explicit replay. Stable claim tokens make a lost Redis response retryable;
+separate Redis and analysis timeouts reserve every lost-reply claim retry, retry delay, and
+commit margin inside the injected state store's actual lease. Scheduler start/stop is
+serialized, and stale reconciled subscriptions are checked both before and after the awaited
+claim. This component remains deliberately
+unwired: it does not reload bots, apply entry/exit/category filters, call strategies, emit
+decision logs, place orders, add Coinbase REST traffic, or reduce REST monitor breadth.
+The supervisor now reloads bot requirements from the database every 60 seconds and also wakes
+immediately after relevant outer database commits through one tenant-free Redis pub/sub signal.
+The publisher covers bot, normalized bot-product, account, exact-account position, category-policy,
+blacklist, and bulk ORM mutations; rollback emits nothing, and pub/sub failure falls back to the
+periodic authoritative reload. Web/trader/combined roles install the publisher when streaming is
+enabled, while only the fenced trading leader owns reconciliation.
+
+The same supervisor exact-replaces pipeline/store/builder/acceptance membership and sends paced
+subscribe or unsubscribe socket deltas without reconnecting healthy shards. Stopped bots remain present only for exact `(bot_id, account_id)` open
+positions, stale in-flight repair results are discarded, and remove/re-add resets parity fail-closed.
+Reconciliation caps routes/derived series at 5,000, rejects reconnect plans over five seconds before
+mutation, stages acknowledgement accounting before delta sends, and commits the immutable index only
+after retryable parity/observation/acceptance safety steps succeed. An empty startup index stays alive
+for later bot discovery.
+
+Product membership refreshes hourly through the existing cached public product list with no cache
+bypass. Public and authenticated lists use distinct cache keys, and the public path is single-flight,
+so the leader adds at most one public list request per cache expiry and never spends the candle
+repair/parity budget. Status messages update a timestamped fail-closed desired-state overlay immediately,
+then wake a contained background worker; failures retry without blocking ingestion or disconnecting a
+healthy shard. Cached list refreshes preserve newer offline state. A transiently disabled product keeps
+its existing bounded full socket subscription so a newer online status can restore it, while its trades
+are filtered before the pipeline; once the public universe confirms removal, it is unsubscribed and
+leaves shard reconnect plans and health denominators.
+
+Before activation, Phase 4 still requires the remaining read-only authoritative decision gates,
+global usage telemetry and load evidence, decision comparison, supervisor lifecycle wiring,
+and cancellation proof for the exact account/user-scoped handler.
+The supervisor must durably own every deferred/shutdown replay item and retry the oldest
+route close before accepting newer publications; returned work is intentionally not persisted
+inside this isolated scheduler foundation.
+
+The next Phase 4 slice now has that handler foundation, still deliberately unwired. It
+reloads `Bot` through the exact queued `bot_id + account_id + category_user_id`, accepts
+only active CEX accounts that are Coinbase or marked paper, loads open positions through exact
+`bot_id + account_id + product_id`, and uses a detached projection under an unconditional
+rollback. New-entry routes reapply current bot activity, configured-product, cache-only listed,
+stable, category-owner, and candle-requirement policy; exact-account open positions keep
+exit/DCA analysis available for stopped or newly excluded bots. AI/fear-greed and live
+spread configurations are explicitly suppressed, and a missing listed-product cache fails
+closed, so the adapter cannot add Coinbase or external-provider calls. It invokes only the
+existing strategy analysis method and cannot
+reach diagnostic logging, trading-engine preflight, order execution, monitor cursors, or
+timeout carry-forward state.
+
+Each evaluated result may carry at most 4 KiB of finite JSON prior-indicator state. The
+state is stored in a separately retained field inside the existing exact-account route by
+the same token-fenced Lua
+commit as its monotonic candle watermark, then restored after the next claim under the
+scheduler's bounded Redis timeout. Suppressed/short-lived result payloads do not erase it,
+and route retention covers the next supported monthly close. Exact
+`account + bot + category-user + product + timeframe` identity is revalidated on read. Shadow
+state overrides the detached position's older indicator snapshot, while the first shadow
+evaluation may still seed from authoritative position state. Real-Redis tests prove the
+state survives a store/process restart; same-user second-account, different-user, and
+managed-account tests prove it does not cross tenant/account/category boundaries.
+
+The adapter records raw `base_order`, `safety_order`, and `take_profit` strategy flags but
+keeps `action=hold`; it does not claim those flags are executable buy/sell decisions before
+direction, phase applicability, capacity, cooldown, budget, and rebalancer gates exist.
+More than one open position for the same exact route is suppressed. A frozen position
+configuration contributes its own exact-account timeframe/lookback requirements to the
+standing subscription, while current bot requirements apply only to new-entry pairs. The
+adapter revalidates coverage at evaluation time and explicitly suppresses stale/incomplete
+work rather than analyzing a position with the current bot's incompatible history.
+
+The authoritative handler now applies exact-account capacity, deal-cooldown, and current rebalancer
+suppression before new-entry analysis. Raw strategy flags remain non-executable because budget,
+direction, and final order preflight stay in the existing trading engine until Phase 5. The comparison
+and restart requirements are closed by the dated proof summary below; production evidence is pending.
+
+The durable Phase 4 runtime slice is now wired behind the independent, default-off
+`STREAM_SHADOW_EVALUATION_ENABLED` flag. Lifecycle creates one read-only evaluator,
+account-scoped state store, durable work journal, and fixed-worker coordinator only when
+shadow ingestion is also enabled. The supervisor starts evaluation after checkpoint restore,
+bounded REST warm-up, and subscription reconciliation; it updates coordinator membership at
+the same commit point as its immutable subscription index and captures every published
+fastest-timeframe close without changing REST monitor or execution ownership.
+
+Before scheduler admission, compact route metadata is atomically reserved in one Redis Lua
+call per account per published batch. The payload contains exact account, bot, category owner,
+product, timeframe, close start, and a canonical configuration fingerprint, but no candles,
+credentials, balances, or strategy configuration. Per-account journal capacity is 2,000 and
+the coordinator rejects startup above 5,000 total pending items. Completed, deduplicated, and
+stale work is compare-before-delete acknowledged; failures and shutdown work remain durable.
+Restart reconstructs immutable snapshots at the original close boundary from the warmed shared
+pipeline, rejects changed scope/config fingerprints, and retries the oldest close per route
+before admitting newer journaled closes. Same-user second-account and different-user Redis
+integration tests prove account-key isolation, while failure/restart tests prove no endless
+newer-close replay or lost acknowledgement. Capture failures are contained and counted without
+forcing a Coinbase reconnect or adding any Coinbase REST request.
+
+The health publisher now samples the coordinator and durable journal before activation. It
+reports aggregate route and in-memory pending usage against their hard 5,000-item ceilings,
+durable pending/account counts, Redis bytes, and scheduler completion, deduplication, failure,
+timeout, overflow, and stale counters. Journal sampling fails closed before more than 5,000
+account hashes and uses one bounded non-transactional pipeline; no account or bot identifiers
+enter the health payload. Route or backlog use at 80% emits a capacity alert, while evaluation
+failures and unavailable journal telemetry have distinct alerts. Sampling errors are contained
+inside the health loop and cannot reconnect Coinbase, stop candle ingestion, or add REST calls.
+The account-count/byte scan is cached for 60 seconds while in-memory counters remain live, and
+each refresh has a two-second timeout so base stream health cannot expire behind Redis latency.
+
+REST and stream analysis now emit one canonical observation only for supported, fully local
+indicator evaluations. REST captures config, prior indicators, exact position/trade context,
+canonical closed candle tails, and raw strategy output immediately after analysis and before
+the monitor cache or execution path mutates; the stream side emits the same fingerprints only
+after its fenced route result commits. Both use the shared authoritative candle-lookback
+builder; oversized REST responses are excluded until analysis itself consumes the same bounded
+tail. Live-spread, external-indicator, max-hold, pre-analyzed, and ambiguous multi-position routes remain visibly
+not comparable instead of producing false parity.
+
+One bounded nonblocking REST queue keeps Redis latency off trading and caps queued plus in-flight
+work per account so one tenant cannot monopolize evidence admission. The account-hash-tagged Redis
+store accepts only routes in the current immutable stream index, assigns two slots per active route
+up to 2,000/account, and coalesces each route/source to its newest unmatched close. Delayed REST fair
+slices therefore compare the current close instead of wedging behind fast stream publications.
+Atomic Lua finalization uses Redis time, classifies input, config, prior, position, and decision
+differences, and increments per-account counters once. Removed/unsupported routes receive zero new
+capacity. Coordinator health caches scoped sampling for 60 seconds and exposes aggregate capacity,
+rejection, non-comparable, and failure counters without account/product identifiers.
+
+**Decision-comparison closure (2026-07-14):**
+
+- retention requirements and phase-applicable evaluation requirements are distinct; both REST and
+  stream use the same phase builder and an end-to-end test proves identical route/input fingerprints;
+- exact analyzed history length and current price are fingerprinted with config, prior, position/trade,
+  and raw decision state;
+- post-commit observer failure remains journaled, reloads the committed result after restart, and
+  replays before a queued newer close without rerunning strategy;
+- one account-slot Lua operation makes concurrent finalization idempotent, while latest-source
+  coalescing prevents fair-slice starvation under the bounded route allocation;
+- recorder admission is exact-route/account scoped, per-account admission-capped, detached before a five-second
+  shutdown drain, and cleaned on constructor, exception, or false-start paths;
+- exact-account position/cooldown predicates and pre-commit subscription revalidation have same-user
+  second-account and different-user regression coverage.
+
+Phase 4 remains globally unchecked until the evidence-sufficient production shadow run proves the
+volume, breadth, decision-comparison, recovery, and resource gates. Per the 2026-07-14 operator
+decision, acceptance is data-driven: no arbitrary seven-day wait is required, but the documented
+six-hour minimum plus close/sample diversity and forced edge cases remain mandatory.
 
 Startup restores every required timeframe checkpoint, performs one globally bounded REST
 repair, then subscribes only required public products. Runtime creates immutable UTC 1m
@@ -355,28 +550,68 @@ quarantine the public series in the authoritative CandleStore health overlay and
 consecutive matches recover it without clearing unrelated gap/stale state. New or
 restored-unproven series remain fail-closed until those three matches. Parity quarantine is
 independent from Phase 2 gap repair, so it cannot create a REST repair loop. Validated and
-explicitly quarantined states restore from Redis across restart; missing, expired, or
-malformed snapshots retain the startup fail-closed state. Compact rolling metrics are
-capped at 5,000 series and publish to Redis once per minute. Protected-capacity exhaustion
+explicitly quarantined states restore from Redis across restart. Comparable totals and validation
+restore only when the schema, timestamps, and exact retained requirement generation match the
+acceptance window; requirement changes and continuity resets clear the evidence cohort. Missing,
+expired, future-dated, or malformed snapshots retain the startup fail-closed state. Compact rolling metrics are
+capped at 5,000 series and publish to Redis once per minute from a dedicated publisher, so
+slow budgeted REST comparisons cannot let the telemetry key expire. Protected-capacity exhaustion
 fails closed, retains untracked samples for retry, and safely evicts recovered series when
 capacity becomes available instead of latching permanently. The entire parity task is
-exception-contained. The seven-day
-production shadow-ingestion acceptance run is not complete, so Phase 3 remains unchecked
+exception-contained. The production evidence gate is not complete, so Phase 3 remains unchecked
 and no stream evaluator/canary may be enabled.
 
 Phase 3 acceptance evidence now publishes to `zenith:market-stream:acceptance` with a
 15-day TTL and restores only when the exact configured series set matches and the prior
 observation is no more than 30 seconds old. A longer observation outage, requirement-set
-change, missing key, or malformed snapshot starts a new seven-day window. Every configured
-one-minute series contributes one expected close per full UTC minute; partial startup
-buckets are excluded. Emitted closes count as on-time only at `<= 2s`, and current
-WARMING/STALE/GAP repair requirements track a documented 300-second repair SLA. Any
-over-SLA incident remains a failed gate for the rest of that seven-day window even after
+change, missing key, or malformed snapshot starts a new evidence window. Every configured
+one-minute trade-bearing bucket contributes one expected close; quiet Coinbase intervals
+and partial startup buckets are excluded because both REST and WebSocket candle histories
+legitimately omit no-trade intervals. Subscription acknowledgements, heartbeats, sequence
+checks, and bounded REST parity independently guard transport completeness. Emitted closes
+count as on-time only at `<= 2s`; the one-second default lateness window leaves publication
+headroom. WARMING requirements block and reset the evidence window through a separate
+100%-history-readiness gate, while only explicit sequence/reconnect/late-trade GAP
+requirements track the documented 300-second repair SLA. Any
+over-SLA incident remains a failed gate for the rest of that evidence window even after
 the series heals; active and cumulative breach counts remain distinct. Snapshots publish
 at least every 20 seconds under the five-second maximum health-loop interval so the
 30-second freshness check is continuously satisfiable. State is bounded at 5,000 series
 and 25,000 pending publications; overflow is visible and conservatively becomes missing
-availability.
+availability. Version-three snapshots persist pending trade buckets, the complete warming
+set, bounded gap-recovery evidence, and restart-boundary state. Restart recovery is credited only
+after every trade-bearing bucket restored as unpublished completes after startup; when the snapshot
+has no unpublished bucket, the first new accepted trade-bearing bucket becomes the boundary probe.
+An unrelated candle cannot hide a restored boundary loss. Reconnect recovery requires a previously live shard in the same
+evidence generation, a valid post-reconnect envelope, full confirmed coverage, and no remaining
+GAP/WARMING requirement on that shard. Restart cannot erase missing-candle, readiness, or edge-case evidence.
+Bucket-specific transport gaps clear only when the incoming authoritative REST response
+contains every affected bucket; a sparse response cannot clear a gap merely because the
+store already contained a live candle at that timestamp. Late-trade gaps additionally require
+an OHLCV change from the pre-gap candle, ignoring REST's unavailable trade-count metadata, so
+an eventually consistent but still-stale response remains fail-closed and eligible for bounded
+retry. Sparse one-minute histories reuse
+the authoritative candle-gap filler before higher-timeframe aggregation so legitimate
+no-trade minutes do not prevent rollup publication. Shard heartbeats trigger quiet-edge rollup
+sweeps; high-frequency trade envelopes evaluate only their newly closed candidates, avoiding
+an inbound-rate-multiplied full-product scan. Coinbase `market_trades` snapshot/update metadata
+is preserved per trade: bounded snapshot records seed trade-ID deduplication only and never
+construct incomplete candles, while live update records remain the sole streaming OHLCV input.
+REST repair stays authoritative for startup/reconnect buckets, and true late updates remain
+fail-closed. The acceptance checker separately
+requires recent WebSocket trade progress and a recent completed parity comparison, preventing
+fresh periodic telemetry from masking a stalled ingestion or comparison loop. Future-dated
+restored progress timestamps are rejected fail-closed.
+
+**Production shadow note (2026-07-13):** `v3.35.0` passed the full 900-second Lightsail
+resource gate (37.84% CPU, 667,865,088-byte service memory peak, 317,304-byte stream Redis
+peak, 57,626 bytes/second WebSocket ingress, 0.093-second maximum API latency, and zero API
+failures, restarts, leader loss, or OOM events). The same run exposed invalid acceptance
+assumptions: sparse no-trade intervals produced false missing closes and 1,977 false
+post-SLA gaps, while parity telemetry expired behind comparison work. The corrective stage
+above keeps the shared repair/parity cap unchanged. The prior evidence is invalid; start a
+fresh schema-v3 evidence window only after the corrective release reports fresh parity,
+`history_ready_100=true`, and no explicit repair-SLA breach.
 
 Subscription coverage is not credited when the client merely sends a request. A product
 is confirmed only when Coinbase's `subscriptions` control envelope acknowledges it under
@@ -401,10 +636,9 @@ ssh zenithgrid-ls 'cd ~/ZenithGrid && \
 
 After separately reviewing CPU, RSS, socket bandwidth, and Redis usage against the agreed
 Lightsail budgets, rerun with `--resource-budget-reviewed`. The command exits nonzero until
-all automated gates and that explicit review pass. At the 2026-07-13 pre-release audit,
-production remained on `v3.34.0`, shadow streaming was disabled, and the
-health/parity/acceptance Redis keys were absent; the seven-day clock had therefore not
-started.
+all automated gates and that explicit review pass. The first `v3.35.0` production window
+was invalidated by the shadow findings recorded above and must not be credited toward the
+evidence gate.
 
 ### Phase 0 - Contracts, fixtures, and feature flags
 
@@ -570,23 +804,34 @@ Implemented comparison policy:
 
 Acceptance before Phase 4:
 
-- at least seven continuous production days in shadow mode;
+- at least 100,000 audited trade-bearing one-minute closes over at least six continuous
+  production hours; these are minimum diversity/volume bounds, not a time substitute;
+- at least 95% of eligible one-minute products contribute three or more audited
+  trade-bearing closes, so BTC/ETH volume cannot hide an unobserved thin-market tail;
 - >= 99.9% one-minute candle availability for online/liquid eligible products;
 - >= 99.9% closed-candle events emitted within two seconds of configured close;
 - no sequence/time gap exceeds the repair SLA during the acceptance window;
-- parity meets the agreed threshold across sampled products/timeframes;
+- at least one bounded gap recovery, one restart that completes every restored unpublished boundary
+  bucket (or the first new trade-bearing boundary probe when none was pending), and one same-generation
+  live disconnect/reconnect recovery;
+- at least 10,000 comparable REST samples, >=99.9% parity, and 100% validation coverage
+  across the retained product/timeframe series;
+- acceptance and parity evidence must identify the exact same requirement generation;
 - memory, CPU, socket bandwidth, and Redis usage remain within production budgets.
 
 The automated portion is evaluated by `scripts/check_stream_acceptance.py`. It requires
-fresh health (30s), acceptance (30s), and parity (180s) snapshots; shadow mode; a fresh
+fresh health (30s), acceptance (30s), and parity publication (180s) snapshots; recent
+candle progress (300s) and a completed parity comparison (180s); shadow mode; a fresh
 heartbeat; every shard connected; 100% `market_trades`-confirmed intended products; all
-four seven-day/availability/latency/repair gates; >=99.9% comparable REST parity; zero
-parity quarantine; and available parity cardinality. Resource-budget approval remains an
+evidence-window/sample-volume/product-breadth/readiness/availability/latency/repair gates; observed bounded
+gap/restart/successful-reconnect recovery; >=10,000 comparable samples; >=99.9% REST parity; 100%
+required-series validation; zero parity quarantine; and available parity cardinality.
+Resource-budget approval remains an
 explicit manual input and cannot be inferred from a stale or partial snapshot.
 
 Initial Lightsail shadow-acceptance ceilings are intentionally conservative for the
-2-vCPU/4-GiB host. Review a representative busy 15-minute interval and the full seven-day
-window before passing `--resource-budget-reviewed`:
+2-vCPU/4-GiB host. Review a representative busy 15-minute interval and the complete
+evidence-collection window before passing `--resource-budget-reviewed`:
 
 - aggregate `MemoryPeak` across the active ZenithGrid service topology must remain <= 2.5
   GiB, leaving at least 1.5 GiB for PostgreSQL, Redis, nginx, and the operating system;
@@ -618,7 +863,7 @@ seconds (one second of scheduler tolerance). Fixed monotonic deadlines prevent p
 from accumulating into cadence drift. It exits nonzero on missing, malformed, reset,
 clock-shifted, under-sampled, or over-budget evidence. Preserve its JSON output with the
 release record. A PASS is required before supplying `--resource-budget-reviewed` to the
-Phase 3 acceptance checker, but does not replace reviewing the full seven-day host/service
+Phase 3 acceptance checker, but does not replace reviewing the full evidence-window host/service
 graphs and logs.
 
 The 2026-07-13 disabled-stream baseline was `MemoryCurrent=945307648`,
@@ -900,18 +1145,24 @@ clients. All failures and new warnings block canary execution.
 
 Before enabling `evaluation_engine=stream` for a real bot:
 
-- [ ] Seven continuous days of shadow ingestion on Lightsail.
+- [ ] At least 100,000 audited trade-bearing closes across at least six continuous production hours.
+- [ ] At least 95% of eligible 1m products contribute three or more audited closes.
 - [ ] 100% intended online product subscriptions confirmed.
 - [ ] Heartbeat/reconnect/gap metrics visible and alertable.
 - [ ] >= 99.9% eligible 1m candle-close availability.
+- [ ] 100% intended stream-routed history requirements warmed before evidence collection.
 - [ ] >= 99.9% candle-close publish latency <= 2 seconds.
-- [ ] REST parity passes agreed OHLCV tolerances.
+- [ ] At least 10,000 REST comparisons with 100% required-series validation and >=99.9% parity.
+- [ ] At least 10,000 paired shadow/REST strategy decisions with >=99.9% decision matches among
+      context-identical comparisons; every input/config/prior/position mismatch is investigated and
+      no unexplained mismatch remains.
 - [ ] No unresolved gap older than repair SLA.
-- [ ] Shadow strategy decisions match REST replay on identical candles.
+- [ ] At least one bounded gap recovery, continuity-preserving restart, and successful reconnect recovery observed.
+- [ ] Shadow strategy decisions meet the quantified paired-comparison gate on identical context.
 - [ ] Duplicate-event/reconnect tests produce no duplicate decision ownership.
 - [ ] Split-process topology test proves only trader evaluates and web can read health.
 - [ ] Same-user second-account and different-user isolation tests pass.
-- [ ] Paper canary runs for at least 72 hours.
+- [ ] Paper canary reaches the defined decision sample volume and exercises restart/disconnect/kill-switch cases.
 - [ ] Real canary has explicit user approval and conservative order limits.
 - [ ] Rollback/kill switch is rehearsed before real execution.
 
@@ -933,7 +1184,7 @@ The canonical deploy remains:
 deployment/ship-lightsail.sh vX.Y.Z --backend
 ```
 
-The Phase 3 acceptance clock starts only after the tagged release is deployed with
+The Phase 3 evidence window starts only after the tagged release is deployed with
 `STREAM_MARKET_DATA_ENABLED=true` and `STREAM_SHADOW_MODE=true`. Do not mark Phase 3 or
 start Phase 4 from a development/local telemetry run.
 
@@ -949,6 +1200,7 @@ Every phase must have an immediate configuration rollback:
 ```text
 STREAM_MARKET_DATA_ENABLED=false
 STREAM_SHADOW_MODE=true
+STREAM_SHADOW_EVALUATION_ENABLED=false
 all bots evaluation_engine=rest
 ```
 

@@ -418,6 +418,17 @@ async def startup_event():
     app.state.trading_started = False
     app.state.trading_leader_lease = None
     app.state.market_stream_supervisor = None
+    previous_invalidation_publisher = getattr(app.state, "stream_subscription_invalidation_publisher", None)
+    if previous_invalidation_publisher is not None:
+        previous_invalidation_publisher.close()
+    app.state.stream_subscription_invalidation_publisher = None
+
+    if settings.stream_market_data_enabled:
+        from app.market_stream.invalidation import StreamSubscriptionInvalidationPublisher
+        invalidation_redis = await _get_redis()
+        invalidation_publisher = StreamSubscriptionInvalidationPublisher(invalidation_redis)
+        invalidation_publisher.install()
+        app.state.stream_subscription_invalidation_publisher = invalidation_publisher
 
     if settings.process_role == "web":
         logger.info("PROCESS_ROLE=web — trading monitors and scheduler are disabled")
@@ -437,11 +448,15 @@ async def startup_event():
     logger.info("PROCESS_ROLE=%s — exclusive trading leadership active", settings.process_role)
 
     try:
-        await start_market_stream(app, settings, trading_redis)
+        await start_market_stream(app, settings, trading_redis, rest_monitor=price_monitor)
     except BaseException:
         await trading_leader_lease.release()
         app.state.trading_leader_lease = None
         app.state.trading_started = False
+        invalidation_publisher = getattr(app.state, "stream_subscription_invalidation_publisher", None)
+        if invalidation_publisher is not None:
+            invalidation_publisher.close()
+            app.state.stream_subscription_invalidation_publisher = None
         raise
 
     # ── TIER 1: Start on main event loop (real-time trading) ─────────────────
@@ -581,6 +596,11 @@ async def shutdown_event():
     # The stream is leader-owned and publishes through Redis, so stop it before
     # releasing the trading fence or closing the shared Redis pool.
     await stop_market_stream(app)
+
+    invalidation_publisher = getattr(app.state, "stream_subscription_invalidation_publisher", None)
+    if invalidation_publisher is not None:
+        invalidation_publisher.close()
+        app.state.stream_subscription_invalidation_publisher = None
 
     trading_leader_lease = getattr(app.state, "trading_leader_lease", None)
     if trading_leader_lease is not None:

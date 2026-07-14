@@ -1,19 +1,37 @@
 """Application lifecycle seam for the leader-owned Coinbase shadow stream."""
 
+import asyncio
+import logging
 import socket
+from functools import partial
 from typing import Any
 
 from app.market_stream.acceptance import StreamAcceptanceTracker
 from app.market_stream.config import StreamMarketDataConfig
+from app.market_stream.decision_comparison_store import (
+    BoundedRestDecisionRecorder,
+    ShadowCommittedDecisionObserver,
+    ShadowDecisionComparisonStore,
+)
+from app.market_stream.evaluation_coordinator import ShadowEvaluationCoordinator
 from app.market_stream.gap_repair import BoundedCandleBackfill
 from app.market_stream.parity import CandleParityService
 from app.market_stream.requirements import StreamRequirementLoader
 from app.market_stream.rest_budget import StreamRestRequestBudget
+from app.market_stream.shadow_evaluator import ShadowStrategyEvaluator
+from app.market_stream.shadow_state import ShadowStateStore
+from app.market_stream.shadow_work_journal import ShadowWorkJournal
 from app.market_stream.supervisor import CoinbaseStreamSupervisor
 
 
-async def start_market_stream(app: Any, settings: Any, redis: Any) -> bool:
+REST_COMPARISON_DRAIN_TIMEOUT_SECONDS = 5.0
+logger = logging.getLogger(__name__)
+
+
+async def start_market_stream(app: Any, settings: Any, redis: Any, *, rest_monitor: Any = None) -> bool:
     app.state.market_stream_supervisor = None
+    app.state.market_stream_rest_decision_recorder = None
+    app.state.market_stream_rest_monitor = None
     if not settings.stream_market_data_enabled:
         return False
     if "fedora.local" in socket.getfqdn().lower():
@@ -44,28 +62,90 @@ async def start_market_stream(app: Any, settings: Any, redis: Any) -> bool:
     acceptance_tracker = StreamAcceptanceTracker(
         allowed_lateness_seconds=config.allowed_lateness_seconds,
     )
-    supervisor = CoinbaseStreamSupervisor(
-        config,
-        redis=redis,
-        requirement_loader=StreamRequirementLoader(),
-        backfill=repair,
-        parity_service=parity_service,
-        acceptance_tracker=acceptance_tracker,
-    )
+    shadow_evaluation_factory = None
+    rest_decision_recorder = None
+    supervisor = None
     try:
+        if config.shadow_evaluation_enabled is True:
+            comparison_store = ShadowDecisionComparisonStore(redis)
+            committed_observer = ShadowCommittedDecisionObserver(comparison_store)
+            if rest_monitor is not None:
+                rest_decision_recorder = BoundedRestDecisionRecorder(
+                    comparison_store,
+                    route_predicate=comparison_store.accepts_route,
+                )
+                await rest_decision_recorder.start()
+            shadow_evaluation_factory = partial(
+                ShadowEvaluationCoordinator,
+                journal=ShadowWorkJournal(redis),
+                state_store=ShadowStateStore(redis),
+                handler=ShadowStrategyEvaluator(),
+                committed_handler=committed_observer,
+                comparison_store=comparison_store,
+                rest_recorder=rest_decision_recorder,
+                comparison_observer=committed_observer,
+            )
+        supervisor = CoinbaseStreamSupervisor(
+            config,
+            redis=redis,
+            requirement_loader=StreamRequirementLoader(),
+            backfill=repair,
+            parity_service=parity_service,
+            acceptance_tracker=acceptance_tracker,
+            shadow_evaluation_factory=shadow_evaluation_factory,
+        )
         started = await supervisor.start()
+        if not started:
+            try:
+                await supervisor.stop()
+            finally:
+                if rest_decision_recorder is not None:
+                    rest_decision_recorder.close_admission()
+                    await rest_decision_recorder.stop()
+                    rest_monitor._rest_decision_recorder = None
+                    app.state.market_stream_rest_decision_recorder = None
+                    app.state.market_stream_rest_monitor = None
+            return False
     except BaseException:
-        await supervisor.stop()
+        try:
+            if supervisor is not None:
+                await supervisor.stop()
+        finally:
+            if rest_decision_recorder is not None:
+                rest_decision_recorder.close_admission()
+                await rest_decision_recorder.stop()
+                rest_monitor._rest_decision_recorder = None
+                app.state.market_stream_rest_decision_recorder = None
+                app.state.market_stream_rest_monitor = None
         raise
+    if rest_decision_recorder is not None:
+        rest_monitor._rest_decision_recorder = rest_decision_recorder
+        app.state.market_stream_rest_decision_recorder = rest_decision_recorder
+        app.state.market_stream_rest_monitor = rest_monitor
     app.state.market_stream_supervisor = supervisor
     return started
 
 
 async def stop_market_stream(app: Any) -> None:
     supervisor = getattr(app.state, "market_stream_supervisor", None)
-    if supervisor is None:
-        return
+    recorder = getattr(app.state, "market_stream_rest_decision_recorder", None)
+    rest_monitor = getattr(app.state, "market_stream_rest_monitor", None)
+    if recorder is not None:
+        recorder.close_admission()
+    if rest_monitor is not None:
+        rest_monitor._rest_decision_recorder = None
     try:
-        await supervisor.stop()
+        if supervisor is not None:
+            await supervisor.stop()
     finally:
-        app.state.market_stream_supervisor = None
+        try:
+            if recorder is not None:
+                try:
+                    await asyncio.wait_for(recorder.join(), timeout=REST_COMPARISON_DRAIN_TIMEOUT_SECONDS)
+                except asyncio.TimeoutError:
+                    logger.warning("REST decision comparison drain timed out; cancelling remaining evidence writes")
+                await recorder.stop()
+        finally:
+            app.state.market_stream_supervisor = None
+            app.state.market_stream_rest_decision_recorder = None
+            app.state.market_stream_rest_monitor = None

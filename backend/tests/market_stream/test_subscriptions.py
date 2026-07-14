@@ -1,0 +1,134 @@
+import pytest
+
+from app.market_stream.subscriptions import (
+    BotStreamSubscription,
+    StreamSubscriptionIndex,
+    subscription_fingerprint,
+)
+
+
+def _subscription(
+    bot_id: int,
+    account_id: int,
+    *,
+    product_id: str = "BTC-USD",
+    timeframes: tuple[tuple[str, int], ...] = (("ONE_MINUTE", 200), ("FIVE_MINUTE", 100)),
+) -> BotStreamSubscription:
+    return BotStreamSubscription(
+        bot_id=bot_id,
+        category_user_id=bot_id + 100,
+        account_id=account_id,
+        strategy_type="indicator_based",
+        requirements=tuple((product_id, timeframe, lookback) for timeframe, lookback in timeframes),
+        open_position_product_ids=(),
+    )
+
+
+def test_index_routes_fastest_close_to_full_account_scoped_subscriptions():
+    first = _subscription(1, 10)
+    second = _subscription(2, 20, timeframes=(("THREE_MINUTE", 150),))
+    index = StreamSubscriptionIndex((first, second))
+
+    assert index.requirements == {
+        ("BTC-USD", "ONE_MINUTE"): 200,
+        ("BTC-USD", "FIVE_MINUTE"): 100,
+        ("BTC-USD", "THREE_MINUTE"): 150,
+    }
+    assert index.subscriptions_for_close("BTC-USD", "ONE_MINUTE") == (first,)
+    assert index.subscriptions_for_close("BTC-USD", "THREE_MINUTE") == (second,)
+    assert index.subscriptions_for_close("BTC-USD", "FIVE_MINUTE") == ()
+    assert index.subscription_for_bot(1).account_id == 10
+    assert index.subscription_for_bot(2).account_id == 20
+
+
+def test_index_routes_on_phase_applicable_requirements_while_retaining_all_history():
+    subscription = BotStreamSubscription(
+        bot_id=1,
+        category_user_id=101,
+        account_id=10,
+        strategy_type="indicator_based",
+        requirements=(("BTC-USD", "ONE_MINUTE", 200), ("BTC-USD", "FIVE_MINUTE", 200)),
+        open_position_product_ids=(),
+        evaluation_requirements=(("BTC-USD", "FIVE_MINUTE", 200),),
+    )
+    index = StreamSubscriptionIndex((subscription,))
+
+    assert index.requirements == {
+        ("BTC-USD", "ONE_MINUTE"): 200,
+        ("BTC-USD", "FIVE_MINUTE"): 200,
+    }
+    assert index.subscriptions_for_close("BTC-USD", "ONE_MINUTE") == ()
+    assert index.subscriptions_for_close("BTC-USD", "FIVE_MINUTE") == (subscription,)
+    assert index.requirements_for_close("BTC-USD", "FIVE_MINUTE") == {"FIVE_MINUTE": 200}
+
+
+def test_index_rejects_duplicate_bot_or_missing_account_scope():
+    subscription = _subscription(1, 10)
+
+    with pytest.raises(ValueError, match="duplicate bot"):
+        StreamSubscriptionIndex((subscription, subscription))
+    with pytest.raises(ValueError, match="account"):
+        _subscription(1, 0)
+
+
+def test_same_close_fans_out_accounts_while_public_lookback_max_merges():
+    first = _subscription(1, 10, timeframes=(("ONE_MINUTE", 100),))
+    second = _subscription(2, 20, timeframes=(("ONE_MINUTE", 200),))
+    index = StreamSubscriptionIndex((first, second))
+
+    assert index.requirements == {("BTC-USD", "ONE_MINUTE"): 200}
+    assert index.subscriptions_for_close("BTC-USD", "ONE_MINUTE") == (first, second)
+    assert [subscription.account_id for subscription in index.subscriptions] == [10, 20]
+    assert [subscription.category_user_id for subscription in index.subscriptions] == [101, 102]
+
+
+def test_subscription_rejects_requirement_for_unknown_timeframe():
+    with pytest.raises(ValueError, match="requirement"):
+        _subscription(1, 10, timeframes=(("NOT_REAL", 10),))
+
+
+def test_subscription_fingerprint_is_order_independent_and_scope_sensitive():
+    original = BotStreamSubscription(
+        bot_id=1,
+        category_user_id=101,
+        account_id=10,
+        strategy_type="indicator_based",
+        requirements=(("BTC-USD", "ONE_MINUTE", 200), ("ETH-USD", "FIVE_MINUTE", 100)),
+        open_position_product_ids=("ETH-USD", "BTC-USD"),
+    )
+    reordered = BotStreamSubscription(
+        bot_id=1,
+        category_user_id=101,
+        account_id=10,
+        strategy_type="indicator_based",
+        requirements=tuple(reversed(original.requirements)),
+        open_position_product_ids=tuple(reversed(original.open_position_product_ids)),
+    )
+    moved_account = BotStreamSubscription(
+        bot_id=1,
+        category_user_id=101,
+        account_id=20,
+        strategy_type="indicator_based",
+        requirements=original.requirements,
+        open_position_product_ids=original.open_position_product_ids,
+    )
+
+    assert subscription_fingerprint(original) == subscription_fingerprint(reordered)
+    assert len(subscription_fingerprint(original)) == 64
+    assert subscription_fingerprint(original) != subscription_fingerprint(moved_account)
+
+
+def test_subscription_fingerprint_changes_with_phase_applicable_route_requirements():
+    retained = (("BTC-USD", "ONE_MINUTE", 200), ("BTC-USD", "FIVE_MINUTE", 200))
+    entry = BotStreamSubscription(
+        bot_id=1, category_user_id=101, account_id=10, strategy_type="indicator_based",
+        requirements=retained, open_position_product_ids=(),
+        evaluation_requirements=(("BTC-USD", "FIVE_MINUTE", 200),),
+    )
+    exit_route = BotStreamSubscription(
+        bot_id=1, category_user_id=101, account_id=10, strategy_type="indicator_based",
+        requirements=retained, open_position_product_ids=("BTC-USD",),
+        evaluation_requirements=(("BTC-USD", "ONE_MINUTE", 200),),
+    )
+
+    assert subscription_fingerprint(entry) != subscription_fingerprint(exit_route)
