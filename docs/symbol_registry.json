@@ -1565,9 +1565,11 @@
         "observe",
         "publish",
         "record_candles",
+        "record_reconnect_recovery",
         "record_trades",
         "restore_snapshot",
-        "snapshot"
+        "snapshot",
+        "window_started_at"
       ]
     },
     "functions": [
@@ -1579,8 +1581,10 @@
       "_parse_aware",
       "_ratio_pct",
       "_require_aware",
+      "_same_evidence_generation",
       "_serialize_bucket",
       "_serialize_series",
+      "_valid_parity_series_coverage",
       "assess_acceptance"
     ]
   },
@@ -1800,6 +1804,7 @@
         "is_quarantined",
         "pending_count",
         "publish",
+        "reset_evidence",
         "restore_snapshot",
         "retain_series",
         "run_ready",
@@ -1807,6 +1812,8 @@
       ]
     },
     "functions": [
+      "_parse_aware_timestamp",
+      "_valid_evidence_series",
       "_within_tolerance",
       "compare_candles"
     ]
@@ -1947,6 +1954,7 @@
         "_reconcile_pending_product_statuses",
         "_reconcile_product_universe",
         "_reconcile_subscriptions",
+        "_record_recovered_reconnects",
         "_repair_candles",
         "_run",
         "_run_parity",

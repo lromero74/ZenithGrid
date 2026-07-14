@@ -80,7 +80,7 @@ def test_clear_series_disables_acceptance_until_requirements_return():
     assert snapshot["series"] == []
     assert snapshot["eligible_one_minute_series"] == 0
     assert snapshot["window_age_seconds"] == 0.0
-    assert snapshot["gates"]["seven_day_window"] is False
+    assert snapshot["gates"]["evidence_window"] is False
     assert snapshot["gates"]["history_ready_100"] is False
     assert snapshot["gates"]["availability_99_9"] is False
     with pytest.raises(RuntimeError, match="configured"):
@@ -103,6 +103,25 @@ def test_quiet_product_interval_is_not_counted_as_a_missing_candle():
     assert snapshot["emitted_closes"] == 1
     assert snapshot["missing_closes"] == 0
     assert snapshot["availability_pct"] == 100.0
+
+
+def test_product_sample_coverage_requires_breadth_not_only_aggregate_volume():
+    tracker = StreamAcceptanceTracker(allowed_lateness_seconds=2)
+    tracker.configure_series(REQUIREMENTS, started_at=BASE_TIME)
+    for offset in (0, 60, 120):
+        tracker.record_trades((_trade("BTC-USD", BASE_START + offset),))
+        tracker.record_candles(
+            (_candle("BTC-USD", BASE_START + offset),),
+            published_at=BASE_TIME + timedelta(seconds=offset + 61),
+        )
+
+    tracker.observe(degraded_series=set(), now=BASE_TIME + timedelta(seconds=182))
+    snapshot = tracker.snapshot(now=BASE_TIME + timedelta(seconds=182))
+
+    assert snapshot["product_expected_closes"]["BTC-USD"] == 3
+    assert snapshot["product_expected_closes"]["ETH-USD"] == 0
+    assert snapshot["product_sample_coverage_pct"] == 50.0
+    assert snapshot["gates"]["product_sample_coverage_95"] is False
 
 
 def test_cold_history_blocks_acceptance_clock_without_creating_repair_sla_breach():
@@ -159,6 +178,28 @@ def test_unresolved_gap_crossing_repair_sla_is_visible_and_fails_gate():
     assert snapshot["oldest_degraded_age_seconds"] == 301.0
     assert snapshot["repair_sla_breach_count"] == 1
     assert snapshot["gates"]["no_gap_over_repair_sla"] is False
+
+
+def test_gap_repaired_within_sla_records_required_edge_evidence():
+    tracker = StreamAcceptanceTracker(repair_sla_seconds=300, continuity_gap_seconds=600)
+    key = ("BTC-USD", "ONE_MINUTE")
+    tracker.configure_series({key: 1}, started_at=BASE_TIME)
+    tracker.observe(degraded_series={key}, now=BASE_TIME + timedelta(seconds=62))
+    tracker.observe(degraded_series=set(), now=BASE_TIME + timedelta(seconds=120))
+
+    snapshot = tracker.snapshot(now=BASE_TIME + timedelta(seconds=121))
+
+    assert snapshot["repaired_gap_count"] == 1
+    assert snapshot["repair_sla_breach_count"] == 0
+
+
+def test_reconnect_recovery_evidence_is_counted():
+    tracker = StreamAcceptanceTracker()
+    tracker.configure_series({("BTC-USD", "ONE_MINUTE"): 1}, started_at=BASE_TIME)
+
+    tracker.record_reconnect_recovery()
+
+    assert tracker.snapshot(now=BASE_TIME)["reconnect_recovery_count"] == 1
 
 
 def test_repair_sla_breach_remains_failed_after_the_gap_heals():
@@ -225,6 +266,86 @@ async def test_snapshot_restore_preserves_short_continuity_and_counters():
     assert snapshot["expected_closes"] == 1
     assert snapshot["emitted_closes"] == 1
     assert snapshot["window_started_at"] == BASE_TIME.isoformat()
+    assert snapshot["continuity_restore_count"] == 0
+    assert snapshot["restart_validation_pending"] is True
+
+
+@pytest.mark.asyncio
+async def test_snapshot_restore_preserves_reconnect_recovery_evidence():
+    key = ("BTC-USD", "ONE_MINUTE")
+    original = StreamAcceptanceTracker(continuity_gap_seconds=60)
+    original.configure_series({key: 1}, started_at=BASE_TIME)
+    original.record_reconnect_recovery()
+    original.observe(degraded_series=set(), now=BASE_TIME + timedelta(seconds=10))
+    redis = AsyncMock()
+    redis.get.return_value = json.dumps(original.snapshot(now=BASE_TIME + timedelta(seconds=10)))
+    restored = StreamAcceptanceTracker(continuity_gap_seconds=60)
+
+    continued = await restored.restore_snapshot(
+        redis,
+        {key: 1},
+        now=BASE_TIME + timedelta(seconds=15),
+    )
+
+    assert continued is True
+    assert restored.snapshot(now=BASE_TIME + timedelta(seconds=15))["reconnect_recovery_count"] == 1
+
+
+@pytest.mark.asyncio
+async def test_restart_recovery_requires_a_post_restore_live_candle():
+    key = ("BTC-USD", "ONE_MINUTE")
+    original = StreamAcceptanceTracker(continuity_gap_seconds=60)
+    original.configure_series({key: 1}, started_at=BASE_TIME)
+    original.record_trades((_trade("BTC-USD", BASE_START),))
+    original.observe(degraded_series=set(), now=BASE_TIME + timedelta(seconds=10))
+    redis = AsyncMock()
+    redis.get.return_value = json.dumps(original.snapshot(now=BASE_TIME + timedelta(seconds=10)))
+    restored = StreamAcceptanceTracker(continuity_gap_seconds=60)
+    await restored.restore_snapshot(redis, {key: 1}, now=BASE_TIME + timedelta(seconds=15))
+
+    pending = restored.snapshot(now=BASE_TIME + timedelta(seconds=15))
+    assert pending["continuity_restore_count"] == 0
+    assert pending["restart_validation_pending"] is True
+
+    later_start = BASE_START + 60
+    restored.record_trades((_trade("BTC-USD", later_start),))
+    restored.record_candles(
+        (_candle("BTC-USD", later_start),),
+        published_at=BASE_TIME + timedelta(seconds=121),
+    )
+    still_pending = restored.snapshot(now=BASE_TIME + timedelta(seconds=121))
+    assert still_pending["continuity_restore_count"] == 0
+    assert still_pending["restart_validation_pending"] is True
+
+    restored.record_candles(
+        (_candle("BTC-USD", BASE_START),),
+        published_at=BASE_TIME + timedelta(seconds=122),
+    )
+    recovered = restored.snapshot(now=BASE_TIME + timedelta(seconds=122))
+    assert recovered["continuity_restore_count"] == 1
+    assert recovered["restart_validation_pending"] is False
+
+
+@pytest.mark.asyncio
+async def test_clean_restart_boundary_falls_forward_to_first_new_trade_bucket():
+    key = ("BTC-USD", "ONE_MINUTE")
+    original = StreamAcceptanceTracker(continuity_gap_seconds=60)
+    original.configure_series({key: 1}, started_at=BASE_TIME)
+    original.observe(degraded_series=set(), now=BASE_TIME + timedelta(seconds=10))
+    redis = AsyncMock()
+    redis.get.return_value = json.dumps(original.snapshot(now=BASE_TIME + timedelta(seconds=10)))
+    restored = StreamAcceptanceTracker(continuity_gap_seconds=60)
+    await restored.restore_snapshot(redis, {key: 1}, now=BASE_TIME + timedelta(seconds=15))
+
+    restored.record_trades((_trade("BTC-USD", BASE_START),))
+    restored.record_candles(
+        (_candle("BTC-USD", BASE_START),),
+        published_at=BASE_TIME + timedelta(seconds=61),
+    )
+
+    snapshot = restored.snapshot(now=BASE_TIME + timedelta(seconds=62))
+    assert snapshot["continuity_restore_count"] == 1
+    assert snapshot["restart_validation_pending"] is False
 
 
 @pytest.mark.asyncio
@@ -262,6 +383,25 @@ async def test_snapshot_restore_rejects_malformed_pending_bucket_state():
     redis.get.return_value = json.dumps(payload)
 
     with pytest.raises(ValueError, match="pending latency"):
+        await StreamAcceptanceTracker().restore_snapshot(
+            redis,
+            {("BTC-USD", "ONE_MINUTE"): 1},
+            now=BASE_TIME + timedelta(seconds=5),
+        )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("invalid_count", [True, -1, 1.5])
+async def test_snapshot_restore_rejects_malformed_product_close_counts(invalid_count):
+    tracker = StreamAcceptanceTracker()
+    tracker.configure_series({("BTC-USD", "ONE_MINUTE"): 1}, started_at=BASE_TIME)
+    tracker.observe(degraded_series=set(), now=BASE_TIME + timedelta(seconds=1))
+    payload = tracker.snapshot(now=BASE_TIME + timedelta(seconds=1))
+    payload["product_expected_closes"]["BTC-USD"] = invalid_count
+    redis = AsyncMock()
+    redis.get.return_value = json.dumps(payload)
+
+    with pytest.raises(ValueError, match="product close counters"):
         await StreamAcceptanceTracker().restore_snapshot(
             redis,
             {("BTC-USD", "ONE_MINUTE"): 1},
@@ -355,7 +495,7 @@ async def test_publish_uses_durable_but_expiring_redis_snapshot():
     redis.set.assert_awaited_once()
     key, payload = redis.set.await_args.args
     assert key == ACCEPTANCE_REDIS_KEY
-    assert json.loads(payload)["version"] == 2
+    assert json.loads(payload)["version"] == 3
     assert redis.set.await_args.kwargs == {"ex": 1_296_000}
 
 
@@ -387,7 +527,7 @@ def test_pending_publications_are_bounded_when_observation_loop_is_unavailable()
 
 
 def test_acceptance_assessment_requires_all_automated_gates_and_explicit_resource_review():
-    checked_at = BASE_TIME + timedelta(days=7)
+    checked_at = BASE_TIME + timedelta(hours=6)
     health = {
         "checked_at": checked_at.isoformat(),
         "shadow_mode": True,
@@ -396,11 +536,21 @@ def test_acceptance_assessment_requires_all_automated_gates_and_explicit_resourc
         "shards": {"0": {"connected": True}},
     }
     acceptance = {
-        "version": 1,
+        "version": 3,
+        "window_started_at": BASE_TIME.isoformat(),
         "last_observed_at": checked_at.isoformat(),
         "last_trade_at": checked_at.isoformat(),
+        "window_age_seconds": 6 * 60 * 60,
+        "expected_closes": 100_000,
+        "repaired_gap_count": 1,
+        "continuity_restore_count": 1,
+        "restart_validation_pending": False,
+        "reconnect_recovery_count": 1,
+        "product_sample_coverage_pct": 100.0,
         "gates": {
-            "seven_day_window": True,
+            "evidence_window": True,
+            "sample_volume": True,
+            "product_sample_coverage_95": True,
             "history_ready_100": True,
             "availability_99_9": True,
             "on_time_99_9": True,
@@ -408,11 +558,16 @@ def test_acceptance_assessment_requires_all_automated_gates_and_explicit_resourc
         },
     }
     parity = {
+        "evidence_version": 1,
+        "evidence_started_at": BASE_TIME.isoformat(),
+        "required_series": ["BTC-USD|ONE_MINUTE"],
         "checked_at": checked_at.isoformat(),
         "last_comparison_at": checked_at.isoformat(),
         "capacity_exhausted": False,
-        "totals": {"match": 1_000, "missing": 0, "diverged": 0},
-        "series": {"BTC-USD|ONE_MINUTE": {"quarantined": False}},
+        "required_series_count": 1,
+        "validated_series_count": 1,
+        "totals": {"match": 10_000, "missing": 0, "diverged": 0},
+        "series": {"BTC-USD|ONE_MINUTE": {"validated": True, "quarantined": False}},
     }
 
     pending_review = assess_acceptance(
@@ -437,6 +592,100 @@ def test_acceptance_assessment_requires_all_automated_gates_and_explicit_resourc
     assert approved["parity_match_pct"] == 100.0
 
 
+def test_acceptance_assessment_rejects_insufficient_samples_and_missing_edge_evidence():
+    checked_at = BASE_TIME + timedelta(hours=6)
+    result = assess_acceptance(
+        {
+            "checked_at": checked_at.isoformat(),
+            "shadow_mode": True,
+            "last_heartbeat_at": checked_at.isoformat(),
+            "subscription": {"coverage_pct": 100.0},
+            "shards": {"0": {"connected": True}},
+        },
+        {
+            "last_observed_at": checked_at.isoformat(),
+            "last_trade_at": checked_at.isoformat(),
+            "window_age_seconds": 6 * 60 * 60,
+            "expected_closes": 99_999,
+            "repaired_gap_count": 0,
+            "continuity_restore_count": 0,
+            "restart_validation_pending": True,
+            "reconnect_recovery_count": 0,
+            "product_sample_coverage_pct": 94.0,
+            "gates": {
+                "evidence_window": True,
+                "sample_volume": False,
+                "product_sample_coverage_95": False,
+                "history_ready_100": True,
+                "availability_99_9": True,
+                "on_time_99_9": True,
+                "no_gap_over_repair_sla": True,
+            },
+        },
+        {
+            "evidence_version": 1,
+            "evidence_started_at": BASE_TIME.isoformat(),
+            "required_series": ["BTC-USD|ONE_MINUTE", "ETH-USD|ONE_MINUTE"],
+            "checked_at": checked_at.isoformat(),
+            "last_comparison_at": checked_at.isoformat(),
+            "capacity_exhausted": False,
+            "required_series_count": 2,
+            "validated_series_count": 1,
+            "totals": {"match": 9_999, "missing": 0, "diverged": 0},
+            "series": {"BTC-USD|ONE_MINUTE": {"quarantined": False}},
+        },
+        now=checked_at,
+        resource_budget_approved=True,
+    )
+
+    assert result["ready_for_phase_4"] is False
+    assert result["checks"]["sample_volume"] is False
+    assert result["checks"]["product_sample_coverage_95"] is False
+    assert result["checks"]["gap_recovery_observed"] is False
+    assert result["checks"]["restart_recovery_observed"] is False
+    assert result["checks"]["reconnect_recovery_observed"] is False
+    assert result["checks"]["parity_sample_volume"] is False
+    assert result["checks"]["parity_series_coverage_100"] is False
+
+
+def test_acceptance_assessment_rejects_wrong_schema_and_malformed_parity_cardinality():
+    checked_at = BASE_TIME + timedelta(hours=6)
+    result = assess_acceptance(
+        {
+            "checked_at": checked_at.isoformat(), "shadow_mode": True,
+            "last_heartbeat_at": checked_at.isoformat(),
+            "subscription": {"coverage_pct": 100.0}, "shards": {"0": {"connected": True}},
+        },
+        {
+            "version": True, "last_observed_at": checked_at.isoformat(),
+            "last_trade_at": checked_at.isoformat(), "window_started_at": BASE_TIME.isoformat(),
+            "window_age_seconds": 6 * 60 * 60, "expected_closes": 100_000,
+            "product_sample_coverage_pct": 100.0, "repaired_gap_count": 1,
+            "continuity_restore_count": 1, "restart_validation_pending": False,
+            "reconnect_recovery_count": 1,
+            "gates": {
+                "evidence_window": True, "sample_volume": True, "product_sample_coverage_95": True,
+                "history_ready_100": True, "availability_99_9": True,
+                "on_time_99_9": True, "no_gap_over_repair_sla": True,
+            },
+        },
+        {
+            "evidence_version": 1, "evidence_started_at": "malformed",
+            "required_series": ["BTC-USD|ONE_MINUTE"],
+            "checked_at": checked_at.isoformat(), "last_comparison_at": checked_at.isoformat(),
+            "capacity_exhausted": False, "required_series_count": 1,
+            "validated_series_count": True, "totals": {"match": 10_000, "missing": 0, "diverged": 0},
+            "series": {"BTC-USD|ONE_MINUTE": {"validated": True, "quarantined": False}},
+        },
+        now=checked_at,
+        resource_budget_approved=True,
+    )
+
+    assert result["checks"]["acceptance_schema_v3"] is False
+    assert result["checks"]["parity_evidence_generation"] is False
+    assert result["checks"]["parity_series_coverage_100"] is False
+
+
 def test_acceptance_assessment_fails_closed_on_stale_health_and_quarantine():
     checked_at = BASE_TIME + timedelta(minutes=10)
     result = assess_acceptance(
@@ -452,7 +701,8 @@ def test_acceptance_assessment_fails_closed_on_stale_health_and_quarantine():
             "last_observed_at": BASE_TIME.isoformat(),
             "last_trade_at": BASE_TIME.isoformat(),
             "gates": {
-                "seven_day_window": True,
+                "evidence_window": True,
+                "sample_volume": True,
                 "history_ready_100": True,
                 "availability_99_9": True,
                 "on_time_99_9": True,
@@ -491,7 +741,8 @@ def test_acceptance_assessment_rejects_fresh_publish_with_stalled_comparison_and
             "last_observed_at": checked_at.isoformat(),
             "last_trade_at": BASE_TIME.isoformat(),
             "gates": {
-                "seven_day_window": True,
+                "evidence_window": True,
+                "sample_volume": True,
                 "history_ready_100": True,
                 "availability_99_9": True,
                 "on_time_99_9": True,
