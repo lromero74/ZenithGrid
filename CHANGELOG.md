@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.36.3] - 2026-07-14
+
+### Fixed
+- **Streaming candle history now accepts Coinbase's inclusive REST end boundary.** The backfill loader discards only the candle at each exact page end while still rejecting out-of-window data, allowing startup and multi-page histories to warm without duplicate boundary candles or additional Coinbase requests.
+
 ## [v3.36.2] - 2026-07-14
 
 ### Fixed
