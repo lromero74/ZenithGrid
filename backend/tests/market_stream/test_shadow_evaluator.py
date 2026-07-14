@@ -1,11 +1,14 @@
 import asyncio
 from contextlib import asynccontextmanager
+from datetime import timedelta
 from decimal import Decimal
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
 from app.market_stream.evaluation_scheduler import ShadowEvaluationWork
+from app.market_stream.decision_comparison import decision_state_fingerprint
 from app.market_stream.models import (
     AsOfCandleSeries,
     AsOfCandleSnapshot,
@@ -15,10 +18,12 @@ from app.market_stream.models import (
 from app.market_stream.shadow_evaluator import ShadowStrategyEvaluator
 from app.market_stream.subscriptions import BotStreamSubscription
 from app.models import Account, BlacklistedCoin, Bot, Position, User
+from app.monitor.pair_processor import _submit_rest_decision_observation
 from app.monitor.pair_filters import get_cached_available_trading_products
 from app.services.monitors.delisted_pair_monitor import trading_pair_monitor
 from app.services.candle_requirements import build_bot_candle_requirements
 from app.services.coin_category_filter import filter_pairs_by_allowed_categories
+from app.services.strategy_config import build_effective_strategy_config
 from app.strategies import StrategyRegistry
 from app.utils.timeutil import utcnow
 
@@ -112,6 +117,8 @@ def _handler(db_session, strategy, **overrides):
         "requirement_builder": MagicMock(return_value={("BTC-USD", "ONE_MINUTE"): 3}),
         "stable_pair_predicate": lambda _pair: False,
         "strategy_loader": MagicMock(return_value=strategy),
+        "rebalancer_gate_predicate": lambda _bot_id: False,
+        "rebalancer_overweight_predicate": lambda _bot_id: False,
     }
     defaults.update(overrides)
     return ShadowStrategyEvaluator(**defaults)
@@ -136,6 +143,10 @@ async def test_authoritative_shadow_evaluator_calls_strategy_with_snapshot_only_
     assert result.reason == "raw strategy signals: base_order"
     assert result.strategy_signals == ("base_order",)
     assert result.indicators == {"ONE_MINUTE_RSI": 20}
+    assert set(result.comparison_fingerprints or {}) == {
+        "input", "config", "prior", "position", "decision",
+    }
+    assert all(len(value) == 64 for value in result.comparison_fingerprints.values())
     candles, current_price, candles_by_timeframe = strategy.analyze_signal.await_args.args[:3]
     assert [candle["start"] for candle in candles] == [60, 120, 180]
     assert current_price == 102.5
@@ -144,6 +155,91 @@ async def test_authoritative_shadow_evaluator_calls_strategy_with_snapshot_only_
     assert not db_session.new
     assert not db_session.dirty
     assert not db_session.deleted
+
+
+@pytest.mark.asyncio
+async def test_rest_and_stream_observations_pair_on_same_phase_inputs(db_session):
+    _owner, account, bot = await _entities(db_session)
+    bot.strategy_config = {
+        "base_order_conditions": [
+            {"type": "rsi", "timeframe": "ONE_MINUTE", "operator": "less_than", "value": 30},
+        ],
+    }
+    await db_session.commit()
+    candles = tuple(
+        ClosedCandle(
+            product_id="BTC-USD",
+            timeframe="ONE_MINUTE",
+            start=start,
+            open=Decimal(str(100 + index)),
+            high=Decimal(str(101 + index)),
+            low=Decimal(str(99 + index)),
+            close=Decimal(str(100.5 + index)),
+            volume=Decimal("10"),
+            trade_count=2,
+        )
+        for index, start in enumerate(range(60, 12060, 60))
+    )
+    snapshot = AsOfCandleSnapshot(
+        product_id="BTC-USD",
+        as_of_end=12060,
+        series=(AsOfCandleSeries("ONE_MINUTE", 200, ProductStreamState.HEALTHY, candles),),
+        blocked_reasons=(),
+    )
+    subscription = BotStreamSubscription(
+        bot_id=bot.id,
+        category_user_id=bot.user_id,
+        account_id=account.id,
+        strategy_type=bot.strategy_type,
+        requirements=(("BTC-USD", "ONE_MINUTE", 200),),
+        open_position_product_ids=(),
+    )
+    work = ShadowEvaluationWork(subscription, "ONE_MINUTE", 12000, snapshot)
+    signal = {
+        "signal_type": "indicator_based_check",
+        "base_order_signal": True,
+        "safety_order_signal": False,
+        "take_profit_signal": False,
+        "indicators": {"ONE_MINUTE_RSI": 20.0},
+    }
+    strategy = MagicMock(analyze_signal=AsyncMock(return_value=signal))
+
+    stream_result = await _handler(
+        db_session,
+        strategy,
+        requirement_builder=build_bot_candle_requirements,
+    )(work)
+    await db_session.refresh(bot)
+    rest_config = build_effective_strategy_config(bot, None)
+    recorder = MagicMock()
+    monitor = SimpleNamespace(
+        _rest_decision_recorder=recorder,
+        _decision_comparison_not_comparable=0,
+    )
+    _submit_rest_decision_observation(
+        monitor,
+        bot,
+        "BTC-USD",
+        signal,
+        float(candles[-1].close),
+        {"ONE_MINUTE": [ShadowStrategyEvaluator._candle_mapping(candle) for candle in candles]},
+        [],
+        rest_config,
+        None,
+        None,
+        pre_analyzed_signal=None,
+    )
+
+    rest_observation = recorder.submit.call_args.args[0]
+    assert rest_observation.route == stream_result.route
+    assert rest_observation.candle_start == stream_result.candle_start
+    assert {
+        "input": rest_observation.input_fingerprint,
+        "config": rest_observation.config_fingerprint,
+        "prior": rest_observation.prior_fingerprint,
+        "position": rest_observation.position_fingerprint,
+        "decision": rest_observation.decision_fingerprint,
+    } == stream_result.comparison_fingerprints
 
 
 @pytest.mark.asyncio
@@ -162,6 +258,60 @@ async def test_raw_phase_flags_are_never_labeled_as_executable_actions(db_sessio
     assert result.action == "hold"
     assert result.strategy_signals == ("base_order", "safety_order", "take_profit")
     assert result.reason == "raw strategy signals: base_order,safety_order,take_profit"
+
+
+@pytest.mark.asyncio
+async def test_new_entry_suppresses_at_exact_account_capacity_without_calling_strategy(db_session):
+    owner, account, bot = await _entities(db_session)
+    bot.strategy_config = {**bot.strategy_config, "max_concurrent_deals": 1}
+    db_session.add(Position(
+        bot_id=bot.id, account_id=account.id, user_id=owner.id,
+        product_id="ETH-USD", status="open",
+    ))
+    await db_session.commit()
+    strategy = MagicMock(analyze_signal=AsyncMock())
+
+    result = await _handler(db_session, strategy)(_work(bot, account))
+
+    assert result.status == "suppressed"
+    assert result.reason == "bot has no capacity for a new position"
+    strategy.analyze_signal.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_shadow_new_entry_suppresses_exact_account_deal_cooldown(db_session):
+    owner, account, bot = await _entities(db_session)
+    bot.strategy_config = {**bot.strategy_config, "deal_cooldown_seconds": 60}
+    db_session.add(Position(
+        bot_id=bot.id,
+        account_id=account.id,
+        user_id=owner.id,
+        product_id="BTC-USD",
+        status="closed",
+        closed_at=utcnow() - timedelta(seconds=10),
+    ))
+    await db_session.commit()
+    strategy = MagicMock(analyze_signal=AsyncMock())
+
+    result = await _handler(db_session, strategy)(_work(bot, account))
+
+    assert result.status == "suppressed"
+    assert result.reason == "deal cooldown active for new entry"
+    strategy.analyze_signal.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("gate_name", ["rebalancer_gate_predicate", "rebalancer_overweight_predicate"])
+async def test_new_entry_suppresses_current_rebalancer_gates(db_session, gate_name):
+    _owner, account, bot = await _entities(db_session)
+    strategy = MagicMock(analyze_signal=AsyncMock())
+    handler = _handler(db_session, strategy, **{gate_name: lambda _bot_id: True})
+
+    result = await handler(_work(bot, account))
+
+    assert result.status == "suppressed"
+    assert result.reason == "new entries blocked by current rebalancer gate"
+    strategy.analyze_signal.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -201,6 +351,39 @@ async def test_authoritative_shadow_evaluator_prefers_durable_shadow_prior_state
         "ONE_MINUTE_RSI": 29,
     }
     assert result.indicators == {"ONE_MINUTE_RSI": 31}
+
+
+@pytest.mark.asyncio
+async def test_empty_durable_prior_fingerprint_matches_strategy_effective_state(db_session):
+    owner, account, bot = await _entities(db_session, active=False)
+    db_session.add(Position(
+        bot_id=bot.id,
+        account_id=account.id,
+        user_id=owner.id,
+        product_id="BTC-USD",
+        status="open",
+        previous_indicators={"ONE_MINUTE_RSI": 10},
+    ))
+    await db_session.commit()
+    strategy = MagicMock(analyze_signal=AsyncMock(return_value={
+        "base_order_signal": False,
+        "indicators": {"ONE_MINUTE_RSI": 31},
+    }))
+    work = _work(bot, account)
+    work = ShadowEvaluationWork(
+        work.subscription,
+        work.trigger_timeframe,
+        work.trigger_start,
+        work.snapshot,
+        previous_indicators={},
+    )
+
+    result = await _handler(db_session, strategy)(work)
+
+    projection = strategy.analyze_signal.await_args.kwargs["position"]
+    assert projection.previous_indicators == {}
+    assert strategy.analyze_signal.await_args.kwargs["previous_indicators_cache"] == {}
+    assert result.comparison_fingerprints["prior"] == decision_state_fingerprint("prior", None)
 
 
 @pytest.mark.asyncio

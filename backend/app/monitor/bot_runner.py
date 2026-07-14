@@ -311,10 +311,8 @@ async def _load_positions_and_feed_gate(runner, db: AsyncSession, bot: Bot):
     Returns (open_positions, pairs_with_positions).
     """
     # Get pairs with open positions (always need to monitor these)
-    from app.models import Position
-    open_pos_query = select(Position).where(Position.bot_id == bot.id, Position.status == "open")
-    open_pos_result = await db.execute(open_pos_query)
-    open_positions = list(open_pos_result.scalars().all())
+    from app.trading_engine.position_manager import get_active_positions
+    open_positions = await get_active_positions(db, bot)
     pairs_with_positions = {p.product_id for p in open_positions if p.product_id}
 
     # Feed bot-rebalancer gate: util of reserved capital from open positions

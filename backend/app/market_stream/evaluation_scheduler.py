@@ -67,7 +67,7 @@ class ShadowEvaluationWork:
             raise ValueError("shadow work prior indicators are invalid")
         requirements = {
             timeframe: lookback
-            for product_id, timeframe, lookback in self.subscription.requirements
+            for product_id, timeframe, lookback in self.subscription.evaluation_requirements
             if product_id == self.snapshot.product_id
         }
         if not requirements:
@@ -122,6 +122,7 @@ class ShadowEvaluationScheduler:
         handler: Callable[[ShadowEvaluationWork], Awaitable[ShadowEvaluationResult]],
         *,
         terminal_handler: Callable[[ShadowEvaluationWork, str], Awaitable[None]] | None = None,
+        committed_handler: Callable[[ShadowEvaluationWork, ShadowEvaluationResult], Awaitable[None]] | None = None,
         worker_count: int = DEFAULT_SHADOW_WORKERS,
         max_routes: int = DEFAULT_MAX_SHADOW_ROUTES,
         max_pending: int = DEFAULT_MAX_PENDING_WORK,
@@ -143,11 +144,15 @@ class ShadowEvaluationScheduler:
             or retry_delay_seconds < 0
         ):
             raise ValueError("shadow scheduler timing limits are invalid")
-        state_methods = ("claim_route", "commit_result", "load_previous_indicators", "release_claim")
+        state_methods = (
+            "claim_route", "commit_result", "load_previous_indicators",
+            "load_committed_result", "release_claim",
+        )
         if (
             not isinstance(subscription_index, StreamSubscriptionIndex)
             or not callable(handler)
             or (terminal_handler is not None and not callable(terminal_handler))
+            or (committed_handler is not None and not callable(committed_handler))
             or any(not callable(getattr(state_store, method, None)) for method in state_methods)
         ):
             raise ValueError("shadow scheduler requires a subscription index, state store, and handler")
@@ -166,6 +171,7 @@ class ShadowEvaluationScheduler:
         self.state_store = state_store
         self.handler = handler
         self.terminal_handler = terminal_handler
+        self.committed_handler = committed_handler
         self.worker_count = worker_count
         self.max_routes = max_routes
         self.max_pending = max_pending
@@ -189,6 +195,7 @@ class ShadowEvaluationScheduler:
         self.timed_out_work = 0
         self.overflowed_work = 0
         self.stale_work = 0
+        self.commit_observer_failures = 0
 
     @property
     def subscription_index(self) -> StreamSubscriptionIndex:
@@ -203,7 +210,7 @@ class ShadowEvaluationScheduler:
         current_routes = set()
         for subscription in subscription_index.subscriptions:
             per_product: dict[str, list[str]] = {}
-            for product_id, timeframe, _lookback in subscription.requirements:
+            for product_id, timeframe, _lookback in subscription.evaluation_requirements:
                 per_product.setdefault(product_id, []).append(timeframe)
             for product_id, timeframes in per_product.items():
                 current_routes.add((
@@ -400,6 +407,13 @@ class ShadowEvaluationScheduler:
             timeout=self.redis_timeout_seconds,
         )
         if claim is None:
+            if self.committed_handler is not None:
+                committed_result = await asyncio.wait_for(
+                    self.state_store.load_committed_result(work.shadow_route, work.trigger_start),
+                    timeout=self.redis_timeout_seconds,
+                )
+                if committed_result is not None and not await self._notify_committed(work, committed_result):
+                    raise RuntimeError("committed shadow comparison observation remains pending")
             return False
         try:
             current = self.subscription_index.subscription_for_bot(work.subscription.bot_id)
@@ -416,12 +430,17 @@ class ShadowEvaluationScheduler:
             )
             if not isinstance(result, ShadowEvaluationResult):
                 raise ValueError("shadow evaluation handler returned an invalid result")
+            current = self.subscription_index.subscription_for_bot(work.subscription.bot_id)
+            if current != work.subscription:
+                raise _StaleShadowWork("shadow work subscription changed during strategy analysis")
             committed = await asyncio.wait_for(
                 self.state_store.commit_result(claim, result),
                 timeout=self.redis_timeout_seconds,
             )
             if not committed:
                 raise RuntimeError("shadow evaluation result commit lost its claim")
+            if not await self._notify_committed(work_with_prior, result):
+                raise RuntimeError("committed shadow comparison observation remains pending")
             return True
         except BaseException:
             try:
@@ -437,6 +456,31 @@ class ShadowEvaluationScheduler:
                     exc,
                 )
             raise
+
+    async def _notify_committed(
+        self,
+        work: ShadowEvaluationWork,
+        result: ShadowEvaluationResult,
+    ) -> bool:
+        if self.committed_handler is None:
+            return True
+        try:
+            await asyncio.wait_for(
+                self.committed_handler(work, result),
+                timeout=self.redis_timeout_seconds,
+            )
+            return True
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            self.commit_observer_failures += 1
+            logger.warning(
+                "Shadow evaluation commit observer failed for route=%s start=%s: %s",
+                work.route_key,
+                work.trigger_start,
+                exc,
+            )
+            return False
 
     def _worker_for(self, work: ShadowEvaluationWork) -> int:
         route = ":".join(str(value) for value in work.route_key)

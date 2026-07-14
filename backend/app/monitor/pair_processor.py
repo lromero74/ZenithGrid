@@ -13,24 +13,38 @@ Phases:
 """
 
 import asyncio
+from datetime import timezone
 import logging
+import math
 from typing import Any, Dict, List, Optional, Tuple
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Bot, Position
-from app.services.candle_requirements import INDICATOR_WARMUP_LOOKBACKS
+from app.market_stream.decision_comparison import (
+    StrategyAnalysisObservation,
+    candle_input_fingerprint,
+    decision_state_fingerprint,
+    position_decision_context,
+    strategy_decision_fingerprint,
+    strategy_signal_names,
+)
+from app.market_stream.shadow_state import ShadowRoute
+from app.services.candle_requirements import build_phase_candle_requirements
 from app.trading_engine.execution_mode import strategy_needs_live_spread, ticker_spread_pct
 from app.services.indicator_log_service import log_indicator_evaluation
 from app.services.pnl_service import calculate_profit
+from app.services.strategy_config import build_effective_strategy_config
 from app.strategies import StrategyRegistry
+from app.strategies.indicator_based_helpers import needs_aggregate_indicators
 from app.strategies.safety_order_calculator import (
     count_deployed_safety_orders,
     effective_max_safety_orders,
     entry_trades_for_position,
 )
 from app.trading_engine.trading_engine_v2 import StrategyTradingEngine
-from app.utils.candle_utils import get_timeframes_for_phases
+from app.utils.candle_utils import TIMEFRAME_MAP
+from app.utils.timeutil import utcnow
 
 logger = logging.getLogger(__name__)
 
@@ -55,26 +69,10 @@ async def _resolve_strategy(
     existing_position = all_pair_positions[0] if all_pair_positions else None
 
     if existing_position and existing_position.strategy_config_snapshot:
-        strategy_config = existing_position.strategy_config_snapshot.copy()
         logger.info(f"    Using FROZEN strategy config from position #{existing_position.id}")
     else:
-        strategy_config = bot.strategy_config.copy()
         logger.info("    Using CURRENT bot strategy config")
-
-        # Adjust budget percentages if splitting across pairs (only for new positions)
-        # Skip when auto_calculate is on — it already receives per-position budget.
-        if bot.split_budget_across_pairs and not strategy_config.get("auto_calculate_order_sizes", False):
-            max_concurrent_deals = max(strategy_config.get("max_concurrent_deals", 1), 1)
-            logger.info(f"    Splitting budget across {max_concurrent_deals} max concurrent deals")
-
-            for pct_key in ("base_order_percentage", "safety_order_percentage", "max_btc_usage_percentage"):
-                if pct_key in strategy_config:
-                    original = strategy_config[pct_key]
-                    strategy_config[pct_key] = original / max_concurrent_deals
-                    label = pct_key.replace("_", " ").title()
-                    logger.info(f"      {label}: {original}% → {strategy_config[pct_key]:.2f}%")
-
-    strategy_config["user_id"] = bot.user_id
+    strategy_config = build_effective_strategy_config(bot, existing_position)
     strategy = StrategyRegistry.get_strategy(bot.strategy_type, strategy_config)
 
     return strategy, all_pair_positions, existing_position, strategy_config
@@ -134,13 +132,7 @@ async def _fetch_market_data(
 
     if bot.strategy_type in ("conditional_dca", "indicator_based"):
         current_price = 0.0
-        for timeframe in (
-            "ONE_MINUTE",
-            "THREE_MINUTE",
-            "FIVE_MINUTE",
-            "FIFTEEN_MINUTE",
-            "THIRTY_MINUTE",
-        ):
+        for timeframe in sorted(candles_by_timeframe, key=lambda item: TIMEFRAME_MAP.get(item, math.inf)):
             tf_candles = candles_by_timeframe.get(timeframe)
             if not tf_candles:
                 continue
@@ -174,29 +166,17 @@ async def _fetch_indicator_candles(
     strategy_config: dict,
 ) -> Tuple[list, dict]:
     """Fetch candles for indicator-based strategies using phase-aware timeframes."""
-    from app.trading_engine.position_manager import all_positions_exhausted_safety_orders
-
-    max_same_pair = strategy_config.get("max_simultaneous_same_pair", 1)
-    # Include grace: a deal isn't "exhausted" (eligible to open a new same-pair deal)
-    # until its grace SOs are also spent.
-    effective_max = effective_max_safety_orders(strategy_config)
-    same_pair_count = len(all_pair_positions)
-
-    # Determine which phases to check based on position status
-    if existing_position:
-        if (same_pair_count < max_same_pair
-                and all_positions_exhausted_safety_orders(all_pair_positions, effective_max)):
-            phases_to_check = ["base_order_conditions", "safety_order_conditions", "take_profit_conditions"]
-            logger.debug(f"  {same_pair_count} position(s), all SOs exhausted - checking entry + DCA + exit phases")
-        else:
-            phases_to_check = ["safety_order_conditions", "take_profit_conditions"]
-            logger.debug("  Open position detected - checking DCA + exit phases only")
-    else:
-        phases_to_check = ["base_order_conditions"]
-        logger.debug("  No position - checking entry phase only")
-
-    timeframes_needed = get_timeframes_for_phases(bot.strategy_config, phases_to_check)
-    logger.debug(f"  Fetching candles for timeframes: {timeframes_needed} (phases: {phases_to_check})")
+    phase_requirements = build_phase_candle_requirements(
+        bot,
+        product_id,
+        all_pair_positions,
+        strategy_config=strategy_config,
+    )
+    timeframes_needed = {
+        timeframe for (required_product, timeframe), _lookback in phase_requirements.items()
+        if required_product == product_id
+    }
+    logger.debug("  Fetching phase-applicable candles for timeframes: %s", timeframes_needed)
 
     # Fetch all timeframes concurrently — on a cold cache this turns N serial
     # exchange round-trips into one (the candle cache is already concurrency-safe,
@@ -204,7 +184,7 @@ async def _fetch_indicator_candles(
     results = await asyncio.gather(*[
         monitor.get_candles_cached(
             product_id=product_id, granularity=tf,
-            lookback_candles=INDICATOR_WARMUP_LOOKBACKS.get(tf, 100),
+            lookback_candles=phase_requirements[(product_id, tf)],
         )
         for tf in timeframes_needed
     ])
@@ -275,7 +255,7 @@ async def _analyze_signal(
         logger.info("  Using pre-analyzed signal from batch")
         return pre_analyzed_signal
 
-    cache_key = (bot.id, product_id)
+    cache_key = (bot.account_id, bot.id, product_id)
     previous_indicators_from_cache = monitor._previous_indicators_cache.get(cache_key)
 
     # Fetch live spread only when this strategy/config can actually use it.
@@ -324,6 +304,112 @@ async def _analyze_signal(
                 db=db, user_id=bot.user_id, product_id=product_id,
                 spread_pct=spread_pct,
             )
+
+
+def _submit_rest_decision_observation(
+    monitor: Any,
+    bot: Bot,
+    product_id: str,
+    signal_data: Optional[dict],
+    current_price: float,
+    candles_by_timeframe: dict,
+    all_pair_positions: List[Position],
+    strategy_config: dict,
+    previous_indicators: Optional[dict],
+    position_context: Optional[dict],
+    *,
+    pre_analyzed_signal: Optional[dict],
+) -> None:
+    recorder = getattr(monitor, "_rest_decision_recorder", None)
+    if recorder is None or not callable(getattr(recorder, "submit", None)):
+        return
+    try:
+        if bot.strategy_type not in {"conditional_dca", "indicator_based"} or pre_analyzed_signal is not None:
+            recorder.record_not_comparable()
+            return
+        if len(all_pair_positions) > 1 or strategy_needs_live_spread(bot.strategy_type, strategy_config):
+            recorder.record_not_comparable()
+            return
+        needs = needs_aggregate_indicators(
+            strategy_config.get("base_order_conditions", []),
+            strategy_config.get("safety_order_conditions", []),
+            strategy_config.get("take_profit_conditions", []),
+        )
+        if (
+            needs["ai_buy"]
+            or needs["ai_sell"]
+            or needs["fear_greed"]
+            or strategy_config.get("max_hold_hours")
+            or strategy_config.get("speculative_max_hold_hours")
+        ):
+            recorder.record_not_comparable()
+            return
+        timeframes = tuple(
+            timeframe
+            for timeframe, values in candles_by_timeframe.items()
+            if timeframe in TIMEFRAME_MAP and isinstance(values, (list, tuple)) and values
+        )
+        if not timeframes:
+            raise ValueError("REST decision comparison has no candle timeframes")
+        trigger_timeframe = min(timeframes, key=TIMEFRAME_MAP.__getitem__)
+        latest = candles_by_timeframe[trigger_timeframe][-1]
+        raw_start = latest.get("start") if isinstance(latest, dict) else getattr(latest, "start", None)
+        candle_start = int(raw_start)
+        as_of_end = candle_start + TIMEFRAME_MAP[trigger_timeframe]
+        if as_of_end > int(utcnow().timestamp()):
+            raise ValueError("REST decision comparison latest candle is not closed")
+        bot_requirements = build_phase_candle_requirements(
+            bot,
+            product_id,
+            all_pair_positions,
+            strategy_config=strategy_config,
+        )
+        requirements = {
+            timeframe: bot_requirements[(product_id, timeframe)]
+            for timeframe in timeframes
+            if (product_id, timeframe) in bot_requirements
+        }
+        if set(requirements) != set(timeframes):
+            raise ValueError("REST decision comparison candle requirements are incomplete")
+        if any(len(candles_by_timeframe[timeframe]) != lookback for timeframe, lookback in requirements.items()):
+            raise ValueError("REST decision comparison candle history differs from the analyzed input")
+        fingerprints = {
+            "input": candle_input_fingerprint(
+                product_id,
+                candles_by_timeframe,
+                requirements,
+                as_of_end=as_of_end,
+                current_price=current_price,
+            ),
+            "config": decision_state_fingerprint("config", strategy_config),
+            "prior": decision_state_fingerprint("prior", previous_indicators),
+            "position": decision_state_fingerprint("position", position_context),
+            "decision": strategy_decision_fingerprint(signal_data),
+        }
+        recorder.submit(StrategyAnalysisObservation(
+            route=ShadowRoute(
+                account_id=bot.account_id,
+                bot_id=bot.id,
+                category_user_id=bot.user_id,
+                product_id=product_id,
+                timeframe=trigger_timeframe,
+            ),
+            candle_start=candle_start,
+            source="rest",
+            input_fingerprint=fingerprints["input"],
+            config_fingerprint=fingerprints["config"],
+            prior_fingerprint=fingerprints["prior"],
+            position_fingerprint=fingerprints["position"],
+            decision_fingerprint=fingerprints["decision"],
+            strategy_signals=strategy_signal_names(signal_data),
+            observed_at=utcnow().replace(tzinfo=timezone.utc),
+        ))
+    except Exception as exc:
+        recorder.record_not_comparable()
+        monitor._decision_comparison_not_comparable = (
+            getattr(monitor, "_decision_comparison_not_comparable", 0) + 1
+        )
+        logger.debug("REST decision comparison observation skipped for %s: %s", product_id, exc)
 
 
 def _check_synthetic_candle_threshold(signal_data: dict, strategy_config: dict, product_id: str) -> Optional[dict]:
@@ -640,6 +726,11 @@ async def process_bot_pair(
                 )
 
         # Phase 3: Analyze signal
+        cache_key = (bot.account_id, bot.id, product_id)
+        cached_previous = monitor._previous_indicators_cache.get(cache_key)
+        position_previous = getattr(existing_position, "previous_indicators", None) if existing_position else None
+        comparison_previous = (position_previous if position_previous else cached_previous) or None
+        comparison_position = position_decision_context(existing_position)
         signal_data = await _analyze_signal(
             monitor, db, bot, product_id, strategy,
             candles, current_price, candles_by_timeframe,
@@ -647,9 +738,22 @@ async def process_bot_pair(
             pre_analyzed_signal, skip_ai_analysis,
         )
 
+        _submit_rest_decision_observation(
+            monitor,
+            bot,
+            product_id,
+            signal_data,
+            current_price,
+            candles_by_timeframe,
+            all_pair_positions,
+            strategy_config,
+            comparison_previous,
+            comparison_position,
+            pre_analyzed_signal=pre_analyzed_signal,
+        )
+
         # Update previous_indicators cache
         if signal_data and "indicators" in signal_data:
-            cache_key = (bot.id, product_id)
             monitor._previous_indicators_cache[cache_key] = signal_data["indicators"].copy()
             logger.debug(f"    Updated previous_indicators cache for {cache_key}")
 

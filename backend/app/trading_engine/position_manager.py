@@ -8,6 +8,7 @@ Handles position CRUD operations:
 """
 
 from app.utils.timeutil import utcnow
+from datetime import datetime, timedelta
 from typing import List, Optional
 
 from sqlalchemy import desc, func, select
@@ -176,6 +177,7 @@ async def get_active_position(db: AsyncSession, bot: Bot, product_id: str) -> Op
         .options(selectinload(Position.trades))  # Eager load trades to avoid greenlet errors in should_buy()
         .where(
             Position.bot_id == bot.id,
+            Position.account_id == bot.account_id,
             Position.product_id == product_id,  # Filter by pair for multi-pair support
             Position.status == "open",
         )
@@ -193,6 +195,7 @@ async def get_active_positions_for_pair(db: AsyncSession, bot: Bot, product_id: 
         .options(selectinload(Position.trades))
         .where(
             Position.bot_id == bot.id,
+            Position.account_id == bot.account_id,
             Position.product_id == product_id,
             Position.status == "open",
         )
@@ -200,6 +203,52 @@ async def get_active_positions_for_pair(db: AsyncSession, bot: Bot, product_id: 
     )
     result = await db.execute(query)
     return list(result.scalars().all())
+
+
+async def get_active_positions(db: AsyncSession, bot: Bot) -> List[Position]:
+    """Get every open position for one exact bot/account scope."""
+    query = (
+        select(Position)
+        .options(selectinload(Position.trades))
+        .where(
+            Position.bot_id == bot.id,
+            Position.account_id == bot.account_id,
+            Position.status == "open",
+        )
+        .order_by(Position.opened_at)
+    )
+    result = await db.execute(query)
+    return list(result.scalars().all())
+
+
+async def get_deal_cooldown_remaining(
+    db: AsyncSession,
+    bot: Bot,
+    product_id: str,
+    cooldown_seconds: float,
+    *,
+    now: datetime | None = None,
+) -> float:
+    """Return seconds remaining after this exact account last closed the pair."""
+    if cooldown_seconds <= 0:
+        return 0
+    checked_at = now or utcnow()
+    result = await db.execute(
+        select(Position.closed_at)
+        .where(
+            Position.bot_id == bot.id,
+            Position.account_id == bot.account_id,
+            Position.product_id == product_id,
+            Position.status == "closed",
+            Position.closed_at >= checked_at - timedelta(seconds=cooldown_seconds),
+        )
+        .order_by(desc(Position.closed_at))
+        .limit(1)
+    )
+    closed_at = result.scalar_one_or_none()
+    if closed_at is None:
+        return 0
+    return max(cooldown_seconds - (checked_at - closed_at).total_seconds(), 0)
 
 
 def all_positions_exhausted_safety_orders(positions: List[Position], max_safety_orders: int) -> bool:
@@ -225,7 +274,11 @@ def all_positions_exhausted_safety_orders(positions: List[Position], max_safety_
 
 async def get_open_positions_count(db: AsyncSession, bot: Bot) -> int:
     """Get count of all open positions for this bot (across all pairs)"""
-    query = select(func.count(Position.id)).where(Position.bot_id == bot.id, Position.status == "open")
+    query = select(func.count(Position.id)).where(
+        Position.bot_id == bot.id,
+        Position.account_id == bot.account_id,
+        Position.status == "open",
+    )
     result = await db.execute(query)
     return result.scalar() or 0
 

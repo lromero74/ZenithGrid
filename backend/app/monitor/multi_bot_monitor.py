@@ -114,10 +114,14 @@ class MultiBotMonitor(CandleCacheMixin, ScannablePairsMixin, BotRunnerMixin):
         self._exchange_cache_lock = asyncio.Lock()
 
         # Cache for previous indicators (for crossing detection)
-        # Key: (bot_id, product_id) -> Dict of indicator values
+        # Key: (account_id, bot_id, product_id) -> Dict of indicator values
         # This enables crossing_above/crossing_below operators for ENTRY conditions
         # (Position-based storage only works for open positions)
         self._previous_indicators_cache: Dict[tuple, Dict] = {}
+        # Installed only while stream shadow evaluation is active. Submission is
+        # non-blocking so comparison evidence cannot delay authoritative trading.
+        self._rest_decision_recorder = None
+        self._decision_comparison_not_comparable = 0
 
         # Per-bot next check time tracking (Phase 2 optimization)
         # Key: bot_id -> next_check_timestamp
@@ -171,7 +175,7 @@ class MultiBotMonitor(CandleCacheMixin, ScannablePairsMixin, BotRunnerMixin):
         active_bot_ids = set(self._bot_next_check.keys())
         stale_indicators = [
             k for k in self._previous_indicators_cache
-            if k[0] not in active_bot_ids
+            if k[1] not in active_bot_ids
         ] if active_bot_ids else []
         for k in stale_indicators:
             del self._previous_indicators_cache[k]
@@ -536,7 +540,7 @@ class MultiBotMonitor(CandleCacheMixin, ScannablePairsMixin, BotRunnerMixin):
                 active_bot_ids = {b.id for b in bots}
                 for b in bots:
                     for p in b.get_trading_pairs():
-                        active_pairs.add((b.id, p))
+                        active_pairs.add((b.account_id, b.id, p))
                         all_active_pairs.add(p)
 
                 # Process bots concurrently only after the scheduler's parent

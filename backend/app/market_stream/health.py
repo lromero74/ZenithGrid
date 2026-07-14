@@ -48,6 +48,14 @@ class StreamHealthTracker:
         allowed = required | {
             "scheduler_pending", "deferred_pending", "completed", "deduplicated",
             "failed", "timed_out", "overflowed", "stale", "capture_failures",
+            "commit_observer_failures",
+            "decision_comparisons", "decision_matches", "decision_divergences",
+            "input_mismatches", "config_mismatches", "prior_mismatches", "position_mismatches",
+            "rest_comparison_accepted", "rest_comparison_completed", "rest_comparison_failed",
+            "rest_comparison_overflowed",
+            "comparison_pending", "comparison_results", "comparison_capacity",
+            "rest_comparison_not_comparable", "stream_comparison_recorded",
+            "stream_comparison_not_comparable", "rest_comparison_rejected",
         }
         if not isinstance(telemetry, dict) or not required.issubset(telemetry):
             raise ValueError("shadow evaluation telemetry is incomplete")
@@ -66,6 +74,10 @@ class StreamHealthTracker:
         recorded["telemetry_failures"] = self._shadow_evaluation.get("telemetry_failures", 0)
         recorded["route_usage_pct"] = round((telemetry["routes"] / telemetry["route_capacity"]) * 100, 6)
         recorded["pending_usage_pct"] = round((telemetry["pending"] / telemetry["pending_capacity"]) * 100, 6)
+        comparison_capacity = telemetry.get("comparison_capacity", 0)
+        if comparison_capacity > 0:
+            comparison_used = telemetry.get("comparison_pending", 0) + telemetry.get("comparison_results", 0)
+            recorded["comparison_usage_pct"] = round((comparison_used / comparison_capacity) * 100, 6)
         self._shadow_evaluation = recorded
 
     def record_shadow_evaluation_failure(self) -> None:
@@ -225,6 +237,11 @@ class StreamHealthTracker:
             alerts.append("shadow_evaluation_capacity_high")
         if self._shadow_evaluation.get("failures", 0) > 0:
             alerts.append("shadow_evaluation_failures")
+        if (
+            self._shadow_evaluation.get("commit_observer_failures", 0) > 0
+            or self._shadow_evaluation.get("rest_comparison_overflowed", 0) > 0
+        ):
+            alerts.append("decision_comparison_failures")
         if self._shadow_evaluation.get("enabled") is True and self._shadow_evaluation.get("available") is not True:
             alerts.append("shadow_evaluation_telemetry_unavailable")
         return {

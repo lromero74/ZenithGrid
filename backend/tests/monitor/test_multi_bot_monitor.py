@@ -1364,12 +1364,12 @@ class TestCleanupCaches:
         # Active bot id=1 in _bot_next_check
         monitor._bot_next_check[1] = 9999999999
         # Indicator key for active bot (stays) and stale bot (evicted)
-        monitor._previous_indicators_cache[(1, "ETH-BTC")] = {"rsi": 50}
-        monitor._previous_indicators_cache[(99, "DEAD-BTC")] = {"rsi": 70}
+        monitor._previous_indicators_cache[(10, 1, "ETH-BTC")] = {"rsi": 50}
+        monitor._previous_indicators_cache[(20, 99, "DEAD-BTC")] = {"rsi": 70}
 
         result = monitor.cleanup_caches()
-        assert (1, "ETH-BTC") in monitor._previous_indicators_cache
-        assert (99, "DEAD-BTC") not in monitor._previous_indicators_cache
+        assert (10, 1, "ETH-BTC") in monitor._previous_indicators_cache
+        assert (20, 99, "DEAD-BTC") not in monitor._previous_indicators_cache
         assert result["indicators_evicted"] >= 1
 
     def test_cleanup_returns_remaining_counts(self):
@@ -1933,8 +1933,8 @@ class TestMonitorLoop:
 
         # Seed caches with stale entries that no active bot references
         monitor._previous_indicators_cache = {
-            (1, "ETH-BTC"): "keep-me",
-            (99, "OLD-PAIR"): "drop-me",  # bot 99 not active
+            (active_bot.account_id, 1, "ETH-BTC"): "keep-me",
+            (20, 99, "OLD-PAIR"): "drop-me",  # bot 99 not active
         }
         monitor._bot_next_check = {
             1: current_ts - 10,     # active bot, past due
@@ -1957,11 +1957,11 @@ class TestMonitorLoop:
             await monitor.monitor_loop()
 
         # Stale entries dropped
-        assert (99, "OLD-PAIR") not in monitor._previous_indicators_cache
+        assert (20, 99, "OLD-PAIR") not in monitor._previous_indicators_cache
         assert 77 not in monitor._bot_next_check
         assert "DEAD-PAIR:ONE_HOUR" not in monitor._candle_cache
         # Active entries retained
-        assert (1, "ETH-BTC") in monitor._previous_indicators_cache
+        assert (active_bot.account_id, 1, "ETH-BTC") in monitor._previous_indicators_cache
         assert "ETH-BTC:ONE_HOUR" in monitor._candle_cache
 
     @pytest.mark.asyncio

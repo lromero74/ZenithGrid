@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.36.0] - 2026-07-14
+
 ### Added
 - **Shadow acceptance is now driven by evidence volume and recovery coverage instead of elapsed days alone.** The fail-closed gate requires at least six continuous hours, 100,000 audited trade-bearing closes, three closes from 95% of eligible products, 10,000 comparable REST samples, complete retained-series validation, exact restart-boundary candle completion, and same-generation live reconnect recovery. Acceptance and parity evidence must share the exact requirement generation, so a restart or membership change cannot reuse stale comparison totals.
 - **Shadow stream membership now reacts to committed configuration changes across processes.** Tenant-free Redis wake-ups cover bots, normalized bot pairs, accounts, positions, category policy, and bulk ORM changes only after the outer transaction commits, with the existing 60-second authoritative database reload retained as a failure fallback.
@@ -20,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Shadow strategy evaluation can now be activated independently from ingestion without changing trade ownership.** A separate default-off flag wires the existing read-only evaluator to every fastest-timeframe close only after history warm-up and subscription reconciliation. Fixed workers preserve exact account/category scope, reload current bot state, and keep REST as the sole execution owner.
 - **Pending shadow evaluations now survive process restarts.** Compact account-scoped Redis journals reserve close work atomically in per-account batches, cap both account and global backlog, rebuild immutable as-of snapshots from the shared pipeline, and acknowledge only committed, deduplicated, or stale work.
 - **Shadow evaluator capacity is now visible before activation.** Stream health reports aggregate route, in-memory backlog, durable journal count/account/byte usage, completion, deduplication, timeout, overflow, stale, and failure counters without exposing tenant identifiers. Utilization above 80%, evaluation failures, and unavailable Redis telemetry emit explicit alerts.
+- **Shadow strategy decisions now have bounded, restart-safe REST comparison evidence.** REST and stream share phase-applicable candle inputs and effective strategy config, bind exact history plus current price and account-scoped position context, and classify input/config/prior/position/decision differences atomically. Failed post-commit observations replay before newer closes without rerunning strategy. Exact active-route admission, per-account queue limits, and newest-close coalescing prevent unsupported accounts or fast stream routes from starving fair-sliced comparisons. REST remains the sole execution owner until production evidence passes.
 
 ### Fixed
 - **Offline and removed stream products can no longer return through stale refresh state.** Newer status watermarks survive cached product refreshes and failed reconciliation; transiently offline products keep a bounded socket watch for live recovery while their trades are ignored, and confirmed removals are unsubscribed and pruned from reconnect plans and health coverage without disconnect-driven candle repair.
@@ -31,9 +34,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Historical Coinbase trade snapshots no longer create incomplete candles or permanent repair loops.** Snapshot trades seed deduplication only; live updates build streaming candles, while REST remains authoritative for startup and reconnect buckets.
 - **Shadow parity health can no longer expire behind slow REST comparisons.** A separate bounded publisher refreshes parity telemetry every minute while comparisons continue under the existing shared request budget.
 - **Failed shadow evaluations can no longer let newer closes overtake durable replay.** The coordinator retries each route's oldest journaled close first, leaves timeouts and errors unacknowledged, and contains evaluator failures without disconnecting Coinbase ingestion or increasing REST traffic.
+- **REST comparison now refuses oversized candle histories instead of trimming them into false parity.** The REST previous-indicator cache also includes `account_id`, preventing same-user or different-user accounts from sharing crossing state.
+- **Open-position lookup now enforces the bot's exact financial account.** Same-user and different-user foreign-account positions can no longer influence authoritative REST strategy analysis, frozen configuration, prior indicators, or comparison context.
+- **Shadow results can no longer commit after their subscription changes mid-analysis.** The scheduler revalidates immutable bot/account/category/config membership immediately before the fenced state commit and releases stale work without updating prior state or comparison evidence.
+- **Position and crossing-state lookups can no longer bleed across financial accounts.** All active-position/count and deal-cooldown reads now include the bot's exact `account_id`; the shared previous-indicator cache is keyed by account, bot, and product.
 
 ### Changed
-- **The seven-day stream acceptance clock now waits for complete candle-history warm-up.** Cold series remain visibly fail-closed without being mislabeled as five-minute repair failures, pending availability evidence survives restarts, and the default one-second lateness window leaves time to meet the two-second publication SLA.
+- **The stream acceptance evidence window now waits for complete candle-history warm-up.** Cold series remain visibly fail-closed without being mislabeled as five-minute repair failures, pending availability evidence survives restarts, and the default one-second lateness window leaves time to meet the two-second publication SLA.
 
 ## [v3.35.0] - 2026-07-13
 

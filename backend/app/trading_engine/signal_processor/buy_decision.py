@@ -9,7 +9,6 @@ import asyncio
 import logging
 import weakref
 from app.utils.timeutil import utcnow
-from datetime import timedelta
 from typing import Any, Dict, Optional, Tuple
 
 from sqlalchemy import select
@@ -23,7 +22,11 @@ from app.trading_engine.book_depth_guard import check_buy_slippage
 from app.trading_engine.buy_executor import execute_buy
 from app.trading_engine.order_logger import OrderLogEntry, log_order_to_history
 from app.trading_engine.perps_executor import execute_perps_open
-from app.trading_engine.position_manager import create_position, get_open_positions_count
+from app.trading_engine.position_manager import (
+    create_position,
+    get_deal_cooldown_remaining,
+    get_open_positions_count,
+)
 from app.trading_engine.sell_executor_short import execute_sell_short
 from app.services.order_validation import get_product_minimums, validate_order_size
 from app.trading_engine.signal_processor._shared import (
@@ -182,18 +185,8 @@ async def _run_new_position_preflight(
 
     deal_cooldown = strategy.config.get("deal_cooldown_seconds", 0) or 0
     if deal_cooldown > 0:
-        cooldown_cutoff = utcnow() - timedelta(seconds=deal_cooldown)
-        recent_close_query = select(Position).where(
-            Position.bot_id == bot.id,
-            Position.product_id == product_id,
-            Position.status == "closed",
-            Position.closed_at >= cooldown_cutoff,
-        )
-        recent_result = await db.execute(recent_close_query)
-        recently_closed = recent_result.scalars().first()
-        if recently_closed:
-            elapsed = (utcnow() - recently_closed.closed_at).total_seconds()
-            remaining = deal_cooldown - elapsed
+        remaining = await get_deal_cooldown_remaining(db, bot, product_id, deal_cooldown)
+        if remaining > 0:
             reason = f"Deal cooldown active for {product_id} ({int(remaining)}s remaining)"
             logger.debug(f"Should buy: FALSE - {reason}")
             logger.info(f"  ⏳ {reason}")

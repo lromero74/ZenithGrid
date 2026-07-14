@@ -20,6 +20,7 @@ def subscription_fingerprint(subscription: "BotStreamSubscription") -> str:
         "bot_id": subscription.bot_id,
         "category_user_id": subscription.category_user_id,
         "open_position_product_ids": sorted(subscription.open_position_product_ids),
+        "evaluation_requirements": sorted(subscription.evaluation_requirements),
         "requirements": sorted(subscription.requirements),
         "strategy_type": subscription.strategy_type,
     }
@@ -35,6 +36,7 @@ class BotStreamSubscription:
     strategy_type: str
     requirements: tuple[tuple[str, str, int], ...]
     open_position_product_ids: tuple[str, ...]
+    evaluation_requirements: tuple[tuple[str, str, int], ...] | None = None
 
     def __post_init__(self) -> None:
         identities = (self.bot_id, self.category_user_id, self.account_id)
@@ -44,7 +46,7 @@ class BotStreamSubscription:
             raise ValueError("stream subscription requires positive bot, user, and account scope")
         if not self.strategy_type or not self.requirements:
             raise ValueError("stream subscription requires a strategy and candle requirements")
-        requirement_keys = set()
+        retained_lookbacks = {}
         products = set()
         for product_id, timeframe, lookback in self.requirements:
             if (
@@ -56,10 +58,28 @@ class BotStreamSubscription:
             ):
                 raise ValueError("stream subscription requirement is invalid")
             key = (product_id, timeframe)
-            if key in requirement_keys:
+            if key in retained_lookbacks:
                 raise ValueError("stream subscription requirement is duplicated")
-            requirement_keys.add(key)
+            retained_lookbacks[key] = lookback
             products.add(product_id)
+        evaluation_requirements = self.evaluation_requirements
+        if evaluation_requirements is None:
+            evaluation_requirements = self.requirements
+            object.__setattr__(self, "evaluation_requirements", evaluation_requirements)
+        evaluation_keys = set()
+        evaluation_products = set()
+        for product_id, timeframe, lookback in evaluation_requirements:
+            key = (product_id, timeframe)
+            if (
+                key not in retained_lookbacks
+                or key in evaluation_keys
+                or lookback != retained_lookbacks[key]
+            ):
+                raise ValueError("stream evaluation requirement must match retained history")
+            evaluation_keys.add(key)
+            evaluation_products.add(product_id)
+        if evaluation_products != products:
+            raise ValueError("stream evaluation requirements must route every retained product")
         if len(set(self.open_position_product_ids)) != len(self.open_position_product_ids):
             raise ValueError("stream subscription open-position products must be unique")
         if set(self.open_position_product_ids) - products:
@@ -81,6 +101,7 @@ class StreamSubscriptionIndex:
             requirements = {}
             for product_id, timeframe, lookback in subscription.requirements:
                 requirements[(product_id, timeframe)] = lookback
+            for product_id, timeframe, _lookback in subscription.evaluation_requirements:
                 per_product.setdefault(product_id, []).append(timeframe)
             requirement_sets.append(requirements)
             route_count += len(per_product)
@@ -121,7 +142,7 @@ class StreamSubscriptionIndex:
     def requirements_for_close(self, product_id: str, timeframe: str) -> dict[str, int]:
         requirements = {}
         for subscription in self.subscriptions_for_close(product_id, timeframe):
-            for required_product, required_timeframe, lookback in subscription.requirements:
+            for required_product, required_timeframe, lookback in subscription.evaluation_requirements:
                 if required_product != product_id:
                     continue
                 requirements[required_timeframe] = max(
