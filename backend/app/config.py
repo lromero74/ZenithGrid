@@ -79,6 +79,7 @@ class Settings(BaseSettings):
     stream_market_data_enabled: bool = False
     stream_shadow_mode: bool = True
     stream_shadow_evaluation_enabled: bool = False
+    stream_execution_enabled: bool = False
     stream_connection_shards: int = Field(default=6, ge=1, le=32)
     stream_subscribe_chunk_size: int = Field(default=50, ge=1, le=250)
     stream_subscribe_delay_seconds: float = Field(default=0.25, ge=0.125, le=10)
@@ -90,17 +91,38 @@ class Settings(BaseSettings):
     stream_reconnect_max_seconds: int = Field(default=60, ge=5, le=600)
     stream_parity_sample_size: int = Field(default=20, ge=0, le=200)
     stream_canary_bot_ids: str = ""
+    stream_canary_routes: str = ""
 
     @model_validator(mode="after")
     def validate_stream_execution_gate(self) -> "Settings":
-        canary_ids = self.get_stream_canary_bot_ids()
+        self.get_stream_canary_bot_ids()
+        canary_routes = self.get_stream_canary_routes()
         if self.stream_shadow_evaluation_enabled and (
             not self.stream_market_data_enabled or not self.stream_shadow_mode
         ):
             raise ValueError("stream shadow evaluation requires shadow market data ingestion")
-        if self.stream_market_data_enabled and not self.stream_shadow_mode and not canary_ids:
-            raise ValueError("stream execution requires an explicit canary bot allowlist")
+        if self.stream_execution_enabled and (
+            not self.stream_market_data_enabled or self.stream_shadow_mode or not canary_routes
+        ):
+            raise ValueError(
+                "stream execution requires non-shadow ingestion and an explicit exact canary route allowlist"
+            )
         return self
+
+    def get_stream_canary_routes(self) -> List[tuple[int, int, int]]:
+        """Return exact account, bot, and category-user canary routes."""
+        if not self.stream_canary_routes.strip():
+            return []
+        routes = []
+        for value in self.stream_canary_routes.split(","):
+            parts = value.strip().split(":")
+            if len(parts) != 3:
+                raise ValueError("stream_canary_routes must use account_id:bot_id:category_user_id")
+            route = tuple(int(part.strip()) for part in parts)
+            if any(scope_id <= 0 for scope_id in route):
+                raise ValueError("stream_canary_routes must contain only positive integers")
+            routes.append(route)
+        return routes
 
     def get_stream_canary_bot_ids(self) -> List[int]:
         """Return the comma-separated canary bot allowlist as positive IDs."""

@@ -20,7 +20,9 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import settings
 from app.models import Bot, Position
+from app.market_stream.config import StreamMarketDataConfig
 from app.market_stream.decision_comparison import (
     StrategyAnalysisObservation,
     candle_input_fingerprint,
@@ -30,6 +32,7 @@ from app.market_stream.decision_comparison import (
     strategy_signal_names,
 )
 from app.market_stream.shadow_state import ShadowRoute
+from app.market_stream.ownership import rest_owns_new_entries
 from app.services.candle_requirements import build_phase_candle_requirements
 from app.trading_engine.execution_mode import strategy_needs_live_spread, ticker_spread_pct
 from app.services.indicator_log_service import log_indicator_evaluation
@@ -591,7 +594,7 @@ async def _execute_trades(
     monitor, db: AsyncSession, bot: Bot, product_id: str, strategy: Any,
     candles: list, current_price: float, candles_by_timeframe: dict,
     signal_data: dict, all_pair_positions: List[Position],
-    strategy_config: dict,
+    strategy_config: dict, *, allow_new_entries: bool = True,
 ) -> dict:
     """Process existing positions for DCA/sell and open new deals if eligible."""
     from app.trading_engine.position_manager import all_positions_exhausted_safety_orders
@@ -629,7 +632,8 @@ async def _execute_trades(
             result = pos_result
 
     # Check if a new simultaneous deal can be opened
-    if (bot.is_active
+    if (allow_new_entries
+            and bot.is_active
             and same_pair_count > 0
             and same_pair_count < max_same_pair
             and all_positions_exhausted_safety_orders(all_pair_positions, effective_max)):
@@ -644,7 +648,7 @@ async def _execute_trades(
         logger.info(f"  New simultaneous deal result: {new_result['action']} - {new_result['reason']}")
         if new_result.get("action") not in ("none", "hold"):
             result = new_result
-    elif same_pair_count == 0:
+    elif same_pair_count == 0 and allow_new_entries:
         # No existing positions — normal flow
         engine = StrategyTradingEngine(
             db=db, exchange=monitor.exchange, bot=bot, strategy=strategy, product_id=product_id,
@@ -653,6 +657,8 @@ async def _execute_trades(
             candles, current_price, pre_analyzed_signal=signal_data,
             candles_by_timeframe=candles_by_timeframe,
         )
+    elif same_pair_count == 0:
+        result = {"action": "none", "reason": "REST new-entry ownership disabled"}
 
     return result
 
@@ -790,6 +796,12 @@ async def process_bot_pair(
             monitor, db, bot, product_id, strategy,
             candles, current_price, candles_by_timeframe,
             signal_data, all_pair_positions, strategy_config,
+            allow_new_entries=rest_owns_new_entries(
+                bot.account_id,
+                bot.id,
+                bot.user_id,
+                StreamMarketDataConfig.from_settings(settings),
+            ),
         )
 
         logger.info(f"  Result: {result['action']} - {result['reason']}")

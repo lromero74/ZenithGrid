@@ -655,6 +655,7 @@
         "convert_newlines",
         "get_cors_origins_list",
         "get_stream_canary_bot_ids",
+        "get_stream_canary_routes",
         "is_postgres",
         "parse_cors_origins",
         "require_non_default_secret_in_production",
@@ -1789,6 +1790,19 @@
     },
     "functions": []
   },
+  "backend/app/market_stream/execution_fence.py": {
+    "classes": {
+      "ExecutionDecision": [
+        "__post_init__",
+        "redis_key"
+      ],
+      "ExecutionDecisionFence": [
+        "__init__",
+        "claim"
+      ]
+    },
+    "functions": []
+  },
   "backend/app/market_stream/gap_repair.py": {
     "classes": {
       "BoundedCandleBackfill": [
@@ -1880,6 +1894,13 @@
     },
     "functions": [
       "is_valid_product_id"
+    ]
+  },
+  "backend/app/market_stream/ownership.py": {
+    "classes": {},
+    "functions": [
+      "get_bot_evaluation_engine",
+      "rest_owns_new_entries"
     ]
   },
   "backend/app/market_stream/parity.py": {
