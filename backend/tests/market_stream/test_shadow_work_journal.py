@@ -170,3 +170,28 @@ async def test_real_redis_empty_account_load_atomically_prunes_stale_catalog_ent
 
     assert await journal.load_account(10) == ()
     assert await journal.pending_account_ids() == ()
+
+
+@pytest.mark.asyncio
+async def test_real_redis_usage_aggregates_accounts_pending_work_and_memory_without_scope_details(real_work_redis):
+    journal = ShadowWorkJournal(real_work_redis)
+    await journal.reserve(_work(account_id=10, bot_id=7))
+    await journal.reserve(_work(account_id=20, bot_id=7))
+
+    usage = await journal.usage(max_accounts=10)
+
+    assert usage.account_count == 2
+    assert usage.pending_work == 2
+    assert usage.memory_bytes > 0
+    assert not hasattr(usage, "account_ids")
+
+
+@pytest.mark.asyncio
+async def test_usage_fails_closed_before_unbounded_account_sampling():
+    redis = AsyncMock()
+    redis.smembers.return_value = {"10", "20"}
+
+    with pytest.raises(RuntimeError, match="account sampling capacity"):
+        await ShadowWorkJournal(redis).usage(max_accounts=1)
+
+    redis.pipeline.assert_not_called()

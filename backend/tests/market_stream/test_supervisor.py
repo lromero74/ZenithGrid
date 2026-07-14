@@ -377,6 +377,70 @@ async def test_acceptance_loop_observes_repairs_and_publishes_durable_snapshot()
 
 
 @pytest.mark.asyncio
+async def test_health_loop_publishes_shadow_evaluation_capacity_and_contains_sampling_failure():
+    redis = AsyncMock()
+    coordinator = MagicMock()
+    coordinator.telemetry = AsyncMock(side_effect=[{
+        "enabled": True,
+        "routes": 10,
+        "route_capacity": 5_000,
+        "pending": 2,
+        "pending_capacity": 5_000,
+        "durable_pending": 2,
+        "durable_accounts": 2,
+        "durable_memory_bytes": 1_024,
+        "failures": 0,
+    }, RuntimeError("redis memory unavailable")])
+    sleep = AsyncMock(side_effect=[None, asyncio.CancelledError])
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True, shadow_evaluation_enabled=True),
+        redis=redis,
+        shadow_evaluation_factory=MagicMock(),
+        sleep=sleep,
+    )
+    supervisor.shadow_evaluation_coordinator = coordinator
+    supervisor.shadow_evaluation_failures = 2
+
+    with pytest.raises(asyncio.CancelledError):
+        await supervisor._publish_health()
+
+    assert coordinator.telemetry.await_count == 2
+    assert supervisor.shadow_evaluation_telemetry_failures == 1
+    payloads = [json.loads(call.args[1]) for call in redis.set.await_args_list]
+    assert payloads[0]["shadow_evaluation"]["durable_memory_bytes"] == 1_024
+    assert payloads[0]["shadow_evaluation"]["capture_failures"] == 2
+    assert payloads[0]["shadow_evaluation"]["failures"] == 2
+    assert "shadow_evaluation_telemetry_unavailable" in payloads[1]["alerts"]
+
+
+@pytest.mark.asyncio
+async def test_health_loop_times_out_shadow_telemetry_without_suppressing_base_health():
+    async def timeout(awaitable, *, timeout):
+        assert timeout == 2.0
+        awaitable.close()
+        raise asyncio.TimeoutError
+
+    redis = AsyncMock()
+    coordinator = MagicMock()
+    coordinator.telemetry = MagicMock(return_value=AsyncMock()())
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True, shadow_evaluation_enabled=True),
+        redis=redis,
+        shadow_evaluation_factory=MagicMock(),
+        sleep=AsyncMock(side_effect=asyncio.CancelledError),
+        wait_for=timeout,
+    )
+    supervisor.shadow_evaluation_coordinator = coordinator
+
+    with pytest.raises(asyncio.CancelledError):
+        await supervisor._publish_health()
+
+    payload = json.loads(redis.set.await_args.args[1])
+    assert supervisor.shadow_evaluation_telemetry_failures == 1
+    assert "shadow_evaluation_telemetry_unavailable" in payload["alerts"]
+
+
+@pytest.mark.asyncio
 async def test_acceptance_window_reset_resets_parity_evidence_generation():
     acceptance = MagicMock()
     acceptance.observe.return_value = False

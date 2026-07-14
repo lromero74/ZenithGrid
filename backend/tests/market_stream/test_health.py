@@ -44,6 +44,62 @@ def test_health_counts_unknown_parse_failures_and_reconnects():
     assert snapshot["shards"]["2"]["reconnects"] == 1
 
 
+def test_health_snapshot_includes_bounded_shadow_evaluation_usage_and_alerts():
+    tracker = StreamHealthTracker(stale_after_seconds=10, shadow_mode=True, shadow_evaluation_enabled=True)
+    tracker.record_shadow_evaluation({
+        "enabled": True,
+        "routes": 4_500,
+        "route_capacity": 5_000,
+        "pending": 4_100,
+        "pending_capacity": 5_000,
+        "durable_pending": 4_100,
+        "durable_accounts": 2,
+        "durable_memory_bytes": 10_000,
+        "failures": 3,
+    })
+
+    snapshot = tracker.snapshot(now=BASE_TIME)
+
+    assert snapshot["shadow_evaluation"]["route_usage_pct"] == 90.0
+    assert snapshot["shadow_evaluation"]["pending_usage_pct"] == 82.0
+    assert "shadow_evaluation_capacity_high" in snapshot["alerts"]
+    assert "shadow_evaluation_failures" in snapshot["alerts"]
+
+
+def test_health_shadow_evaluation_telemetry_drops_unapproved_account_scope_details():
+    tracker = StreamHealthTracker(stale_after_seconds=10, shadow_mode=True, shadow_evaluation_enabled=True)
+    tracker.record_shadow_evaluation({
+        "enabled": True,
+        "routes": 1,
+        "route_capacity": 5_000,
+        "pending": 1,
+        "pending_capacity": 5_000,
+        "durable_pending": 1,
+        "durable_accounts": 1,
+        "durable_memory_bytes": 512,
+        "failures": 0,
+        "account_ids": [10],
+        "per_account_pending": {"10": 1},
+    })
+
+    telemetry = tracker.snapshot(now=BASE_TIME)["shadow_evaluation"]
+
+    assert "account_ids" not in telemetry
+    assert "per_account_pending" not in telemetry
+
+
+def test_enabled_shadow_evaluation_fails_closed_when_telemetry_is_unavailable():
+    tracker = StreamHealthTracker(stale_after_seconds=10, shadow_mode=True, shadow_evaluation_enabled=True)
+
+    initial = tracker.snapshot(now=BASE_TIME)
+    tracker.record_shadow_evaluation_failure()
+    failed = tracker.snapshot(now=BASE_TIME)
+
+    assert initial["shadow_evaluation"] == {"enabled": True, "available": False}
+    assert failed["shadow_evaluation"]["telemetry_failures"] == 1
+    assert "shadow_evaluation_telemetry_unavailable" in failed["alerts"]
+
+
 def test_registered_product_is_warming_until_first_event():
     tracker = StreamHealthTracker(stale_after_seconds=10, shadow_mode=True)
 

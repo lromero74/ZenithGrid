@@ -11,7 +11,13 @@ HEALTH_REDIS_KEY = "zenith:market-stream:health"
 
 
 class StreamHealthTracker:
-    def __init__(self, *, stale_after_seconds: int, shadow_mode: bool) -> None:
+    def __init__(
+        self,
+        *,
+        stale_after_seconds: int,
+        shadow_mode: bool,
+        shadow_evaluation_enabled: bool = False,
+    ) -> None:
         self.stale_after_seconds = stale_after_seconds
         self.shadow_mode = shadow_mode
         self.messages_received = 0
@@ -29,6 +35,44 @@ class StreamHealthTracker:
         self._requested_products: dict[int, set[str]] = {}
         self._confirmed_products: dict[int, set[str]] = {}
         self._last_sequence: dict[int, int] = {}
+        self._shadow_evaluation: dict[str, Any] = {
+            "enabled": shadow_evaluation_enabled,
+            "available": not shadow_evaluation_enabled,
+        }
+
+    def record_shadow_evaluation(self, telemetry: dict[str, Any]) -> None:
+        required = {
+            "enabled", "routes", "route_capacity", "pending", "pending_capacity",
+            "durable_pending", "durable_accounts", "durable_memory_bytes", "failures",
+        }
+        allowed = required | {
+            "scheduler_pending", "deferred_pending", "completed", "deduplicated",
+            "failed", "timed_out", "overflowed", "stale", "capture_failures",
+        }
+        if not isinstance(telemetry, dict) or not required.issubset(telemetry):
+            raise ValueError("shadow evaluation telemetry is incomplete")
+        if telemetry["enabled"] is not True:
+            raise ValueError("active shadow evaluation telemetry must be enabled")
+        for field in (allowed - {"enabled"}) & telemetry.keys():
+            value = telemetry[field]
+            if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+                raise ValueError("shadow evaluation telemetry counters must be non-negative integers")
+        if telemetry["route_capacity"] <= 0 or telemetry["pending_capacity"] <= 0:
+            raise ValueError("shadow evaluation telemetry capacities must be positive")
+        if telemetry["routes"] > telemetry["route_capacity"] or telemetry["pending"] > telemetry["pending_capacity"]:
+            raise ValueError("shadow evaluation telemetry exceeds configured capacity")
+        recorded = {field: telemetry[field] for field in allowed if field in telemetry}
+        recorded["available"] = True
+        recorded["telemetry_failures"] = self._shadow_evaluation.get("telemetry_failures", 0)
+        recorded["route_usage_pct"] = round((telemetry["routes"] / telemetry["route_capacity"]) * 100, 6)
+        recorded["pending_usage_pct"] = round((telemetry["pending"] / telemetry["pending_capacity"]) * 100, 6)
+        self._shadow_evaluation = recorded
+
+    def record_shadow_evaluation_failure(self) -> None:
+        if self._shadow_evaluation.get("enabled") is not True:
+            raise ValueError("shadow evaluation telemetry is not enabled")
+        self._shadow_evaluation["available"] = False
+        self._shadow_evaluation["telemetry_failures"] = self._shadow_evaluation.get("telemetry_failures", 0) + 1
 
     def register_products(self, product_ids: list[str] | tuple[str, ...]) -> None:
         self.registered_products.update(product_ids)
@@ -174,6 +218,15 @@ class StreamHealthTracker:
         alerts = []
         if intended_count and active_count != intended_count:
             alerts.append("subscription_coverage_incomplete")
+        if (
+            self._shadow_evaluation.get("route_usage_pct", 0) >= 80
+            or self._shadow_evaluation.get("pending_usage_pct", 0) >= 80
+        ):
+            alerts.append("shadow_evaluation_capacity_high")
+        if self._shadow_evaluation.get("failures", 0) > 0:
+            alerts.append("shadow_evaluation_failures")
+        if self._shadow_evaluation.get("enabled") is True and self._shadow_evaluation.get("available") is not True:
+            alerts.append("shadow_evaluation_telemetry_unavailable")
         return {
             "shadow_mode": self.shadow_mode,
             "checked_at": checked_at.isoformat(),
@@ -195,6 +248,7 @@ class StreamHealthTracker:
                 "request_coverage_pct": request_coverage_pct,
                 "coverage_pct": coverage_pct,
             },
+            "shadow_evaluation": dict(self._shadow_evaluation),
             "alerts": alerts,
         }
 
