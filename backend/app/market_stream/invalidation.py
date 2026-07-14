@@ -21,7 +21,7 @@ _BOT_FIELDS = {
     "is_active", "market_type", "exchange_type",
 }
 _ACCOUNT_FIELDS = {"is_active", "exchange", "type", "is_paper_trading"}
-_POSITION_FIELDS = {"bot_id", "account_id", "product_id", "status"}
+_POSITION_FIELDS = {"bot_id", "account_id", "product_id", "status", "strategy_config_snapshot"}
 _BOT_PRODUCT_FIELDS = {"bot_id", "product_id"}
 _RELEVANT_TABLES = {
     model.__table__.fullname

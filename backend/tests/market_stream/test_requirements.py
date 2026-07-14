@@ -1,8 +1,9 @@
 import asyncio
 from contextlib import asynccontextmanager
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, call
 
 import pytest
+from sqlalchemy.orm.attributes import flag_modified
 
 from app.market_stream.requirements import StreamRequirementLoader
 from app.market_stream.invalidation import (
@@ -10,6 +11,7 @@ from app.market_stream.invalidation import (
     StreamSubscriptionInvalidationPublisher,
 )
 from app.models import Account, Bot, Position, User
+from app.services.candle_requirements import build_bot_candle_requirements
 from app.utils.timeutil import utcnow
 
 
@@ -279,12 +281,226 @@ async def test_loader_restores_only_exact_account_open_position_pairs(db_session
         ("DELIST-USD", "ONE_MINUTE"): 100,
     }
     assert category_filter.await_args.kwargs["user_id"] == manager.id
-    requirement_builder.assert_called_once_with(bot, ["BTC-USD", "DELIST-USD"])
+    assert requirement_builder.call_args_list == [
+        call(bot, ["BTC-USD"]),
+        call(bot, ["DELIST-USD"]),
+    ]
     subscription = index.subscription_for_bot(bot.id)
     assert subscription.category_user_id == manager.id
     assert subscription.account_id == account.id
     assert subscription.open_position_product_ids == ("DELIST-USD",)
     assert all(requirement[0] != "LEAK-USD" for requirement in subscription.requirements)
+
+
+@pytest.mark.asyncio
+async def test_loader_uses_only_exact_account_frozen_position_requirements(db_session):
+    owner = User(email="stream-frozen-owner@example.com", hashed_password="x", is_active=True, created_at=utcnow())
+    outsider = User(
+        email="stream-frozen-outsider@example.com", hashed_password="x", is_active=True, created_at=utcnow(),
+    )
+    db_session.add_all([owner, outsider])
+    await db_session.flush()
+    accounts = [
+        Account(user_id=owner.id, name="Exact", type="cex", exchange="coinbase", is_active=True),
+        Account(user_id=owner.id, name="Same user foreign", type="cex", exchange="coinbase", is_active=True),
+        Account(user_id=outsider.id, name="Other user foreign", type="cex", exchange="coinbase", is_active=True),
+    ]
+    db_session.add_all(accounts)
+    await db_session.flush()
+    bot = Bot(
+        user_id=owner.id,
+        account_id=accounts[0].id,
+        name="Frozen requirements",
+        strategy_type="indicator_based",
+        strategy_config={
+            "base_order_conditions": [{"indicator": "rsi", "timeframe": "ONE_MINUTE"}],
+        },
+        product_ids=["BTC-USD"],
+        is_active=True,
+    )
+    db_session.add(bot)
+    await db_session.flush()
+    exact_position = Position(
+        bot_id=bot.id,
+        account_id=accounts[0].id,
+        user_id=owner.id,
+        product_id="ETH-USD",
+        status="open",
+        strategy_config_snapshot={
+            "take_profit_conditions": [{"indicator": "macd", "timeframe": "FOUR_HOUR"}],
+        },
+    )
+    db_session.add_all([
+        exact_position,
+        Position(
+            bot_id=bot.id,
+            account_id=accounts[1].id,
+            user_id=owner.id,
+            product_id="DOGE-USD",
+            status="open",
+            strategy_config_snapshot={
+                "take_profit_conditions": [{"indicator": "rsi", "timeframe": "ONE_DAY"}],
+            },
+        ),
+        Position(
+            bot_id=bot.id,
+            account_id=accounts[2].id,
+            user_id=outsider.id,
+            product_id="SOL-USD",
+            status="open",
+            strategy_config_snapshot={
+                "take_profit_conditions": [{"indicator": "rsi", "timeframe": "ONE_HOUR"}],
+            },
+        ),
+    ])
+    await db_session.flush()
+
+    @asynccontextmanager
+    async def session_factory():
+        yield db_session
+
+    def strict_entry_builder(entry_bot, pairs):
+        return build_bot_candle_requirements(entry_bot, pairs)
+
+    loader = StreamRequirementLoader(
+        session_factory=session_factory,
+        category_filter=AsyncMock(),
+        requirement_builder=strict_entry_builder,
+        frozen_requirement_builder=build_bot_candle_requirements,
+        stable_pair_predicate=lambda _pair: False,
+    )
+
+    index = await loader.load_subscription_index({"BTC-USD", "ETH-USD", "DOGE-USD", "SOL-USD"})
+
+    subscription = index.subscription_for_bot(bot.id)
+    assert subscription.open_position_product_ids == ("ETH-USD",)
+    assert subscription.requirements == (
+        ("BTC-USD", "ONE_MINUTE", 200),
+        ("ETH-USD", "FOUR_HOUR", 100),
+    )
+
+    redis = AsyncMock()
+    publisher = StreamSubscriptionInvalidationPublisher(redis)
+    publisher.install()
+    try:
+        exact_position.strategy_config_snapshot = {
+            "take_profit_conditions": [{"indicator": "rsi", "timeframe": "ONE_DAY"}],
+        }
+        flag_modified(exact_position, "strategy_config_snapshot")
+        await db_session.commit()
+        await asyncio.sleep(0)
+
+        redis.publish.assert_awaited_once_with(STREAM_SUBSCRIPTION_INVALIDATION_CHANNEL, "1")
+        refreshed = await loader.load_subscription_index({"BTC-USD", "ETH-USD", "DOGE-USD", "SOL-USD"})
+        assert refreshed.subscription_for_bot(bot.id).requirements == (
+            ("BTC-USD", "ONE_MINUTE", 200),
+            ("ETH-USD", "ONE_DAY", 100),
+        )
+    finally:
+        publisher.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("active", [True, False])
+async def test_active_open_pair_unions_current_entry_and_frozen_requirements(db_session, active):
+    user = User(
+        email=f"stream-open-union-{active}@example.com",
+        hashed_password="x",
+        is_active=True,
+        created_at=utcnow(),
+    )
+    db_session.add(user)
+    await db_session.flush()
+    account = Account(user_id=user.id, name="Union", type="cex", exchange="coinbase", is_active=True)
+    db_session.add(account)
+    await db_session.flush()
+    bot = Bot(
+        user_id=user.id,
+        account_id=account.id,
+        name="Union requirements",
+        strategy_type="indicator_based",
+        strategy_config={
+            "base_order_conditions": [{"indicator": "rsi", "timeframe": "ONE_MINUTE"}],
+        },
+        product_ids=["BTC-USD"],
+        is_active=active,
+    )
+    db_session.add(bot)
+    await db_session.flush()
+    db_session.add(Position(
+        bot_id=bot.id,
+        account_id=account.id,
+        user_id=user.id,
+        product_id="BTC-USD",
+        status="open",
+        strategy_config_snapshot={
+            "take_profit_conditions": [{"indicator": "macd", "timeframe": "FOUR_HOUR"}],
+        },
+    ))
+    await db_session.flush()
+
+    @asynccontextmanager
+    async def session_factory():
+        yield db_session
+
+    loader = StreamRequirementLoader(
+        session_factory=session_factory,
+        category_filter=AsyncMock(),
+        stable_pair_predicate=lambda _pair: False,
+    )
+
+    subscription = (await loader.load_subscription_index({"BTC-USD"})).subscription_for_bot(bot.id)
+
+    expected = [("BTC-USD", "FOUR_HOUR", 100)]
+    if active:
+        expected.append(("BTC-USD", "ONE_MINUTE", 200))
+    assert subscription.requirements == tuple(expected)
+
+
+@pytest.mark.asyncio
+async def test_empty_frozen_snapshot_does_not_inherit_later_bot_config(db_session):
+    user = User(email="stream-empty-frozen@example.com", hashed_password="x", is_active=True, created_at=utcnow())
+    db_session.add(user)
+    await db_session.flush()
+    account = Account(user_id=user.id, name="Empty frozen", type="cex", exchange="coinbase", is_active=True)
+    db_session.add(account)
+    await db_session.flush()
+    bot = Bot(
+        user_id=user.id,
+        account_id=account.id,
+        name="Empty frozen",
+        strategy_type="indicator_based",
+        strategy_config={
+            "base_order_conditions": [{"indicator": "rsi", "timeframe": "ONE_MINUTE"}],
+        },
+        product_ids=["BTC-USD"],
+        is_active=False,
+    )
+    db_session.add(bot)
+    await db_session.flush()
+    db_session.add(Position(
+        bot_id=bot.id,
+        account_id=account.id,
+        user_id=user.id,
+        product_id="BTC-USD",
+        status="open",
+        strategy_config_snapshot={},
+    ))
+    await db_session.flush()
+
+    @asynccontextmanager
+    async def session_factory():
+        yield db_session
+
+    loader = StreamRequirementLoader(
+        session_factory=session_factory,
+        category_filter=AsyncMock(),
+        stable_pair_predicate=lambda _pair: False,
+    )
+
+    subscription = (await loader.load_subscription_index({"BTC-USD"})).subscription_for_bot(bot.id)
+
+    assert subscription.requirements == (("BTC-USD", "FIVE_MINUTE", 100),)
 
 
 @pytest.mark.asyncio
