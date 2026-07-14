@@ -161,12 +161,14 @@ class CandleParityService:
         self._validated: set[tuple[str, str]] = set()
         self._series_order: deque[tuple[str, str]] = deque()
         self._known_series: set[tuple[str, str]] = set()
+        self._retained_series: set[tuple[str, str]] = set()
         self._quarantine_transitions: deque[tuple[str, str, bool]] = deque()
         self._evicted_series = 0
         self._dropped_series = 0
         self._capacity_exhausted = False
         self._totals: dict[ParityStatus, int] = defaultdict(int)
         self._last_comparison_at: datetime | None = None
+        self._evidence_started_at: datetime | None = None
 
     @property
     def pending_count(self) -> int:
@@ -283,8 +285,19 @@ class CandleParityService:
         self._quarantine_transitions.clear()
         return transitions
 
-    def retain_series(self, series: Iterable[tuple[str, str]]) -> None:
+    def retain_series(
+        self,
+        series: Iterable[tuple[str, str]],
+        *,
+        evidence_started_at: datetime | None = None,
+    ) -> None:
         retained = set(series)
+        if evidence_started_at is not None:
+            if evidence_started_at.tzinfo is None or evidence_started_at.utcoffset() is None:
+                raise ValueError("parity evidence start time must be timezone-aware")
+            if retained != self._retained_series or evidence_started_at != self._evidence_started_at:
+                self.reset_evidence(evidence_started_at)
+        self._retained_series = retained
         self._pending_by_series = {
             key: candidate for key, candidate in self._pending_by_series.items() if key in retained
         }
@@ -312,6 +325,26 @@ class CandleParityService:
         if len(self._known_series) < self.max_series:
             self._capacity_exhausted = False
 
+    def reset_evidence(self, started_at: datetime | None = None) -> None:
+        if started_at is not None and (started_at.tzinfo is None or started_at.utcoffset() is None):
+            raise ValueError("parity evidence start time must be timezone-aware")
+        self._evidence_started_at = started_at or datetime.now(timezone.utc)
+        self._pending_order.clear()
+        self._pending_by_series.clear()
+        self._recent_completed.clear()
+        self._completed_keys.clear()
+        self._rolling.clear()
+        self._last_status.clear()
+        self._consecutive_divergences.clear()
+        self._consecutive_matches.clear()
+        self._validated.clear()
+        self._quarantine_transitions.extend(
+            (product_id, timeframe, True)
+            for product_id, timeframe in sorted(self._retained_series)
+        )
+        self._totals.clear()
+        self._last_comparison_at = None
+
     def snapshot(self, *, now: datetime | None = None) -> dict[str, object]:
         checked_at = now or datetime.now(timezone.utc)
         series = {}
@@ -329,6 +362,10 @@ class CandleParityService:
                 "validated": key in self._validated,
             }
         return {
+            "evidence_version": 1,
+            "evidence_started_at": (
+                self._evidence_started_at.isoformat() if self._evidence_started_at else None
+            ),
             "checked_at": checked_at.isoformat(),
             "last_comparison_at": self._last_comparison_at.isoformat() if self._last_comparison_at else None,
             "pending_count": len(self._pending_by_series),
@@ -337,6 +374,9 @@ class CandleParityService:
             "evicted_series": self._evicted_series,
             "dropped_series": self._dropped_series,
             "capacity_exhausted": self._capacity_exhausted,
+            "required_series_count": len(self._retained_series),
+            "validated_series_count": len(self._validated & self._retained_series),
+            "required_series": [f"{product_id}|{timeframe}" for product_id, timeframe in sorted(self._retained_series)],
             "totals": {status.value: self._totals[status] for status in ParityStatus},
             "series": series,
         }
@@ -347,16 +387,51 @@ class CandleParityService:
         payload = json.dumps(self.snapshot(), separators=(",", ":"))
         await redis.set(PARITY_REDIS_KEY, payload, ex=ttl_seconds)
 
-    async def restore_snapshot(self, redis: object) -> int:
+    async def restore_snapshot(self, redis: object, *, now: datetime | None = None) -> int:
+        checked_at = now or datetime.now(timezone.utc)
+        if checked_at.tzinfo is None or checked_at.utcoffset() is None:
+            raise ValueError("parity restore time must be timezone-aware")
         payload = await redis.get(PARITY_REDIS_KEY)
         if not payload:
             return 0
         data = json.loads(payload)
+        required_series = [f"{product_id}|{timeframe}" for product_id, timeframe in sorted(self._retained_series)]
+        evidence_started_at = _parse_aware_timestamp(data.get("evidence_started_at"))
+        last_comparison_at = _parse_aware_timestamp(data.get("last_comparison_at"))
+        totals = data.get("totals")
+        evidence_matches = (
+            self._evidence_started_at is not None
+            and data.get("evidence_version") == 1
+            and not isinstance(data.get("evidence_version"), bool)
+            and evidence_started_at == self._evidence_started_at
+            and evidence_started_at <= checked_at
+            and last_comparison_at is not None
+            and evidence_started_at <= last_comparison_at <= checked_at
+            and data.get("required_series") == required_series
+            and _valid_evidence_series(
+                data.get("series"),
+                required_series,
+                divergence_threshold=self.divergence_threshold,
+                recovery_threshold=self.recovery_threshold,
+            )
+            and isinstance(totals, dict)
+            and set(totals) == {status.value for status in ParityStatus}
+            and all(
+                isinstance(totals[status.value], int)
+                and not isinstance(totals[status.value], bool)
+                and totals[status.value] >= 0
+                for status in ParityStatus
+            )
+        )
+        if self._retained_series and not evidence_matches:
+            return 0
         restored = 0
         for serialized_key, state in data.get("series", {}).items():
             if not isinstance(serialized_key, str) or "|" not in serialized_key or not isinstance(state, dict):
                 continue
             product_id, timeframe = serialized_key.rsplit("|", 1)
+            if self._retained_series and (product_id, timeframe) not in self._retained_series:
+                continue
             if not product_id or timeframe not in TIMEFRAME_MAP or not self._ensure_series((product_id, timeframe)):
                 continue
             key = (product_id, timeframe)
@@ -369,10 +444,17 @@ class CandleParityService:
             if state.get("quarantined") is True:
                 self._quarantined.add(key)
                 self._quarantine_transitions.append((product_id, timeframe, True))
-            elif state.get("validated") is True or self._consecutive_matches[key] >= self.recovery_threshold:
+            elif (
+                not self._retained_series or evidence_matches
+            ) and (state.get("validated") is True or self._consecutive_matches[key] >= self.recovery_threshold):
                 self._validated.add(key)
                 self._quarantine_transitions.append((product_id, timeframe, False))
             restored += 1
+        if evidence_matches:
+            self._totals = defaultdict(int, {
+                status: totals[status.value] for status in ParityStatus
+            })
+            self._last_comparison_at = last_comparison_at
         return restored
 
     async def _load_reference(self, candle: ClosedCandle) -> ClosedCandle | None:
@@ -388,6 +470,8 @@ class CandleParityService:
 
     def _record_result(self, result: ParityResult) -> bool:
         key = (result.product_id, result.timeframe)
+        if self._retained_series and key not in self._retained_series:
+            return False
         self._totals[result.status] += 1
         if not self._ensure_series(key):
             return False
@@ -474,3 +558,76 @@ class CandleParityService:
     @staticmethod
     def _candle_key(candle: ClosedCandle) -> tuple[str, str, int]:
         return candle.product_id, candle.timeframe, candle.start
+
+
+def _parse_aware_timestamp(value: object) -> datetime | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        return None
+    return parsed
+
+
+def _valid_evidence_series(
+    raw_series: object,
+    required_series: list[str],
+    *,
+    divergence_threshold: int,
+    recovery_threshold: int,
+) -> bool:
+    if not isinstance(raw_series, dict) or set(raw_series) != set(required_series):
+        return False
+    for key in required_series:
+        state = raw_series.get(key)
+        if not isinstance(state, dict):
+            return False
+        divergences = state.get("consecutive_divergences")
+        matches = state.get("consecutive_matches")
+        if (
+            not isinstance(divergences, int)
+            or isinstance(divergences, bool)
+            or divergences < 0
+            or not isinstance(matches, int)
+            or isinstance(matches, bool)
+            or matches < 0
+            or not isinstance(state.get("quarantined"), bool)
+            or not isinstance(state.get("validated"), bool)
+        ):
+            return False
+        try:
+            last_status = ParityStatus(state.get("last_status"))
+        except (TypeError, ValueError):
+            return False
+        quarantined = state["quarantined"]
+        validated = state["validated"]
+        if quarantined and validated:
+            return False
+        validated_latch = (
+            divergences == 0 and matches >= recovery_threshold
+        ) or (
+            matches == 0 and 0 < divergences < divergence_threshold
+        )
+        quarantined_latch = (
+            matches == 0 and divergences >= divergence_threshold
+        ) or (
+            divergences == 0 and 0 < matches < recovery_threshold
+        )
+        if validated and not validated_latch:
+            return False
+        if quarantined and not quarantined_latch:
+            return False
+        if not validated and not quarantined and (
+            matches >= recovery_threshold or divergences >= divergence_threshold
+        ):
+            return False
+        if last_status is ParityStatus.MATCH and (matches == 0 or divergences != 0):
+            return False
+        if last_status in {ParityStatus.MISSING, ParityStatus.DIVERGED} and (
+            divergences == 0 or matches != 0
+        ):
+            return False
+    return True

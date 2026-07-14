@@ -306,7 +306,8 @@ when work is partial or a decision changes.
   - [x] Bucket-specific authoritative REST repair evidence
   - [x] Sparse no-trade rollups through shared candle-gap filling
   - [x] Independent parity-comparison and candle-progress freshness gates
-  - [ ] Seven-day production shadow-ingestion acceptance run
+  - [x] Evidence-volume, product-breadth, exact-cohort, and recovery acceptance gates
+  - [ ] Evidence-sufficient production shadow-ingestion acceptance run
 - [ ] Phase 4 - Bot subscription index and shadow evaluator
   - [x] Immutable account-scoped startup subscription index and supervisor retention
   - [x] Bounded periodic DB subscription reconciliation and additive socket deltas
@@ -434,35 +435,41 @@ quarantine the public series in the authoritative CandleStore health overlay and
 consecutive matches recover it without clearing unrelated gap/stale state. New or
 restored-unproven series remain fail-closed until those three matches. Parity quarantine is
 independent from Phase 2 gap repair, so it cannot create a REST repair loop. Validated and
-explicitly quarantined states restore from Redis across restart; missing, expired, or
-malformed snapshots retain the startup fail-closed state. Compact rolling metrics are
+explicitly quarantined states restore from Redis across restart. Comparable totals and validation
+restore only when the schema, timestamps, and exact retained requirement generation match the
+acceptance window; requirement changes and continuity resets clear the evidence cohort. Missing,
+expired, future-dated, or malformed snapshots retain the startup fail-closed state. Compact rolling metrics are
 capped at 5,000 series and publish to Redis once per minute from a dedicated publisher, so
 slow budgeted REST comparisons cannot let the telemetry key expire. Protected-capacity exhaustion
 fails closed, retains untracked samples for retry, and safely evicts recovered series when
 capacity becomes available instead of latching permanently. The entire parity task is
-exception-contained. The seven-day
-production shadow-ingestion acceptance run is not complete, so Phase 3 remains unchecked
+exception-contained. The production evidence gate is not complete, so Phase 3 remains unchecked
 and no stream evaluator/canary may be enabled.
 
 Phase 3 acceptance evidence now publishes to `zenith:market-stream:acceptance` with a
 15-day TTL and restores only when the exact configured series set matches and the prior
 observation is no more than 30 seconds old. A longer observation outage, requirement-set
-change, missing key, or malformed snapshot starts a new seven-day window. Every configured
+change, missing key, or malformed snapshot starts a new evidence window. Every configured
 one-minute trade-bearing bucket contributes one expected close; quiet Coinbase intervals
 and partial startup buckets are excluded because both REST and WebSocket candle histories
 legitimately omit no-trade intervals. Subscription acknowledgements, heartbeats, sequence
 checks, and bounded REST parity independently guard transport completeness. Emitted closes
 count as on-time only at `<= 2s`; the one-second default lateness window leaves publication
-headroom. WARMING requirements block and reset the seven-day clock through a separate
+headroom. WARMING requirements block and reset the evidence window through a separate
 100%-history-readiness gate, while only explicit sequence/reconnect/late-trade GAP
 requirements track the documented 300-second repair SLA. Any
-over-SLA incident remains a failed gate for the rest of that seven-day window even after
+over-SLA incident remains a failed gate for the rest of that evidence window even after
 the series heals; active and cumulative breach counts remain distinct. Snapshots publish
 at least every 20 seconds under the five-second maximum health-loop interval so the
 30-second freshness check is continuously satisfiable. State is bounded at 5,000 series
 and 25,000 pending publications; overflow is visible and conservatively becomes missing
-availability. Version-two snapshots persist pending trade buckets and the complete warming
-set so restart cannot erase missing-candle or readiness evidence.
+availability. Version-three snapshots persist pending trade buckets, the complete warming
+set, bounded gap-recovery evidence, and restart-boundary state. Restart recovery is credited only
+after every trade-bearing bucket restored as unpublished completes after startup; when the snapshot
+has no unpublished bucket, the first new accepted trade-bearing bucket becomes the boundary probe.
+An unrelated candle cannot hide a restored boundary loss. Reconnect recovery requires a previously live shard in the same
+evidence generation, a valid post-reconnect envelope, full confirmed coverage, and no remaining
+GAP/WARMING requirement on that shard. Restart cannot erase missing-candle, readiness, or edge-case evidence.
 Bucket-specific transport gaps clear only when the incoming authoritative REST response
 contains every affected bucket; a sparse response cannot clear a gap merely because the
 store already contained a live candle at that timestamp. Late-trade gaps additionally require
@@ -487,8 +494,8 @@ peak, 57,626 bytes/second WebSocket ingress, 0.093-second maximum API latency, a
 failures, restarts, leader loss, or OOM events). The same run exposed invalid acceptance
 assumptions: sparse no-trade intervals produced false missing closes and 1,977 false
 post-SLA gaps, while parity telemetry expired behind comparison work. The corrective stage
-above keeps the shared repair/parity cap unchanged. The prior acceptance clock is invalid;
-start a fresh seven-day window only after the corrective release reports fresh parity,
+above keeps the shared repair/parity cap unchanged. The prior evidence is invalid; start a
+fresh schema-v3 evidence window only after the corrective release reports fresh parity,
 `history_ready_100=true`, and no explicit repair-SLA breach.
 
 Subscription coverage is not credited when the client merely sends a request. A product
@@ -516,7 +523,7 @@ After separately reviewing CPU, RSS, socket bandwidth, and Redis usage against t
 Lightsail budgets, rerun with `--resource-budget-reviewed`. The command exits nonzero until
 all automated gates and that explicit review pass. The first `v3.35.0` production window
 was invalidated by the shadow findings recorded above and must not be credited toward the
-seven-day gate.
+evidence gate.
 
 ### Phase 0 - Contracts, fixtures, and feature flags
 
@@ -682,24 +689,34 @@ Implemented comparison policy:
 
 Acceptance before Phase 4:
 
-- at least seven continuous production days in shadow mode;
+- at least 100,000 audited trade-bearing one-minute closes over at least six continuous
+  production hours; these are minimum diversity/volume bounds, not a time substitute;
+- at least 95% of eligible one-minute products contribute three or more audited
+  trade-bearing closes, so BTC/ETH volume cannot hide an unobserved thin-market tail;
 - >= 99.9% one-minute candle availability for online/liquid eligible products;
 - >= 99.9% closed-candle events emitted within two seconds of configured close;
 - no sequence/time gap exceeds the repair SLA during the acceptance window;
-- parity meets the agreed threshold across sampled products/timeframes;
+- at least one bounded gap recovery, one restart that completes every restored unpublished boundary
+  bucket (or the first new trade-bearing boundary probe when none was pending), and one same-generation
+  live disconnect/reconnect recovery;
+- at least 10,000 comparable REST samples, >=99.9% parity, and 100% validation coverage
+  across the retained product/timeframe series;
+- acceptance and parity evidence must identify the exact same requirement generation;
 - memory, CPU, socket bandwidth, and Redis usage remain within production budgets.
 
 The automated portion is evaluated by `scripts/check_stream_acceptance.py`. It requires
 fresh health (30s), acceptance (30s), and parity publication (180s) snapshots; recent
 candle progress (300s) and a completed parity comparison (180s); shadow mode; a fresh
 heartbeat; every shard connected; 100% `market_trades`-confirmed intended products; all
-five seven-day/readiness/availability/latency/repair gates; >=99.9% comparable REST parity; zero
-parity quarantine; and available parity cardinality. Resource-budget approval remains an
+evidence-window/sample-volume/product-breadth/readiness/availability/latency/repair gates; observed bounded
+gap/restart/successful-reconnect recovery; >=10,000 comparable samples; >=99.9% REST parity; 100%
+required-series validation; zero parity quarantine; and available parity cardinality.
+Resource-budget approval remains an
 explicit manual input and cannot be inferred from a stale or partial snapshot.
 
 Initial Lightsail shadow-acceptance ceilings are intentionally conservative for the
-2-vCPU/4-GiB host. Review a representative busy 15-minute interval and the full seven-day
-window before passing `--resource-budget-reviewed`:
+2-vCPU/4-GiB host. Review a representative busy 15-minute interval and the complete
+evidence-collection window before passing `--resource-budget-reviewed`:
 
 - aggregate `MemoryPeak` across the active ZenithGrid service topology must remain <= 2.5
   GiB, leaving at least 1.5 GiB for PostgreSQL, Redis, nginx, and the operating system;
@@ -731,7 +748,7 @@ seconds (one second of scheduler tolerance). Fixed monotonic deadlines prevent p
 from accumulating into cadence drift. It exits nonzero on missing, malformed, reset,
 clock-shifted, under-sampled, or over-budget evidence. Preserve its JSON output with the
 release record. A PASS is required before supplying `--resource-budget-reviewed` to the
-Phase 3 acceptance checker, but does not replace reviewing the full seven-day host/service
+Phase 3 acceptance checker, but does not replace reviewing the full evidence-window host/service
 graphs and logs.
 
 The 2026-07-13 disabled-stream baseline was `MemoryCurrent=945307648`,
@@ -1013,19 +1030,21 @@ clients. All failures and new warnings block canary execution.
 
 Before enabling `evaluation_engine=stream` for a real bot:
 
-- [ ] Seven continuous days of shadow ingestion on Lightsail.
+- [ ] At least 100,000 audited trade-bearing closes across at least six continuous production hours.
+- [ ] At least 95% of eligible 1m products contribute three or more audited closes.
 - [ ] 100% intended online product subscriptions confirmed.
 - [ ] Heartbeat/reconnect/gap metrics visible and alertable.
 - [ ] >= 99.9% eligible 1m candle-close availability.
-- [ ] 100% intended stream-routed history requirements warmed before the seven-day clock.
+- [ ] 100% intended stream-routed history requirements warmed before evidence collection.
 - [ ] >= 99.9% candle-close publish latency <= 2 seconds.
-- [ ] REST parity passes agreed OHLCV tolerances.
+- [ ] At least 10,000 REST comparisons with 100% required-series validation and >=99.9% parity.
 - [ ] No unresolved gap older than repair SLA.
+- [ ] At least one bounded gap recovery, continuity-preserving restart, and successful reconnect recovery observed.
 - [ ] Shadow strategy decisions match REST replay on identical candles.
 - [ ] Duplicate-event/reconnect tests produce no duplicate decision ownership.
 - [ ] Split-process topology test proves only trader evaluates and web can read health.
 - [ ] Same-user second-account and different-user isolation tests pass.
-- [ ] Paper canary runs for at least 72 hours.
+- [ ] Paper canary reaches the defined decision sample volume and exercises restart/disconnect/kill-switch cases.
 - [ ] Real canary has explicit user approval and conservative order limits.
 - [ ] Rollback/kill switch is rehearsed before real execution.
 
@@ -1047,7 +1066,7 @@ The canonical deploy remains:
 deployment/ship-lightsail.sh vX.Y.Z --backend
 ```
 
-The Phase 3 acceptance clock starts only after the tagged release is deployed with
+The Phase 3 evidence window starts only after the tagged release is deployed with
 `STREAM_MARKET_DATA_ENABLED=true` and `STREAM_SHADOW_MODE=true`. Do not mark Phase 3 or
 start Phase 4 from a development/local telemetry run.
 

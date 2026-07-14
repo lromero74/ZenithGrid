@@ -10,6 +10,7 @@ from app.market_stream.config import StreamMarketDataConfig
 from app.market_stream.gap_repair import RequirementBackfillResult
 from app.market_stream.invalidation import STREAM_SUBSCRIPTION_INVALIDATION_CHANNEL
 from app.market_stream.models import ProductStatusEvent
+from app.market_stream.coinbase_protocol import parse_coinbase_message
 from app.market_stream.supervisor import CoinbaseStreamSupervisor
 from app.market_stream.subscriptions import BotStreamSubscription, StreamSubscriptionIndex
 
@@ -39,6 +40,14 @@ class BlockingSocket:
 class ClosingSocket(BlockingSocket):
     async def __anext__(self):
         raise StopAsyncIteration
+
+
+class FiniteMessageSocket(BlockingSocket):
+    async def __anext__(self):
+        try:
+            return next(self.messages)
+        except StopIteration:
+            raise StopAsyncIteration
 
 
 class SocketContext:
@@ -249,6 +258,8 @@ async def test_supervisor_enqueues_every_published_candle_for_shared_parity_serv
     acceptance = MagicMock()
     acceptance.restore_snapshot = AsyncMock(return_value=False)
     acceptance.publish = AsyncMock()
+    evidence_started_at = datetime(2026, 7, 12, 12, 0, tzinfo=timezone.utc)
+    acceptance.window_started_at = evidence_started_at
     supervisor = CoinbaseStreamSupervisor(
         StreamMarketDataConfig(enabled=True, subscribe_delay_seconds=0.125),
         redis=AsyncMock(),
@@ -273,6 +284,7 @@ async def test_supervisor_enqueues_every_published_candle_for_shared_parity_serv
     acceptance.record_candles.assert_called_once()
     assert acceptance.record_candles.call_args.args == (published,)
     assert "published_at" in acceptance.record_candles.call_args.kwargs
+    assert parity.retain_series.call_args.kwargs["evidence_started_at"] == evidence_started_at
 
 
 @pytest.mark.asyncio
@@ -301,6 +313,31 @@ async def test_acceptance_loop_observes_repairs_and_publishes_durable_snapshot()
     assert acceptance.observe.call_args.kwargs["warming_series"] == set()
     assert acceptance.publish.await_count == 2
     assert acceptance.publish.await_args.kwargs["ttl_seconds"] == 1_296_000
+
+
+@pytest.mark.asyncio
+async def test_acceptance_window_reset_resets_parity_evidence_generation():
+    acceptance = MagicMock()
+    acceptance.observe.return_value = False
+    acceptance.publish = AsyncMock()
+    parity = MagicMock()
+    pipeline = MagicMock()
+    pipeline.get_gap_requirements.return_value = {}
+    pipeline.get_warming_requirements.return_value = {("BTC-USD", "ONE_MINUTE"): 100}
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True),
+        redis=AsyncMock(),
+        candle_pipeline=pipeline,
+        acceptance_tracker=acceptance,
+        parity_service=parity,
+        sleep=AsyncMock(side_effect=asyncio.CancelledError),
+    )
+    supervisor._requirements = {("BTC-USD", "ONE_MINUTE"): 100}
+
+    with pytest.raises(asyncio.CancelledError):
+        await supervisor._publish_health()
+
+    parity.reset_evidence.assert_called_once()
 
 
 @pytest.mark.asyncio
@@ -1532,13 +1569,14 @@ async def test_start_rejects_subscription_plan_over_five_seconds():
 
 @pytest.mark.asyncio
 async def test_shard_reconnects_with_bounded_backoff_after_connection_failure():
-    socket = BlockingSocket([])
+    socket = BlockingSocket([(FIXTURE_DIR / "subscriptions.json").read_text()])
     contexts = iter([FailingSocketContext(), SocketContext(socket)])
     delays = []
 
     async def record_sleep(delay):
         delays.append(delay)
 
+    acceptance = MagicMock()
     supervisor = CoinbaseStreamSupervisor(
         StreamMarketDataConfig(enabled=True, subscribe_delay_seconds=0.125, reconnect_max_seconds=5),
         redis=AsyncMock(),
@@ -1546,12 +1584,16 @@ async def test_shard_reconnects_with_bounded_backoff_after_connection_failure():
         connect=lambda _endpoint: next(contexts),
         sleep=record_sleep,
         jitter=lambda _low, _high: 1.0,
+        acceptance_tracker=acceptance,
     )
+    acceptance.window_started_at = datetime(2026, 7, 13, tzinfo=timezone.utc)
     task = asyncio.create_task(supervisor._run_shard(0, ("BTC-USD",)))
     for _ in range(100):
-        if socket.sent:
+        if supervisor._active_websockets:
             break
         await asyncio.sleep(0.01)
+    assert supervisor._pending_reconnect_recoveries == set()
+    acceptance.record_reconnect_recovery.assert_not_called()
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
@@ -1560,6 +1602,32 @@ async def test_shard_reconnects_with_bounded_backoff_after_connection_failure():
     assert max(delays) <= 5
     assert supervisor.health.snapshot()["reconnects"] == 1
     assert socket.closed is True
+
+
+@pytest.mark.asyncio
+async def test_reconnect_recovery_requires_prior_live_connection_in_same_generation():
+    first = FiniteMessageSocket([(FIXTURE_DIR / "subscriptions.json").read_text()])
+    second = BlockingSocket([(FIXTURE_DIR / "subscriptions.json").read_text()])
+    contexts = iter([SocketContext(first), SocketContext(second)])
+    acceptance = MagicMock()
+    acceptance.window_started_at = datetime(2026, 7, 13, tzinfo=timezone.utc)
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True, subscribe_delay_seconds=0.125),
+        redis=AsyncMock(),
+        connect=lambda _endpoint: next(contexts),
+        sleep=AsyncMock(),
+        acceptance_tracker=acceptance,
+    )
+    task = asyncio.create_task(supervisor._run_shard(0, ("BTC-USD",)))
+    for _ in range(100):
+        if supervisor._pending_reconnect_recoveries:
+            break
+        await asyncio.sleep(0.01)
+
+    assert supervisor._pending_reconnect_recoveries == {0}
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
 
 
 @pytest.mark.asyncio
@@ -1572,6 +1640,7 @@ async def test_short_lived_connections_back_off_exponentially_until_valid_messag
             if len(backoffs) == 3:
                 raise asyncio.CancelledError
 
+    acceptance = MagicMock()
     supervisor = CoinbaseStreamSupervisor(
         StreamMarketDataConfig(enabled=True, subscribe_delay_seconds=0.125, reconnect_max_seconds=5),
         redis=AsyncMock(),
@@ -1579,12 +1648,52 @@ async def test_short_lived_connections_back_off_exponentially_until_valid_messag
         connect=lambda _endpoint: SocketContext(ClosingSocket([])),
         sleep=record_sleep,
         jitter=lambda _low, _high: 1.0,
+        acceptance_tracker=acceptance,
     )
 
     with pytest.raises(asyncio.CancelledError):
         await supervisor._run_shard(0, ("BTC-USD",))
 
     assert backoffs == [1.0, 2.0, 4.0]
+    acceptance.record_reconnect_recovery.assert_not_called()
+
+
+def test_reconnect_recovery_waits_for_its_shard_requirements_and_live_coverage():
+    acceptance = MagicMock()
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True, connection_shards=3),
+        redis=AsyncMock(),
+        acceptance_tracker=acceptance,
+    )
+    supervisor._requirements = {
+        ("BTC-USD", "ONE_MINUTE"): 100,
+        ("ETH-USD", "ONE_MINUTE"): 100,
+    }
+    supervisor._shard_products[0].add("BTC-USD")
+    supervisor._shard_products[1].add("ETH-USD")
+    supervisor._shard_products[2].add("STALE-USD")
+    supervisor._active_websockets[0] = MagicMock()
+    supervisor._active_websockets[1] = MagicMock()
+    supervisor._active_websockets[2] = MagicMock()
+    supervisor._pending_reconnect_recoveries = {0, 1, 2}
+    supervisor.health.register_products(("BTC-USD", "ETH-USD"))
+    subscription_message = parse_coinbase_message((FIXTURE_DIR / "subscriptions.json").read_text())
+    for shard_id, product_id in enumerate(("BTC-USD", "ETH-USD")):
+        supervisor.health.record_connected(shard_id, 1)
+        supervisor.health.record_subscription_requested(shard_id, (product_id,))
+        supervisor.health.record_message(
+            subscription_message,
+            received_at=datetime.now(timezone.utc),
+            shard_id=shard_id,
+        )
+
+    supervisor._record_recovered_reconnects({("BTC-USD", "ONE_MINUTE")}, set())
+
+    assert supervisor._pending_reconnect_recoveries == {0, 2}
+    acceptance.record_reconnect_recovery.assert_called_once_with()
+    supervisor._record_recovered_reconnects(set(), set())
+    assert acceptance.record_reconnect_recovery.call_count == 2
+    assert supervisor._pending_reconnect_recoveries == {2}
 
 
 @pytest.mark.asyncio

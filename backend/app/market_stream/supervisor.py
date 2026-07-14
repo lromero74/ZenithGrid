@@ -75,6 +75,8 @@ class CoinbaseStreamSupervisor:
         self._repair_not_before: dict[tuple[str, str], float] = {}
         self._parity_ticks = 0
         self._acceptance_ticks = 0
+        self._pending_reconnect_recoveries: set[int] = set()
+        self._live_shard_generations: dict[int, datetime] = {}
         self._eligible_products: tuple[str, ...] = ()
         self._desired_eligible_products: tuple[str, ...] = ()
         self._product_universe: tuple[str, ...] = ()
@@ -120,16 +122,42 @@ class CoinbaseStreamSupervisor:
             self._requirements = self.candle_pipeline.configure_requirements(requirements)
             required_products = {product_id for product_id, _timeframe in self._requirements}
             products = tuple(product_id for product_id in products if product_id in required_products)
+        acceptance_started_at = datetime.now(timezone.utc)
+        if self.acceptance_tracker is not None:
+            if self._requirements:
+                try:
+                    await self.acceptance_tracker.restore_snapshot(
+                        self.redis,
+                        self._requirements,
+                        now=acceptance_started_at,
+                    )
+                except Exception as exc:
+                    logger.warning("Streaming acceptance snapshot restore failed; starting a new window: %s", exc)
+                    self.acceptance_tracker.configure_series(
+                        self._requirements,
+                        started_at=acceptance_started_at,
+                    )
+            else:
+                self.acceptance_tracker.clear_series()
         if self.parity_service is not None:
+            evidence_started_at = (
+                self.acceptance_tracker.window_started_at
+                if self.acceptance_tracker is not None
+                and isinstance(self.acceptance_tracker.window_started_at, datetime)
+                else acceptance_started_at
+            )
+            self.parity_service.retain_series(
+                self._requirements,
+                evidence_started_at=evidence_started_at,
+            )
             transitions = tuple(
                 (product_id, timeframe, True)
                 for product_id, timeframe in self._requirements
             )
             try:
-                await self.parity_service.restore_snapshot(self.redis)
+                await self.parity_service.restore_snapshot(self.redis, now=acceptance_started_at)
             except Exception as exc:
                 logger.warning("Streaming candle parity snapshot restore failed; retaining fail-closed state: %s", exc)
-            self.parity_service.retain_series(self._requirements)
             transitions += self.parity_service.drain_quarantine_transitions()
             if self.parity_service.capacity_exhausted is True:
                 transitions += tuple(
@@ -157,23 +185,6 @@ class CoinbaseStreamSupervisor:
                 self.candle_pipeline.get_repair_requirements(now=started_at),
                 checked_at=started_at,
             )
-        if self.acceptance_tracker is not None:
-            acceptance_started_at = datetime.now(timezone.utc)
-            if self._requirements:
-                try:
-                    await self.acceptance_tracker.restore_snapshot(
-                        self.redis,
-                        self._requirements,
-                        now=acceptance_started_at,
-                    )
-                except Exception as exc:
-                    logger.warning("Streaming acceptance snapshot restore failed; starting a new window: %s", exc)
-                    self.acceptance_tracker.configure_series(
-                        self._requirements,
-                        started_at=acceptance_started_at,
-                    )
-            else:
-                self.acceptance_tracker.clear_series()
         shards = shard_products(products, self.config.connection_shards) if products else ()
         for shard_id, shard in enumerate(shards):
             self._shard_products[shard_id].update(shard)
@@ -387,8 +398,14 @@ class CoinbaseStreamSupervisor:
                         for product_id, timeframe in requirements
                         if (product_id, timeframe) not in self._requirements
                     )
+                    generation_started_at = datetime.now(timezone.utc)
+                    self._pending_reconnect_recoveries.clear()
+                    self._live_shard_generations.clear()
                     if self.parity_service is not None:
-                        self.parity_service.retain_series(requirements)
+                        self.parity_service.retain_series(
+                            requirements,
+                            evidence_started_at=generation_started_at,
+                        )
                         if added_series:
                             await self.candle_pipeline.apply_parity_quarantine(added_series)
                     if added_products:
@@ -400,7 +417,7 @@ class CoinbaseStreamSupervisor:
                         if requirements:
                             self.acceptance_tracker.configure_series(
                                 requirements,
-                                started_at=datetime.now(timezone.utc),
+                                started_at=generation_started_at,
                             )
                         else:
                             self.acceptance_tracker.clear_series()
@@ -663,6 +680,18 @@ class CoinbaseStreamSupervisor:
                         if self.acceptance_tracker is not None and acceptance_active and published:
                             self.acceptance_tracker.record_candles(published, published_at=received_at)
                         if not message.unknown:
+                            generation = (
+                                self.acceptance_tracker.window_started_at
+                                if self.acceptance_tracker is not None
+                                else None
+                            )
+                            if isinstance(generation, datetime):
+                                if (
+                                    reconnect_attempt > 0
+                                    and self._live_shard_generations.get(shard_id) == generation
+                                ):
+                                    self._pending_reconnect_recoveries.add(shard_id)
+                                self._live_shard_generations[shard_id] = generation
                             reconnect_attempt = 0
             except asyncio.CancelledError:
                 raise
@@ -670,6 +699,7 @@ class CoinbaseStreamSupervisor:
                 logger.warning("Coinbase stream shard %s disconnected: %s", shard_id, exc)
             finally:
                 self.health.record_disconnected(shard_id)
+                self._pending_reconnect_recoveries.discard(shard_id)
                 async with self._shard_locks[shard_id]:
                     self._active_websockets.pop(shard_id, None)
                     self._socket_products[shard_id].clear()
@@ -705,11 +735,18 @@ class CoinbaseStreamSupervisor:
                     if self.requirement_loader is None or self._requirements:
                         degraded = set(self.candle_pipeline.get_gap_requirements())
                         warming = set(self.candle_pipeline.get_warming_requirements())
-                        self.acceptance_tracker.observe(
+                        continuous = self.acceptance_tracker.observe(
                             degraded_series=degraded,
                             warming_series=warming,
                             now=checked_at,
                         )
+                        if not continuous and self.parity_service is not None:
+                            self.parity_service.reset_evidence(checked_at)
+                        if not continuous:
+                            self._pending_reconnect_recoveries.clear()
+                            self._live_shard_generations.clear()
+                        if continuous:
+                            self._record_recovered_reconnects(degraded, warming)
                     if self._acceptance_ticks % 4 == 0:
                         await self.acceptance_tracker.publish(
                             self.redis,
@@ -728,3 +765,30 @@ class CoinbaseStreamSupervisor:
             except Exception as exc:
                 logger.warning("Coinbase stream health publish failed: %s", exc)
             await self.sleep(interval)
+
+    def _record_recovered_reconnects(
+        self,
+        degraded: set[tuple[str, str]],
+        warming: set[tuple[str, str]],
+    ) -> None:
+        if not self._pending_reconnect_recoveries or self.acceptance_tracker is None:
+            return
+        coverage = self.health.snapshot().get("subscription", {}).get("coverage_pct")
+        if coverage != 100.0:
+            return
+        unavailable = degraded | warming
+        recovered_shards = []
+        for shard_id in sorted(self._pending_reconnect_recoveries):
+            shard_requirements = {
+                key for key in self._requirements
+                if key[0] in self._shard_products[shard_id]
+            }
+            if (
+                shard_requirements
+                and shard_id in self._active_websockets
+                and not (shard_requirements & unavailable)
+            ):
+                recovered_shards.append(shard_id)
+        for shard_id in recovered_shards:
+            self._pending_reconnect_recoveries.discard(shard_id)
+            self.acceptance_tracker.record_reconnect_recovery()
