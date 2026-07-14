@@ -345,6 +345,14 @@ pairs, and max-merges public `(product, timeframe)` lookbacks across bots and ac
 REST monitor and stream loader share one authoritative requirement service, so batch and
 indicator warm-up sizes cannot drift.
 
+The `v3.36.0` production activation exposed a redis-py 8.0.0 behavior where blocking
+`pubsub.listen()` inherited a five-second response deadline and treated an idle invalidation
+channel as a connection failure. `v3.36.1` changes that listener to one-second
+`get_message()` polls: idle periods remain connected, real Redis errors still retry, and the
+60-second authoritative subscription reconciliation remains the fail-safe. Production
+acceptance evidence must start after the `v3.36.1` restart so this correction is included in
+the continuous evidence cohort.
+
 Phase 4 now also has an unwired Redis state foundation for shadow evaluation. It keeps one
 route hash plus one expiry index per exact `account_id`, caps each account at 5,000 routes,
 uses Redis server time for 30-second fencing leases, resumes an ambiguous claim retry only
