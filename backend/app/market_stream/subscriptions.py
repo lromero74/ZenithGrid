@@ -1,5 +1,7 @@
 """Immutable account-scoped routing for shadow candle evaluation."""
 
+import hashlib
+import json
 from dataclasses import dataclass
 from typing import Iterable
 
@@ -8,6 +10,21 @@ from app.utils.candle_utils import TIMEFRAME_MAP
 
 
 DEFAULT_MAX_SHADOW_ROUTES = 5_000
+
+
+def subscription_fingerprint(subscription: "BotStreamSubscription") -> str:
+    if not isinstance(subscription, BotStreamSubscription):
+        raise ValueError("stream subscription fingerprint requires a subscription")
+    payload = {
+        "account_id": subscription.account_id,
+        "bot_id": subscription.bot_id,
+        "category_user_id": subscription.category_user_id,
+        "open_position_product_ids": sorted(subscription.open_position_product_ids),
+        "requirements": sorted(subscription.requirements),
+        "strategy_type": subscription.strategy_type,
+    }
+    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
 
 @dataclass(frozen=True)

@@ -633,6 +633,7 @@ async def test_scheduler_stop_returns_exact_queued_and_inflight_work_for_replay(
     await handler_started.wait()
 
     drained = await scheduler.stop()
+    await asyncio.wait_for(scheduler.join(), timeout=0.1)
 
     assert set(drained) == set(works)
     assert scheduler.pending_work == 0
@@ -826,6 +827,56 @@ async def test_scheduler_uses_durable_state_to_deduplicate_replay_after_completi
     assert replay.accepted == 1
     assert handler.await_count == 1
     assert scheduler.deduplicated_work == 1
+
+
+@pytest.mark.asyncio
+async def test_scheduler_notifies_terminal_work_after_commit_and_deduplicated_replay():
+    subscription = _subscription(requirements=(("ONE_MINUTE", 1),))
+    index = StreamSubscriptionIndex((subscription,))
+    pipeline = StreamCandlePipeline(redis=AsyncMock())
+    pipeline.configure_requirements(index.requirements)
+    pipeline.store.append(_candle(60), recorded_at=NOW)
+    snapshot = await _snapshot(pipeline, as_of_end=120, requirements={"ONE_MINUTE": 1})
+    terminal = AsyncMock()
+    scheduler = _scheduler(index, AsyncMock(), terminal_handler=terminal)
+    work = ShadowEvaluationWork(subscription, "ONE_MINUTE", 60, snapshot)
+    await scheduler.start()
+
+    scheduler.enqueue_work(work)
+    await scheduler.join()
+    terminal.assert_awaited_once_with(work, "completed")
+    terminal.reset_mock()
+    scheduler.enqueue_work(work)
+    await scheduler.join()
+    await scheduler.stop()
+
+    terminal.assert_awaited_once_with(work, "deduplicated")
+
+
+@pytest.mark.asyncio
+async def test_scheduler_leaves_failed_work_unacknowledged_for_durable_replay():
+    subscription = _subscription(requirements=(("ONE_MINUTE", 1),))
+    index = StreamSubscriptionIndex((subscription,))
+    pipeline = StreamCandlePipeline(redis=AsyncMock())
+    pipeline.configure_requirements(index.requirements)
+    pipeline.store.append(_candle(60), recorded_at=NOW)
+    snapshot = await _snapshot(pipeline, as_of_end=120, requirements={"ONE_MINUTE": 1})
+    terminal = AsyncMock()
+    scheduler = _scheduler(
+        index,
+        AsyncMock(side_effect=RuntimeError("evaluation failed")),
+        terminal_handler=terminal,
+        max_attempts=1,
+    )
+    await scheduler.start()
+
+    scheduler.enqueue_work(ShadowEvaluationWork(subscription, "ONE_MINUTE", 60, snapshot))
+    await scheduler.join()
+    await scheduler.stop()
+
+    terminal.assert_awaited_once()
+    assert terminal.await_args.args[1] == "failed"
+    assert scheduler.failed_work == 1
 
 
 @pytest.mark.asyncio

@@ -114,8 +114,16 @@ class TestGetIndicatorScanTelemetry:
         assert exc.value.status_code == 404
 
     @pytest.mark.asyncio
-    async def test_active_shared_member_can_read_scan_telemetry(self, db_session):
+    async def test_active_shared_member_can_read_scan_telemetry(self, db_session, monkeypatch):
         from app.bot_routers.bot_indicator_logs_router import get_indicator_scan_telemetry
+
+        async def no_telemetry(_bot_id):
+            return None
+
+        monkeypatch.setattr(
+            "app.bot_routers.bot_indicator_logs_router.get_bot_scan_telemetry",
+            no_telemetry,
+        )
 
         owner = User(email="telemetry-owner@example.com", hashed_password="x", is_active=True)
         member = User(email="telemetry-member@example.com", hashed_password="x", is_active=True)

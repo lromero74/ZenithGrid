@@ -1,6 +1,10 @@
 import pytest
 
-from app.market_stream.subscriptions import BotStreamSubscription, StreamSubscriptionIndex
+from app.market_stream.subscriptions import (
+    BotStreamSubscription,
+    StreamSubscriptionIndex,
+    subscription_fingerprint,
+)
 
 
 def _subscription(
@@ -60,3 +64,34 @@ def test_same_close_fans_out_accounts_while_public_lookback_max_merges():
 def test_subscription_rejects_requirement_for_unknown_timeframe():
     with pytest.raises(ValueError, match="requirement"):
         _subscription(1, 10, timeframes=(("NOT_REAL", 10),))
+
+
+def test_subscription_fingerprint_is_order_independent_and_scope_sensitive():
+    original = BotStreamSubscription(
+        bot_id=1,
+        category_user_id=101,
+        account_id=10,
+        strategy_type="indicator_based",
+        requirements=(("BTC-USD", "ONE_MINUTE", 200), ("ETH-USD", "FIVE_MINUTE", 100)),
+        open_position_product_ids=("ETH-USD", "BTC-USD"),
+    )
+    reordered = BotStreamSubscription(
+        bot_id=1,
+        category_user_id=101,
+        account_id=10,
+        strategy_type="indicator_based",
+        requirements=tuple(reversed(original.requirements)),
+        open_position_product_ids=tuple(reversed(original.open_position_product_ids)),
+    )
+    moved_account = BotStreamSubscription(
+        bot_id=1,
+        category_user_id=101,
+        account_id=20,
+        strategy_type="indicator_based",
+        requirements=original.requirements,
+        open_position_product_ids=original.open_position_product_ids,
+    )
+
+    assert subscription_fingerprint(original) == subscription_fingerprint(reordered)
+    assert len(subscription_fingerprint(original)) == 64
+    assert subscription_fingerprint(original) != subscription_fingerprint(moved_account)

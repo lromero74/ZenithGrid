@@ -78,6 +78,7 @@ class Settings(BaseSettings):
     # phased acceptance gates in docs/PRPs/coinbase-streaming-market-data.md pass.
     stream_market_data_enabled: bool = False
     stream_shadow_mode: bool = True
+    stream_shadow_evaluation_enabled: bool = False
     stream_connection_shards: int = Field(default=6, ge=1, le=32)
     stream_subscribe_chunk_size: int = Field(default=50, ge=1, le=250)
     stream_subscribe_delay_seconds: float = Field(default=0.25, ge=0.125, le=10)
@@ -93,6 +94,10 @@ class Settings(BaseSettings):
     @model_validator(mode="after")
     def validate_stream_execution_gate(self) -> "Settings":
         canary_ids = self.get_stream_canary_bot_ids()
+        if self.stream_shadow_evaluation_enabled and (
+            not self.stream_market_data_enabled or not self.stream_shadow_mode
+        ):
+            raise ValueError("stream shadow evaluation requires shadow market data ingestion")
         if self.stream_market_data_enabled and not self.stream_shadow_mode and not canary_ids:
             raise ValueError("stream execution requires an explicit canary bot allowlist")
         return self

@@ -288,6 +288,67 @@ async def test_supervisor_enqueues_every_published_candle_for_shared_parity_serv
 
 
 @pytest.mark.asyncio
+async def test_supervisor_durably_captures_published_closes_for_shadow_evaluation():
+    trade = (FIXTURE_DIR / "market_trades_snapshot.json").read_text()
+    socket = BlockingSocket([trade])
+    pipeline = AsyncMock()
+    pipeline.get_repair_requirements = MagicMock(return_value={})
+    pipeline.get_gap_requirements = MagicMock(return_value={})
+    pipeline.get_warming_requirements = MagicMock(return_value={})
+    published = (MagicMock(),)
+    pipeline.process_trades.return_value = published
+    coordinator = MagicMock()
+    coordinator.replace_subscription_index = AsyncMock()
+    coordinator.start = AsyncMock(return_value=True)
+    coordinator.stop = AsyncMock(return_value=())
+    coordinator.capture_closes = AsyncMock()
+    factory = MagicMock(return_value=coordinator)
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(
+            enabled=True,
+            shadow_evaluation_enabled=True,
+            subscribe_delay_seconds=0.125,
+        ),
+        redis=AsyncMock(),
+        product_loader=AsyncMock(return_value=[
+            {"product_id": "BTC-USD", "status": "online", "trading_disabled": False},
+        ]),
+        connect=lambda _endpoint: SocketContext(socket),
+        candle_pipeline=pipeline,
+        shadow_evaluation_factory=factory,
+    )
+
+    await supervisor.start()
+    for _ in range(100):
+        if coordinator.capture_closes.await_count:
+            break
+        await asyncio.sleep(0.01)
+    await supervisor.stop()
+
+    factory.assert_called_once_with(supervisor.subscription_index, pipeline)
+    coordinator.start.assert_awaited_once_with()
+    coordinator.capture_closes.assert_awaited_once_with(published)
+    coordinator.stop.assert_awaited_once_with()
+
+
+@pytest.mark.asyncio
+async def test_shadow_evaluation_failure_is_contained_without_reconnecting_ingestion():
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True),
+        redis=AsyncMock(),
+    )
+    coordinator = MagicMock()
+    coordinator.capture_closes = AsyncMock(side_effect=RuntimeError("journal unavailable"))
+    supervisor.shadow_evaluation_coordinator = coordinator
+    published = (MagicMock(),)
+
+    await supervisor._capture_shadow_closes(published)
+
+    coordinator.capture_closes.assert_awaited_once_with(published)
+    assert supervisor.shadow_evaluation_failures == 1
+
+
+@pytest.mark.asyncio
 async def test_acceptance_loop_observes_repairs_and_publishes_durable_snapshot():
     acceptance = MagicMock()
     acceptance.publish = AsyncMock()
@@ -563,10 +624,14 @@ async def test_reconciliation_updates_identity_without_resetting_unchanged_publi
         ("BTC-USD", "THREE_MINUTE"): 100,
     }
     supervisor._shard_products[0].add("BTC-USD")
+    coordinator = MagicMock()
+    coordinator.replace_subscription_index = AsyncMock()
+    supervisor.shadow_evaluation_coordinator = coordinator
 
     assert await supervisor.reconcile_subscriptions() is True
 
     assert supervisor.subscription_index == moved
+    coordinator.replace_subscription_index.assert_awaited_once_with(moved)
     assert supervisor._requirements == {
         ("BTC-USD", "ONE_MINUTE"): 3,
         ("BTC-USD", "THREE_MINUTE"): 100,
