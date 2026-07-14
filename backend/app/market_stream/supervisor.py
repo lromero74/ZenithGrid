@@ -495,10 +495,14 @@ class CoinbaseStreamSupervisor:
             pubsub = await pubsub
         try:
             await pubsub.subscribe(STREAM_SUBSCRIPTION_INVALIDATION_CHANNEL)
-            messages = pubsub.listen()
-            if inspect.isawaitable(messages):
-                messages = await messages
-            async for message in messages:
+            while True:
+                # Production redis-py 8.0.0 applies a read deadline to blocking
+                # listen(); idle channels then disconnect every five seconds.
+                # Polling keeps the subscription healthy while surfacing errors.
+                message = await pubsub.get_message(timeout=1.0)
+                if not isinstance(message, dict):
+                    await self.sleep(0.1)
+                    continue
                 if message.get("type") == "message":
                     self.request_subscription_reconciliation()
         finally:
