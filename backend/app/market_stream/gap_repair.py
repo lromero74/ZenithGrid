@@ -89,8 +89,9 @@ class BoundedCandleBackfill:
             ))
         except (InvalidOperation, KeyError, TypeError, ValueError) as exc:
             raise BackfillError(f"invalid REST candle response for {product_id}: {exc}") from exc
-        if any(candle.start < start or candle.start >= end for candle in candles):
+        if any(candle.start < start or candle.start > end for candle in candles):
             raise BackfillError(f"REST candle response for {product_id} is outside the requested window")
+        candles = tuple(candle for candle in candles if candle.start < end)
         starts = [candle.start for candle in candles]
         if len(starts) != len(set(starts)):
             raise BackfillError(f"REST candle response for {product_id} contains duplicate starts")
@@ -213,19 +214,28 @@ class BoundedCandleBackfill:
 
         pages = await asyncio.gather(*(fetch_page(start, end) for start, end in windows))
         try:
-            source = tuple(sorted(
-                (
-                    self._convert_rest_candle(plan.product_id, candle, plan.source_timeframe)
-                    for page in pages
-                    for candle in page
-                ),
-                key=lambda candle: candle.start,
-            ))
+            converted_pages = tuple(
+                tuple(self._convert_rest_candle(plan.product_id, candle, plan.source_timeframe) for candle in page)
+                for page in pages
+            )
         except (InvalidOperation, KeyError, TypeError, ValueError) as exc:
             raise BackfillError(f"invalid REST candle response for {plan.product_id}: {exc}") from exc
-        starts = [candle.start for candle in source]
-        if any(start < plan.source_start or start >= plan.source_end for start in starts):
+        if any(
+            candle.start < page_start or candle.start > page_end
+            for (page_start, page_end), page in zip(windows, converted_pages)
+            for candle in page
+        ):
             raise BackfillError(f"REST candle response for {plan.product_id} is outside the requested window")
+        source = tuple(sorted(
+            (
+                candle
+                for (_page_start, page_end), page in zip(windows, converted_pages)
+                for candle in page
+                if candle.start < page_end
+            ),
+            key=lambda candle: candle.start,
+        ))
+        starts = [candle.start for candle in source]
         if len(starts) != len(set(starts)) or any(start % interval for start in starts):
             raise BackfillError(f"REST candle response for {plan.product_id} has duplicate or misaligned starts")
         if plan.aggregation_factor == 1:
