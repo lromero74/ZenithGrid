@@ -33,6 +33,15 @@ class StreamHealthTracker:
     def register_products(self, product_ids: list[str] | tuple[str, ...]) -> None:
         self.registered_products.update(product_ids)
 
+    def retain_products(self, product_ids: tuple[str, ...]) -> None:
+        retained = set(product_ids)
+        self.registered_products.intersection_update(retained)
+        self.product_last_event_at = {
+            product_id: event_at
+            for product_id, event_at in self.product_last_event_at.items()
+            if product_id in retained
+        }
+
     def record_message(
         self,
         message: ParsedProtocolMessage,
@@ -104,6 +113,15 @@ class StreamHealthTracker:
         requested.update(products)
         self._confirmed_products.setdefault(shard_id, set())
         state["product_count"] = len(requested)
+
+    def record_subscription_removed(self, shard_id: int, product_ids: tuple[str, ...]) -> None:
+        removed = set(product_ids)
+        requested = self._requested_products.setdefault(shard_id, set())
+        requested.difference_update(removed)
+        self._confirmed_products.setdefault(shard_id, set()).difference_update(removed)
+        state = self.shards.get(shard_id)
+        if state is not None:
+            state["product_count"] = len(requested)
 
     def record_reconnect(self, shard_id: int) -> None:
         self.reconnects += 1

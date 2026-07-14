@@ -237,6 +237,7 @@ STREAM_SUBSCRIBE_DELAY_SECONDS=0.25
 STREAM_ALLOWED_LATENESS_SECONDS=1
 STREAM_REPAIR_INTERVAL_SECONDS=60
 STREAM_SUBSCRIPTION_RECONCILE_SECONDS=60
+STREAM_PRODUCT_RECONCILE_SECONDS=3600
 STREAM_STALE_AFTER_SECONDS=10
 STREAM_RECONNECT_MAX_SECONDS=60
 STREAM_PARITY_SAMPLE_SIZE=20
@@ -309,8 +310,8 @@ when work is partial or a decision changes.
 - [ ] Phase 4 - Bot subscription index and shadow evaluator
   - [x] Immutable account-scoped startup subscription index and supervisor retention
   - [x] Bounded periodic DB subscription reconciliation and additive socket deltas
-  - [ ] Event-driven bot/category/account subscription invalidation
-  - [ ] Product list/delist universe reconciliation under a bounded shared source
+  - [x] Event-driven bot/category/account subscription invalidation
+  - [x] Product list/delist universe reconciliation under a bounded shared source
   - [x] Bounded per-route account-scoped claims/results with atomic pending lease commit/release
   - [ ] Global route/memory ceiling and usage telemetry before scheduler activation
   - [x] Unwired fixed-worker FIFO scheduler with bounded evaluator/Redis stages and replay-safe overflow
@@ -369,17 +370,32 @@ serialized, and stale reconciled subscriptions are checked both before and after
 claim. This component remains deliberately
 unwired: it does not reload bots, apply entry/exit/category filters, call strategies, emit
 decision logs, place orders, add Coinbase REST traffic, or reduce REST monitor breadth.
-The supervisor now reloads bot requirements from the database every 60 seconds, exact-replaces
-pipeline/store/builder/acceptance membership, and adds missing socket products without unsubscribe
-or reconnect churn. Stopped bots remain present only for exact `(bot_id, account_id)` open
+The supervisor now reloads bot requirements from the database every 60 seconds and also wakes
+immediately after relevant outer database commits through one tenant-free Redis pub/sub signal.
+The publisher covers bot, normalized bot-product, account, exact-account position, category-policy,
+blacklist, and bulk ORM mutations; rollback emits nothing, and pub/sub failure falls back to the
+periodic authoritative reload. Web/trader/combined roles install the publisher when streaming is
+enabled, while only the fenced trading leader owns reconciliation.
+
+The same supervisor exact-replaces pipeline/store/builder/acceptance membership and sends paced
+subscribe or unsubscribe socket deltas without reconnecting healthy shards. Stopped bots remain present only for exact `(bot_id, account_id)` open
 positions, stale in-flight repair results are discarded, and remove/re-add resets parity fail-closed.
 Reconciliation caps routes/derived series at 5,000, rejects reconnect plans over five seconds before
 mutation, stages acknowledgement accounting before delta sends, and commits the immutable index only
 after retryable parity/observation/acceptance safety steps succeed. An empty startup index stays alive
-for later bot discovery. This path is DB-only and does not reload Coinbase products or spend REST budget.
+for later bot discovery.
 
-Before activation, Phase 4 still requires event-driven bot/category/account invalidation, bounded
-product list/delist discovery, the exact account/user-scoped authoritative bot handler, global usage telemetry and load evidence,
+Product membership refreshes hourly through the existing cached public product list with no cache
+bypass. Public and authenticated lists use distinct cache keys, and the public path is single-flight,
+so the leader adds at most one public list request per cache expiry and never spends the candle
+repair/parity budget. Status messages update a timestamped fail-closed desired-state overlay immediately,
+then wake a contained background worker; failures retry without blocking ingestion or disconnecting a
+healthy shard. Cached list refreshes preserve newer offline state. A transiently disabled product keeps
+its existing bounded full socket subscription so a newer online status can restore it, while its trades
+are filtered before the pipeline; once the public universe confirms removal, it is unsubscribed and
+leaves shard reconnect plans and health denominators.
+
+Before activation, Phase 4 still requires the exact account/user-scoped authoritative bot handler, global usage telemetry and load evidence,
 decision comparison, supervisor lifecycle wiring, and a cancellation-cooperative handler.
 The supervisor must durably own every deferred/shutdown replay item and retry the oldest
 route close before accepting newer publications; returned work is intentionally not persisted

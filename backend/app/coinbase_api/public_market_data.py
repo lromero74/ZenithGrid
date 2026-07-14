@@ -99,17 +99,13 @@ async def _public_request(
 
 async def list_products(bypass_cache: bool = False) -> List[Dict[str, Any]]:
     """Fetch all products (cached 1 hour)."""
-    cache_key = "all_products"
-    if not bypass_cache:
-        cached = await api_cache.get(cache_key)
-        if cached is not None:
-            return cached
+    async def _fetch() -> List[Dict[str, Any]]:
+        result = await _public_request("/api/v3/brokerage/market/products")
+        return result.get("products", [])
 
-    result = await _public_request("/api/v3/brokerage/market/products")
-    products = result.get("products", [])
-
-    await api_cache.set(cache_key, products, ttl_seconds=3600)
-    return products
+    if bypass_cache:
+        return await _fetch()
+    return await api_cache.get_or_fetch("public_all_products", _fetch, ttl_seconds=3600)
 
 
 # ---------------------------------------------------------------------------
