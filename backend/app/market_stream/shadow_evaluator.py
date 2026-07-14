@@ -154,7 +154,7 @@ class ShadowStrategyEvaluator:
             for required_product, timeframe, lookback in work.subscription.requirements
             if required_product == product_id
         }
-        if position and position.strategy_config_snapshot:
+        if position and position.strategy_config_snapshot is not None:
             frozen_requirements = self.requirement_builder(
                 bot,
                 [product_id],
@@ -173,7 +173,7 @@ class ShadowStrategyEvaluator:
             return "strategy is not supported by shadow evaluation"
         config = (
             position.strategy_config_snapshot
-            if position and position.strategy_config_snapshot
+            if position and position.strategy_config_snapshot is not None
             else bot.strategy_config
         )
         config = config or {}
@@ -191,7 +191,7 @@ class ShadowStrategyEvaluator:
     ) -> ShadowEvaluationResult:
         config = (
             position.strategy_config_snapshot.copy()
-            if position and position.strategy_config_snapshot
+            if position and position.strategy_config_snapshot is not None
             else (bot.strategy_config or {}).copy()
         )
         config["user_id"] = bot.user_id

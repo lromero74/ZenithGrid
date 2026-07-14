@@ -319,6 +319,7 @@ when work is partial or a decision changes.
   - [x] Immutable as-of candle snapshots using each bot's own lookbacks
   - [x] Unwired exact-account read-only strategy adapter with external-data suppression
   - [x] Bounded restart-safe prior-indicator checkpoint committed with the route watermark
+  - [x] Exact-account frozen-position candle requirements merged into standing subscriptions
   - [ ] Supervisor close capture/fan-out activation after reconciliation and authoritative handler work
   - [ ] Authoritative bot reload, filters, and existing strategy analysis invocation
   - [ ] Closed multi-timeframe prior-indicator state and REST decision comparison
@@ -434,9 +435,10 @@ The adapter records raw `base_order`, `safety_order`, and `take_profit` strategy
 keeps `action=hold`; it does not claim those flags are executable buy/sell decisions before
 direction, phase applicability, capacity, cooldown, budget, and rebalancer gates exist.
 More than one open position for the same exact route is suppressed. A frozen position
-configuration is evaluated only when the queued snapshot covers its own required
-timeframes/lookbacks; otherwise it is explicitly suppressed rather than analyzed with the
-current bot's incompatible history.
+configuration contributes its own exact-account timeframe/lookback requirements to the
+standing subscription, while current bot requirements apply only to new-entry pairs. The
+adapter revalidates coverage at evaluation time and explicitly suppresses stale/incomplete
+work rather than analyzing a position with the current bot's incompatible history.
 
 Do not mark the broader authoritative-handler or prior/comparison checklist rows complete
 yet. The adapter still needs pure read-only rebalancer/capacity/cooldown decision gates,
