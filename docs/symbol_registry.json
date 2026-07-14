@@ -1721,9 +1721,28 @@
         "record_raw_message",
         "record_reconnect",
         "record_subscription_added",
+        "record_subscription_removed",
         "record_subscription_requested",
         "register_products",
+        "retain_products",
         "snapshot"
+      ]
+    },
+    "functions": []
+  },
+  "backend/app/market_stream/invalidation.py": {
+    "classes": {
+      "StreamSubscriptionInvalidationPublisher": [
+        "__init__",
+        "_after_commit",
+        "_after_rollback",
+        "_before_flush",
+        "_changed",
+        "_do_orm_execute",
+        "_is_relevant",
+        "_publish",
+        "close",
+        "install"
       ]
     },
     "functions": []
@@ -1919,18 +1938,27 @@
     "classes": {
       "CoinbaseStreamSupervisor": [
         "__init__",
+        "_apply_product_statuses",
+        "_listen_for_subscription_invalidations",
         "_log_repair_result",
         "_observe_task",
         "_publish_health",
         "_publish_parity",
+        "_reconcile_pending_product_statuses",
+        "_reconcile_product_universe",
         "_reconcile_subscriptions",
         "_repair_candles",
         "_run",
         "_run_parity",
         "_run_shard",
+        "_run_subscription_invalidation_listener",
         "_subscribe_missing_products",
         "_update_repair_backoff",
+        "queue_product_statuses",
+        "reconcile_product_statuses",
         "reconcile_subscriptions",
+        "refresh_product_universe",
+        "request_subscription_reconciliation",
         "start",
         "stop"
       ]

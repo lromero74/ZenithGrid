@@ -1,11 +1,93 @@
+import asyncio
 from contextlib import asynccontextmanager
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
 from app.market_stream.requirements import StreamRequirementLoader
+from app.market_stream.invalidation import (
+    STREAM_SUBSCRIPTION_INVALIDATION_CHANNEL,
+    StreamSubscriptionInvalidationPublisher,
+)
 from app.models import Account, Bot, Position, User
 from app.utils.timeutil import utcnow
+
+
+@pytest.mark.asyncio
+async def test_post_commit_reload_preserves_exact_multi_account_and_manager_scopes(db_session):
+    owner = User(email="stream-scope-owner@example.com", hashed_password="x", is_active=True, created_at=utcnow())
+    manager = User(
+        email="stream-scope-manager@example.com", hashed_password="x", is_active=True, created_at=utcnow(),
+    )
+    outsider = User(
+        email="stream-scope-outsider@example.com", hashed_password="x", is_active=True, created_at=utcnow(),
+    )
+    db_session.add_all([owner, manager, outsider])
+    await db_session.flush()
+    accounts = [
+        Account(user_id=owner.id, name="Owner A", type="cex", exchange="coinbase", is_active=True),
+        Account(user_id=owner.id, name="Owner B", type="cex", exchange="coinbase", is_active=True),
+        Account(user_id=outsider.id, name="Outsider", type="cex", exchange="coinbase", is_active=True),
+    ]
+    db_session.add_all(accounts)
+    await db_session.flush()
+    bots = [
+        Bot(
+            user_id=manager.id, account_id=accounts[0].id, name="Managed A",
+            strategy_type="indicator_based", strategy_config={"allowed_categories": ["CORE"]},
+            product_ids=["BTC-USD"], is_active=True,
+        ),
+        Bot(
+            user_id=manager.id, account_id=accounts[1].id, name="Managed B",
+            strategy_type="indicator_based", strategy_config={"allowed_categories": ["CORE"]},
+            product_ids=["ETH-USD"], is_active=True,
+        ),
+        Bot(
+            user_id=outsider.id, account_id=accounts[2].id, name="Outsider",
+            strategy_type="indicator_based", strategy_config={"allowed_categories": ["CORE"]},
+            product_ids=["SOL-USD"], is_active=True,
+        ),
+    ]
+    db_session.add_all(bots)
+    await db_session.commit()
+
+    @asynccontextmanager
+    async def session_factory():
+        yield db_session
+
+    loader = StreamRequirementLoader(
+        session_factory=session_factory,
+        category_filter=AsyncMock(side_effect=lambda _db, pairs, _allowed, user_id: pairs),
+        requirement_builder=MagicMock(
+            side_effect=lambda bot, pairs: {(pair, "ONE_MINUTE"): bot.id for pair in pairs},
+        ),
+        stable_pair_predicate=lambda _pair: False,
+    )
+    redis = AsyncMock()
+    publisher = StreamSubscriptionInvalidationPublisher(redis)
+    publisher.install()
+    try:
+        bots[0].product_ids = ["BTC-USD", "DOGE-USD"]
+        await db_session.commit()
+        await asyncio.sleep(0)
+
+        redis.publish.assert_awaited_once_with(STREAM_SUBSCRIPTION_INVALIDATION_CHANNEL, "1")
+        index = await loader.load_subscription_index(("BTC-USD", "DOGE-USD", "ETH-USD", "SOL-USD"))
+    finally:
+        publisher.close()
+
+    assert {
+        subscription.bot_id: (subscription.category_user_id, subscription.account_id)
+        for subscription in index.subscriptions
+    } == {
+        bots[0].id: (manager.id, accounts[0].id),
+        bots[1].id: (manager.id, accounts[1].id),
+        bots[2].id: (outsider.id, accounts[2].id),
+    }
+    assert index.subscription_for_bot(bots[0].id).requirements == (
+        ("BTC-USD", "ONE_MINUTE", bots[0].id),
+        ("DOGE-USD", "ONE_MINUTE", bots[0].id),
+    )
 
 
 @pytest.mark.asyncio

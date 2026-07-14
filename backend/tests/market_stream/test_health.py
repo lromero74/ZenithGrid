@@ -105,6 +105,22 @@ def test_incremental_subscription_preserves_existing_confirmation_and_updates_co
     assert "BTC-USD" in tracker._confirmed_products[0]
 
 
+def test_retain_products_removes_stale_transport_and_health_membership():
+    tracker = StreamHealthTracker(stale_after_seconds=10, shadow_mode=True)
+    tracker.register_products(["BTC-USD", "ETH-USD"])
+    tracker.record_connected(shard_id=0, product_count=2)
+    tracker.record_subscription_requested(shard_id=0, product_ids=("BTC-USD", "ETH-USD"))
+
+    tracker.retain_products(("BTC-USD",))
+    tracker.record_subscription_removed(0, ("ETH-USD",))
+
+    snapshot = tracker.snapshot(now=BASE_TIME)
+    assert tracker.registered_products == {"BTC-USD"}
+    assert snapshot["shards"]["0"]["product_count"] == 1
+    assert snapshot["subscription"]["intended_products"] == 1
+    assert snapshot["subscription"]["requested_products"] == 1
+
+
 def test_health_rejects_negative_raw_message_size():
     tracker = StreamHealthTracker(stale_after_seconds=10, shadow_mode=True)
 

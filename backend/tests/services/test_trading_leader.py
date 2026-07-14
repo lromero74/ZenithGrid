@@ -136,6 +136,41 @@ async def test_web_role_never_starts_trading_monitors():
 
 
 @pytest.mark.asyncio
+async def test_web_role_installs_cross_process_stream_invalidation_when_feature_enabled():
+    from app.config import settings
+    from app.main import app, startup_event
+
+    publisher = MagicMock()
+    with (
+        patch.object(settings, "process_role", "web"),
+        patch.object(settings, "stream_market_data_enabled", True),
+        patch.object(settings, "jwt_secret_key", "test-secret"),
+        patch("app.redis_client.init_redis", new=AsyncMock()),
+        patch("app.redis_client.get_redis", new=AsyncMock(return_value=AsyncMock())),
+        patch("app.main.init_db", new=AsyncMock()),
+        patch("app.main.asyncio.create_task", side_effect=_discard_task),
+        patch("app.registry._default_registry"),
+        patch("app.auth_routers.rate_limit_backend.rate_limit_backend"),
+        patch("app.services.broadcast_backend.broadcast_backend"),
+        patch("app.main.build_changelog_cache"),
+        patch("app.main.get_git_version_cached"),
+        patch("app.main.get_latest_git_tag_cached"),
+        patch("app.main._wire_event_bus_subscribers"),
+        patch(
+            "app.market_stream.invalidation.StreamSubscriptionInvalidationPublisher",
+            return_value=publisher,
+        ),
+    ):
+        await startup_event()
+
+    publisher.install.assert_called_once_with()
+    assert app.state.stream_subscription_invalidation_publisher is publisher
+    publisher.close()
+    app.state.stream_subscription_invalidation_publisher = None
+    del app.state.redis_subscriber_task
+
+
+@pytest.mark.asyncio
 async def test_trader_role_does_not_start_monitors_without_leadership():
     from app.config import settings
     from app.main import app, startup_event

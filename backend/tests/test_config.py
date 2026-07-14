@@ -100,3 +100,7 @@ class TestStreamMarketDataSettings:
     def test_stream_subscription_reconciliation_interval_is_bounded(self):
         with pytest.raises(ValidationError, match="stream_subscription_reconcile_seconds"):
             Settings(stream_subscription_reconcile_seconds=4)
+
+    def test_stream_product_reconciliation_interval_is_bounded(self):
+        with pytest.raises(ValidationError, match="stream_product_reconcile_seconds"):
+            Settings(stream_product_reconcile_seconds=299)
