@@ -1684,7 +1684,8 @@
         "replace_subscription_index",
         "restore_pending",
         "start",
-        "stop"
+        "stop",
+        "telemetry"
       ]
     },
     "functions": [
@@ -1745,6 +1746,8 @@
         "record_parse_failure",
         "record_raw_message",
         "record_reconnect",
+        "record_shadow_evaluation",
+        "record_shadow_evaluation_failure",
         "record_subscription_added",
         "record_subscription_removed",
         "record_subscription_requested",
@@ -1978,7 +1981,8 @@
         "load_account",
         "pending_account_ids",
         "reserve",
-        "reserve_many"
+        "reserve_many",
+        "usage"
       ]
     },
     "functions": [

@@ -33,6 +33,7 @@ from app.market_stream.subscriptions import DEFAULT_MAX_SHADOW_ROUTES, StreamSub
 logger = logging.getLogger(__name__)
 
 COINBASE_MARKET_DATA_URL = "wss://advanced-trade-ws.coinbase.com"
+SHADOW_TELEMETRY_TIMEOUT_SECONDS = 2.0
 
 
 class CoinbaseStreamSupervisor:
@@ -81,6 +82,7 @@ class CoinbaseStreamSupervisor:
         self._parity_ticks = 0
         self._acceptance_ticks = 0
         self.shadow_evaluation_failures = 0
+        self.shadow_evaluation_telemetry_failures = 0
         self._pending_reconnect_recoveries: set[int] = set()
         self._live_shard_generations: dict[int, datetime] = {}
         self._eligible_products: tuple[str, ...] = ()
@@ -104,6 +106,7 @@ class CoinbaseStreamSupervisor:
         self.health = StreamHealthTracker(
             stale_after_seconds=config.stale_after_seconds,
             shadow_mode=config.shadow_mode,
+            shadow_evaluation_enabled=config.shadow_evaluation_enabled,
         )
         self._task: asyncio.Task | None = None
 
@@ -787,6 +790,22 @@ class CoinbaseStreamSupervisor:
                     logger.warning("Coinbase stream acceptance publication failed: %s", exc)
                 self._acceptance_ticks += 1
             try:
+                if self.shadow_evaluation_coordinator is not None:
+                    try:
+                        telemetry = await self.wait_for(
+                            self.shadow_evaluation_coordinator.telemetry(),
+                            timeout=SHADOW_TELEMETRY_TIMEOUT_SECONDS,
+                        )
+                        telemetry = dict(telemetry)
+                        telemetry["capture_failures"] = self.shadow_evaluation_failures
+                        telemetry["failures"] += self.shadow_evaluation_failures
+                        self.health.record_shadow_evaluation(telemetry)
+                    except asyncio.CancelledError:
+                        raise
+                    except Exception as exc:
+                        self.shadow_evaluation_telemetry_failures += 1
+                        self.health.record_shadow_evaluation_failure()
+                        logger.warning("Coinbase shadow evaluation telemetry failed: %s", exc)
                 await self.health.publish(self.redis, ttl_seconds=ttl_seconds)
             except asyncio.CancelledError:
                 raise

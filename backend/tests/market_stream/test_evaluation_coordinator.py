@@ -68,6 +68,7 @@ class FakeJournal:
     def __init__(self, pending=()):
         self.pending = {}
         self.reserve_many_calls = []
+        self.usage_calls = 0
         for work in pending:
             self.pending.setdefault(work.route.account_id, {})[work.work_field] = work
 
@@ -93,6 +94,16 @@ class FakeJournal:
 
     async def pending_account_ids(self):
         return tuple(sorted(self.pending))
+
+    async def usage(self, *, max_accounts):
+        from app.market_stream.shadow_work_journal import ShadowJournalUsage
+        assert max_accounts == 5_000
+        self.usage_calls += 1
+        return ShadowJournalUsage(
+            account_count=len(self.pending),
+            pending_work=sum(len(records) for records in self.pending.values()),
+            memory_bytes=512,
+        )
 
 
 class FailOnceAcknowledgeJournal(FakeJournal):
@@ -334,3 +345,34 @@ async def test_concurrent_shard_captures_cannot_race_past_global_durable_cap():
 
     assert sum(isinstance(result, RuntimeError) for result in results) == 1
     assert sum(len(records) for records in journal.pending.values()) <= 1
+
+
+@pytest.mark.asyncio
+async def test_telemetry_reports_bounded_global_usage_without_account_scope_details():
+    index = StreamSubscriptionIndex((_subscription(),))
+    pipeline = StreamCandlePipeline(redis=AsyncMock())
+    pipeline.configure_requirements(index.requirements)
+    coordinator = ShadowEvaluationCoordinator(
+        index,
+        pipeline,
+        FakeJournal((_pending := ShadowPendingWork(
+            route=ShadowRoute(10, 1, 100, "BTC-USD", "ONE_MINUTE"),
+            candle_start=60,
+            subscription_fingerprint="a" * 64,
+        ),)),
+        FakeStateStore(),
+        AsyncMock(),
+    )
+
+    telemetry = await coordinator.telemetry()
+    cached = await coordinator.telemetry()
+
+    assert telemetry["routes"] == 1
+    assert telemetry["route_capacity"] == 5_000
+    assert telemetry["durable_pending"] == 1
+    assert telemetry["durable_accounts"] == 1
+    assert telemetry["durable_memory_bytes"] == 512
+    assert cached["durable_memory_bytes"] == 512
+    assert coordinator.journal.usage_calls == 1
+    assert "account_ids" not in telemetry
+    assert _pending.route.account_id == 10

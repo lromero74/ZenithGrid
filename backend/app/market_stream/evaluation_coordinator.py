@@ -21,6 +21,9 @@ from app.market_stream.subscriptions import (
 from app.utils.candle_utils import TIMEFRAME_MAP
 
 
+SHADOW_USAGE_REFRESH_SECONDS = 60.0
+
+
 @dataclass(frozen=True)
 class ShadowCaptureReport:
     reserved: int
@@ -58,6 +61,8 @@ class ShadowEvaluationCoordinator:
         self._coordination_lock = asyncio.Lock()
         self._deferred: dict[tuple[int, int, int, str, str, int], ShadowPendingWork] = {}
         self._replaying_routes: set[tuple[int, int, int, str, str]] = set()
+        self._journal_usage = None
+        self._journal_usage_refreshed_at = 0.0
         self.stale_journal_work = 0
         self.scheduler = ShadowEvaluationScheduler(
             subscription_index,
@@ -74,6 +79,35 @@ class ShadowEvaluationCoordinator:
 
     async def stop(self) -> tuple[ShadowEvaluationWork, ...]:
         return await self.scheduler.stop()
+
+    async def telemetry(self) -> dict[str, int | float | bool]:
+        now = asyncio.get_running_loop().time()
+        if (
+            self._journal_usage is None
+            or now - self._journal_usage_refreshed_at >= SHADOW_USAGE_REFRESH_SECONDS
+        ):
+            self._journal_usage = await self.journal.usage(max_accounts=self.max_pending)
+            self._journal_usage_refreshed_at = now
+        journal_usage = self._journal_usage
+        return {
+            "enabled": True,
+            "routes": self.subscription_index.route_count,
+            "route_capacity": self.scheduler.max_routes,
+            "pending": self.scheduler.pending_work + len(self._deferred),
+            "pending_capacity": self.max_pending,
+            "scheduler_pending": self.scheduler.pending_work,
+            "deferred_pending": len(self._deferred),
+            "durable_pending": journal_usage.pending_work,
+            "durable_accounts": journal_usage.account_count,
+            "durable_memory_bytes": journal_usage.memory_bytes,
+            "completed": self.scheduler.completed_work,
+            "deduplicated": self.scheduler.deduplicated_work,
+            "failed": self.scheduler.failed_work,
+            "timed_out": self.scheduler.timed_out_work,
+            "overflowed": self.scheduler.overflowed_work,
+            "stale": self.scheduler.stale_work + self.stale_journal_work,
+            "failures": self.scheduler.failed_work,
+        }
 
     async def replace_subscription_index(self, subscription_index: StreamSubscriptionIndex) -> None:
         async with self._coordination_lock:

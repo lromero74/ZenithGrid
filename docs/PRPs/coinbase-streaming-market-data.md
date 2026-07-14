@@ -315,7 +315,7 @@ when work is partial or a decision changes.
   - [x] Event-driven bot/category/account subscription invalidation
   - [x] Product list/delist universe reconciliation under a bounded shared source
   - [x] Bounded per-route account-scoped claims/results with atomic pending lease commit/release
-  - [ ] Global route/memory ceiling and usage telemetry before scheduler activation
+  - [x] Global route/memory ceiling and usage telemetry before scheduler activation
   - [x] Fixed-worker FIFO scheduler with bounded evaluator/Redis stages and replay-safe overflow
   - [x] Immutable as-of candle snapshots using each bot's own lookbacks
   - [x] Exact-account read-only strategy adapter with external-data suppression
@@ -442,8 +442,8 @@ adapter revalidates coverage at evaluation time and explicitly suppresses stale/
 work rather than analyzing a position with the current bot's incompatible history.
 
 Do not mark the broader authoritative-handler or prior/comparison checklist rows complete
-yet. The adapter still needs pure read-only rebalancer/capacity/cooldown decision gates,
-paired REST-result comparison, and global route/Redis usage telemetry.
+yet. The adapter still needs pure read-only rebalancer/capacity/cooldown decision gates and
+paired REST-result comparison.
 
 The durable Phase 4 runtime slice is now wired behind the independent, default-off
 `STREAM_SHADOW_EVALUATION_ENABLED` flag. Lifecycle creates one read-only evaluator,
@@ -465,6 +465,17 @@ before admitting newer journaled closes. Same-user second-account and different-
 integration tests prove account-key isolation, while failure/restart tests prove no endless
 newer-close replay or lost acknowledgement. Capture failures are contained and counted without
 forcing a Coinbase reconnect or adding any Coinbase REST request.
+
+The health publisher now samples the coordinator and durable journal before activation. It
+reports aggregate route and in-memory pending usage against their hard 5,000-item ceilings,
+durable pending/account counts, Redis bytes, and scheduler completion, deduplication, failure,
+timeout, overflow, and stale counters. Journal sampling fails closed before more than 5,000
+account hashes and uses one bounded non-transactional pipeline; no account or bot identifiers
+enter the health payload. Route or backlog use at 80% emits a capacity alert, while evaluation
+failures and unavailable journal telemetry have distinct alerts. Sampling errors are contained
+inside the health loop and cannot reconnect Coinbase, stop candle ingestion, or add REST calls.
+The account-count/byte scan is cached for 60 seconds while in-memory counters remain live, and
+each refresh has a two-second timeout so base stream health cannot expire behind Redis latency.
 
 Startup restores every required timeframe checkpoint, performs one globally bounded REST
 repair, then subscribes only required public products. Runtime creates immutable UTC 1m

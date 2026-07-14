@@ -71,6 +71,13 @@ class ShadowWorkJournalCapacityError(RuntimeError):
 
 
 @dataclass(frozen=True)
+class ShadowJournalUsage:
+    account_count: int
+    pending_work: int
+    memory_bytes: int
+
+
+@dataclass(frozen=True)
 class ShadowPendingWork:
     route: ShadowRoute
     candle_start: int
@@ -230,6 +237,38 @@ class ShadowWorkJournal:
         if len(account_ids) != len(set(account_ids)):
             raise ValueError("stored shadow work account catalog is malformed")
         return tuple(sorted(account_ids))
+
+    async def usage(self, *, max_accounts: int) -> ShadowJournalUsage:
+        if not isinstance(max_accounts, int) or isinstance(max_accounts, bool) or max_accounts <= 0:
+            raise ValueError("shadow work usage account capacity must be a positive integer")
+        account_ids = await self.pending_account_ids()
+        if len(account_ids) > max_accounts:
+            raise RuntimeError("shadow work journal exceeded telemetry account sampling capacity")
+        pipeline = self.redis.pipeline(transaction=False)
+        pipeline.memory_usage(SHADOW_WORK_ACCOUNTS_KEY)
+        for account_id in account_ids:
+            key = shadow_work_journal_key(account_id)
+            pipeline.hlen(key)
+            pipeline.memory_usage(key)
+        results = await pipeline.execute()
+        if not isinstance(results, (list, tuple)) or len(results) != 1 + (2 * len(account_ids)):
+            raise ValueError("shadow work journal usage response is malformed")
+        catalog_memory = results[0]
+        if catalog_memory is not None and (
+            not isinstance(catalog_memory, int) or isinstance(catalog_memory, bool) or catalog_memory < 0
+        ):
+            raise ValueError("shadow work journal memory usage is malformed")
+        pending_work = 0
+        memory_bytes = catalog_memory or 0
+        for index in range(1, len(results), 2):
+            pending, memory = results[index:index + 2]
+            if not isinstance(pending, int) or isinstance(pending, bool) or pending < 0:
+                raise ValueError("shadow work journal pending usage is malformed")
+            if memory is not None and (not isinstance(memory, int) or isinstance(memory, bool) or memory < 0):
+                raise ValueError("shadow work journal memory usage is malformed")
+            pending_work += pending
+            memory_bytes += memory or 0
+        return ShadowJournalUsage(len(account_ids), pending_work, memory_bytes)
 
 
 def shadow_work_journal_key(account_id: int) -> str:
