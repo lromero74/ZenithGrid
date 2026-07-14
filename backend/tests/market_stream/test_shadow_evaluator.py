@@ -16,6 +16,7 @@ from app.market_stream.models import (
     ProductStreamState,
 )
 from app.market_stream.shadow_evaluator import ShadowStrategyEvaluator
+from app.market_stream.shadow_state import MAX_SHADOW_RESULT_REASON_LENGTH
 from app.market_stream.subscriptions import BotStreamSubscription
 from app.models import Account, BlacklistedCoin, Bot, Position, User
 from app.monitor.pair_processor import _submit_rest_decision_observation
@@ -652,6 +653,25 @@ async def test_blocked_snapshot_and_external_or_spread_config_suppress_without_s
     assert external.reason == "external indicators are not shadow-safe"
     assert spread.reason == "live spread is unavailable in shadow evaluation"
     strategy.analyze_signal.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_blocked_snapshot_bounds_oversized_suppression_reason(db_session):
+    _owner, account, bot = await _entities(db_session)
+    handler = _handler(db_session, MagicMock(analyze_signal=AsyncMock()))
+    snapshot = _snapshot(ready=False)
+    oversized = AsOfCandleSnapshot(
+        product_id=snapshot.product_id,
+        as_of_end=snapshot.as_of_end,
+        series=snapshot.series,
+        blocked_reasons=("ONE_MINUTE:" + ("x" * 600),),
+    )
+
+    result = await handler(_work(bot, account, snapshot=oversized))
+
+    assert result.status == "suppressed"
+    assert result.reason.startswith("snapshot blocked: ONE_MINUTE:")
+    assert len(result.reason) == MAX_SHADOW_RESULT_REASON_LENGTH
 
 
 @pytest.mark.asyncio

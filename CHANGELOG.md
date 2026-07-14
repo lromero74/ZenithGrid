@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.36.2] - 2026-07-14
+
+### Fixed
+- **Cold shadow routes no longer fail when their combined candle-readiness diagnostics exceed the bounded result size.** Oversized suppression detail is capped at the existing 500-character contract, so incomplete histories remain safely suppressed and replayable instead of producing evaluation failures.
+
 ## [v3.36.1] - 2026-07-14
 
 ### Fixed

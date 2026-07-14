@@ -17,6 +17,7 @@ DEFAULT_RESULT_TTL_SECONDS = 48 * 60 * 60
 DEFAULT_ROUTE_RETENTION_SECONDS = 2 * max(TIMEFRAME_MAP.values())
 DEFAULT_MAX_ROUTES = 5_000
 MAX_INDICATOR_STATE_BYTES = 4_096
+MAX_SHADOW_RESULT_REASON_LENGTH = 500
 _COMPARISON_FINGERPRINT_KEYS = {"input", "config", "prior", "position", "decision"}
 
 
@@ -346,7 +347,11 @@ class ShadowEvaluationResult:
             raise ValueError("shadow result status is invalid")
         if self.action not in {"buy", "sell", "hold", "skip"}:
             raise ValueError("shadow result action is invalid")
-        if not isinstance(self.reason, str) or not self.reason or len(self.reason) > 500:
+        if (
+            not isinstance(self.reason, str)
+            or not self.reason
+            or len(self.reason) > MAX_SHADOW_RESULT_REASON_LENGTH
+        ):
             raise ValueError("shadow result reason is invalid")
         if self.evaluated_at.tzinfo is None or self.evaluated_at.utcoffset() is None:
             raise ValueError("shadow result timestamp must be timezone-aware")
