@@ -51,9 +51,12 @@ class CoinbaseStreamSupervisor:
         backfill: BoundedCandleBackfill | None = None,
         parity_service: CandleParityService | None = None,
         acceptance_tracker: StreamAcceptanceTracker | None = None,
+        shadow_evaluation_factory: Callable[[StreamSubscriptionIndex, StreamCandlePipeline], Any] | None = None,
     ) -> None:
         if (requirement_loader is None) != (backfill is None):
             raise ValueError("stream requirement loader and backfill coordinator must be configured together")
+        if config.shadow_evaluation_enabled != (shadow_evaluation_factory is not None):
+            raise ValueError("stream shadow evaluation flag and coordinator factory must match")
         self.config = config
         self.redis = redis
         self.product_loader = product_loader
@@ -70,11 +73,14 @@ class CoinbaseStreamSupervisor:
         self.backfill = backfill
         self.parity_service = parity_service
         self.acceptance_tracker = acceptance_tracker
+        self.shadow_evaluation_factory = shadow_evaluation_factory
+        self.shadow_evaluation_coordinator = None
         self._requirements: dict[tuple[str, str], int] = {}
         self._repair_failures: dict[tuple[str, str], int] = {}
         self._repair_not_before: dict[tuple[str, str], float] = {}
         self._parity_ticks = 0
         self._acceptance_ticks = 0
+        self.shadow_evaluation_failures = 0
         self._pending_reconnect_recoveries: set[int] = set()
         self._live_shard_generations: dict[int, datetime] = {}
         self._eligible_products: tuple[str, ...] = ()
@@ -195,6 +201,12 @@ class CoinbaseStreamSupervisor:
         subscription_seconds = (longest_plan - 1) * self.config.subscribe_delay_seconds
         if subscription_seconds > 5:
             raise RuntimeError("Coinbase stream subscription plan exceeds the five-second startup window")
+        if self.shadow_evaluation_factory is not None:
+            self.shadow_evaluation_coordinator = self.shadow_evaluation_factory(
+                self.subscription_index,
+                self.candle_pipeline,
+            )
+            await self.shadow_evaluation_coordinator.start()
         self._task = asyncio.create_task(self._run(), name="coinbase-market-stream")
         self._task.add_done_callback(self._observe_task)
         logger.info(
@@ -205,16 +217,18 @@ class CoinbaseStreamSupervisor:
         return True
 
     async def stop(self) -> None:
-        if self._task is None:
-            return
-        self._task.cancel()
-        try:
-            await self._task
-        except asyncio.CancelledError:
-            pass
-        except Exception:
-            logger.exception("Coinbase shadow stream task failed during shutdown")
-        self._task = None
+        if self._task is not None:
+            self._task.cancel()
+            try:
+                await self._task
+            except asyncio.CancelledError:
+                pass
+            except Exception:
+                logger.exception("Coinbase shadow stream task failed during shutdown")
+            self._task = None
+        if self.shadow_evaluation_coordinator is not None:
+            await self.shadow_evaluation_coordinator.stop()
+            self.shadow_evaluation_coordinator = None
         logger.info("Coinbase shadow stream stopped")
 
     @staticmethod
@@ -327,6 +341,17 @@ class CoinbaseStreamSupervisor:
             self._parity_ticks += 1
             await self.sleep(5)
 
+    async def _capture_shadow_closes(self, published: tuple) -> None:
+        if self.shadow_evaluation_coordinator is None or not published:
+            return
+        try:
+            await self.shadow_evaluation_coordinator.capture_closes(published)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            self.shadow_evaluation_failures += 1
+            logger.error("Streaming shadow close capture failed without interrupting ingestion: %s", exc)
+
     async def _publish_parity(self) -> None:
         while True:
             try:
@@ -428,6 +453,8 @@ class CoinbaseStreamSupervisor:
                     self._repair_not_before = {
                         key: value for key, value in self._repair_not_before.items() if key in requirements
                     }
+                if self.shadow_evaluation_coordinator is not None:
+                    await self.shadow_evaluation_coordinator.replace_subscription_index(updated)
                 self.subscription_index = updated
             self._eligible_products = products
             await self._subscribe_missing_products()
@@ -677,6 +704,7 @@ class CoinbaseStreamSupervisor:
                             self.acceptance_tracker.record_trades(message.trades)
                         if self.parity_service is not None and published:
                             self.parity_service.enqueue_candles(published)
+                        await self._capture_shadow_closes(published)
                         if self.acceptance_tracker is not None and acceptance_active and published:
                             self.acceptance_tracker.record_candles(published, published_at=received_at)
                         if not message.unknown:

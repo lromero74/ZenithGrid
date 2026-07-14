@@ -1671,11 +1671,32 @@
       "shard_products"
     ]
   },
+  "backend/app/market_stream/evaluation_coordinator.py": {
+    "classes": {
+      "ShadowEvaluationCoordinator": [
+        "__init__",
+        "_acknowledge_terminal",
+        "_admit_deferred",
+        "_pending_for_work",
+        "_subscription_matches_pending",
+        "_work_from_pending",
+        "capture_closes",
+        "replace_subscription_index",
+        "restore_pending",
+        "start",
+        "stop"
+      ]
+    },
+    "functions": [
+      "pending_work_key"
+    ]
+  },
   "backend/app/market_stream/evaluation_scheduler.py": {
     "classes": {
       "ShadowEvaluationScheduler": [
         "__init__",
         "_decrement_account",
+        "_notify_terminal",
         "_process_work",
         "_run_with_retries",
         "_worker_for",
@@ -1944,6 +1965,26 @@
       "shadow_state_keys"
     ]
   },
+  "backend/app/market_stream/shadow_work_journal.py": {
+    "classes": {
+      "ShadowPendingWork": [
+        "__post_init__",
+        "serialized_payload",
+        "work_field"
+      ],
+      "ShadowWorkJournal": [
+        "__init__",
+        "acknowledge",
+        "load_account",
+        "pending_account_ids",
+        "reserve",
+        "reserve_many"
+      ]
+    },
+    "functions": [
+      "shadow_work_journal_key"
+    ]
+  },
   "backend/app/market_stream/subscriptions.py": {
     "classes": {
       "BotStreamSubscription": [
@@ -1959,13 +2000,16 @@
         "subscriptions_for_close"
       ]
     },
-    "functions": []
+    "functions": [
+      "subscription_fingerprint"
+    ]
   },
   "backend/app/market_stream/supervisor.py": {
     "classes": {
       "CoinbaseStreamSupervisor": [
         "__init__",
         "_apply_product_statuses",
+        "_capture_shadow_closes",
         "_listen_for_subscription_invalidations",
         "_log_repair_result",
         "_observe_task",

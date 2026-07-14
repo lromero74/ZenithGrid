@@ -65,6 +65,7 @@ class TestStreamMarketDataSettings:
 
         assert settings.stream_market_data_enabled is False
         assert settings.stream_shadow_mode is True
+        assert settings.stream_shadow_evaluation_enabled is False
         assert settings.get_stream_canary_bot_ids() == []
 
     def test_canary_ids_parse_from_comma_separated_setting(self):

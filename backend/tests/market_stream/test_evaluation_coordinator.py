@@ -1,0 +1,336 @@
+import asyncio
+from datetime import datetime, timezone
+from decimal import Decimal
+from unittest.mock import AsyncMock
+
+import pytest
+
+from app.market_stream.evaluation_coordinator import ShadowEvaluationCoordinator
+from app.market_stream.models import ClosedCandle
+from app.market_stream.pipeline import StreamCandlePipeline
+from app.market_stream.shadow_state import ShadowClaim, ShadowEvaluationResult, ShadowRoute
+from app.market_stream.shadow_work_journal import ShadowPendingWork
+from app.market_stream.subscriptions import BotStreamSubscription, StreamSubscriptionIndex
+
+
+NOW = datetime(2026, 7, 13, 12, 0, tzinfo=timezone.utc)
+
+
+def _subscription(bot_id=1, account_id=10, category_user_id=100, product_id="BTC-USD"):
+    return BotStreamSubscription(
+        bot_id=bot_id,
+        account_id=account_id,
+        category_user_id=category_user_id,
+        strategy_type="indicator_based",
+        requirements=((product_id, "ONE_MINUTE", 1),),
+        open_position_product_ids=(),
+    )
+
+
+def _candle(start=60, product_id="BTC-USD"):
+    return ClosedCandle(
+        product_id=product_id,
+        timeframe="ONE_MINUTE",
+        start=start,
+        open=Decimal("100"),
+        high=Decimal("100"),
+        low=Decimal("100"),
+        close=Decimal("100"),
+        volume=Decimal("1"),
+        trade_count=1,
+    )
+
+
+class FakeStateStore:
+    pending_lease_ms = 30_000
+
+    def __init__(self):
+        self.completed = set()
+
+    async def claim_route(self, route, candle_start, *, token=None):
+        key = (route, candle_start)
+        if key in self.completed:
+            return None
+        return ShadowClaim(route, candle_start, token)
+
+    async def commit_result(self, claim, _result):
+        self.completed.add((claim.route, claim.candle_start))
+        return True
+
+    async def load_previous_indicators(self, _route):
+        return None
+
+    async def release_claim(self, _claim):
+        return True
+
+
+class FakeJournal:
+    def __init__(self, pending=()):
+        self.pending = {}
+        self.reserve_many_calls = []
+        for work in pending:
+            self.pending.setdefault(work.route.account_id, {})[work.work_field] = work
+
+    async def reserve(self, work):
+        records = self.pending.setdefault(work.route.account_id, {})
+        created = work.work_field not in records
+        records.setdefault(work.work_field, work)
+        return created
+
+    async def reserve_many(self, works):
+        self.reserve_many_calls.append(works)
+        return sum([await self.reserve(work) for work in works])
+
+    async def acknowledge(self, work):
+        records = self.pending.get(work.route.account_id, {})
+        removed = records.pop(work.work_field, None) is not None
+        if not records:
+            self.pending.pop(work.route.account_id, None)
+        return removed
+
+    async def load_account(self, account_id):
+        return tuple(self.pending.get(account_id, {}).values())
+
+    async def pending_account_ids(self):
+        return tuple(sorted(self.pending))
+
+
+class FailOnceAcknowledgeJournal(FakeJournal):
+    def __init__(self, pending=()):
+        super().__init__(pending)
+        self.acknowledge_failures = 1
+
+    async def acknowledge(self, work):
+        if self.acknowledge_failures:
+            self.acknowledge_failures -= 1
+            raise RuntimeError("redis unavailable")
+        return await super().acknowledge(work)
+
+
+def _result(work):
+    return ShadowEvaluationResult(
+        route=work.shadow_route,
+        candle_start=work.trigger_start,
+        status="evaluated",
+        action="hold",
+        reason="conditions_not_met",
+        evaluated_at=NOW,
+    )
+
+
+@pytest.mark.asyncio
+async def test_close_is_durably_reserved_then_fans_out_to_exact_accounts():
+    subscriptions = (
+        _subscription(1, 10, 100),
+        _subscription(2, 20, 100),
+        _subscription(3, 30, 200),
+        _subscription(4, 10, 100),
+    )
+    index = StreamSubscriptionIndex(subscriptions)
+    pipeline = StreamCandlePipeline(redis=AsyncMock())
+    pipeline.configure_requirements(index.requirements)
+    pipeline.store.append(_candle(), recorded_at=NOW)
+    journal = FakeJournal()
+    handler = AsyncMock(side_effect=_result)
+    coordinator = ShadowEvaluationCoordinator(index, pipeline, journal, FakeStateStore(), handler)
+    await coordinator.start()
+
+    report = await coordinator.capture_closes((_candle(),))
+    await coordinator.scheduler.join()
+    await coordinator.stop()
+
+    assert report.reserved == 4
+    assert report.admitted == 4
+    assert sorted(call.args[0].subscription.account_id for call in handler.await_args_list) == [10, 10, 20, 30]
+    assert sorted(len(batch) for batch in journal.reserve_many_calls) == [1, 1, 2]
+    assert journal.pending == {}
+
+
+@pytest.mark.asyncio
+async def test_failed_evaluation_stays_journaled_for_restart_replay():
+    subscription = _subscription()
+    index = StreamSubscriptionIndex((subscription,))
+    pipeline = StreamCandlePipeline(redis=AsyncMock())
+    pipeline.configure_requirements(index.requirements)
+    pipeline.store.append(_candle(), recorded_at=NOW)
+    journal = FakeJournal()
+    handler = AsyncMock(side_effect=RuntimeError("failed"))
+    coordinator = ShadowEvaluationCoordinator(
+        index,
+        pipeline,
+        journal,
+        FakeStateStore(),
+        handler,
+        max_attempts=1,
+    )
+    await coordinator.start()
+
+    await coordinator.capture_closes((_candle(),))
+    await coordinator.scheduler.join()
+    assert len(await journal.load_account(10)) == 1
+
+    pipeline.store.append(_candle(120), recorded_at=NOW)
+    handler.side_effect = _result
+    second = await coordinator.capture_closes((_candle(120),))
+    await coordinator.scheduler.join()
+    await coordinator.stop()
+
+    assert second.replayed == 1
+    assert second.admitted == 0
+    assert [call.args[0].trigger_start for call in handler.await_args_list] == [60, 60, 120]
+    assert journal.pending == {}
+
+
+@pytest.mark.asyncio
+async def test_acknowledgement_failure_keeps_route_replayable():
+    subscription = _subscription()
+    index = StreamSubscriptionIndex((subscription,))
+    pipeline = StreamCandlePipeline(redis=AsyncMock())
+    pipeline.configure_requirements(index.requirements)
+    pipeline.store.append(_candle(), recorded_at=NOW)
+    journal = FailOnceAcknowledgeJournal()
+    handler = AsyncMock(side_effect=_result)
+    coordinator = ShadowEvaluationCoordinator(index, pipeline, journal, FakeStateStore(), handler)
+    await coordinator.start()
+
+    await coordinator.capture_closes((_candle(),))
+    await coordinator.scheduler.join()
+    assert len(await journal.load_account(10)) == 1
+
+    report = await coordinator.capture_closes(())
+    await coordinator.scheduler.join()
+    await coordinator.stop()
+
+    assert report.replayed == 1
+    assert handler.await_count == 1
+    assert journal.pending == {}
+
+
+@pytest.mark.asyncio
+async def test_live_capture_fails_before_reservation_when_global_cap_is_exceeded():
+    subscriptions = (_subscription(1), _subscription(2))
+    index = StreamSubscriptionIndex(subscriptions)
+    pipeline = StreamCandlePipeline(redis=AsyncMock())
+    pipeline.configure_requirements(index.requirements)
+    pipeline.store.append(_candle(), recorded_at=NOW)
+    journal = FakeJournal()
+    coordinator = ShadowEvaluationCoordinator(
+        index,
+        pipeline,
+        journal,
+        FakeStateStore(),
+        AsyncMock(side_effect=_result),
+        max_pending=1,
+    )
+    await coordinator.start()
+
+    with pytest.raises(RuntimeError, match="global durable work capacity"):
+        await coordinator.capture_closes((_candle(),))
+    await coordinator.stop()
+
+    assert journal.reserve_many_calls == []
+    assert journal.pending == {}
+
+
+@pytest.mark.asyncio
+async def test_restart_discards_stale_config_fingerprint_without_evaluating():
+    subscription = _subscription()
+    stale = ShadowPendingWork(
+        route=ShadowRoute(10, 1, 100, "BTC-USD", "ONE_MINUTE"),
+        candle_start=60,
+        subscription_fingerprint="b" * 64,
+    )
+    index = StreamSubscriptionIndex((subscription,))
+    pipeline = StreamCandlePipeline(redis=AsyncMock())
+    pipeline.configure_requirements(index.requirements)
+    pipeline.store.append(_candle(), recorded_at=NOW)
+    journal = FakeJournal((stale,))
+    handler = AsyncMock()
+    coordinator = ShadowEvaluationCoordinator(index, pipeline, journal, FakeStateStore(), handler)
+
+    await coordinator.start()
+    await coordinator.scheduler.join()
+    await coordinator.stop()
+
+    handler.assert_not_awaited()
+    assert journal.pending == {}
+    assert coordinator.stale_journal_work == 1
+
+
+@pytest.mark.asyncio
+async def test_restart_fails_closed_when_global_durable_work_cap_is_exceeded():
+    subscription = _subscription()
+    route = ShadowRoute(10, 1, 100, "BTC-USD", "ONE_MINUTE")
+    pending = (
+        ShadowPendingWork(route, 60, "a" * 64),
+        ShadowPendingWork(route, 120, "a" * 64),
+    )
+    index = StreamSubscriptionIndex((subscription,))
+    pipeline = StreamCandlePipeline(redis=AsyncMock())
+    pipeline.configure_requirements(index.requirements)
+    coordinator = ShadowEvaluationCoordinator(
+        index,
+        pipeline,
+        FakeJournal(pending),
+        FakeStateStore(),
+        AsyncMock(),
+        max_pending=1,
+    )
+
+    with pytest.raises(RuntimeError, match="global durable work capacity"):
+        await coordinator.start()
+
+
+@pytest.mark.asyncio
+async def test_concurrent_shard_captures_cannot_race_past_global_durable_cap():
+    index = StreamSubscriptionIndex((
+        _subscription(1, 10, 100, "BTC-USD"),
+        _subscription(2, 20, 200, "ETH-USD"),
+    ))
+    pipeline = StreamCandlePipeline(redis=AsyncMock())
+    pipeline.configure_requirements(index.requirements)
+    pipeline.store.append(_candle(product_id="BTC-USD"), recorded_at=NOW)
+    pipeline.store.append(_candle(product_id="ETH-USD"), recorded_at=NOW)
+    journal = FakeJournal()
+    first_reserve_started = asyncio.Event()
+    release_first_reserve = asyncio.Event()
+    release_evaluation = asyncio.Event()
+    original_reserve_many = journal.reserve_many
+    first_call = True
+
+    async def blocking_first_reserve(works):
+        nonlocal first_call
+        if first_call:
+            first_call = False
+            first_reserve_started.set()
+            await release_first_reserve.wait()
+        return await original_reserve_many(works)
+
+    journal.reserve_many = blocking_first_reserve
+
+    async def blocking_handler(work):
+        await release_evaluation.wait()
+        return _result(work)
+
+    coordinator = ShadowEvaluationCoordinator(
+        index,
+        pipeline,
+        journal,
+        FakeStateStore(),
+        AsyncMock(side_effect=blocking_handler),
+        max_pending=1,
+    )
+    await coordinator.start()
+    first = asyncio.create_task(coordinator.capture_closes((_candle(product_id="BTC-USD"),)))
+    await first_reserve_started.wait()
+    second = asyncio.create_task(coordinator.capture_closes((_candle(product_id="ETH-USD"),)))
+    await asyncio.sleep(0)
+    release_first_reserve.set()
+
+    results = await asyncio.gather(first, second, return_exceptions=True)
+    release_evaluation.set()
+    await coordinator.scheduler.join()
+    await coordinator.stop()
+
+    assert sum(isinstance(result, RuntimeError) for result in results) == 1
+    assert sum(len(records) for records in journal.pending.values()) <= 1

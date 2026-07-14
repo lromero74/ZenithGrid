@@ -121,6 +121,7 @@ class ShadowEvaluationScheduler:
         state_store,
         handler: Callable[[ShadowEvaluationWork], Awaitable[ShadowEvaluationResult]],
         *,
+        terminal_handler: Callable[[ShadowEvaluationWork, str], Awaitable[None]] | None = None,
         worker_count: int = DEFAULT_SHADOW_WORKERS,
         max_routes: int = DEFAULT_MAX_SHADOW_ROUTES,
         max_pending: int = DEFAULT_MAX_PENDING_WORK,
@@ -146,6 +147,7 @@ class ShadowEvaluationScheduler:
         if (
             not isinstance(subscription_index, StreamSubscriptionIndex)
             or not callable(handler)
+            or (terminal_handler is not None and not callable(terminal_handler))
             or any(not callable(getattr(state_store, method, None)) for method in state_methods)
         ):
             raise ValueError("shadow scheduler requires a subscription index, state store, and handler")
@@ -163,6 +165,7 @@ class ShadowEvaluationScheduler:
         self._subscription_index = subscription_index
         self.state_store = state_store
         self.handler = handler
+        self.terminal_handler = terminal_handler
         self.worker_count = worker_count
         self.max_routes = max_routes
         self.max_pending = max_pending
@@ -325,26 +328,31 @@ class ShadowEvaluationScheduler:
         while True:
             work = await queue.get()
             self._active_work[worker_id] = work
+            outcome = None
             try:
-                current = self.subscription_index.subscription_for_bot(work.subscription.bot_id)
-                if current != work.subscription:
-                    outcome = "stale"
-                else:
-                    outcome = await self._run_with_retries(work)
-                if outcome == "completed":
-                    self.completed_work += 1
-                elif outcome == "deduplicated":
-                    self.deduplicated_work += 1
-                elif outcome == "stale":
-                    self.stale_work += 1
-                else:
-                    self.failed_work += 1
+                try:
+                    current = self.subscription_index.subscription_for_bot(work.subscription.bot_id)
+                    if current != work.subscription:
+                        outcome = "stale"
+                    else:
+                        outcome = await self._run_with_retries(work)
+                    if outcome == "completed":
+                        self.completed_work += 1
+                    elif outcome == "deduplicated":
+                        self.deduplicated_work += 1
+                    elif outcome == "stale":
+                        self.stale_work += 1
+                    else:
+                        self.failed_work += 1
+                finally:
+                    self._active_work.pop(worker_id, None)
+                    self._known_work.discard(work.work_key)
+                    self._claim_tokens.pop(work.work_key, None)
+                    self.pending_work -= 1
+                    self._decrement_account(work.subscription.account_id)
+                if outcome is not None:
+                    await self._notify_terminal(work, outcome)
             finally:
-                self._active_work.pop(worker_id, None)
-                self._known_work.discard(work.work_key)
-                self._claim_tokens.pop(work.work_key, None)
-                self.pending_work -= 1
-                self._decrement_account(work.subscription.account_id)
                 queue.task_done()
 
     async def _run_with_retries(self, work: ShadowEvaluationWork) -> str:
@@ -433,6 +441,22 @@ class ShadowEvaluationScheduler:
     def _worker_for(self, work: ShadowEvaluationWork) -> int:
         route = ":".join(str(value) for value in work.route_key)
         return zlib.crc32(route.encode("ascii")) % self.worker_count
+
+    async def _notify_terminal(self, work: ShadowEvaluationWork, outcome: str) -> None:
+        if self.terminal_handler is None:
+            return
+        try:
+            await asyncio.wait_for(
+                self.terminal_handler(work, outcome),
+                timeout=self.redis_timeout_seconds,
+            )
+        except Exception as exc:
+            logger.warning(
+                "Shadow evaluation terminal acknowledgement failed for route=%s start=%s: %s",
+                work.route_key,
+                work.trigger_start,
+                exc,
+            )
 
     def _decrement_account(self, account_id: int) -> None:
         pending = self._pending_by_account.get(account_id, 0) - 1

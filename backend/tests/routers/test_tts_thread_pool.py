@@ -139,6 +139,7 @@ class TestTTSExecutorShutdown:
                  patch("app.main.price_monitor") as pm, \
                  patch("app.main.perps_monitor") as pem, \
                  patch("app.main.stop_prop_guard_monitor", new_callable=AsyncMock), \
+                 patch("app.redis_client.close_redis", new_callable=AsyncMock), \
                  patch("app.main.limit_order_monitor_task", None), \
                  patch("app.main.order_reconciliation_monitor_task", None), \
                  patch("app.main.missing_order_detector_task", None), \

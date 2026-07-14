@@ -231,6 +231,7 @@ Suggested configuration (environment/settings, with safe defaults):
 ```text
 STREAM_MARKET_DATA_ENABLED=false
 STREAM_SHADOW_MODE=true
+STREAM_SHADOW_EVALUATION_ENABLED=false
 STREAM_CONNECTION_SHARDS=6
 STREAM_SUBSCRIBE_CHUNK_SIZE=50
 STREAM_SUBSCRIBE_DELAY_SECONDS=0.25
@@ -315,12 +316,12 @@ when work is partial or a decision changes.
   - [x] Product list/delist universe reconciliation under a bounded shared source
   - [x] Bounded per-route account-scoped claims/results with atomic pending lease commit/release
   - [ ] Global route/memory ceiling and usage telemetry before scheduler activation
-  - [x] Unwired fixed-worker FIFO scheduler with bounded evaluator/Redis stages and replay-safe overflow
+  - [x] Fixed-worker FIFO scheduler with bounded evaluator/Redis stages and replay-safe overflow
   - [x] Immutable as-of candle snapshots using each bot's own lookbacks
-  - [x] Unwired exact-account read-only strategy adapter with external-data suppression
+  - [x] Exact-account read-only strategy adapter with external-data suppression
   - [x] Bounded restart-safe prior-indicator checkpoint committed with the route watermark
   - [x] Exact-account frozen-position candle requirements merged into standing subscriptions
-  - [ ] Supervisor close capture/fan-out activation after reconciliation and authoritative handler work
+  - [x] Supervisor close capture/fan-out activation after reconciliation and authoritative handler work
   - [ ] Authoritative bot reload, filters, and existing strategy analysis invocation
   - [ ] Closed multi-timeframe prior-indicator state and REST decision comparison
   - [ ] Restart-safe prior state and bounded shadow-result comparison
@@ -442,8 +443,28 @@ work rather than analyzing a position with the current bot's incompatible histor
 
 Do not mark the broader authoritative-handler or prior/comparison checklist rows complete
 yet. The adapter still needs pure read-only rebalancer/capacity/cooldown decision gates,
-paired REST-result comparison, durable supervisor ownership of deferred/shutdown work,
-global route/Redis usage telemetry, and lifecycle fan-out wiring.
+paired REST-result comparison, and global route/Redis usage telemetry.
+
+The durable Phase 4 runtime slice is now wired behind the independent, default-off
+`STREAM_SHADOW_EVALUATION_ENABLED` flag. Lifecycle creates one read-only evaluator,
+account-scoped state store, durable work journal, and fixed-worker coordinator only when
+shadow ingestion is also enabled. The supervisor starts evaluation after checkpoint restore,
+bounded REST warm-up, and subscription reconciliation; it updates coordinator membership at
+the same commit point as its immutable subscription index and captures every published
+fastest-timeframe close without changing REST monitor or execution ownership.
+
+Before scheduler admission, compact route metadata is atomically reserved in one Redis Lua
+call per account per published batch. The payload contains exact account, bot, category owner,
+product, timeframe, close start, and a canonical configuration fingerprint, but no candles,
+credentials, balances, or strategy configuration. Per-account journal capacity is 2,000 and
+the coordinator rejects startup above 5,000 total pending items. Completed, deduplicated, and
+stale work is compare-before-delete acknowledged; failures and shutdown work remain durable.
+Restart reconstructs immutable snapshots at the original close boundary from the warmed shared
+pipeline, rejects changed scope/config fingerprints, and retries the oldest close per route
+before admitting newer journaled closes. Same-user second-account and different-user Redis
+integration tests prove account-key isolation, while failure/restart tests prove no endless
+newer-close replay or lost acknowledgement. Capture failures are contained and counted without
+forcing a Coinbase reconnect or adding any Coinbase REST request.
 
 Startup restores every required timeframe checkpoint, performs one globally bounded REST
 repair, then subscribes only required public products. Runtime creates immutable UTC 1m
@@ -1125,6 +1146,7 @@ Every phase must have an immediate configuration rollback:
 ```text
 STREAM_MARKET_DATA_ENABLED=false
 STREAM_SHADOW_MODE=true
+STREAM_SHADOW_EVALUATION_ENABLED=false
 all bots evaluation_engine=rest
 ```
 

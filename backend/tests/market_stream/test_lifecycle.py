@@ -68,6 +68,42 @@ async def test_zero_parity_budget_disables_parity_without_disabling_stream_inges
 
 
 @pytest.mark.asyncio
+async def test_shadow_evaluation_factory_is_only_wired_by_explicit_flag():
+    app = SimpleNamespace(state=SimpleNamespace())
+    settings = MagicMock(stream_market_data_enabled=True)
+    config = MagicMock(parity_sample_size=0, shadow_evaluation_enabled=True)
+    supervisor = MagicMock()
+    supervisor.start = AsyncMock(return_value=True)
+
+    with (
+        patch("app.market_stream.lifecycle.StreamMarketDataConfig.from_settings", return_value=config),
+        patch("app.market_stream.lifecycle.StreamAcceptanceTracker"),
+        patch("app.market_stream.lifecycle.ShadowWorkJournal") as journal_class,
+        patch("app.market_stream.lifecycle.ShadowStateStore") as state_class,
+        patch("app.market_stream.lifecycle.ShadowStrategyEvaluator") as evaluator_class,
+        patch("app.market_stream.lifecycle.ShadowEvaluationCoordinator") as coordinator_class,
+        patch("app.market_stream.lifecycle.CoinbaseStreamSupervisor", return_value=supervisor) as supervisor_class,
+    ):
+        redis = AsyncMock()
+        assert await start_market_stream(app, settings, redis) is True
+        factory = supervisor_class.call_args.kwargs["shadow_evaluation_factory"]
+        index = MagicMock()
+        pipeline = MagicMock()
+        assert factory(index, pipeline) is coordinator_class.return_value
+
+    journal_class.assert_called_once_with(redis)
+    state_class.assert_called_once_with(redis)
+    evaluator_class.assert_called_once_with()
+    coordinator_class.assert_called_once_with(
+        index,
+        pipeline,
+        journal=journal_class.return_value,
+        state_store=state_class.return_value,
+        handler=evaluator_class.return_value,
+    )
+
+
+@pytest.mark.asyncio
 async def test_stop_lifecycle_closes_and_clears_supervisor():
     supervisor = MagicMock()
     supervisor.stop = AsyncMock()
