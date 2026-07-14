@@ -36,6 +36,25 @@ async def test_backfill_converts_rest_candles_to_oldest_first_decimal_records():
 
 
 @pytest.mark.asyncio
+async def test_backfill_discards_coinbase_inclusive_end_candle():
+    fetch = AsyncMock(return_value=[_rest_candle(60), _rest_candle(120), _rest_candle(180)])
+    service = BoundedCandleBackfill(fetch_candles=fetch, max_requests_per_run=1)
+
+    candles = await service.backfill("BTC-USD", lookback=2, end=180)
+
+    assert [candle.start for candle in candles] == [60, 120]
+
+
+@pytest.mark.asyncio
+async def test_backfill_rejects_candle_beyond_coinbase_inclusive_end():
+    fetch = AsyncMock(return_value=[_rest_candle(60), _rest_candle(120), _rest_candle(240)])
+    service = BoundedCandleBackfill(fetch_candles=fetch, max_requests_per_run=1)
+
+    with pytest.raises(BackfillError, match="outside"):
+        await service.backfill("BTC-USD", lookback=2, end=180)
+
+
+@pytest.mark.asyncio
 async def test_backfill_many_enforces_request_budget_and_concurrency():
     active = 0
     peak = 0
@@ -180,6 +199,70 @@ async def test_requirement_backfill_budgets_complete_paginated_series_and_rotate
     assert len(first.completed[("BTC-USD", "FOUR_HOUR")]) == 100
     assert tuple(second.completed) == (("ETH-USD", "ONE_MINUTE"),)
     assert second.request_count == 1
+
+
+@pytest.mark.asyncio
+async def test_paginated_backfill_discards_each_inclusive_page_end_without_duplicates():
+    async def fetch(_product_id, start, end, granularity):
+        assert granularity == "ONE_MINUTE"
+        return [_rest_candle(value) for value in range(start, end + 60, 60)]
+
+    service = BoundedCandleBackfill(fetch_candles=fetch, max_concurrency=2, max_requests_per_run=2)
+
+    result = await service.backfill_requirements({("BTC-USD", "ONE_MINUTE"): 400}, end=60_000)
+
+    candles = result.completed[("BTC-USD", "ONE_MINUTE")]
+    assert len(candles) == 400
+    assert len({candle.start for candle in candles}) == 400
+    assert candles[-1].start == 59_940
+    assert result.errors == {}
+    assert result.request_count == 2
+
+
+@pytest.mark.asyncio
+async def test_paginated_backfill_rejects_candle_beyond_individual_page_end():
+    async def fetch(_product_id, start, end, _granularity):
+        candles = [_rest_candle(value) for value in range(start, end + 60, 60)]
+        if start == 36_000:
+            candles.append(_rest_candle(end + 60))
+        return candles
+
+    service = BoundedCandleBackfill(fetch_candles=fetch, max_concurrency=2, max_requests_per_run=2)
+
+    result = await service.backfill_requirements({("BTC-USD", "ONE_MINUTE"): 400}, end=60_000)
+
+    assert result.completed == {}
+    assert "outside" in result.errors[("BTC-USD", "ONE_MINUTE")]
+
+
+@pytest.mark.asyncio
+async def test_paginated_backfill_rejects_candle_before_individual_page_start():
+    async def fetch(_product_id, start, end, _granularity):
+        candles = [_rest_candle(start), _rest_candle(end)]
+        if start == 54_000:
+            candles.append(_rest_candle(start - 60))
+        return candles
+
+    service = BoundedCandleBackfill(fetch_candles=fetch, max_concurrency=2, max_requests_per_run=2)
+
+    result = await service.backfill_requirements({("BTC-USD", "ONE_MINUTE"): 400}, end=60_000)
+
+    assert result.completed == {}
+    assert "outside" in result.errors[("BTC-USD", "ONE_MINUTE")]
+
+
+@pytest.mark.asyncio
+async def test_paginated_backfill_accepts_sparse_pages_with_boundary_only_rows():
+    async def fetch(_product_id, start, end, _granularity):
+        return [_rest_candle(start), _rest_candle(end)]
+
+    service = BoundedCandleBackfill(fetch_candles=fetch, max_concurrency=2, max_requests_per_run=2)
+
+    result = await service.backfill_requirements({("BTC-USD", "ONE_MINUTE"): 400}, end=60_000)
+
+    assert [candle.start for candle in result.completed[("BTC-USD", "ONE_MINUTE")]] == [36_000, 54_000]
+    assert result.errors == {}
+    assert result.request_count == 2
 
 
 @pytest.mark.asyncio
