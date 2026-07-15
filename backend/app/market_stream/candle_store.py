@@ -100,6 +100,7 @@ class CandleStore:
         *,
         recorded_at: datetime | None = None,
         repaired_starts: set[int] | None = None,
+        repaired_window: tuple[int, int] | None = None,
     ) -> None:
         if not candles:
             raise ValueError("replacement candle history cannot be empty")
@@ -110,12 +111,17 @@ class CandleStore:
             self._validate_candle(candle)
             if (candle.product_id, candle.timeframe) != key:
                 raise ValueError("replacement candles must belong to one product/timeframe")
+        if repaired_window is not None:
+            repaired_window = self._validate_repair_window(key[1], repaired_window)
         if len({candle.start for candle in ordered}) != len(ordered):
             raise PublishedCandleConflict("replacement candle history contains duplicate starts")
 
+        if repaired_window is not None:
+            self.record_repair_window(*key, repaired_window)
         incoming = {candle.start: candle for candle in ordered}
         authoritative_starts = repaired_starts if repaired_starts is not None else {candle.start for candle in ordered}
         change_required = self._change_required_gaps.get(key, {})
+        required_starts = self._forced_gaps.get(key)
         proven_starts = {
             start for start in authoritative_starts
             if start not in change_required
@@ -127,16 +133,84 @@ class CandleStore:
                 )
             )
         }
+        if repaired_window is not None and required_starts is not None:
+            window_start, window_end = repaired_window
+            proven_starts.update(
+                start for start in required_starts
+                if start not in change_required and window_start <= start < window_end
+            )
         capacity = self._capacity(key)
         self._history[key] = ordered[-capacity:]
         self._updated_at[key] = update_time
+        self._record_proven_starts(key, proven_starts)
+
+    def record_repair_window(
+        self,
+        product_id: str,
+        timeframe: str,
+        repaired_window: tuple[int, int],
+    ) -> None:
+        if not product_id or timeframe not in TIMEFRAME_MAP:
+            raise ValueError("repair window requires a product and supported timeframe")
+        window_start, window_end = self._validate_repair_window(timeframe, repaired_window)
+        key = (product_id, timeframe)
         required_starts = self._forced_gaps.get(key)
-        if key in self._forced_gaps and (
-            required_starts is None
-            or required_starts <= proven_starts
-        ):
+        if key not in self._forced_gaps or required_starts is None:
+            return
+        change_required = self._change_required_gaps.get(key, {})
+        proven_starts = {
+            start for start in required_starts
+            if start not in change_required and window_start <= start < window_end
+        }
+        self._record_proven_starts(key, proven_starts)
+
+    def get_gap_bucket_start(self, product_id: str, timeframe: str) -> int | None:
+        """Return the oldest exact bucket needing proof, if the gap is bounded."""
+        required_starts = self._forced_gaps.get((product_id, timeframe))
+        if not required_starts:
+            return None
+        return min(required_starts)
+
+    def _record_proven_starts(
+        self,
+        key: tuple[str, str],
+        proven_starts: set[int],
+    ) -> None:
+        if key not in self._forced_gaps:
+            return
+        required_starts = self._forced_gaps[key]
+        if required_starts is None:
             self._forced_gaps.pop(key, None)
             self._change_required_gaps.pop(key, None)
+            return
+        unresolved = required_starts - proven_starts
+        if unresolved:
+            self._forced_gaps[key] = unresolved
+            change_required = self._change_required_gaps.get(key)
+            if change_required is not None:
+                self._change_required_gaps[key] = {
+                    start: candle for start, candle in change_required.items() if start in unresolved
+                }
+            return
+        self._forced_gaps.pop(key, None)
+        self._change_required_gaps.pop(key, None)
+
+    @staticmethod
+    def _validate_repair_window(
+        timeframe: str,
+        repaired_window: tuple[int, int],
+    ) -> tuple[int, int]:
+        interval = TIMEFRAME_MAP[timeframe]
+        if (
+            not isinstance(repaired_window, tuple)
+            or len(repaired_window) != 2
+            or any(not isinstance(value, int) or isinstance(value, bool) for value in repaired_window)
+            or repaired_window[0] < 0
+            or repaired_window[0] >= repaired_window[1]
+            or any(value % interval for value in repaired_window)
+        ):
+            raise ValueError("replacement repair window is invalid")
+        return repaired_window
 
     def mark_gap(
         self,

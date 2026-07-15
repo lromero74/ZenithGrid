@@ -305,6 +305,7 @@ when work is partial or a decision changes.
   - [x] Parity telemetry refresh independent from REST comparison latency
   - [x] Cold-history readiness gate separated from post-ready repair SLA
   - [x] Bucket-specific authoritative REST repair evidence
+  - [x] Authoritative no-trade window proof for startup/reconnect quarantine repair
   - [x] Sparse no-trade rollups through shared candle-gap filling
   - [x] Independent parity-comparison and candle-progress freshness gates
   - [x] Evidence-volume, product-breadth, exact-cohort, and recovery acceptance gates
@@ -380,6 +381,21 @@ deferred by the current request budget. Equal-weight and mixed one-/two-/three-p
 broad progress without starving heavier histories; permanently oversized invalid plans do not
 anchor rotation. Limits, concurrency, request permits, and thin-market error backoff are unchanged.
 Acceptance evidence restarts after the `v3.36.4` deploy.
+
+The `v3.36.4` evidence run then exposed a distinct sparse-market proof defect rather than a
+request-budget shortfall. Startup and each shard reconnect quarantine the partial observation
+minute. Coinbase correctly omits candles for no-trade buckets, but repair forwarded only returned
+candle starts, so a quiet quarantined minute could never clear and 1,181 of 1,937 required series
+remained GAP after more than nine hours despite 100% subscription coverage, no health alerts, and
+zero evaluator failures. Repair now anchors each series' existing fair-sliced request to its oldest
+closed unresolved bucket and forwards the exact validated target window fetched, advancing through
+multiple gaps as each is proven. An absent bucket inside that window proves only an ordinary
+startup/reconnect quarantine had no trades. Only a valid Coinbase 200 response containing a candle
+list is authoritative; negative-cache hits, live 404s, malformed payloads, unrelated windows, and
+request failures provide no proof. Late-trade `require_change` gaps still demand changed OHLCV
+content, and empty histories remain WARMING with normal repair backoff. The fix does not add
+requests, raise the shared 20/minute or repair-owner 10/minute ceilings, change concurrency, or
+alter normal monitor breadth. Acceptance evidence must restart after the corrective deploy.
 
 Phase 4 now also has an unwired Redis state foundation for shadow evaluation. It keeps one
 route hash plus one expiry index per exact `account_id`, caps each account at 5,000 routes,
@@ -621,12 +637,12 @@ has no unpublished bucket, the first new accepted trade-bearing bucket becomes t
 An unrelated candle cannot hide a restored boundary loss. Reconnect recovery requires a previously live shard in the same
 evidence generation, a valid post-reconnect envelope, full confirmed coverage, and no remaining
 GAP/WARMING requirement on that shard. Restart cannot erase missing-candle, readiness, or edge-case evidence.
-Bucket-specific transport gaps clear only when the incoming authoritative REST response
-contains every affected bucket; a sparse response cannot clear a gap merely because the
-store already contained a live candle at that timestamp. Late-trade gaps additionally require
-an OHLCV change from the pre-gap candle, ignoring REST's unavailable trade-count metadata, so
-an eventually consistent but still-stale response remains fail-closed and eligible for bounded
-retry. Sparse one-minute histories reuse
+Bucket-specific ordinary startup/reconnect gaps clear only when a valid authoritative REST
+response covers every affected bucket; a covered absent bucket proves a legitimate no-trade
+minute, while an unrelated sparse window cannot clear it. Late-trade gaps require the affected
+bucket to be present and its OHLCV to change from the pre-gap candle, ignoring REST's unavailable
+trade-count metadata, so an eventually consistent but still-stale response remains fail-closed
+and eligible for bounded retry. Sparse one-minute histories reuse
 the authoritative candle-gap filler before higher-timeframe aggregation so legitimate
 no-trade minutes do not prevent rollup publication. Shard heartbeats trigger quiet-edge rollup
 sweeps; high-frequency trade envelopes evaluate only their newly closed candidates, avoiding

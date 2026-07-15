@@ -39,6 +39,14 @@ _rate_lock = threading.Lock()
 _last_request_time: float = 0.0
 
 
+class CandleCoverageUnavailable(ValueError):
+    """A candle request did not authoritatively describe the requested window."""
+
+    def __init__(self, message: str, *, not_found: bool = False) -> None:
+        super().__init__(message)
+        self.not_found = not_found
+
+
 async def _public_request(
     endpoint: str,
     params: Optional[Dict[str, str]] = None,
@@ -292,11 +300,29 @@ async def get_candles(
     end: int,
     granularity: str = "FIVE_MINUTE",
 ) -> List[Dict[str, Any]]:
-    """Fetch historical candles from the public endpoint."""
+    """Fetch candles, preserving the legacy not-found-to-empty behavior."""
+    try:
+        return await get_candles_strict(product_id, start, end, granularity)
+    except CandleCoverageUnavailable as exc:
+        if exc.not_found:
+            return []
+        raise
+
+
+async def get_candles_strict(
+    product_id: str,
+    start: int,
+    end: int,
+    granularity: str = "FIVE_MINUTE",
+) -> List[Dict[str, Any]]:
+    """Fetch candles only when Coinbase authoritatively describes the window."""
     cache_key = f"candles_{product_id}_{granularity}"
 
     if await api_cache.is_not_found(cache_key):
-        return []
+        raise CandleCoverageUnavailable(
+            f"Public candles unavailable for {product_id}/{granularity} (negative cached)",
+            not_found=True,
+        )
 
     try:
         params = {
@@ -308,7 +334,11 @@ async def get_candles(
             f"/api/v3/brokerage/market/products/{product_id}/candles",
             params=params,
         )
-        candles = result.get("candles", [])
+        if not isinstance(result, dict) or not isinstance(result.get("candles"), list):
+            raise CandleCoverageUnavailable(
+                f"Public candles response for {product_id}/{granularity} did not contain a candles list"
+            )
+        candles = result["candles"]
         if not candles:
             logger.warning(
                 "Public empty candles response (200 no candles) for %s/%s window %s-%s",
@@ -322,7 +352,10 @@ async def get_candles(
                 "Public candles 404 for %s/%s (unsupported or delisted) — negative cached",
                 product_id, granularity,
             )
-            return []
+            raise CandleCoverageUnavailable(
+                f"Public candles 404 for {product_id}/{granularity}",
+                not_found=True,
+            ) from exc
         raise
 
 
