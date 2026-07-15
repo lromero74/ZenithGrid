@@ -344,6 +344,7 @@ when work is partial or a decision changes.
   - [x] Atomic activation/lease creation and explicit failed-start handback primitive
   - [x] Stream base-order handler using the existing order executor; DCA/exits remain REST-owned
   - [x] Explicit reconciled stream-to-REST handback; lease loss alone never grants REST ownership
+  - [x] Stopped-bot subscription-only canary with zero evaluation and execution routes
   - [ ] Stopped bot, paper bot, then explicitly approved real canary
 - [x] Phase 6 - UI and operational observability
   - [x] Stream health/admin endpoint, metrics, alerts, per-bot engine/coverage UI
@@ -537,6 +538,18 @@ the process-lifetime scheduler-pending high-water so a tagged shadow deployment 
 burst pressure without relying on polling timing. This structural and live evidence does not yet
 authorize a paper or real canary; the production acceptance gates remain open and the 5,000-route
 ceiling and Coinbase REST budgets remain unchanged.
+
+**Stopped-canary implementation (2026-07-15):** `STREAM_CANARY_BOT_IDS` now has one narrow,
+explicit purpose: allow an exact stopped bot with no open positions to contribute its filtered public
+candle requirements for subscription/warm-up validation. The immutable subscription marks evaluation
+disabled, exposes zero fastest-close routes, never enters the coordinator, and cannot activate an
+execution fence. Stable-pair, category, eligible-product, account-active, exchange, and current manager
+access checks remain authoritative. Same-user second-account and different-user stopped bots are not
+included unless their exact bot IDs are separately allowlisted. A stopped bot with an exact-account open
+position is never downgraded to subscription-only; its existing-position evaluation requirements remain
+active. `STREAM_CANARY_ROUTES=account_id:bot_id:category_user_id` remains the distinct execution
+authority. This closes the code path for canary progression step 1 but does not mark the operational
+stopped-bot exercise complete, enable a paper bot, or authorize real execution.
 
 REST comparison now uses the same strict fastest-closed-candle constructor that future REST and stream
 execution will use for `ExecutionDecision`. Missing, unsupported, misaligned, or still-open candle series

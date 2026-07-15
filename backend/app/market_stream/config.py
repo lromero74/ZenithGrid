@@ -20,7 +20,7 @@ class StreamMarketDataConfig(BaseModel):
     stale_after_seconds: int = Field(default=10, ge=2, le=300)
     reconnect_max_seconds: int = Field(default=60, ge=5, le=600)
     parity_sample_size: int = Field(default=20, ge=0, le=200)
-    canary_bot_ids: tuple[PositiveInt, ...] = ()
+    canary_bot_ids: tuple[PositiveInt, ...] = ()  # Stopped subscription-only validation; never execution.
     canary_routes: tuple[tuple[PositiveInt, PositiveInt, PositiveInt], ...] = ()
 
     @model_validator(mode="after")

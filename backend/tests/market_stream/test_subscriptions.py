@@ -62,6 +62,40 @@ def test_index_routes_on_phase_applicable_requirements_while_retaining_all_histo
     assert index.requirements_for_close("BTC-USD", "FIVE_MINUTE") == {"FIVE_MINUTE": 200}
 
 
+def test_subscription_only_bot_retains_public_history_without_evaluation_route():
+    subscription = BotStreamSubscription(
+        bot_id=1,
+        category_user_id=101,
+        account_id=10,
+        strategy_type="indicator_based",
+        requirements=(("BTC-USD", "ONE_MINUTE", 200),),
+        open_position_product_ids=(),
+        evaluation_requirements=(),
+        evaluation_enabled=False,
+    )
+    index = StreamSubscriptionIndex((subscription,))
+
+    assert index.requirements == {("BTC-USD", "ONE_MINUTE"): 200}
+    assert index.route_count == 0
+    assert index.subscription_for_bot(1) is subscription
+    assert index.subscriptions_for_close("BTC-USD", "ONE_MINUTE") == ()
+    assert index.requirements_for_close("BTC-USD", "ONE_MINUTE") == {}
+
+
+def test_subscription_only_mode_rejects_any_evaluation_route():
+    with pytest.raises(ValueError, match="subscription-only"):
+        BotStreamSubscription(
+            bot_id=1,
+            category_user_id=101,
+            account_id=10,
+            strategy_type="indicator_based",
+            requirements=(("BTC-USD", "ONE_MINUTE", 200),),
+            open_position_product_ids=(),
+            evaluation_requirements=(("BTC-USD", "ONE_MINUTE", 200),),
+            evaluation_enabled=False,
+        )
+
+
 def test_index_rejects_duplicate_bot_or_missing_account_scope():
     subscription = _subscription(1, 10)
 
@@ -130,5 +164,11 @@ def test_subscription_fingerprint_changes_with_phase_applicable_route_requiremen
         requirements=retained, open_position_product_ids=("BTC-USD",),
         evaluation_requirements=(("BTC-USD", "ONE_MINUTE", 200),),
     )
+    subscription_only = BotStreamSubscription(
+        bot_id=1, category_user_id=101, account_id=10, strategy_type="indicator_based",
+        requirements=retained, open_position_product_ids=(),
+        evaluation_requirements=(), evaluation_enabled=False,
+    )
 
     assert subscription_fingerprint(entry) != subscription_fingerprint(exit_route)
+    assert subscription_fingerprint(entry) != subscription_fingerprint(subscription_only)

@@ -101,6 +101,34 @@ async def test_activate_index_fences_each_exact_base_order_route():
 
 
 @pytest.mark.asyncio
+async def test_subscription_only_stopped_canary_cannot_activate_execution_fence():
+    controller, store, lease = _controller(allowed_routes=((10, 41, 7),))
+    subscription = _subscription(evaluation_requirements=(), evaluation_enabled=False)
+
+    assert await controller.activate_index(StreamSubscriptionIndex((subscription,))) == 0
+
+    assert controller.active_scopes == ()
+    assert controller.execution_telemetry()["target_routes"] == 0
+    store.initialize_rest.assert_not_awaited()
+    lease.activate_and_acquire.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_transition_to_subscription_only_hands_back_every_active_execution_fence():
+    controller, store, _lease = _controller(allowed_routes=((10, 41, 7),))
+    active = _subscription()
+    store.load.side_effect = lambda scope: _record(scope, fingerprint=subscription_fingerprint(active))
+    await controller.activate_index(StreamSubscriptionIndex((active,)))
+    subscription_only = _subscription(evaluation_requirements=(), evaluation_enabled=False)
+
+    assert await controller.replace_subscription_index(StreamSubscriptionIndex((subscription_only,))) == 0
+
+    assert controller.active_scopes == ()
+    assert controller.execution_telemetry()["target_routes"] == 0
+    assert store.hand_back_to_rest.await_count == 2
+
+
+@pytest.mark.asyncio
 async def test_activation_does_not_publish_fence_when_live_lease_is_unavailable():
     controller, store, lease = _controller()
     subscription = _subscription()

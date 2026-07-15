@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from app.market_stream.evaluation_coordinator import ShadowEvaluationCoordinator
+from app.market_stream.evaluation_coordinator import ShadowCaptureReport, ShadowEvaluationCoordinator
 from app.market_stream.bot_telemetry import StreamBotTelemetryStore
 from app.market_stream.evaluation_scheduler import SchedulerCapacityError
 from app.market_stream.models import ClosedCandle
@@ -291,6 +291,41 @@ async def test_retained_exit_history_does_not_change_entry_evaluation_route():
     work = handler.await_args.args[0]
     assert work.trigger_timeframe == "FIVE_MINUTE"
     assert tuple(series.timeframe for series in work.snapshot.series) == ("FIVE_MINUTE",)
+
+
+@pytest.mark.asyncio
+async def test_subscription_only_stopped_bot_never_enters_evaluation_scheduler():
+    subscription = BotStreamSubscription(
+        bot_id=1,
+        account_id=10,
+        category_user_id=100,
+        strategy_type="indicator_based",
+        requirements=(("BTC-USD", "ONE_MINUTE", 1),),
+        open_position_product_ids=(),
+        evaluation_requirements=(),
+        evaluation_enabled=False,
+    )
+    index = StreamSubscriptionIndex((subscription,))
+    pipeline = StreamCandlePipeline(redis=AsyncMock())
+    pipeline.configure_requirements(index.requirements)
+    pipeline.store.append(_candle(), recorded_at=NOW)
+    handler = AsyncMock()
+    coordinator = ShadowEvaluationCoordinator(
+        index,
+        pipeline,
+        FakeJournal(),
+        FakeStateStore(),
+        handler,
+    )
+    await coordinator.start()
+
+    report = await coordinator.capture_closes((_candle(),))
+    await coordinator.scheduler.join()
+    await coordinator.stop()
+
+    assert report == ShadowCaptureReport(reserved=0, admitted=0, replayed=0, deferred=0)
+    assert coordinator.scheduler.pending_work == 0
+    handler.assert_not_awaited()
 
 
 @pytest.mark.asyncio
