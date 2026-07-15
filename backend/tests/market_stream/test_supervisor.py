@@ -122,10 +122,120 @@ async def test_supervisor_rejects_non_shadow_mode_even_with_canary():
         connect=AsyncMock(),
     )
 
-    with pytest.raises(RuntimeError, match="shadow mode"):
+    with pytest.raises(RuntimeError, match="shadow or exact-canary"):
         await supervisor.start()
 
     product_loader.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_execution_supervisor_activates_controller_before_coordinator_and_stops_both():
+    socket = BlockingSocket([])
+    coordinator = MagicMock(
+        start=AsyncMock(return_value=True),
+        stop=AsyncMock(return_value=()),
+        capture_closes=AsyncMock(),
+    )
+    factory = MagicMock(return_value=coordinator)
+    controller = MagicMock(
+        activate_index=AsyncMock(return_value=0),
+        start=AsyncMock(return_value=False),
+        stop=AsyncMock(),
+        abort_startup=AsyncMock(),
+    )
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(
+            enabled=True,
+            shadow_mode=False,
+            execution_enabled=True,
+            canary_routes=((10, 41, 7),),
+            subscribe_delay_seconds=0.125,
+        ),
+        redis=AsyncMock(),
+        product_loader=AsyncMock(return_value=[
+            {"product_id": "BTC-USD", "status": "online", "trading_disabled": False},
+        ]),
+        connect=lambda _endpoint: SocketContext(socket),
+        execution_evaluation_factory=factory,
+        route_ownership_controller=controller,
+    )
+
+    assert await supervisor.start() is True
+    controller.activate_index.assert_awaited_once_with(supervisor.subscription_index)
+    controller.start.assert_awaited_once_with()
+    factory.assert_called_once_with(supervisor.subscription_index, supervisor.candle_pipeline)
+    coordinator.start.assert_awaited_once_with()
+
+    await supervisor.stop()
+    coordinator.stop.assert_awaited_once_with()
+    controller.stop.assert_awaited_once_with()
+
+
+@pytest.mark.asyncio
+async def test_execution_supervisor_hands_routes_back_when_coordinator_start_fails():
+    coordinator = MagicMock(
+        start=AsyncMock(side_effect=RuntimeError("workers failed")),
+        stop=AsyncMock(return_value=()),
+    )
+    controller = MagicMock(
+        activate_index=AsyncMock(return_value=1),
+        start=AsyncMock(return_value=True),
+        abort_startup=AsyncMock(),
+    )
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(
+            enabled=True, shadow_mode=False, execution_enabled=True,
+            canary_routes=((10, 41, 7),), subscribe_delay_seconds=0.125,
+        ),
+        redis=AsyncMock(),
+        product_loader=AsyncMock(return_value=[
+            {"product_id": "BTC-USD", "status": "online", "trading_disabled": False},
+        ]),
+        connect=AsyncMock(),
+        execution_evaluation_factory=MagicMock(return_value=coordinator),
+        route_ownership_controller=controller,
+    )
+
+    with pytest.raises(RuntimeError, match="workers failed"):
+        await supervisor.start()
+
+    coordinator.stop.assert_awaited_once_with()
+    controller.abort_startup.assert_awaited_once_with()
+
+
+@pytest.mark.asyncio
+async def test_execution_supervisor_revokes_live_leases_when_runtime_task_fails():
+    coordinator = MagicMock(
+        start=AsyncMock(return_value=True),
+        stop=AsyncMock(return_value=()),
+    )
+    controller = MagicMock(
+        activate_index=AsyncMock(return_value=1),
+        start=AsyncMock(return_value=True),
+        stop=AsyncMock(),
+        abort_startup=AsyncMock(),
+    )
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(
+            enabled=True, shadow_mode=False, execution_enabled=True,
+            canary_routes=((10, 41, 7),), subscribe_delay_seconds=0.125,
+        ),
+        redis=AsyncMock(),
+        product_loader=AsyncMock(return_value=[
+            {"product_id": "BTC-USD", "status": "online", "trading_disabled": False},
+        ]),
+        execution_evaluation_factory=MagicMock(return_value=coordinator),
+        route_ownership_controller=controller,
+    )
+    supervisor._run = AsyncMock(side_effect=RuntimeError("fatal ingestion failure"))
+
+    assert await supervisor.start() is True
+    with pytest.raises(RuntimeError, match="fatal ingestion failure"):
+        await supervisor._task
+
+    coordinator.stop.assert_awaited_once_with()
+    controller.stop.assert_awaited_once_with()
+    assert supervisor.shadow_evaluation_coordinator is None
 
 
 @pytest.mark.asyncio

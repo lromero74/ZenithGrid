@@ -326,7 +326,7 @@ when work is partial or a decision changes.
   - [x] Authoritative bot reload, filters, and existing strategy analysis invocation
   - [x] Closed multi-timeframe prior-indicator state and REST decision comparison
   - [x] Restart-safe prior state and bounded shadow-result comparison
-  - [x] Same-user second-account, managed-account, and different-user routing isolation tests
+  - [x] Same-user second-account, shared-manager RBAC, and different-user routing isolation tests
 - [ ] Phase 5 - Canary execution owner
   - [x] Authoritative operator-controlled engine configuration, execution kill switch, and exact-route allowlist
   - [x] REST new-entry fence preserving existing-position management
@@ -340,8 +340,8 @@ when work is partial or a decision changes.
   - [x] Shared atomic REST/stream final-entry authorizer after preflights and before exchange side effects
   - [x] Exact-canary runtime route activation and live-lease renewal controller
   - [x] Atomic activation/lease creation and explicit failed-start handback primitive
-  - [ ] Stream base-order handler using the existing order executor; DCA/exits remain REST-owned
-  - [ ] Explicit reconciled stream-to-REST handback; lease loss alone never grants REST ownership
+  - [x] Stream base-order handler using the existing order executor; DCA/exits remain REST-owned
+  - [x] Explicit reconciled stream-to-REST handback; lease loss alone never grants REST ownership
   - [ ] Stopped bot, paper bot, then explicitly approved real canary
 - [ ] Phase 6 - UI and operational observability
   - [ ] Stream health/admin endpoint, metrics, alerts, per-bot engine/coverage UI
@@ -454,18 +454,29 @@ after durable trade or pending-order booking inside the cancellation-safe finali
 ledger replay prevents Coinbase and paper retries, including bull-flag retries, from booking the same order
 twice. Pre-submit cancellation fails any already-committed empty position before releasing the attempt.
 Unsupported exchanges, DCA, exits, and current REST scan breadth remain unchanged. A real PaperTradingClient
-plus real Redis integration test covers the first-canary execution lifecycle. The stream base-order handler
-is still absent. An exact-canary runtime controller now turns each subscription's fastest product route into
+plus real Redis integration test covers the first-canary execution lifecycle. An exact-canary runtime controller turns each subscription's fastest product route into
 a durable stream owner and publishes an in-memory execution fence only after its matching live lease is
 acquired. It renews each route independently, removes authorization immediately on missing, busy, malformed,
 or failed renewal, and never changes the durable owner back to REST. Exact allowlist enforcement inside the
 controller prevents a lifecycle caller from transferring a same-user second account or different-user bot;
 durable activation and lease creation occur in one Redis operation, and failed, partial, or cancelled startup
 uses an explicit exact-fence handback that removes the lease, increments the epoch, and restores REST only
-when no entry attempt is active. Mocked and real-Redis tests cover activation, isolation, shutdown, partial
-failure, ambiguous cancellation, and lease deletion. The controller remains lifecycle-unwired. The supervisor still
-rejects non-shadow startup, and production remains `stream_shadow`;
-real stream execution still requires the remaining Phase 5 work, acceptance evidence, and explicit approval.
+when no entry attempt is active. A new trading leader reconciles an old durable route only after its lease and
+entry attempt are absent; subscription changes use the same exclusion before publishing a new index. Lease loss
+alone still leaves the route stream-owned and entry-disabled. Lifecycle authenticates ownership from the process
+trading-leader token after history repair and starts durable evaluation workers only after activation. The handler
+reuses the shadow evaluator's exact-account filters and immutable full signal, then invokes the existing
+`StrategyTradingEngine` with an exact stream authorization and `position_override=None`. DCA/exits remain
+REST-owned, while one shared simultaneous-deal gate preserves configured new same-pair base deals. Real Redis
+plus the actual `PaperTradingClient` proves one booked order and replay suppression without another balance
+mutation. Empty-condition entries still defer to the authoritative strategy decision, legacy `conditional_dca`
+loads the registered indicator strategy, and simultaneous deals union current base-order inputs with frozen
+position inputs. Retryable pre-submit failures, busy authorization, and ambiguous post-submit responses release
+the evaluation claim but retain durable work for the same stable exchange identity. Executable subscription and
+authoritative reload queries require account ownership or an active manager membership, so expired, read-only,
+or absent shared-account access cannot load credentials. Fatal ingestion task failure stops workers and revokes live route leases without implicitly
+granting REST ownership. Production remains `stream_shadow`; real execution still requires acceptance evidence
+and explicit canary approval.
 
 REST comparison now uses the same strict fastest-closed-candle constructor that future REST and stream
 execution will use for `ExecutionDecision`. Missing, unsupported, misaligned, or still-open candle series
@@ -556,7 +567,7 @@ and route retention covers the next supported monthly close. Exact
 state overrides the detached position's older indicator snapshot, while the first shadow
 evaluation may still seed from authoritative position state. Real-Redis tests prove the
 state survives a store/process restart; same-user second-account, different-user, and
-managed-account tests prove it does not cross tenant/account/category boundaries.
+shared-manager RBAC tests prove it does not cross tenant/account/category boundaries.
 
 The adapter records raw `base_order`, `safety_order`, and `take_profit` strategy flags but
 keeps `action=hold`; it does not claim those flags are executable buy/sell decisions before
@@ -1304,7 +1315,7 @@ Before enabling `evaluation_engine=stream` for a real bot:
 - [ ] Shadow strategy decisions meet the quantified paired-comparison gate on identical context.
 - [ ] Duplicate-event/reconnect tests produce no duplicate decision ownership.
 - [ ] Split-process topology test proves only trader evaluates and web can read health.
-- [ ] Same-user second-account and different-user isolation tests pass.
+- [x] Same-user second-account, shared-manager RBAC, and different-user isolation tests pass.
 - [ ] Paper canary reaches the defined decision sample volume and exercises restart/disconnect/kill-switch cases.
 - [ ] Real canary has explicit user approval and conservative order limits.
 - [ ] Rollback/kill switch is rehearsed before real execution.

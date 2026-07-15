@@ -12,6 +12,7 @@ from app.market_stream.entry_authorizer import (
     EntryAuthorizationRequest,
     EntryAuthorizationSession,
     FinalEntryAuthorizer,
+    build_stream_entry_authorization_session,
 )
 from app.market_stream.execution_fence import ExecutionDecision
 from app.market_stream.route_ownership import (
@@ -21,6 +22,7 @@ from app.market_stream.route_ownership import (
     RouteOwnershipStore,
     StreamOwnershipLease,
 )
+from app.market_stream.route_ownership_controller import StreamRouteFence
 
 
 def _decision(**overrides):
@@ -121,6 +123,57 @@ def test_entry_authorizer_keys_share_exact_account_cluster_slot():
             request.attempt_key,
         )
     )
+
+
+def test_stream_entry_session_copies_exact_live_route_fence():
+    authorizer = FinalEntryAuthorizer(AsyncMock())
+    decision = _decision()
+    fence = StreamRouteFence(
+        scope=_stream_request().route_scope,
+        epoch=2,
+        subscription_fingerprint="a" * 64,
+        leader_generation="leader-1",
+        transition_token="transition-1",
+        lease_token="lease-1",
+    )
+
+    session = build_stream_entry_authorization_session(
+        authorizer,
+        type("StableExchange", (), {"supports_stable_order_identity": True})(),
+        decision,
+        fence,
+    )
+
+    assert isinstance(session, EntryAuthorizationSession)
+    assert session.request.engine is OwnershipEngine.STREAM
+    assert session.request.decision_token == decision.stable_order_identity
+    assert session.request.epoch == fence.epoch
+    assert session.request.subscription_fingerprint == fence.subscription_fingerprint
+    assert session.request.leader_generation == fence.leader_generation
+    assert session.request.transition_token == fence.transition_token
+    assert session.request.lease_token == fence.lease_token
+
+
+def test_stream_entry_session_rejects_mismatched_fence_and_unstable_exchange():
+    authorizer = FinalEntryAuthorizer(AsyncMock())
+    decision = _decision()
+    mismatched = StreamRouteFence(
+        scope=_stream_request(decision=_decision(account_id=11)).route_scope,
+        epoch=2,
+        subscription_fingerprint="a" * 64,
+        leader_generation="leader-1",
+        transition_token="transition-1",
+        lease_token="lease-1",
+    )
+
+    with pytest.raises(ValueError, match="scope"):
+        build_stream_entry_authorization_session(
+            authorizer,
+            type("StableExchange", (), {"supports_stable_order_identity": True})(),
+            decision,
+            mismatched,
+        )
+    assert build_stream_entry_authorization_session(authorizer, object(), decision, mismatched) is None
 
 
 @pytest.mark.parametrize("ttl", [0, -1, True, 1.5, 301])

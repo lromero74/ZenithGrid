@@ -143,6 +143,45 @@ class StreamRouteOwnershipController:
             raise
         return len(self._fences)
 
+    async def replace_subscription_index(self, subscription_index: StreamSubscriptionIndex) -> int:
+        if not isinstance(subscription_index, StreamSubscriptionIndex):
+            raise ValueError("stream route replacement requires a subscription index")
+        desired = {}
+        for subscription in subscription_index.subscriptions:
+            route = (
+                subscription.account_id,
+                subscription.bot_id,
+                subscription.category_user_id,
+            )
+            if route not in self.allowed_routes:
+                continue
+            fingerprint = subscription_fingerprint(subscription)
+            for scope in self._scopes_for_subscription(subscription):
+                desired[scope] = (subscription, fingerprint)
+
+        retiring = tuple(
+            fence
+            for scope, fence in self._fences.items()
+            if scope not in desired or desired[scope][1] != fence.subscription_fingerprint
+        )
+        for fence in retiring:
+            outcome = await self.store.hand_back_to_rest(fence.scope, **fence.lease_arguments)
+            if outcome is OwnershipHandbackOutcome.IN_FLIGHT:
+                raise RuntimeError("stream route replacement is blocked by an active entry attempt")
+            if outcome not in (
+                OwnershipHandbackOutcome.HANDED_BACK,
+                OwnershipHandbackOutcome.ALREADY_REST,
+            ):
+                raise RuntimeError(f"stream route replacement handback failed: {outcome.value}")
+            self._fences.pop(fence.scope, None)
+
+        for scope, (subscription, _fingerprint) in desired.items():
+            if scope not in self._fences:
+                self._fences[scope] = await self._activate_scope(scope, subscription)
+        if self._fences:
+            await self.start()
+        return len(self._fences)
+
     async def start(self) -> bool:
         if not self._fences:
             return False
@@ -173,6 +212,17 @@ class StreamRouteOwnershipController:
             self._renew_task = None
         await self._release_all()
 
+    async def abort_startup(self) -> None:
+        """Explicitly restore REST when execution workers never became operational."""
+        if self._renew_task is not None:
+            self._renew_task.cancel()
+            try:
+                await self._renew_task
+            except asyncio.CancelledError:
+                pass
+            self._renew_task = None
+        await self._hand_back_all()
+
     async def _activate_scope(
         self,
         scope: RouteOwnershipScope,
@@ -181,6 +231,7 @@ class StreamRouteOwnershipController:
         fingerprint = subscription_fingerprint(subscription)
         transition_token = self._new_token("transition")
         lease_token = self._new_token("lease")
+        await self._reconcile_previous_leader(scope)
         await self.store.initialize_rest(scope)
         transition = await self.store.begin_stream_transition(
             scope,
@@ -215,6 +266,28 @@ class StreamRouteOwnershipController:
             await self._hand_back_fence(fence)
             raise
         return fence
+
+    async def _reconcile_previous_leader(self, scope: RouteOwnershipScope) -> None:
+        record = await self.store.load(scope)
+        if (
+            record is None
+            or record.engine is OwnershipEngine.REST
+            or record.leader_generation == self.leader_generation
+        ):
+            return
+        outcome = await self.store.hand_back_to_rest(
+            scope,
+            epoch=record.epoch,
+            subscription_fingerprint=record.subscription_fingerprint,
+            leader_generation=record.leader_generation,
+            transition_token=record.transition_token,
+            lease_token=self._new_token("reconciliation lease"),
+        )
+        if outcome not in (
+            OwnershipHandbackOutcome.HANDED_BACK,
+            OwnershipHandbackOutcome.ALREADY_REST,
+        ):
+            raise RuntimeError(f"stream route reconciliation is unavailable: {outcome.value}")
 
     @staticmethod
     def _validate_active_record(active_record, fence: StreamRouteFence) -> None:

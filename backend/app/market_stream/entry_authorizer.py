@@ -723,3 +723,36 @@ def build_rest_entry_authorization_session(
             attempt_token=str(uuid4()),
         ),
     )
+
+
+def build_stream_entry_authorization_session(
+    authorizer: Any,
+    exchange: Any,
+    decision: ExecutionDecision,
+    fence: Any,
+) -> EntryAuthorizationSession | None:
+    """Build a stream attempt session from the controller's exact live route fence."""
+    if not bool(getattr(exchange, "supports_stable_order_identity", False)):
+        return None
+    if not isinstance(authorizer, FinalEntryAuthorizer):
+        raise RuntimeError("stable-order exchange is missing the process-owned entry authorizer")
+    if not isinstance(decision, ExecutionDecision):
+        raise ValueError("stream entry authorization decision is invalid")
+    from app.market_stream.route_ownership_controller import StreamRouteFence
+
+    if not isinstance(fence, StreamRouteFence):
+        raise ValueError("stream entry authorization fence is invalid")
+    request = EntryAuthorizationRequest(
+        decision=decision,
+        engine=OwnershipEngine.STREAM,
+        decision_token=decision.stable_order_identity,
+        attempt_token=str(uuid4()),
+        epoch=fence.epoch,
+        subscription_fingerprint=fence.subscription_fingerprint,
+        leader_generation=fence.leader_generation,
+        transition_token=fence.transition_token,
+        lease_token=fence.lease_token,
+    )
+    if request.route_scope != fence.scope:
+        raise ValueError("stream entry authorization scope does not match its live fence")
+    return EntryAuthorizationSession(authorizer, request)

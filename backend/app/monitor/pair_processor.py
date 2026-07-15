@@ -38,7 +38,7 @@ from app.market_stream.entry_authorizer import (
 from app.market_stream.execution_fence import execution_decision_from_candles
 from app.market_stream.shadow_state import ShadowRoute
 from app.market_stream.ownership import rest_owns_new_entries
-from app.services.candle_requirements import build_phase_candle_requirements
+from app.services.candle_requirements import base_order_phase_is_applicable, build_phase_candle_requirements
 from app.trading_engine.execution_mode import strategy_needs_live_spread, ticker_spread_pct
 from app.services.indicator_log_service import log_indicator_evaluation
 from app.services.pnl_service import calculate_profit
@@ -630,12 +630,6 @@ async def _execute_trades(
     strategy_config: dict, *, allow_new_entries: bool = True,
 ) -> dict:
     """Process existing positions for DCA/sell and open new deals if eligible."""
-    from app.trading_engine.position_manager import all_positions_exhausted_safety_orders
-
-    max_same_pair = strategy_config.get("max_simultaneous_same_pair", 1)
-    # Grace-inclusive: don't open a new same-pair deal until existing deals have spent
-    # their grace SOs too.
-    effective_max = effective_max_safety_orders(strategy_config)
     same_pair_count = len(all_pair_positions)
 
     # Process each existing position for DCA/sell
@@ -668,8 +662,7 @@ async def _execute_trades(
     if (allow_new_entries
             and bot.is_active
             and same_pair_count > 0
-            and same_pair_count < max_same_pair
-            and all_positions_exhausted_safety_orders(all_pair_positions, effective_max)):
+            and base_order_phase_is_applicable(strategy_config, all_pair_positions)):
         logger.info(f"  🔄 All {same_pair_count} position(s) exhausted SOs — evaluating new simultaneous deal")
         new_engine = StrategyTradingEngine(
             db=db, exchange=monitor.exchange, bot=bot, strategy=strategy, product_id=product_id,

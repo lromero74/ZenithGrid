@@ -526,6 +526,7 @@ async def _execute_buy_trade(
                 "action": "hold",
                 "reason": "Buy deferred: insufficient pair time budget for safe order finalize",
                 "signal": signal_data,
+                "retryable": True,
             }
         authorization_outcome = await entry_authorization.authorize()
         if not entry_authorization.authorized:
@@ -533,6 +534,7 @@ async def _execute_buy_trade(
                 "action": "hold",
                 "reason": f"Entry authorization denied: {authorization_outcome.value}",
                 "signal": signal_data,
+                "retryable": authorization_outcome.value == "busy",
             }
         entry_authorization.start_renewal()
 
@@ -601,16 +603,22 @@ async def _execute_buy_trade(
                     logger.error("Failed to release pre-submit entry authorization", exc_info=True)
         logger.error(f"  ❌ Trade execution failed: {e}")
         # If this was a new position and trade failed, mark it as failed (don't leave orphaned)
-        if is_new_position and position:
-            logger.warning(f"  🗑️ Marking position {position.id} as failed (initial buy failed)")
-            # Mark position as failed instead of expunging
-            # This prevents orphaned positions showing as "open" with 0 trades
-            position.status = "failed"
-            position.last_error_message = f"Initial buy failed: {str(e)}"
-            position.last_error_timestamp = utcnow()
-            position.closed_at = utcnow()
-            await db.commit()
-            return {"action": "none", "reason": f"Buy failed: {str(e)}", "signal": signal_data}
+        if is_new_position:
+            if position:
+                logger.warning(f"  🗑️ Marking position {position.id} as failed (initial buy failed)")
+                # Mark position as failed instead of expunging
+                # This prevents orphaned positions showing as "open" with 0 trades
+                position.status = "failed"
+                position.last_error_message = f"Initial buy failed: {str(e)}"
+                position.last_error_timestamp = utcnow()
+                position.closed_at = utcnow()
+                await db.commit()
+            return {
+                "action": "none",
+                "reason": f"Buy failed: {str(e)}",
+                "signal": signal_data,
+                "retryable": entry_authorization is not None,
+            }
 
         # CRITICAL FIX: For existing positions (DCA failures), DO NOT raise exception
         # Raising would abort the entire bot cycle and prevent sells on other positions!

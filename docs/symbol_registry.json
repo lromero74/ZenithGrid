@@ -1786,7 +1786,8 @@
       ]
     },
     "functions": [
-      "build_rest_entry_authorization_session"
+      "build_rest_entry_authorization_session",
+      "build_stream_entry_authorization_session"
     ]
   },
   "backend/app/market_stream/evaluation_coordinator.py": {
@@ -2111,14 +2112,17 @@
         "_hand_back_all",
         "_hand_back_fence",
         "_new_token",
+        "_reconcile_previous_leader",
         "_release_all",
         "_renew_loop",
         "_scopes_for_subscription",
         "_validate_active_record",
+        "abort_startup",
         "activate_index",
         "active_scopes",
         "fence_for",
         "renew_once",
+        "replace_subscription_index",
         "start",
         "stop"
       ]
@@ -2138,8 +2142,11 @@
         "_load_scope",
         "_position_projection",
         "_signal_summary",
-        "_suppressed",
-        "_uses_external_indicators"
+        "_uses_external_indicators",
+        "analyze_snapshot",
+        "prepare_current",
+        "result_from_analysis",
+        "suppressed"
       ]
     },
     "functions": []
@@ -2196,6 +2203,16 @@
       "shadow_work_journal_key"
     ]
   },
+  "backend/app/market_stream/stream_base_order_handler.py": {
+    "classes": {
+      "StreamBaseOrderHandler": [
+        "__call__",
+        "__init__",
+        "_scope"
+      ]
+    },
+    "functions": []
+  },
   "backend/app/market_stream/subscriptions.py": {
     "classes": {
       "BotStreamSubscription": [
@@ -2232,9 +2249,11 @@
         "_record_recovered_reconnects",
         "_repair_candles",
         "_run",
+        "_run_guarded",
         "_run_parity",
         "_run_shard",
         "_run_subscription_invalidation_listener",
+        "_stop_execution_components",
         "_subscribe_missing_products",
         "_update_repair_backoff",
         "queue_product_statuses",
@@ -3520,6 +3539,7 @@
   "backend/app/services/candle_requirements.py": {
     "classes": {},
     "functions": [
+      "base_order_phase_is_applicable",
       "build_bot_candle_requirements",
       "build_phase_candle_requirements",
       "merge_candle_requirements"

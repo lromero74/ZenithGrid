@@ -9,7 +9,9 @@ from sqlalchemy.orm import selectinload
 from app.database import async_session_maker
 from app.models import Account, Bot, Position
 from app.market_stream.subscriptions import BotStreamSubscription, StreamSubscriptionIndex
+from app.services.account.account_access import manager_accounts_filter
 from app.services.candle_requirements import (
+    base_order_phase_is_applicable,
     build_bot_candle_requirements,
     build_phase_candle_requirements,
     merge_candle_requirements,
@@ -65,6 +67,7 @@ class StreamRequirementLoader:
                     or_(Bot.is_active.is_(True), has_open_position),
                     Bot.user_id.is_not(None),
                     Bot.account_id.is_not(None),
+                    manager_accounts_filter(Bot.user_id),
                     Account.is_active.is_(True),
                     Account.type == "cex",
                     or_(Account.exchange == "coinbase", Account.is_paper_trading.is_(True)),
@@ -125,6 +128,8 @@ class StreamRequirementLoader:
                         pair_positions,
                         strategy_config=frozen_config,
                     ))
+                    if bot.is_active and base_order_phase_is_applicable(bot.strategy_config or {}, pair_positions):
+                        evaluation_sets.append(self.phase_requirement_builder(bot, product_id, ()))
                 evaluation_requirements = merge_candle_requirements(evaluation_sets)
                 if not evaluation_requirements or any(
                     requirements.get(key) != lookback for key, lookback in evaluation_requirements.items()
