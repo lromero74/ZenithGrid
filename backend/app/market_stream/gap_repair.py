@@ -145,20 +145,29 @@ class BoundedCandleBackfill:
             return RequirementBackfillResult({}, (), {}, 0)
         start = self._selection_cursor % len(plans)
         ordered = plans[start:] + plans[:start]
-        self._selection_cursor = (start + 1) % len(plans)
         selected = []
         deferred = []
         errors = {}
         remaining = self.max_requests_per_run
-        for plan in ordered:
+        last_selected_offset = None
+        first_deferred_offset = None
+        for offset, plan in enumerate(ordered):
             key = (plan.product_id, plan.timeframe)
             if plan.request_count > self.max_requests_per_run:
                 errors[key] = "series requires more requests than the per-run backfill budget"
             elif plan.request_count <= remaining:
                 selected.append(plan)
                 remaining -= plan.request_count
+                last_selected_offset = offset
             else:
                 deferred.append(key)
+                if first_deferred_offset is None:
+                    first_deferred_offset = offset
+        if first_deferred_offset is not None:
+            cursor_advance = first_deferred_offset
+        else:
+            cursor_advance = last_selected_offset + 1 if last_selected_offset is not None else 1
+        self._selection_cursor = (start + cursor_advance) % len(plans)
 
         async def fetch_one(plan: _BackfillPlan):
             key = (plan.product_id, plan.timeframe)
