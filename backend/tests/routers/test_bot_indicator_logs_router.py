@@ -5,6 +5,7 @@ Covers indicator log retrieval with filters and indicator log summary.
 """
 
 import pytest
+from unittest.mock import AsyncMock
 from app.utils.timeutil import utcnow
 from datetime import timedelta
 from fastapi import HTTPException
@@ -95,6 +96,125 @@ class TestGetIndicatorScanTelemetry:
 
         assert result["eligible_pairs"] == 12
         assert result["selected_pairs"] == 6
+        assert result["entry_engine"] == "rest"
+        assert result["position_engine"] == "rest"
+        assert result["observation_engine"] is None
+
+    @pytest.mark.asyncio
+    async def test_exact_stream_canary_reports_split_entry_ownership(self, db_session, monkeypatch):
+        from app.bot_routers.bot_indicator_logs_router import get_indicator_scan_telemetry
+
+        async def fake_get_telemetry(_bot_id):
+            return {"bot_id": _bot_id, "eligible_pairs": 12, "selected_pairs": 6}
+
+        monkeypatch.setattr(
+            "app.bot_routers.bot_indicator_logs_router.get_bot_scan_telemetry",
+            fake_get_telemetry,
+        )
+        monkeypatch.setattr(
+            "app.bot_routers.bot_indicator_logs_router.settings.stream_market_data_enabled",
+            True,
+        )
+        monkeypatch.setattr(
+            "app.bot_routers.bot_indicator_logs_router.settings.stream_shadow_mode",
+            False,
+        )
+        monkeypatch.setattr(
+            "app.bot_routers.bot_indicator_logs_router.settings.stream_execution_enabled",
+            True,
+        )
+
+        user = _make_user()
+        db_session.add(user)
+        await db_session.flush()
+        account = Account(
+            user_id=user.id, name="Stream Canary", type="cex",
+            exchange="coinbase", is_active=True, is_default=True,
+        )
+        db_session.add(account)
+        await db_session.flush()
+        bot = await _make_bot(db_session, user, name="Stream Canary Bot")
+        bot.account_id = account.id
+        await db_session.flush()
+        monkeypatch.setattr(
+            "app.bot_routers.bot_indicator_logs_router.settings.stream_canary_routes",
+            f"{account.id}:{bot.id}:{user.id}",
+        )
+
+        result = await get_indicator_scan_telemetry(bot.id, db_session, user)
+
+        assert result["entry_engine"] == "stream"
+        assert result["position_engine"] == "rest"
+        assert result["observation_engine"] is None
+
+    @pytest.mark.asyncio
+    async def test_shadow_comparison_keeps_rest_entry_ownership(self, db_session, monkeypatch):
+        from app.bot_routers.bot_indicator_logs_router import get_indicator_scan_telemetry
+
+        monkeypatch.setattr(
+            "app.bot_routers.bot_indicator_logs_router.get_bot_scan_telemetry",
+            AsyncMock(return_value={"bot_id": 1}),
+        )
+        monkeypatch.setattr(
+            "app.bot_routers.bot_indicator_logs_router.settings.stream_market_data_enabled", True,
+        )
+        monkeypatch.setattr(
+            "app.bot_routers.bot_indicator_logs_router.settings.stream_shadow_mode", True,
+        )
+        monkeypatch.setattr(
+            "app.bot_routers.bot_indicator_logs_router.settings.stream_shadow_evaluation_enabled", True,
+        )
+
+        user = _make_user()
+        db_session.add(user)
+        await db_session.flush()
+        account = Account(
+            user_id=user.id, name="Shadow Account", type="cex",
+            exchange="coinbase", is_active=True, is_default=True,
+        )
+        db_session.add(account)
+        await db_session.flush()
+        bot = await _make_bot(db_session, user, name="Shadow Bot")
+        bot.account_id = account.id
+        await db_session.flush()
+
+        result = await get_indicator_scan_telemetry(bot.id, db_session, user)
+
+        assert result["entry_engine"] == "rest"
+        assert result["observation_engine"] == "stream_shadow"
+
+    @pytest.mark.asyncio
+    async def test_expired_manager_creator_cannot_read_account_bot_telemetry(self, db_session, monkeypatch):
+        from app.bot_routers.bot_indicator_logs_router import get_indicator_scan_telemetry
+
+        telemetry_reader = AsyncMock(return_value={"bot_id": 1})
+        monkeypatch.setattr(
+            "app.bot_routers.bot_indicator_logs_router.get_bot_scan_telemetry",
+            telemetry_reader,
+        )
+        owner = User(email="manager-bot-owner@example.com", hashed_password="x", is_active=True)
+        former_manager = User(email="former-manager@example.com", hashed_password="x", is_active=True)
+        db_session.add_all([owner, former_manager])
+        await db_session.flush()
+        account = Account(
+            user_id=owner.id, name="Former Manager Account", type="cex",
+            exchange="coinbase", is_active=True, is_default=True,
+        )
+        db_session.add(account)
+        await db_session.flush()
+        db_session.add(AccountMembership(
+            account_id=account.id, user_id=former_manager.id, role="manager",
+            invited_by_user_id=owner.id, expires_at=utcnow() - timedelta(minutes=1),
+        ))
+        bot = await _make_bot(db_session, former_manager, name="Former Manager Bot")
+        bot.account_id = account.id
+        await db_session.flush()
+
+        with pytest.raises(HTTPException) as exc:
+            await get_indicator_scan_telemetry(bot.id, db_session, former_manager)
+
+        assert exc.value.status_code == 404
+        telemetry_reader.assert_not_awaited()
 
     @pytest.mark.asyncio
     async def test_unrelated_user_cannot_read_scan_telemetry(self, db_session):

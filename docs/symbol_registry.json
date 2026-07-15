@@ -1880,6 +1880,8 @@
         "publish",
         "record_connected",
         "record_disconnected",
+        "record_execution",
+        "record_execution_failure",
         "record_message",
         "record_parse_failure",
         "record_raw_message",
@@ -1894,7 +1896,9 @@
         "snapshot"
       ]
     },
-    "functions": []
+    "functions": [
+      "read_published_stream_health"
+    ]
   },
   "backend/app/market_stream/invalidation.py": {
     "classes": {
@@ -2120,6 +2124,7 @@
         "abort_startup",
         "activate_index",
         "active_scopes",
+        "execution_telemetry",
         "fence_for",
         "renew_once",
         "replace_subscription_index",
@@ -3168,6 +3173,7 @@
       "get_latest_git_tag",
       "get_latest_git_tag_cached",
       "get_market_data",
+      "get_market_stream_health",
       "get_pair_monitor_status",
       "get_performance_capacity",
       "get_performance_summary",

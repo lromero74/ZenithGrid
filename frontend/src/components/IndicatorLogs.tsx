@@ -96,6 +96,9 @@ function IndicatorLogs({ botId, isOpen, onClose }: IndicatorLogsProps) {
         return timestamp >= started && timestamp <= finished
       }).length
     : 0
+  const entryEngineLabel = telemetry?.entry_engine === 'stream'
+    ? 'Streaming'
+    : 'REST'
 
   const getPhaseLabel = (phase: string) => {
     switch (phase) {
@@ -210,10 +213,25 @@ function IndicatorLogs({ botId, isOpen, onClose }: IndicatorLogsProps) {
           <div className="p-3 sm:p-4 border-b border-slate-700 bg-slate-900/70">
             <div className="flex items-center justify-between gap-3 mb-3">
               <div>
-                <h3 className="text-sm font-semibold text-slate-100">Latest monitor pass</h3>
+                <h3 className="text-sm font-semibold text-slate-100">
+                  {telemetry.entry_engine === 'stream' ? 'Latest REST monitor pass' : 'Latest monitor pass'}
+                </h3>
                 <p className="text-xs text-slate-400">
                   {telemetry.finished_at ? formatDateTime(telemetry.finished_at) : 'Currently running'}
                 </p>
+                <div className="mt-2 flex flex-wrap gap-2 text-[11px]">
+                  <span className="rounded border border-cyan-700/60 bg-cyan-950/40 px-2 py-1 text-cyan-200">
+                    Configured base-entry owner: {entryEngineLabel}
+                  </span>
+                  {telemetry.observation_engine === 'stream_shadow' && (
+                    <span className="rounded border border-blue-700/60 bg-blue-950/40 px-2 py-1 text-blue-200">
+                      Observation: Shadow comparison
+                    </span>
+                  )}
+                  <span className="rounded border border-slate-600 bg-slate-800 px-2 py-1 text-slate-300">
+                    DCA and exits: REST
+                  </span>
+                </div>
               </div>
               <span className="text-xs text-slate-400">
                 {telemetry.configured_pairs} configured

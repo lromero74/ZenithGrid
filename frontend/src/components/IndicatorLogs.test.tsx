@@ -50,6 +50,9 @@ describe('IndicatorLogs', () => {
       deferred_pairs: 244,
       started_at: '2026-07-13T02:00:00',
       finished_at: '2026-07-13T02:02:00',
+      entry_engine: 'rest',
+      position_engine: 'rest',
+      observation_engine: null,
     })
 
     renderWithQueryClient()
@@ -61,6 +64,57 @@ describe('IndicatorLogs', () => {
     expect(screen.getByText('244')).toBeInTheDocument()
     expect(screen.getByText('Saved details').parentElement).toHaveTextContent('1Saved details')
     expect(screen.getByText(/Routine no-signal evaluations are not stored/)).toBeInTheDocument()
+  })
+
+  test('labels REST counters separately when stream owns base entries', async () => {
+    vi.mocked(botsApi.getIndicatorLogs).mockResolvedValue([])
+    vi.mocked(botsApi.getScanTelemetry).mockResolvedValue({
+      bot_id: 47,
+      configured_pairs: 393,
+      eligible_pairs: 280,
+      selected_pairs: 36,
+      completed_pairs: 31,
+      timed_out_pairs: 5,
+      error_pairs: 0,
+      not_completed_pairs: 0,
+      deferred_pairs: 244,
+      started_at: '2026-07-13T02:00:00',
+      finished_at: '2026-07-13T02:02:00',
+      entry_engine: 'stream',
+      position_engine: 'rest',
+      observation_engine: null,
+    })
+
+    renderWithQueryClient()
+
+    await waitFor(() => expect(screen.getByText('Latest REST monitor pass')).toBeInTheDocument())
+    expect(screen.getByText('Configured base-entry owner: Streaming')).toBeInTheDocument()
+    expect(screen.getByText('DCA and exits: REST')).toBeInTheDocument()
+  })
+
+  test('shows shadow comparison separately while REST keeps entry ownership', async () => {
+    vi.mocked(botsApi.getIndicatorLogs).mockResolvedValue([])
+    vi.mocked(botsApi.getScanTelemetry).mockResolvedValue({
+      bot_id: 47,
+      configured_pairs: 10,
+      eligible_pairs: 10,
+      selected_pairs: 10,
+      completed_pairs: 10,
+      timed_out_pairs: 0,
+      error_pairs: 0,
+      not_completed_pairs: 0,
+      deferred_pairs: 0,
+      started_at: '2026-07-13T02:00:00',
+      finished_at: '2026-07-13T02:02:00',
+      entry_engine: 'rest',
+      position_engine: 'rest',
+      observation_engine: 'stream_shadow',
+    })
+
+    renderWithQueryClient()
+
+    await waitFor(() => expect(screen.getByText('Configured base-entry owner: REST')).toBeInTheDocument())
+    expect(screen.getByText('Observation: Shadow comparison')).toBeInTheDocument()
   })
 
   test('does not show a candle timeframe for live spread conditions', async () => {

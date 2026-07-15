@@ -118,6 +118,7 @@ class CoinbaseStreamSupervisor:
             stale_after_seconds=config.stale_after_seconds,
             shadow_mode=config.shadow_mode,
             shadow_evaluation_enabled=config.shadow_evaluation_enabled,
+            execution_enabled=config.execution_enabled,
         )
         self._task: asyncio.Task | None = None
 
@@ -868,6 +869,12 @@ class CoinbaseStreamSupervisor:
                         self.shadow_evaluation_telemetry_failures += 1
                         self.health.record_shadow_evaluation_failure()
                         logger.warning("Coinbase shadow evaluation telemetry failed: %s", exc)
+                if self.route_ownership_controller is not None:
+                    try:
+                        self.health.record_execution(self.route_ownership_controller.execution_telemetry())
+                    except Exception as exc:
+                        self.health.record_execution_failure()
+                        logger.warning("Coinbase stream execution telemetry failed: %s", exc)
                 await self.health.publish(self.redis, ttl_seconds=ttl_seconds)
             except asyncio.CancelledError:
                 raise

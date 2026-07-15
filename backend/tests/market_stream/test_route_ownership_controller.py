@@ -153,6 +153,10 @@ async def test_renewal_loss_revokes_only_failed_exact_route_without_handing_back
     assert controller.fence_for(failed_scope) is None
     assert controller.fence_for(retained_scope) is not None
     store.initialize_rest.assert_not_awaited()
+    telemetry = controller.execution_telemetry()
+    assert telemetry["target_routes"] == 2
+    assert telemetry["active_routes"] == 1
+    assert telemetry["renewal_losses"] == 1
 
 
 @pytest.mark.asyncio
@@ -415,3 +419,6 @@ async def test_real_redis_subscription_replacement_refuses_active_entry_attempt(
 
     assert controller.fence_for(scope) is not None
     assert (await store.load(scope)).engine is OwnershipEngine.STREAM
+    assert controller.execution_telemetry()["target_routes"] == 1
+    assert controller.execution_telemetry()["active_routes"] == 1
+    assert controller.execution_telemetry()["handback_failures"] == 1

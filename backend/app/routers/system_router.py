@@ -33,6 +33,8 @@ from app.monitor.multi_bot_monitor import MultiBotMonitor
 from app.services.coinbase_resolver import resolve_user_coinbase_client
 from app.auth.dependencies import get_current_user, require_permission, require_superuser, Perm
 from app.performance_metrics import get_performance_snapshot, record_client_timings
+from app.market_stream.health import read_published_stream_health
+from app.redis_client import get_redis
 from app.services.brand_service import get_brand, get_brand_images_dir
 from app.schemas import (
     DashboardStats,
@@ -201,6 +203,19 @@ async def health_check():
         "single_user_mode": settings.single_user_mode,
         "started_at": _STARTUP_TIME,
     }
+
+
+@router.get("/api/market-stream/health")
+async def get_market_stream_health(current_user: User = Depends(require_superuser)):
+    """Return the trader-published aggregate stream health to superusers."""
+    try:
+        health = await read_published_stream_health(await get_redis())
+    except Exception as exc:
+        logger.warning("Published market stream health is unavailable: %s", exc)
+        raise HTTPException(status_code=503, detail="Market stream health is unavailable")
+    if health is None:
+        raise HTTPException(status_code=503, detail="Market stream health is unavailable")
+    return health
 
 
 @router.get("/api/version")
