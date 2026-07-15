@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.36.5] - 2026-07-15
+
+### Fixed
+- **Quiet reconnect buckets no longer remain permanently quarantined.** Bounded candle repair now anchors the existing fair-sliced request to the oldest unresolved bucket and carries the exact validated Coinbase request window into the candle store, so an absent candle proves an ordinary startup/reconnect bucket had no trades. Only a valid 200 candle payload provides proof; cached/live 404s and malformed responses fail closed. Late-trade gaps still require changed candle content, and request ceilings, concurrency, fair slicing, and normal monitor traffic are unchanged.
+
 ## [v3.36.4] - 2026-07-14
 
 ### Fixed
