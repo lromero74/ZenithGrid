@@ -145,6 +145,9 @@ if state.engine == 'draining' then
     end
     return 0
 end
+if redis.call('EXISTS', KEYS[2]) == 1 then
+    return -4
+end
 if state.epoch >= 2147483647 then
     return -3
 end
@@ -179,6 +182,9 @@ if state.engine == 'stream' and matches then
 end
 if state.engine ~= 'draining' or not matches then
     return 0
+end
+if redis.call('EXISTS', KEYS[2]) == 1 then
+    return -4
 end
 local now = redis.call('TIME')
 state.engine = 'stream'
@@ -342,12 +348,14 @@ class OwnershipTransitionOutcome(str, Enum):
     RESUMED = "resumed"
     BUSY = "busy"
     ALREADY_STREAM = "already_stream"
+    IN_FLIGHT = "in_flight"
 
 
 class OwnershipActivationOutcome(str, Enum):
     ACTIVATED = "activated"
     ALREADY_ACTIVE = "already_active"
     STALE = "stale"
+    IN_FLIGHT = "in_flight"
 
 
 class OwnershipLeaseAcquireOutcome(str, Enum):
@@ -402,6 +410,10 @@ class RouteOwnershipScope:
             f"user:{self.category_user_id}:bot:{self.bot_id}:product:{self.product_id}:"
             f"timeframe:{self.timeframe}:phase:{self.phase}"
         )
+
+    @property
+    def entry_attempt_key(self) -> str:
+        return f"{self.redis_key}:entry-attempt"
 
 
 @dataclass(frozen=True)
@@ -462,7 +474,9 @@ class RouteOwnershipStore:
         args = self._validated_transition_args(
             scope, subscription_fingerprint, leader_generation, transition_token,
         )
-        result = await self.redis.eval(_BEGIN_STREAM_SCRIPT, 1, scope.redis_key, *args)
+        result = await self.redis.eval(
+            _BEGIN_STREAM_SCRIPT, 2, scope.redis_key, scope.entry_attempt_key, *args,
+        )
         if result == -2:
             raise RuntimeError("route ownership state is missing")
         if result == -1:
@@ -470,6 +484,7 @@ class RouteOwnershipStore:
         if result == -3:
             raise RuntimeError("route ownership epoch is exhausted")
         outcomes = {
+            -4: OwnershipTransitionOutcome.IN_FLIGHT,
             0: OwnershipTransitionOutcome.BUSY,
             1: OwnershipTransitionOutcome.STARTED,
             2: OwnershipTransitionOutcome.RESUMED,
@@ -493,12 +508,15 @@ class RouteOwnershipStore:
         args = self._validated_transition_args(
             scope, subscription_fingerprint, leader_generation, transition_token,
         ) + (epoch,)
-        result = await self.redis.eval(_ACTIVATE_STREAM_SCRIPT, 1, scope.redis_key, *args)
+        result = await self.redis.eval(
+            _ACTIVATE_STREAM_SCRIPT, 2, scope.redis_key, scope.entry_attempt_key, *args,
+        )
         if result == -2:
             raise RuntimeError("route ownership state is missing")
         if result == -1:
             raise RuntimeError("route ownership state is malformed")
         outcomes = {
+            -4: OwnershipActivationOutcome.IN_FLIGHT,
             0: OwnershipActivationOutcome.STALE,
             1: OwnershipActivationOutcome.ACTIVATED,
             2: OwnershipActivationOutcome.ALREADY_ACTIVE,

@@ -1753,6 +1753,25 @@
       "decision_comparison_metrics_key"
     ]
   },
+  "backend/app/market_stream/entry_authorizer.py": {
+    "classes": {
+      "EntryAuthorizationRequest": [
+        "__post_init__",
+        "attempt_key",
+        "route_lease_key",
+        "route_scope"
+      ],
+      "FinalEntryAuthorizer": [
+        "__init__",
+        "_keys_and_args",
+        "authorize",
+        "complete",
+        "release",
+        "renew"
+      ]
+    },
+    "functions": []
+  },
   "backend/app/market_stream/evaluation_coordinator.py": {
     "classes": {
       "ShadowEvaluationCoordinator": [
@@ -2032,6 +2051,7 @@
     "classes": {
       "RouteOwnershipScope": [
         "__post_init__",
+        "entry_attempt_key",
         "redis_key"
       ],
       "RouteOwnershipStore": [
