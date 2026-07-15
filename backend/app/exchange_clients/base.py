@@ -31,6 +31,11 @@ class ExchangeClient(ABC):
     - Async methods support high-performance concurrent operations
     """
 
+    @property
+    def supports_stable_order_identity(self) -> bool:
+        """Whether order methods accept a caller-supplied idempotency identity."""
+        return False
+
     # ========================================
     # ACCOUNT & BALANCE METHODS
     # ========================================

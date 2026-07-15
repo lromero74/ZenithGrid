@@ -426,11 +426,20 @@ ownership to REST. A separate short exact-route lease can be acquired or renewed
 same durable stream epoch, subscription fingerprint, trading-leader generation, and transition
 token remain active. Lease payloads repeat the full account scope, contenders cannot renew or
 release another token, and expiry leaves the durable stream owner unchanged for explicit
-reconciliation. It is intentionally unwired and not execution-ready: the supervisor still rejects
-non-shadow startup, no live caller authenticates the supplied fingerprint or leader generation,
-and exchange submission lacks a stable client order identity plus unknown-order reconciliation.
-No stream execution handler or order path exists yet, production remains `stream_shadow`, and real
-execution still requires complete acceptance evidence plus explicit approval.
+reconciliation. Each exact account/category-owner/bot/product/timeframe/candle/base-order decision
+now also derives one deterministic UUIDv5 exchange identity. The existing buy executor accepts that
+identity without changing current callers and preserves configured market, limit, and post-only
+routing through Coinbase. Coinbase ambiguous-response recovery resubmits the same create-order POST
+identity, relying on the exchange's duplicate-order safeguard rather than an unbounded historical
+order scan; tests simulate a lost first response for both market and limit orders. Exact-account and
+bot-scoped ledger reconciliation returns already-booked market trades or pending limit orders without
+changing position totals or publishing another fill. Paper clients preserve the deterministic identity,
+and committed paper retries consult that durable ledger before simulated balance mutation. Concurrent
+first-attempt serialization remains a responsibility of the pending shared final-entry authorizer.
+It is intentionally unwired and not execution-ready: the supervisor still rejects non-shadow startup,
+no live caller authenticates the supplied fingerprint or leader generation, and there is no shared
+final-entry authorizer or stream handler. Production remains `stream_shadow`, and real execution still
+requires complete acceptance evidence plus explicit approval.
 
 Phase 4 now also has an unwired Redis state foundation for shadow evaluation. It keeps one
 route hash plus one expiry index per exact `account_id`, caps each account at 5,000 routes,

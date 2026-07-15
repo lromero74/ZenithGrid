@@ -1,5 +1,6 @@
 import json
 from unittest.mock import AsyncMock
+from uuid import UUID
 
 import pytest
 
@@ -96,6 +97,22 @@ def test_execution_decision_rejects_invalid_scope_or_identity(overrides):
 
     with pytest.raises(ValueError):
         ExecutionDecision(**values)
+
+
+def test_execution_decision_stable_order_identity_is_deterministic_and_scope_exact():
+    decision = ExecutionDecision(10, 41, 7, "BTC-USD", "ONE_MINUTE", 1_784_067_000, "base_order")
+    variants = (
+        ExecutionDecision(11, 41, 7, "BTC-USD", "ONE_MINUTE", 1_784_067_000, "base_order"),
+        ExecutionDecision(10, 42, 7, "BTC-USD", "ONE_MINUTE", 1_784_067_000, "base_order"),
+        ExecutionDecision(10, 41, 8, "BTC-USD", "ONE_MINUTE", 1_784_067_000, "base_order"),
+        ExecutionDecision(10, 41, 7, "ETH-USD", "ONE_MINUTE", 1_784_067_000, "base_order"),
+        ExecutionDecision(10, 41, 7, "BTC-USD", "ONE_HOUR", 1_784_066_400, "base_order"),
+        ExecutionDecision(10, 41, 7, "BTC-USD", "ONE_MINUTE", 1_784_067_060, "base_order"),
+    )
+
+    assert decision.stable_order_identity == decision.stable_order_identity
+    assert str(UUID(decision.stable_order_identity)) == decision.stable_order_identity
+    assert len({decision.stable_order_identity, *(item.stable_order_identity for item in variants)}) == 7
 
 
 @pytest.mark.asyncio

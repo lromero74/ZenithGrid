@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - **Stream canary ownership now has a disabled-by-default backend foundation.** Validated operator flags, a separate execution kill switch, and exact account/bot/category-user allowlisted routes resolve one authoritative REST, stream-shadow, or stream engine. Durable exact-route state requires an explicit token-fenced `rest` to `draining` to `stream` handoff with a monotonic epoch; future execution authority additionally requires a matching renewable live lease, while exact-account base-order decision claims safely resume ambiguous same-token retries before future execution wiring.
+- **Future stream-owned base orders now have a stable exchange identity.** One deterministic, exact-account identity follows a claimed candle decision through the existing market, limit, and post-only buy executors to Coinbase, allowing an ambiguous response to be reconciled by retrying the same order request instead of risking a second order. Exact-account ledger checks prevent already-booked Coinbase and paper retries from changing financial state twice; stream execution remains unwired and disabled.
 
 ### Changed
 - **REST keeps managing existing positions when a future canary owns new entries.** The ownership boundary blocks only new base and simultaneous deals, preserving DCA and exit handling without reducing current REST scan breadth or changing production shadow behavior.

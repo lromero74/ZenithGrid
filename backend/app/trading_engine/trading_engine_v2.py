@@ -130,8 +130,10 @@ class StrategyTradingEngine:
         trade_type: str,
         signal_data: Optional[Dict[str, Any]] = None,
         commit_on_error: bool = True,
+        client_order_id: Optional[str] = None,
     ) -> Optional[Trade]:
         """Delegate to buy_executor module"""
+        kwargs = {"client_order_id": client_order_id} if client_order_id is not None else {}
         return await buy_executor.execute_buy(
             self.db,
             self.exchange,
@@ -144,6 +146,7 @@ class StrategyTradingEngine:
             trade_type,
             signal_data,
             commit_on_error,
+            **kwargs,
         )
 
     async def execute_limit_buy(
@@ -153,8 +156,10 @@ class StrategyTradingEngine:
         limit_price: float,
         trade_type: str,
         signal_data: Optional[Dict[str, Any]] = None,
+        client_order_id: Optional[str] = None,
     ) -> PendingOrder:
         """Delegate to buy_executor module"""
+        kwargs = {"client_order_id": client_order_id} if client_order_id is not None else {}
         return await buy_executor.execute_limit_buy(
             self.db,
             self.exchange,
@@ -166,6 +171,7 @@ class StrategyTradingEngine:
             limit_price,
             trade_type,
             signal_data,
+            **kwargs,
         )
 
     async def execute_sell(

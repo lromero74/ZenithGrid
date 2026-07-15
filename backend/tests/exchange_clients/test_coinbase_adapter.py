@@ -294,6 +294,20 @@ class TestOrderExecution:
         )
 
     @pytest.mark.asyncio
+    async def test_create_market_order_forwards_stable_client_order_id(self):
+        mock_client = _make_mock_coinbase_client()
+        adapter = CoinbaseAdapter(mock_client)
+        stable_id = "01f6ac9e-bb14-5d61-b4f0-98d6ba3f5082"
+
+        await adapter.create_market_order(
+            product_id="BTC-USD", side="BUY", funds="10", client_order_id=stable_id,
+        )
+
+        mock_client.create_market_order.assert_called_once_with(
+            product_id="BTC-USD", side="BUY", size=None, funds="10", client_order_id=stable_id,
+        )
+
+    @pytest.mark.asyncio
     async def test_create_limit_order(self):
         """Happy path: delegates limit order creation."""
         mock_client = _make_mock_coinbase_client()
@@ -307,6 +321,19 @@ class TestOrderExecution:
         )
 
         assert result["success"] is True
+
+    @pytest.mark.asyncio
+    async def test_create_limit_order_forwards_stable_client_order_id(self):
+        mock_client = _make_mock_coinbase_client()
+        adapter = CoinbaseAdapter(mock_client)
+        stable_id = "01f6ac9e-bb14-5d61-b4f0-98d6ba3f5082"
+
+        await adapter.create_limit_order(
+            product_id="BTC-USD", side="BUY", limit_price=49000.0, funds="10",
+            client_order_id=stable_id,
+        )
+
+        assert mock_client.create_limit_order.await_args.kwargs["client_order_id"] == stable_id
         mock_client.create_limit_order.assert_called_once()
 
     @pytest.mark.asyncio

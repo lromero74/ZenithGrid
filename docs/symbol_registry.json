@@ -587,6 +587,7 @@
   "backend/app/coinbase_api/order_api.py": {
     "classes": {},
     "functions": [
+      "_resolve_client_order_id",
       "buy_eth_with_btc",
       "buy_with_usd",
       "cancel_order",
@@ -779,6 +780,7 @@
         "list_products",
         "sell_eth_for_btc",
         "sell_for_usd",
+        "supports_stable_order_identity",
         "test_connection"
       ]
     },
@@ -940,6 +942,7 @@
         "list_products",
         "sell_eth_for_btc",
         "sell_for_usd",
+        "supports_stable_order_identity",
         "test_connection"
       ]
     },
@@ -1100,6 +1103,12 @@
       "to_mt5_symbol"
     ]
   },
+  "backend/app/exchange_clients/order_identity.py": {
+    "classes": {},
+    "functions": [
+      "validate_client_order_id"
+    ]
+  },
   "backend/app/exchange_clients/paper_trading_client.py": {
     "classes": {
       "PaperTradingClient": [
@@ -1153,6 +1162,7 @@
         "place_order",
         "sell_eth_for_btc",
         "sell_for_usd",
+        "supports_stable_order_identity",
         "test_connection",
         "use_db_session"
       ]
@@ -1205,6 +1215,7 @@
         "list_products",
         "sell_eth_for_btc",
         "sell_for_usd",
+        "supports_stable_order_identity",
         "test_connection"
       ]
     },
@@ -1227,6 +1238,7 @@
     "classes": {
       "TradingClient": [
         "__init__",
+        "_stable_order_kwargs",
         "buy",
         "buy_limit",
         "cancel_order",
@@ -1794,7 +1806,8 @@
     "classes": {
       "ExecutionDecision": [
         "__post_init__",
-        "redis_key"
+        "redis_key",
+        "stable_order_identity"
       ],
       "ExecutionDecisionFence": [
         "__init__",
@@ -4993,11 +5006,14 @@
     "classes": {},
     "functions": [
       "_create_buy_trade_record",
+      "_find_existing_stable_buy_trade",
+      "_find_existing_stable_pending_order",
       "_handle_unconfirmed_buy",
       "_post_buy_operations",
       "_reconcile_buy_fill",
       "_submit_buy_market_order",
       "_validate_and_reject",
+      "_validate_stable_order_account",
       "execute_buy",
       "execute_limit_buy"
     ]

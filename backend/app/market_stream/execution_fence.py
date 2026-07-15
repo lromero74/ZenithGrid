@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from enum import Enum
 from typing import Any
+from uuid import UUID, uuid5
 
 from app.market_stream.models import is_valid_product_id
 from app.utils.candle_utils import TIMEFRAME_MAP
@@ -11,6 +12,7 @@ from app.utils.candle_utils import TIMEFRAME_MAP
 EXECUTION_DECISION_PREFIX = "zenith:market-stream:execution"
 DEFAULT_EXECUTION_DECISION_TTL_SECONDS = 48 * 60 * 60
 EXECUTION_PHASES = frozenset({"base_order"})
+STABLE_ORDER_IDENTITY_NAMESPACE = UUID("b960c019-d197-4c8a-a18d-7d9452c6bf40")
 
 
 _CLAIM_SCRIPT = """
@@ -134,6 +136,15 @@ class ExecutionDecision:
             f"user:{self.category_user_id}:bot:{self.bot_id}:product:{self.product_id}:"
             f"timeframe:{self.timeframe}:start:{self.candle_start}:phase:{self.phase}"
         )
+
+    @property
+    def stable_order_identity(self) -> str:
+        canonical = (
+            f"zenithgrid-order-v1|account={self.account_id}|bot={self.bot_id}|"
+            f"category_user={self.category_user_id}|product={self.product_id}|"
+            f"timeframe={self.timeframe}|start={self.candle_start}|phase={self.phase}"
+        )
+        return str(uuid5(STABLE_ORDER_IDENTITY_NAMESPACE, canonical))
 
 
 class ExecutionDecisionFence:

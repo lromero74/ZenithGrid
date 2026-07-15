@@ -7,6 +7,7 @@ from app.utils.timeutil import utcnow
 import logging
 from typing import Any, Dict, Optional, Tuple
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.currency_utils import get_quote_currency
@@ -30,6 +31,59 @@ from app.trading_engine.fill_reconciler import reconcile_order_fill
 from app.trading_engine.order_logger import log_order_to_history, OrderLogEntry
 
 logger = logging.getLogger(__name__)
+
+
+def _validate_stable_order_account(bot: Bot, position: Position) -> int:
+    account_id = getattr(bot, "account_id", None)
+    position_account_id = getattr(position, "account_id", None)
+    bot_id = getattr(bot, "id", None)
+    position_bot_id = getattr(position, "bot_id", None)
+    if (
+        not isinstance(account_id, int)
+        or isinstance(account_id, bool)
+        or account_id <= 0
+        or position_account_id != account_id
+        or not isinstance(bot_id, int)
+        or isinstance(bot_id, bool)
+        or bot_id <= 0
+        or position_bot_id != bot_id
+    ):
+        raise ValueError("stable order identity requires the position's exact account and bot")
+    return account_id
+
+
+async def _find_existing_stable_buy_trade(
+    db: AsyncSession,
+    bot: Bot,
+    order_id: str,
+) -> Optional[Trade]:
+    result = await db.execute(
+        select(Trade)
+        .join(Position, Trade.position_id == Position.id)
+        .where(
+            Trade.order_id == order_id,
+            Position.account_id == bot.account_id,
+            Position.bot_id == bot.id,
+        )
+    )
+    return result.scalar_one_or_none()
+
+
+async def _find_existing_stable_pending_order(
+    db: AsyncSession,
+    bot: Bot,
+    order_id: str,
+) -> Optional[PendingOrder]:
+    result = await db.execute(
+        select(PendingOrder)
+        .join(Bot, PendingOrder.bot_id == Bot.id)
+        .where(
+            PendingOrder.order_id == order_id,
+            PendingOrder.bot_id == bot.id,
+            Bot.account_id == bot.account_id,
+        )
+    )
+    return result.scalar_one_or_none()
 
 
 async def _validate_and_reject(
@@ -295,6 +349,7 @@ async def _submit_buy_market_order(
     current_price: float,
     trade_type: str,
     commit_on_error: bool,
+    client_order_id: Optional[str] = None,
 ) -> Tuple[str, float, float, float, float]:
     """Submit a market buy order and reconcile the fill.
 
@@ -307,7 +362,10 @@ async def _submit_buy_market_order(
     """
     await shutdown_manager.increment_in_flight()
     try:
-        order_response = await trading_client.buy(product_id=product_id, quote_amount=quote_amount)
+        kwargs = {"client_order_id": client_order_id} if client_order_id is not None else {}
+        order_response = await trading_client.buy(
+            product_id=product_id, quote_amount=quote_amount, **kwargs,
+        )
 
         # PropGuard safety block
         error_msg = propguard_block_reason(order_response)
@@ -483,6 +541,7 @@ async def execute_buy(
     trade_type: str,
     signal_data: Optional[Dict[str, Any]] = None,
     commit_on_error: bool = True,
+    client_order_id: Optional[str] = None,
 ) -> Optional[Trade]:
     """
     Execute a buy order (market or limit based on configuration)
@@ -503,16 +562,28 @@ async def execute_buy(
         signal_data: Optional signal metadata
         commit_on_error: If True, commit errors to DB (for DCA orders).
                        If False, don't commit errors (for base orders - let rollback work)
+        client_order_id: Optional stable exchange idempotency identity.
 
     Returns:
         Trade record (for market orders only; limit orders return None)
     """
     quote_currency = get_quote_currency(product_id)
 
+    if client_order_id is not None:
+        _validate_stable_order_account(bot, position)
+
     # Check if shutdown is in progress - reject new orders
     if shutdown_manager.is_shutting_down:
         logger.warning(f"Rejecting order for {product_id} - shutdown in progress")
         raise RuntimeError("Cannot place orders - shutdown in progress")
+
+    if client_order_id is not None and await exchange_is_paper(exchange):
+        existing_trade = await _find_existing_stable_buy_trade(
+            db, bot, f"paper-{client_order_id}",
+        )
+        if existing_trade is not None:
+            logger.info("Stable paper replay found existing trade for %s", product_id)
+            return existing_trade
 
     # New capital deployment: defer when the pair watchdog budget can't cover
     # a safe submit + fill reconcile + booking (exits never defer — BUY-only gate).
@@ -553,6 +624,9 @@ async def execute_buy(
                 f"  Placing {'post-only ' if post_only else ''}limit {label} buy: "
                 f"{quote_amount:.8f} {quote_currency} @ {limit_price:.8f}"
             )
+            order_identity_kwargs = (
+                {"client_order_id": client_order_id} if client_order_id is not None else {}
+            )
             await execute_limit_buy(
                 db=db,
                 exchange=exchange,
@@ -565,6 +639,7 @@ async def execute_buy(
                 trade_type=trade_type,
                 signal_data=signal_data,
                 post_only=post_only,
+                **order_identity_kwargs,
             )
             return None
 
@@ -585,6 +660,9 @@ async def execute_buy(
     async def _finalize_market_buy():
         """Submit → reconcile → record → commit. Runs cancel-safe: a pair/bot
         watchdog cancellation mid-span must not orphan the live order."""
+        order_identity_kwargs = (
+            {"client_order_id": client_order_id} if client_order_id is not None else {}
+        )
         order_id, actual_base_amount, actual_quote_amount, actual_price, fee_quote = (
             await _submit_buy_market_order(
                 db=db,
@@ -597,6 +675,7 @@ async def execute_buy(
                 current_price=current_price,
                 trade_type=trade_type,
                 commit_on_error=commit_on_error,
+                **order_identity_kwargs,
             )
         )
 
@@ -616,6 +695,15 @@ async def execute_buy(
                 f"— not booking."
             )
 
+        if client_order_id is not None:
+            existing_trade = await _find_existing_stable_buy_trade(db, bot, order_id)
+            if existing_trade is not None:
+                logger.info("Stable order replay found existing trade for %s", product_id)
+                return (
+                    existing_trade, order_id, actual_base_amount,
+                    actual_quote_amount, actual_price, True,
+                )
+
         # Record trade with ACTUAL filled amounts from exchange
         booked = await _create_buy_trade_record(
             db=db,
@@ -628,9 +716,9 @@ async def execute_buy(
             trade_type=trade_type,
             signal_data=signal_data,
         )
-        return booked, order_id, actual_base_amount, actual_quote_amount, actual_price
+        return booked, order_id, actual_base_amount, actual_quote_amount, actual_price, False
 
-    trade, order_id, actual_base_amount, actual_quote_amount, actual_price = (
+    trade, order_id, actual_base_amount, actual_quote_amount, actual_price, replayed = (
         await run_order_finalize(
             _finalize_market_buy(), label=f"market buy {product_id} ({trade_type})",
         )
@@ -638,19 +726,20 @@ async def execute_buy(
 
     # === NON-CRITICAL OPERATIONS BELOW ===
     # These can fail without losing the trade record
-    await _post_buy_operations(
-        db=db,
-        exchange=exchange,
-        trading_client=trading_client,
-        bot=bot,
-        product_id=product_id,
-        position=position,
-        order_id=order_id,
-        actual_base_amount=actual_base_amount,
-        actual_quote_amount=actual_quote_amount,
-        actual_price=actual_price,
-        trade_type=trade_type,
-    )
+    if not replayed:
+        await _post_buy_operations(
+            db=db,
+            exchange=exchange,
+            trading_client=trading_client,
+            bot=bot,
+            product_id=product_id,
+            position=position,
+            order_id=order_id,
+            actual_base_amount=actual_base_amount,
+            actual_quote_amount=actual_quote_amount,
+            actual_price=actual_price,
+            trade_type=trade_type,
+        )
 
     return trade
 
@@ -667,6 +756,7 @@ async def execute_limit_buy(
     trade_type: str,
     signal_data: Optional[Dict[str, Any]] = None,
     post_only: bool = False,
+    client_order_id: Optional[str] = None,
 ) -> PendingOrder:
     """
     Place a limit buy order and track it in pending_orders table
@@ -682,11 +772,23 @@ async def execute_limit_buy(
         limit_price: Target price for the limit order
         trade_type: 'safety_order_1', 'safety_order_2', etc.
         signal_data: Optional signal metadata
+        client_order_id: Optional stable exchange idempotency identity.
 
     Returns:
         PendingOrder record
     """
     quote_currency = get_quote_currency(product_id)
+
+    if client_order_id is not None:
+        _validate_stable_order_account(bot, position)
+
+    if client_order_id is not None and await exchange_is_paper(exchange):
+        existing_pending = await _find_existing_stable_pending_order(
+            db, bot, f"paper-{client_order_id}",
+        )
+        if existing_pending is not None:
+            logger.info("Stable paper replay found existing pending order for %s", product_id)
+            return existing_pending
 
     # New capital deployment: defer when the pair watchdog budget can't cover
     # a safe placement + booking (exits never defer — this is a BUY-only gate).
@@ -703,9 +805,13 @@ async def execute_limit_buy(
         """Place → record PendingOrder → commit. Cancel-safe: a watchdog
         cancellation between placement and commit must not orphan the order."""
         try:
+            order_identity_kwargs = (
+                {"client_order_id": client_order_id} if client_order_id is not None else {}
+            )
             order_response = await trading_client.buy_limit(
                 product_id=product_id, limit_price=limit_price, quote_amount=quote_amount,
                 post_only=post_only,
+                **order_identity_kwargs,
             )
 
             # Check for PropGuard safety block
@@ -718,6 +824,12 @@ async def execute_limit_buy(
 
             if not order_id:
                 raise ValueError("No order_id returned from exchange")
+
+            if client_order_id is not None:
+                existing_pending = await _find_existing_stable_pending_order(db, bot, order_id)
+                if existing_pending is not None:
+                    logger.info("Stable order replay found existing pending order for %s", product_id)
+                    return existing_pending
 
         except Exception as e:
             logger.error(f"Error placing limit buy order: {e}")
