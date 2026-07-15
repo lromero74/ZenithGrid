@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.36.4] - 2026-07-14
+
+### Fixed
+- **Bounded stream history repair now advances across the full eligible universe.** Each repair cycle resumes at the earliest eligible series deferred by the fixed Coinbase request budget instead of shifting by only one series and repeatedly refetching most of the prior slice; weighted multi-page histories cannot starve between lighter plans.
+
 ## [v3.36.3] - 2026-07-14
 
 ### Fixed

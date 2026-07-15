@@ -371,6 +371,16 @@ does not increase the shared 20-request/minute ceiling, concurrency, request cou
 monitor breadth. Acceptance evidence restarts after the corrective deploy and is not credited
 until retained histories warm and repair errors remain clear.
 
+The first `v3.36.3` production passes confirmed inclusive responses were accepted and reduced
+boundary-related failures, but also exposed a fair-cursor defect under the unchanged 20-request
+repair ceiling: the requirements scheduler advanced by one series per run rather than past the
+whole admitted slice, so consecutive runs redundantly refetched most of the prior slice and
+warmed only about one new series per minute. `v3.36.4` resumes at the earliest eligible plan
+deferred by the current request budget. Equal-weight and mixed one-/two-/three-page tests prove
+broad progress without starving heavier histories; permanently oversized invalid plans do not
+anchor rotation. Limits, concurrency, request permits, and thin-market error backoff are unchanged.
+Acceptance evidence restarts after the `v3.36.4` deploy.
+
 Phase 4 now also has an unwired Redis state foundation for shadow evaluation. It keeps one
 route hash plus one expiry index per exact `account_id`, caps each account at 5,000 routes,
 uses Redis server time for 30-second fencing leases, resumes an ambiguous claim retry only
