@@ -18,7 +18,7 @@ from app.market_stream.models import (
 from app.market_stream.shadow_evaluator import ShadowStrategyEvaluator
 from app.market_stream.shadow_state import MAX_SHADOW_RESULT_REASON_LENGTH
 from app.market_stream.subscriptions import BotStreamSubscription
-from app.models import Account, BlacklistedCoin, Bot, Position, User
+from app.models import Account, AccountMembership, BlacklistedCoin, Bot, Position, User
 from app.monitor.pair_processor import _submit_rest_decision_observation
 from app.monitor.pair_filters import get_cached_available_trading_products
 from app.services.monitors.delisted_pair_monitor import trading_pair_monitor
@@ -156,6 +156,22 @@ async def test_authoritative_shadow_evaluator_calls_strategy_with_snapshot_only_
     assert not db_session.new
     assert not db_session.dirty
     assert not db_session.deleted
+
+
+@pytest.mark.asyncio
+async def test_legacy_conditional_dca_uses_registered_indicator_strategy(db_session):
+    _owner, account, bot = await _entities(db_session)
+    bot.strategy_type = "conditional_dca"
+    await db_session.commit()
+    strategy = MagicMock(analyze_signal=AsyncMock(return_value={"base_order_signal": False}))
+    strategy_loader = MagicMock(return_value=strategy)
+    handler = _handler(db_session, strategy, strategy_loader=strategy_loader)
+
+    result = await handler(_work(bot, account))
+
+    assert result.status == "evaluated"
+    strategy_loader.assert_called_once()
+    assert strategy_loader.call_args.args[0] == "indicator_based"
 
 
 @pytest.mark.asyncio
@@ -503,7 +519,7 @@ async def test_authoritative_shadow_evaluator_rejects_wrong_account_or_category_
 
 
 @pytest.mark.asyncio
-async def test_managed_account_uses_bot_category_owner_without_account_owner_bleed(db_session):
+async def test_authoritative_scope_accepts_active_shared_account_manager(db_session):
     account_owner = User(
         email=f"shadow-account-owner-{id(db_session)}@example.com",
         hashed_password="x",
@@ -541,6 +557,12 @@ async def test_managed_account_uses_bot_category_owner_without_account_owner_ble
     )
     db_session.add_all([
         bot,
+        AccountMembership(
+            account_id=account.id,
+            user_id=bot_owner.id,
+            role="manager",
+            invited_by_user_id=account_owner.id,
+        ),
         BlacklistedCoin(user_id=None, symbol="BTC", reason="[BORDERLINE] global"),
         BlacklistedCoin(user_id=account_owner.id, symbol="BTC", reason="[BLACKLISTED] account owner"),
         BlacklistedCoin(user_id=bot_owner.id, symbol="BTC", reason="[APPROVED] bot manager"),
@@ -553,6 +575,7 @@ async def test_managed_account_uses_bot_category_owner_without_account_owner_ble
     result = await handler(_work(bot, account, category_user_id=bot_owner_id))
 
     assert result.status == "evaluated"
+    strategy.analyze_signal.assert_awaited_once()
 
 
 @pytest.mark.asyncio

@@ -3,10 +3,22 @@ from types import SimpleNamespace
 
 from app.services.candle_requirements import (
     BATCH_CANDLE_REQUIREMENTS,
+    base_order_phase_is_applicable,
     build_phase_candle_requirements,
     build_bot_candle_requirements,
     merge_candle_requirements,
 )
+
+
+def test_base_order_phase_applicability_preserves_simultaneous_deal_gate():
+    position = SimpleNamespace(direction="long", trades=[])
+
+    assert base_order_phase_is_applicable({}, ()) is True
+    assert base_order_phase_is_applicable({"max_simultaneous_same_pair": 1}, (position,)) is False
+    assert base_order_phase_is_applicable({
+        "max_simultaneous_same_pair": 2,
+        "max_safety_orders": 0,
+    }, (position,)) is True
 
 
 def _bot(*, config, strategy_type="indicator_based", pairs=("BTC-USD",)):

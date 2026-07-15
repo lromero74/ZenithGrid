@@ -316,3 +316,102 @@ async def test_real_redis_cancelled_ambiguous_activation_is_explicitly_handed_ba
     first_scope = controller._scopes_for_subscription(_subscription())[0]
     assert (await store.load(first_scope)).engine is OwnershipEngine.REST
     assert await real_market_stream_redis.exists(lease.lease_key(first_scope)) == 0
+
+
+@pytest.mark.asyncio
+async def test_real_redis_new_leader_explicitly_reconciles_stopped_controller_routes(real_market_stream_redis):
+    store = RouteOwnershipStore(real_market_stream_redis)
+    lease = StreamOwnershipLease(real_market_stream_redis, ttl_seconds=30)
+    subscription_index = StreamSubscriptionIndex((_subscription(),))
+    first = StreamRouteOwnershipController(
+        store=store, lease=lease, leader_generation="leader-old",
+        allowed_routes=((10, 41, 7),), token_factory=lambda: "old-token",
+    )
+    await first.activate_index(subscription_index)
+    await first.stop()
+    second = StreamRouteOwnershipController(
+        store=store, lease=lease, leader_generation="leader-new",
+        allowed_routes=((10, 41, 7),), token_factory=lambda: "new-token",
+    )
+
+    assert await second.activate_index(subscription_index) == 2
+
+    for scope in second.active_scopes:
+        record = await store.load(scope)
+        assert record.engine is OwnershipEngine.STREAM
+        assert record.epoch == 4
+        assert record.leader_generation == "leader-new"
+    await second.stop()
+
+
+@pytest.mark.asyncio
+async def test_real_redis_reconciliation_refuses_live_old_leader_and_active_attempt(real_market_stream_redis):
+    subscription = _subscription(requirements=(("BTC-USD", "ONE_MINUTE", 20),))
+    subscription_index = StreamSubscriptionIndex((subscription,))
+    store = RouteOwnershipStore(real_market_stream_redis)
+    lease = StreamOwnershipLease(real_market_stream_redis, ttl_seconds=30)
+    first = StreamRouteOwnershipController(
+        store=store, lease=lease, leader_generation="leader-old",
+        allowed_routes=((10, 41, 7),), token_factory=lambda: "old-token",
+    )
+    await first.activate_index(subscription_index)
+    scope = first.active_scopes[0]
+    second = StreamRouteOwnershipController(
+        store=store, lease=lease, leader_generation="leader-new",
+        allowed_routes=((10, 41, 7),), token_factory=lambda: "new-token",
+    )
+
+    with pytest.raises(RuntimeError, match="reconciliation"):
+        await second.activate_index(subscription_index)
+    assert (await store.load(scope)).leader_generation == "leader-old"
+
+    await first.stop()
+    await real_market_stream_redis.set(scope.entry_attempt_key, "occupied")
+    with pytest.raises(RuntimeError, match="reconciliation"):
+        await second.activate_index(subscription_index)
+    assert (await store.load(scope)).engine is OwnershipEngine.STREAM
+
+
+@pytest.mark.asyncio
+async def test_real_redis_subscription_replacement_hands_removed_route_back_and_activates_added_route(
+    real_market_stream_redis,
+):
+    store = RouteOwnershipStore(real_market_stream_redis)
+    lease = StreamOwnershipLease(real_market_stream_redis, ttl_seconds=30)
+    controller = StreamRouteOwnershipController(
+        store=store, lease=lease, leader_generation="leader-1",
+        allowed_routes=((10, 41, 7),), token_factory=lambda: "replace-token",
+    )
+    initial = _subscription(requirements=(("BTC-USD", "ONE_MINUTE", 20),))
+    updated = _subscription(requirements=(("ETH-USD", "FIVE_MINUTE", 20),))
+    await controller.activate_index(StreamSubscriptionIndex((initial,)))
+    removed_scope = controller.active_scopes[0]
+
+    assert await controller.replace_subscription_index(StreamSubscriptionIndex((updated,))) == 1
+
+    added_scope = controller.active_scopes[0]
+    assert removed_scope.product_id == "BTC-USD"
+    assert (await store.load(removed_scope)).engine is OwnershipEngine.REST
+    assert added_scope.product_id == "ETH-USD"
+    assert (await store.load(added_scope)).engine is OwnershipEngine.STREAM
+    await controller.stop()
+
+
+@pytest.mark.asyncio
+async def test_real_redis_subscription_replacement_refuses_active_entry_attempt(real_market_stream_redis):
+    store = RouteOwnershipStore(real_market_stream_redis)
+    lease = StreamOwnershipLease(real_market_stream_redis, ttl_seconds=30)
+    controller = StreamRouteOwnershipController(
+        store=store, lease=lease, leader_generation="leader-1",
+        allowed_routes=((10, 41, 7),), token_factory=lambda: "replace-token",
+    )
+    initial = _subscription(requirements=(("BTC-USD", "ONE_MINUTE", 20),))
+    await controller.activate_index(StreamSubscriptionIndex((initial,)))
+    scope = controller.active_scopes[0]
+    await real_market_stream_redis.set(scope.entry_attempt_key, "occupied")
+
+    with pytest.raises(RuntimeError, match="active entry attempt"):
+        await controller.replace_subscription_index(StreamSubscriptionIndex(()))
+
+    assert controller.fence_for(scope) is not None
+    assert (await store.load(scope)).engine is OwnershipEngine.STREAM

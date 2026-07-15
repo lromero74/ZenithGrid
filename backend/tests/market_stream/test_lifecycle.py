@@ -133,6 +133,61 @@ async def test_shadow_evaluation_factory_is_only_wired_by_explicit_flag():
 
 
 @pytest.mark.asyncio
+async def test_execution_lifecycle_wires_exact_leader_controller_handler_and_durable_coordinator():
+    app = SimpleNamespace(state=SimpleNamespace(
+        trading_leader_lease=SimpleNamespace(token="trading-leader-1"),
+    ))
+    settings = MagicMock(stream_market_data_enabled=True)
+    config = MagicMock(
+        parity_sample_size=0,
+        shadow_evaluation_enabled=False,
+        execution_enabled=True,
+        canary_routes=((10, 41, 7),),
+    )
+    supervisor = MagicMock(start=AsyncMock(return_value=True))
+
+    with (
+        patch("app.market_stream.lifecycle.StreamMarketDataConfig.from_settings", return_value=config),
+        patch("app.market_stream.lifecycle.StreamAcceptanceTracker"),
+        patch("app.market_stream.lifecycle.RouteOwnershipStore") as store_class,
+        patch("app.market_stream.lifecycle.StreamOwnershipLease") as lease_class,
+        patch("app.market_stream.lifecycle.StreamRouteOwnershipController") as controller_class,
+        patch("app.market_stream.lifecycle.StreamBaseOrderHandler") as handler_class,
+        patch("app.market_stream.lifecycle.ShadowStrategyEvaluator") as evaluator_class,
+        patch("app.market_stream.lifecycle.ShadowWorkJournal") as journal_class,
+        patch("app.market_stream.lifecycle.ShadowStateStore") as state_class,
+        patch("app.market_stream.lifecycle.ShadowEvaluationCoordinator") as coordinator_class,
+        patch("app.market_stream.lifecycle.CoinbaseStreamSupervisor", return_value=supervisor) as supervisor_class,
+    ):
+        redis = AsyncMock()
+        assert await start_market_stream(app, settings, redis) is True
+        factory = supervisor_class.call_args.kwargs["execution_evaluation_factory"]
+        index = MagicMock()
+        pipeline = MagicMock()
+        assert factory(index, pipeline) is coordinator_class.return_value
+
+    controller_class.assert_called_once_with(
+        store=store_class.return_value,
+        lease=lease_class.return_value,
+        leader_generation="trading-leader-1",
+        allowed_routes=((10, 41, 7),),
+    )
+    handler_class.assert_called_once_with(
+        evaluator=evaluator_class.return_value,
+        ownership_controller=controller_class.return_value,
+        authorizer=app.state.market_stream_entry_authorizer,
+    )
+    coordinator_class.assert_called_once_with(
+        index,
+        pipeline,
+        journal=journal_class.return_value,
+        state_store=state_class.return_value,
+        handler=handler_class.return_value,
+    )
+    assert supervisor_class.call_args.kwargs["route_ownership_controller"] is controller_class.return_value
+
+
+@pytest.mark.asyncio
 async def test_shadow_comparison_wires_both_sources_to_one_store():
     app = SimpleNamespace(state=SimpleNamespace())
     monitor = SimpleNamespace(_rest_decision_recorder=None)

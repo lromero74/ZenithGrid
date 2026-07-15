@@ -169,6 +169,7 @@ async def test_denied_entry_authorization_never_creates_position_or_submits(outc
         )
 
     assert result["action"] == "hold"
+    assert result.get("retryable", False) is (outcome is EntryAuthorizationOutcome.BUSY)
     create_position.assert_not_awaited()
     dispatch.assert_not_awaited()
 
@@ -251,6 +252,7 @@ async def test_position_creation_failure_releases_authorization_before_exchange_
         )
 
     assert result["action"] == "none"
+    assert result["retryable"] is True
     authorizer.release.assert_awaited_once_with(session.request)
     dispatch.assert_not_awaited()
 
@@ -292,6 +294,7 @@ async def test_ambiguous_dispatch_failure_keeps_authorization_for_stable_retry()
         )
 
     assert result["action"] == "none"
+    assert result["retryable"] is True
     authorizer.release.assert_not_awaited()
     authorizer.complete.assert_not_awaited()
 

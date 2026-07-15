@@ -18,10 +18,13 @@ from app.market_stream.entry_authorizer import FinalEntryAuthorizer
 from app.market_stream.gap_repair import BoundedCandleBackfill
 from app.market_stream.parity import CandleParityService
 from app.market_stream.requirements import StreamRequirementLoader
+from app.market_stream.route_ownership import RouteOwnershipStore, StreamOwnershipLease
+from app.market_stream.route_ownership_controller import StreamRouteOwnershipController
 from app.market_stream.rest_budget import StreamRestRequestBudget
 from app.market_stream.shadow_evaluator import ShadowStrategyEvaluator
 from app.market_stream.shadow_state import ShadowStateStore
 from app.market_stream.shadow_work_journal import ShadowWorkJournal
+from app.market_stream.stream_base_order_handler import StreamBaseOrderHandler
 from app.market_stream.supervisor import CoinbaseStreamSupervisor
 
 
@@ -81,6 +84,8 @@ async def start_market_stream(app: Any, settings: Any, redis: Any, *, rest_monit
         allowed_lateness_seconds=config.allowed_lateness_seconds,
     )
     shadow_evaluation_factory = None
+    execution_evaluation_factory = None
+    route_ownership_controller = None
     rest_decision_recorder = None
     supervisor = None
     try:
@@ -103,6 +108,27 @@ async def start_market_stream(app: Any, settings: Any, redis: Any, *, rest_monit
                 rest_recorder=rest_decision_recorder,
                 comparison_observer=committed_observer,
             )
+        elif config.execution_enabled is True:
+            leader_lease = getattr(app.state, "trading_leader_lease", None)
+            leader_generation = getattr(leader_lease, "token", None)
+            if not isinstance(leader_generation, str) or not leader_generation:
+                raise RuntimeError("stream execution requires the active trading leader generation")
+            route_ownership_controller = StreamRouteOwnershipController(
+                store=RouteOwnershipStore(redis),
+                lease=StreamOwnershipLease(redis),
+                leader_generation=leader_generation,
+                allowed_routes=config.canary_routes,
+            )
+            execution_evaluation_factory = partial(
+                ShadowEvaluationCoordinator,
+                journal=ShadowWorkJournal(redis),
+                state_store=ShadowStateStore(redis),
+                handler=StreamBaseOrderHandler(
+                    evaluator=ShadowStrategyEvaluator(),
+                    ownership_controller=route_ownership_controller,
+                    authorizer=entry_authorizer,
+                ),
+            )
         supervisor = CoinbaseStreamSupervisor(
             config,
             redis=redis,
@@ -111,6 +137,8 @@ async def start_market_stream(app: Any, settings: Any, redis: Any, *, rest_monit
             parity_service=parity_service,
             acceptance_tracker=acceptance_tracker,
             shadow_evaluation_factory=shadow_evaluation_factory,
+            execution_evaluation_factory=execution_evaluation_factory,
+            route_ownership_controller=route_ownership_controller,
         )
         started = await supervisor.start()
         if not started:

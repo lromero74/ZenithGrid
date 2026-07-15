@@ -53,11 +53,19 @@ class CoinbaseStreamSupervisor:
         parity_service: CandleParityService | None = None,
         acceptance_tracker: StreamAcceptanceTracker | None = None,
         shadow_evaluation_factory: Callable[[StreamSubscriptionIndex, StreamCandlePipeline], Any] | None = None,
+        execution_evaluation_factory: Callable[[StreamSubscriptionIndex, StreamCandlePipeline], Any] | None = None,
+        route_ownership_controller: Any = None,
     ) -> None:
         if (requirement_loader is None) != (backfill is None):
             raise ValueError("stream requirement loader and backfill coordinator must be configured together")
         if config.shadow_evaluation_enabled != (shadow_evaluation_factory is not None):
             raise ValueError("stream shadow evaluation flag and coordinator factory must match")
+        execution_components_ready = (
+            execution_evaluation_factory is not None
+            and route_ownership_controller is not None
+        )
+        if config.execution_enabled != execution_components_ready:
+            raise ValueError("stream execution flag, coordinator, and ownership controller must match")
         self.config = config
         self.redis = redis
         self.product_loader = product_loader
@@ -75,7 +83,10 @@ class CoinbaseStreamSupervisor:
         self.parity_service = parity_service
         self.acceptance_tracker = acceptance_tracker
         self.shadow_evaluation_factory = shadow_evaluation_factory
+        self.execution_evaluation_factory = execution_evaluation_factory
+        self.route_ownership_controller = route_ownership_controller
         self.shadow_evaluation_coordinator = None
+        self._evaluation_components_active = False
         self._requirements: dict[tuple[str, str], int] = {}
         self._repair_failures: dict[tuple[str, str], int] = {}
         self._repair_not_before: dict[tuple[str, str], float] = {}
@@ -113,8 +124,8 @@ class CoinbaseStreamSupervisor:
     async def start(self) -> bool:
         if not self.config.enabled:
             return False
-        if not self.config.shadow_mode:
-            raise RuntimeError("Coinbase stream supervisor is restricted to shadow mode")
+        if not self.config.shadow_mode and not self.config.execution_enabled:
+            raise RuntimeError("Coinbase stream supervisor requires shadow or exact-canary execution mode")
         if self._task is not None and not self._task.done():
             return True
         products = eligible_product_ids(await self.product_loader())
@@ -210,13 +221,26 @@ class CoinbaseStreamSupervisor:
         subscription_seconds = (longest_plan - 1) * self.config.subscribe_delay_seconds
         if subscription_seconds > 5:
             raise RuntimeError("Coinbase stream subscription plan exceeds the five-second startup window")
-        if self.shadow_evaluation_factory is not None:
-            self.shadow_evaluation_coordinator = self.shadow_evaluation_factory(
-                self.subscription_index,
-                self.candle_pipeline,
-            )
-            await self.shadow_evaluation_coordinator.start()
-        self._task = asyncio.create_task(self._run(), name="coinbase-market-stream")
+        evaluation_factory = self.shadow_evaluation_factory or self.execution_evaluation_factory
+        if evaluation_factory is not None:
+            try:
+                if self.route_ownership_controller is not None:
+                    await self.route_ownership_controller.activate_index(self.subscription_index)
+                    await self.route_ownership_controller.start()
+                self.shadow_evaluation_coordinator = evaluation_factory(
+                    self.subscription_index,
+                    self.candle_pipeline,
+                )
+                await self.shadow_evaluation_coordinator.start()
+                self._evaluation_components_active = True
+            except BaseException:
+                if self.shadow_evaluation_coordinator is not None:
+                    await self.shadow_evaluation_coordinator.stop()
+                    self.shadow_evaluation_coordinator = None
+                if self.route_ownership_controller is not None:
+                    await self.route_ownership_controller.abort_startup()
+                raise
+        self._task = asyncio.create_task(self._run_guarded(), name="coinbase-market-stream")
         self._task.add_done_callback(self._observe_task)
         logger.info(
             "Coinbase shadow stream starting: products=%s shards=%s",
@@ -235,9 +259,7 @@ class CoinbaseStreamSupervisor:
             except Exception:
                 logger.exception("Coinbase shadow stream task failed during shutdown")
             self._task = None
-        if self.shadow_evaluation_coordinator is not None:
-            await self.shadow_evaluation_coordinator.stop()
-            self.shadow_evaluation_coordinator = None
+        await self._stop_execution_components()
         logger.info("Coinbase shadow stream stopped")
 
     @staticmethod
@@ -250,6 +272,28 @@ class CoinbaseStreamSupervisor:
             return
         if exception is not None:
             logger.critical("Coinbase shadow stream task terminated unexpectedly", exc_info=exception)
+
+    async def _run_guarded(self) -> None:
+        try:
+            await self._run()
+        except asyncio.CancelledError:
+            raise
+        except BaseException:
+            await self._stop_execution_components()
+            raise
+
+    async def _stop_execution_components(self) -> None:
+        if not self._evaluation_components_active:
+            return
+        self._evaluation_components_active = False
+        coordinator = self.shadow_evaluation_coordinator
+        self.shadow_evaluation_coordinator = None
+        try:
+            if coordinator is not None:
+                await coordinator.stop()
+        finally:
+            if self.route_ownership_controller is not None:
+                await self.route_ownership_controller.stop()
 
     async def _run(self) -> None:
         async with asyncio.TaskGroup() as tasks:
@@ -468,6 +512,8 @@ class CoinbaseStreamSupervisor:
                     self._repair_not_before = {
                         key: value for key, value in self._repair_not_before.items() if key in requirements
                     }
+                if self.route_ownership_controller is not None:
+                    await self.route_ownership_controller.replace_subscription_index(updated)
                 if self.shadow_evaluation_coordinator is not None:
                     await self.shadow_evaluation_coordinator.replace_subscription_index(updated)
                 self.subscription_index = updated
