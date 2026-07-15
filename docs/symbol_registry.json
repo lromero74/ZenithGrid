@@ -1835,7 +1835,9 @@
         "complete"
       ]
     },
-    "functions": []
+    "functions": [
+      "execution_decision_from_candles"
+    ]
   },
   "backend/app/market_stream/gap_repair.py": {
     "classes": {

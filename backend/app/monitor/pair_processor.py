@@ -31,6 +31,7 @@ from app.market_stream.decision_comparison import (
     strategy_decision_fingerprint,
     strategy_signal_names,
 )
+from app.market_stream.execution_fence import execution_decision_from_candles
 from app.market_stream.shadow_state import ShadowRoute
 from app.market_stream.ownership import rest_owns_new_entries
 from app.services.candle_requirements import build_phase_candle_requirements
@@ -354,13 +355,17 @@ def _submit_rest_decision_observation(
         )
         if not timeframes:
             raise ValueError("REST decision comparison has no candle timeframes")
-        trigger_timeframe = min(timeframes, key=TIMEFRAME_MAP.__getitem__)
-        latest = candles_by_timeframe[trigger_timeframe][-1]
-        raw_start = latest.get("start") if isinstance(latest, dict) else getattr(latest, "start", None)
-        candle_start = int(raw_start)
+        execution_decision = execution_decision_from_candles(
+            account_id=bot.account_id,
+            bot_id=bot.id,
+            category_user_id=bot.user_id,
+            product_id=product_id,
+            candles_by_timeframe=candles_by_timeframe,
+            as_of_timestamp=int(utcnow().timestamp()),
+        )
+        trigger_timeframe = execution_decision.timeframe
+        candle_start = execution_decision.candle_start
         as_of_end = candle_start + TIMEFRAME_MAP[trigger_timeframe]
-        if as_of_end > int(utcnow().timestamp()):
-            raise ValueError("REST decision comparison latest candle is not closed")
         bot_requirements = build_phase_candle_requirements(
             bot,
             product_id,

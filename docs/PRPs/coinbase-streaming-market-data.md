@@ -336,6 +336,7 @@ when work is partial or a decision changes.
   - [x] Durable exact-route `rest -> draining -> stream` ownership state and monotonic epoch
   - [x] Exact-route live stream lease bound to ownership epoch, subscription fingerprint, and leader generation
   - [x] Atomic exact-route entry-attempt lease and REST-to-stream transition exclusion
+  - [x] Shared strict REST/stream fastest-closed-candle decision identity
   - [ ] Shared atomic REST/stream final-entry authorizer after preflights and before exchange side effects
   - [ ] Stream base-order handler using the existing order executor; DCA/exits remain REST-owned
   - [ ] Explicit reconciled stream-to-REST handback; lease loss alone never grants REST ownership
@@ -448,6 +449,10 @@ supervisor still rejects non-shadow startup, no live caller authenticates the su
 generation, and neither REST nor a stream handler yet renews the attempt through exchange submission and
 durable ledger booking. Production remains `stream_shadow`, and real execution still requires complete
 acceptance evidence plus explicit approval.
+
+REST comparison now uses the same strict fastest-closed-candle constructor that future REST and stream
+execution will use for `ExecutionDecision`. Missing, unsupported, misaligned, or still-open candle series
+fail closed, and identical exact-account stream work coordinates produce the same stable exchange UUID.
 
 Phase 4 now also has an unwired Redis state foundation for shadow evaluation. It keeps one
 route hash plus one expiry index per exact `account_id`, caps each account at 5,000 routes,
