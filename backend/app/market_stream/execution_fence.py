@@ -1,5 +1,6 @@
 """Account-scoped idempotency claims for stream-owned trade decisions."""
 
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from enum import Enum
 from typing import Any
@@ -145,6 +146,60 @@ class ExecutionDecision:
             f"timeframe={self.timeframe}|start={self.candle_start}|phase={self.phase}"
         )
         return str(uuid5(STABLE_ORDER_IDENTITY_NAMESPACE, canonical))
+
+
+def execution_decision_from_candles(
+    *,
+    account_id: int,
+    bot_id: int,
+    category_user_id: int,
+    product_id: str,
+    candles_by_timeframe: Mapping[str, Sequence[Any]],
+    as_of_timestamp: int,
+    phase: str = "base_order",
+) -> ExecutionDecision:
+    """Build the exact entry identity from the fastest analyzed closed candle."""
+    if not isinstance(candles_by_timeframe, Mapping):
+        raise ValueError("execution decision candle series are invalid")
+    if (
+        not isinstance(as_of_timestamp, int)
+        or isinstance(as_of_timestamp, bool)
+        or as_of_timestamp < 0
+    ):
+        raise ValueError("execution decision as-of timestamp is invalid")
+    timeframes = tuple(
+        timeframe
+        for timeframe, candles in candles_by_timeframe.items()
+        if timeframe in TIMEFRAME_MAP
+        and isinstance(candles, Sequence)
+        and not isinstance(candles, (str, bytes))
+        and candles
+    )
+    if not timeframes:
+        raise ValueError("execution decision has no supported candle series")
+    timeframe = min(timeframes, key=TIMEFRAME_MAP.__getitem__)
+    latest = candles_by_timeframe[timeframe][-1]
+    raw_start = latest.get("start") if isinstance(latest, Mapping) else getattr(latest, "start", None)
+    if isinstance(raw_start, bool):
+        raise ValueError("execution decision latest candle start is invalid")
+    try:
+        candle_start = int(raw_start)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("execution decision latest candle start is invalid") from exc
+    if isinstance(raw_start, float) and raw_start != candle_start:
+        raise ValueError("execution decision latest candle start is invalid")
+    decision = ExecutionDecision(
+        account_id=account_id,
+        bot_id=bot_id,
+        category_user_id=category_user_id,
+        product_id=product_id,
+        timeframe=timeframe,
+        candle_start=candle_start,
+        phase=phase,
+    )
+    if candle_start + TIMEFRAME_MAP[timeframe] > as_of_timestamp:
+        raise ValueError("execution decision latest candle is not closed")
+    return decision
 
 
 class ExecutionDecisionFence:

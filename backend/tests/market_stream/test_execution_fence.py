@@ -9,6 +9,7 @@ from app.market_stream.execution_fence import (
     ExecutionCompleteOutcome,
     ExecutionDecision,
     ExecutionDecisionFence,
+    execution_decision_from_candles,
 )
 
 
@@ -113,6 +114,49 @@ def test_execution_decision_stable_order_identity_is_deterministic_and_scope_exa
     assert decision.stable_order_identity == decision.stable_order_identity
     assert str(UUID(decision.stable_order_identity)) == decision.stable_order_identity
     assert len({decision.stable_order_identity, *(item.stable_order_identity for item in variants)}) == 7
+
+
+def test_execution_decision_from_candles_uses_fastest_latest_closed_series():
+    decision = execution_decision_from_candles(
+        account_id=10,
+        bot_id=41,
+        category_user_id=7,
+        product_id="BTC-USD",
+        candles_by_timeframe={
+            "ONE_HOUR": [{"start": 1_784_066_400}],
+            "ONE_MINUTE": [{"start": 1_784_067_000}],
+        },
+        as_of_timestamp=1_784_067_060,
+    )
+
+    assert decision == ExecutionDecision(
+        10, 41, 7, "BTC-USD", "ONE_MINUTE", 1_784_067_000, "base_order",
+    )
+
+
+@pytest.mark.parametrize(
+    "candles_by_timeframe",
+    [
+        {},
+        {"BAD": [{"start": 1_784_067_000}]},
+        {"ONE_MINUTE": []},
+        {"ONE_MINUTE": [{"start": "bad"}]},
+        {"ONE_MINUTE": [{"start": 1_784_067_001}]},
+        {"ONE_MINUTE": [{"start": 1_784_067_060}]},
+    ],
+)
+def test_execution_decision_from_candles_fails_closed_on_missing_invalid_or_open_series(
+    candles_by_timeframe,
+):
+    with pytest.raises(ValueError):
+        execution_decision_from_candles(
+            account_id=10,
+            bot_id=41,
+            category_user_id=7,
+            product_id="BTC-USD",
+            candles_by_timeframe=candles_by_timeframe,
+            as_of_timestamp=1_784_067_060,
+        )
 
 
 @pytest.mark.asyncio
