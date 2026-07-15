@@ -1,15 +1,7 @@
-import asyncio
 import json
-from pathlib import Path
-import shutil
-import subprocess
 from unittest.mock import AsyncMock
-from uuid import uuid4
 
 import pytest
-import pytest_asyncio
-from redis.asyncio import Redis
-from redis.exceptions import ConnectionError
 
 from app.market_stream.execution_fence import (
     ExecutionClaimOutcome,
@@ -106,53 +98,9 @@ def test_execution_decision_rejects_invalid_scope_or_identity(overrides):
         ExecutionDecision(**values)
 
 
-@pytest_asyncio.fixture
-async def real_execution_redis():
-    executable = shutil.which("redis-server")
-    if executable is None:
-        pytest.skip("redis-server is required for execution-fence integration tests")
-    socket_path = Path("/tmp") / f"zg-execution-{uuid4().hex}.sock"
-    process = subprocess.Popen(
-        [
-            executable,
-            "--port", "0",
-            "--save", "",
-            "--appendonly", "no",
-            "--unixsocket", str(socket_path),
-            "--unixsocketperm", "700",
-        ],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-    )
-    client = Redis(unix_socket_path=str(socket_path), decode_responses=True)
-    try:
-        for _ in range(100):
-            if process.poll() is not None:
-                error = process.stdout.read().decode() if process.stdout else ""
-                if "Operation not permitted" in error:
-                    pytest.skip("sandbox does not permit a local Redis listener")
-                raise RuntimeError(f"test Redis server exited during startup: {error}")
-            if socket_path.exists():
-                try:
-                    await client.ping()
-                    break
-                except ConnectionError:
-                    pass
-            await asyncio.sleep(0.01)
-        else:
-            raise RuntimeError("test Redis server did not start")
-        yield client
-    finally:
-        await client.aclose()
-        if process.poll() is None:
-            process.terminate()
-            process.wait(timeout=5)
-        socket_path.unlink(missing_ok=True)
-
-
 @pytest.mark.asyncio
-async def test_real_redis_resumes_same_token_blocks_foreign_token_and_commits(real_execution_redis):
-    fence = ExecutionDecisionFence(real_execution_redis, ttl_seconds=60)
+async def test_real_redis_resumes_same_token_blocks_foreign_token_and_commits(real_market_stream_redis):
+    fence = ExecutionDecisionFence(real_market_stream_redis, ttl_seconds=60)
     decision = ExecutionDecision(10, 41, 7, "BTC-USD", "ONE_MINUTE", 1_784_067_000, "base_order")
 
     assert await fence.complete(decision, token="stable-token") is ExecutionCompleteOutcome.MISSING
@@ -167,8 +115,8 @@ async def test_real_redis_resumes_same_token_blocks_foreign_token_and_commits(re
 
 
 @pytest.mark.asyncio
-async def test_real_redis_keeps_every_exact_scope_dimension_independent(real_execution_redis):
-    fence = ExecutionDecisionFence(real_execution_redis)
+async def test_real_redis_keeps_every_exact_scope_dimension_independent(real_market_stream_redis):
+    fence = ExecutionDecisionFence(real_market_stream_redis)
     decisions = (
         ExecutionDecision(10, 41, 7, "BTC-USD", "ONE_MINUTE", 1_784_067_000, "base_order"),
         ExecutionDecision(11, 41, 7, "BTC-USD", "ONE_MINUTE", 1_784_067_000, "base_order"),
@@ -185,15 +133,15 @@ async def test_real_redis_keeps_every_exact_scope_dimension_independent(real_exe
 
 
 @pytest.mark.asyncio
-async def test_real_redis_malformed_state_fails_closed_without_overwrite(real_execution_redis):
-    fence = ExecutionDecisionFence(real_execution_redis)
+async def test_real_redis_malformed_state_fails_closed_without_overwrite(real_market_stream_redis):
+    fence = ExecutionDecisionFence(real_market_stream_redis)
     decision = ExecutionDecision(10, 41, 7, "BTC-USD", "ONE_MINUTE", 1_784_067_000, "base_order")
-    await real_execution_redis.set(decision.redis_key, '{"status":"claimed","token":"stable-token"}')
+    await real_market_stream_redis.set(decision.redis_key, '{"status":"claimed","token":"stable-token"}')
 
     with pytest.raises(RuntimeError, match="malformed"):
         await fence.claim(decision, token="stable-token")
 
-    assert await real_execution_redis.get(decision.redis_key) == '{"status":"claimed","token":"stable-token"}'
+    assert await real_market_stream_redis.get(decision.redis_key) == '{"status":"claimed","token":"stable-token"}'
 
 
 @pytest.mark.parametrize(
@@ -209,11 +157,11 @@ async def test_real_redis_malformed_state_fails_closed_without_overwrite(real_ex
 )
 @pytest.mark.asyncio
 async def test_real_redis_cross_scope_payload_fails_claim_and_complete_closed(
-    real_execution_redis,
+    real_market_stream_redis,
     field,
     cross_scope_value,
 ):
-    fence = ExecutionDecisionFence(real_execution_redis)
+    fence = ExecutionDecisionFence(real_market_stream_redis)
     decision = ExecutionDecision(10, 41, 7, "BTC-USD", "ONE_MINUTE", 1_784_067_000, "base_order")
     payload = {
         "account_id": 10,
@@ -228,11 +176,11 @@ async def test_real_redis_cross_scope_payload_fails_claim_and_complete_closed(
     }
     payload[field] = cross_scope_value
     cross_scope = json.dumps(payload, separators=(",", ":"))
-    await real_execution_redis.set(decision.redis_key, cross_scope)
+    await real_market_stream_redis.set(decision.redis_key, cross_scope)
 
     with pytest.raises(RuntimeError, match="malformed"):
         await fence.claim(decision, token="stable-token")
     with pytest.raises(RuntimeError, match="malformed"):
         await fence.complete(decision, token="stable-token")
 
-    assert await real_execution_redis.get(decision.redis_key) == cross_scope
+    assert await real_market_stream_redis.get(decision.redis_key) == cross_scope
