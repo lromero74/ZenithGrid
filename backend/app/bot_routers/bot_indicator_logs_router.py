@@ -22,6 +22,7 @@ from app.auth.dependencies import get_current_user
 from app.services.account.account_access import accessible_account_ids
 from app.services.bot_scan_telemetry import get_bot_scan_telemetry
 from app.market_stream.config import StreamMarketDataConfig
+from app.market_stream.bot_telemetry import load_bot_stream_telemetry
 from app.market_stream.ownership import EvaluationEngine, get_bot_evaluation_engine
 
 logger = logging.getLogger(__name__)
@@ -46,9 +47,7 @@ async def get_indicator_scan_telemetry(
     bot = bot_result.scalar_one_or_none()
     if bot is None:
         raise HTTPException(status_code=404, detail="Bot not found")
-    telemetry = await get_bot_scan_telemetry(bot_id)
-    if telemetry is None:
-        return None
+    telemetry = await get_bot_scan_telemetry(bot.account_id, bot_id)
     configured_engine = EvaluationEngine.REST
     if bot.account_id is not None:
         configured_engine = get_bot_evaluation_engine(
@@ -57,6 +56,27 @@ async def get_indicator_scan_telemetry(
             bot.user_id,
             StreamMarketDataConfig.from_settings(settings),
         )
+    stream_telemetry = None
+    if bot.account_id is not None and configured_engine is not EvaluationEngine.REST:
+        stream_telemetry = await load_bot_stream_telemetry(bot.account_id, bot.id, bot.user_id)
+    if telemetry is None and stream_telemetry is None:
+        return None
+    if telemetry is None:
+        updated_at = stream_telemetry["updated_at"]
+        telemetry = {
+            "account_id": bot.account_id,
+            "bot_id": bot.id,
+            "configured_pairs": len(bot.get_trading_pairs()),
+            "eligible_pairs": 0,
+            "selected_pairs": 0,
+            "completed_pairs": 0,
+            "timed_out_pairs": 0,
+            "error_pairs": 0,
+            "not_completed_pairs": 0,
+            "deferred_pairs": 0,
+            "started_at": updated_at,
+            "finished_at": None,
+        }
     return {
         **telemetry,
         "entry_engine": (
@@ -70,6 +90,7 @@ async def get_indicator_scan_telemetry(
             else None
         ),
         "position_engine": EvaluationEngine.REST.value,
+        "stream": stream_telemetry,
     }
 
 

@@ -8,6 +8,7 @@ from typing import Any
 
 from app.market_stream.acceptance import StreamAcceptanceTracker
 from app.market_stream.config import StreamMarketDataConfig
+from app.market_stream.bot_telemetry import StreamBotTelemetryStore
 from app.market_stream.decision_comparison_store import (
     BoundedRestDecisionRecorder,
     ShadowCommittedDecisionObserver,
@@ -107,6 +108,7 @@ async def start_market_stream(app: Any, settings: Any, redis: Any, *, rest_monit
                 comparison_store=comparison_store,
                 rest_recorder=rest_decision_recorder,
                 comparison_observer=committed_observer,
+                bot_telemetry_store=StreamBotTelemetryStore(redis),
             )
         elif config.execution_enabled is True:
             leader_lease = getattr(app.state, "trading_leader_lease", None)
@@ -128,6 +130,7 @@ async def start_market_stream(app: Any, settings: Any, redis: Any, *, rest_monit
                     ownership_controller=route_ownership_controller,
                     authorizer=entry_authorizer,
                 ),
+                bot_telemetry_store=StreamBotTelemetryStore(redis),
             )
         supervisor = CoinbaseStreamSupervisor(
             config,

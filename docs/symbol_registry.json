@@ -1605,6 +1605,50 @@
       "assess_acceptance"
     ]
   },
+  "backend/app/market_stream/bot_telemetry.py": {
+    "classes": {
+      "StreamBotTelemetryStore": [
+        "__init__",
+        "_key",
+        "_require_identity",
+        "_validate_latencies",
+        "_validate_metric",
+        "_validate_pass",
+        "_validate_payload",
+        "_validate_percentage",
+        "_validate_reasons",
+        "_validate_rolling",
+        "_validate_timestamp",
+        "_validated_scope",
+        "publish_bot_stream_telemetry",
+        "read_bot_stream_telemetry"
+      ],
+      "StreamBotTelemetryTracker": [
+        "__init__",
+        "_degraded_reason",
+        "_eligible_pairs",
+        "_mark_dirty",
+        "_pass_snapshot",
+        "_percentage",
+        "_percentile_95",
+        "_rolling_snapshot",
+        "_run_publisher",
+        "_state_for",
+        "flush",
+        "record_capture",
+        "record_captures",
+        "record_result",
+        "record_terminal",
+        "replace_subscription_index",
+        "snapshot_for_bot",
+        "start",
+        "stop"
+      ]
+    },
+    "functions": [
+      "load_bot_stream_telemetry"
+    ]
+  },
   "backend/app/market_stream/candle_builder.py": {
     "classes": {
       "OneMinuteCandleBuilder": [
@@ -1796,6 +1840,7 @@
         "__init__",
         "_acknowledge_terminal",
         "_admit_deferred",
+        "_observe_committed",
         "_pending_for_work",
         "_subscription_matches_pending",
         "_work_from_pending",
@@ -3466,6 +3511,8 @@
   "backend/app/services/bot_scan_telemetry.py": {
     "classes": {},
     "functions": [
+      "_telemetry_key",
+      "_valid_telemetry_payload",
       "get_bot_scan_telemetry",
       "update_bot_scan_telemetry"
     ]

@@ -109,12 +109,46 @@ describe('IndicatorLogs', () => {
       entry_engine: 'rest',
       position_engine: 'rest',
       observation_engine: 'stream_shadow',
+      stream: {
+        latest: {
+          candle_close: '2026-07-13T02:01:00Z',
+          eligible_pairs: 10,
+          captured_pairs: 10,
+          evaluated_pairs: 8,
+          suppressed_pairs: 1,
+          failed_pairs: 0,
+          pending_pairs: 1,
+          coverage_pct: 90,
+          evaluation_latency_ms_p95: 420,
+          evaluation_latency_ms_max: 800,
+          degraded_reasons: { category_excluded: 1, warming: 1 },
+        },
+        rolling: {
+          passes: 12,
+          eligible_pair_events: 120,
+          completed_pair_events: 116,
+          evaluated_pair_events: 100,
+          suppressed_pair_events: 16,
+          failed_pair_events: 0,
+          coverage_pct: 96.67,
+          evaluation_latency_ms_p95: 510,
+          evaluation_latency_ms_max: 900,
+          degraded_reasons: { category_excluded: 12, warming: 4 },
+        },
+      },
     })
 
     renderWithQueryClient()
 
     await waitFor(() => expect(screen.getByText('Configured base-entry owner: REST')).toBeInTheDocument())
     expect(screen.getByText('Observation: Shadow comparison')).toBeInTheDocument()
+    expect(screen.getByText('Streaming candle coverage')).toBeInTheDocument()
+    expect(screen.getByText('9 / 10 completed')).toBeInTheDocument()
+    expect(screen.getByText('96.67% rolling')).toBeInTheDocument()
+    expect(screen.getByText('Category excluded: 1')).toBeInTheDocument()
+    expect(screen.getByText('Warming: 1')).toBeInTheDocument()
+    expect(screen.getByText('p95 420 ms')).toBeInTheDocument()
+    expect(screen.getByText('rolling p95 510 ms')).toBeInTheDocument()
   })
 
   test('does not show a candle timeframe for live spread conditions', async () => {
