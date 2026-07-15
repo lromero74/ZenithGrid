@@ -318,6 +318,8 @@ when work is partial or a decision changes.
   - [x] Bounded per-route account-scoped claims/results with atomic pending lease commit/release
   - [x] Global route/memory ceiling and usage telemetry before scheduler activation
   - [x] Fixed-worker FIFO scheduler with bounded evaluator/Redis stages and replay-safe overflow
+  - [x] Exact 5,000-route structural burst test across per-account journal ceilings
+  - [x] Process-lifetime scheduler backlog high-water telemetry for production headroom review
   - [x] Immutable as-of candle snapshots using each bot's own lookbacks
   - [x] Exact-account read-only strategy adapter with external-data suppression
   - [x] Bounded restart-safe prior-indicator checkpoint committed with the route watermark
@@ -517,6 +519,24 @@ remained with no live scheduler backlog. Do not raise the ceiling or expand cana
 capacity decision. The candle acceptance cohort also changed to 2,194 series while quiet-gap repair continued, so
 its evidence window reset and the production acceptance gate remains open. Two reconnects had occurred without a
 sequence gap or subscription-coverage loss. This evidence does not authorize paper or real canary execution.
+
+**Capacity and cohort follow-up (2026-07-15 13:14 UTC):** the production service had not
+restarted (`NRestarts=0`) when the 2,194-series acceptance clock moved. The clock was resetting
+fail-closed because 945 required histories were still WARMING, not because subscription transport
+or the process had failed. Reconciliation also reset the shared acceptance/parity generation for
+lookback-only changes even though evidence identity is the exact product/timeframe set. The branch
+now preserves generation state for same-series depth changes; if a deeper lookback makes history
+WARMING, the existing readiness observation still resets the clock. Genuine series additions,
+removals, continuity gaps, and warming transitions remain fail-closed. A deterministic coordinator
+test reserved, admitted, evaluated, committed, and acknowledged exactly 5,000 same-close routes
+across account splits of 2,000/2,000/1,000 using the default four workers, with zero deferred,
+overflowed, failed, timed-out, or pending work; 5,001 routes still fail at construction. A live
+read-only sample saw a 475-item minute burst drain before the next six-second poll with zero
+failures, followed by a later 128-item boundary sample. The aggregate health snapshot now retains
+the process-lifetime scheduler-pending high-water so a tagged shadow deployment can measure true
+burst pressure without relying on polling timing. This structural and live evidence does not yet
+authorize a paper or real canary; the production acceptance gates remain open and the 5,000-route
+ceiling and Coinbase REST budgets remain unchanged.
 
 REST comparison now uses the same strict fastest-closed-candle constructor that future REST and stream
 execution will use for `ExecutionDecision`. Missing, unsupported, misaligned, or still-open candle series

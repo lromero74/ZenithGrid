@@ -476,6 +476,8 @@ class CoinbaseStreamSupervisor:
                 if requirements_changed:
                     previous_products = {product_id for product_id, _timeframe in self._requirements}
                     requirements = await self.candle_pipeline.replace_requirements(updated.requirements)
+                    series_changed = set(requirements) != set(self._requirements)
+                    generation_started_at = datetime.now(timezone.utc) if series_changed else None
                     required_products = {product_id for product_id, _timeframe in requirements}
                     added_products = tuple(sorted(required_products - previous_products))
                     added_series = tuple(
@@ -483,14 +485,14 @@ class CoinbaseStreamSupervisor:
                         for product_id, timeframe in requirements
                         if (product_id, timeframe) not in self._requirements
                     )
-                    generation_started_at = datetime.now(timezone.utc)
-                    self._pending_reconnect_recoveries.clear()
-                    self._live_shard_generations.clear()
                     if self.parity_service is not None:
-                        self.parity_service.retain_series(
-                            requirements,
-                            evidence_started_at=generation_started_at,
-                        )
+                        if series_changed:
+                            self.parity_service.retain_series(
+                                requirements,
+                                evidence_started_at=generation_started_at,
+                            )
+                        else:
+                            self.parity_service.retain_series(requirements)
                         if added_series:
                             await self.candle_pipeline.apply_parity_quarantine(added_series)
                     if added_products:
@@ -498,14 +500,17 @@ class CoinbaseStreamSupervisor:
                             added_products,
                             observed_at=datetime.now(timezone.utc),
                         )
-                    if self.acceptance_tracker is not None:
-                        if requirements:
-                            self.acceptance_tracker.configure_series(
-                                requirements,
-                                started_at=generation_started_at,
-                            )
-                        else:
-                            self.acceptance_tracker.clear_series()
+                    if series_changed:
+                        self._pending_reconnect_recoveries.clear()
+                        self._live_shard_generations.clear()
+                        if self.acceptance_tracker is not None:
+                            if requirements:
+                                self.acceptance_tracker.configure_series(
+                                    requirements,
+                                    started_at=generation_started_at,
+                                )
+                            else:
+                                self.acceptance_tracker.clear_series()
                     self._requirements = requirements
                     self._repair_failures = {
                         key: value for key, value in self._repair_failures.items() if key in requirements

@@ -8,6 +8,7 @@ import pytest
 
 from app.market_stream.evaluation_coordinator import ShadowEvaluationCoordinator
 from app.market_stream.bot_telemetry import StreamBotTelemetryStore
+from app.market_stream.evaluation_scheduler import SchedulerCapacityError
 from app.market_stream.models import ClosedCandle
 from app.market_stream.pipeline import StreamCandlePipeline
 from app.market_stream.shadow_state import ShadowClaim, ShadowEvaluationResult, ShadowRoute
@@ -426,6 +427,56 @@ async def test_live_capture_fails_before_reservation_when_global_cap_is_exceeded
 
 
 @pytest.mark.asyncio
+async def test_exact_global_route_ceiling_completes_one_close_without_backlog():
+    subscriptions = tuple(
+        _subscription(
+            bot_id=bot_id,
+            account_id=10 + min((bot_id - 1) // 2_000, 2),
+        )
+        for bot_id in range(1, 5_001)
+    )
+    index = StreamSubscriptionIndex(subscriptions)
+    pipeline = StreamCandlePipeline(redis=AsyncMock())
+    pipeline.configure_requirements(index.requirements)
+    pipeline.store.append(_candle(), recorded_at=NOW)
+    journal = FakeJournal()
+    coordinator = ShadowEvaluationCoordinator(
+        index,
+        pipeline,
+        journal,
+        FakeStateStore(),
+        AsyncMock(side_effect=_result),
+    )
+    await coordinator.start()
+
+    report = await coordinator.capture_closes((_candle(),))
+    await coordinator.scheduler.join()
+
+    assert report.reserved == 5_000
+    assert report.admitted == 5_000
+    assert report.deferred == 0
+    assert coordinator.scheduler.worker_count == 4
+    assert coordinator.scheduler.completed_work == 5_000
+    assert coordinator.scheduler.peak_pending_work == 5_000
+    assert coordinator.scheduler.pending_work == 0
+    assert coordinator.scheduler.overflowed_work == 0
+    assert coordinator.scheduler.failed_work == 0
+    assert coordinator.scheduler.timed_out_work == 0
+    assert journal.pending == {}
+    await coordinator.stop()
+
+    oversized = StreamSubscriptionIndex((*subscriptions, _subscription(5_001, 12)))
+    with pytest.raises(SchedulerCapacityError, match="route capacity"):
+        ShadowEvaluationCoordinator(
+            oversized,
+            pipeline,
+            FakeJournal(),
+            FakeStateStore(),
+            AsyncMock(side_effect=_result),
+        )
+
+
+@pytest.mark.asyncio
 async def test_restart_discards_stale_config_fingerprint_without_evaluating():
     subscription = _subscription()
     stale = ShadowPendingWork(
@@ -567,6 +618,7 @@ async def test_telemetry_reports_bounded_global_usage_without_account_scope_deta
 
     assert telemetry["routes"] == 1
     assert telemetry["route_capacity"] == 5_000
+    assert telemetry["peak_scheduler_pending"] == 0
     assert telemetry["durable_pending"] == 1
     assert telemetry["durable_accounts"] == 1
     assert telemetry["durable_memory_bytes"] == 512

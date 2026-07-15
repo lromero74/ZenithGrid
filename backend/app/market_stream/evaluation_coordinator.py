@@ -137,6 +137,7 @@ class ShadowEvaluationCoordinator:
             "routes": self.subscription_index.route_count,
             "route_capacity": self.scheduler.max_routes,
             "pending": self.scheduler.pending_work + len(self._deferred),
+            "peak_scheduler_pending": self.scheduler.peak_pending_work,
             "pending_capacity": self.max_pending,
             "scheduler_pending": self.scheduler.pending_work,
             "deferred_pending": len(self._deferred),
