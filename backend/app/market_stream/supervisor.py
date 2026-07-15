@@ -182,11 +182,17 @@ class CoinbaseStreamSupervisor:
         if self.backfill is not None and self._requirements:
             repair_end = int(started_at.timestamp() // 60) * 60
             repair_fences = self.candle_pipeline.get_repair_fences(self._requirements)
-            repaired = await self.backfill.backfill_requirements(self._requirements, end=repair_end)
+            gap_anchors = self.candle_pipeline.get_repair_gap_anchors(self._requirements)
+            repaired = await self.backfill.backfill_requirements(
+                self._requirements,
+                end=repair_end,
+                gap_anchors=gap_anchors,
+            )
             await self.candle_pipeline.apply_backfill(
                 repaired.completed,
                 recorded_at=datetime.fromtimestamp(repair_end, tz=timezone.utc),
                 repair_fences=repair_fences,
+                repair_windows=repaired.coverage_windows,
             )
             self._log_repair_result(repaired)
             self._update_repair_backoff(
@@ -275,11 +281,17 @@ class CoinbaseStreamSupervisor:
                 if pending:
                     repair_end = int(checked_at.timestamp() // 60) * 60
                     repair_fences = self.candle_pipeline.get_repair_fences(pending)
-                    result = await self.backfill.backfill_requirements(pending, end=repair_end)
+                    gap_anchors = self.candle_pipeline.get_repair_gap_anchors(pending)
+                    result = await self.backfill.backfill_requirements(
+                        pending,
+                        end=repair_end,
+                        gap_anchors=gap_anchors,
+                    )
                     await self.candle_pipeline.apply_backfill(
                         result.completed,
                         recorded_at=datetime.fromtimestamp(repair_end, tz=timezone.utc),
                         repair_fences=repair_fences,
+                        repair_windows=result.coverage_windows,
                     )
                     self._log_repair_result(result)
                     unchanged = {
