@@ -332,12 +332,14 @@ when work is partial or a decision changes.
   - [x] REST new-entry fence preserving existing-position management
   - [x] Initial exact-account execution-decision claim scaffold (not execution-ready)
   - [x] Token-aware Redis decision claim/resume/commit with repeated exact scope, explicit outcomes, and real-Redis tests
-  - [ ] Stable exchange idempotency identity and unknown-order reconciliation
+  - [x] Stable exchange idempotency identity and unknown-order reconciliation
   - [x] Durable exact-route `rest -> draining -> stream` ownership state and monotonic epoch
   - [x] Exact-route live stream lease bound to ownership epoch, subscription fingerprint, and leader generation
   - [x] Atomic exact-route entry-attempt lease and REST-to-stream transition exclusion
   - [x] Shared strict REST/stream fastest-closed-candle decision identity
   - [x] Shared atomic REST/stream final-entry authorizer after preflights and before exchange side effects
+  - [x] Exact-canary runtime route activation and live-lease renewal controller
+  - [x] Atomic activation/lease creation and explicit failed-start handback primitive
   - [ ] Stream base-order handler using the existing order executor; DCA/exits remain REST-owned
   - [ ] Explicit reconciled stream-to-REST handback; lease loss alone never grants REST ownership
   - [ ] Stopped bot, paper bot, then explicitly approved real canary
@@ -453,7 +455,16 @@ ledger replay prevents Coinbase and paper retries, including bull-flag retries, 
 twice. Pre-submit cancellation fails any already-committed empty position before releasing the attempt.
 Unsupported exchanges, DCA, exits, and current REST scan breadth remain unchanged. A real PaperTradingClient
 plus real Redis integration test covers the first-canary execution lifecycle. The stream base-order handler
-is still absent, the supervisor still rejects non-shadow startup, and production remains `stream_shadow`;
+is still absent. An exact-canary runtime controller now turns each subscription's fastest product route into
+a durable stream owner and publishes an in-memory execution fence only after its matching live lease is
+acquired. It renews each route independently, removes authorization immediately on missing, busy, malformed,
+or failed renewal, and never changes the durable owner back to REST. Exact allowlist enforcement inside the
+controller prevents a lifecycle caller from transferring a same-user second account or different-user bot;
+durable activation and lease creation occur in one Redis operation, and failed, partial, or cancelled startup
+uses an explicit exact-fence handback that removes the lease, increments the epoch, and restores REST only
+when no entry attempt is active. Mocked and real-Redis tests cover activation, isolation, shutdown, partial
+failure, ambiguous cancellation, and lease deletion. The controller remains lifecycle-unwired. The supervisor still
+rejects non-shadow startup, and production remains `stream_shadow`;
 real stream execution still requires the remaining Phase 5 work, acceptance evidence, and explicit approval.
 
 REST comparison now uses the same strict fastest-closed-candle constructor that future REST and stream

@@ -287,6 +287,76 @@ return 2
 """
 
 
+_ACTIVATE_AND_ACQUIRE_LEASE_SCRIPT = _LUA_VALIDATE_STATE + _LUA_VALIDATE_LEASE + """
+local ownership_raw = redis.call('GET', KEYS[1])
+if not ownership_raw then return -2 end
+local state = decode_state(ownership_raw)
+if not state then return -1 end
+local matches = state.epoch == tonumber(ARGV[10])
+    and state.subscription_fingerprint == ARGV[7]
+    and state.leader_generation == ARGV[8]
+    and state.transition_token == ARGV[9]
+if not matches or (state.engine ~= 'draining' and state.engine ~= 'stream') then return -2 end
+local raw = redis.call('GET', KEYS[2])
+if raw then
+    local existing = decode_lease(raw)
+    if not existing then return -1 end
+    if not lease_matches(existing) or state.engine ~= 'stream' then return 0 end
+    redis.call('EXPIRE', KEYS[2], tonumber(ARGV[12]))
+    return 2
+end
+if state.engine == 'draining' and redis.call('EXISTS', KEYS[3]) == 1 then return 0 end
+local lease = {
+    account_id = tonumber(ARGV[1]), bot_id = tonumber(ARGV[2]),
+    category_user_id = tonumber(ARGV[3]), product_id = ARGV[4],
+    timeframe = ARGV[5], phase = ARGV[6], subscription_fingerprint = ARGV[7],
+    leader_generation = ARGV[8], transition_token = ARGV[9],
+    epoch = tonumber(ARGV[10]), lease_token = ARGV[11]
+}
+if state.engine == 'draining' then
+    local now = redis.call('TIME')
+    state.engine = 'stream'
+    state.updated_at_ms = tonumber(now[1]) * 1000 + math.floor(tonumber(now[2]) / 1000)
+    redis.call('SET', KEYS[1], cjson.encode(state))
+end
+redis.call('SET', KEYS[2], cjson.encode(lease), 'EX', tonumber(ARGV[12]))
+return 1
+"""
+
+
+_HAND_BACK_TO_REST_SCRIPT = _LUA_VALIDATE_STATE + _LUA_VALIDATE_LEASE + """
+local raw = redis.call('GET', KEYS[1])
+if not raw then return -2 end
+local state = decode_state(raw)
+if not state then return -1 end
+if state.engine == 'rest' then return 2 end
+local matches = state.epoch == tonumber(ARGV[10])
+    and state.subscription_fingerprint == ARGV[7]
+    and state.leader_generation == ARGV[8]
+    and state.transition_token == ARGV[9]
+if not matches then return -2 end
+if redis.call('EXISTS', KEYS[3]) == 1 then return -4 end
+local lease_raw = redis.call('GET', KEYS[2])
+if lease_raw then
+    local existing = decode_lease(lease_raw)
+    if not existing then return -1 end
+    if not lease_matches(existing) then return 0 end
+end
+if state.epoch >= 2147483647 then return -3 end
+local now = redis.call('TIME')
+state.engine = 'rest'
+state.target_engine = 'rest'
+state.epoch = state.epoch + 1
+state.subscription_fingerprint = ''
+state.leader_generation = ''
+state.transition_token = cjson.null
+state.updated_at_ms = tonumber(now[1]) * 1000 + math.floor(tonumber(now[2]) / 1000)
+redis.call('SET', KEYS[1], cjson.encode(state))
+redis.call('DEL', KEYS[2])
+return 1
+"""
+
+
 _RENEW_LEASE_SCRIPT = _LUA_VALIDATE_STATE + _LUA_VALIDATE_LEASE + """
 local ownership_raw = redis.call('GET', KEYS[1])
 if not ownership_raw then
@@ -354,6 +424,14 @@ class OwnershipTransitionOutcome(str, Enum):
 class OwnershipActivationOutcome(str, Enum):
     ACTIVATED = "activated"
     ALREADY_ACTIVE = "already_active"
+    STALE = "stale"
+    IN_FLIGHT = "in_flight"
+
+
+class OwnershipHandbackOutcome(str, Enum):
+    HANDED_BACK = "handed_back"
+    ALREADY_REST = "already_rest"
+    BUSY = "busy"
     STALE = "stale"
     IN_FLIGHT = "in_flight"
 
@@ -532,6 +610,46 @@ class RouteOwnershipStore:
             return None
         return self._decode_record(scope, raw)
 
+    async def hand_back_to_rest(
+        self,
+        scope: RouteOwnershipScope,
+        *,
+        epoch: int,
+        subscription_fingerprint: str,
+        leader_generation: str,
+        transition_token: str,
+        lease_token: str,
+    ) -> OwnershipHandbackOutcome:
+        if not isinstance(epoch, int) or isinstance(epoch, bool) or not 1 <= epoch <= MAX_OWNERSHIP_EPOCH:
+            raise ValueError("route ownership handback epoch is invalid")
+        if not _is_valid_fencing_identity(lease_token):
+            raise ValueError("route ownership handback lease token is invalid")
+        args = self._validated_transition_args(
+            scope, subscription_fingerprint, leader_generation, transition_token,
+        ) + (epoch, lease_token)
+        result = await self.redis.eval(
+            _HAND_BACK_TO_REST_SCRIPT,
+            3,
+            scope.redis_key,
+            StreamOwnershipLease.lease_key(scope),
+            scope.entry_attempt_key,
+            *args,
+        )
+        if result == -1:
+            raise RuntimeError("route ownership state is malformed")
+        if result == -3:
+            raise RuntimeError("route ownership epoch is exhausted")
+        outcomes = {
+            -4: OwnershipHandbackOutcome.IN_FLIGHT,
+            -2: OwnershipHandbackOutcome.STALE,
+            0: OwnershipHandbackOutcome.BUSY,
+            1: OwnershipHandbackOutcome.HANDED_BACK,
+            2: OwnershipHandbackOutcome.ALREADY_REST,
+        }
+        if result not in outcomes:
+            raise RuntimeError("route ownership handback failed")
+        return outcomes[result]
+
     @staticmethod
     def _scope_args(scope: RouteOwnershipScope) -> tuple[Any, ...]:
         if not isinstance(scope, RouteOwnershipScope):
@@ -660,6 +778,39 @@ class StreamOwnershipLease:
         }
         if result not in outcomes:
             raise RuntimeError("stream ownership lease acquisition failed")
+        return outcomes[result]
+
+    async def activate_and_acquire(
+        self,
+        scope: RouteOwnershipScope,
+        *,
+        epoch: int,
+        subscription_fingerprint: str,
+        leader_generation: str,
+        transition_token: str,
+        lease_token: str,
+    ) -> OwnershipLeaseAcquireOutcome:
+        args = self._validated_lease_args(
+            scope, epoch, subscription_fingerprint, leader_generation, transition_token, lease_token,
+        )
+        result = await self.redis.eval(
+            _ACTIVATE_AND_ACQUIRE_LEASE_SCRIPT,
+            3,
+            scope.redis_key,
+            self.lease_key(scope),
+            scope.entry_attempt_key,
+            *args,
+        )
+        if result == -1:
+            raise RuntimeError("stream ownership lease state is malformed")
+        outcomes = {
+            -2: OwnershipLeaseAcquireOutcome.NOT_OWNER,
+            0: OwnershipLeaseAcquireOutcome.BUSY,
+            1: OwnershipLeaseAcquireOutcome.ACQUIRED,
+            2: OwnershipLeaseAcquireOutcome.RESUMED,
+        }
+        if result not in outcomes:
+            raise RuntimeError("stream ownership activation and lease acquisition failed")
         return outcomes[result]
 
     async def renew(

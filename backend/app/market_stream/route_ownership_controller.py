@@ -1,0 +1,300 @@
+"""Runtime activation and renewal for exact stream-owned base-order routes."""
+
+import asyncio
+import logging
+import math
+from collections.abc import Callable
+from dataclasses import dataclass
+from uuid import uuid4
+
+from app.market_stream.route_ownership import (
+    OwnershipEngine,
+    OwnershipHandbackOutcome,
+    OwnershipLeaseAcquireOutcome,
+    OwnershipLeaseReleaseOutcome,
+    OwnershipLeaseRenewOutcome,
+    OwnershipTransitionOutcome,
+    RouteOwnershipScope,
+    RouteOwnershipStore,
+    StreamOwnershipLease,
+    _is_valid_fencing_identity,
+)
+from app.market_stream.subscriptions import (
+    BotStreamSubscription,
+    StreamSubscriptionIndex,
+    subscription_fingerprint,
+)
+from app.utils.candle_utils import TIMEFRAME_MAP
+
+
+logger = logging.getLogger(__name__)
+DEFAULT_ROUTE_LEASE_RENEW_INTERVAL_SECONDS = 10.0
+
+
+@dataclass(frozen=True)
+class StreamRouteFence:
+    scope: RouteOwnershipScope
+    epoch: int
+    subscription_fingerprint: str
+    leader_generation: str
+    transition_token: str
+    lease_token: str
+
+    @property
+    def lease_arguments(self) -> dict[str, int | str]:
+        return {
+            "epoch": self.epoch,
+            "subscription_fingerprint": self.subscription_fingerprint,
+            "leader_generation": self.leader_generation,
+            "transition_token": self.transition_token,
+            "lease_token": self.lease_token,
+        }
+
+
+class StreamRouteOwnershipController:
+    """Publish live fences only for durably stream-owned routes with valid leases."""
+
+    def __init__(
+        self,
+        *,
+        store: RouteOwnershipStore,
+        lease: StreamOwnershipLease,
+        leader_generation: str,
+        allowed_routes: tuple[tuple[int, int, int], ...],
+        renew_interval_seconds: float = DEFAULT_ROUTE_LEASE_RENEW_INTERVAL_SECONDS,
+        token_factory: Callable[[], str] = lambda: str(uuid4()),
+    ) -> None:
+        if any(not callable(getattr(store, name, None)) for name in (
+            "initialize_rest", "begin_stream_transition", "hand_back_to_rest", "load",
+        )):
+            raise ValueError("stream route ownership store is invalid")
+        if any(not callable(getattr(lease, name, None)) for name in (
+            "activate_and_acquire", "renew", "release",
+        )):
+            raise ValueError("stream route ownership lease is invalid")
+        if not _is_valid_fencing_identity(leader_generation):
+            raise ValueError("stream route leader generation is invalid")
+        invalid_routes = (
+            not isinstance(allowed_routes, tuple)
+            or not allowed_routes
+            or any(
+                not isinstance(route, tuple)
+                or len(route) != 3
+                or any(not isinstance(value, int) or isinstance(value, bool) or value <= 0 for value in route)
+                for route in allowed_routes
+            )
+        )
+        if invalid_routes or len(set(allowed_routes)) != len(allowed_routes):
+            raise ValueError("stream route exact canary allowlist is invalid")
+        if (
+            not isinstance(renew_interval_seconds, (int, float))
+            or isinstance(renew_interval_seconds, bool)
+            or not math.isfinite(renew_interval_seconds)
+            or renew_interval_seconds <= 0
+            or not isinstance(getattr(lease, "ttl_seconds", None), int)
+            or renew_interval_seconds > lease.ttl_seconds / 3
+        ):
+            raise ValueError("stream route lease renewal interval is invalid")
+        if not callable(token_factory):
+            raise ValueError("stream route token factory is invalid")
+        self.store = store
+        self.lease = lease
+        self.leader_generation = leader_generation
+        self.allowed_routes = frozenset(allowed_routes)
+        self.renew_interval_seconds = float(renew_interval_seconds)
+        self.token_factory = token_factory
+        self._fences: dict[RouteOwnershipScope, StreamRouteFence] = {}
+        self._renew_task: asyncio.Task | None = None
+
+    @property
+    def active_scopes(self) -> tuple[RouteOwnershipScope, ...]:
+        return tuple(sorted(
+            self._fences,
+            key=lambda scope: (
+                scope.account_id, scope.bot_id, scope.category_user_id,
+                scope.product_id, TIMEFRAME_MAP[scope.timeframe],
+            ),
+        ))
+
+    def fence_for(self, scope: RouteOwnershipScope) -> StreamRouteFence | None:
+        if not isinstance(scope, RouteOwnershipScope):
+            raise ValueError("stream route fence lookup requires an ownership scope")
+        return self._fences.get(scope)
+
+    async def activate_index(self, subscription_index: StreamSubscriptionIndex) -> int:
+        if not isinstance(subscription_index, StreamSubscriptionIndex):
+            raise ValueError("stream route activation requires a subscription index")
+        if self._fences:
+            raise RuntimeError("stream route ownership is already active")
+        try:
+            for subscription in subscription_index.subscriptions:
+                route = (
+                    subscription.account_id,
+                    subscription.bot_id,
+                    subscription.category_user_id,
+                )
+                if route not in self.allowed_routes:
+                    continue
+                for scope in self._scopes_for_subscription(subscription):
+                    fence = await self._activate_scope(scope, subscription)
+                    self._fences[scope] = fence
+        except BaseException:
+            await self._hand_back_all()
+            raise
+        return len(self._fences)
+
+    async def start(self) -> bool:
+        if not self._fences:
+            return False
+        if self._renew_task is not None and not self._renew_task.done():
+            return True
+        self._renew_task = asyncio.create_task(self._renew_loop(), name="stream-route-lease-renewal")
+        return True
+
+    async def renew_once(self) -> None:
+        for scope, fence in tuple(self._fences.items()):
+            try:
+                outcome = await self.lease.renew(scope, **fence.lease_arguments)
+            except Exception as exc:
+                logger.error("Stream route lease renewal failed for %s: %s", scope, exc)
+                self._fences.pop(scope, None)
+                continue
+            if outcome is not OwnershipLeaseRenewOutcome.RENEWED:
+                logger.error("Stream route lease lost for %s: %s", scope, outcome.value)
+                self._fences.pop(scope, None)
+
+    async def stop(self) -> None:
+        if self._renew_task is not None:
+            self._renew_task.cancel()
+            try:
+                await self._renew_task
+            except asyncio.CancelledError:
+                pass
+            self._renew_task = None
+        await self._release_all()
+
+    async def _activate_scope(
+        self,
+        scope: RouteOwnershipScope,
+        subscription: BotStreamSubscription,
+    ) -> StreamRouteFence:
+        fingerprint = subscription_fingerprint(subscription)
+        transition_token = self._new_token("transition")
+        lease_token = self._new_token("lease")
+        await self.store.initialize_rest(scope)
+        transition = await self.store.begin_stream_transition(
+            scope,
+            subscription_fingerprint=fingerprint,
+            leader_generation=self.leader_generation,
+            transition_token=transition_token,
+        )
+        if transition not in (
+            OwnershipTransitionOutcome.STARTED,
+            OwnershipTransitionOutcome.RESUMED,
+            OwnershipTransitionOutcome.ALREADY_STREAM,
+        ):
+            raise RuntimeError(f"stream route ownership transition is unavailable: {transition.value}")
+        record = await self.store.load(scope)
+        if record is None:
+            raise RuntimeError("stream route ownership disappeared during activation")
+        fence = StreamRouteFence(
+            scope=scope,
+            epoch=record.epoch,
+            subscription_fingerprint=fingerprint,
+            leader_generation=self.leader_generation,
+            transition_token=transition_token,
+            lease_token=lease_token,
+        )
+        try:
+            outcome = await self.lease.activate_and_acquire(scope, **fence.lease_arguments)
+            if outcome not in (OwnershipLeaseAcquireOutcome.ACQUIRED, OwnershipLeaseAcquireOutcome.RESUMED):
+                raise RuntimeError(f"stream route live lease is unavailable: {outcome.value}")
+            active_record = await self.store.load(scope)
+            self._validate_active_record(active_record, fence)
+        except BaseException:
+            await self._hand_back_fence(fence)
+            raise
+        return fence
+
+    @staticmethod
+    def _validate_active_record(active_record, fence: StreamRouteFence) -> None:
+        expected = (
+            OwnershipEngine.STREAM,
+            OwnershipEngine.STREAM,
+            fence.epoch,
+            fence.subscription_fingerprint,
+            fence.leader_generation,
+            fence.transition_token,
+        )
+        if active_record is None or (
+            active_record.engine,
+            active_record.target_engine,
+            active_record.epoch,
+            active_record.subscription_fingerprint,
+            active_record.leader_generation,
+            active_record.transition_token,
+        ) != expected:
+            raise RuntimeError("stream route ownership fence changed during activation")
+
+    async def _renew_loop(self) -> None:
+        while self._fences:
+            await asyncio.sleep(self.renew_interval_seconds)
+            await self.renew_once()
+
+    async def _release_all(self) -> None:
+        fences = tuple(self._fences.values())
+        self._fences.clear()
+        for fence in fences:
+            try:
+                outcome = await self.lease.release(fence.scope, **fence.lease_arguments)
+                if outcome not in (
+                    OwnershipLeaseReleaseOutcome.RELEASED,
+                    OwnershipLeaseReleaseOutcome.MISSING,
+                ):
+                    logger.warning("Stream route lease release was refused for %s", fence.scope)
+            except Exception as exc:
+                logger.warning("Stream route lease release failed for %s: %s", fence.scope, exc)
+
+    async def _hand_back_all(self) -> None:
+        fences = tuple(self._fences.values())
+        self._fences.clear()
+        for fence in fences:
+            await self._hand_back_fence(fence)
+
+    async def _hand_back_fence(self, fence: StreamRouteFence) -> None:
+        try:
+            outcome = await self.store.hand_back_to_rest(fence.scope, **fence.lease_arguments)
+        except Exception as exc:
+            logger.critical("Explicit stream route handback failed for %s: %s", fence.scope, exc)
+            return
+        if outcome not in (
+            OwnershipHandbackOutcome.HANDED_BACK,
+            OwnershipHandbackOutcome.ALREADY_REST,
+            OwnershipHandbackOutcome.STALE,
+        ):
+            logger.critical("Explicit stream route handback was blocked for %s: %s", fence.scope, outcome.value)
+
+    def _new_token(self, name: str) -> str:
+        token = self.token_factory()
+        if not _is_valid_fencing_identity(token):
+            raise ValueError(f"stream route {name} token is invalid")
+        return token
+
+    @staticmethod
+    def _scopes_for_subscription(
+        subscription: BotStreamSubscription,
+    ) -> tuple[RouteOwnershipScope, ...]:
+        per_product: dict[str, list[str]] = {}
+        for product_id, timeframe, _lookback in subscription.evaluation_requirements:
+            per_product.setdefault(product_id, []).append(timeframe)
+        return tuple(
+            RouteOwnershipScope(
+                account_id=subscription.account_id,
+                bot_id=subscription.bot_id,
+                category_user_id=subscription.category_user_id,
+                product_id=product_id,
+                timeframe=min(timeframes, key=TIMEFRAME_MAP.__getitem__),
+                phase="base_order",
+            )
+            for product_id, timeframes in sorted(per_product.items())
+        )

@@ -1,0 +1,318 @@
+import asyncio
+from unittest.mock import AsyncMock
+
+import pytest
+
+from app.market_stream.route_ownership import (
+    OwnershipActivationOutcome,
+    OwnershipEngine,
+    OwnershipHandbackOutcome,
+    OwnershipInitializeOutcome,
+    OwnershipLeaseAcquireOutcome,
+    OwnershipLeaseReleaseOutcome,
+    OwnershipLeaseRenewOutcome,
+    OwnershipTransitionOutcome,
+    RouteOwnershipRecord,
+    RouteOwnershipStore,
+    StreamOwnershipLease,
+)
+from app.market_stream.route_ownership_controller import StreamRouteOwnershipController
+from app.market_stream.subscriptions import (
+    BotStreamSubscription,
+    StreamSubscriptionIndex,
+    subscription_fingerprint,
+)
+
+
+def _subscription(**overrides):
+    values = {
+        "bot_id": 41,
+        "category_user_id": 7,
+        "account_id": 10,
+        "strategy_type": "indicator_based",
+        "requirements": (
+            ("BTC-USD", "ONE_MINUTE", 20),
+            ("BTC-USD", "FIVE_MINUTE", 20),
+            ("ETH-USD", "FIVE_MINUTE", 20),
+        ),
+        "open_position_product_ids": (),
+    }
+    values.update(overrides)
+    return BotStreamSubscription(**values)
+
+
+def _record(scope, *, epoch=2, fingerprint="a" * 64):
+    return RouteOwnershipRecord(
+        scope=scope,
+        engine=OwnershipEngine.STREAM,
+        target_engine=OwnershipEngine.STREAM,
+        epoch=epoch,
+        subscription_fingerprint=fingerprint,
+        leader_generation="leader-1",
+        transition_token="transition-1",
+        updated_at_ms=1,
+    )
+
+
+def _controller(store=None, lease=None, **overrides):
+    store = store or AsyncMock()
+    lease = lease or AsyncMock()
+    store.initialize_rest.return_value = OwnershipInitializeOutcome.CREATED
+    store.begin_stream_transition.return_value = OwnershipTransitionOutcome.STARTED
+    store.activate_stream.return_value = OwnershipActivationOutcome.ACTIVATED
+    store.hand_back_to_rest.return_value = OwnershipHandbackOutcome.HANDED_BACK
+    lease.activate_and_acquire.return_value = OwnershipLeaseAcquireOutcome.ACQUIRED
+    lease.renew.return_value = OwnershipLeaseRenewOutcome.RENEWED
+    lease.release.return_value = OwnershipLeaseReleaseOutcome.RELEASED
+    lease.ttl_seconds = 30
+    values = {
+        "store": store,
+        "lease": lease,
+        "leader_generation": "leader-1",
+        "allowed_routes": ((10, 41, 7), (11, 42, 7), (12, 43, 8)),
+        "renew_interval_seconds": 0.01,
+        "token_factory": lambda: "transition-1",
+    }
+    values.update(overrides)
+    return StreamRouteOwnershipController(**values), store, lease
+
+
+@pytest.mark.asyncio
+async def test_activate_index_fences_each_exact_base_order_route():
+    controller, store, lease = _controller()
+    subscriptions = StreamSubscriptionIndex((_subscription(),))
+
+    async def load(scope):
+        return _record(scope, fingerprint=subscription_fingerprint(subscriptions.subscription_for_bot(scope.bot_id)))
+
+    store.load.side_effect = load
+
+    assert await controller.activate_index(subscriptions) == 2
+
+    scopes = controller.active_scopes
+    assert {(scope.product_id, scope.timeframe) for scope in scopes} == {
+        ("BTC-USD", "ONE_MINUTE"),
+        ("ETH-USD", "FIVE_MINUTE"),
+    }
+    assert all(scope.phase == "base_order" for scope in scopes)
+    assert all(controller.fence_for(scope).epoch == 2 for scope in scopes)
+    assert store.initialize_rest.await_count == 2
+    assert lease.activate_and_acquire.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_activation_does_not_publish_fence_when_live_lease_is_unavailable():
+    controller, store, lease = _controller()
+    subscription = _subscription()
+    store.load.side_effect = lambda scope: _record(scope, fingerprint=subscription_fingerprint(subscription))
+    lease.activate_and_acquire.return_value = OwnershipLeaseAcquireOutcome.BUSY
+
+    with pytest.raises(RuntimeError, match="live lease"):
+        await controller.activate_index(StreamSubscriptionIndex((subscription,)))
+
+    assert controller.active_scopes == ()
+
+
+@pytest.mark.asyncio
+async def test_activate_index_ignores_subscriptions_outside_exact_canary_allowlist():
+    controller, store, lease = _controller(allowed_routes=((10, 41, 7),))
+    allowed = _subscription(bot_id=41, account_id=10, category_user_id=7)
+    same_user_other_account = _subscription(bot_id=42, account_id=11, category_user_id=7)
+    different_user = _subscription(bot_id=43, account_id=12, category_user_id=8)
+    store.load.side_effect = lambda scope: _record(
+        scope, fingerprint=subscription_fingerprint(allowed),
+    )
+
+    assert await controller.activate_index(StreamSubscriptionIndex((
+        allowed, same_user_other_account, different_user,
+    ))) == 2
+
+    assert all(scope.account_id == 10 for scope in controller.active_scopes)
+    assert store.initialize_rest.await_count == 2
+    assert lease.activate_and_acquire.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_renewal_loss_revokes_only_failed_exact_route_without_handing_back_to_rest():
+    controller, store, lease = _controller()
+    subscription = _subscription()
+    store.load.side_effect = lambda scope: _record(scope, fingerprint=subscription_fingerprint(subscription))
+    await controller.activate_index(StreamSubscriptionIndex((subscription,)))
+    failed_scope, retained_scope = controller.active_scopes
+    store.reset_mock()
+
+    async def renew(scope, **_kwargs):
+        if scope == failed_scope:
+            return OwnershipLeaseRenewOutcome.MISSING
+        return OwnershipLeaseRenewOutcome.RENEWED
+
+    lease.renew.side_effect = renew
+
+    await controller.renew_once()
+
+    assert controller.fence_for(failed_scope) is None
+    assert controller.fence_for(retained_scope) is not None
+    store.initialize_rest.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_stop_releases_live_leases_but_keeps_execution_revoked():
+    controller, store, lease = _controller()
+    subscription = _subscription()
+    store.load.side_effect = lambda scope: _record(scope, fingerprint=subscription_fingerprint(subscription))
+    await controller.activate_index(StreamSubscriptionIndex((subscription,)))
+
+    await controller.stop()
+
+    assert controller.active_scopes == ()
+    assert lease.release.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_controller_isolates_same_user_second_account_and_different_user_routes():
+    controller, store, _lease = _controller()
+    subscriptions = StreamSubscriptionIndex((
+        _subscription(bot_id=41, account_id=10, category_user_id=7),
+        _subscription(bot_id=42, account_id=11, category_user_id=7),
+        _subscription(bot_id=43, account_id=12, category_user_id=8),
+    ))
+    by_bot = {subscription.bot_id: subscription for subscription in subscriptions.subscriptions}
+    store.load.side_effect = lambda scope: _record(
+        scope, fingerprint=subscription_fingerprint(by_bot[scope.bot_id]),
+    )
+
+    assert await controller.activate_index(subscriptions) == 6
+
+    scopes = controller.active_scopes
+    assert {scope.account_id for scope in scopes} == {10, 11, 12}
+    for account_id, bot_id, user_id in ((10, 41, 7), (11, 42, 7), (12, 43, 8)):
+        exact = [
+            scope for scope in scopes
+            if (scope.account_id, scope.bot_id, scope.category_user_id) == (account_id, bot_id, user_id)
+        ]
+        assert len(exact) == 2
+
+
+@pytest.mark.asyncio
+async def test_background_renewal_failure_revokes_route_and_stops_cleanly():
+    controller, store, lease = _controller(renew_interval_seconds=0.001)
+    subscription = _subscription()
+    store.load.side_effect = lambda scope: _record(scope, fingerprint=subscription_fingerprint(subscription))
+    lease.renew.return_value = OwnershipLeaseRenewOutcome.NOT_OWNER
+    await controller.activate_index(StreamSubscriptionIndex((subscription,)))
+
+    assert await controller.start() is True
+    await asyncio.sleep(0.01)
+    assert controller.active_scopes == ()
+    assert await controller.start() is False
+
+    await controller.stop()
+
+
+def test_fence_lookup_rejects_non_scope_identity():
+    controller, _store, _lease = _controller()
+
+    with pytest.raises(ValueError, match="scope"):
+        controller.fence_for("BTC-USD")
+
+
+def test_controller_rejects_invalid_leader_generation():
+    with pytest.raises(ValueError, match="leader generation"):
+        _controller(leader_generation="")
+
+
+@pytest.mark.parametrize("allowed_routes", [(), ((10, [41], 7),), ((10, 41, 7), (10, 41, 7))])
+def test_controller_rejects_invalid_exact_allowlist_with_value_error(allowed_routes):
+    with pytest.raises(ValueError, match="allowlist"):
+        _controller(allowed_routes=allowed_routes)
+
+
+@pytest.mark.parametrize("renew_interval", [10.01, 30, 31, float("nan"), float("inf")])
+def test_controller_rejects_renewal_interval_above_one_third_lease_ttl(renew_interval):
+    with pytest.raises(ValueError, match="renewal interval"):
+        _controller(renew_interval_seconds=renew_interval)
+
+
+@pytest.mark.asyncio
+async def test_real_redis_controller_revokes_deleted_lease_without_rest_handback(real_market_stream_redis):
+    store = RouteOwnershipStore(real_market_stream_redis)
+    lease = StreamOwnershipLease(real_market_stream_redis, ttl_seconds=30)
+    controller = StreamRouteOwnershipController(
+        store=store,
+        lease=lease,
+        leader_generation="leader-real",
+        allowed_routes=((10, 41, 7),),
+        token_factory=lambda: "route-token",
+    )
+    subscription = _subscription()
+
+    assert await controller.activate_index(StreamSubscriptionIndex((subscription,))) == 2
+    failed_scope, retained_scope = controller.active_scopes
+    await real_market_stream_redis.delete(lease.lease_key(failed_scope))
+
+    await controller.renew_once()
+
+    assert controller.fence_for(failed_scope) is None
+    assert controller.fence_for(retained_scope) is not None
+    assert (await store.load(failed_scope)).engine is OwnershipEngine.STREAM
+    await controller.stop()
+
+
+@pytest.mark.asyncio
+async def test_real_redis_partial_activation_failure_reconciles_every_touched_route(real_market_stream_redis):
+    store = RouteOwnershipStore(real_market_stream_redis)
+    lease = StreamOwnershipLease(real_market_stream_redis, ttl_seconds=30)
+    original_activate = lease.activate_and_acquire
+    calls = 0
+
+    async def fail_second(scope, **kwargs):
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            return OwnershipLeaseAcquireOutcome.BUSY
+        return await original_activate(scope, **kwargs)
+
+    lease.activate_and_acquire = AsyncMock(side_effect=fail_second)
+    controller = StreamRouteOwnershipController(
+        store=store,
+        lease=lease,
+        leader_generation="leader-partial",
+        allowed_routes=((10, 41, 7),),
+        token_factory=lambda: "partial-token",
+    )
+    scopes = controller._scopes_for_subscription(_subscription())
+
+    with pytest.raises(RuntimeError, match="live lease"):
+        await controller.activate_index(StreamSubscriptionIndex((_subscription(),)))
+
+    assert controller.active_scopes == ()
+    for scope in scopes:
+        assert (await store.load(scope)).engine is OwnershipEngine.REST
+        assert await real_market_stream_redis.exists(lease.lease_key(scope)) == 0
+
+
+@pytest.mark.asyncio
+async def test_real_redis_cancelled_ambiguous_activation_is_explicitly_handed_back(real_market_stream_redis):
+    store = RouteOwnershipStore(real_market_stream_redis)
+    lease = StreamOwnershipLease(real_market_stream_redis, ttl_seconds=30)
+    original_activate = lease.activate_and_acquire
+
+    async def activate_then_cancel(scope, **kwargs):
+        await original_activate(scope, **kwargs)
+        raise asyncio.CancelledError
+
+    lease.activate_and_acquire = AsyncMock(side_effect=activate_then_cancel)
+    controller = StreamRouteOwnershipController(
+        store=store,
+        lease=lease,
+        leader_generation="leader-cancel",
+        allowed_routes=((10, 41, 7),),
+        token_factory=lambda: "cancel-token",
+    )
+
+    with pytest.raises(asyncio.CancelledError):
+        await controller.activate_index(StreamSubscriptionIndex((_subscription(),)))
+
+    first_scope = controller._scopes_for_subscription(_subscription())[0]
+    assert (await store.load(first_scope)).engine is OwnershipEngine.REST
+    assert await real_market_stream_redis.exists(lease.lease_key(first_scope)) == 0
