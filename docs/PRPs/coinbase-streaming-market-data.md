@@ -310,7 +310,7 @@ when work is partial or a decision changes.
   - [x] Independent parity-comparison and candle-progress freshness gates
   - [x] Evidence-volume, product-breadth, exact-cohort, and recovery acceptance gates
   - [ ] Evidence-sufficient production shadow-ingestion acceptance run
-- [ ] Phase 4 - Bot subscription index and shadow evaluator
+- [x] Phase 4 - Bot subscription index and shadow evaluator
   - [x] Immutable account-scoped startup subscription index and supervisor retention
   - [x] Bounded periodic DB subscription reconciliation and additive socket deltas
   - [x] Event-driven bot/category/account subscription invalidation
@@ -343,12 +343,12 @@ when work is partial or a decision changes.
   - [x] Stream base-order handler using the existing order executor; DCA/exits remain REST-owned
   - [x] Explicit reconciled stream-to-REST handback; lease loss alone never grants REST ownership
   - [ ] Stopped bot, paper bot, then explicitly approved real canary
-- [ ] Phase 6 - UI and operational observability
-  - [ ] Stream health/admin endpoint, metrics, alerts, per-bot engine/coverage UI
+- [x] Phase 6 - UI and operational observability
+  - [x] Stream health/admin endpoint, metrics, alerts, per-bot engine/coverage UI
   - [x] Superuser-only split-process stream health endpoint backed by the trader Redis publication
   - [x] Aggregate exact-route activation, renewal, loss, and handback health alerts without tenant identifiers
   - [x] Per-bot authoritative entry-engine UI with REST-owned DCA/exit disclosure
-  - [ ] Streaming evaluated-pair coverage, rolling latency, and actionable degraded-reason UI
+  - [x] Streaming evaluated-pair coverage, rolling latency, and actionable degraded-reason UI
 - [ ] Phase 7 - REST monitor reduction
   - [ ] Remove stream-owned new-entry pairs from normal REST slices
   - [ ] Preserve REST repair/fallback and rehearse global rollback
@@ -495,9 +495,28 @@ shown separately, and DCA and exits remain REST-owned. Account-backed telemetry 
 access, so a revoked manager cannot retain visibility merely because they originally created the bot. When
 streaming is configured to own base entries,
 the existing fair-slice counts are explicitly labeled as a REST monitor pass; they are not misrepresented as
-streaming coverage. Phase 6 remains incomplete until stream-close evaluated-pair/latency/coverage counters and
-actionable degraded-reason UI are implemented. These changes do not alter subscriptions, REST request budgets,
-fair slicing, strategy conditions, or execution flags. Production remains at `v3.36.4` in shadow mode.
+streaming coverage. Phase 6 is now complete: the durable coordinator publishes one product-free, exact-account
+snapshot per bot under an account-qualified Redis key with a 24-hour TTL. Each snapshot retains at most 60 close
+boundaries and reports latest and rolling eligible/completed/evaluated/suppressed/failed coverage, p95/max
+close-to-evaluation latency, and stable degraded-reason totals for warming, disconnect, stale timeframe, gap
+repair, product-offline, category-excluded, capacity-gated, failed, and other policy suppressions. Capture and
+result recording mutate memory without awaiting Redis. One coalescing background publisher serializes snapshots,
+bounds each write timeout, and prevents older concurrent writes from replacing newer state; telemetry outages
+cannot delay ingestion, comparison observation, strategy evaluation, or execution. Reads validate the full
+bounded schema, finite counters/latencies, timestamps, allowed reason vocabulary, and exact account/bot/category-
+user scope before returning the snapshot, while ordinary users never receive product or shard identifiers.
+Existing REST monitor telemetry keys and stored payload identities are now account-qualified as well. These
+changes do not alter subscriptions, Coinbase REST request budgets, fair slicing, strategy conditions, or execution
+flags. Production remains at `v3.36.5` in shadow mode until this slice is released.
+
+**Production observation (2026-07-15 12:36 UTC):** `v3.36.5` retained 100% of 319 intended
+product subscriptions with live heartbeat/message flow, zero parse failures, sequence gaps, evaluator failures,
+capture failures, pending scheduler work, timeouts, or overflows. The exact evaluation cohort expanded to 4,558
+of the 5,000 route ceiling (91.16%), correctly raising `shadow_evaluation_capacity_high`; 47 durable journal items
+remained with no live scheduler backlog. Do not raise the ceiling or expand canaries without a separate measured
+capacity decision. The candle acceptance cohort also changed to 2,194 series while quiet-gap repair continued, so
+its evidence window reset and the production acceptance gate remains open. Two reconnects had occurred without a
+sequence gap or subscription-coverage loss. This evidence does not authorize paper or real canary execution.
 
 REST comparison now uses the same strict fastest-closed-candle constructor that future REST and stream
 execution will use for `ExecutionDecision`. Missing, unsupported, misaligned, or still-open candle series

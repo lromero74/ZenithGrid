@@ -99,6 +99,21 @@ function IndicatorLogs({ botId, isOpen, onClose }: IndicatorLogsProps) {
   const entryEngineLabel = telemetry?.entry_engine === 'stream'
     ? 'Streaming'
     : 'REST'
+  const streamLatest = telemetry?.stream?.latest
+  const streamCompleted = streamLatest
+    ? streamLatest.evaluated_pairs + streamLatest.suppressed_pairs + streamLatest.failed_pairs
+    : 0
+  const degradedReasonLabels: Record<string, string> = {
+    warming: 'Warming',
+    disconnected: 'Disconnected',
+    stale_timeframe: 'Stale timeframe',
+    gap_repair: 'Gap repair',
+    product_offline: 'Product offline',
+    category_excluded: 'Category excluded',
+    capacity_gated: 'Capacity gated',
+    evaluation_failed: 'Evaluation failed',
+    policy_suppressed: 'Policy suppressed',
+  }
 
   const getPhaseLabel = (phase: string) => {
     switch (phase) {
@@ -256,6 +271,66 @@ function IndicatorLogs({ botId, isOpen, onClose }: IndicatorLogsProps) {
             </div>
             <p className="mt-3 text-xs text-amber-300/90">
               Routine no-signal evaluations are not stored below. Saved logs are diagnostic details, not the total scan count.
+            </p>
+          </div>
+        )}
+
+        {telemetry?.stream && (
+          <div className="border-b border-cyan-900/70 bg-cyan-950/20 p-3 sm:p-4">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-semibold text-cyan-100">Streaming candle coverage</h3>
+                <p className="text-xs text-slate-400">
+                  Latest close {formatDateTime(telemetry.stream.latest.candle_close)}
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-2 text-xs">
+                <span className="rounded border border-cyan-700/60 bg-cyan-950/50 px-2 py-1 text-cyan-100">
+                  {streamCompleted} / {telemetry.stream.latest.eligible_pairs} completed
+                </span>
+                <span className="rounded border border-slate-600 bg-slate-800 px-2 py-1 text-slate-200">
+                  {telemetry.stream.rolling.coverage_pct ?? 0}% rolling
+                </span>
+                {telemetry.stream.latest.evaluation_latency_ms_p95 !== null && (
+                  <span className="rounded border border-slate-600 bg-slate-800 px-2 py-1 text-slate-200">
+                    p95 {telemetry.stream.latest.evaluation_latency_ms_p95} ms
+                  </span>
+                )}
+                {telemetry.stream.rolling.evaluation_latency_ms_p95 !== null && (
+                  <span className="rounded border border-slate-600 bg-slate-800 px-2 py-1 text-slate-200">
+                    rolling p95 {telemetry.stream.rolling.evaluation_latency_ms_p95} ms
+                  </span>
+                )}
+              </div>
+            </div>
+            <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-5">
+              {[
+                ['Evaluated', telemetry.stream.latest.evaluated_pairs],
+                ['Suppressed', telemetry.stream.latest.suppressed_pairs],
+                ['Pending', telemetry.stream.latest.pending_pairs],
+                ['Failed', telemetry.stream.latest.failed_pairs],
+                ['Rolling passes', telemetry.stream.rolling.passes],
+              ].map(([label, value]) => (
+                <div key={label} className="rounded border border-cyan-900/60 bg-slate-900/70 px-2 py-2 text-center">
+                  <div className="text-base font-semibold text-slate-100">{value}</div>
+                  <div className="text-[11px] text-slate-400">{label}</div>
+                </div>
+              ))}
+            </div>
+            {Object.keys(telemetry.stream.latest.degraded_reasons).length > 0 && (
+              <div className="mt-3 flex flex-wrap gap-2 text-[11px]">
+                {Object.entries(telemetry.stream.latest.degraded_reasons).map(([reason, count]) => (
+                  <span
+                    key={reason}
+                    className="rounded border border-amber-700/50 bg-amber-950/30 px-2 py-1 text-amber-200"
+                  >
+                    {degradedReasonLabels[reason] ?? reason}: {count}
+                  </span>
+                ))}
+              </div>
+            )}
+            <p className="mt-3 text-xs text-slate-400">
+              Suppressed pairs were observed but intentionally blocked by current policy or readiness checks.
             </p>
           </div>
         )}

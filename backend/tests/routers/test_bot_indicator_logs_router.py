@@ -80,7 +80,7 @@ class TestGetIndicatorScanTelemetry:
     async def test_owner_can_read_latest_scan_telemetry(self, db_session, monkeypatch):
         from app.bot_routers.bot_indicator_logs_router import get_indicator_scan_telemetry
 
-        async def fake_get_telemetry(_bot_id):
+        async def fake_get_telemetry(_account_id, _bot_id):
             return {"bot_id": _bot_id, "eligible_pairs": 12, "selected_pairs": 6}
 
         monkeypatch.setattr(
@@ -104,7 +104,7 @@ class TestGetIndicatorScanTelemetry:
     async def test_exact_stream_canary_reports_split_entry_ownership(self, db_session, monkeypatch):
         from app.bot_routers.bot_indicator_logs_router import get_indicator_scan_telemetry
 
-        async def fake_get_telemetry(_bot_id):
+        async def fake_get_telemetry(_account_id, _bot_id):
             return {"bot_id": _bot_id, "eligible_pairs": 12, "selected_pairs": 6}
 
         monkeypatch.setattr(
@@ -164,6 +164,19 @@ class TestGetIndicatorScanTelemetry:
         monkeypatch.setattr(
             "app.bot_routers.bot_indicator_logs_router.settings.stream_shadow_evaluation_enabled", True,
         )
+        stream_telemetry = {
+            "account_id": 1,
+            "bot_id": 1,
+            "category_user_id": 1,
+            "latest": {"eligible_pairs": 10, "evaluated_pairs": 10},
+            "rolling": {"passes": 1},
+            "updated_at": "2026-07-15T12:00:00+00:00",
+        }
+        stream_reader = AsyncMock(return_value=stream_telemetry)
+        monkeypatch.setattr(
+            "app.bot_routers.bot_indicator_logs_router.load_bot_stream_telemetry",
+            stream_reader,
+        )
 
         user = _make_user()
         db_session.add(user)
@@ -182,6 +195,8 @@ class TestGetIndicatorScanTelemetry:
 
         assert result["entry_engine"] == "rest"
         assert result["observation_engine"] == "stream_shadow"
+        assert result["stream"] == stream_telemetry
+        stream_reader.assert_awaited_once_with(account.id, bot.id, user.id)
 
     @pytest.mark.asyncio
     async def test_expired_manager_creator_cannot_read_account_bot_telemetry(self, db_session, monkeypatch):
@@ -237,7 +252,7 @@ class TestGetIndicatorScanTelemetry:
     async def test_active_shared_member_can_read_scan_telemetry(self, db_session, monkeypatch):
         from app.bot_routers.bot_indicator_logs_router import get_indicator_scan_telemetry
 
-        async def no_telemetry(_bot_id):
+        async def no_telemetry(_account_id, _bot_id):
             return None
 
         monkeypatch.setattr(

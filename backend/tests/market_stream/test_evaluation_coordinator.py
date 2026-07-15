@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from app.market_stream.evaluation_coordinator import ShadowEvaluationCoordinator
+from app.market_stream.bot_telemetry import StreamBotTelemetryStore
 from app.market_stream.models import ClosedCandle
 from app.market_stream.pipeline import StreamCandlePipeline
 from app.market_stream.shadow_state import ShadowClaim, ShadowEvaluationResult, ShadowRoute
@@ -82,6 +83,23 @@ class FakeStateStore:
 
     async def release_claim(self, _claim):
         return True
+
+
+class FakeTelemetryRedis:
+    def __init__(self):
+        self.values = {}
+
+    async def get(self, key):
+        return self.values.get(key)
+
+    async def set(self, key, value, ex=None):
+        self.values[key] = value
+        self.expiry = ex
+
+
+class HangingTelemetryRedis(FakeTelemetryRedis):
+    async def set(self, key, value, ex=None):
+        await asyncio.Event().wait()
 
 
 class FakeJournal:
@@ -175,6 +193,65 @@ async def test_close_is_durably_reserved_then_fans_out_to_exact_accounts():
     assert sorted(call.args[0].subscription.account_id for call in handler.await_args_list) == [10, 10, 20, 30]
     assert sorted(len(batch) for batch in journal.reserve_many_calls) == [1, 1, 2]
     assert journal.pending == {}
+
+
+@pytest.mark.asyncio
+async def test_committed_close_publishes_exact_account_bot_coverage_and_keeps_observer():
+    subscription = _subscription()
+    index = StreamSubscriptionIndex((subscription,))
+    pipeline = StreamCandlePipeline(redis=AsyncMock())
+    pipeline.configure_requirements(index.requirements)
+    pipeline.store.append(_candle(), recorded_at=NOW)
+    redis = FakeTelemetryRedis()
+    store = StreamBotTelemetryStore(redis)
+    observer = AsyncMock()
+    coordinator = ShadowEvaluationCoordinator(
+        index,
+        pipeline,
+        FakeJournal(),
+        FakeStateStore(),
+        AsyncMock(side_effect=_result),
+        committed_handler=observer,
+        bot_telemetry_store=store,
+    )
+    await coordinator.start()
+
+    await coordinator.capture_closes((_candle(),))
+    await coordinator.scheduler.join()
+    await coordinator.bot_telemetry.flush()
+    await coordinator.stop()
+
+    snapshot = await store.read_bot_stream_telemetry(10, 1, 100)
+    assert snapshot["latest"]["eligible_pairs"] == 1
+    assert snapshot["latest"]["evaluated_pairs"] == 1
+    assert snapshot["latest"]["coverage_pct"] == 100.0
+    observer.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_hanging_telemetry_does_not_delay_capture_commit_or_existing_observer():
+    subscription = _subscription()
+    index = StreamSubscriptionIndex((subscription,))
+    pipeline = StreamCandlePipeline(redis=AsyncMock())
+    pipeline.configure_requirements(index.requirements)
+    pipeline.store.append(_candle(), recorded_at=NOW)
+    observer = AsyncMock()
+    coordinator = ShadowEvaluationCoordinator(
+        index,
+        pipeline,
+        FakeJournal(),
+        FakeStateStore(),
+        AsyncMock(side_effect=_result),
+        committed_handler=observer,
+        bot_telemetry_store=StreamBotTelemetryStore(HangingTelemetryRedis()),
+    )
+    await coordinator.start()
+
+    await asyncio.wait_for(coordinator.capture_closes((_candle(),)), timeout=0.1)
+    await asyncio.wait_for(coordinator.scheduler.join(), timeout=0.1)
+    assert coordinator.scheduler.completed_work == 1
+    observer.assert_awaited_once()
+    await coordinator.stop()
 
 
 @pytest.mark.asyncio

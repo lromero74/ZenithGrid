@@ -106,6 +106,7 @@ async def test_shadow_evaluation_factory_is_only_wired_by_explicit_flag():
         patch("app.market_stream.lifecycle.ShadowStateStore") as state_class,
         patch("app.market_stream.lifecycle.ShadowStrategyEvaluator") as evaluator_class,
         patch("app.market_stream.lifecycle.ShadowCommittedDecisionObserver") as observer_class,
+        patch("app.market_stream.lifecycle.StreamBotTelemetryStore") as telemetry_store_class,
         patch("app.market_stream.lifecycle.ShadowEvaluationCoordinator") as coordinator_class,
         patch("app.market_stream.lifecycle.CoinbaseStreamSupervisor", return_value=supervisor) as supervisor_class,
     ):
@@ -129,6 +130,7 @@ async def test_shadow_evaluation_factory_is_only_wired_by_explicit_flag():
         comparison_store=observer_class.call_args.args[0],
         rest_recorder=None,
         comparison_observer=observer_class.return_value,
+        bot_telemetry_store=telemetry_store_class.return_value,
     )
 
 
@@ -156,6 +158,7 @@ async def test_execution_lifecycle_wires_exact_leader_controller_handler_and_dur
         patch("app.market_stream.lifecycle.ShadowStrategyEvaluator") as evaluator_class,
         patch("app.market_stream.lifecycle.ShadowWorkJournal") as journal_class,
         patch("app.market_stream.lifecycle.ShadowStateStore") as state_class,
+        patch("app.market_stream.lifecycle.StreamBotTelemetryStore") as telemetry_store_class,
         patch("app.market_stream.lifecycle.ShadowEvaluationCoordinator") as coordinator_class,
         patch("app.market_stream.lifecycle.CoinbaseStreamSupervisor", return_value=supervisor) as supervisor_class,
     ):
@@ -183,6 +186,7 @@ async def test_execution_lifecycle_wires_exact_leader_controller_handler_and_dur
         journal=journal_class.return_value,
         state_store=state_class.return_value,
         handler=handler_class.return_value,
+        bot_telemetry_store=telemetry_store_class.return_value,
     )
     assert supervisor_class.call_args.kwargs["route_ownership_controller"] is controller_class.return_value
 
