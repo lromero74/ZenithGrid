@@ -202,6 +202,96 @@ async def test_requirement_backfill_budgets_complete_paginated_series_and_rotate
 
 
 @pytest.mark.asyncio
+async def test_requirement_backfill_advances_past_the_whole_selected_fair_slice():
+    async def fetch(_product_id, start, end, _granularity):
+        return [_rest_candle(value) for value in range(start, end, 60)]
+
+    service = BoundedCandleBackfill(fetch_candles=fetch, max_concurrency=2, max_requests_per_run=2)
+    requirements = {
+        (f"{product}-USD", "ONE_MINUTE"): 1
+        for product in ("AAA", "BBB", "CCC", "DDD", "EEE")
+    }
+
+    first = await service.backfill_requirements(requirements, end=60_000)
+    second = await service.backfill_requirements(requirements, end=60_060)
+    third = await service.backfill_requirements(requirements, end=60_120)
+
+    assert tuple(first.completed) == (("AAA-USD", "ONE_MINUTE"), ("BBB-USD", "ONE_MINUTE"))
+    assert tuple(second.completed) == (("CCC-USD", "ONE_MINUTE"), ("DDD-USD", "ONE_MINUTE"))
+    assert tuple(third.completed) == (("EEE-USD", "ONE_MINUTE"), ("AAA-USD", "ONE_MINUTE"))
+    assert first.request_count == second.request_count == third.request_count == 2
+
+
+@pytest.mark.asyncio
+async def test_requirement_backfill_does_not_starve_heavier_plan_between_light_plans():
+    async def fetch(_product_id, start, end, _granularity):
+        return [_rest_candle(value) for value in range(start, end, 60)]
+
+    service = BoundedCandleBackfill(fetch_candles=fetch, max_concurrency=2, max_requests_per_run=2)
+    requirements = {
+        ("AAA-USD", "ONE_MINUTE"): 1,
+        ("BBB-USD", "ONE_MINUTE"): 400,
+        ("CCC-USD", "ONE_MINUTE"): 1,
+    }
+
+    first = await service.backfill_requirements(requirements, end=120_000)
+    second = await service.backfill_requirements(requirements, end=120_060)
+
+    assert tuple(first.completed) == (("AAA-USD", "ONE_MINUTE"), ("CCC-USD", "ONE_MINUTE"))
+    assert first.deferred == (("BBB-USD", "ONE_MINUTE"),)
+    assert tuple(second.completed) == (("BBB-USD", "ONE_MINUTE"),)
+    assert first.request_count == second.request_count == 2
+
+
+@pytest.mark.asyncio
+async def test_requirement_backfill_resumes_at_earliest_weighted_budget_deferral():
+    async def fetch(_product_id, start, end, _granularity):
+        return [_rest_candle(value) for value in range(start, end, 60)]
+
+    service = BoundedCandleBackfill(fetch_candles=fetch, max_concurrency=3, max_requests_per_run=3)
+    requirements = {
+        ("AAA-USD", "ONE_MINUTE"): 1,
+        ("BBB-USD", "ONE_MINUTE"): 700,
+        ("CCC-USD", "ONE_MINUTE"): 1,
+        ("DDD-USD", "ONE_MINUTE"): 1,
+    }
+
+    first = await service.backfill_requirements(requirements, end=120_000)
+    second = await service.backfill_requirements(requirements, end=120_060)
+
+    assert tuple(first.completed) == (
+        ("AAA-USD", "ONE_MINUTE"),
+        ("CCC-USD", "ONE_MINUTE"),
+        ("DDD-USD", "ONE_MINUTE"),
+    )
+    assert first.deferred == (("BBB-USD", "ONE_MINUTE"),)
+    assert tuple(second.completed) == (("BBB-USD", "ONE_MINUTE"),)
+    assert first.request_count == second.request_count == 3
+
+
+@pytest.mark.asyncio
+async def test_requirement_backfill_oversized_error_does_not_anchor_fair_cursor():
+    async def fetch(_product_id, start, end, _granularity):
+        return [_rest_candle(value) for value in range(start, end, 60)]
+
+    service = BoundedCandleBackfill(fetch_candles=fetch, max_concurrency=2, max_requests_per_run=2)
+    requirements = {
+        ("AAA-USD", "ONE_MINUTE"): 901,
+        ("BBB-USD", "ONE_MINUTE"): 1,
+        ("CCC-USD", "ONE_MINUTE"): 1,
+        ("DDD-USD", "ONE_MINUTE"): 1,
+    }
+
+    first = await service.backfill_requirements(requirements, end=120_000)
+    second = await service.backfill_requirements(requirements, end=120_060)
+
+    assert ("AAA-USD", "ONE_MINUTE") in first.errors
+    assert tuple(first.completed) == (("BBB-USD", "ONE_MINUTE"), ("CCC-USD", "ONE_MINUTE"))
+    assert tuple(second.completed)[0] == ("DDD-USD", "ONE_MINUTE")
+    assert first.request_count == second.request_count == 2
+
+
+@pytest.mark.asyncio
 async def test_paginated_backfill_discards_each_inclusive_page_end_without_duplicates():
     async def fetch(_product_id, start, end, granularity):
         assert granularity == "ONE_MINUTE"
