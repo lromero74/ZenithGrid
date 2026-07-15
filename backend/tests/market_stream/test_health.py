@@ -51,6 +51,7 @@ def test_health_snapshot_includes_bounded_shadow_evaluation_usage_and_alerts():
         "routes": 4_500,
         "route_capacity": 5_000,
         "pending": 4_100,
+        "peak_scheduler_pending": 4_300,
         "pending_capacity": 5_000,
         "durable_pending": 4_100,
         "durable_accounts": 2,
@@ -70,6 +71,7 @@ def test_health_snapshot_includes_bounded_shadow_evaluation_usage_and_alerts():
 
     assert snapshot["shadow_evaluation"]["route_usage_pct"] == 90.0
     assert snapshot["shadow_evaluation"]["pending_usage_pct"] == 82.0
+    assert snapshot["shadow_evaluation"]["peak_scheduler_usage_pct"] == 86.0
     assert snapshot["shadow_evaluation"]["decision_matches"] == 9
     assert snapshot["shadow_evaluation"]["rest_comparison_overflowed"] == 2
     assert snapshot["shadow_evaluation"]["comparison_usage_pct"] == 55.0
@@ -148,6 +150,26 @@ def test_health_shadow_evaluation_telemetry_drops_unapproved_account_scope_detai
 
     assert "account_ids" not in telemetry
     assert "per_account_pending" not in telemetry
+
+
+@pytest.mark.parametrize("invalid_peak", [-1, True, 5_001])
+def test_health_shadow_evaluation_rejects_invalid_scheduler_peak(invalid_peak):
+    tracker = StreamHealthTracker(stale_after_seconds=10, shadow_mode=True, shadow_evaluation_enabled=True)
+    telemetry = {
+        "enabled": True,
+        "routes": 1,
+        "route_capacity": 5_000,
+        "pending": 0,
+        "peak_scheduler_pending": invalid_peak,
+        "pending_capacity": 5_000,
+        "durable_pending": 0,
+        "durable_accounts": 0,
+        "durable_memory_bytes": 0,
+        "failures": 0,
+    }
+
+    with pytest.raises(ValueError, match="counters|capacity"):
+        tracker.record_shadow_evaluation(telemetry)
 
 
 def test_enabled_shadow_evaluation_fails_closed_when_telemetry_is_unavailable():

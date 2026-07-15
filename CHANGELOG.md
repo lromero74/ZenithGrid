@@ -7,11 +7,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [v3.36.5] - 2026-07-15
-
-### Fixed
-- **Quiet reconnect buckets no longer remain permanently quarantined.** Bounded candle repair now anchors the existing fair-sliced request to the oldest unresolved bucket and carries the exact validated Coinbase request window into the candle store, so an absent candle proves an ordinary startup/reconnect bucket had no trades. Only a valid 200 candle payload provides proof; cached/live 404s and malformed responses fail closed. Late-trade gaps still require changed candle content, and request ceilings, concurrency, fair slicing, and normal monitor traffic are unchanged.
-
 ### Added
 - **Stream canary ownership now has a disabled-by-default backend foundation.** Validated operator flags, a separate execution kill switch, and exact account/bot/category-user allowlisted routes resolve one authoritative REST, stream-shadow, or stream engine. Durable exact-route state requires an explicit token-fenced `rest` to `draining` to `stream` handoff with a monotonic epoch; future execution authority additionally requires a matching renewable live lease, while exact-account base-order decision claims safely resume ambiguous same-token retries before future execution wiring.
 - **Future stream-owned base orders now have a stable exchange identity.** One deterministic, exact-account identity follows a claimed candle decision through the existing market, limit, and post-only buy executors to Coinbase, allowing an ambiguous response to be reconciled by retrying the same order request instead of risking a second order. REST comparison and stream execution derive that identity through one strict fastest-closed-candle helper. Exact-account ledger checks prevent already-booked Coinbase and paper retries from changing financial state twice; stream execution remains disabled by default.
@@ -21,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Exact stream canaries can now execute base orders through the existing trading engine.** Leader-owned lifecycle activation occurs after history repair and before durable workers start. The handler reuses exact-account filters and the immutable full strategy signal, then enters the normal budget, capacity, slippage, market/limit, booking, and idempotency path. Existing-position DCA and exits remain REST-owned. Real Redis and the actual paper client prove one booked order with replay suppression.
 - **Stream execution ownership now has split-process-safe operational health.** The trader publishes aggregate target/active route, renewal, activation, loss, and handback state to the existing bounded Redis health snapshot. A superuser-only web endpoint reads that publication, and incomplete ownership, stopped renewal, or ownership failures emit machine-readable alerts without exposing account, bot, user, or product identifiers.
 - **Indicator Logs now shows actual streaming evaluation coverage.** Each authorized bot can display its latest candle-close eligible, evaluated, suppressed, pending, and failed pair counts, plus bounded rolling coverage, evaluation latency, and actionable degraded-reason totals without exposing product routes in Redis telemetry.
+- **Shadow evaluator health now retains its scheduler backlog high-water mark.** Operators can measure minute-boundary fan-out pressure even when the fixed worker pool drains before the next health poll; the aggregate metric contains no account, bot, or product identifiers.
 
 ### Changed
 - **REST keeps managing existing positions when a future canary owns new entries.** The ownership boundary blocks only new base and simultaneous deals, preserving DCA and exit handling without reducing current REST scan breadth or changing production shadow behavior.
@@ -36,6 +32,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Stream health remains available when ownership telemetry degrades.** Controller sampling failures now publish an explicit telemetry-unavailable alert instead of suppressing the entire Redis health snapshot, and blocked subscription handback preserves the prior target count while reporting the failure.
 - **Revoked managers can no longer read account-backed bot scan telemetry through creator identity.** Current account access is required for every account-backed bot; direct creator access remains only for legacy bots without an account.
 - **REST monitor telemetry is now isolated by exact account and bot.** Split-process scan snapshots no longer use a bot-only Redis key, preventing account-scoped monitoring data from ever sharing a cache namespace.
+- **Lookback-only stream requirement changes no longer discard valid acceptance evidence.** Candle history depth still updates immediately, while an unchanged product/timeframe cohort retains its evidence generation unless deeper history actually returns the series to warming. Real membership changes continue to reset acceptance and parity together.
+
+## [v3.36.5] - 2026-07-15
+
+### Fixed
+- **Quiet reconnect buckets no longer remain permanently quarantined.** Bounded candle repair now anchors the existing fair-sliced request to the oldest unresolved bucket and carries the exact validated Coinbase request window into the candle store, so an absent candle proves an ordinary startup/reconnect bucket had no trades. Only a valid 200 candle payload provides proof; cached/live 404s and malformed responses fail closed. Late-trade gaps still require changed candle content, and request ceilings, concurrency, fair slicing, and normal monitor traffic are unchanged.
 
 ## [v3.36.4] - 2026-07-14
 

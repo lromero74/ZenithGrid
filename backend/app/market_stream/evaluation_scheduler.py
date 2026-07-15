@@ -189,6 +189,7 @@ class ShadowEvaluationScheduler:
         self._active_work: dict[int, ShadowEvaluationWork] = {}
         self._pending_by_account: dict[int, int] = {}
         self.pending_work = 0
+        self.peak_pending_work = 0
         self.completed_work = 0
         self.deduplicated_work = 0
         self.failed_work = 0
@@ -317,6 +318,7 @@ class ShadowEvaluationScheduler:
             self._known_work.add(work.work_key)
             self._claim_tokens[work.work_key] = str(uuid4())
             self.pending_work += 1
+            self.peak_pending_work = max(self.peak_pending_work, self.pending_work)
             self._pending_by_account[work.subscription.account_id] = account_pending + 1
             if deferred_start is not None and work.trigger_start <= deferred_start:
                 self._deferred_route_starts.pop(work.route_key, None)

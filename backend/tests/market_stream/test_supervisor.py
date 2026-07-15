@@ -3,14 +3,16 @@ import json
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
-from unittest.mock import ANY, AsyncMock, MagicMock, call
+from unittest.mock import ANY, AsyncMock, MagicMock, call, patch
 
 import pytest
 
+from app.market_stream.acceptance import StreamAcceptanceTracker
 from app.market_stream.config import StreamMarketDataConfig
 from app.market_stream.gap_repair import BoundedCandleBackfill, RequirementBackfillResult
 from app.market_stream.invalidation import STREAM_SUBSCRIPTION_INVALIDATION_CHANNEL
 from app.market_stream.models import ClosedCandle, ProductStatusEvent
+from app.market_stream.parity import CandleParityService
 from app.market_stream.pipeline import StreamCandlePipeline
 from app.market_stream.coinbase_protocol import parse_coinbase_message
 from app.market_stream.supervisor import CoinbaseStreamSupervisor
@@ -885,6 +887,136 @@ async def test_reconciliation_updates_identity_without_resetting_unchanged_publi
     pipeline.replace_requirements.assert_not_awaited()
     pipeline.begin_observation.assert_not_awaited()
     acceptance.configure_series.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("updated_lookback", [50, 200])
+async def test_reconciliation_updates_lookback_without_resetting_same_series_evidence(updated_lookback):
+    initial = StreamSubscriptionIndex((BotStreamSubscription(
+        bot_id=1,
+        category_user_id=100,
+        account_id=10,
+        strategy_type="indicator_based",
+        requirements=(("BTC-USD", "ONE_MINUTE", 100),),
+        open_position_product_ids=(),
+    ),))
+    updated = StreamSubscriptionIndex((BotStreamSubscription(
+        bot_id=1,
+        category_user_id=100,
+        account_id=10,
+        strategy_type="indicator_based",
+        requirements=(("BTC-USD", "ONE_MINUTE", updated_lookback),),
+        open_position_product_ids=(),
+    ),))
+    requirement_loader = AsyncMock()
+    requirement_loader.load_subscription_index.return_value = updated
+    pipeline = AsyncMock()
+    pipeline.replace_requirements.return_value = updated.requirements
+    parity = MagicMock()
+    acceptance = MagicMock()
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True),
+        redis=AsyncMock(),
+        candle_pipeline=pipeline,
+        requirement_loader=requirement_loader,
+        backfill=AsyncMock(),
+        parity_service=parity,
+        acceptance_tracker=acceptance,
+    )
+    supervisor._eligible_products = ("BTC-USD",)
+    supervisor.subscription_index = initial
+    supervisor._requirements = initial.requirements
+    supervisor._shard_products[0].add("BTC-USD")
+
+    assert await supervisor.reconcile_subscriptions() is True
+
+    pipeline.replace_requirements.assert_awaited_once_with(updated.requirements)
+    parity.retain_series.assert_called_once_with(updated.requirements)
+    acceptance.configure_series.assert_not_called()
+    assert supervisor._requirements == updated.requirements
+    assert supervisor.subscription_index == updated
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("updated_lookback, expect_warming", [(2, False), (3, True)])
+async def test_lookback_reconciliation_resets_shared_evidence_only_when_real_history_warms(
+    updated_lookback,
+    expect_warming,
+):
+    initial = _subscription_index("BTC-USD")
+    initial_subscription = initial.subscriptions[0]
+    initial = StreamSubscriptionIndex((BotStreamSubscription(
+        bot_id=initial_subscription.bot_id,
+        category_user_id=initial_subscription.category_user_id,
+        account_id=initial_subscription.account_id,
+        strategy_type=initial_subscription.strategy_type,
+        requirements=(("BTC-USD", "ONE_MINUTE", 1),),
+        open_position_product_ids=(),
+    ),))
+    updated = StreamSubscriptionIndex((BotStreamSubscription(
+        bot_id=initial_subscription.bot_id,
+        category_user_id=initial_subscription.category_user_id,
+        account_id=initial_subscription.account_id,
+        strategy_type=initial_subscription.strategy_type,
+        requirements=(("BTC-USD", "ONE_MINUTE", updated_lookback),),
+        open_position_product_ids=(),
+    ),))
+    checked_at = datetime.now(timezone.utc)
+    evidence_started_at = checked_at - timedelta(minutes=1)
+    pipeline = StreamCandlePipeline(redis=AsyncMock())
+    pipeline.configure_requirements(initial.requirements)
+    for start in (60, 120):
+        pipeline.store.append(ClosedCandle(
+            product_id="BTC-USD",
+            timeframe="ONE_MINUTE",
+            start=start,
+            open=Decimal("100"),
+            high=Decimal("101"),
+            low=Decimal("99"),
+            close=Decimal("100"),
+            volume=Decimal("1"),
+            trade_count=1,
+        ), recorded_at=checked_at)
+    acceptance = StreamAcceptanceTracker(continuity_gap_seconds=120)
+    acceptance.configure_series(initial.requirements, started_at=evidence_started_at)
+    acceptance.observe(degraded_series=set(), warming_series=set(), now=evidence_started_at)
+    parity = CandleParityService(reference_loader=AsyncMock())
+    parity.retain_series(initial.requirements, evidence_started_at=evidence_started_at)
+    requirement_loader = AsyncMock()
+    requirement_loader.load_subscription_index.return_value = updated
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True),
+        redis=AsyncMock(),
+        candle_pipeline=pipeline,
+        requirement_loader=requirement_loader,
+        backfill=AsyncMock(),
+        parity_service=parity,
+        acceptance_tracker=acceptance,
+        sleep=AsyncMock(side_effect=asyncio.CancelledError),
+    )
+    supervisor._eligible_products = ("BTC-USD",)
+    supervisor.subscription_index = initial
+    supervisor._requirements = initial.requirements
+    supervisor._shard_products[0].add("BTC-USD")
+    supervisor._pending_reconnect_recoveries.add(0)
+    supervisor._live_shard_generations[0] = evidence_started_at
+
+    assert await supervisor.reconcile_subscriptions() is True
+    assert acceptance.window_started_at == evidence_started_at
+    assert parity.snapshot(now=checked_at)["evidence_started_at"] == evidence_started_at.isoformat()
+
+    with patch("app.market_stream.supervisor.datetime") as supervisor_datetime:
+        supervisor_datetime.now.return_value = checked_at
+        with pytest.raises(asyncio.CancelledError):
+            await supervisor._publish_health()
+
+    snapshot = acceptance.snapshot(now=checked_at)
+    expected_generation = checked_at if expect_warming else evidence_started_at
+    assert acceptance.window_started_at == expected_generation
+    assert parity.snapshot(now=checked_at)["evidence_started_at"] == expected_generation.isoformat()
+    assert snapshot["gates"]["history_ready_100"] is not expect_warming
+    assert bool(supervisor._pending_reconnect_recoveries) is not expect_warming
+    assert bool(supervisor._live_shard_generations) is not expect_warming
 
 
 @pytest.mark.asyncio

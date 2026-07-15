@@ -92,7 +92,7 @@ class StreamHealthTracker:
             "durable_pending", "durable_accounts", "durable_memory_bytes", "failures",
         }
         allowed = required | {
-            "scheduler_pending", "deferred_pending", "completed", "deduplicated",
+            "scheduler_pending", "deferred_pending", "peak_scheduler_pending", "completed", "deduplicated",
             "failed", "timed_out", "overflowed", "stale", "capture_failures",
             "commit_observer_failures",
             "decision_comparisons", "decision_matches", "decision_divergences",
@@ -113,13 +113,22 @@ class StreamHealthTracker:
                 raise ValueError("shadow evaluation telemetry counters must be non-negative integers")
         if telemetry["route_capacity"] <= 0 or telemetry["pending_capacity"] <= 0:
             raise ValueError("shadow evaluation telemetry capacities must be positive")
-        if telemetry["routes"] > telemetry["route_capacity"] or telemetry["pending"] > telemetry["pending_capacity"]:
+        if (
+            telemetry["routes"] > telemetry["route_capacity"]
+            or telemetry["pending"] > telemetry["pending_capacity"]
+            or telemetry.get("peak_scheduler_pending", 0) > telemetry["pending_capacity"]
+        ):
             raise ValueError("shadow evaluation telemetry exceeds configured capacity")
         recorded = {field: telemetry[field] for field in allowed if field in telemetry}
         recorded["available"] = True
         recorded["telemetry_failures"] = self._shadow_evaluation.get("telemetry_failures", 0)
         recorded["route_usage_pct"] = round((telemetry["routes"] / telemetry["route_capacity"]) * 100, 6)
         recorded["pending_usage_pct"] = round((telemetry["pending"] / telemetry["pending_capacity"]) * 100, 6)
+        if "peak_scheduler_pending" in telemetry:
+            recorded["peak_scheduler_usage_pct"] = round(
+                (telemetry["peak_scheduler_pending"] / telemetry["pending_capacity"]) * 100,
+                6,
+            )
         comparison_capacity = telemetry.get("comparison_capacity", 0)
         if comparison_capacity > 0:
             comparison_used = telemetry.get("comparison_pending", 0) + telemetry.get("comparison_results", 0)
