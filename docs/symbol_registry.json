@@ -2015,6 +2015,28 @@
       "rollup_closed_candles"
     ]
   },
+  "backend/app/market_stream/route_ownership.py": {
+    "classes": {
+      "RouteOwnershipScope": [
+        "__post_init__",
+        "redis_key"
+      ],
+      "RouteOwnershipStore": [
+        "__init__",
+        "_decode_record",
+        "_scope_args",
+        "_validated_transition_args",
+        "activate_stream",
+        "begin_stream_transition",
+        "initialize_rest",
+        "load"
+      ]
+    },
+    "functions": [
+      "_is_valid_fencing_identity",
+      "_stored_integer"
+    ]
+  },
   "backend/app/market_stream/shadow_evaluator.py": {
     "classes": {
       "ShadowStrategyEvaluator": [
