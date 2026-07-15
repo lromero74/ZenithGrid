@@ -9,8 +9,14 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from app.monitor.pair_processor import process_bot_pair, _log_indicator_evaluations
+from app.monitor.pair_processor import (
+    _execute_trades,
+    _log_indicator_evaluations,
+    _rest_entry_authorization,
+    process_bot_pair,
+)
 from app.market_stream.decision_comparison import candle_input_fingerprint, decision_state_fingerprint
+from app.market_stream.entry_authorizer import FinalEntryAuthorizer
 from app.utils.timeutil import utcnow
 
 
@@ -66,6 +72,7 @@ def _make_position(
 def _make_monitor():
     monitor = MagicMock()
     monitor.exchange = MagicMock()
+    monitor.exchange.supports_stable_order_identity = False
     candles = [
         {"open": 0.05, "high": 0.052, "low": 0.049, "close": 0.051, "volume": 100}
     ] * 50
@@ -873,6 +880,73 @@ class TestPairProcessorSyntheticPctThreshold:
 
 
 class TestPairProcessorSimultaneousDeals:
+    def test_rest_entry_authorization_uses_exact_account_and_supported_exchange(self):
+        monitor = _make_monitor()
+        monitor.exchange.supports_stable_order_identity = True
+        monitor._final_entry_authorizer = FinalEntryAuthorizer(AsyncMock())
+        bot = _make_bot(account_id=10, user_id=7)
+
+        session = _rest_entry_authorization(
+            monitor,
+            bot,
+            "ETH-BTC",
+            {"FIVE_MINUTE": [{"start": 1_784_067_000}]},
+        )
+
+        assert session.matches_scope(10, bot.id, 7, "ETH-BTC") is True
+        assert session.request.decision_token == session.stable_order_identity
+
+        monitor.exchange.supports_stable_order_identity = False
+        assert _rest_entry_authorization(
+            monitor,
+            bot,
+            "ETH-BTC",
+            {},
+        ) is None
+
+        monitor.exchange.supports_stable_order_identity = True
+        monitor._final_entry_authorizer = None
+        with pytest.raises(RuntimeError, match="process-owned entry authorizer"):
+            _rest_entry_authorization(
+                monitor,
+                bot,
+                "ETH-BTC",
+                {"FIVE_MINUTE": [{"start": 1_784_067_000}]},
+            )
+
+    @pytest.mark.asyncio
+    async def test_rest_new_entry_forwards_shared_final_authorization(self, db_session):
+        monitor = _make_monitor()
+        bot = _make_bot()
+        strategy = _make_strategy()
+        entry_authorization = MagicMock()
+
+        with (
+            patch(
+                "app.monitor.pair_processor._rest_entry_authorization",
+                return_value=entry_authorization,
+            ),
+            patch("app.monitor.pair_processor.StrategyTradingEngine") as engine_class,
+        ):
+            engine_class.return_value.process_signal = AsyncMock(return_value=_make_engine_result())
+            await _execute_trades(
+                monitor,
+                db_session,
+                bot,
+                "ETH-BTC",
+                strategy,
+                [],
+                0.05,
+                {"FIVE_MINUTE": [{"start": 1_784_067_000}]},
+                {"base_order_signal": True},
+                [],
+                bot.strategy_config,
+            )
+
+        assert engine_class.return_value.process_signal.await_args.kwargs[
+            "entry_authorization"
+        ] is entry_authorization
+
     """Tests for simultaneous same-pair deal opening."""
 
     @pytest.mark.asyncio

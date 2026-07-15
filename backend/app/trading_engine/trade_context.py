@@ -12,6 +12,7 @@ from app.exchange_clients.base import ExchangeClient
 from app.models import Bot
 from app.strategies import TradingStrategy
 from app.exchange_clients.trading_client import TradingClient
+from app.market_stream.entry_authorizer import EntryAuthorizationSession
 
 
 @dataclass
@@ -24,3 +25,4 @@ class TradeContext:
     product_id: str
     current_price: float
     strategy: Optional[TradingStrategy] = None
+    entry_authorization: Optional[EntryAuthorizationSession] = None

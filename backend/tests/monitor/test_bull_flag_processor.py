@@ -9,10 +9,11 @@ create_market_buy_order / create_market_sell_order).
 """
 
 from unittest.mock import AsyncMock, MagicMock, patch
+import time
 
 import pytest
 
-from app.monitor.bull_flag_processor import process_bull_flag_bot
+from app.monitor.bull_flag_processor import _execute_bull_flag_entry_order, process_bull_flag_bot
 
 
 # ---------------------------------------------------------------------------
@@ -79,6 +80,7 @@ def _make_position(pos_id=1, bot_id=1, product_id="BTC-USD", status="open", tota
 def _make_monitor():
     monitor = MagicMock()
     monitor.exchange = MagicMock()
+    monitor.exchange.supports_stable_order_identity = False
     monitor.exchange.get_current_price = AsyncMock(return_value=50000.0)
     # Only real ExchangeClient market primitive
     monitor.exchange.create_market_order = AsyncMock(
@@ -156,6 +158,68 @@ def _patch_exit_success(trade=None):
 
 class TestBullFlagExitSignals:
     """Tests for checking trailing stop / take profit on existing positions."""
+
+    @pytest.mark.asyncio
+    async def test_open_positions_are_isolated_to_exact_account(self, db_session):
+        """Corrupt cross-account rows must not consume capacity or trigger exits."""
+        from app.models import Account, Bot, Position, User
+
+        owner = User(email="bull-owner@example.com", hashed_password="x", is_active=True)
+        other_user = User(email="bull-other@example.com", hashed_password="x", is_active=True)
+        db_session.add_all([owner, other_user])
+        await db_session.flush()
+
+        target_account = Account(user_id=owner.id, name="Target", type="cex", is_active=True)
+        same_user_account = Account(user_id=owner.id, name="Other", type="cex", is_active=True)
+        other_user_account = Account(user_id=other_user.id, name="Foreign", type="cex", is_active=True)
+        db_session.add_all([target_account, same_user_account, other_user_account])
+        await db_session.flush()
+
+        bot = Bot(
+            user_id=owner.id,
+            account_id=target_account.id,
+            name="Scoped bull flag",
+            strategy_type="bull_flag",
+            strategy_config={},
+            is_active=False,
+        )
+        db_session.add(bot)
+        await db_session.flush()
+
+        target_position = Position(
+            bot_id=bot.id,
+            account_id=target_account.id,
+            user_id=owner.id,
+            product_id="BTC-USD",
+            status="open",
+        )
+        db_session.add_all([
+            target_position,
+            Position(
+                bot_id=bot.id,
+                account_id=same_user_account.id,
+                user_id=owner.id,
+                product_id="ETH-USD",
+                status="open",
+            ),
+            Position(
+                bot_id=bot.id,
+                account_id=other_user_account.id,
+                user_id=other_user.id,
+                product_id="SOL-USD",
+                status="open",
+            ),
+        ])
+        await db_session.flush()
+
+        with patch(
+            "app.monitor.bull_flag_processor._check_bull_flag_exits",
+            new_callable=AsyncMock,
+        ) as check_exits:
+            await process_bull_flag_bot(_make_monitor(), db_session, bot)
+
+        positions = check_exits.await_args.args[3]
+        assert [position.id for position in positions] == [target_position.id]
 
     @pytest.mark.asyncio
     async def test_exit_triggered_sells_position(self, db_session):
@@ -405,6 +469,23 @@ class TestBullFlagScanning:
     """Tests for scanning for new bull flag opportunities."""
 
     @pytest.mark.asyncio
+    async def test_stream_owned_bot_does_not_scan_or_open_direct_entries(self, db_session):
+        monitor = _make_monitor()
+        bot = _make_bot()
+
+        with (
+            patch("app.market_stream.ownership.rest_owns_new_entries", return_value=False),
+            patch(
+                "app.monitor.bull_flag_processor.scan_for_bull_flag_opportunities",
+                new_callable=AsyncMock,
+            ) as scan,
+        ):
+            result = await process_bull_flag_bot(monitor, db_session, bot)
+
+        assert result["entries"] == []
+        scan.assert_not_awaited()
+
+    @pytest.mark.asyncio
     async def test_at_max_positions_skips_scan(self, db_session):
         """When at max_concurrent_positions, scanning is skipped."""
         monitor = _make_monitor()
@@ -439,6 +520,7 @@ class TestBullFlagScanning:
 
         mock_result = MagicMock()
         mock_result.scalars.return_value.all.return_value = []
+        mock_result.scalar_one_or_none.return_value = None
         db_session.execute = AsyncMock(return_value=mock_result)
         db_session.commit = AsyncMock()
 
@@ -519,6 +601,105 @@ class TestBullFlagEntry:
         db_session.add.assert_called()
         added_pos = db_session.add.call_args[0][0]
         assert added_pos.user_id == bot.user_id
+
+    @pytest.mark.asyncio
+    async def test_stable_exchange_bull_flag_entry_uses_shared_authorizer(self, db_session):
+        from app.market_stream.entry_authorizer import FinalEntryAuthorizer
+        from app.market_stream.execution_fence import ExecutionDecision
+
+        monitor = _make_monitor()
+        monitor.exchange.supports_stable_order_identity = True
+        redis = AsyncMock()
+        redis.eval = AsyncMock(side_effect=[1, 1, 1])
+        monitor._final_entry_authorizer = FinalEntryAuthorizer(redis)
+        bot = _make_bot(strategy_config={
+            "max_concurrent_positions": 5,
+            "max_scan_coins": 100,
+            "budget_mode": "fixed_usd",
+            "fixed_usd_amount": 100.0,
+            "timeframe": "FIFTEEN_MINUTE",
+        })
+        confirmation_start = int(time.time()) // 900 * 900 - 900
+        opportunity = _make_opportunity("SOL-USD", entry_price=150.0)
+        opportunity["pattern"]["confirmation_timestamp"] = confirmation_start
+        decision = ExecutionDecision(
+            bot.account_id,
+            bot.id,
+            bot.user_id,
+            "SOL-USD",
+            "FIFTEEN_MINUTE",
+            confirmation_start,
+            "base_order",
+        )
+        mock_result = MagicMock()
+        mock_result.scalars.return_value.all.return_value = []
+        mock_result.scalar_one_or_none.return_value = None
+        db_session.execute = AsyncMock(return_value=mock_result)
+        db_session.commit = AsyncMock()
+        db_session.flush = AsyncMock()
+        db_session.add = MagicMock()
+
+        with (
+            patch(
+                "app.monitor.bull_flag_processor.scan_for_bull_flag_opportunities",
+                new_callable=AsyncMock,
+                return_value=[opportunity],
+            ),
+            patch(
+                "app.services.coin_category_filter.filter_pairs_by_allowed_categories",
+                new_callable=AsyncMock,
+                return_value=["SOL-USD"],
+            ),
+            patch("app.monitor.bull_flag_processor.setup_bull_flag_position_stops"),
+            _patch_reconcile(),
+            _patch_buy_trade(),
+        ):
+            result = await process_bull_flag_bot(monitor, db_session, bot)
+
+        assert len(result["entries"]) == 1
+        assert monitor.exchange.create_market_order.await_args.kwargs[
+            "client_order_id"
+        ] == decision.stable_order_identity
+        assert redis.eval.await_count == 3
+
+    @pytest.mark.asyncio
+    async def test_stable_bull_flag_replay_returns_existing_exact_account_trade_without_rebooking(
+        self,
+        db_session,
+    ):
+        monitor = _make_monitor()
+        monitor.exchange.supports_stable_order_identity = True
+        bot = _make_bot()
+        session = MagicMock(stable_order_identity="01f6ac9e-bb14-5d61-b4f0-98d6ba3f5082")
+        session.begin_submission = AsyncMock()
+        session.finish_booked = AsyncMock()
+        existing_trade = MagicMock(id=88, order_id="order-abc")
+
+        with (
+            patch(
+                "app.trading_engine.buy_executor._find_existing_stable_buy_trade",
+                new_callable=AsyncMock,
+                return_value=existing_trade,
+            ) as find_existing,
+            patch(
+                "app.trading_engine.fill_reconciler.reconcile_order_fill",
+                new_callable=AsyncMock,
+            ) as reconcile,
+        ):
+            entry = await _execute_bull_flag_entry_order(
+                monitor,
+                db_session,
+                bot,
+                "SOL-USD",
+                _make_opportunity("SOL-USD")["pattern"],
+                100.0,
+                session,
+            )
+
+        assert entry is None
+        find_existing.assert_awaited_once_with(db_session, bot, "ord-123")
+        reconcile.assert_not_awaited()
+        session.finish_booked.assert_awaited_once_with()
 
     @pytest.mark.asyncio
     async def test_skips_existing_product(self, db_session):

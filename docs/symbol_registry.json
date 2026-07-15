@@ -1761,6 +1761,21 @@
         "route_lease_key",
         "route_scope"
       ],
+      "EntryAuthorizationSession": [
+        "__init__",
+        "_renew_loop",
+        "authorize",
+        "begin_submission",
+        "complete_booked",
+        "ensure_active",
+        "finish_booked",
+        "mark_submission_started",
+        "matches_scope",
+        "release_pre_submit",
+        "stable_order_identity",
+        "start_renewal",
+        "stop_renewal"
+      ],
       "FinalEntryAuthorizer": [
         "__init__",
         "_keys_and_args",
@@ -1770,7 +1785,9 @@
         "renew"
       ]
     },
-    "functions": []
+    "functions": [
+      "build_rest_entry_authorization_session"
+    ]
   },
   "backend/app/market_stream/evaluation_coordinator.py": {
     "classes": {
@@ -2323,6 +2340,7 @@
       "_bull_flag_entry_gates",
       "_check_bull_flag_exits",
       "_enter_bull_flag_position",
+      "_execute_bull_flag_entry_order",
       "_execute_bull_flag_exit",
       "_order_succeeded",
       "_resolve_entry_usd_amount",
@@ -2392,6 +2410,7 @@
       "_log_indicator_evaluations",
       "_log_signal_decisions",
       "_resolve_strategy",
+      "_rest_entry_authorization",
       "_submit_rest_decision_observation",
       "process_bot_pair"
     ]
@@ -3187,6 +3206,7 @@
     "functions": [
       "_check_ip_rate_limit",
       "_check_rate_limit",
+      "_prepare_webhook_entry_input",
       "_within_limit",
       "tradingview_webhook"
     ]
@@ -5028,11 +5048,13 @@
     "classes": {},
     "functions": [
       "_create_buy_trade_record",
+      "_find_existing_paper_buy_replay",
       "_find_existing_stable_buy_trade",
       "_find_existing_stable_pending_order",
       "_handle_unconfirmed_buy",
       "_post_buy_operations",
       "_reconcile_buy_fill",
+      "_resolve_buy_order_identity",
       "_submit_buy_market_order",
       "_validate_and_reject",
       "_validate_stable_order_account",
@@ -5193,6 +5215,7 @@
       "_execute_buy_trade",
       "_log_budget_blocker_if_applicable",
       "_prevalidate_buy_order",
+      "_prevalidate_new_entry_slippage",
       "_run_new_position_preflight",
       "_verify_buy_balance_toctou"
     ]

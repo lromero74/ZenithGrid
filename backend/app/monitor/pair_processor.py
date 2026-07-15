@@ -31,6 +31,10 @@ from app.market_stream.decision_comparison import (
     strategy_decision_fingerprint,
     strategy_signal_names,
 )
+from app.market_stream.entry_authorizer import (
+    EntryAuthorizationSession,
+    build_rest_entry_authorization_session,
+)
 from app.market_stream.execution_fence import execution_decision_from_candles
 from app.market_stream.shadow_state import ShadowRoute
 from app.market_stream.ownership import rest_owns_new_entries
@@ -595,6 +599,30 @@ async def _log_indicator_evaluations(
 # ---------------------------------------------------------------------------
 
 
+def _rest_entry_authorization(
+    monitor: Any,
+    bot: Bot,
+    product_id: str,
+    candles_by_timeframe: dict,
+) -> EntryAuthorizationSession | None:
+    exchange = getattr(monitor, "exchange", None)
+    if not bool(getattr(exchange, "supports_stable_order_identity", False)):
+        return None
+    decision = execution_decision_from_candles(
+        account_id=bot.account_id,
+        bot_id=bot.id,
+        category_user_id=bot.user_id,
+        product_id=product_id,
+        candles_by_timeframe=candles_by_timeframe,
+        as_of_timestamp=int(utcnow().timestamp()),
+    )
+    return build_rest_entry_authorization_session(
+        getattr(monitor, "_final_entry_authorizer", None),
+        exchange,
+        decision,
+    )
+
+
 async def _execute_trades(
     monitor, db: AsyncSession, bot: Bot, product_id: str, strategy: Any,
     candles: list, current_price: float, candles_by_timeframe: dict,
@@ -646,9 +674,18 @@ async def _execute_trades(
         new_engine = StrategyTradingEngine(
             db=db, exchange=monitor.exchange, bot=bot, strategy=strategy, product_id=product_id,
         )
+        entry_authorization = _rest_entry_authorization(
+            monitor, bot, product_id, candles_by_timeframe,
+        )
+        entry_kwargs = (
+            {"entry_authorization": entry_authorization}
+            if entry_authorization is not None
+            else {}
+        )
         new_result = await new_engine.process_signal(
             candles, current_price, pre_analyzed_signal=signal_data,
             candles_by_timeframe=candles_by_timeframe, position_override=None,
+            **entry_kwargs,
         )
         logger.info(f"  New simultaneous deal result: {new_result['action']} - {new_result['reason']}")
         if new_result.get("action") not in ("none", "hold"):
@@ -658,9 +695,18 @@ async def _execute_trades(
         engine = StrategyTradingEngine(
             db=db, exchange=monitor.exchange, bot=bot, strategy=strategy, product_id=product_id,
         )
+        entry_authorization = _rest_entry_authorization(
+            monitor, bot, product_id, candles_by_timeframe,
+        )
+        entry_kwargs = (
+            {"entry_authorization": entry_authorization}
+            if entry_authorization is not None
+            else {}
+        )
         result = await engine.process_signal(
             candles, current_price, pre_analyzed_signal=signal_data,
             candles_by_timeframe=candles_by_timeframe,
+            **entry_kwargs,
         )
     elif same_pair_count == 0:
         result = {"action": "none", "reason": "REST new-entry ownership disabled"}
