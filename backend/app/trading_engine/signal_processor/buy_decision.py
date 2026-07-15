@@ -20,6 +20,7 @@ from app.services.exchange_paper import exchange_is_paper
 from app.services.indicator_log_service import log_indicator_evaluation
 from app.trading_engine.book_depth_guard import check_buy_slippage
 from app.trading_engine.buy_executor import execute_buy
+from app.trading_engine.cancel_safe import buy_budget_exhausted
 from app.trading_engine.order_logger import OrderLogEntry, log_order_to_history
 from app.trading_engine.perps_executor import execute_perps_open
 from app.trading_engine.position_manager import (
@@ -495,6 +496,45 @@ async def _execute_buy_trade(
     # Check if this is a short order (bidirectional DCA)
     direction = signal_data.get("direction", "long")
     is_short = direction == "short"
+    entry_authorization = ctx.entry_authorization if is_new_position else None
+
+    if is_new_position and not is_short and getattr(ctx.bot, "market_type", "spot") != "perps":
+        hold_result = await _prevalidate_new_entry_slippage(ctx, quote_amount, signal_data)
+        if hold_result is not None:
+            return hold_result
+
+    if entry_authorization is not None:
+        if not entry_authorization.matches_scope(
+            ctx.bot.account_id,
+            ctx.bot.id,
+            ctx.bot.user_id,
+            ctx.product_id,
+        ):
+            return {
+                "action": "hold",
+                "reason": "Entry authorization scope does not match the bot account",
+                "signal": signal_data,
+            }
+        if is_short or getattr(ctx.bot, "market_type", "spot") == "perps":
+            return {
+                "action": "hold",
+                "reason": "Stream entry authorization supports spot long base orders only",
+                "signal": signal_data,
+            }
+        if buy_budget_exhausted():
+            return {
+                "action": "hold",
+                "reason": "Buy deferred: insufficient pair time budget for safe order finalize",
+                "signal": signal_data,
+            }
+        authorization_outcome = await entry_authorization.authorize()
+        if not entry_authorization.authorized:
+            return {
+                "action": "hold",
+                "reason": f"Entry authorization denied: {authorization_outcome.value}",
+                "signal": signal_data,
+            }
+        entry_authorization.start_renewal()
 
     if is_new_position:
         action_verb = "SELL" if is_short else "BUY"
@@ -518,8 +558,11 @@ async def _execute_buy_trade(
         trade, position, early_result = await _dispatch_buy_order(
             ctx, position, quote_amount, signal_data, buy_reason,
             trade_type=trade_type, is_new_position=is_new_position, is_short=is_short,
+            entry_authorization=entry_authorization,
         )
         if early_result is not None:
+            if entry_authorization is not None:
+                await entry_authorization.stop_renewal()
             return early_result
 
         if trade is None:
@@ -529,7 +572,33 @@ async def _execute_buy_trade(
             # Market order executed immediately
             logger.info(f"  ✅ Trade executed: ID={trade.id}, Order={trade.order_id}")
 
+    except asyncio.CancelledError:
+        if entry_authorization is not None:
+            await entry_authorization.stop_renewal()
+            if not entry_authorization.submission_started:
+                if is_new_position and position:
+                    position.status = "failed"
+                    position.last_error_message = "Initial buy cancelled before submission"
+                    position.last_error_timestamp = utcnow()
+                    position.closed_at = utcnow()
+                    try:
+                        await asyncio.shield(db.commit())
+                    except Exception:
+                        logger.critical(
+                            "Could not fail pre-submit cancelled position %s",
+                            position.id,
+                            exc_info=True,
+                        )
+                await entry_authorization.release_pre_submit()
+        raise
     except Exception as e:
+        if entry_authorization is not None:
+            await entry_authorization.stop_renewal()
+            if not entry_authorization.submission_started:
+                try:
+                    await entry_authorization.release_pre_submit()
+                except Exception:
+                    logger.error("Failed to release pre-submit entry authorization", exc_info=True)
         logger.error(f"  ❌ Trade execution failed: {e}")
         # If this was a new position and trade failed, mark it as failed (don't leave orphaned)
         if is_new_position and position:
@@ -560,6 +629,28 @@ async def _execute_buy_trade(
     )
 
     return {"action": "buy", "reason": buy_reason, "signal": signal_data, "trade": trade, "position": position}
+
+
+async def _prevalidate_new_entry_slippage(
+    ctx: TradeContext,
+    quote_amount: float,
+    signal_data: Dict[str, Any],
+) -> Optional[Dict[str, Any]]:
+    """Run the final external-data blocker before claiming a new entry attempt."""
+    config = ctx.bot.strategy_config or {}
+    if config.get("base_execution_type", "market") != "market" or not config.get("slippage_guard", False):
+        return None
+    proceed, reason = await check_buy_slippage(
+        ctx.exchange, ctx.product_id, quote_amount, config,
+    )
+    if proceed:
+        return None
+    logger.warning("  🛡️ Slippage guard blocked buy: %s", reason)
+    return {
+        "action": "hold",
+        "reason": f"Slippage guard: {reason}",
+        "signal": signal_data,
+    }
 
 
 async def _prevalidate_buy_order(
@@ -687,6 +778,7 @@ async def _dispatch_buy_order(
     ctx: TradeContext, position: Position, quote_amount: float,
     signal_data: Dict[str, Any], buy_reason: str,
     *, trade_type: str, is_new_position: bool, is_short: bool,
+    entry_authorization=None,
 ):
     """Route the order to the right executor: perps, short (sell-to-open), or long buy.
 
@@ -763,7 +855,11 @@ async def _dispatch_buy_order(
         # Slippage guard for market buy orders
         buy_config = bot.strategy_config or {}
         exec_key = "base_execution_type" if trade_type == "initial" else "dca_execution_type"
-        if buy_config.get(exec_key, "market") == "market" and buy_config.get("slippage_guard", False):
+        if (
+            not is_new_position
+            and buy_config.get(exec_key, "market") == "market"
+            and buy_config.get("slippage_guard", False)
+        ):
             proceed, guard_reason = await check_buy_slippage(
                 exchange, product_id, quote_amount, buy_config
             )
@@ -785,6 +881,11 @@ async def _dispatch_buy_order(
         # into signal_data so the executed trade records why it fired
         # (entry signal for a base order, price-deviation for a safety order).
         buy_signal_data = {**(signal_data or {}), "trigger_reason": buy_reason}
+        entry_authorization_kwargs = (
+            {"entry_authorization": entry_authorization}
+            if entry_authorization is not None
+            else {}
+        )
         trade = await execute_buy(
             db=db,
             exchange=exchange,
@@ -797,6 +898,7 @@ async def _dispatch_buy_order(
             trade_type=trade_type,
             signal_data=buy_signal_data,
             commit_on_error=not is_new_position,  # Don't commit errors for base orders
+            **entry_authorization_kwargs,
         )
 
     return trade, position, None

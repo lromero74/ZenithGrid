@@ -11,6 +11,8 @@ Covers TradingView webhook integration:
 """
 
 import pytest
+from types import SimpleNamespace
+import time
 from app.utils.timeutil import utcnow
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -246,6 +248,7 @@ async def test_valid_webhook_calls_process_signal(webhook_setup, db_session):
 
     # Mock the exchange client and process_signal
     mock_exchange = MagicMock()
+    mock_exchange.supports_stable_order_identity = False
     mock_exchange.get_current_price = AsyncMock(return_value=100000.0)
     mock_exchange.get_candles = AsyncMock(return_value=[])
 
@@ -271,6 +274,108 @@ async def test_valid_webhook_calls_process_signal(webhook_setup, db_session):
     assert "Webhook signal executed" in response.reason
     # Verify process_signal was called
     mock_engine_instance.process_signal.assert_called_once()
+
+
+async def test_rest_webhook_buy_forwards_process_shared_entry_authorization(webhook_setup, db_session):
+    from app.market_stream.entry_authorizer import FinalEntryAuthorizer
+    from app.routers.webhook_router import tradingview_webhook, TradingViewAlert, _rate_limit_store
+
+    _rate_limit_store.clear()
+    _user, _account, bot = webhook_setup
+    alert = TradingViewAlert(token=bot.webhook_token, side="buy", symbol="BTC-USD")
+    candle_start = int(time.time()) // 300 * 300 - 300
+    exchange = MagicMock(supports_stable_order_identity=True)
+    exchange.get_current_price = AsyncMock(return_value=100_000.0)
+    exchange.get_candles = AsyncMock(return_value=[{
+        "start": candle_start,
+        "open": 99_000.0,
+        "high": 101_000.0,
+        "low": 98_500.0,
+        "close": 100_000.0,
+        "volume": 10.0,
+    }])
+    authorizer = FinalEntryAuthorizer(AsyncMock())
+    request = SimpleNamespace(
+        client=None,
+        app=SimpleNamespace(state=SimpleNamespace(market_stream_entry_authorizer=authorizer)),
+    )
+
+    with (
+        patch(
+            "app.services.exchange_service.get_exchange_client_for_account",
+            new_callable=AsyncMock,
+            return_value=exchange,
+        ),
+        patch("app.strategies.StrategyRegistry.get_strategy", return_value=MagicMock()),
+        patch("app.trading_engine.trading_engine_v2.StrategyTradingEngine") as engine_class,
+    ):
+        engine_class.return_value.process_signal = AsyncMock(
+            return_value={"action": "buy", "reason": "accepted"},
+        )
+        response = await tradingview_webhook(alert, request=request, db=db_session)
+
+    assert response.action == "buy"
+    session = engine_class.return_value.process_signal.await_args.kwargs["entry_authorization"]
+    assert session.authorizer is authorizer
+    assert session.matches_scope(bot.account_id, bot.id, bot.user_id, "BTC-USD") is True
+
+
+async def test_duplicate_webhook_token_across_accounts_fails_closed(webhook_setup, db_session):
+    from app.routers.webhook_router import tradingview_webhook, TradingViewAlert, _rate_limit_store
+
+    _rate_limit_store.clear()
+    owner, _account, bot = webhook_setup
+    same_user_account = await _make_account(db_session, owner)
+    same_user_account.name = "Same-user second account"
+    await _make_bot(
+        db_session,
+        owner,
+        same_user_account,
+        name="Duplicate same user",
+        webhook_token=bot.webhook_token,
+    )
+    other_user = User(email="webhook-other@example.com", hashed_password="x", is_active=True)
+    db_session.add(other_user)
+    await db_session.flush()
+    other_account = await _make_account(db_session, other_user)
+    other_account.name = "Different-user account"
+    await _make_bot(
+        db_session,
+        other_user,
+        other_account,
+        name="Duplicate different user",
+        webhook_token=bot.webhook_token,
+    )
+
+    with pytest.raises(HTTPException) as exc_info:
+        await tradingview_webhook(
+            TradingViewAlert(token=bot.webhook_token, side="buy", symbol="BTC-USD"),
+            db=db_session,
+        )
+
+    assert exc_info.value.status_code == 404
+
+
+async def test_stream_owned_bot_rejects_direct_buy_webhook(webhook_setup, db_session):
+    from app.market_stream.ownership import EvaluationEngine
+    from app.routers.webhook_router import tradingview_webhook, TradingViewAlert, _rate_limit_store
+
+    _rate_limit_store.clear()
+    _user, _account, bot = webhook_setup
+    alert = TradingViewAlert(token=bot.webhook_token, side="buy", symbol="BTC-USD")
+
+    with (
+        patch(
+            "app.routers.webhook_router.get_bot_evaluation_engine",
+            return_value=EvaluationEngine.STREAM,
+        ),
+        patch("app.trading_engine.trading_engine_v2.StrategyTradingEngine") as engine_class,
+    ):
+        response = await tradingview_webhook(alert, db=db_session)
+
+    assert response.status == "rejected"
+    assert "stream" in response.reason.lower()
+    engine_class.assert_not_called()
 
 
 async def test_rate_limit_exceeded_returns_429(webhook_setup, db_session):

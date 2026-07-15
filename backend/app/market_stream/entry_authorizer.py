@@ -1,8 +1,11 @@
 """Atomic ownership and single-flight authorization for new-position entries."""
 
+import asyncio
 from dataclasses import dataclass
 from enum import Enum
+import logging
 from typing import Any
+from uuid import uuid4
 
 from app.market_stream.execution_fence import (
     DEFAULT_EXECUTION_DECISION_TTL_SECONDS,
@@ -19,6 +22,9 @@ from app.market_stream.route_ownership import (
     _is_valid_fencing_identity,
     _validated_fence_args,
 )
+
+
+logger = logging.getLogger(__name__)
 
 
 _LUA_VALIDATE_DECISION = """
@@ -534,3 +540,186 @@ class FinalEntryAuthorizer:
             self.attempt_ttl_seconds,
         )
         return keys, args
+
+
+class EntryAuthorizationSession:
+    """Stateful execution adapter that keeps one authorized attempt alive."""
+
+    _AUTHORIZED_OUTCOMES = frozenset({
+        EntryAuthorizationOutcome.ACQUIRED,
+        EntryAuthorizationOutcome.RESUMED,
+        EntryAuthorizationOutcome.REENTERED,
+    })
+
+    def __init__(
+        self,
+        authorizer: Any,
+        request: EntryAuthorizationRequest,
+        *,
+        renewal_interval_seconds: float | None = None,
+    ) -> None:
+        required = ("authorize", "renew", "release", "complete")
+        if any(not callable(getattr(authorizer, name, None)) for name in required):
+            raise ValueError("entry authorization session authorizer is invalid")
+        if not isinstance(request, EntryAuthorizationRequest):
+            raise ValueError("entry authorization session request is invalid")
+        interval = renewal_interval_seconds
+        authorizer_ttl = getattr(authorizer, "attempt_ttl_seconds", 120)
+        max_interval = (
+            float(authorizer_ttl) / 3.0
+            if isinstance(authorizer_ttl, int)
+            and not isinstance(authorizer_ttl, bool)
+            and authorizer_ttl > 0
+            else 40.0
+        )
+        if interval is None:
+            interval = max(1.0, max_interval)
+        if (
+            not isinstance(interval, (int, float))
+            or isinstance(interval, bool)
+            or not 0 < float(interval) <= max_interval
+        ):
+            raise ValueError("entry authorization renewal interval is invalid")
+        self.authorizer = authorizer
+        self.request = request
+        self.renewal_interval_seconds = float(interval)
+        self.authorized = False
+        self.submission_started = False
+        self.renewal_lost = False
+        self._renewal_task: asyncio.Task | None = None
+
+    @property
+    def stable_order_identity(self) -> str:
+        return self.request.decision.stable_order_identity
+
+    def matches_scope(
+        self,
+        account_id: int,
+        bot_id: int,
+        category_user_id: int,
+        product_id: str,
+    ) -> bool:
+        decision = self.request.decision
+        return (
+            decision.account_id == account_id
+            and decision.bot_id == bot_id
+            and decision.category_user_id == category_user_id
+            and decision.product_id == product_id
+            and decision.phase == "base_order"
+        )
+
+    async def authorize(self) -> EntryAuthorizationOutcome:
+        outcome = await self.authorizer.authorize(self.request)
+        self.authorized = outcome in self._AUTHORIZED_OUTCOMES
+        return outcome
+
+    def start_renewal(self) -> None:
+        if not self.authorized or self._renewal_task is not None:
+            raise RuntimeError("entry authorization renewal cannot start")
+        self._renewal_task = asyncio.create_task(
+            self._renew_loop(),
+            name=f"entry-attempt-renew-{self.request.decision.bot_id}",
+        )
+
+    async def ensure_active(self) -> bool:
+        if not self.authorized or self.renewal_lost:
+            return False
+        try:
+            outcome = await self.authorizer.renew(self.request)
+        except Exception:
+            self.renewal_lost = True
+            logger.error("Entry authorization renewal failed", exc_info=True)
+            return False
+        if outcome is not EntryAttemptRenewOutcome.RENEWED:
+            self.renewal_lost = True
+            return False
+        return True
+
+    def mark_submission_started(self) -> None:
+        if not self.authorized or self.renewal_lost or self.submission_started:
+            raise RuntimeError("entry authorization is not active for submission")
+        self.submission_started = True
+
+    async def begin_submission(self) -> None:
+        if not await self.ensure_active():
+            raise RuntimeError("entry authorization was lost before exchange submission")
+        self.mark_submission_started()
+
+    async def release_pre_submit(self) -> EntryAttemptReleaseOutcome | None:
+        if not self.authorized or self.submission_started:
+            return None
+        outcome = await asyncio.shield(self.authorizer.release(self.request))
+        self.authorized = False
+        return outcome
+
+    async def complete_booked(self) -> EntryAttemptCompleteOutcome:
+        if not self.submission_started:
+            raise RuntimeError("entry authorization cannot complete before submission")
+        outcome = await self.authorizer.complete(self.request)
+        if outcome in (
+            EntryAttemptCompleteOutcome.COMPLETED,
+            EntryAttemptCompleteOutcome.ALREADY_COMPLETED,
+        ):
+            self.authorized = False
+        return outcome
+
+    async def finish_booked(self) -> EntryAttemptCompleteOutcome | None:
+        """Stop renewal and terminally complete without invalidating a booked order."""
+        await self.stop_renewal()
+        try:
+            outcome = await self.complete_booked()
+        except Exception:
+            logger.critical("Booked entry authorization completion failed", exc_info=True)
+            return None
+        if outcome not in (
+            EntryAttemptCompleteOutcome.COMPLETED,
+            EntryAttemptCompleteOutcome.ALREADY_COMPLETED,
+        ):
+            logger.critical("Booked entry could not complete its authorization: %s", outcome.value)
+        return outcome
+
+    async def stop_renewal(self) -> None:
+        task = self._renewal_task
+        self._renewal_task = None
+        if task is None:
+            return
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+
+    async def _renew_loop(self) -> None:
+        while True:
+            await asyncio.sleep(self.renewal_interval_seconds)
+            if not await self.ensure_active():
+                logger.error(
+                    "Entry authorization renewal was lost for account=%s bot=%s product=%s",
+                    self.request.decision.account_id,
+                    self.request.decision.bot_id,
+                    self.request.decision.product_id,
+                )
+                return
+
+
+def build_rest_entry_authorization_session(
+    authorizer: Any,
+    exchange: Any,
+    decision: ExecutionDecision,
+) -> EntryAuthorizationSession | None:
+    """Build the process-shared REST attempt session for stable-order exchanges."""
+    if not bool(getattr(exchange, "supports_stable_order_identity", False)):
+        return None
+    if not isinstance(authorizer, FinalEntryAuthorizer):
+        raise RuntimeError("stable-order exchange is missing the process-owned entry authorizer")
+    if not isinstance(decision, ExecutionDecision):
+        raise ValueError("REST entry authorization decision is invalid")
+    return EntryAuthorizationSession(
+        authorizer,
+        EntryAuthorizationRequest(
+            decision=decision,
+            engine=OwnershipEngine.REST,
+            decision_token=decision.stable_order_identity,
+            attempt_token=str(uuid4()),
+        ),
+    )

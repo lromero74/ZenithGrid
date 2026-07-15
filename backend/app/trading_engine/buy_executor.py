@@ -529,6 +529,42 @@ async def _handle_unconfirmed_buy(
         )
 
 
+def _resolve_buy_order_identity(
+    bot: Bot,
+    position: Position,
+    client_order_id: Optional[str],
+    entry_authorization: Any,
+) -> Optional[str]:
+    if entry_authorization is not None:
+        if client_order_id is not None:
+            raise ValueError("entry authorization and client order identity cannot both be supplied")
+        client_order_id = entry_authorization.stable_order_identity
+    if client_order_id is not None:
+        _validate_stable_order_account(bot, position)
+    return client_order_id
+
+
+async def _find_existing_paper_buy_replay(
+    db: AsyncSession,
+    exchange: ExchangeClient,
+    bot: Bot,
+    product_id: str,
+    client_order_id: Optional[str],
+    entry_authorization: Any,
+) -> Optional[Trade]:
+    if client_order_id is None or not await exchange_is_paper(exchange):
+        return None
+    existing_trade = await _find_existing_stable_buy_trade(
+        db, bot, f"paper-{client_order_id}",
+    )
+    if existing_trade is not None:
+        if entry_authorization is not None:
+            await entry_authorization.begin_submission()
+            await entry_authorization.finish_booked()
+        logger.info("Stable paper replay found existing trade for %s", product_id)
+    return existing_trade
+
+
 async def execute_buy(
     db: AsyncSession,
     exchange: ExchangeClient,
@@ -542,6 +578,7 @@ async def execute_buy(
     signal_data: Optional[Dict[str, Any]] = None,
     commit_on_error: bool = True,
     client_order_id: Optional[str] = None,
+    entry_authorization: Any = None,
 ) -> Optional[Trade]:
     """
     Execute a buy order (market or limit based on configuration)
@@ -567,23 +604,21 @@ async def execute_buy(
     Returns:
         Trade record (for market orders only; limit orders return None)
     """
+    client_order_id = _resolve_buy_order_identity(
+        bot, position, client_order_id, entry_authorization,
+    )
     quote_currency = get_quote_currency(product_id)
-
-    if client_order_id is not None:
-        _validate_stable_order_account(bot, position)
 
     # Check if shutdown is in progress - reject new orders
     if shutdown_manager.is_shutting_down:
         logger.warning(f"Rejecting order for {product_id} - shutdown in progress")
         raise RuntimeError("Cannot place orders - shutdown in progress")
 
-    if client_order_id is not None and await exchange_is_paper(exchange):
-        existing_trade = await _find_existing_stable_buy_trade(
-            db, bot, f"paper-{client_order_id}",
-        )
-        if existing_trade is not None:
-            logger.info("Stable paper replay found existing trade for %s", product_id)
-            return existing_trade
+    existing_trade = await _find_existing_paper_buy_replay(
+        db, exchange, bot, product_id, client_order_id, entry_authorization,
+    )
+    if existing_trade is not None:
+        return existing_trade
 
     # New capital deployment: defer when the pair watchdog budget can't cover
     # a safe submit + fill reconcile + booking (exits never defer — BUY-only gate).
@@ -625,7 +660,9 @@ async def execute_buy(
                 f"{quote_amount:.8f} {quote_currency} @ {limit_price:.8f}"
             )
             order_identity_kwargs = (
-                {"client_order_id": client_order_id} if client_order_id is not None else {}
+                {"entry_authorization": entry_authorization}
+                if entry_authorization is not None
+                else ({"client_order_id": client_order_id} if client_order_id is not None else {})
             )
             await execute_limit_buy(
                 db=db,
@@ -660,6 +697,8 @@ async def execute_buy(
     async def _finalize_market_buy():
         """Submit → reconcile → record → commit. Runs cancel-safe: a pair/bot
         watchdog cancellation mid-span must not orphan the live order."""
+        if entry_authorization is not None:
+            await entry_authorization.begin_submission()
         order_identity_kwargs = (
             {"client_order_id": client_order_id} if client_order_id is not None else {}
         )
@@ -698,6 +737,8 @@ async def execute_buy(
         if client_order_id is not None:
             existing_trade = await _find_existing_stable_buy_trade(db, bot, order_id)
             if existing_trade is not None:
+                if entry_authorization is not None:
+                    await entry_authorization.finish_booked()
                 logger.info("Stable order replay found existing trade for %s", product_id)
                 return (
                     existing_trade, order_id, actual_base_amount,
@@ -716,6 +757,8 @@ async def execute_buy(
             trade_type=trade_type,
             signal_data=signal_data,
         )
+        if entry_authorization is not None:
+            await entry_authorization.finish_booked()
         return booked, order_id, actual_base_amount, actual_quote_amount, actual_price, False
 
     trade, order_id, actual_base_amount, actual_quote_amount, actual_price, replayed = (
@@ -757,6 +800,7 @@ async def execute_limit_buy(
     signal_data: Optional[Dict[str, Any]] = None,
     post_only: bool = False,
     client_order_id: Optional[str] = None,
+    entry_authorization: Any = None,
 ) -> PendingOrder:
     """
     Place a limit buy order and track it in pending_orders table
@@ -777,16 +821,19 @@ async def execute_limit_buy(
     Returns:
         PendingOrder record
     """
+    client_order_id = _resolve_buy_order_identity(
+        bot, position, client_order_id, entry_authorization,
+    )
     quote_currency = get_quote_currency(product_id)
-
-    if client_order_id is not None:
-        _validate_stable_order_account(bot, position)
 
     if client_order_id is not None and await exchange_is_paper(exchange):
         existing_pending = await _find_existing_stable_pending_order(
             db, bot, f"paper-{client_order_id}",
         )
         if existing_pending is not None:
+            if entry_authorization is not None:
+                await entry_authorization.begin_submission()
+                await entry_authorization.finish_booked()
             logger.info("Stable paper replay found existing pending order for %s", product_id)
             return existing_pending
 
@@ -805,6 +852,8 @@ async def execute_limit_buy(
         """Place → record PendingOrder → commit. Cancel-safe: a watchdog
         cancellation between placement and commit must not orphan the order."""
         try:
+            if entry_authorization is not None:
+                await entry_authorization.begin_submission()
             order_identity_kwargs = (
                 {"client_order_id": client_order_id} if client_order_id is not None else {}
             )
@@ -828,6 +877,8 @@ async def execute_limit_buy(
             if client_order_id is not None:
                 existing_pending = await _find_existing_stable_pending_order(db, bot, order_id)
                 if existing_pending is not None:
+                    if entry_authorization is not None:
+                        await entry_authorization.finish_booked()
                     logger.info("Stable order replay found existing pending order for %s", product_id)
                     return existing_pending
 
@@ -845,6 +896,9 @@ async def execute_limit_buy(
         db.add(record)
         await db.commit()
         await db.refresh(record)
+
+        if entry_authorization is not None:
+            await entry_authorization.finish_booked()
 
         logger.info(
             f"Placed limit buy order: {quote_amount:.8f} {quote_currency} @ {limit_price:.8f} (Order ID: {order_id})"

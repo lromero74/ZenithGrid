@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.currency_utils import get_quote_currency
 from app.exchange_clients.base import ExchangeClient
 from app.models import Bot, PendingOrder, Position, Trade
+from app.market_stream.entry_authorizer import EntryAuthorizationSession
 from app.strategies import TradingStrategy
 from app.exchange_clients.trading_client import TradingClient
 
@@ -207,6 +208,7 @@ class StrategyTradingEngine:
         pre_analyzed_signal: Optional[Dict[str, Any]] = None,
         candles_by_timeframe: Optional[Dict[str, List[Dict[str, Any]]]] = None,
         position_override: Any = signal_processor._POSITION_NOT_SET,
+        entry_authorization: Optional[EntryAuthorizationSession] = None,
     ) -> Dict[str, Any]:
         """Delegate to signal_processor module"""
         session_scope_factory = getattr(self.exchange, "use_db_session", None)
@@ -216,6 +218,11 @@ class StrategyTradingEngine:
             else nullcontext()
         )
         with session_scope:
+            entry_kwargs = (
+                {"entry_authorization": entry_authorization}
+                if entry_authorization is not None
+                else {}
+            )
             return await signal_processor.process_signal(
                 self.db,
                 self.exchange,
@@ -228,4 +235,5 @@ class StrategyTradingEngine:
                 pre_analyzed_signal,
                 candles_by_timeframe,
                 position_override=position_override,
+                **entry_kwargs,
             )

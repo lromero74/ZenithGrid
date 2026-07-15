@@ -121,6 +121,7 @@ class MultiBotMonitor(CandleCacheMixin, ScannablePairsMixin, BotRunnerMixin):
         # Installed only while stream shadow evaluation is active. Submission is
         # non-blocking so comparison evidence cannot delay authoritative trading.
         self._rest_decision_recorder = None
+        self._final_entry_authorizer = None
         self._decision_comparison_not_comparable = 0
 
         # Per-bot next check time tracking (Phase 2 optimization)

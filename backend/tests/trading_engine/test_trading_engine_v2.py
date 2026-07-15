@@ -566,6 +566,21 @@ class TestProcessSignal:
         call_args = mock_sp.process_signal.call_args[0]
         assert call_args[9] == multi_tf  # candles_by_timeframe
 
+    @pytest.mark.asyncio
+    @patch("app.trading_engine.trading_engine_v2.signal_processor")
+    async def test_process_signal_forwards_final_entry_authorization_by_keyword(self, mock_sp, engine):
+        mock_sp.process_signal = AsyncMock(return_value={"action": "hold"})
+        mock_sp._POSITION_NOT_SET = signal_processor._POSITION_NOT_SET
+        entry_authorization = MagicMock()
+
+        await engine.process_signal(
+            candles=[],
+            current_price=0.035,
+            entry_authorization=entry_authorization,
+        )
+
+        assert mock_sp.process_signal.await_args.kwargs["entry_authorization"] is entry_authorization
+
 
 # ===========================================================================
 # Failure / error propagation tests

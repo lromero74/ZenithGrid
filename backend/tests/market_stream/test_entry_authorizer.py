@@ -10,6 +10,7 @@ from app.market_stream.entry_authorizer import (
     EntryAttemptRenewOutcome,
     EntryAuthorizationOutcome,
     EntryAuthorizationRequest,
+    EntryAuthorizationSession,
     FinalEntryAuthorizer,
 )
 from app.market_stream.execution_fence import ExecutionDecision
@@ -357,3 +358,53 @@ async def test_real_redis_cross_scope_decision_or_attempt_fails_closed(real_mark
         await authorizer.authorize(request)
 
     assert await real_market_stream_redis.get(request.decision.redis_key) == cross_scope
+
+
+@pytest.mark.asyncio
+async def test_entry_authorization_session_renews_and_stops_without_task_leak():
+    authorizer = AsyncMock()
+    authorizer.authorize.return_value = EntryAuthorizationOutcome.ACQUIRED
+    authorizer.renew.return_value = EntryAttemptRenewOutcome.RENEWED
+    session = EntryAuthorizationSession(
+        authorizer, _rest_request(), renewal_interval_seconds=0.01,
+    )
+
+    assert await session.authorize() is EntryAuthorizationOutcome.ACQUIRED
+    session.start_renewal()
+    await asyncio.sleep(0.025)
+    await session.stop_renewal()
+
+    assert authorizer.renew.await_count >= 2
+    assert session._renewal_task is None
+
+
+@pytest.mark.asyncio
+async def test_entry_authorization_session_lost_renewal_fails_closed_before_submission():
+    authorizer = AsyncMock()
+    authorizer.authorize.return_value = EntryAuthorizationOutcome.ACQUIRED
+    authorizer.renew.return_value = EntryAttemptRenewOutcome.NOT_OWNER
+    session = EntryAuthorizationSession(authorizer, _rest_request(), renewal_interval_seconds=0.01)
+
+    await session.authorize()
+    session.start_renewal()
+    await asyncio.sleep(0.015)
+
+    assert await session.ensure_active() is False
+    with pytest.raises(RuntimeError, match="not active"):
+        session.mark_submission_started()
+    await session.stop_renewal()
+
+
+@pytest.mark.asyncio
+async def test_entry_authorization_session_never_releases_after_submission_starts():
+    authorizer = AsyncMock()
+    authorizer.authorize.return_value = EntryAuthorizationOutcome.ACQUIRED
+    authorizer.renew.return_value = EntryAttemptRenewOutcome.RENEWED
+    session = EntryAuthorizationSession(authorizer, _rest_request(), renewal_interval_seconds=0.01)
+
+    await session.authorize()
+    assert await session.ensure_active() is True
+    session.mark_submission_started()
+
+    assert await session.release_pre_submit() is None
+    authorizer.release.assert_not_awaited()

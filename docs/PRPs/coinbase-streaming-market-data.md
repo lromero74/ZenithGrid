@@ -337,7 +337,7 @@ when work is partial or a decision changes.
   - [x] Exact-route live stream lease bound to ownership epoch, subscription fingerprint, and leader generation
   - [x] Atomic exact-route entry-attempt lease and REST-to-stream transition exclusion
   - [x] Shared strict REST/stream fastest-closed-candle decision identity
-  - [ ] Shared atomic REST/stream final-entry authorizer after preflights and before exchange side effects
+  - [x] Shared atomic REST/stream final-entry authorizer after preflights and before exchange side effects
   - [ ] Stream base-order handler using the existing order executor; DCA/exits remain REST-owned
   - [ ] Explicit reconciled stream-to-REST handback; lease loss alone never grants REST ownership
   - [ ] Stopped bot, paper bot, then explicitly approved real canary
@@ -444,11 +444,17 @@ busy rather than corrupting or overtaking it. REST-to-stream transition cannot e
 attempt is active, so that worker retains renewal authority until explicit completion or release; draining
 then prevents new REST authorization before stream activation. Stream completion and release must present
 the attempt's captured epoch and lease token even after lease loss, while cross-account keys remain isolated
-in exact account Redis hash slots. The primitive is intentionally unwired and not execution-ready: the
-supervisor still rejects non-shadow startup, no live caller authenticates the supplied fingerprint or leader
-generation, and neither REST nor a stream handler yet renews the attempt through exchange submission and
-durable ledger booking. Production remains `stream_shadow`, and real execution still requires complete
-acceptance evidence plus explicit approval.
+in exact account Redis hash slots. The process lifecycle now installs one shared final authorizer even when
+stream ingestion is disabled. Normal REST monitor base/simultaneous entries, accepted TradingView buys, and
+bull-flag buys on stable-identity exchanges all claim it after their final data/balance/slippage preflights,
+renew synchronously at the actual market/limit submit boundary, retain ambiguous attempts, and complete only
+after durable trade or pending-order booking inside the cancellation-safe finalize span. Exact-account/bot
+ledger replay prevents Coinbase and paper retries, including bull-flag retries, from booking the same order
+twice. Pre-submit cancellation fails any already-committed empty position before releasing the attempt.
+Unsupported exchanges, DCA, exits, and current REST scan breadth remain unchanged. A real PaperTradingClient
+plus real Redis integration test covers the first-canary execution lifecycle. The stream base-order handler
+is still absent, the supervisor still rejects non-shadow startup, and production remains `stream_shadow`;
+real stream execution still requires the remaining Phase 5 work, acceptance evidence, and explicit approval.
 
 REST comparison now uses the same strict fastest-closed-candle constructor that future REST and stream
 execution will use for `ExecutionDecision`. Missing, unsupported, misaligned, or still-open candle series

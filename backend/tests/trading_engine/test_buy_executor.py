@@ -285,6 +285,41 @@ class TestExecuteBuy:
         assert tc.buy.await_args.kwargs["client_order_id"] == stable_id
 
     @pytest.mark.asyncio
+    async def test_market_buy_revalidates_authorization_at_actual_submit_boundary(self):
+        db = _make_db()
+        exchange = _make_exchange()
+        tc = _make_trading_client()
+        stable_id = "01f6ac9e-bb14-5d61-b4f0-98d6ba3f5082"
+        entry_authorization = MagicMock(stable_order_identity=stable_id)
+        entry_authorization.begin_submission = AsyncMock()
+        entry_authorization.finish_booked = AsyncMock()
+
+        async def _buy(**kwargs):
+            entry_authorization.begin_submission.assert_awaited_once_with()
+            return {
+                "success_response": {"order_id": "order-abc-123"},
+                "error_response": {},
+            }
+
+        tc.buy.side_effect = _buy
+        trade = await execute_buy(
+            db=db,
+            exchange=exchange,
+            trading_client=tc,
+            bot=_make_bot(),
+            product_id="ETH-USD",
+            position=_make_position(),
+            quote_amount=100.0,
+            current_price=3000.0,
+            trade_type="initial",
+            entry_authorization=entry_authorization,
+        )
+
+        assert trade is not None
+        assert tc.buy.await_args.kwargs["client_order_id"] == stable_id
+        entry_authorization.finish_booked.assert_awaited_once_with()
+
+    @pytest.mark.asyncio
     async def test_stable_market_replay_returns_exact_account_trade_without_rebooking(self):
         db = _make_db()
         existing_trade = MagicMock()
@@ -1353,6 +1388,11 @@ class TestCancelSafeBuyFinalize:
         tc = _make_trading_client()
         bot = _make_bot()
         position = _make_position()
+        entry_authorization = MagicMock(
+            stable_order_identity="01f6ac9e-bb14-5d61-b4f0-98d6ba3f5082",
+        )
+        entry_authorization.begin_submission = AsyncMock()
+        entry_authorization.finish_booked = AsyncMock()
 
         buy_returned = asyncio.Event()
 
@@ -1383,6 +1423,7 @@ class TestCancelSafeBuyFinalize:
             quote_amount=100.0,
             current_price=3000.0,
             trade_type="initial",
+            entry_authorization=entry_authorization,
         ))
         await buy_returned.wait()
         await asyncio.sleep(0)  # let execute_buy advance into fill reconcile
@@ -1396,6 +1437,8 @@ class TestCancelSafeBuyFinalize:
         db.commit.assert_awaited()
         assert position.total_base_acquired == 1.0
         assert position.total_quote_spent == 3000.0
+        entry_authorization.begin_submission.assert_awaited_once_with()
+        entry_authorization.finish_booked.assert_awaited_once_with()
 
     @pytest.mark.asyncio
     async def test_exhausted_pair_budget_defers_market_buy(self):
@@ -1473,6 +1516,11 @@ class TestCancelSafeLimitBuyAndCloseShortFinalize:
         db = _make_db()
         exchange = _make_exchange()
         tc = _make_trading_client()
+        entry_authorization = MagicMock(
+            stable_order_identity="01f6ac9e-bb14-5d61-b4f0-98d6ba3f5082",
+        )
+        entry_authorization.begin_submission = AsyncMock()
+        entry_authorization.finish_booked = AsyncMock()
 
         placed = asyncio.Event()
 
@@ -1497,6 +1545,7 @@ class TestCancelSafeLimitBuyAndCloseShortFinalize:
             quote_amount=100.0,
             limit_price=2900.0,
             trade_type="safety_order_1",
+            entry_authorization=entry_authorization,
         ))
         await placed.wait()
         await asyncio.sleep(0)
@@ -1511,6 +1560,8 @@ class TestCancelSafeLimitBuyAndCloseShortFinalize:
         assert pending.order_id == "limit-order-456"
         assert pending.status == "pending"
         db.commit.assert_awaited()
+        entry_authorization.begin_submission.assert_awaited_once_with()
+        entry_authorization.finish_booked.assert_awaited_once_with()
 
     @pytest.mark.asyncio
     async def test_cancel_after_close_short_placed_still_books_close(self):
