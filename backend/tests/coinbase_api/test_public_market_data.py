@@ -14,11 +14,13 @@ import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from app.coinbase_api.public_market_data import (
+    CandleCoverageUnavailable,
     PublicMarketDataClient,
     _public_request,
     bulk_prices_for_products,
     get_btc_usd_price,
     get_candles,
+    get_candles_strict,
     get_current_price,
     get_eth_usd_price,
     get_product,
@@ -576,6 +578,59 @@ class TestGetCandles:
             "Public empty candles response (200 no candles) for ETH-BTC/FIVE_MINUTE window 1000-2000"
             in caplog.text
         )
+
+    @pytest.mark.asyncio
+    async def test_strict_fetch_accepts_valid_empty_200_as_authoritative_coverage(self):
+        with patch(
+            "app.coinbase_api.public_market_data._public_request",
+            new_callable=AsyncMock,
+            return_value={"candles": []},
+        ):
+            result = await get_candles_strict("QUIET-USD", 1000, 2000)
+
+        assert result == []
+
+    @pytest.mark.asyncio
+    async def test_strict_fetch_rejects_negative_cache_without_requesting_coinbase(self):
+        from app.cache import api_cache
+
+        await api_cache.mark_not_found("candles_DELISTED-USD_FIVE_MINUTE", 60)
+        request = AsyncMock()
+        with (
+            patch("app.coinbase_api.public_market_data._public_request", request),
+            pytest.raises(CandleCoverageUnavailable, match="negative cached"),
+        ):
+            await get_candles_strict("DELISTED-USD", 1000, 2000)
+
+        request.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_strict_fetch_rejects_live_404_as_non_authoritative(self):
+        error_response = MagicMock(status_code=404, text="Not Found")
+        http_error = httpx.HTTPStatusError("404", request=MagicMock(), response=error_response)
+
+        with (
+            patch(
+                "app.coinbase_api.public_market_data._public_request",
+                new_callable=AsyncMock,
+                side_effect=http_error,
+            ),
+            pytest.raises(CandleCoverageUnavailable, match="404"),
+        ):
+            await get_candles_strict("DELISTED-USD", 1000, 2000)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("payload", [{}, {"candles": None}, {"candles": {}}, {"candles": "invalid"}])
+    async def test_strict_fetch_rejects_missing_or_invalid_candle_collection(self, payload):
+        with (
+            patch(
+                "app.coinbase_api.public_market_data._public_request",
+                new_callable=AsyncMock,
+                return_value=payload,
+            ),
+            pytest.raises(CandleCoverageUnavailable, match="candles list"),
+        ):
+            await get_candles_strict("BTC-USD", 1000, 2000)
 
     @pytest.mark.asyncio
     async def test_logs_404_response_reason(self, caplog):

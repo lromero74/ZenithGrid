@@ -122,6 +122,16 @@ class StreamCandlePipeline:
             for key in requirements
         }
 
+    def get_repair_gap_anchors(
+        self,
+        requirements: dict[tuple[str, str], int],
+    ) -> dict[tuple[str, str], int]:
+        return {
+            key: anchor
+            for key in requirements
+            if (anchor := self.store.get_gap_bucket_start(*key)) is not None
+        }
+
     async def apply_parity_quarantine(
         self,
         transitions: Iterable[tuple[str, str, bool]],
@@ -242,8 +252,10 @@ class StreamCandlePipeline:
         *,
         recorded_at: datetime,
         repair_fences: dict[tuple[str, str], int | None],
+        repair_windows: dict[tuple[str, str], tuple[int, int]] | None = None,
     ) -> None:
         checkpoint_candles = []
+        repair_windows = repair_windows or {}
         async with self._mutation_lock:
             for key, candles in completed.items():
                 if key not in self._requirements:
@@ -260,10 +272,15 @@ class StreamCandlePipeline:
                     history,
                     recorded_at=recorded_at,
                     repaired_starts={candle.start for candle in candles},
+                    repaired_window=repair_windows.get(key),
                 )
                 if key[1] == "ONE_MINUTE":
                     self.builder.restore_closed(history[-1])
                 checkpoint_candles.append(history[-1])
+            for key, repaired_window in repair_windows.items():
+                if key in completed or key not in self._requirements:
+                    continue
+                self.store.record_repair_window(*key, repaired_window)
         await asyncio.gather(*(self._save_checkpoint(candle) for candle in checkpoint_candles))
 
     async def restore(self, product_ids: Iterable[str], *, started_at: datetime) -> int:

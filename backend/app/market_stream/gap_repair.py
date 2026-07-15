@@ -2,12 +2,12 @@
 
 import asyncio
 from collections.abc import Awaitable, Callable, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
-from app.coinbase_api.public_market_data import get_candles
+from app.coinbase_api.public_market_data import get_candles_strict
 from app.market_stream.models import ClosedCandle
 from app.market_stream.candle_store import CandleStore
 from app.market_stream.rollups import rollup_closed_candles
@@ -35,6 +35,7 @@ class RequirementBackfillResult:
     deferred: tuple[tuple[str, str], ...]
     errors: dict[tuple[str, str], str]
     request_count: int
+    coverage_windows: dict[tuple[str, str], tuple[int, int]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -53,7 +54,7 @@ class BoundedCandleBackfill:
     def __init__(
         self,
         *,
-        fetch_candles: Callable[[str, int, int, str], Awaitable[list[dict[str, Any]]]] = get_candles,
+        fetch_candles: Callable[[str, int, int, str], Awaitable[list[dict[str, Any]]]] = get_candles_strict,
         max_concurrency: int = 2,
         max_requests_per_run: int = 20,
         request_permit: Callable[[str], Awaitable[None]] | None = None,
@@ -136,9 +137,17 @@ class BoundedCandleBackfill:
         requirements: dict[tuple[str, str], int],
         *,
         end: int,
+        gap_anchors: dict[tuple[str, str], int] | None = None,
     ) -> RequirementBackfillResult:
+        gap_anchors = gap_anchors or {}
         plans = tuple(
-            self._plan_source(product_id, timeframe, lookback, end)
+            self._plan_source(
+                product_id,
+                timeframe,
+                lookback,
+                end,
+                gap_anchor=gap_anchors.get((product_id, timeframe)),
+            )
             for (product_id, timeframe), lookback in sorted(requirements.items())
         )
         if not plans:
@@ -174,24 +183,51 @@ class BoundedCandleBackfill:
             try:
                 candles = await self._fetch_source_history(plan)
                 if not candles:
-                    raise BackfillError(f"REST backfill returned no candles for {plan.product_id} {plan.timeframe}")
-                return key, candles, None
+                    return (
+                        key, (),
+                        f"REST backfill returned no candles for {plan.product_id} {plan.timeframe}",
+                        (plan.source_start, plan.source_end),
+                    )
+                return key, candles, None, (plan.source_start, plan.source_end)
             except Exception as exc:
-                return key, (), str(exc)
+                return key, (), str(exc), None
 
         results = await asyncio.gather(*(fetch_one(plan) for plan in selected))
-        completed = {key: candles for key, candles, error in results if error is None}
-        errors.update({key: error for key, _candles, error in results if error is not None})
+        completed = {key: candles for key, candles, error, _window in results if error is None}
+        errors.update({key: error for key, _candles, error, _window in results if error is not None})
         request_count = sum(plan.request_count for plan in selected)
-        return RequirementBackfillResult(completed, tuple(deferred), errors, request_count)
+        coverage_windows = {
+            key: window for key, _candles, _error, window in results if window is not None
+        }
+        return RequirementBackfillResult(
+            completed, tuple(deferred), errors, request_count, coverage_windows,
+        )
 
-    def _plan_source(self, product_id: str, timeframe: str, lookback: int, end: int) -> _BackfillPlan:
+    def _plan_source(
+        self,
+        product_id: str,
+        timeframe: str,
+        lookback: int,
+        end: int,
+        *,
+        gap_anchor: int | None = None,
+    ) -> _BackfillPlan:
         if not product_id or timeframe not in TIMEFRAME_MAP or lookback <= 0 or end <= 0:
             raise ValueError("backfill plan requires a product, supported timeframe, lookback, and end")
         source_timeframe, factor = SYNTHETIC_TIMEFRAMES.get(timeframe, (timeframe, 1))
         target_interval = TIMEFRAME_MAP[timeframe]
         source_interval = TIMEFRAME_MAP[source_timeframe]
         aligned_end = (end // target_interval) * target_interval
+        if gap_anchor is not None:
+            if (
+                not isinstance(gap_anchor, int)
+                or isinstance(gap_anchor, bool)
+                or gap_anchor < 0
+                or gap_anchor % target_interval
+            ):
+                raise ValueError("backfill gap anchor must be a non-negative target-timeframe boundary")
+            if gap_anchor + target_interval <= aligned_end:
+                aligned_end = min(aligned_end, gap_anchor + (lookback * target_interval))
         if aligned_end <= 0:
             raise ValueError("backfill end does not contain a closed target timeframe")
         source_count = lookback * factor

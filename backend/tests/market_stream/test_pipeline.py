@@ -45,6 +45,21 @@ def _checkpoint(product_id: str = "BTC-USD") -> ClosedCandle:
     )
 
 
+def test_repair_gap_anchors_are_scoped_to_requested_series():
+    pipeline = StreamCandlePipeline(redis=AsyncMock())
+    requirements = {
+        ("BTC-USD", "ONE_MINUTE"): 2,
+        ("ETH-USD", "ONE_MINUTE"): 2,
+    }
+    pipeline.configure_requirements(requirements)
+    pipeline.store.mark_gap("BTC-USD", "ONE_MINUTE", bucket_start=60)
+    pipeline.store.mark_gap("ETH-USD", "ONE_MINUTE", bucket_start=120)
+
+    assert pipeline.get_repair_gap_anchors({("BTC-USD", "ONE_MINUTE"): 2}) == {
+        ("BTC-USD", "ONE_MINUTE"): 60,
+    }
+
+
 @pytest.mark.asyncio
 async def test_restore_seeds_store_and_builder_without_failing_other_products():
     checkpoints = AsyncMock()
@@ -507,9 +522,57 @@ async def test_late_trade_gap_is_not_cleared_by_backfill_missing_affected_bucket
         ),)},
         recorded_at=BASE_TIME + timedelta(seconds=63),
         repair_fences=pipeline.get_repair_fences(requirement),
+        repair_windows={
+            ("BTC-USD", "ONE_MINUTE"): (
+                int(BASE_TIME.timestamp()) - 60,
+                int(BASE_TIME.timestamp()) + 60,
+            ),
+        },
     )
 
     assert pipeline.get_gap_requirements() == requirement
+
+
+@pytest.mark.asyncio
+async def test_no_trade_rest_window_clears_ordinary_quarantine_gap():
+    pipeline = StreamCandlePipeline(redis=AsyncMock(), checkpoint_store=AsyncMock())
+    requirement = {("BTC-USD", "ONE_MINUTE"): 1}
+    pipeline.configure_requirements(requirement)
+    start = int(BASE_TIME.timestamp())
+    pipeline.store.mark_gap("BTC-USD", "ONE_MINUTE", bucket_start=start)
+    prior = ClosedCandle(
+        product_id="BTC-USD", timeframe="ONE_MINUTE", start=start - 60,
+        open=Decimal("100"), high=Decimal("100"), low=Decimal("100"), close=Decimal("100"),
+        volume=Decimal("1"), trade_count=0,
+    )
+
+    await pipeline.apply_backfill(
+        {("BTC-USD", "ONE_MINUTE"): (prior,)},
+        recorded_at=BASE_TIME + timedelta(seconds=60),
+        repair_fences=pipeline.get_repair_fences(requirement),
+        repair_windows={("BTC-USD", "ONE_MINUTE"): (start - 60, start + 60)},
+    )
+
+    assert pipeline.get_gap_requirements() == {}
+
+
+@pytest.mark.asyncio
+async def test_empty_rest_window_clears_quarantine_but_keeps_history_warming():
+    pipeline = StreamCandlePipeline(redis=AsyncMock(), checkpoint_store=AsyncMock())
+    requirement = {("QUIET-USD", "ONE_MINUTE"): 2}
+    pipeline.configure_requirements(requirement)
+    start = int(BASE_TIME.timestamp())
+    pipeline.store.mark_gap("QUIET-USD", "ONE_MINUTE", bucket_start=start)
+
+    await pipeline.apply_backfill(
+        {},
+        recorded_at=BASE_TIME + timedelta(seconds=60),
+        repair_fences=pipeline.get_repair_fences(requirement),
+        repair_windows={("QUIET-USD", "ONE_MINUTE"): (start - 60, start + 60)},
+    )
+
+    assert pipeline.get_gap_requirements() == {}
+    assert pipeline.get_warming_requirements() == requirement
 
 
 @pytest.mark.asyncio

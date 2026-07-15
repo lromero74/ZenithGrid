@@ -615,6 +615,9 @@
   },
   "backend/app/coinbase_api/public_market_data.py": {
     "classes": {
+      "CandleCoverageUnavailable": [
+        "__init__"
+      ],
       "PublicMarketDataClient": [
         "get_btc_usd_price",
         "get_candles",
@@ -629,6 +632,7 @@
       "bulk_prices_for_products",
       "get_btc_usd_price",
       "get_candles",
+      "get_candles_strict",
       "get_current_price",
       "get_eth_usd_price",
       "get_product",
@@ -1613,13 +1617,17 @@
       "CandleStore": [
         "__init__",
         "_capacity",
+        "_record_proven_starts",
         "_trim",
         "_validate_candle",
+        "_validate_repair_window",
         "_validated_time",
         "append",
+        "get_gap_bucket_start",
         "get_health",
         "get_history",
         "mark_gap",
+        "record_repair_window",
         "replace_configuration",
         "replace_history",
         "set_parity_quarantine",
@@ -1918,6 +1926,7 @@
         "configure_requirements",
         "get_gap_requirements",
         "get_repair_fences",
+        "get_repair_gap_anchors",
         "get_repair_requirements",
         "get_warming_requirements",
         "mark_products_gap",

@@ -323,6 +323,7 @@ async def test_paginated_backfill_rejects_candle_beyond_individual_page_end():
 
     assert result.completed == {}
     assert "outside" in result.errors[("BTC-USD", "ONE_MINUTE")]
+    assert result.coverage_windows == {}
 
 
 @pytest.mark.asyncio
@@ -339,6 +340,7 @@ async def test_paginated_backfill_rejects_candle_before_individual_page_start():
 
     assert result.completed == {}
     assert "outside" in result.errors[("BTC-USD", "ONE_MINUTE")]
+    assert result.coverage_windows == {}
 
 
 @pytest.mark.asyncio
@@ -353,6 +355,59 @@ async def test_paginated_backfill_accepts_sparse_pages_with_boundary_only_rows()
     assert [candle.start for candle in result.completed[("BTC-USD", "ONE_MINUTE")]] == [36_000, 54_000]
     assert result.errors == {}
     assert result.request_count == 2
+
+
+@pytest.mark.asyncio
+async def test_requirement_backfill_reports_exact_authoritative_target_window():
+    fetch = AsyncMock(return_value=[_rest_candle(120), _rest_candle(180)])
+    service = BoundedCandleBackfill(fetch_candles=fetch, max_requests_per_run=1)
+
+    result = await service.backfill_requirements({("THIN-USD", "ONE_MINUTE"): 2}, end=180)
+
+    assert result.coverage_windows == {("THIN-USD", "ONE_MINUTE"): (60, 180)}
+
+
+@pytest.mark.asyncio
+async def test_empty_requirement_response_still_reports_authoritative_window():
+    fetch = AsyncMock(return_value=[])
+    service = BoundedCandleBackfill(fetch_candles=fetch, max_requests_per_run=1)
+
+    result = await service.backfill_requirements({("QUIET-USD", "ONE_MINUTE"): 2}, end=180)
+
+    assert result.completed == {}
+    assert ("QUIET-USD", "ONE_MINUTE") in result.errors
+    assert result.coverage_windows == {("QUIET-USD", "ONE_MINUTE"): (60, 180)}
+
+
+@pytest.mark.asyncio
+async def test_requirement_backfill_anchors_existing_request_to_oldest_closed_gap():
+    fetch = AsyncMock(return_value=[])
+    service = BoundedCandleBackfill(fetch_candles=fetch, max_requests_per_run=1)
+
+    result = await service.backfill_requirements(
+        {("QUIET-USD", "ONE_MINUTE"): 2},
+        end=6_000,
+        gap_anchors={("QUIET-USD", "ONE_MINUTE"): 60},
+    )
+
+    fetch.assert_awaited_once_with("QUIET-USD", 60, 180, "ONE_MINUTE")
+    assert result.coverage_windows == {("QUIET-USD", "ONE_MINUTE"): (60, 180)}
+    assert result.request_count == 1
+
+
+@pytest.mark.asyncio
+async def test_requirement_backfill_does_not_anchor_to_unclosed_gap():
+    fetch = AsyncMock(return_value=[])
+    service = BoundedCandleBackfill(fetch_candles=fetch, max_requests_per_run=1)
+
+    result = await service.backfill_requirements(
+        {("QUIET-USD", "ONE_MINUTE"): 2},
+        end=6_000,
+        gap_anchors={("QUIET-USD", "ONE_MINUTE"): 6_000},
+    )
+
+    fetch.assert_awaited_once_with("QUIET-USD", 5_880, 6_000, "ONE_MINUTE")
+    assert result.coverage_windows == {("QUIET-USD", "ONE_MINUTE"): (5_880, 6_000)}
 
 
 @pytest.mark.asyncio
