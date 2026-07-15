@@ -330,8 +330,14 @@ when work is partial or a decision changes.
 - [ ] Phase 5 - Canary execution owner
   - [x] Authoritative operator-controlled engine configuration, execution kill switch, and exact-route allowlist
   - [x] REST new-entry fence preserving existing-position management
-  - [x] Exact-account `SET NX` execution-decision claim primitive
-  - [ ] Stream execution handler claims before invoking the existing order executor
+  - [x] Initial exact-account execution-decision claim scaffold (not execution-ready)
+  - [x] Token-aware Redis decision claim/resume/commit with repeated exact scope, explicit outcomes, and real-Redis tests
+  - [ ] Stable exchange idempotency identity and unknown-order reconciliation
+  - [ ] Durable exact-route `rest -> draining -> stream` ownership state and monotonic epoch
+  - [ ] Exact-route live stream lease bound to ownership epoch, subscription fingerprint, and leader generation
+  - [ ] Shared atomic REST/stream final-entry authorizer after preflights and before exchange side effects
+  - [ ] Stream base-order handler using the existing order executor; DCA/exits remain REST-owned
+  - [ ] Explicit reconciled stream-to-REST handback; lease loss alone never grants REST ownership
   - [ ] Stopped bot, paper bot, then explicitly approved real canary
 - [ ] Phase 6 - UI and operational observability
   - [ ] Stream health/admin endpoint, metrics, alerts, per-bot engine/coverage UI
@@ -407,13 +413,16 @@ execution flag prevents non-shadow ingestion alone from transferring ownership. 
 pair processor consults that selector only at the
 new-entry boundary, so a future stream-owned bot cannot open a duplicate base/simultaneous
 deal while REST continues DCA and exits for every exact-account open position. A separate
-exact-account/user/bot/product/timeframe/close/phase `SET NX` claim with a 48-hour TTL is
-available for the future stream handler. It is intentionally unwired and not execution-ready:
-the supervisor still rejects non-shadow startup, ownership has no live readiness/lease handoff,
-and the claim needs a stable-token ambiguous-response contract plus real-Redis coverage before
-it can guard an order path. No stream execution handler or order path exists yet, production
-remains `stream_shadow`, and real execution still requires complete acceptance evidence plus
-explicit approval.
+exact-account/user/bot/product/timeframe/close base-order claim with a 48-hour TTL is available
+for the future stream handler. Token-aware Lua now resumes an ambiguous same-token claim,
+blocks foreign tokens with an explicit busy outcome, validates repeated scope, and commits
+idempotently under real Redis; DCA/exit phases remain excluded until position identity is
+included. It is intentionally
+unwired and not execution-ready: the supervisor still rejects non-shadow startup, ownership
+has no durable epoch/readiness-lease handoff, and exchange submission lacks a stable client
+order identity plus unknown-order reconciliation. No stream execution handler or order path
+exists yet, production remains `stream_shadow`, and real execution still requires complete
+acceptance evidence plus explicit approval.
 
 Phase 4 now also has an unwired Redis state foundation for shadow evaluation. It keeps one
 route hash plus one expiry index per exact `account_id`, caps each account at 5,000 routes,

@@ -1,6 +1,7 @@
 """Account-scoped idempotency claims for stream-owned trade decisions."""
 
 from dataclasses import dataclass
+from enum import Enum
 from typing import Any
 
 from app.market_stream.models import is_valid_product_id
@@ -9,7 +10,93 @@ from app.utils.candle_utils import TIMEFRAME_MAP
 
 EXECUTION_DECISION_PREFIX = "zenith:market-stream:execution"
 DEFAULT_EXECUTION_DECISION_TTL_SECONDS = 48 * 60 * 60
-EXECUTION_PHASES = frozenset({"base_order", "safety_order", "take_profit"})
+EXECUTION_PHASES = frozenset({"base_order"})
+
+
+_CLAIM_SCRIPT = """
+local raw = redis.call('GET', KEYS[1])
+if not raw then
+    local state = {
+        account_id = tonumber(ARGV[3]),
+        bot_id = tonumber(ARGV[4]),
+        category_user_id = tonumber(ARGV[5]),
+        product_id = ARGV[6],
+        timeframe = ARGV[7],
+        candle_start = tonumber(ARGV[8]),
+        phase = ARGV[9],
+        token = ARGV[1],
+        status = 'claimed'
+    }
+    redis.call('SET', KEYS[1], cjson.encode(state), 'EX', tonumber(ARGV[2]))
+    return 1
+end
+local ok, state = pcall(cjson.decode, raw)
+if not ok or type(state) ~= 'table'
+    or state.account_id ~= tonumber(ARGV[3])
+    or state.bot_id ~= tonumber(ARGV[4])
+    or state.category_user_id ~= tonumber(ARGV[5])
+    or state.product_id ~= ARGV[6]
+    or state.timeframe ~= ARGV[7]
+    or state.candle_start ~= tonumber(ARGV[8])
+    or state.phase ~= ARGV[9]
+    or type(state.token) ~= 'string'
+    or (state.status ~= 'claimed' and state.status ~= 'completed') then
+    return -1
+end
+if state.status == 'completed' then
+    return 3
+end
+if state.token ~= ARGV[1] then
+    return 0
+end
+redis.call('EXPIRE', KEYS[1], tonumber(ARGV[2]))
+return 2
+"""
+
+
+_COMPLETE_SCRIPT = """
+local raw = redis.call('GET', KEYS[1])
+if not raw then
+    return 0
+end
+local ok, state = pcall(cjson.decode, raw)
+if not ok or type(state) ~= 'table'
+    or state.account_id ~= tonumber(ARGV[3])
+    or state.bot_id ~= tonumber(ARGV[4])
+    or state.category_user_id ~= tonumber(ARGV[5])
+    or state.product_id ~= ARGV[6]
+    or state.timeframe ~= ARGV[7]
+    or state.candle_start ~= tonumber(ARGV[8])
+    or state.phase ~= ARGV[9]
+    or type(state.token) ~= 'string'
+    or (state.status ~= 'claimed' and state.status ~= 'completed') then
+    return -1
+end
+if state.token ~= ARGV[1] then
+    return 3
+end
+if state.status == 'completed' then
+    redis.call('EXPIRE', KEYS[1], tonumber(ARGV[2]))
+    return 2
+end
+state.status = 'completed'
+redis.call('SET', KEYS[1], cjson.encode(state), 'EX', tonumber(ARGV[2]))
+return 1
+"""
+
+
+class ExecutionClaimOutcome(str, Enum):
+    CLAIMED = "claimed"
+    RESUMED = "resumed"
+    BUSY = "busy"
+    COMPLETED = "completed"
+
+
+class ExecutionCompleteOutcome(str, Enum):
+    COMPLETED = "completed"
+    ALREADY_COMPLETED = "already_completed"
+    MISSING = "missing"
+    BUSY = "busy"
 
 
 @dataclass(frozen=True)
@@ -56,22 +143,54 @@ class ExecutionDecisionFence:
         *,
         ttl_seconds: int = DEFAULT_EXECUTION_DECISION_TTL_SECONDS,
     ) -> None:
-        if not callable(getattr(redis, "set", None)):
+        if not callable(getattr(redis, "eval", None)):
             raise ValueError("execution decision Redis client is invalid")
         if not isinstance(ttl_seconds, int) or isinstance(ttl_seconds, bool) or ttl_seconds <= 0:
             raise ValueError("execution decision TTL must be a positive integer")
         self.redis = redis
         self.ttl_seconds = ttl_seconds
 
-    async def claim(self, decision: ExecutionDecision, *, token: str) -> bool:
+    async def claim(self, decision: ExecutionDecision, *, token: str) -> ExecutionClaimOutcome:
+        """Claim or resume one decision without confusing an ambiguous retry for contention."""
+        args = self._validated_args(decision, token)
+        result = await self.redis.eval(_CLAIM_SCRIPT, 1, decision.redis_key, *args)
+        outcomes = {
+            0: ExecutionClaimOutcome.BUSY,
+            1: ExecutionClaimOutcome.CLAIMED,
+            2: ExecutionClaimOutcome.RESUMED,
+            3: ExecutionClaimOutcome.COMPLETED,
+        }
+        if result not in outcomes:
+            raise RuntimeError("execution decision claim state is malformed")
+        return outcomes[result]
+
+    async def complete(self, decision: ExecutionDecision, *, token: str) -> ExecutionCompleteOutcome:
+        """Mark a claimed decision completed, idempotently for the same stable token."""
+        args = self._validated_args(decision, token)
+        result = await self.redis.eval(_COMPLETE_SCRIPT, 1, decision.redis_key, *args)
+        outcomes = {
+            0: ExecutionCompleteOutcome.MISSING,
+            1: ExecutionCompleteOutcome.COMPLETED,
+            2: ExecutionCompleteOutcome.ALREADY_COMPLETED,
+            3: ExecutionCompleteOutcome.BUSY,
+        }
+        if result not in outcomes:
+            raise RuntimeError("execution decision completion state is malformed")
+        return outcomes[result]
+
+    def _validated_args(self, decision: ExecutionDecision, token: str) -> tuple[Any, ...]:
         if not isinstance(decision, ExecutionDecision):
             raise ValueError("execution decision is invalid")
         if not isinstance(token, str) or not token or len(token) > 128:
             raise ValueError("execution decision token is invalid")
-        claimed = await self.redis.set(
-            decision.redis_key,
+        return (
             token,
-            nx=True,
-            ex=self.ttl_seconds,
+            self.ttl_seconds,
+            decision.account_id,
+            decision.bot_id,
+            decision.category_user_id,
+            decision.product_id,
+            decision.timeframe,
+            decision.candle_start,
+            decision.phase,
         )
-        return claimed is True
