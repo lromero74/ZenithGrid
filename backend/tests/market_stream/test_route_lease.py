@@ -1,0 +1,324 @@
+import asyncio
+import json
+from unittest.mock import AsyncMock
+
+import pytest
+
+from app.market_stream.route_ownership import (
+    OwnershipEngine,
+    OwnershipLeaseAcquireOutcome,
+    OwnershipLeaseReleaseOutcome,
+    OwnershipLeaseRenewOutcome,
+    RouteOwnershipScope,
+    RouteOwnershipStore,
+    StreamOwnershipLease,
+)
+
+
+def _scope(**overrides):
+    values = {
+        "account_id": 10,
+        "bot_id": 41,
+        "category_user_id": 7,
+        "product_id": "BTC-USD",
+        "timeframe": "ONE_MINUTE",
+        "phase": "base_order",
+    }
+    values.update(overrides)
+    return RouteOwnershipScope(**values)
+
+
+def _fences(**overrides):
+    values = {
+        "epoch": 2,
+        "subscription_fingerprint": "a" * 64,
+        "leader_generation": "leader-1",
+        "transition_token": "transition-1",
+        "lease_token": "lease-1",
+    }
+    values.update(overrides)
+    return values
+
+
+async def _activate_route(redis, scope):
+    store = RouteOwnershipStore(redis)
+    transition = {
+        "subscription_fingerprint": "a" * 64,
+        "leader_generation": "leader-1",
+        "transition_token": "transition-1",
+    }
+    await store.initialize_rest(scope)
+    await store.begin_stream_transition(scope, **transition)
+    await store.activate_stream(scope, epoch=2, **transition)
+    return store
+
+
+def test_stream_ownership_lease_uses_same_account_cluster_slot():
+    lease = StreamOwnershipLease(AsyncMock())
+    scope = _scope()
+
+    assert lease.lease_key(scope) == f"{scope.redis_key}:lease"
+    assert "{account:10}" in lease.lease_key(scope)
+
+
+@pytest.mark.parametrize("ttl", [0, -1, True, 1.5, 301, 10 ** 1_000])
+def test_stream_ownership_lease_rejects_invalid_ttl(ttl):
+    with pytest.raises(ValueError, match="TTL"):
+        StreamOwnershipLease(AsyncMock(), ttl_seconds=ttl)
+
+
+def test_stream_ownership_lease_accepts_maximum_ttl():
+    assert StreamOwnershipLease(AsyncMock(), ttl_seconds=300).ttl_seconds == 300
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"epoch": 0},
+        {"epoch": True},
+        {"subscription_fingerprint": "bad"},
+        {"leader_generation": ""},
+        {"transition_token": "🙂"},
+        {"lease_token": ""},
+        {"lease_token": "🙂"},
+    ],
+)
+@pytest.mark.asyncio
+async def test_stream_ownership_lease_rejects_invalid_fences(overrides):
+    lease = StreamOwnershipLease(AsyncMock())
+
+    with pytest.raises(ValueError):
+        await lease.acquire(_scope(), **_fences(**overrides))
+
+
+@pytest.mark.asyncio
+async def test_stream_ownership_lease_maps_explicit_script_outcomes():
+    redis = AsyncMock()
+    redis.eval.side_effect = [1, 2, 0, -2, 1, 0, -2, -3, 1, 0, -3]
+    lease = StreamOwnershipLease(redis)
+    scope = _scope()
+
+    assert await lease.acquire(scope, **_fences()) is OwnershipLeaseAcquireOutcome.ACQUIRED
+    assert await lease.acquire(scope, **_fences()) is OwnershipLeaseAcquireOutcome.RESUMED
+    assert await lease.acquire(scope, **_fences()) is OwnershipLeaseAcquireOutcome.BUSY
+    assert await lease.acquire(scope, **_fences()) is OwnershipLeaseAcquireOutcome.NOT_OWNER
+    assert await lease.renew(scope, **_fences()) is OwnershipLeaseRenewOutcome.RENEWED
+    assert await lease.renew(scope, **_fences()) is OwnershipLeaseRenewOutcome.BUSY
+    assert await lease.renew(scope, **_fences()) is OwnershipLeaseRenewOutcome.NOT_OWNER
+    assert await lease.renew(scope, **_fences()) is OwnershipLeaseRenewOutcome.MISSING
+    assert await lease.release(scope, **_fences()) is OwnershipLeaseReleaseOutcome.RELEASED
+    assert await lease.release(scope, **_fences()) is OwnershipLeaseReleaseOutcome.BUSY
+    assert await lease.release(scope, **_fences()) is OwnershipLeaseReleaseOutcome.MISSING
+
+
+@pytest.mark.asyncio
+async def test_real_redis_lease_requires_exact_active_ownership(real_market_stream_redis):
+    scope = _scope()
+    store = RouteOwnershipStore(real_market_stream_redis)
+    lease = StreamOwnershipLease(real_market_stream_redis, ttl_seconds=2)
+    await store.initialize_rest(scope)
+
+    assert await lease.acquire(scope, **_fences()) is OwnershipLeaseAcquireOutcome.NOT_OWNER
+    await store.begin_stream_transition(
+        scope,
+        subscription_fingerprint="a" * 64,
+        leader_generation="leader-1",
+        transition_token="transition-1",
+    )
+    assert await lease.acquire(scope, **_fences()) is OwnershipLeaseAcquireOutcome.NOT_OWNER
+    await store.activate_stream(
+        scope,
+        epoch=2,
+        subscription_fingerprint="a" * 64,
+        leader_generation="leader-1",
+        transition_token="transition-1",
+    )
+
+    assert await lease.acquire(scope, **_fences()) is OwnershipLeaseAcquireOutcome.ACQUIRED
+    assert await lease.acquire(scope, **_fences()) is OwnershipLeaseAcquireOutcome.RESUMED
+    assert await lease.acquire(
+        scope, **_fences(lease_token="lease-2"),
+    ) is OwnershipLeaseAcquireOutcome.BUSY
+    assert await lease.acquire(
+        scope, **_fences(subscription_fingerprint="b" * 64),
+    ) is OwnershipLeaseAcquireOutcome.NOT_OWNER
+    assert await lease.acquire(
+        scope, **_fences(leader_generation="leader-2"),
+    ) is OwnershipLeaseAcquireOutcome.NOT_OWNER
+    assert await lease.acquire(scope, **_fences(epoch=3)) is OwnershipLeaseAcquireOutcome.NOT_OWNER
+
+
+@pytest.mark.asyncio
+async def test_real_redis_lease_renew_and_release_are_token_checked(real_market_stream_redis):
+    scope = _scope()
+    await _activate_route(real_market_stream_redis, scope)
+    lease = StreamOwnershipLease(real_market_stream_redis, ttl_seconds=2)
+    await lease.acquire(scope, **_fences())
+
+    assert await lease.renew(
+        scope, **_fences(lease_token="lease-2"),
+    ) is OwnershipLeaseRenewOutcome.BUSY
+    assert await lease.renew(
+        scope, **_fences(leader_generation="leader-2"),
+    ) is OwnershipLeaseRenewOutcome.NOT_OWNER
+    assert await lease.renew(scope, **_fences()) is OwnershipLeaseRenewOutcome.RENEWED
+    assert await lease.release(
+        scope, **_fences(lease_token="lease-2"),
+    ) is OwnershipLeaseReleaseOutcome.BUSY
+    assert await lease.release(scope, **_fences()) is OwnershipLeaseReleaseOutcome.RELEASED
+    assert await lease.release(scope, **_fences()) is OwnershipLeaseReleaseOutcome.MISSING
+
+
+@pytest.mark.asyncio
+async def test_real_redis_renew_extends_lease_beyond_original_deadline(real_market_stream_redis):
+    scope = _scope()
+    await _activate_route(real_market_stream_redis, scope)
+    lease = StreamOwnershipLease(real_market_stream_redis, ttl_seconds=2)
+    await lease.acquire(scope, **_fences())
+
+    await asyncio.sleep(1.1)
+    assert await lease.renew(scope, **_fences()) is OwnershipLeaseRenewOutcome.RENEWED
+    await asyncio.sleep(1.1)
+
+    assert await real_market_stream_redis.exists(lease.lease_key(scope)) == 1
+
+
+@pytest.mark.asyncio
+async def test_real_redis_contenders_do_not_extend_lease_ttl(real_market_stream_redis):
+    scope = _scope()
+    await _activate_route(real_market_stream_redis, scope)
+    lease = StreamOwnershipLease(real_market_stream_redis, ttl_seconds=3)
+    await lease.acquire(scope, **_fences())
+    lease_key = lease.lease_key(scope)
+    initial_ttl = await real_market_stream_redis.pttl(lease_key)
+
+    assert await lease.acquire(
+        scope, **_fences(lease_token="lease-2"),
+    ) is OwnershipLeaseAcquireOutcome.BUSY
+    after_busy_ttl = await real_market_stream_redis.pttl(lease_key)
+    assert after_busy_ttl <= initial_ttl
+    assert await lease.acquire(
+        scope, **_fences(leader_generation="leader-2"),
+    ) is OwnershipLeaseAcquireOutcome.NOT_OWNER
+    assert await real_market_stream_redis.pttl(lease_key) <= after_busy_ttl
+
+
+@pytest.mark.asyncio
+async def test_real_redis_lease_expiry_never_changes_durable_owner(real_market_stream_redis):
+    scope = _scope()
+    store = await _activate_route(real_market_stream_redis, scope)
+    lease = StreamOwnershipLease(real_market_stream_redis, ttl_seconds=1)
+    await lease.acquire(scope, **_fences())
+
+    await asyncio.sleep(1.1)
+
+    assert await lease.renew(scope, **_fences()) is OwnershipLeaseRenewOutcome.MISSING
+    assert (await store.load(scope)).engine is OwnershipEngine.STREAM
+    assert await lease.acquire(scope, **_fences()) is OwnershipLeaseAcquireOutcome.ACQUIRED
+
+
+@pytest.mark.asyncio
+async def test_real_redis_lease_keys_isolate_same_user_and_different_user_accounts(real_market_stream_redis):
+    lease = StreamOwnershipLease(real_market_stream_redis)
+    scopes = (
+        _scope(account_id=10),
+        _scope(account_id=11),
+        _scope(account_id=12, category_user_id=8),
+    )
+    for scope in scopes:
+        await _activate_route(real_market_stream_redis, scope)
+
+    outcomes = [await lease.acquire(scope, **_fences()) for scope in scopes]
+
+    assert outcomes == [OwnershipLeaseAcquireOutcome.ACQUIRED] * len(scopes)
+    assert len({lease.lease_key(scope) for scope in scopes}) == len(scopes)
+
+
+@pytest.mark.asyncio
+async def test_real_redis_concurrent_lease_acquisition_has_one_winner(real_market_stream_redis):
+    scope = _scope()
+    await _activate_route(real_market_stream_redis, scope)
+    lease = StreamOwnershipLease(real_market_stream_redis)
+
+    first, second = await asyncio.gather(
+        lease.acquire(scope, **_fences(lease_token="lease-1")),
+        lease.acquire(scope, **_fences(lease_token="lease-2")),
+    )
+
+    assert {first, second} == {OwnershipLeaseAcquireOutcome.ACQUIRED, OwnershipLeaseAcquireOutcome.BUSY}
+
+
+@pytest.mark.parametrize(
+    ("field", "cross_scope_value"),
+    [
+        ("account_id", 11),
+        ("bot_id", 42),
+        ("category_user_id", 8),
+        ("product_id", "ETH-USD"),
+        ("timeframe", "ONE_HOUR"),
+    ],
+)
+@pytest.mark.asyncio
+async def test_real_redis_cross_scope_lease_fails_every_operation_closed(
+    real_market_stream_redis,
+    field,
+    cross_scope_value,
+):
+    scope = _scope()
+    await _activate_route(real_market_stream_redis, scope)
+    lease = StreamOwnershipLease(real_market_stream_redis)
+    payload = {
+        "account_id": 10,
+        "bot_id": 41,
+        "category_user_id": 7,
+        "product_id": "BTC-USD",
+        "timeframe": "ONE_MINUTE",
+        "phase": "base_order",
+        "epoch": 2,
+        "subscription_fingerprint": "a" * 64,
+        "leader_generation": "leader-1",
+        "transition_token": "transition-1",
+        "lease_token": "lease-1",
+    }
+    payload[field] = cross_scope_value
+    raw = json.dumps(payload, separators=(",", ":"))
+    await real_market_stream_redis.set(lease.lease_key(scope), raw, ex=30)
+
+    with pytest.raises(RuntimeError, match="malformed"):
+        await lease.acquire(scope, **_fences())
+    with pytest.raises(RuntimeError, match="malformed"):
+        await lease.renew(scope, **_fences())
+    with pytest.raises(RuntimeError, match="malformed"):
+        await lease.release(scope, **_fences())
+    assert await real_market_stream_redis.get(lease.lease_key(scope)) == raw
+
+
+@pytest.mark.asyncio
+async def test_real_redis_malformed_lease_fails_every_operation_closed(real_market_stream_redis):
+    scope = _scope()
+    await _activate_route(real_market_stream_redis, scope)
+    lease = StreamOwnershipLease(real_market_stream_redis)
+    raw = '{"lease_token":"lease-1"}'
+    await real_market_stream_redis.set(lease.lease_key(scope), raw, ex=30)
+
+    with pytest.raises(RuntimeError, match="malformed"):
+        await lease.acquire(scope, **_fences())
+    with pytest.raises(RuntimeError, match="malformed"):
+        await lease.renew(scope, **_fences())
+    with pytest.raises(RuntimeError, match="malformed"):
+        await lease.release(scope, **_fences())
+    assert await real_market_stream_redis.get(lease.lease_key(scope)) == raw
+
+
+@pytest.mark.asyncio
+async def test_real_redis_malformed_owner_blocks_lease_acquire_and_renew(real_market_stream_redis):
+    scope = _scope()
+    lease = StreamOwnershipLease(real_market_stream_redis)
+    raw = '{"engine":"stream"}'
+    await real_market_stream_redis.set(scope.redis_key, raw)
+
+    with pytest.raises(RuntimeError, match="malformed"):
+        await lease.acquire(scope, **_fences())
+    with pytest.raises(RuntimeError, match="malformed"):
+        await lease.renew(scope, **_fences())
+    assert await real_market_stream_redis.get(scope.redis_key) == raw

@@ -2030,11 +2030,20 @@
         "begin_stream_transition",
         "initialize_rest",
         "load"
+      ],
+      "StreamOwnershipLease": [
+        "__init__",
+        "_validated_lease_args",
+        "acquire",
+        "lease_key",
+        "release",
+        "renew"
       ]
     },
     "functions": [
       "_is_valid_fencing_identity",
-      "_stored_integer"
+      "_stored_integer",
+      "_validated_fence_args"
     ]
   },
   "backend/app/market_stream/shadow_evaluator.py": {

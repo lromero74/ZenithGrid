@@ -334,7 +334,7 @@ when work is partial or a decision changes.
   - [x] Token-aware Redis decision claim/resume/commit with repeated exact scope, explicit outcomes, and real-Redis tests
   - [ ] Stable exchange idempotency identity and unknown-order reconciliation
   - [x] Durable exact-route `rest -> draining -> stream` ownership state and monotonic epoch
-  - [ ] Exact-route live stream lease bound to ownership epoch, subscription fingerprint, and leader generation
+  - [x] Exact-route live stream lease bound to ownership epoch, subscription fingerprint, and leader generation
   - [ ] Shared atomic REST/stream final-entry authorizer after preflights and before exchange side effects
   - [ ] Stream base-order handler using the existing order executor; DCA/exits remain REST-owned
   - [ ] Explicit reconciled stream-to-REST handback; lease loss alone never grants REST ownership
@@ -422,11 +422,15 @@ starts only from explicit REST initialization, increments a bounded epoch on the
 draining, and activates stream ownership only for the same subscription fingerprint, trading
 leader generation, transition token, and epoch. Missing, malformed, stale, and cross-account
 state fails closed; the durable record has no expiry, so lease loss cannot silently return
-ownership to REST. It is intentionally unwired and not execution-ready: the supervisor still
-rejects non-shadow startup, ownership has no live readiness lease, and exchange submission lacks
-a stable client order identity plus unknown-order reconciliation. No stream execution handler or
-order path exists yet, production remains `stream_shadow`, and real execution still requires
-complete acceptance evidence plus explicit approval.
+ownership to REST. A separate short exact-route lease can be acquired or renewed only while that
+same durable stream epoch, subscription fingerprint, trading-leader generation, and transition
+token remain active. Lease payloads repeat the full account scope, contenders cannot renew or
+release another token, and expiry leaves the durable stream owner unchanged for explicit
+reconciliation. It is intentionally unwired and not execution-ready: the supervisor still rejects
+non-shadow startup, no live caller authenticates the supplied fingerprint or leader generation,
+and exchange submission lacks a stable client order identity plus unknown-order reconciliation.
+No stream execution handler or order path exists yet, production remains `stream_shadow`, and real
+execution still requires complete acceptance evidence plus explicit approval.
 
 Phase 4 now also has an unwired Redis state foundation for shadow evaluation. It keeps one
 route hash plus one expiry index per exact `account_id`, caps each account at 5,000 routes,
