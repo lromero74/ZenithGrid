@@ -68,7 +68,7 @@ async def test_initialize_rest_maps_created_and_existing_without_overwrite():
 @pytest.mark.asyncio
 async def test_begin_stream_transition_maps_retry_contention_and_terminal_state():
     redis = AsyncMock()
-    redis.eval.side_effect = [1, 2, 0, 3]
+    redis.eval.side_effect = [1, 2, 0, 3, -4]
     store = RouteOwnershipStore(redis)
     scope = _scope()
 
@@ -81,6 +81,7 @@ async def test_begin_stream_transition_maps_retry_contention_and_terminal_state(
     assert await store.begin_stream_transition(scope, **kwargs) is OwnershipTransitionOutcome.RESUMED
     assert await store.begin_stream_transition(scope, **kwargs) is OwnershipTransitionOutcome.BUSY
     assert await store.begin_stream_transition(scope, **kwargs) is OwnershipTransitionOutcome.ALREADY_STREAM
+    assert await store.begin_stream_transition(scope, **kwargs) is OwnershipTransitionOutcome.IN_FLIGHT
 
 
 @pytest.mark.asyncio

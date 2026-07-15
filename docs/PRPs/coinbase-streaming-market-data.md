@@ -335,6 +335,7 @@ when work is partial or a decision changes.
   - [ ] Stable exchange idempotency identity and unknown-order reconciliation
   - [x] Durable exact-route `rest -> draining -> stream` ownership state and monotonic epoch
   - [x] Exact-route live stream lease bound to ownership epoch, subscription fingerprint, and leader generation
+  - [x] Atomic exact-route entry-attempt lease and REST-to-stream transition exclusion
   - [ ] Shared atomic REST/stream final-entry authorizer after preflights and before exchange side effects
   - [ ] Stream base-order handler using the existing order executor; DCA/exits remain REST-owned
   - [ ] Explicit reconciled stream-to-REST handback; lease loss alone never grants REST ownership
@@ -434,12 +435,19 @@ identity, relying on the exchange's duplicate-order safeguard rather than an unb
 order scan; tests simulate a lost first response for both market and limit orders. Exact-account and
 bot-scoped ledger reconciliation returns already-booked market trades or pending limit orders without
 changing position totals or publishing another fill. Paper clients preserve the deterministic identity,
-and committed paper retries consult that durable ledger before simulated balance mutation. Concurrent
-first-attempt serialization remains a responsibility of the pending shared final-entry authorizer.
-It is intentionally unwired and not execution-ready: the supervisor still rejects non-shadow startup,
-no live caller authenticates the supplied fingerprint or leader generation, and there is no shared
-final-entry authorizer or stream handler. Production remains `stream_shadow`, and real execution still
-requires complete acceptance evidence plus explicit approval.
+and committed paper retries consult that durable ledger before simulated balance mutation. An exact-route
+atomic authorizer now combines durable route ownership, the live stream lease, the candle decision, and a
+renewable execution-attempt lease in one Redis operation. A deterministic decision token survives process
+retries while a separate attempt token serializes the active worker; another candle on the same route remains
+busy rather than corrupting or overtaking it. REST-to-stream transition cannot enter draining while a REST
+attempt is active, so that worker retains renewal authority until explicit completion or release; draining
+then prevents new REST authorization before stream activation. Stream completion and release must present
+the attempt's captured epoch and lease token even after lease loss, while cross-account keys remain isolated
+in exact account Redis hash slots. The primitive is intentionally unwired and not execution-ready: the
+supervisor still rejects non-shadow startup, no live caller authenticates the supplied fingerprint or leader
+generation, and neither REST nor a stream handler yet renews the attempt through exchange submission and
+durable ledger booking. Production remains `stream_shadow`, and real execution still requires complete
+acceptance evidence plus explicit approval.
 
 Phase 4 now also has an unwired Redis state foundation for shadow evaluation. It keeps one
 route hash plus one expiry index per exact `account_id`, caps each account at 5,000 routes,
