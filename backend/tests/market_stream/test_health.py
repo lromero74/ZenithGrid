@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from app.market_stream.coinbase_protocol import parse_coinbase_message
-from app.market_stream.health import StreamHealthTracker
+from app.market_stream.health import StreamHealthTracker, read_published_stream_health
 
 
 FIXTURE_DIR = Path(__file__).parent / "fixtures"
@@ -76,6 +76,56 @@ def test_health_snapshot_includes_bounded_shadow_evaluation_usage_and_alerts():
     assert "shadow_evaluation_capacity_high" in snapshot["alerts"]
     assert "shadow_evaluation_failures" in snapshot["alerts"]
     assert "decision_comparison_failures" in snapshot["alerts"]
+
+
+def test_health_snapshot_includes_aggregate_execution_ownership_alerts():
+    tracker = StreamHealthTracker(stale_after_seconds=10, shadow_mode=False, execution_enabled=True)
+    tracker.record_execution({
+        "enabled": True,
+        "target_routes": 4,
+        "active_routes": 3,
+        "renewal_running": False,
+        "activation_failures": 0,
+        "renewal_failures": 1,
+        "renewal_losses": 0,
+        "handback_failures": 0,
+    })
+
+    snapshot = tracker.snapshot(now=BASE_TIME)
+
+    assert snapshot["execution"]["active_routes"] == 3
+    assert snapshot["execution"]["available"] is True
+    assert "stream_execution_routes_incomplete" in snapshot["alerts"]
+    assert "stream_execution_renewal_stopped" in snapshot["alerts"]
+    assert "stream_execution_ownership_failures" in snapshot["alerts"]
+
+
+def test_execution_telemetry_failure_stays_visible_without_hiding_base_health():
+    tracker = StreamHealthTracker(
+        stale_after_seconds=10,
+        shadow_mode=False,
+        execution_enabled=True,
+    )
+
+    tracker.record_execution_failure()
+    snapshot = tracker.snapshot(now=BASE_TIME)
+
+    assert snapshot["execution"] == {
+        "enabled": True,
+        "available": False,
+        "telemetry_failures": 1,
+    }
+    assert "stream_execution_telemetry_unavailable" in snapshot["alerts"]
+
+
+@pytest.mark.asyncio
+async def test_read_published_stream_health_accepts_bytes_and_rejects_non_object():
+    redis = AsyncMock()
+    redis.get.side_effect = [b'{"shadow_mode":true,"alerts":[]}', b'[]']
+
+    assert await read_published_stream_health(redis) == {"shadow_mode": True, "alerts": []}
+    with pytest.raises(ValueError, match="JSON object"):
+        await read_published_stream_health(redis)
 
 
 def test_health_shadow_evaluation_telemetry_drops_unapproved_account_scope_details():

@@ -345,6 +345,10 @@ when work is partial or a decision changes.
   - [ ] Stopped bot, paper bot, then explicitly approved real canary
 - [ ] Phase 6 - UI and operational observability
   - [ ] Stream health/admin endpoint, metrics, alerts, per-bot engine/coverage UI
+  - [x] Superuser-only split-process stream health endpoint backed by the trader Redis publication
+  - [x] Aggregate exact-route activation, renewal, loss, and handback health alerts without tenant identifiers
+  - [x] Per-bot authoritative entry-engine UI with REST-owned DCA/exit disclosure
+  - [ ] Streaming evaluated-pair coverage, rolling latency, and actionable degraded-reason UI
 - [ ] Phase 7 - REST monitor reduction
   - [ ] Remove stream-owned new-entry pairs from normal REST slices
   - [ ] Preserve REST repair/fallback and rehearse global rollback
@@ -477,6 +481,23 @@ authoritative reload queries require account ownership or an active manager memb
 or absent shared-account access cannot load credentials. Fatal ingestion task failure stops workers and revokes live route leases without implicitly
 granting REST ownership. Production remains `stream_shadow`; real execution still requires acceptance evidence
 and explicit canary approval.
+
+Phase 6 now has a partial operational slice on the same branch. The trader's existing bounded Redis health
+publication includes aggregate target and active execution-route counts, renewal-task state, and cumulative
+activation, renewal, lease-loss, explicit-handback, and telemetry failures. It emits machine-readable alerts for
+incomplete route activation, stopped renewal, ownership failures, or unavailable sampling without publishing
+account, bot, category-user, or product identifiers. Sampling failure cannot suppress the base health publication,
+and blocked handback preserves the prior target while reporting the failure. A superuser-only web endpoint reads
+that publication, so split-process deployments do not depend on web-process memory. Per-bot monitor telemetry now
+resolves the authoritative operator configuration for the exact account/bot/category-owner route and tells
+Indicator Logs whether configured base-entry ownership is REST or streaming; non-executing shadow comparison is
+shown separately, and DCA and exits remain REST-owned. Account-backed telemetry always requires current account
+access, so a revoked manager cannot retain visibility merely because they originally created the bot. When
+streaming is configured to own base entries,
+the existing fair-slice counts are explicitly labeled as a REST monitor pass; they are not misrepresented as
+streaming coverage. Phase 6 remains incomplete until stream-close evaluated-pair/latency/coverage counters and
+actionable degraded-reason UI are implemented. These changes do not alter subscriptions, REST request budgets,
+fair slicing, strategy conditions, or execution flags. Production remains at `v3.36.4` in shadow mode.
 
 REST comparison now uses the same strict fastest-closed-candle constructor that future REST and stream
 execution will use for `ExecutionDecision`. Missing, unsupported, misaligned, or still-open candle series

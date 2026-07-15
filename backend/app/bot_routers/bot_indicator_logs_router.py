@@ -11,15 +11,18 @@ from datetime import datetime
 from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import desc, select, or_
+from sqlalchemy import and_, desc, select, or_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
+from app.config import settings
 from app.models import Bot, IndicatorLog, User
 from app.bot_routers.schemas import IndicatorLogResponse
 from app.auth.dependencies import get_current_user
 from app.services.account.account_access import accessible_account_ids
 from app.services.bot_scan_telemetry import get_bot_scan_telemetry
+from app.market_stream.config import StreamMarketDataConfig
+from app.market_stream.ownership import EvaluationEngine, get_bot_evaluation_engine
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -33,13 +36,41 @@ async def get_indicator_scan_telemetry(
 ):
     """Return the latest in-memory monitor pass counts for an accessible bot."""
     account_ids = await accessible_account_ids(db, current_user.id)
-    bot_result = await db.execute(select(Bot.id).where(
+    bot_result = await db.execute(select(Bot).where(
         Bot.id == bot_id,
-        or_(Bot.user_id == current_user.id, Bot.account_id.in_(account_ids)),
+        or_(
+            and_(Bot.account_id.is_(None), Bot.user_id == current_user.id),
+            Bot.account_id.in_(account_ids),
+        ),
     ))
-    if bot_result.scalar_one_or_none() is None:
+    bot = bot_result.scalar_one_or_none()
+    if bot is None:
         raise HTTPException(status_code=404, detail="Bot not found")
-    return await get_bot_scan_telemetry(bot_id)
+    telemetry = await get_bot_scan_telemetry(bot_id)
+    if telemetry is None:
+        return None
+    configured_engine = EvaluationEngine.REST
+    if bot.account_id is not None:
+        configured_engine = get_bot_evaluation_engine(
+            bot.account_id,
+            bot.id,
+            bot.user_id,
+            StreamMarketDataConfig.from_settings(settings),
+        )
+    return {
+        **telemetry,
+        "entry_engine": (
+            EvaluationEngine.STREAM.value
+            if configured_engine is EvaluationEngine.STREAM
+            else EvaluationEngine.REST.value
+        ),
+        "observation_engine": (
+            EvaluationEngine.STREAM_SHADOW.value
+            if configured_engine is EvaluationEngine.STREAM_SHADOW
+            else None
+        ),
+        "position_engine": EvaluationEngine.REST.value,
+    }
 
 
 @router.get("/{bot_id}/indicator-logs", response_model=List[IndicatorLogResponse])

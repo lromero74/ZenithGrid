@@ -105,6 +105,11 @@ class StreamRouteOwnershipController:
         self.token_factory = token_factory
         self._fences: dict[RouteOwnershipScope, StreamRouteFence] = {}
         self._renew_task: asyncio.Task | None = None
+        self._target_routes = 0
+        self._activation_failures = 0
+        self._renewal_failures = 0
+        self._renewal_losses = 0
+        self._handback_failures = 0
 
     @property
     def active_scopes(self) -> tuple[RouteOwnershipScope, ...]:
@@ -121,11 +126,24 @@ class StreamRouteOwnershipController:
             raise ValueError("stream route fence lookup requires an ownership scope")
         return self._fences.get(scope)
 
+    def execution_telemetry(self) -> dict[str, int | bool]:
+        return {
+            "enabled": True,
+            "target_routes": self._target_routes,
+            "active_routes": len(self._fences),
+            "renewal_running": self._renew_task is not None and not self._renew_task.done(),
+            "activation_failures": self._activation_failures,
+            "renewal_failures": self._renewal_failures,
+            "renewal_losses": self._renewal_losses,
+            "handback_failures": self._handback_failures,
+        }
+
     async def activate_index(self, subscription_index: StreamSubscriptionIndex) -> int:
         if not isinstance(subscription_index, StreamSubscriptionIndex):
             raise ValueError("stream route activation requires a subscription index")
         if self._fences:
             raise RuntimeError("stream route ownership is already active")
+        self._target_routes = 0
         try:
             for subscription in subscription_index.subscriptions:
                 route = (
@@ -135,10 +153,13 @@ class StreamRouteOwnershipController:
                 )
                 if route not in self.allowed_routes:
                     continue
-                for scope in self._scopes_for_subscription(subscription):
+                scopes = self._scopes_for_subscription(subscription)
+                self._target_routes += len(scopes)
+                for scope in scopes:
                     fence = await self._activate_scope(scope, subscription)
                     self._fences[scope] = fence
         except BaseException:
+            self._activation_failures += 1
             await self._hand_back_all()
             raise
         return len(self._fences)
@@ -158,6 +179,7 @@ class StreamRouteOwnershipController:
             fingerprint = subscription_fingerprint(subscription)
             for scope in self._scopes_for_subscription(subscription):
                 desired[scope] = (subscription, fingerprint)
+        target_routes = len(desired)
 
         retiring = tuple(
             fence
@@ -167,17 +189,20 @@ class StreamRouteOwnershipController:
         for fence in retiring:
             outcome = await self.store.hand_back_to_rest(fence.scope, **fence.lease_arguments)
             if outcome is OwnershipHandbackOutcome.IN_FLIGHT:
+                self._handback_failures += 1
                 raise RuntimeError("stream route replacement is blocked by an active entry attempt")
             if outcome not in (
                 OwnershipHandbackOutcome.HANDED_BACK,
                 OwnershipHandbackOutcome.ALREADY_REST,
             ):
+                self._handback_failures += 1
                 raise RuntimeError(f"stream route replacement handback failed: {outcome.value}")
             self._fences.pop(fence.scope, None)
 
         for scope, (subscription, _fingerprint) in desired.items():
             if scope not in self._fences:
                 self._fences[scope] = await self._activate_scope(scope, subscription)
+        self._target_routes = target_routes
         if self._fences:
             await self.start()
         return len(self._fences)
@@ -196,10 +221,12 @@ class StreamRouteOwnershipController:
                 outcome = await self.lease.renew(scope, **fence.lease_arguments)
             except Exception as exc:
                 logger.error("Stream route lease renewal failed for %s: %s", scope, exc)
+                self._renewal_failures += 1
                 self._fences.pop(scope, None)
                 continue
             if outcome is not OwnershipLeaseRenewOutcome.RENEWED:
                 logger.error("Stream route lease lost for %s: %s", scope, outcome.value)
+                self._renewal_losses += 1
                 self._fences.pop(scope, None)
 
     async def stop(self) -> None:
@@ -339,6 +366,7 @@ class StreamRouteOwnershipController:
             outcome = await self.store.hand_back_to_rest(fence.scope, **fence.lease_arguments)
         except Exception as exc:
             logger.critical("Explicit stream route handback failed for %s: %s", fence.scope, exc)
+            self._handback_failures += 1
             return
         if outcome not in (
             OwnershipHandbackOutcome.HANDED_BACK,
@@ -346,6 +374,7 @@ class StreamRouteOwnershipController:
             OwnershipHandbackOutcome.STALE,
         ):
             logger.critical("Explicit stream route handback was blocked for %s: %s", fence.scope, outcome.value)
+            self._handback_failures += 1
 
     def _new_token(self, name: str) -> str:
         token = self.token_factory()

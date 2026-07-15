@@ -83,6 +83,9 @@ export interface BotScanTelemetry {
   deferred_pairs: number;
   started_at: string;
   finished_at: string | null;
+  entry_engine: 'rest' | 'stream';
+  observation_engine: 'stream_shadow' | null;
+  position_engine: 'rest';
 }
 
 export interface BotTemplate {

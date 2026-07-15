@@ -554,6 +554,73 @@ async def test_health_loop_times_out_shadow_telemetry_without_suppressing_base_h
 
 
 @pytest.mark.asyncio
+async def test_health_loop_publishes_aggregate_execution_ownership_without_route_ids():
+    redis = AsyncMock()
+    controller = MagicMock()
+    controller.execution_telemetry.return_value = {
+        "enabled": True,
+        "target_routes": 4,
+        "active_routes": 3,
+        "renewal_running": True,
+        "activation_failures": 0,
+        "renewal_failures": 1,
+        "renewal_losses": 0,
+        "handback_failures": 0,
+    }
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(
+            enabled=True, shadow_mode=False, execution_enabled=True,
+            canary_routes=((10, 41, 7),),
+        ),
+        redis=redis,
+        execution_evaluation_factory=MagicMock(),
+        route_ownership_controller=controller,
+        sleep=AsyncMock(side_effect=asyncio.CancelledError),
+    )
+
+    with pytest.raises(asyncio.CancelledError):
+        await supervisor._publish_health()
+
+    payload = json.loads(redis.set.await_args.args[1])
+    assert payload["execution"] == {
+        **controller.execution_telemetry.return_value,
+        "available": True,
+        "telemetry_failures": 0,
+    }
+    assert "stream_execution_routes_incomplete" in payload["alerts"]
+    assert "stream_execution_ownership_failures" in payload["alerts"]
+    serialized = json.dumps(payload["execution"])
+    assert "account" not in serialized
+    assert "bot" not in serialized
+    assert "product" not in serialized
+    assert "user" not in serialized
+
+
+@pytest.mark.asyncio
+async def test_health_loop_contains_execution_telemetry_failure_and_still_publishes():
+    redis = AsyncMock()
+    controller = MagicMock()
+    controller.execution_telemetry.side_effect = RuntimeError("ownership telemetry failed")
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(
+            enabled=True, shadow_mode=False, execution_enabled=True,
+            canary_routes=((10, 41, 7),),
+        ),
+        redis=redis,
+        execution_evaluation_factory=MagicMock(),
+        route_ownership_controller=controller,
+        sleep=AsyncMock(side_effect=asyncio.CancelledError),
+    )
+
+    with pytest.raises(asyncio.CancelledError):
+        await supervisor._publish_health()
+
+    payload = json.loads(redis.set.await_args.args[1])
+    assert payload["execution"]["available"] is False
+    assert "stream_execution_telemetry_unavailable" in payload["alerts"]
+
+
+@pytest.mark.asyncio
 async def test_acceptance_window_reset_resets_parity_evidence_generation():
     acceptance = MagicMock()
     acceptance.observe.return_value = False
