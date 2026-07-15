@@ -92,6 +92,30 @@ async def test_zero_parity_budget_disables_parity_without_disabling_stream_inges
 
 
 @pytest.mark.asyncio
+async def test_lifecycle_passes_stopped_subscription_canaries_only_to_requirement_loader():
+    app = SimpleNamespace(state=SimpleNamespace())
+    settings = MagicMock(stream_market_data_enabled=True)
+    config = MagicMock(
+        parity_sample_size=0,
+        shadow_evaluation_enabled=False,
+        execution_enabled=False,
+        canary_bot_ids=(41, 42),
+        allowed_lateness_seconds=1,
+    )
+    supervisor = MagicMock(start=AsyncMock(return_value=True))
+
+    with (
+        patch("app.market_stream.lifecycle.StreamMarketDataConfig.from_settings", return_value=config),
+        patch("app.market_stream.lifecycle.StreamRequirementLoader") as loader_class,
+        patch("app.market_stream.lifecycle.CoinbaseStreamSupervisor", return_value=supervisor) as supervisor_class,
+    ):
+        assert await start_market_stream(app, settings, AsyncMock()) is True
+
+    loader_class.assert_called_once_with(subscription_only_bot_ids=(41, 42))
+    assert supervisor_class.call_args.kwargs["requirement_loader"] is loader_class.return_value
+
+
+@pytest.mark.asyncio
 async def test_shadow_evaluation_factory_is_only_wired_by_explicit_flag():
     app = SimpleNamespace(state=SimpleNamespace())
     settings = MagicMock(stream_market_data_enabled=True)
@@ -144,6 +168,7 @@ async def test_execution_lifecycle_wires_exact_leader_controller_handler_and_dur
         parity_sample_size=0,
         shadow_evaluation_enabled=False,
         execution_enabled=True,
+        canary_bot_ids=(99,),
         canary_routes=((10, 41, 7),),
     )
     supervisor = MagicMock(start=AsyncMock(return_value=True))
@@ -159,6 +184,7 @@ async def test_execution_lifecycle_wires_exact_leader_controller_handler_and_dur
         patch("app.market_stream.lifecycle.ShadowWorkJournal") as journal_class,
         patch("app.market_stream.lifecycle.ShadowStateStore") as state_class,
         patch("app.market_stream.lifecycle.StreamBotTelemetryStore") as telemetry_store_class,
+        patch("app.market_stream.lifecycle.StreamRequirementLoader") as loader_class,
         patch("app.market_stream.lifecycle.ShadowEvaluationCoordinator") as coordinator_class,
         patch("app.market_stream.lifecycle.CoinbaseStreamSupervisor", return_value=supervisor) as supervisor_class,
     ):
@@ -175,6 +201,7 @@ async def test_execution_lifecycle_wires_exact_leader_controller_handler_and_dur
         leader_generation="trading-leader-1",
         allowed_routes=((10, 41, 7),),
     )
+    loader_class.assert_called_once_with(subscription_only_bot_ids=(99,))
     handler_class.assert_called_once_with(
         evaluator=evaluator_class.return_value,
         ownership_controller=controller_class.return_value,

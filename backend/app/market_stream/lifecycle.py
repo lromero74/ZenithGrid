@@ -135,7 +135,9 @@ async def start_market_stream(app: Any, settings: Any, redis: Any, *, rest_monit
         supervisor = CoinbaseStreamSupervisor(
             config,
             redis=redis,
-            requirement_loader=StreamRequirementLoader(),
+            requirement_loader=StreamRequirementLoader(
+                subscription_only_bot_ids=config.canary_bot_ids,
+            ),
             backfill=repair,
             parity_service=parity_service,
             acceptance_tracker=acceptance_tracker,
