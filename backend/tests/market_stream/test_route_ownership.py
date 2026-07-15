@@ -8,9 +8,11 @@ from app.market_stream.route_ownership import (
     OwnershipActivationOutcome,
     OwnershipEngine,
     OwnershipInitializeOutcome,
+    OwnershipHandbackOutcome,
     OwnershipTransitionOutcome,
     RouteOwnershipScope,
     RouteOwnershipStore,
+    StreamOwnershipLease,
 )
 
 
@@ -100,6 +102,26 @@ async def test_activate_stream_requires_exact_epoch_and_transition_identity():
     assert await store.activate_stream(scope, **kwargs) is OwnershipActivationOutcome.ACTIVATED
     assert await store.activate_stream(scope, **kwargs) is OwnershipActivationOutcome.ALREADY_ACTIVE
     assert await store.activate_stream(scope, **kwargs) is OwnershipActivationOutcome.STALE
+
+
+@pytest.mark.asyncio
+async def test_handback_maps_explicit_reconciliation_outcomes():
+    redis = AsyncMock()
+    redis.eval.side_effect = [1, 2, 0, -2, -4]
+    store = RouteOwnershipStore(redis)
+    kwargs = {
+        "epoch": 2,
+        "subscription_fingerprint": "a" * 64,
+        "leader_generation": "leader-1",
+        "transition_token": "transition-1",
+        "lease_token": "lease-1",
+    }
+
+    assert await store.hand_back_to_rest(_scope(), **kwargs) is OwnershipHandbackOutcome.HANDED_BACK
+    assert await store.hand_back_to_rest(_scope(), **kwargs) is OwnershipHandbackOutcome.ALREADY_REST
+    assert await store.hand_back_to_rest(_scope(), **kwargs) is OwnershipHandbackOutcome.BUSY
+    assert await store.hand_back_to_rest(_scope(), **kwargs) is OwnershipHandbackOutcome.STALE
+    assert await store.hand_back_to_rest(_scope(), **kwargs) is OwnershipHandbackOutcome.IN_FLIGHT
 
 
 @pytest.mark.asyncio
@@ -219,6 +241,52 @@ async def test_real_redis_persists_forward_transition_and_fences_activation(real
 
 
 @pytest.mark.asyncio
+async def test_real_redis_explicit_handback_removes_exact_lease_and_increments_epoch(real_market_stream_redis):
+    store = RouteOwnershipStore(real_market_stream_redis)
+    lease = StreamOwnershipLease(real_market_stream_redis)
+    scope = _scope()
+    transition = {
+        "subscription_fingerprint": "a" * 64,
+        "leader_generation": "leader-1",
+        "transition_token": "transition-1",
+    }
+    fences = {"epoch": 2, **transition, "lease_token": "lease-1"}
+    await store.initialize_rest(scope)
+    await store.begin_stream_transition(scope, **transition)
+    await lease.activate_and_acquire(scope, **fences)
+
+    assert await store.hand_back_to_rest(scope, **fences) is OwnershipHandbackOutcome.HANDED_BACK
+    record = await store.load(scope)
+    assert record.engine is OwnershipEngine.REST
+    assert record.epoch == 3
+    assert await real_market_stream_redis.exists(lease.lease_key(scope)) == 0
+
+
+@pytest.mark.asyncio
+async def test_real_redis_handback_blocks_active_attempt_and_foreign_lease(real_market_stream_redis):
+    store = RouteOwnershipStore(real_market_stream_redis)
+    lease = StreamOwnershipLease(real_market_stream_redis)
+    scope = _scope()
+    transition = {
+        "subscription_fingerprint": "a" * 64,
+        "leader_generation": "leader-1",
+        "transition_token": "transition-1",
+    }
+    fences = {"epoch": 2, **transition, "lease_token": "lease-1"}
+    await store.initialize_rest(scope)
+    await store.begin_stream_transition(scope, **transition)
+    await lease.activate_and_acquire(scope, **fences)
+    await real_market_stream_redis.set(scope.entry_attempt_key, "occupied")
+
+    assert await store.hand_back_to_rest(scope, **fences) is OwnershipHandbackOutcome.IN_FLIGHT
+    await real_market_stream_redis.delete(scope.entry_attempt_key)
+    assert await store.hand_back_to_rest(
+        scope, **{**fences, "lease_token": "foreign"},
+    ) is OwnershipHandbackOutcome.BUSY
+    assert (await store.load(scope)).engine is OwnershipEngine.STREAM
+
+
+@pytest.mark.asyncio
 async def test_real_redis_refuses_to_increment_exhausted_epoch(real_market_stream_redis):
     store = RouteOwnershipStore(real_market_stream_redis)
     scope = _scope()
@@ -324,6 +392,35 @@ async def test_real_redis_same_user_and_different_user_accounts_keep_ownership_i
     assert (await store.load(first)).engine is OwnershipEngine.DRAINING
     assert (await store.load(second)).engine is OwnershipEngine.REST
     assert (await store.load(third)).engine is OwnershipEngine.REST
+
+
+@pytest.mark.asyncio
+async def test_real_redis_handback_isolates_same_user_and_different_user_accounts(real_market_stream_redis):
+    store = RouteOwnershipStore(real_market_stream_redis)
+    lease = StreamOwnershipLease(real_market_stream_redis)
+    scopes = (
+        _scope(account_id=10),
+        _scope(account_id=11),
+        _scope(account_id=12, category_user_id=8),
+    )
+    transition = {
+        "subscription_fingerprint": "a" * 64,
+        "leader_generation": "leader-1",
+        "transition_token": "transition-1",
+    }
+    fences = {"epoch": 2, **transition, "lease_token": "lease-1"}
+    for scope in scopes:
+        await store.initialize_rest(scope)
+        await store.begin_stream_transition(scope, **transition)
+        await lease.activate_and_acquire(scope, **fences)
+
+    assert await store.hand_back_to_rest(scopes[0], **fences) is OwnershipHandbackOutcome.HANDED_BACK
+
+    assert (await store.load(scopes[0])).engine is OwnershipEngine.REST
+    assert (await store.load(scopes[1])).engine is OwnershipEngine.STREAM
+    assert (await store.load(scopes[2])).engine is OwnershipEngine.STREAM
+    assert await real_market_stream_redis.exists(lease.lease_key(scopes[1])) == 1
+    assert await real_market_stream_redis.exists(lease.lease_key(scopes[2])) == 1
 
 
 @pytest.mark.asyncio

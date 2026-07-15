@@ -2080,6 +2080,7 @@
         "_validated_transition_args",
         "activate_stream",
         "begin_stream_transition",
+        "hand_back_to_rest",
         "initialize_rest",
         "load"
       ],
@@ -2087,6 +2088,7 @@
         "__init__",
         "_validated_lease_args",
         "acquire",
+        "activate_and_acquire",
         "lease_key",
         "release",
         "renew"
@@ -2097,6 +2099,31 @@
       "_stored_integer",
       "_validated_fence_args"
     ]
+  },
+  "backend/app/market_stream/route_ownership_controller.py": {
+    "classes": {
+      "StreamRouteFence": [
+        "lease_arguments"
+      ],
+      "StreamRouteOwnershipController": [
+        "__init__",
+        "_activate_scope",
+        "_hand_back_all",
+        "_hand_back_fence",
+        "_new_token",
+        "_release_all",
+        "_renew_loop",
+        "_scopes_for_subscription",
+        "_validate_active_record",
+        "activate_index",
+        "active_scopes",
+        "fence_for",
+        "renew_once",
+        "start",
+        "stop"
+      ]
+    },
+    "functions": []
   },
   "backend/app/market_stream/shadow_evaluator.py": {
     "classes": {
