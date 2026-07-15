@@ -1798,7 +1798,9 @@
       ],
       "ExecutionDecisionFence": [
         "__init__",
-        "claim"
+        "_validated_args",
+        "claim",
+        "complete"
       ]
     },
     "functions": []
