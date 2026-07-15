@@ -1841,7 +1841,7 @@
     "modules": [
       {
         "file": "trading_engine/trading_engine_v2.py",
-        "purpose": "Strategy-based trading engine coordinator (StrategyTradingEngine) wrapping all trading engine modules; execute_sell() accepts force_market: bool = False and forwards it to sell_executor.execute_sell() to bypass the market-fallback profit check (used by panic sell). Moved from app/ root into trading_engine/ during the package-reorganization refactor."
+        "purpose": "Strategy-based trading engine coordinator (StrategyTradingEngine) wrapping all trading engine modules; execute_sell() accepts force_market: bool = False and forwards it to sell_executor.execute_sell() to bypass the market-fallback profit check (used by panic sell). Unreleased Phase 5 plumbing lets execute_buy() and execute_limit_buy() conditionally pass a caller-supplied stable client_order_id to buy_executor without changing existing callers. Moved from app/ root into trading_engine/ during the package-reorganization refactor."
       },
       {
         "file": "trading_engine/signal_processor/",
@@ -1850,7 +1850,7 @@
       },
       {
         "file": "trading_engine/buy_executor.py",
-        "purpose": "Market and limit buy-open order execution; pipeline decomposed into discrete stages. v3.27.0: when execution_mode.resolve_execution_type resolves to POST_ONLY_LIMIT for the buy leg, computes a passive join-the-touch price via execution_mode.passive_limit_price and places the order with post_only=True through trading_client.buy_limit. v3.33.31: buy-open only (744 lines) — close-short execution (buying back to close a SHORT position) extracted to trading_engine/buy_executor_close_short.py, mirroring the sell_executor.py / sell_executor_short.py split."
+        "purpose": "Market and limit buy-open order execution; pipeline decomposed into discrete stages. v3.27.0: when execution_mode.resolve_execution_type resolves to POST_ONLY_LIMIT for the buy leg, computes a passive join-the-touch price via execution_mode.passive_limit_price and places the order with post_only=True through trading_client.buy_limit. v3.33.31: buy-open only (744 lines) — close-short execution (buying back to close a SHORT position) extracted to trading_engine/buy_executor_close_short.py, mirroring the sell_executor.py / sell_executor_short.py split. Unreleased Phase 5 plumbing requires both position.account_id == bot.account_id and position.bot_id == bot.id, carries an optional stable client_order_id through market, ordinary limit, and post-only limit buy placement, and reconciles returned order IDs against exact-account plus bot-scoped Trade/PendingOrder ledger rows before duplicate booking. Committed paper market retries precheck the durable Trade ledger and paper limit/post-only retries precheck the durable PendingOrder ledger for paper-<client_order_id> before simulated balance mutation. Data-backed tests prove the stable Trade and PendingOrder lookups exclude another account for the same user and an account owned by a different user. The default None path and all conditional entry rules remain unchanged. Ledger reconciliation does not serialize concurrent first attempts; that remains pending the shared final-entry authorizer."
       },
       {
         "file": "trading_engine/buy_executor_close_short.py",
@@ -1945,15 +1945,15 @@
     ]
   },
   "exchange_clients": {
-    "base": "exchange_clients/base.py (ExchangeClient ABC). v3.27.0: abstract limit-order buy/sell method signatures gain post_only: bool = False so every implementation shares one signature for the post-only execution mode.",
+    "base": "exchange_clients/base.py (ExchangeClient ABC). v3.27.0: abstract limit-order buy/sell method signatures gain post_only: bool = False so every implementation shares one signature for the post-only execution mode. Unreleased Phase 5 keeps the abstract order signatures unchanged and adds supports_stable_order_identity=False as the default-fail capability gate; callers must not supply stable identity to an implementation that does not opt in.",
     "implementations": [
       {
         "file": "exchange_clients/coinbase_adapter.py",
-        "purpose": "Wraps CoinbaseClient to implement ExchangeClient interface. v3.26.0 adds get_transaction_summary() passthrough to the underlying CoinbaseClient for the fee-tier badge. v3.27.0: create_limit_order (buy/sell) accepts and forwards post_only: bool = False so post-only limit orders can be placed for the new execution mode."
+        "purpose": "Wraps CoinbaseClient to implement ExchangeClient interface. v3.26.0 adds get_transaction_summary() passthrough to the underlying CoinbaseClient for the fee-tier badge. v3.27.0: create_limit_order (buy/sell) accepts and forwards post_only: bool = False so post-only limit orders can be placed for the new execution mode. Unreleased Phase 5 opts into supports_stable_order_identity=True and conditionally forwards caller-supplied client_order_id on market and limit creation while omitting the keyword for legacy callers."
       },
       {
         "file": "exchange_clients/paper_trading_client.py",
-        "purpose": "Simulated exchange client for paper trading; _is_known_unresolvable() consults delisted_pair_monitor._unresolvable_paper_coins to skip get_price() calls for delisted coins, suppressing repeated 404 requests and downgrading those log lines to DEBUG. v3.27.0: limit order methods accept post_only: bool = False (no-op for the simulator beyond bookkeeping \u2014 fills are still simulated against the requested limit price)."
+        "purpose": "Simulated exchange client for paper trading; _is_known_unresolvable() consults delisted_pair_monitor._unresolvable_paper_coins to skip get_price() calls for delisted coins, suppressing repeated 404 requests and downgrading those log lines to DEBUG. v3.27.0: limit order methods accept post_only: bool = False (no-op for the simulator beyond bookkeeping \u2014 fills are still simulated against the requested limit price). Unreleased Phase 5 opts into supports_stable_order_identity=True, validates a supplied client_order_id, and preserves it as deterministic paper-<client_order_id> on market plus simulated-limit results. The client itself provides no replay or concurrency guarantee; committed retry suppression is owned by the buy executor's durable exact-account/bot ledger checks."
       },
       {
         "file": "exchange_clients/bybit_adapter.py",
@@ -1973,7 +1973,11 @@
       },
       {
         "file": "exchange_clients/prop_guard.py",
-        "purpose": "PropGuard safety decorator wrapping any ExchangeClient with drawdown checks. v3.27.0: passes through the new post_only: bool = False parameter on wrapped limit order calls unchanged."
+        "purpose": "PropGuard safety decorator wrapping any ExchangeClient with drawdown checks. v3.27.0: passes through the new post_only: bool = False parameter on wrapped limit order calls unchanged. Unreleased Phase 5 delegates supports_stable_order_identity to the wrapped exchange and preserves an optional client_order_id through market/limit calls after the existing serialized exact-account preflight; omission remains backward compatible."
+      },
+      {
+        "file": "exchange_clients/order_identity.py",
+        "purpose": "Unreleased Phase 5 pure boundary validator for caller-owned exchange client_order_id values. It requires a non-empty 1-128 character identifier drawn from a bounded ASCII alphanumeric/._:- alphabet before Coinbase or paper submission; it does not generate identities or persist replay state."
       },
       {
         "file": "exchange_clients/prop_guard_state.py",
@@ -1989,7 +1993,7 @@
       }
     ],
     "factory": "exchange_clients/factory.py",
-    "trading_client": "exchange_clients/trading_client.py (quote-currency agnostic buy/sell wrapper that auto-detects quote currency and calls appropriate ExchangeClient methods; v3.27.0: buy_limit/sell_limit accept post_only: bool = False and forward it to the resolved ExchangeClient's limit-order methods). Moved from app/ root into exchange_clients/ during the package-reorganization refactor.",
+    "trading_client": "exchange_clients/trading_client.py (quote-currency agnostic buy/sell wrapper that auto-detects quote currency and calls appropriate ExchangeClient methods; v3.27.0: buy_limit/sell_limit accept post_only: bool = False and forward it to the resolved ExchangeClient's limit-order methods). Unreleased Phase 5 optionally forwards client_order_id for market/limit buys and sells only after supports_stable_order_identity opts in, otherwise failing before exchange submission; supplied stable market identities use the generic exchange market-order API for supported quote currencies, while identity-free legacy convenience routing remains unchanged. Moved from app/ root into exchange_clients/ during the package-reorganization refactor.",
     "coinbase_modules": [
       {
         "file": "coinbase_api/auth.py",
@@ -2005,7 +2009,7 @@
       },
       {
         "file": "coinbase_api/order_api.py",
-        "purpose": "Order placement, cancellation, and status; market buy quote_size is formatted through product_precision so USD products submit cent precision instead of padded 8-decimal values. v3.27.0: create_limit_order accepts post_only: bool = False and sets Coinbase's post_only order-config flag so the order is rejected instead of filling as taker if it would cross the spread."
+        "purpose": "Order placement, cancellation, and status; market buy quote_size is formatted through product_precision so USD products submit cent precision instead of padded 8-decimal values. v3.27.0: create_limit_order accepts post_only: bool = False and sets Coinbase's post_only order-config flag so the order is rejected instead of filling as taker if it would cross the spread. Unreleased Phase 5 market and limit creation validate and submit a supplied client_order_id unchanged, allowing an ambiguous caller retry to resend the same Coinbase identity; omitted identities retain the existing fresh timestamp/UUID behavior. This layer does not perform the retry or reconcile an unknown order response."
       },
       {
         "file": "coinbase_api/perpetuals_api.py",
@@ -2016,7 +2020,7 @@
         "purpose": "Public (no-auth) market data endpoints for paper trading and fallback; includes PublicMarketDataClient. The hourly product list uses a public-only cache key and get_or_fetch single-flight, so it cannot consume an authenticated account snapshot or create a cold-cache thundering herd. Streaming gap repair uses get_candles_strict for authoritative bounded backfills: only a valid 200 payload containing a candle list proves the requested window, including a valid empty list for a quiet market; negative-cache hits, live 404s, and malformed payloads fail closed. Legacy get_candles retains not-found-to-empty behavior for non-repair callers. Coinbase REST candles do not expose trade counts, so the repair contract records trade_count=0 as unknown rather than inventing a count."
       }
     ],
-    "unified_client": "exchange_clients/coinbase_unified_client.py (CoinbaseClient wrapper coordinating all API modules with CircuitBreaker). v3.26.0 adds get_transaction_summary() calling Coinbase Advanced Trade GET /api/v3/brokerage/transaction_summary for the account fee-tier badge. v3.27.0: limit order methods accept and forward post_only: bool = False to coinbase_api/order_api.py. Moved from app/ root into exchange_clients/ during the package-reorganization refactor."
+    "unified_client": "exchange_clients/coinbase_unified_client.py (CoinbaseClient wrapper coordinating all API modules with CircuitBreaker). v3.26.0 adds get_transaction_summary() calling Coinbase Advanced Trade GET /api/v3/brokerage/transaction_summary for the account fee-tier badge. v3.27.0: limit order methods accept and forward post_only: bool = False to coinbase_api/order_api.py. Unreleased Phase 5 conditionally forwards client_order_id for market and limit creation through the existing audit wrapper, preserving legacy calls that omit it. Moved from app/ root into exchange_clients/ during the package-reorganization refactor."
   },
   "strategies": [
     {
@@ -2165,7 +2169,7 @@
     },
     {
       "file": "market_stream/execution_fence.py",
-      "purpose": "Unreleased Phase 5 account-scoped idempotency primitive for future stream-owned base-order decisions. ExecutionDecision validates exact account, category owner, bot, product, timeframe, aligned candle start, and base-order-only scope, then derives one Redis Cluster-safe key under zenith:market-stream:execution:{account:<account_id>}. Token-aware Lua records and revalidates the repeated exact scope with a bounded stable token and 48-hour TTL: first claims succeed, ambiguous same-token retries resume and renew, foreign tokens return explicit busy outcomes, missing claims are distinct, malformed/cross-scope payloads fail closed, and same-token completion is idempotent. Real-Redis tests cover resume, contention, completion, and independence across every exact scope dimension. The module depends only on shared product/timeframe validation and Redis; it has no trading-engine, exchange, or order-module dependency. Safety-order/take-profit remain excluded until position identity is part of the decision. The primitive is intentionally unwired and does not invoke an executor, place an order, or transfer ownership."
+      "purpose": "Unreleased Phase 5 account-scoped idempotency primitive for future stream-owned base-order decisions. ExecutionDecision validates exact account, category owner, bot, product, timeframe, aligned candle start, and base-order-only scope, then derives one Redis Cluster-safe key under zenith:market-stream:execution:{account:<account_id>} plus one deterministic UUIDv5 stable_order_identity from every exact decision-scope field. Token-aware Lua records and revalidates the repeated exact scope with a bounded stable token and 48-hour TTL: first claims succeed, ambiguous same-token retries resume and renew, foreign tokens return explicit busy outcomes, missing claims are distinct, malformed/cross-scope payloads fail closed, and same-token completion is idempotent. Real-Redis tests cover resume, contention, completion, and independence across every exact scope dimension; pure tests verify stable exchange identity determinism and scope separation. The module depends only on shared product/timeframe validation and Redis; it has no trading-engine, exchange, or order-module dependency. Safety-order/take-profit remain excluded until position identity is part of the decision. The primitive is intentionally unwired and does not invoke an executor, place an order, reconcile an unknown exchange outcome, serialize concurrent first attempts, or transfer ownership; stable identity plus unknown-order reconciliation therefore remains unchecked in the Phase 5 PRP until the shared final-entry authorizer and handler exist."
     },
     {
       "file": "market_stream/evaluation_coordinator.py",

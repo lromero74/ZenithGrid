@@ -69,6 +69,10 @@ class PropGuardClient(ExchangeClient):
         ws_state: Optional ByBitWSState for real-time equity
     """
 
+    @property
+    def supports_stable_order_identity(self) -> bool:
+        return bool(getattr(self._inner, "supports_stable_order_identity", False))
+
     def __init__(
         self,
         inner: ExchangeClient,
@@ -518,6 +522,7 @@ class PropGuardClient(ExchangeClient):
         side: str,
         size: Optional[str] = None,
         funds: Optional[str] = None,
+        client_order_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         async with _get_account_lock(self._account_id):
             # Pre-flight check (serialized per account)
@@ -537,11 +542,13 @@ class PropGuardClient(ExchangeClient):
                 size, funds, product_id
             )
 
+            kwargs = {"client_order_id": client_order_id} if client_order_id is not None else {}
             return await self._inner.create_market_order(
                 product_id=product_id,
                 side=side,
                 size=size,
                 funds=funds,
+                **kwargs,
             )
 
     async def create_limit_order(
@@ -552,6 +559,7 @@ class PropGuardClient(ExchangeClient):
         size: Optional[str] = None,
         funds: Optional[str] = None,
         post_only: bool = False,
+        client_order_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         async with _get_account_lock(self._account_id):
             block_reason = await self._preflight_check(product_id)
@@ -569,6 +577,7 @@ class PropGuardClient(ExchangeClient):
                 size, funds, product_id
             )
 
+            kwargs = {"client_order_id": client_order_id} if client_order_id is not None else {}
             return await self._inner.create_limit_order(
                 product_id=product_id,
                 side=side,
@@ -576,6 +585,7 @@ class PropGuardClient(ExchangeClient):
                 size=size,
                 funds=funds,
                 post_only=post_only,
+                **kwargs,
             )
 
     # ==========================================================
