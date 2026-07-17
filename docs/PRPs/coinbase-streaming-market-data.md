@@ -347,6 +347,7 @@ when work is partial or a decision changes.
   - [x] Stream base-order handler using the existing order executor; DCA/exits remain REST-owned
   - [x] Explicit reconciled stream-to-REST handback; lease loss alone never grants REST ownership
   - [x] Stopped-bot subscription-only canary with zero evaluation and execution routes
+  - [x] Production stopped-bot subscription-only exercise with exact-route isolation and zero execution work
   - [ ] Stopped bot, paper bot, then explicitly approved real canary
 - [x] Phase 6 - UI and operational observability
   - [x] Stream health/admin endpoint, metrics, alerts, per-bot engine/coverage UI
@@ -355,7 +356,8 @@ when work is partial or a decision changes.
   - [x] Per-bot authoritative entry-engine UI with REST-owned DCA/exit disclosure
   - [x] Streaming evaluated-pair coverage, rolling latency, and actionable degraded-reason UI
 - [ ] Phase 7 - REST monitor reduction
-  - [ ] Remove stream-owned new-entry pairs from normal REST slices
+  - [x] Remove stream-owned new-entry pairs from normal REST slices
+  - [x] Preserve open-position DCA/exits and unsupported/live-spread/external-indicator REST fallback
   - [ ] Preserve REST repair/fallback and rehearse global rollback
 
 **Handoff status (2026-07-14):** Phases 0-2 shipped in `v3.35.0`; Phase 3 code is
@@ -552,6 +554,47 @@ position is never downgraded to subscription-only; its existing-position evaluat
 active. `STREAM_CANARY_ROUTES=account_id:bot_id:category_user_id` remains the distinct execution
 authority. This closes the code path for canary progression step 1 but does not mark the operational
 stopped-bot exercise complete, enable a paper bot, or authorize real execution.
+
+**Stopped-canary production exercise (2026-07-17):** on tagged production `v3.37.0`, stopped
+real-account bot `64` was temporarily and exactly allowlisted through `STREAM_CANARY_BOT_IDS` while
+stream execution remained disabled. The authoritative loader retained 360 public candle requirements,
+created zero evaluation requirements and zero open-position routes, and the health snapshot retained
+full subscription coverage with no execution route. Removing the allowlist and restarting restored the
+original environment. This proves the stopped subscription-only step; it does not authorize the paper
+route, a real execution route, or credit any acceptance evidence gathered across either restart.
+
+**REST monitor reduction implementation (2026-07-17):** the Phase 7 code now removes compatible,
+exact-route stream-owned new-entry products before REST fair slicing and candle analysis. Exact-account
+open-position products remain in the REST pass for frozen-config DCA and exits. One authoritative
+compatibility helper keeps unsupported strategies, live-spread conditions, and AI/fear-greed external
+indicators on REST, and the same decision drives execution fencing, buy-webhook fencing, shadow
+suppression, subscription fingerprints, durable route activation/handback, and Indicator Logs ownership
+labels. New-entry ownership always uses current bot config while frozen position config remains
+authoritative only for DCA/exit analysis. Execution-disabled, shadow, non-allowlisted,
+same-user/different-account, and different-user routes retain full REST ownership. Unit/integration
+coverage passed across ownership, monitoring, evaluator, pair processing, bull-flag fallback, telemetry,
+webhooks, and route replacement. The AI batch path also now reuses the authoritative exact-account open-
+position loader, closing an unscoped `bot_id` reload that could contaminate budget and capacity across
+accounts. The repository-wide backend validation completed with 9,080 passing tests and 60 skips, full
+Python lint, a current symbol registry, and clean tenant-isolation and regression audits. Operational
+kill-switch rehearsal remains open, so Phase 7 is not complete.
+
+**Current production acceptance observation (2026-07-17 09:10 UTC):** tagged production `v3.37.0`
+reported 307/307 confirmed subscriptions across six connected shards, 1.65 million messages, zero
+reconnects, sequence gaps, parse failures, evaluator failures, timeouts, or overflow, and 108,035
+completed shadow evaluations. History repair reduced the warming cohort from approximately 1,414 after
+the 06:04 UTC restart to 1,085 of 2,101 required series without an active repair-SLA breach. Because
+history is not 100% ready, the schema-v3 evidence generation correctly remains at zero trade-bearing
+closes and zero parity comparisons and resets rather than crediting incomplete input. Repeated bounded
+sparse-series repair failures remain visible in service logs and fail closed. Keep the shared
+20-request/minute Coinbase ceiling and 10-request/minute repair allocation unchanged; no paper or real
+canary is authorized by this observation.
+
+At 09:31 UTC the same uninterrupted process had advanced to 1.84 million messages and 121,190 completed
+shadow evaluations while the warming cohort fell further to 1,052. All 307 subscriptions and six shards
+remained confirmed, scheduler pending returned to zero after the boundary burst, and reconnect, gap,
+parse, evaluator-failure, timeout, overflow, and active repair-SLA-breach counters remained zero. This is
+progress evidence only; history readiness and the acceptance generation remain open.
 
 **Sparse-history acceptance correction (2026-07-15):** a live read-only inspection found the
 acceptance generation resetting every health publication because 690 required histories remained

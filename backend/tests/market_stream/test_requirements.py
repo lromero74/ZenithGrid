@@ -61,6 +61,13 @@ async def test_loader_retains_all_phase_history_but_routes_only_current_entry_ph
         ("BTC-USD", "ONE_MINUTE", 200),
     )
     assert subscription.evaluation_requirements == (("BTC-USD", "FIVE_MINUTE", 200),)
+    assert subscription.new_entry_supported is True
+
+    bot.strategy_config = {"base_order_conditions": [{"type": "ai_buy", "timeframe": "FIVE_MINUTE"}]}
+    await db_session.flush()
+    updated = (await loader.load_subscription_index({"BTC-USD"})).subscription_for_bot(bot.id)
+
+    assert updated.new_entry_supported is False
 
 
 @pytest.mark.asyncio

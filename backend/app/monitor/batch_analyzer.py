@@ -10,7 +10,6 @@ from app.utils.timeutil import utcnow
 import logging
 from typing import Any, Dict, List
 
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.constants import compute_pair_processing_delay
@@ -500,12 +499,10 @@ async def process_bot_batch(
         Result dictionary with action/signal info for all pairs
     """
     try:
-        from app.models import Position
+        from app.trading_engine.position_manager import get_active_positions
 
         # Phase 1: Get open positions and refresh bot config
-        open_positions_query = select(Position).where(Position.bot_id == bot.id, Position.status == "open")
-        open_positions_result = await db.execute(open_positions_query)
-        open_positions = list(open_positions_result.scalars().all())
+        open_positions = await get_active_positions(db, bot)
         await db.refresh(bot)
 
         # Phase 2: Calculate budget availability

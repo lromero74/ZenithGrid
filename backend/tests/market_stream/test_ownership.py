@@ -1,7 +1,12 @@
 import pytest
 
 from app.market_stream.config import StreamMarketDataConfig
-from app.market_stream.ownership import EvaluationEngine, get_bot_evaluation_engine, rest_owns_new_entries
+from app.market_stream.ownership import (
+    EvaluationEngine,
+    get_bot_evaluation_engine,
+    rest_owns_new_entries,
+    stream_supports_new_entries,
+)
 
 
 @pytest.mark.parametrize(
@@ -49,11 +54,88 @@ from app.market_stream.ownership import EvaluationEngine, get_bot_evaluation_eng
     ],
 )
 def test_authoritative_bot_engine_selection(config, scope, expected):
-    assert get_bot_evaluation_engine(*scope, config) is expected
-    assert rest_owns_new_entries(*scope, config) is (expected is not EvaluationEngine.STREAM)
+    strategy = {
+        "strategy_type": "indicator_based",
+        "strategy_config": {"base_order_conditions": [{"type": "rsi"}]},
+    }
+    assert get_bot_evaluation_engine(*scope, config, **strategy) is expected
+    assert rest_owns_new_entries(*scope, config, **strategy) is (expected is not EvaluationEngine.STREAM)
 
 
 @pytest.mark.parametrize("scope", [(0, 41, 7), (10, -1, 7), (10, 41, True), (10, 41, "7")])
 def test_authoritative_bot_engine_selection_rejects_invalid_scope(scope):
     with pytest.raises(ValueError, match="scope ids"):
         get_bot_evaluation_engine(*scope, StreamMarketDataConfig())
+
+
+def test_exact_stream_route_without_strategy_metadata_falls_back_to_rest():
+    config = StreamMarketDataConfig(
+        enabled=True,
+        shadow_mode=False,
+        execution_enabled=True,
+        canary_routes=((10, 41, 7),),
+    )
+
+    assert get_bot_evaluation_engine(10, 41, 7, config) is EvaluationEngine.REST
+
+
+@pytest.mark.parametrize(
+    ("strategy_type", "strategy_config", "expected"),
+    [
+        (
+            "indicator_based",
+            {"base_order_conditions": [{"type": "rsi", "operator": "<", "value": 30}]},
+            True,
+        ),
+        ("conditional_dca", {}, True),
+        ("bull_flag", {}, False),
+        ("indicator_based", {"base_order_conditions": [{"type": "spread_pct"}]}, False),
+        ("indicator_based", {"base_order_conditions": [{"type": "ai_buy"}]}, False),
+        ("indicator_based", {"base_order_conditions": [{"type": "fear_greed"}]}, False),
+    ],
+)
+def test_stream_entry_support_matches_local_evaluator_requirements(strategy_type, strategy_config, expected):
+    assert stream_supports_new_entries(strategy_type, strategy_config) is expected
+
+
+def test_unsupported_strategy_keeps_rest_ownership_on_exact_stream_route():
+    config = StreamMarketDataConfig(
+        enabled=True,
+        shadow_mode=False,
+        execution_enabled=True,
+        canary_routes=((10, 41, 7),),
+    )
+
+    assert get_bot_evaluation_engine(
+        10,
+        41,
+        7,
+        config,
+        strategy_type="bull_flag",
+        strategy_config={},
+    ) is EvaluationEngine.REST
+    assert rest_owns_new_entries(
+        10,
+        41,
+        7,
+        config,
+        strategy_type="bull_flag",
+        strategy_config={},
+    ) is True
+
+
+@pytest.mark.parametrize("scope", [(11, 41, 7), (10, 41, 8)])
+def test_compatible_strategy_does_not_transfer_ownership_across_accounts_or_users(scope):
+    config = StreamMarketDataConfig(
+        enabled=True,
+        shadow_mode=False,
+        execution_enabled=True,
+        canary_routes=((10, 41, 7),),
+    )
+
+    assert get_bot_evaluation_engine(
+        *scope,
+        config,
+        strategy_type="indicator_based",
+        strategy_config={"base_order_conditions": [{"type": "rsi"}]},
+    ) is EvaluationEngine.REST

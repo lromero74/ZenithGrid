@@ -845,6 +845,8 @@ async def process_bot_pair(
                 bot.id,
                 bot.user_id,
                 StreamMarketDataConfig.from_settings(settings),
+                strategy_type=bot.strategy_type,
+                strategy_config=bot.strategy_config or {},
             ),
         )
 

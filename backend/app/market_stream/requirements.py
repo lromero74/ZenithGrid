@@ -9,6 +9,7 @@ from sqlalchemy.orm import selectinload
 from app.database import async_session_maker
 from app.models import Account, Bot, Position
 from app.market_stream.subscriptions import BotStreamSubscription, StreamSubscriptionIndex
+from app.market_stream.ownership import stream_supports_new_entries
 from app.services.account.account_access import manager_accounts_filter
 from app.services.candle_requirements import (
     base_order_phase_is_applicable,
@@ -172,6 +173,10 @@ class StreamRequirementLoader:
                         for (product_id, timeframe), lookback in sorted(evaluation_requirements.items())
                     ),
                     evaluation_enabled=not subscription_only,
+                    new_entry_supported=stream_supports_new_entries(
+                        bot.strategy_type,
+                        bot.strategy_config or {},
+                    ),
                 ))
         return StreamSubscriptionIndex(subscriptions)
 

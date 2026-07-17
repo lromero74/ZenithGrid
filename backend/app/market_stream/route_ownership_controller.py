@@ -153,6 +153,8 @@ class StreamRouteOwnershipController:
                 )
                 if route not in self.allowed_routes:
                     continue
+                if not subscription.new_entry_supported:
+                    continue
                 scopes = self._scopes_for_subscription(subscription)
                 self._target_routes += len(scopes)
                 for scope in scopes:
@@ -175,6 +177,8 @@ class StreamRouteOwnershipController:
                 subscription.category_user_id,
             )
             if route not in self.allowed_routes:
+                continue
+            if not subscription.new_entry_supported:
                 continue
             fingerprint = subscription_fingerprint(subscription)
             for scope in self._scopes_for_subscription(subscription):

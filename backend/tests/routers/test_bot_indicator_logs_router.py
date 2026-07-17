@@ -135,6 +135,8 @@ class TestGetIndicatorScanTelemetry:
         await db_session.flush()
         bot = await _make_bot(db_session, user, name="Stream Canary Bot")
         bot.account_id = account.id
+        bot.strategy_type = "indicator_based"
+        bot.strategy_config = {"base_order_conditions": [{"type": "rsi"}]}
         await db_session.flush()
         monkeypatch.setattr(
             "app.bot_routers.bot_indicator_logs_router.settings.stream_canary_routes",
@@ -146,6 +148,48 @@ class TestGetIndicatorScanTelemetry:
         assert result["entry_engine"] == "stream"
         assert result["position_engine"] == "rest"
         assert result["observation_engine"] is None
+
+    @pytest.mark.asyncio
+    async def test_unsupported_exact_stream_canary_reports_rest_fallback(self, db_session, monkeypatch):
+        from app.bot_routers.bot_indicator_logs_router import get_indicator_scan_telemetry
+
+        monkeypatch.setattr(
+            "app.bot_routers.bot_indicator_logs_router.get_bot_scan_telemetry",
+            AsyncMock(return_value={"eligible_pairs": 1, "selected_pairs": 1}),
+        )
+        monkeypatch.setattr(
+            "app.bot_routers.bot_indicator_logs_router.settings.stream_market_data_enabled", True,
+        )
+        monkeypatch.setattr(
+            "app.bot_routers.bot_indicator_logs_router.settings.stream_shadow_mode", False,
+        )
+        monkeypatch.setattr(
+            "app.bot_routers.bot_indicator_logs_router.settings.stream_execution_enabled", True,
+        )
+
+        user = _make_user()
+        db_session.add(user)
+        await db_session.flush()
+        account = Account(
+            user_id=user.id, name="Unsupported Canary", type="cex",
+            exchange="coinbase", is_active=True, is_default=True,
+        )
+        db_session.add(account)
+        await db_session.flush()
+        bot = await _make_bot(db_session, user, name="Unsupported Canary Bot")
+        bot.account_id = account.id
+        bot.strategy_type = "bull_flag"
+        bot.strategy_config = {}
+        await db_session.flush()
+        monkeypatch.setattr(
+            "app.bot_routers.bot_indicator_logs_router.settings.stream_canary_routes",
+            f"{account.id}:{bot.id}:{user.id}",
+        )
+
+        result = await get_indicator_scan_telemetry(bot.id, db_session, user)
+
+        assert result["entry_engine"] == "rest"
+        assert result["position_engine"] == "rest"
 
     @pytest.mark.asyncio
     async def test_shadow_comparison_keeps_rest_entry_ownership(self, db_session, monkeypatch):

@@ -130,6 +130,49 @@ class TestBatchAnalyzerHappyPath:
         assert monitor.execute_trading_logic.call_count == 2
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("foreign_owner", ["same-user-second-account", "different-user"])
+    async def test_batch_positions_use_authoritative_exact_account_loader(self, db_session, foreign_owner):
+        monitor = _make_monitor()
+        bot = _make_bot(account_id=10, product_ids=["ETH-BTC"])
+        own_position = _make_position(product_id="ETH-BTC")
+        own_position.account_id = bot.account_id
+        foreign_position = _make_position(pos_id=2, product_id="SOL-BTC")
+        foreign_position.account_id = 11 if foreign_owner == "same-user-second-account" else 12
+        strategy = _make_strategy({"ETH-BTC": {"signal_type": "hold", "confidence": 0, "reasoning": "ok"}})
+        unscoped_result = MagicMock()
+        unscoped_result.scalars.return_value.all.return_value = [own_position, foreign_position]
+        db_session.execute = AsyncMock(return_value=unscoped_result)
+        db_session.refresh = AsyncMock()
+        db_session.commit = AsyncMock()
+        budget = {
+            "quote_currency": "BTC",
+            "available_budget": 0.04,
+            "min_per_position": 0.01,
+            "has_budget_for_new": True,
+            "max_concurrent_deals": 3,
+        }
+
+        with (
+            patch(
+                "app.trading_engine.position_manager.get_active_positions",
+                new_callable=AsyncMock,
+                return_value=[own_position],
+            ) as position_loader,
+            patch(
+                "app.monitor.batch_analyzer._calculate_batch_budget",
+                new_callable=AsyncMock,
+                return_value=budget,
+            ) as calculate_budget,
+            patch("app.monitor.batch_analyzer.prepare_market_context", return_value={}),
+            patch("app.monitor.batch_analyzer.asyncio.sleep", new_callable=AsyncMock),
+        ):
+            await process_bot_batch(monitor, db_session, bot, ["ETH-BTC"], strategy)
+
+        position_loader.assert_awaited_once_with(db_session, bot)
+        assert calculate_budget.await_args.args[3] == [own_position]
+        assert foreign_position not in calculate_budget.await_args.args[3]
+
+    @pytest.mark.asyncio
     async def test_skip_ai_analysis_uses_hold_signals(self, db_session):
         """When skip_ai_analysis=True, all pairs get hold signals."""
         monitor = _make_monitor()
