@@ -11,8 +11,15 @@ from typing import Any, Callable, Dict, List, Optional
 
 from app.precision import format_base_amount_for_api
 from app.product_precision import format_quote_amount_for_product, format_base_amount_for_product
+from app.exchange_clients.order_identity import validate_client_order_id
 
 logger = logging.getLogger(__name__)
+
+
+def _resolve_client_order_id(client_order_id: Optional[str]) -> str:
+    if client_order_id is None:
+        return f"{int(time.time() * 1000)}-{uuid.uuid4().hex}"
+    return validate_client_order_id(client_order_id)
 
 
 async def create_market_order(
@@ -21,6 +28,7 @@ async def create_market_order(
     side: str,  # "BUY" or "SELL"
     size: Optional[str] = None,  # Amount of base currency (e.g., ETH)
     funds: Optional[str] = None,  # Amount of quote currency (e.g., BTC) to spend
+    client_order_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
     Create a market order
@@ -49,7 +57,7 @@ async def create_market_order(
         raise ValueError("Must specify either size or funds")
 
     data = {
-        "client_order_id": f"{int(time.time() * 1000)}-{uuid.uuid4().hex}",
+        "client_order_id": _resolve_client_order_id(client_order_id),
         "product_id": product_id,
         "side": side,
         "order_configuration": order_config,
@@ -69,6 +77,7 @@ async def create_limit_order(
     time_in_force: str = "gtc",  # "gtc" (Good 'til Cancelled) or "gtd" (Good 'til Date)
     end_time: Optional[datetime] = None,  # Required for GTD orders
     post_only: bool = False,  # True = maker-only (Coinbase rejects if it would cross)
+    client_order_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
     Create a limit order with configurable time-in-force
@@ -127,7 +136,7 @@ async def create_limit_order(
         raise ValueError("Must specify either size or funds")
 
     data = {
-        "client_order_id": f"{int(time.time() * 1000)}-{uuid.uuid4().hex}",
+        "client_order_id": _resolve_client_order_id(client_order_id),
         "product_id": product_id,
         "side": side,
         "order_configuration": order_config,

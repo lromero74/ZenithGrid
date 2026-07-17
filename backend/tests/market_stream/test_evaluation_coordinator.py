@@ -6,7 +6,9 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from app.market_stream.evaluation_coordinator import ShadowEvaluationCoordinator
+from app.market_stream.evaluation_coordinator import ShadowCaptureReport, ShadowEvaluationCoordinator
+from app.market_stream.bot_telemetry import StreamBotTelemetryStore
+from app.market_stream.evaluation_scheduler import SchedulerCapacityError
 from app.market_stream.models import ClosedCandle
 from app.market_stream.pipeline import StreamCandlePipeline
 from app.market_stream.shadow_state import ShadowClaim, ShadowEvaluationResult, ShadowRoute
@@ -82,6 +84,23 @@ class FakeStateStore:
 
     async def release_claim(self, _claim):
         return True
+
+
+class FakeTelemetryRedis:
+    def __init__(self):
+        self.values = {}
+
+    async def get(self, key):
+        return self.values.get(key)
+
+    async def set(self, key, value, ex=None):
+        self.values[key] = value
+        self.expiry = ex
+
+
+class HangingTelemetryRedis(FakeTelemetryRedis):
+    async def set(self, key, value, ex=None):
+        await asyncio.Event().wait()
 
 
 class FakeJournal:
@@ -178,6 +197,65 @@ async def test_close_is_durably_reserved_then_fans_out_to_exact_accounts():
 
 
 @pytest.mark.asyncio
+async def test_committed_close_publishes_exact_account_bot_coverage_and_keeps_observer():
+    subscription = _subscription()
+    index = StreamSubscriptionIndex((subscription,))
+    pipeline = StreamCandlePipeline(redis=AsyncMock())
+    pipeline.configure_requirements(index.requirements)
+    pipeline.store.append(_candle(), recorded_at=NOW)
+    redis = FakeTelemetryRedis()
+    store = StreamBotTelemetryStore(redis)
+    observer = AsyncMock()
+    coordinator = ShadowEvaluationCoordinator(
+        index,
+        pipeline,
+        FakeJournal(),
+        FakeStateStore(),
+        AsyncMock(side_effect=_result),
+        committed_handler=observer,
+        bot_telemetry_store=store,
+    )
+    await coordinator.start()
+
+    await coordinator.capture_closes((_candle(),))
+    await coordinator.scheduler.join()
+    await coordinator.bot_telemetry.flush()
+    await coordinator.stop()
+
+    snapshot = await store.read_bot_stream_telemetry(10, 1, 100)
+    assert snapshot["latest"]["eligible_pairs"] == 1
+    assert snapshot["latest"]["evaluated_pairs"] == 1
+    assert snapshot["latest"]["coverage_pct"] == 100.0
+    observer.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_hanging_telemetry_does_not_delay_capture_commit_or_existing_observer():
+    subscription = _subscription()
+    index = StreamSubscriptionIndex((subscription,))
+    pipeline = StreamCandlePipeline(redis=AsyncMock())
+    pipeline.configure_requirements(index.requirements)
+    pipeline.store.append(_candle(), recorded_at=NOW)
+    observer = AsyncMock()
+    coordinator = ShadowEvaluationCoordinator(
+        index,
+        pipeline,
+        FakeJournal(),
+        FakeStateStore(),
+        AsyncMock(side_effect=_result),
+        committed_handler=observer,
+        bot_telemetry_store=StreamBotTelemetryStore(HangingTelemetryRedis()),
+    )
+    await coordinator.start()
+
+    await asyncio.wait_for(coordinator.capture_closes((_candle(),)), timeout=0.1)
+    await asyncio.wait_for(coordinator.scheduler.join(), timeout=0.1)
+    assert coordinator.scheduler.completed_work == 1
+    observer.assert_awaited_once()
+    await coordinator.stop()
+
+
+@pytest.mark.asyncio
 async def test_retained_exit_history_does_not_change_entry_evaluation_route():
     subscription = BotStreamSubscription(
         bot_id=1,
@@ -213,6 +291,41 @@ async def test_retained_exit_history_does_not_change_entry_evaluation_route():
     work = handler.await_args.args[0]
     assert work.trigger_timeframe == "FIVE_MINUTE"
     assert tuple(series.timeframe for series in work.snapshot.series) == ("FIVE_MINUTE",)
+
+
+@pytest.mark.asyncio
+async def test_subscription_only_stopped_bot_never_enters_evaluation_scheduler():
+    subscription = BotStreamSubscription(
+        bot_id=1,
+        account_id=10,
+        category_user_id=100,
+        strategy_type="indicator_based",
+        requirements=(("BTC-USD", "ONE_MINUTE", 1),),
+        open_position_product_ids=(),
+        evaluation_requirements=(),
+        evaluation_enabled=False,
+    )
+    index = StreamSubscriptionIndex((subscription,))
+    pipeline = StreamCandlePipeline(redis=AsyncMock())
+    pipeline.configure_requirements(index.requirements)
+    pipeline.store.append(_candle(), recorded_at=NOW)
+    handler = AsyncMock()
+    coordinator = ShadowEvaluationCoordinator(
+        index,
+        pipeline,
+        FakeJournal(),
+        FakeStateStore(),
+        handler,
+    )
+    await coordinator.start()
+
+    report = await coordinator.capture_closes((_candle(),))
+    await coordinator.scheduler.join()
+    await coordinator.stop()
+
+    assert report == ShadowCaptureReport(reserved=0, admitted=0, replayed=0, deferred=0)
+    assert coordinator.scheduler.pending_work == 0
+    handler.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -346,6 +459,56 @@ async def test_live_capture_fails_before_reservation_when_global_cap_is_exceeded
 
     assert journal.reserve_many_calls == []
     assert journal.pending == {}
+
+
+@pytest.mark.asyncio
+async def test_exact_global_route_ceiling_completes_one_close_without_backlog():
+    subscriptions = tuple(
+        _subscription(
+            bot_id=bot_id,
+            account_id=10 + min((bot_id - 1) // 2_000, 2),
+        )
+        for bot_id in range(1, 5_001)
+    )
+    index = StreamSubscriptionIndex(subscriptions)
+    pipeline = StreamCandlePipeline(redis=AsyncMock())
+    pipeline.configure_requirements(index.requirements)
+    pipeline.store.append(_candle(), recorded_at=NOW)
+    journal = FakeJournal()
+    coordinator = ShadowEvaluationCoordinator(
+        index,
+        pipeline,
+        journal,
+        FakeStateStore(),
+        AsyncMock(side_effect=_result),
+    )
+    await coordinator.start()
+
+    report = await coordinator.capture_closes((_candle(),))
+    await coordinator.scheduler.join()
+
+    assert report.reserved == 5_000
+    assert report.admitted == 5_000
+    assert report.deferred == 0
+    assert coordinator.scheduler.worker_count == 4
+    assert coordinator.scheduler.completed_work == 5_000
+    assert coordinator.scheduler.peak_pending_work == 5_000
+    assert coordinator.scheduler.pending_work == 0
+    assert coordinator.scheduler.overflowed_work == 0
+    assert coordinator.scheduler.failed_work == 0
+    assert coordinator.scheduler.timed_out_work == 0
+    assert journal.pending == {}
+    await coordinator.stop()
+
+    oversized = StreamSubscriptionIndex((*subscriptions, _subscription(5_001, 12)))
+    with pytest.raises(SchedulerCapacityError, match="route capacity"):
+        ShadowEvaluationCoordinator(
+            oversized,
+            pipeline,
+            FakeJournal(),
+            FakeStateStore(),
+            AsyncMock(side_effect=_result),
+        )
 
 
 @pytest.mark.asyncio
@@ -490,6 +653,7 @@ async def test_telemetry_reports_bounded_global_usage_without_account_scope_deta
 
     assert telemetry["routes"] == 1
     assert telemetry["route_capacity"] == 5_000
+    assert telemetry["peak_scheduler_pending"] == 0
     assert telemetry["durable_pending"] == 1
     assert telemetry["durable_accounts"] == 1
     assert telemetry["durable_memory_bytes"] == 512

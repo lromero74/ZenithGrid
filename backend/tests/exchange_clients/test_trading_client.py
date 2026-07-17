@@ -28,6 +28,7 @@ def exchange():
     mock.buy_with_usd = AsyncMock(return_value={"order_id": "buy-usd-456", "success": True})
     mock.sell_eth_for_btc = AsyncMock(return_value={"order_id": "sell-btc-789", "success": True})
     mock.sell_for_usd = AsyncMock(return_value={"order_id": "sell-usd-012", "success": True})
+    mock.create_market_order = AsyncMock(return_value={"order_id": "stable-123", "success": True})
     mock.create_limit_order = AsyncMock(return_value={"order_id": "limit-345", "success": True})
     mock.get_order = AsyncMock(return_value={"order_id": "ord-1", "status": "FILLED"})
     mock.cancel_order = AsyncMock(return_value={"success": True})
@@ -158,6 +159,27 @@ class TestBuy:
         with pytest.raises(ValueError, match="Unsupported quote currency: EUR"):
             await client.buy("BTC-EUR", 100.0)
 
+    @pytest.mark.asyncio
+    async def test_buy_with_stable_identity_uses_direct_market_order(self, client, exchange):
+        stable_id = "01f6ac9e-bb14-5d61-b4f0-98d6ba3f5082"
+
+        result = await client.buy("ADA-USD", 50.0, client_order_id=stable_id)
+
+        assert result["order_id"] == "stable-123"
+        exchange.create_market_order.assert_awaited_once_with(
+            product_id="ADA-USD", side="BUY", funds="50.0", client_order_id=stable_id,
+        )
+        exchange.buy_with_usd.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_buy_with_stable_identity_rejects_unsupported_exchange(self, client, exchange):
+        exchange.supports_stable_order_identity = False
+
+        with pytest.raises(ValueError, match="stable order identity"):
+            await client.buy("ADA-USD", 50.0, client_order_id="stable-id")
+
+        exchange.create_market_order.assert_not_awaited()
+
 
 # ===========================================================================
 # sell (market)
@@ -194,6 +216,18 @@ class TestSell:
         with pytest.raises(ValueError, match="Unsupported quote currency: EUR"):
             await client.sell("BTC-EUR", 0.1)
 
+    @pytest.mark.asyncio
+    async def test_sell_with_stable_identity_uses_direct_market_order(self, client, exchange):
+        stable_id = "01f6ac9e-bb14-5d61-b4f0-98d6ba3f5082"
+
+        result = await client.sell("BTC-USD", 0.1, client_order_id=stable_id)
+
+        assert result["order_id"] == "stable-123"
+        exchange.create_market_order.assert_awaited_once_with(
+            product_id="BTC-USD", side="SELL", size="0.1", client_order_id=stable_id,
+        )
+        exchange.sell_for_usd.assert_not_awaited()
+
 
 # ===========================================================================
 # buy_limit
@@ -219,6 +253,28 @@ class TestBuyLimit:
         call_kwargs = exchange.create_limit_order.call_args.kwargs
         assert call_kwargs["funds"] == "500.0"
         assert isinstance(call_kwargs["funds"], str)
+
+    @pytest.mark.asyncio
+    async def test_buy_limit_forwards_stable_client_order_id(self, client, exchange):
+        stable_id = "01f6ac9e-bb14-5d61-b4f0-98d6ba3f5082"
+
+        await client.buy_limit(
+            "BTC-USD", limit_price=60000.0, quote_amount=500.0, client_order_id=stable_id,
+        )
+
+        assert exchange.create_limit_order.await_args.kwargs["client_order_id"] == stable_id
+
+    @pytest.mark.asyncio
+    async def test_buy_limit_with_stable_identity_rejects_unsupported_exchange(self, client, exchange):
+        exchange.supports_stable_order_identity = False
+
+        with pytest.raises(ValueError, match="stable order identity"):
+            await client.buy_limit(
+                "BTC-USD", limit_price=60000.0, quote_amount=500.0,
+                client_order_id="stable-id",
+            )
+
+        exchange.create_limit_order.assert_not_awaited()
 
     @pytest.mark.asyncio
     async def test_buy_limit_exchange_error_propagates(self, client, exchange):

@@ -8,19 +8,24 @@ from typing import Any
 
 from app.market_stream.acceptance import StreamAcceptanceTracker
 from app.market_stream.config import StreamMarketDataConfig
+from app.market_stream.bot_telemetry import StreamBotTelemetryStore
 from app.market_stream.decision_comparison_store import (
     BoundedRestDecisionRecorder,
     ShadowCommittedDecisionObserver,
     ShadowDecisionComparisonStore,
 )
 from app.market_stream.evaluation_coordinator import ShadowEvaluationCoordinator
+from app.market_stream.entry_authorizer import FinalEntryAuthorizer
 from app.market_stream.gap_repair import BoundedCandleBackfill
 from app.market_stream.parity import CandleParityService
 from app.market_stream.requirements import StreamRequirementLoader
+from app.market_stream.route_ownership import RouteOwnershipStore, StreamOwnershipLease
+from app.market_stream.route_ownership_controller import StreamRouteOwnershipController
 from app.market_stream.rest_budget import StreamRestRequestBudget
 from app.market_stream.shadow_evaluator import ShadowStrategyEvaluator
 from app.market_stream.shadow_state import ShadowStateStore
 from app.market_stream.shadow_work_journal import ShadowWorkJournal
+from app.market_stream.stream_base_order_handler import StreamBaseOrderHandler
 from app.market_stream.supervisor import CoinbaseStreamSupervisor
 
 
@@ -32,11 +37,28 @@ async def start_market_stream(app: Any, settings: Any, redis: Any, *, rest_monit
     app.state.market_stream_supervisor = None
     app.state.market_stream_rest_decision_recorder = None
     app.state.market_stream_rest_monitor = None
+    app.state.market_stream_entry_monitor = rest_monitor
+    app.state.market_stream_entry_authorizer = None
+    entry_authorizer = FinalEntryAuthorizer(redis)
+    app.state.market_stream_entry_authorizer = entry_authorizer
+    if rest_monitor is not None:
+        rest_monitor._final_entry_authorizer = entry_authorizer
     if not settings.stream_market_data_enabled:
         return False
     if "fedora.local" in socket.getfqdn().lower():
+        if rest_monitor is not None:
+            rest_monitor._final_entry_authorizer = None
+        app.state.market_stream_entry_monitor = None
+        app.state.market_stream_entry_authorizer = None
         raise RuntimeError("Coinbase market stream cannot start on the fedora.local warm standby")
-    config = StreamMarketDataConfig.from_settings(settings)
+    try:
+        config = StreamMarketDataConfig.from_settings(settings)
+    except BaseException:
+        if rest_monitor is not None:
+            rest_monitor._final_entry_authorizer = None
+        app.state.market_stream_entry_monitor = None
+        app.state.market_stream_entry_authorizer = None
+        raise
     rest_budget = StreamRestRequestBudget()
     repair = BoundedCandleBackfill(
         max_requests_per_run=rest_budget.owner_limits["repair"],
@@ -63,6 +85,8 @@ async def start_market_stream(app: Any, settings: Any, redis: Any, *, rest_monit
         allowed_lateness_seconds=config.allowed_lateness_seconds,
     )
     shadow_evaluation_factory = None
+    execution_evaluation_factory = None
+    route_ownership_controller = None
     rest_decision_recorder = None
     supervisor = None
     try:
@@ -84,15 +108,42 @@ async def start_market_stream(app: Any, settings: Any, redis: Any, *, rest_monit
                 comparison_store=comparison_store,
                 rest_recorder=rest_decision_recorder,
                 comparison_observer=committed_observer,
+                bot_telemetry_store=StreamBotTelemetryStore(redis),
+            )
+        elif config.execution_enabled is True:
+            leader_lease = getattr(app.state, "trading_leader_lease", None)
+            leader_generation = getattr(leader_lease, "token", None)
+            if not isinstance(leader_generation, str) or not leader_generation:
+                raise RuntimeError("stream execution requires the active trading leader generation")
+            route_ownership_controller = StreamRouteOwnershipController(
+                store=RouteOwnershipStore(redis),
+                lease=StreamOwnershipLease(redis),
+                leader_generation=leader_generation,
+                allowed_routes=config.canary_routes,
+            )
+            execution_evaluation_factory = partial(
+                ShadowEvaluationCoordinator,
+                journal=ShadowWorkJournal(redis),
+                state_store=ShadowStateStore(redis),
+                handler=StreamBaseOrderHandler(
+                    evaluator=ShadowStrategyEvaluator(),
+                    ownership_controller=route_ownership_controller,
+                    authorizer=entry_authorizer,
+                ),
+                bot_telemetry_store=StreamBotTelemetryStore(redis),
             )
         supervisor = CoinbaseStreamSupervisor(
             config,
             redis=redis,
-            requirement_loader=StreamRequirementLoader(),
+            requirement_loader=StreamRequirementLoader(
+                subscription_only_bot_ids=config.canary_bot_ids,
+            ),
             backfill=repair,
             parity_service=parity_service,
             acceptance_tracker=acceptance_tracker,
             shadow_evaluation_factory=shadow_evaluation_factory,
+            execution_evaluation_factory=execution_evaluation_factory,
+            route_ownership_controller=route_ownership_controller,
         )
         started = await supervisor.start()
         if not started:
@@ -117,6 +168,10 @@ async def start_market_stream(app: Any, settings: Any, redis: Any, *, rest_monit
                 rest_monitor._rest_decision_recorder = None
                 app.state.market_stream_rest_decision_recorder = None
                 app.state.market_stream_rest_monitor = None
+            if rest_monitor is not None:
+                rest_monitor._final_entry_authorizer = None
+            app.state.market_stream_entry_monitor = None
+            app.state.market_stream_entry_authorizer = None
         raise
     if rest_decision_recorder is not None:
         rest_monitor._rest_decision_recorder = rest_decision_recorder
@@ -130,10 +185,13 @@ async def stop_market_stream(app: Any) -> None:
     supervisor = getattr(app.state, "market_stream_supervisor", None)
     recorder = getattr(app.state, "market_stream_rest_decision_recorder", None)
     rest_monitor = getattr(app.state, "market_stream_rest_monitor", None)
+    entry_monitor = getattr(app.state, "market_stream_entry_monitor", None)
     if recorder is not None:
         recorder.close_admission()
     if rest_monitor is not None:
         rest_monitor._rest_decision_recorder = None
+    if entry_monitor is not None:
+        entry_monitor._final_entry_authorizer = None
     try:
         if supervisor is not None:
             await supervisor.stop()
@@ -149,3 +207,5 @@ async def stop_market_stream(app: Any) -> None:
             app.state.market_stream_supervisor = None
             app.state.market_stream_rest_decision_recorder = None
             app.state.market_stream_rest_monitor = None
+            app.state.market_stream_entry_monitor = None
+            app.state.market_stream_entry_authorizer = None

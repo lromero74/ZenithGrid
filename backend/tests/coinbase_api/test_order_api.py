@@ -94,6 +94,30 @@ class TestCreateMarketOrder:
         assert second.startswith(str(int(1700000.123 * 1000)) + "-")
         assert first != second
 
+    @pytest.mark.asyncio
+    async def test_caller_supplied_client_order_id_is_preserved_across_ambiguous_retry(self):
+        mock_request = AsyncMock(side_effect=[TimeoutError("lost response"), {"success": True}])
+        stable_id = "01f6ac9e-bb14-5d61-b4f0-98d6ba3f5082"
+
+        with pytest.raises(TimeoutError, match="lost response"):
+            await create_market_order(
+                mock_request, "ETH-BTC", "BUY", funds="0.01", client_order_id=stable_id,
+            )
+        await create_market_order(
+            mock_request, "ETH-BTC", "BUY", funds="0.01", client_order_id=stable_id,
+        )
+
+        sent_ids = [call.kwargs["data"]["client_order_id"] for call in mock_request.await_args_list]
+        assert sent_ids == [stable_id, stable_id]
+
+    @pytest.mark.parametrize("client_order_id", ["", "contains space", "🙂", "x" * 129, True])
+    @pytest.mark.asyncio
+    async def test_caller_supplied_client_order_id_must_be_bounded_ascii(self, client_order_id):
+        with pytest.raises(ValueError, match="client_order_id"):
+            await create_market_order(
+                AsyncMock(), "ETH-BTC", "BUY", funds="0.01", client_order_id=client_order_id,
+            )
+
 
 # ---------------------------------------------------------------------------
 # create_limit_order
@@ -174,6 +198,24 @@ class TestCreateLimitOrder:
         # 0.5 / 0.05 = 10.0
         base_size = float(config["base_size"])
         assert base_size == pytest.approx(10.0)
+
+    @pytest.mark.asyncio
+    async def test_caller_supplied_client_order_id_is_preserved_across_ambiguous_retry(self):
+        mock_request = AsyncMock(side_effect=[TimeoutError("lost response"), {"success": True}])
+        stable_id = "01f6ac9e-bb14-5d61-b4f0-98d6ba3f5082"
+
+        with pytest.raises(TimeoutError, match="lost response"):
+            await create_limit_order(
+                mock_request, "ETH-BTC", "BUY", limit_price=0.05, funds="0.5",
+                client_order_id=stable_id,
+            )
+        await create_limit_order(
+            mock_request, "ETH-BTC", "BUY", limit_price=0.05, funds="0.5",
+            client_order_id=stable_id,
+        )
+
+        sent_ids = [call.kwargs["data"]["client_order_id"] for call in mock_request.await_args_list]
+        assert sent_ids == [stable_id, stable_id]
 
 
 # ---------------------------------------------------------------------------

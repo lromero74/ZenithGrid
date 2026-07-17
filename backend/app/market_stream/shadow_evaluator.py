@@ -1,6 +1,7 @@
 """Authoritative, read-only strategy evaluation for immutable stream snapshots."""
 
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from types import SimpleNamespace
 from typing import Any
@@ -21,7 +22,8 @@ from app.market_stream.evaluation_scheduler import ShadowEvaluationWork
 from app.market_stream.shadow_state import MAX_SHADOW_RESULT_REASON_LENGTH, ShadowEvaluationResult
 from app.models import Account, Bot, Position, Trade
 from app.monitor.pair_filters import get_cached_available_trading_products
-from app.services.candle_requirements import build_bot_candle_requirements
+from app.services.account.account_access import manager_accounts_filter
+from app.services.candle_requirements import build_bot_candle_requirements, build_phase_candle_requirements
 from app.services.coin_category_filter import filter_pairs_by_allowed_categories
 from app.services.monitors.delisted_pair_monitor import is_stable_pair
 from app.services.rebalance.rebalancer_gates import (
@@ -38,6 +40,26 @@ from app.trading_engine.position_manager import get_deal_cooldown_remaining
 SUPPORTED_SHADOW_STRATEGIES = frozenset({"conditional_dca", "indicator_based"})
 
 
+@dataclass(frozen=True)
+class StreamSnapshotAnalysis:
+    strategy: Any
+    config: dict[str, Any]
+    candles: list[dict[str, Any]]
+    candles_by_timeframe: dict[str, list[dict[str, Any]]]
+    current_price: float
+    signal: dict[str, Any] | None
+    comparison_fingerprints: dict[str, str] | None
+
+
+@dataclass(frozen=True)
+class StreamEvaluationContext:
+    bot: Bot | None
+    position: Position | None
+    suppression: str | None
+    positions: tuple[Position, ...] = ()
+    open_position_count: int = 0
+
+
 class ShadowStrategyEvaluator:
     """Reload current scope and evaluate a snapshot without exchange or DB writes."""
 
@@ -52,6 +74,9 @@ class ShadowStrategyEvaluator:
         requirement_builder: Callable[..., dict[tuple[str, str], int]] = (
             build_bot_candle_requirements
         ),
+        phase_requirement_builder: Callable[..., dict[tuple[str, str], int]] = (
+            build_phase_candle_requirements
+        ),
         stable_pair_predicate: Callable[[str], bool] = is_stable_pair,
         strategy_loader: Callable[[str, dict[str, Any]], Any] = StrategyRegistry.get_strategy,
         rebalancer_gate_predicate: Callable[[int], bool] = is_rebalancer_gated,
@@ -62,6 +87,7 @@ class ShadowStrategyEvaluator:
             available_products_loader,
             category_filter,
             requirement_builder,
+            phase_requirement_builder,
             stable_pair_predicate,
             strategy_loader,
             rebalancer_gate_predicate,
@@ -73,6 +99,7 @@ class ShadowStrategyEvaluator:
         self.available_products_loader = available_products_loader
         self.category_filter = category_filter
         self.requirement_builder = requirement_builder
+        self.phase_requirement_builder = phase_requirement_builder
         self.stable_pair_predicate = stable_pair_predicate
         self.strategy_loader = strategy_loader
         self.rebalancer_gate_predicate = rebalancer_gate_predicate
@@ -83,26 +110,36 @@ class ShadowStrategyEvaluator:
             raise ValueError("shadow evaluator work is invalid")
         if not work.snapshot.ready:
             reasons = ",".join(work.snapshot.blocked_reasons)
-            return self._suppressed(work, f"snapshot blocked: {reasons}")
+            return self.suppressed(work, f"snapshot blocked: {reasons}")
 
         async with self.session_factory() as db:
             try:
-                bot = await self._load_scope(db, work)
-                if bot is None:
-                    return self._suppressed(work, "authoritative bot/account scope no longer valid")
-                positions = await self._load_positions(db, work)
-                if len(positions) > 1:
-                    return self._suppressed(work, "multiple same-pair positions are not shadow-safe")
-                position = positions[0] if positions else None
-                open_position_count = await self._load_open_position_count(db, work)
-                suppression = await self._current_suppression(
-                    db, bot, position, open_position_count, work,
-                )
-                if suppression:
-                    return self._suppressed(work, suppression)
-                return await self._analyze(bot, position, work)
+                context = await self.prepare_current(db, work)
+                if context.suppression:
+                    return self.suppressed(work, context.suppression)
+                return await self._analyze(context.bot, context.position, work)
             finally:
                 await db.rollback()
+
+    async def prepare_current(
+        self,
+        db: Any,
+        work: ShadowEvaluationWork,
+        *,
+        base_order_only: bool = False,
+    ) -> StreamEvaluationContext:
+        bot = await self._load_scope(db, work)
+        if bot is None:
+            return StreamEvaluationContext(None, None, "authoritative bot/account scope no longer valid")
+        positions = await self._load_positions(db, work)
+        if len(positions) > 1 and not base_order_only:
+            return StreamEvaluationContext(bot, None, "multiple same-pair positions are not shadow-safe")
+        position = None if base_order_only else (positions[0] if positions else None)
+        open_position_count = await self._load_open_position_count(db, work)
+        suppression = await self._current_suppression(
+            db, bot, position, open_position_count, work, base_order_only=base_order_only,
+        )
+        return StreamEvaluationContext(bot, position, suppression, positions, open_position_count)
 
     async def _load_scope(self, db: Any, work: ShadowEvaluationWork) -> Bot | None:
         subscription = work.subscription
@@ -115,6 +152,7 @@ class ShadowStrategyEvaluator:
                 Bot.account_id == subscription.account_id,
                 Bot.user_id == subscription.category_user_id,
                 Account.id == subscription.account_id,
+                manager_accounts_filter(subscription.category_user_id),
                 Account.is_active.is_(True),
                 Account.type == "cex",
                 or_(Account.exchange == "coinbase", Account.is_paper_trading.is_(True)),
@@ -156,6 +194,8 @@ class ShadowStrategyEvaluator:
         position: Position | None,
         open_position_count: int,
         work: ShadowEvaluationWork,
+        *,
+        base_order_only: bool = False,
     ) -> str | None:
         product_id = work.snapshot.product_id
         if position is None:
@@ -190,12 +230,26 @@ class ShadowStrategyEvaluator:
                 if product_id not in allowed:
                     return "product excluded by current category policy"
 
+        queued_requirements_source = (
+            work.subscription.evaluation_requirements
+            if base_order_only
+            else work.subscription.requirements
+        )
         queued_requirements = {
             (required_product, timeframe): lookback
-            for required_product, timeframe, lookback in work.subscription.requirements
+            for required_product, timeframe, lookback in queued_requirements_source
             if required_product == product_id
         }
-        if position and position.strategy_config_snapshot is not None:
+        if base_order_only:
+            current_requirements = self.phase_requirement_builder(bot, product_id, ())
+            if not current_requirements:
+                current_requirements = self.requirement_builder(bot, [product_id])
+            if any(
+                queued_requirements.get(key, 0) < lookback
+                for key, lookback in current_requirements.items()
+            ):
+                return "current base-order candle requirements are unavailable"
+        elif position and position.strategy_config_snapshot is not None:
             frozen_requirements = self.requirement_builder(
                 bot,
                 [product_id],
@@ -230,8 +284,46 @@ class ShadowStrategyEvaluator:
         position: Position | None,
         work: ShadowEvaluationWork,
     ) -> ShadowEvaluationResult:
+        analysis = await self.analyze_snapshot(bot, position, work)
+        return self.result_from_analysis(work, analysis)
+
+    @staticmethod
+    def result_from_analysis(
+        work: ShadowEvaluationWork,
+        analysis: StreamSnapshotAnalysis,
+        *,
+        action: str = "hold",
+        reason: str | None = None,
+    ) -> ShadowEvaluationResult:
+        if reason is None:
+            strategy_signals, reason = ShadowStrategyEvaluator._signal_summary(analysis.signal)
+        else:
+            strategy_signals = strategy_signal_names(analysis.signal)
+        return ShadowEvaluationResult(
+            route=work.shadow_route,
+            candle_start=work.trigger_start,
+            status="evaluated",
+            action=action,
+            reason=reason,
+            evaluated_at=datetime.now(timezone.utc),
+            indicators=(
+                dict(analysis.signal["indicators"])
+                if analysis.signal and isinstance(analysis.signal.get("indicators"), dict)
+                else None
+            ),
+            strategy_signals=strategy_signals,
+            comparison_fingerprints=analysis.comparison_fingerprints,
+        )
+
+    async def analyze_snapshot(
+        self,
+        bot: Bot,
+        position: Position | None,
+        work: ShadowEvaluationWork,
+    ) -> StreamSnapshotAnalysis:
         config = build_effective_strategy_config(bot, position)
-        strategy = self.strategy_loader(bot.strategy_type, config)
+        strategy_type = "indicator_based" if bot.strategy_type == "conditional_dca" else bot.strategy_type
+        strategy = self.strategy_loader(strategy_type, config)
         candles_by_timeframe = {
             item.timeframe: [self._candle_mapping(candle) for candle in item.candles]
             for item in work.snapshot.series
@@ -283,22 +375,15 @@ class ShadowStrategyEvaluator:
             product_id=work.snapshot.product_id,
             spread_pct=None,
         )
-        strategy_signals, reason = self._signal_summary(signal)
         if comparison_fingerprints is not None:
             comparison_fingerprints["decision"] = strategy_decision_fingerprint(signal)
-        return ShadowEvaluationResult(
-            route=work.shadow_route,
-            candle_start=work.trigger_start,
-            status="evaluated",
-            action="hold",
-            reason=reason,
-            evaluated_at=datetime.now(timezone.utc),
-            indicators=(
-                dict(signal["indicators"])
-                if signal and isinstance(signal.get("indicators"), dict)
-                else None
-            ),
-            strategy_signals=strategy_signals,
+        return StreamSnapshotAnalysis(
+            strategy=strategy,
+            config=config,
+            candles=fastest_candles,
+            candles_by_timeframe=candles_by_timeframe,
+            current_price=current_price,
+            signal=signal,
             comparison_fingerprints=comparison_fingerprints,
         )
 
@@ -319,7 +404,7 @@ class ShadowStrategyEvaluator:
 
     @staticmethod
     def _candle_mapping(candle: Any) -> dict[str, Any]:
-        return {
+        mapped = {
             "start": candle.start,
             "open": float(candle.open),
             "high": float(candle.high),
@@ -328,6 +413,12 @@ class ShadowStrategyEvaluator:
             "volume": float(candle.volume),
             "trade_count": candle.trade_count,
         }
+        if candle._synthetic:
+            mapped["_synthetic"] = True
+        if candle._synthetic_count:
+            mapped["_synthetic_count"] = candle._synthetic_count
+            mapped["_synthetic_total"] = candle._synthetic_total
+        return mapped
 
     @staticmethod
     def _signal_summary(signal: dict[str, Any] | None) -> tuple[tuple[str, ...], str]:
@@ -347,7 +438,7 @@ class ShadowStrategyEvaluator:
         return needs["ai_buy"] or needs["ai_sell"] or needs["fear_greed"]
 
     @staticmethod
-    def _suppressed(work: ShadowEvaluationWork, reason: str) -> ShadowEvaluationResult:
+    def suppressed(work: ShadowEvaluationWork, reason: str) -> ShadowEvaluationResult:
         return ShadowEvaluationResult(
             route=work.shadow_route,
             candle_start=work.trigger_start,

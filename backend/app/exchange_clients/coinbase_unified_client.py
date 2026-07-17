@@ -335,10 +335,18 @@ class CoinbaseClient:
         return result
 
     async def create_market_order(
-        self, product_id: str, side: str, size: Optional[str] = None, funds: Optional[str] = None
+        self,
+        product_id: str,
+        side: str,
+        size: Optional[str] = None,
+        funds: Optional[str] = None,
+        client_order_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Create a market order"""
-        result = await order_api.create_market_order(self._request, product_id, side, size, funds)
+        kwargs = {"client_order_id": client_order_id} if client_order_id is not None else {}
+        result = await order_api.create_market_order(
+            self._request, product_id, side, size, funds, **kwargs,
+        )
         return self._audit_order(result, side=side, product_id=product_id,
                                  order_type="market", size=size, funds=funds)
 
@@ -352,14 +360,17 @@ class CoinbaseClient:
         time_in_force: str = "gtc",
         end_time: Optional[datetime] = None,
         post_only: bool = False,
+        client_order_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Create a limit order with configurable time-in-force (GTC or GTD).
 
         post_only=True makes it maker-only (Coinbase rejects if it would cross).
         """
+        kwargs = {"client_order_id": client_order_id} if client_order_id is not None else {}
         result = await order_api.create_limit_order(
             self._request, product_id, side, limit_price, size, funds, time_in_force, end_time,
             post_only=post_only,
+            **kwargs,
         )
         return self._audit_order(result, side=side, product_id=product_id,
                                  order_type="limit", size=size, funds=funds,

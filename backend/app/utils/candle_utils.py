@@ -222,7 +222,13 @@ def prepare_market_context(
 
 
 def fill_candle_gaps(
-    candles: List[Dict[str, Any]], interval_seconds: int, max_candles: int = 300
+    candles: List[Dict[str, Any]],
+    interval_seconds: int,
+    max_candles: int = 300,
+    *,
+    window_start: int | None = None,
+    window_end: int | None = None,
+    prior_close: Any | None = None,
 ) -> List[Dict[str, Any]]:
     """
     Fill gaps in candle data by creating synthetic candles.
@@ -235,18 +241,81 @@ def fill_candle_gaps(
         candles: List of candles sorted by time ascending
         interval_seconds: Expected interval between candles (60 for ONE_MINUTE)
         max_candles: Maximum number of candles to return (to avoid memory issues)
+        window_start: Optional inclusive authoritative window boundary
+        window_end: Optional exclusive authoritative window boundary
+        prior_close: Last known close before window_start, required for a quiet leading edge
 
     Returns:
         List of candles with gaps filled
     """
-    if not candles or len(candles) < 2:
+    if (window_start is None) != (window_end is None):
+        raise ValueError("authoritative candle window requires both bounds")
+    if window_start is not None and (
+        window_start < 0
+        or window_end <= window_start
+        or window_start % interval_seconds
+        or window_end % interval_seconds
+    ):
+        raise ValueError("authoritative candle window bounds must be aligned")
+    if not candles:
+        return candles
+
+    source = candles
+    if window_start is not None:
+        span = (window_end - window_start) // interval_seconds
+        if span > max_candles:
+            raise ValueError("authoritative candle window exceeds max_candles")
+        source = [
+            candle
+            for candle in candles
+            if window_start <= int(candle.get("start", candle.get("time", 0))) < window_end
+        ]
+        if not source:
+            return []
+        first = source[0]
+        first_start = int(first.get("start", first.get("time", 0)))
+        if first_start > window_start:
+            if prior_close is None:
+                raise ValueError("authoritative leading candle fill requires a prior close")
+            try:
+                prior_price = Decimal(str(prior_close))
+            except Exception as exc:
+                raise ValueError("authoritative candle prior close must be finite and positive") from exc
+            if not prior_price.is_finite() or prior_price <= 0:
+                raise ValueError("authoritative candle prior close must be finite and positive")
+            source = [{
+                "start": window_start,
+                "open": prior_close,
+                "high": prior_close,
+                "low": prior_close,
+                "close": prior_close,
+                "volume": 0,
+                "trade_count": 0,
+                "_synthetic": True,
+            }, *source]
+        last = source[-1]
+        last_start = int(last.get("start", last.get("time", 0)))
+        final_start = window_end - interval_seconds
+        if last_start < final_start:
+            closing_price = last.get("close")
+            source = [*source, {
+                "start": final_start,
+                "open": closing_price,
+                "high": closing_price,
+                "low": closing_price,
+                "close": closing_price,
+                "volume": 0,
+                "trade_count": 0,
+                "_synthetic": True,
+            }]
+    elif len(candles) < 2:
         return candles
 
     filled = []
     total_gaps_filled = 0
     max_gap_seen = 0
 
-    for i, candle in enumerate(candles):
+    for i, candle in enumerate(source):
         if i == 0:
             filled.append(candle)
             continue

@@ -19,6 +19,7 @@ def subscription_fingerprint(subscription: "BotStreamSubscription") -> str:
         "account_id": subscription.account_id,
         "bot_id": subscription.bot_id,
         "category_user_id": subscription.category_user_id,
+        "evaluation_enabled": subscription.evaluation_enabled,
         "open_position_product_ids": sorted(subscription.open_position_product_ids),
         "evaluation_requirements": sorted(subscription.evaluation_requirements),
         "requirements": sorted(subscription.requirements),
@@ -37,6 +38,7 @@ class BotStreamSubscription:
     requirements: tuple[tuple[str, str, int], ...]
     open_position_product_ids: tuple[str, ...]
     evaluation_requirements: tuple[tuple[str, str, int], ...] | None = None
+    evaluation_enabled: bool = True
 
     def __post_init__(self) -> None:
         identities = (self.bot_id, self.category_user_id, self.account_id)
@@ -44,6 +46,8 @@ class BotStreamSubscription:
             raise ValueError("stream subscription identity values must be integers")
         if self.bot_id <= 0 or self.category_user_id <= 0 or self.account_id <= 0:
             raise ValueError("stream subscription requires positive bot, user, and account scope")
+        if not isinstance(self.evaluation_enabled, bool):
+            raise ValueError("stream subscription evaluation flag must be boolean")
         if not self.strategy_type or not self.requirements:
             raise ValueError("stream subscription requires a strategy and candle requirements")
         retained_lookbacks = {}
@@ -66,6 +70,8 @@ class BotStreamSubscription:
         if evaluation_requirements is None:
             evaluation_requirements = self.requirements
             object.__setattr__(self, "evaluation_requirements", evaluation_requirements)
+        if not self.evaluation_enabled and evaluation_requirements:
+            raise ValueError("stream subscription-only bot cannot have evaluation routes")
         evaluation_keys = set()
         evaluation_products = set()
         for product_id, timeframe, lookback in evaluation_requirements:
@@ -78,7 +84,7 @@ class BotStreamSubscription:
                 raise ValueError("stream evaluation requirement must match retained history")
             evaluation_keys.add(key)
             evaluation_products.add(product_id)
-        if evaluation_products != products:
+        if self.evaluation_enabled and evaluation_products != products:
             raise ValueError("stream evaluation requirements must route every retained product")
         if len(set(self.open_position_product_ids)) != len(self.open_position_product_ids):
             raise ValueError("stream subscription open-position products must be unique")

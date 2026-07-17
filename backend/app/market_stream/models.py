@@ -102,6 +102,9 @@ class ClosedCandle:
     close: Decimal
     volume: Decimal
     trade_count: int
+    _synthetic: bool = False
+    _synthetic_count: int = 0
+    _synthetic_total: int = 0
 
     def __post_init__(self) -> None:
         if not isinstance(self.start, int) or isinstance(self.start, bool) or self.start < 0:
@@ -117,6 +120,13 @@ class ClosedCandle:
             raise ValueError("candle volume must be finite and non-negative")
         if not isinstance(self.trade_count, int) or isinstance(self.trade_count, bool) or self.trade_count < 0:
             raise ValueError("trade_count cannot be negative")
+        if not isinstance(self._synthetic, bool):
+            raise ValueError("candle synthetic flag must be boolean")
+        metadata_counts = (self._synthetic_count, self._synthetic_total)
+        if any(not isinstance(value, int) or isinstance(value, bool) or value < 0 for value in metadata_counts):
+            raise ValueError("candle synthetic counts must be non-negative integers")
+        if self._synthetic_count > self._synthetic_total:
+            raise ValueError("candle synthetic count cannot exceed its total")
 
 
 @dataclass(frozen=True)

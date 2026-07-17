@@ -3,14 +3,16 @@ import json
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
-from unittest.mock import ANY, AsyncMock, MagicMock, call
+from unittest.mock import ANY, AsyncMock, MagicMock, call, patch
 
 import pytest
 
+from app.market_stream.acceptance import StreamAcceptanceTracker
 from app.market_stream.config import StreamMarketDataConfig
 from app.market_stream.gap_repair import BoundedCandleBackfill, RequirementBackfillResult
 from app.market_stream.invalidation import STREAM_SUBSCRIPTION_INVALIDATION_CHANNEL
 from app.market_stream.models import ClosedCandle, ProductStatusEvent
+from app.market_stream.parity import CandleParityService
 from app.market_stream.pipeline import StreamCandlePipeline
 from app.market_stream.coinbase_protocol import parse_coinbase_message
 from app.market_stream.supervisor import CoinbaseStreamSupervisor
@@ -122,10 +124,120 @@ async def test_supervisor_rejects_non_shadow_mode_even_with_canary():
         connect=AsyncMock(),
     )
 
-    with pytest.raises(RuntimeError, match="shadow mode"):
+    with pytest.raises(RuntimeError, match="shadow or exact-canary"):
         await supervisor.start()
 
     product_loader.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_execution_supervisor_activates_controller_before_coordinator_and_stops_both():
+    socket = BlockingSocket([])
+    coordinator = MagicMock(
+        start=AsyncMock(return_value=True),
+        stop=AsyncMock(return_value=()),
+        capture_closes=AsyncMock(),
+    )
+    factory = MagicMock(return_value=coordinator)
+    controller = MagicMock(
+        activate_index=AsyncMock(return_value=0),
+        start=AsyncMock(return_value=False),
+        stop=AsyncMock(),
+        abort_startup=AsyncMock(),
+    )
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(
+            enabled=True,
+            shadow_mode=False,
+            execution_enabled=True,
+            canary_routes=((10, 41, 7),),
+            subscribe_delay_seconds=0.125,
+        ),
+        redis=AsyncMock(),
+        product_loader=AsyncMock(return_value=[
+            {"product_id": "BTC-USD", "status": "online", "trading_disabled": False},
+        ]),
+        connect=lambda _endpoint: SocketContext(socket),
+        execution_evaluation_factory=factory,
+        route_ownership_controller=controller,
+    )
+
+    assert await supervisor.start() is True
+    controller.activate_index.assert_awaited_once_with(supervisor.subscription_index)
+    controller.start.assert_awaited_once_with()
+    factory.assert_called_once_with(supervisor.subscription_index, supervisor.candle_pipeline)
+    coordinator.start.assert_awaited_once_with()
+
+    await supervisor.stop()
+    coordinator.stop.assert_awaited_once_with()
+    controller.stop.assert_awaited_once_with()
+
+
+@pytest.mark.asyncio
+async def test_execution_supervisor_hands_routes_back_when_coordinator_start_fails():
+    coordinator = MagicMock(
+        start=AsyncMock(side_effect=RuntimeError("workers failed")),
+        stop=AsyncMock(return_value=()),
+    )
+    controller = MagicMock(
+        activate_index=AsyncMock(return_value=1),
+        start=AsyncMock(return_value=True),
+        abort_startup=AsyncMock(),
+    )
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(
+            enabled=True, shadow_mode=False, execution_enabled=True,
+            canary_routes=((10, 41, 7),), subscribe_delay_seconds=0.125,
+        ),
+        redis=AsyncMock(),
+        product_loader=AsyncMock(return_value=[
+            {"product_id": "BTC-USD", "status": "online", "trading_disabled": False},
+        ]),
+        connect=AsyncMock(),
+        execution_evaluation_factory=MagicMock(return_value=coordinator),
+        route_ownership_controller=controller,
+    )
+
+    with pytest.raises(RuntimeError, match="workers failed"):
+        await supervisor.start()
+
+    coordinator.stop.assert_awaited_once_with()
+    controller.abort_startup.assert_awaited_once_with()
+
+
+@pytest.mark.asyncio
+async def test_execution_supervisor_revokes_live_leases_when_runtime_task_fails():
+    coordinator = MagicMock(
+        start=AsyncMock(return_value=True),
+        stop=AsyncMock(return_value=()),
+    )
+    controller = MagicMock(
+        activate_index=AsyncMock(return_value=1),
+        start=AsyncMock(return_value=True),
+        stop=AsyncMock(),
+        abort_startup=AsyncMock(),
+    )
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(
+            enabled=True, shadow_mode=False, execution_enabled=True,
+            canary_routes=((10, 41, 7),), subscribe_delay_seconds=0.125,
+        ),
+        redis=AsyncMock(),
+        product_loader=AsyncMock(return_value=[
+            {"product_id": "BTC-USD", "status": "online", "trading_disabled": False},
+        ]),
+        execution_evaluation_factory=MagicMock(return_value=coordinator),
+        route_ownership_controller=controller,
+    )
+    supervisor._run = AsyncMock(side_effect=RuntimeError("fatal ingestion failure"))
+
+    assert await supervisor.start() is True
+    with pytest.raises(RuntimeError, match="fatal ingestion failure"):
+        await supervisor._task
+
+    coordinator.stop.assert_awaited_once_with()
+    controller.stop.assert_awaited_once_with()
+    assert supervisor.shadow_evaluation_coordinator is None
 
 
 @pytest.mark.asyncio
@@ -444,6 +556,73 @@ async def test_health_loop_times_out_shadow_telemetry_without_suppressing_base_h
 
 
 @pytest.mark.asyncio
+async def test_health_loop_publishes_aggregate_execution_ownership_without_route_ids():
+    redis = AsyncMock()
+    controller = MagicMock()
+    controller.execution_telemetry.return_value = {
+        "enabled": True,
+        "target_routes": 4,
+        "active_routes": 3,
+        "renewal_running": True,
+        "activation_failures": 0,
+        "renewal_failures": 1,
+        "renewal_losses": 0,
+        "handback_failures": 0,
+    }
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(
+            enabled=True, shadow_mode=False, execution_enabled=True,
+            canary_routes=((10, 41, 7),),
+        ),
+        redis=redis,
+        execution_evaluation_factory=MagicMock(),
+        route_ownership_controller=controller,
+        sleep=AsyncMock(side_effect=asyncio.CancelledError),
+    )
+
+    with pytest.raises(asyncio.CancelledError):
+        await supervisor._publish_health()
+
+    payload = json.loads(redis.set.await_args.args[1])
+    assert payload["execution"] == {
+        **controller.execution_telemetry.return_value,
+        "available": True,
+        "telemetry_failures": 0,
+    }
+    assert "stream_execution_routes_incomplete" in payload["alerts"]
+    assert "stream_execution_ownership_failures" in payload["alerts"]
+    serialized = json.dumps(payload["execution"])
+    assert "account" not in serialized
+    assert "bot" not in serialized
+    assert "product" not in serialized
+    assert "user" not in serialized
+
+
+@pytest.mark.asyncio
+async def test_health_loop_contains_execution_telemetry_failure_and_still_publishes():
+    redis = AsyncMock()
+    controller = MagicMock()
+    controller.execution_telemetry.side_effect = RuntimeError("ownership telemetry failed")
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(
+            enabled=True, shadow_mode=False, execution_enabled=True,
+            canary_routes=((10, 41, 7),),
+        ),
+        redis=redis,
+        execution_evaluation_factory=MagicMock(),
+        route_ownership_controller=controller,
+        sleep=AsyncMock(side_effect=asyncio.CancelledError),
+    )
+
+    with pytest.raises(asyncio.CancelledError):
+        await supervisor._publish_health()
+
+    payload = json.loads(redis.set.await_args.args[1])
+    assert payload["execution"]["available"] is False
+    assert "stream_execution_telemetry_unavailable" in payload["alerts"]
+
+
+@pytest.mark.asyncio
 async def test_acceptance_window_reset_resets_parity_evidence_generation():
     acceptance = MagicMock()
     acceptance.observe.return_value = False
@@ -708,6 +887,136 @@ async def test_reconciliation_updates_identity_without_resetting_unchanged_publi
     pipeline.replace_requirements.assert_not_awaited()
     pipeline.begin_observation.assert_not_awaited()
     acceptance.configure_series.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("updated_lookback", [50, 200])
+async def test_reconciliation_updates_lookback_without_resetting_same_series_evidence(updated_lookback):
+    initial = StreamSubscriptionIndex((BotStreamSubscription(
+        bot_id=1,
+        category_user_id=100,
+        account_id=10,
+        strategy_type="indicator_based",
+        requirements=(("BTC-USD", "ONE_MINUTE", 100),),
+        open_position_product_ids=(),
+    ),))
+    updated = StreamSubscriptionIndex((BotStreamSubscription(
+        bot_id=1,
+        category_user_id=100,
+        account_id=10,
+        strategy_type="indicator_based",
+        requirements=(("BTC-USD", "ONE_MINUTE", updated_lookback),),
+        open_position_product_ids=(),
+    ),))
+    requirement_loader = AsyncMock()
+    requirement_loader.load_subscription_index.return_value = updated
+    pipeline = AsyncMock()
+    pipeline.replace_requirements.return_value = updated.requirements
+    parity = MagicMock()
+    acceptance = MagicMock()
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True),
+        redis=AsyncMock(),
+        candle_pipeline=pipeline,
+        requirement_loader=requirement_loader,
+        backfill=AsyncMock(),
+        parity_service=parity,
+        acceptance_tracker=acceptance,
+    )
+    supervisor._eligible_products = ("BTC-USD",)
+    supervisor.subscription_index = initial
+    supervisor._requirements = initial.requirements
+    supervisor._shard_products[0].add("BTC-USD")
+
+    assert await supervisor.reconcile_subscriptions() is True
+
+    pipeline.replace_requirements.assert_awaited_once_with(updated.requirements)
+    parity.retain_series.assert_called_once_with(updated.requirements)
+    acceptance.configure_series.assert_not_called()
+    assert supervisor._requirements == updated.requirements
+    assert supervisor.subscription_index == updated
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("updated_lookback, expect_warming", [(2, False), (3, True)])
+async def test_lookback_reconciliation_resets_shared_evidence_only_when_real_history_warms(
+    updated_lookback,
+    expect_warming,
+):
+    initial = _subscription_index("BTC-USD")
+    initial_subscription = initial.subscriptions[0]
+    initial = StreamSubscriptionIndex((BotStreamSubscription(
+        bot_id=initial_subscription.bot_id,
+        category_user_id=initial_subscription.category_user_id,
+        account_id=initial_subscription.account_id,
+        strategy_type=initial_subscription.strategy_type,
+        requirements=(("BTC-USD", "ONE_MINUTE", 1),),
+        open_position_product_ids=(),
+    ),))
+    updated = StreamSubscriptionIndex((BotStreamSubscription(
+        bot_id=initial_subscription.bot_id,
+        category_user_id=initial_subscription.category_user_id,
+        account_id=initial_subscription.account_id,
+        strategy_type=initial_subscription.strategy_type,
+        requirements=(("BTC-USD", "ONE_MINUTE", updated_lookback),),
+        open_position_product_ids=(),
+    ),))
+    checked_at = datetime.now(timezone.utc)
+    evidence_started_at = checked_at - timedelta(minutes=1)
+    pipeline = StreamCandlePipeline(redis=AsyncMock())
+    pipeline.configure_requirements(initial.requirements)
+    for start in (60, 120):
+        pipeline.store.append(ClosedCandle(
+            product_id="BTC-USD",
+            timeframe="ONE_MINUTE",
+            start=start,
+            open=Decimal("100"),
+            high=Decimal("101"),
+            low=Decimal("99"),
+            close=Decimal("100"),
+            volume=Decimal("1"),
+            trade_count=1,
+        ), recorded_at=checked_at)
+    acceptance = StreamAcceptanceTracker(continuity_gap_seconds=120)
+    acceptance.configure_series(initial.requirements, started_at=evidence_started_at)
+    acceptance.observe(degraded_series=set(), warming_series=set(), now=evidence_started_at)
+    parity = CandleParityService(reference_loader=AsyncMock())
+    parity.retain_series(initial.requirements, evidence_started_at=evidence_started_at)
+    requirement_loader = AsyncMock()
+    requirement_loader.load_subscription_index.return_value = updated
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True),
+        redis=AsyncMock(),
+        candle_pipeline=pipeline,
+        requirement_loader=requirement_loader,
+        backfill=AsyncMock(),
+        parity_service=parity,
+        acceptance_tracker=acceptance,
+        sleep=AsyncMock(side_effect=asyncio.CancelledError),
+    )
+    supervisor._eligible_products = ("BTC-USD",)
+    supervisor.subscription_index = initial
+    supervisor._requirements = initial.requirements
+    supervisor._shard_products[0].add("BTC-USD")
+    supervisor._pending_reconnect_recoveries.add(0)
+    supervisor._live_shard_generations[0] = evidence_started_at
+
+    assert await supervisor.reconcile_subscriptions() is True
+    assert acceptance.window_started_at == evidence_started_at
+    assert parity.snapshot(now=checked_at)["evidence_started_at"] == evidence_started_at.isoformat()
+
+    with patch("app.market_stream.supervisor.datetime") as supervisor_datetime:
+        supervisor_datetime.now.return_value = checked_at
+        with pytest.raises(asyncio.CancelledError):
+            await supervisor._publish_health()
+
+    snapshot = acceptance.snapshot(now=checked_at)
+    expected_generation = checked_at if expect_warming else evidence_started_at
+    assert acceptance.window_started_at == expected_generation
+    assert parity.snapshot(now=checked_at)["evidence_started_at"] == expected_generation.isoformat()
+    assert snapshot["gates"]["history_ready_100"] is not expect_warming
+    assert bool(supervisor._pending_reconnect_recoveries) is not expect_warming
+    assert bool(supervisor._live_shard_generations) is not expect_warming
 
 
 @pytest.mark.asyncio

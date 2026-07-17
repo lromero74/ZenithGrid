@@ -4,18 +4,42 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from app.market_stream.lifecycle import start_market_stream, stop_market_stream
+from app.market_stream.entry_authorizer import FinalEntryAuthorizer
 
 
 @pytest.mark.asyncio
 async def test_disabled_lifecycle_does_not_create_supervisor():
     app = SimpleNamespace(state=SimpleNamespace())
+    monitor = SimpleNamespace(_final_entry_authorizer=None)
     settings = MagicMock(stream_market_data_enabled=False)
+    redis = AsyncMock()
 
     with patch("app.market_stream.lifecycle.CoinbaseStreamSupervisor") as supervisor_class:
-        assert await start_market_stream(app, settings, AsyncMock()) is False
+        assert await start_market_stream(app, settings, redis, rest_monitor=monitor) is False
 
     supervisor_class.assert_not_called()
     assert app.state.market_stream_supervisor is None
+    assert isinstance(monitor._final_entry_authorizer, FinalEntryAuthorizer)
+    assert monitor._final_entry_authorizer.redis is redis
+    assert app.state.market_stream_entry_authorizer is monitor._final_entry_authorizer
+
+
+@pytest.mark.asyncio
+async def test_enabled_lifecycle_clears_entry_authorizer_when_config_build_fails():
+    app = SimpleNamespace(state=SimpleNamespace())
+    monitor = SimpleNamespace(_final_entry_authorizer=None)
+    settings = MagicMock(stream_market_data_enabled=True)
+
+    with patch(
+        "app.market_stream.lifecycle.StreamMarketDataConfig.from_settings",
+        side_effect=ValueError("invalid stream config"),
+    ):
+        with pytest.raises(ValueError, match="invalid stream config"):
+            await start_market_stream(app, settings, AsyncMock(), rest_monitor=monitor)
+
+    assert monitor._final_entry_authorizer is None
+    assert app.state.market_stream_entry_monitor is None
+    assert app.state.market_stream_entry_authorizer is None
 
 
 @pytest.mark.asyncio
@@ -68,6 +92,30 @@ async def test_zero_parity_budget_disables_parity_without_disabling_stream_inges
 
 
 @pytest.mark.asyncio
+async def test_lifecycle_passes_stopped_subscription_canaries_only_to_requirement_loader():
+    app = SimpleNamespace(state=SimpleNamespace())
+    settings = MagicMock(stream_market_data_enabled=True)
+    config = MagicMock(
+        parity_sample_size=0,
+        shadow_evaluation_enabled=False,
+        execution_enabled=False,
+        canary_bot_ids=(41, 42),
+        allowed_lateness_seconds=1,
+    )
+    supervisor = MagicMock(start=AsyncMock(return_value=True))
+
+    with (
+        patch("app.market_stream.lifecycle.StreamMarketDataConfig.from_settings", return_value=config),
+        patch("app.market_stream.lifecycle.StreamRequirementLoader") as loader_class,
+        patch("app.market_stream.lifecycle.CoinbaseStreamSupervisor", return_value=supervisor) as supervisor_class,
+    ):
+        assert await start_market_stream(app, settings, AsyncMock()) is True
+
+    loader_class.assert_called_once_with(subscription_only_bot_ids=(41, 42))
+    assert supervisor_class.call_args.kwargs["requirement_loader"] is loader_class.return_value
+
+
+@pytest.mark.asyncio
 async def test_shadow_evaluation_factory_is_only_wired_by_explicit_flag():
     app = SimpleNamespace(state=SimpleNamespace())
     settings = MagicMock(stream_market_data_enabled=True)
@@ -82,6 +130,7 @@ async def test_shadow_evaluation_factory_is_only_wired_by_explicit_flag():
         patch("app.market_stream.lifecycle.ShadowStateStore") as state_class,
         patch("app.market_stream.lifecycle.ShadowStrategyEvaluator") as evaluator_class,
         patch("app.market_stream.lifecycle.ShadowCommittedDecisionObserver") as observer_class,
+        patch("app.market_stream.lifecycle.StreamBotTelemetryStore") as telemetry_store_class,
         patch("app.market_stream.lifecycle.ShadowEvaluationCoordinator") as coordinator_class,
         patch("app.market_stream.lifecycle.CoinbaseStreamSupervisor", return_value=supervisor) as supervisor_class,
     ):
@@ -105,7 +154,68 @@ async def test_shadow_evaluation_factory_is_only_wired_by_explicit_flag():
         comparison_store=observer_class.call_args.args[0],
         rest_recorder=None,
         comparison_observer=observer_class.return_value,
+        bot_telemetry_store=telemetry_store_class.return_value,
     )
+
+
+@pytest.mark.asyncio
+async def test_execution_lifecycle_wires_exact_leader_controller_handler_and_durable_coordinator():
+    app = SimpleNamespace(state=SimpleNamespace(
+        trading_leader_lease=SimpleNamespace(token="trading-leader-1"),
+    ))
+    settings = MagicMock(stream_market_data_enabled=True)
+    config = MagicMock(
+        parity_sample_size=0,
+        shadow_evaluation_enabled=False,
+        execution_enabled=True,
+        canary_bot_ids=(99,),
+        canary_routes=((10, 41, 7),),
+    )
+    supervisor = MagicMock(start=AsyncMock(return_value=True))
+
+    with (
+        patch("app.market_stream.lifecycle.StreamMarketDataConfig.from_settings", return_value=config),
+        patch("app.market_stream.lifecycle.StreamAcceptanceTracker"),
+        patch("app.market_stream.lifecycle.RouteOwnershipStore") as store_class,
+        patch("app.market_stream.lifecycle.StreamOwnershipLease") as lease_class,
+        patch("app.market_stream.lifecycle.StreamRouteOwnershipController") as controller_class,
+        patch("app.market_stream.lifecycle.StreamBaseOrderHandler") as handler_class,
+        patch("app.market_stream.lifecycle.ShadowStrategyEvaluator") as evaluator_class,
+        patch("app.market_stream.lifecycle.ShadowWorkJournal") as journal_class,
+        patch("app.market_stream.lifecycle.ShadowStateStore") as state_class,
+        patch("app.market_stream.lifecycle.StreamBotTelemetryStore") as telemetry_store_class,
+        patch("app.market_stream.lifecycle.StreamRequirementLoader") as loader_class,
+        patch("app.market_stream.lifecycle.ShadowEvaluationCoordinator") as coordinator_class,
+        patch("app.market_stream.lifecycle.CoinbaseStreamSupervisor", return_value=supervisor) as supervisor_class,
+    ):
+        redis = AsyncMock()
+        assert await start_market_stream(app, settings, redis) is True
+        factory = supervisor_class.call_args.kwargs["execution_evaluation_factory"]
+        index = MagicMock()
+        pipeline = MagicMock()
+        assert factory(index, pipeline) is coordinator_class.return_value
+
+    controller_class.assert_called_once_with(
+        store=store_class.return_value,
+        lease=lease_class.return_value,
+        leader_generation="trading-leader-1",
+        allowed_routes=((10, 41, 7),),
+    )
+    loader_class.assert_called_once_with(subscription_only_bot_ids=(99,))
+    handler_class.assert_called_once_with(
+        evaluator=evaluator_class.return_value,
+        ownership_controller=controller_class.return_value,
+        authorizer=app.state.market_stream_entry_authorizer,
+    )
+    coordinator_class.assert_called_once_with(
+        index,
+        pipeline,
+        journal=journal_class.return_value,
+        state_store=state_class.return_value,
+        handler=handler_class.return_value,
+        bot_telemetry_store=telemetry_store_class.return_value,
+    )
+    assert supervisor_class.call_args.kwargs["route_ownership_controller"] is controller_class.return_value
 
 
 @pytest.mark.asyncio
@@ -171,6 +281,7 @@ async def test_shadow_comparison_is_detached_when_supervisor_start_fails():
     assert monitor._rest_decision_recorder is None
     assert app.state.market_stream_rest_decision_recorder is None
     assert app.state.market_stream_rest_monitor is None
+    assert monitor._final_entry_authorizer is None
 
 
 @pytest.mark.asyncio
@@ -233,11 +344,16 @@ async def test_stop_lifecycle_drains_comparisons_and_detaches_monitor():
 
     recorder.join = AsyncMock(side_effect=join)
     recorder.stop = AsyncMock(side_effect=lambda: events.append("recorder"), return_value=())
-    monitor = SimpleNamespace(_rest_decision_recorder=recorder)
+    monitor = SimpleNamespace(
+        _rest_decision_recorder=recorder,
+        _final_entry_authorizer=MagicMock(),
+    )
     app = SimpleNamespace(state=SimpleNamespace(
         market_stream_supervisor=supervisor,
         market_stream_rest_decision_recorder=recorder,
         market_stream_rest_monitor=monitor,
+        market_stream_entry_monitor=monitor,
+        market_stream_entry_authorizer=monitor._final_entry_authorizer,
     ))
 
     await stop_market_stream(app)
@@ -246,6 +362,9 @@ async def test_stop_lifecycle_drains_comparisons_and_detaches_monitor():
     assert monitor._rest_decision_recorder is None
     assert app.state.market_stream_rest_decision_recorder is None
     assert app.state.market_stream_rest_monitor is None
+    assert monitor._final_entry_authorizer is None
+    assert app.state.market_stream_entry_monitor is None
+    assert app.state.market_stream_entry_authorizer is None
 
 
 @pytest.mark.asyncio

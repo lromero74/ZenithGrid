@@ -22,6 +22,21 @@ def _candle() -> ClosedCandle:
     )
 
 
+def _synthetic_candle() -> ClosedCandle:
+    return ClosedCandle(
+        product_id="BTC-USD",
+        timeframe="ONE_MINUTE",
+        start=1783857600,
+        open=Decimal("120000.10"),
+        high=Decimal("120000.10"),
+        low=Decimal("120000.10"),
+        close=Decimal("120000.10"),
+        volume=Decimal("0"),
+        trade_count=0,
+        _synthetic=True,
+    )
+
+
 @pytest.mark.asyncio
 async def test_checkpoint_round_trips_compact_decimal_candle():
     redis = AsyncMock()
@@ -34,6 +49,41 @@ async def test_checkpoint_round_trips_compact_decimal_candle():
     payload = json.loads(raw)
     assert key == "zenith:market-stream:candle:BTC-USD:ONE_MINUTE"
     assert payload == {
+        "v": 2,
+        "s": 1783857600,
+        "o": "120000.10",
+        "h": "120001.20",
+        "l": "119999.90",
+        "c": "120000.50",
+        "q": "1.25",
+        "n": 12,
+        "x": False,
+        "xn": 0,
+        "xt": 0,
+    }
+    assert "trades" not in payload
+    assert redis.set.await_args.kwargs == {"ex": 3600}
+
+    redis.get.return_value = raw
+    loaded = await store.load_checkpoint("BTC-USD", "ONE_MINUTE")
+    assert loaded == _candle()
+
+
+@pytest.mark.asyncio
+async def test_checkpoint_round_trips_synthetic_provenance():
+    redis = AsyncMock()
+    store = CandleCheckpointStore(redis)
+
+    await store.save_checkpoint(_synthetic_candle())
+    redis.get.return_value = redis.set.await_args.args[1]
+
+    assert await store.load_checkpoint("BTC-USD", "ONE_MINUTE") == _synthetic_candle()
+
+
+@pytest.mark.asyncio
+async def test_v1_checkpoint_loads_with_default_synthetic_provenance():
+    redis = AsyncMock()
+    redis.get.return_value = json.dumps({
         "v": 1,
         "s": 1783857600,
         "o": "120000.10",
@@ -42,13 +92,9 @@ async def test_checkpoint_round_trips_compact_decimal_candle():
         "c": "120000.50",
         "q": "1.25",
         "n": 12,
-    }
-    assert "trades" not in payload
-    assert redis.set.await_args.kwargs == {"ex": 3600}
+    })
 
-    redis.get.return_value = raw
-    loaded = await store.load_checkpoint("BTC-USD", "ONE_MINUTE")
-    assert loaded == _candle()
+    assert await CandleCheckpointStore(redis).load_checkpoint("BTC-USD", "ONE_MINUTE") == _candle()
 
 
 @pytest.mark.asyncio
@@ -75,6 +121,14 @@ async def test_corrupt_checkpoint_fails_closed():
         {"v": 1, "s": 60, "o": "bad", "h": "2", "l": "1", "c": "1", "q": "1", "n": 1},
         {"v": 1, "s": 1, "o": "1", "h": "1", "l": "1", "c": "1", "q": "1", "n": 1},
         {"v": 1, "s": True, "o": "1", "h": "1", "l": "1", "c": "1", "q": "1", "n": 1},
+        {
+            "v": 2, "s": 60, "o": "1", "h": "1", "l": "1", "c": "1", "q": "0", "n": 0,
+            "x": "true", "xn": 0, "xt": 0,
+        },
+        {
+            "v": 2, "s": 60, "o": "1", "h": "1", "l": "1", "c": "1", "q": "0", "n": 0,
+            "x": True, "xn": 2, "xt": 1,
+        },
     ],
 )
 async def test_malformed_numeric_or_unaligned_checkpoint_fails_closed(payload):

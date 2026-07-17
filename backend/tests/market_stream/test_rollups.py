@@ -104,12 +104,44 @@ def test_rollup_fills_coinbase_no_trade_interval_before_aggregation():
 def test_rollup_fills_quiet_target_window_edges_when_bounds_are_authoritative(starts):
     candles = [_candle(start, str(100 + index)) for index, start in enumerate(starts)]
 
-    rolled = rollup_closed_candles(candles, "THREE_MINUTE", source_start=0, source_end=180)
+    rolled = rollup_closed_candles(
+        candles,
+        "THREE_MINUTE",
+        source_start=0,
+        source_end=180,
+        prior_close=Decimal("99") if starts[0] > 0 else None,
+    )
 
     assert len(rolled) == 1
     assert rolled[0].start == 0
     assert rolled[0].volume == Decimal("2")
     assert rolled[0].trade_count == 2
+
+
+def test_rollup_rejects_quiet_leading_edge_without_causal_seed():
+    candles = [_candle(60, "100"), _candle(120, "101")]
+
+    with pytest.raises(ValueError, match="prior close"):
+        rollup_closed_candles(candles, "THREE_MINUTE", source_start=0, source_end=180)
+
+
+def test_bounded_same_timeframe_normalization_preserves_synthetic_provenance():
+    candle = ClosedCandle(
+        product_id="THIN-USD",
+        timeframe="ONE_MINUTE",
+        start=0,
+        open=Decimal("99"),
+        high=Decimal("99"),
+        low=Decimal("99"),
+        close=Decimal("99"),
+        volume=Decimal("0"),
+        trade_count=0,
+        _synthetic=True,
+    )
+
+    normalized = rollup_closed_candles((candle,), "ONE_MINUTE", source_start=0, source_end=60)
+
+    assert normalized[0]._synthetic is True
 
 
 def test_rollup_does_not_publish_duplicate_boundary_group():

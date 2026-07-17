@@ -10,6 +10,7 @@ from app.market_stream.evaluation_scheduler import (
     ShadowEvaluationWork,
 )
 from app.market_stream.models import ClosedCandle
+from app.market_stream.bot_telemetry import StreamBotTelemetryStore, StreamBotTelemetryTracker
 from app.market_stream.pipeline import StreamCandlePipeline
 from app.market_stream.shadow_state import ShadowEvaluationResult
 from app.market_stream.shadow_work_journal import ShadowPendingWork
@@ -45,6 +46,7 @@ class ShadowEvaluationCoordinator:
         comparison_store=None,
         rest_recorder=None,
         comparison_observer=None,
+        bot_telemetry_store: StreamBotTelemetryStore | None = None,
         **scheduler_options,
     ) -> None:
         if (
@@ -71,6 +73,16 @@ class ShadowEvaluationCoordinator:
             self.comparison_store.configure_route_capacities(subscription_index)
         self.rest_recorder = rest_recorder
         self.comparison_observer = comparison_observer
+        if bot_telemetry_store is not None and not isinstance(bot_telemetry_store, StreamBotTelemetryStore):
+            raise ValueError("shadow coordinator bot telemetry store is invalid")
+        self.bot_telemetry = (
+            StreamBotTelemetryTracker(bot_telemetry_store, subscription_index)
+            if bot_telemetry_store is not None
+            else None
+        )
+        self.committed_handler = scheduler_options.pop("committed_handler", None)
+        if self.committed_handler is not None and not callable(self.committed_handler):
+            raise ValueError("shadow coordinator committed handler is invalid")
         self._coordination_lock = asyncio.Lock()
         self._deferred: dict[tuple[int, int, int, str, str, int], ShadowPendingWork] = {}
         self._replaying_routes: set[tuple[int, int, int, str, str]] = set()
@@ -84,16 +96,32 @@ class ShadowEvaluationCoordinator:
             state_store,
             handler,
             terminal_handler=self._acknowledge_terminal,
+            committed_handler=(
+                self._observe_committed
+                if self.bot_telemetry is not None or self.committed_handler is not None
+                else None
+            ),
             max_pending=max_pending,
             **scheduler_options,
         )
 
     async def start(self) -> bool:
-        await self.restore_pending()
-        return await self.scheduler.start()
+        if self.bot_telemetry is not None:
+            await self.bot_telemetry.start()
+        try:
+            await self.restore_pending()
+            return await self.scheduler.start()
+        except BaseException:
+            if self.bot_telemetry is not None:
+                await self.bot_telemetry.stop()
+            raise
 
     async def stop(self) -> tuple[ShadowEvaluationWork, ...]:
-        return await self.scheduler.stop()
+        try:
+            return await self.scheduler.stop()
+        finally:
+            if self.bot_telemetry is not None:
+                await self.bot_telemetry.stop()
 
     async def telemetry(self) -> dict[str, int | float | bool]:
         now = asyncio.get_running_loop().time()
@@ -109,6 +137,7 @@ class ShadowEvaluationCoordinator:
             "routes": self.subscription_index.route_count,
             "route_capacity": self.scheduler.max_routes,
             "pending": self.scheduler.pending_work + len(self._deferred),
+            "peak_scheduler_pending": self.scheduler.peak_pending_work,
             "pending_capacity": self.max_pending,
             "scheduler_pending": self.scheduler.pending_work,
             "deferred_pending": len(self._deferred),
@@ -153,6 +182,8 @@ class ShadowEvaluationCoordinator:
         async with self._coordination_lock:
             self.scheduler.replace_subscription_index(subscription_index)
             self.subscription_index = subscription_index
+            if self.bot_telemetry is not None:
+                self.bot_telemetry.replace_subscription_index(subscription_index)
             self._comparison_usage = None
             if self.comparison_store is not None:
                 self.comparison_store.configure_route_capacities(subscription_index)
@@ -201,6 +232,12 @@ class ShadowEvaluationCoordinator:
                     admitted += report.accepted
                     if report.deferred:
                         self._deferred[work.work_key] = pending
+            if self.bot_telemetry is not None:
+                await self.bot_telemetry.record_captures(tuple(
+                    work
+                    for account_work in by_account.values()
+                    for work, _pending in account_work
+                ))
             return ShadowCaptureReport(reserved, admitted, replayed, len(self._deferred))
 
     async def _admit_deferred(self) -> int:
@@ -246,16 +283,28 @@ class ShadowEvaluationCoordinator:
             if outcome == "failed":
                 self._deferred[work.work_key] = pending
                 self._replaying_routes.discard(work.route_key)
-                return
-            try:
-                await self.journal.acknowledge(pending)
-            except Exception:
-                self._deferred[work.work_key] = pending
+            else:
+                try:
+                    await self.journal.acknowledge(pending)
+                except Exception:
+                    self._deferred[work.work_key] = pending
+                    self._replaying_routes.discard(work.route_key)
+                    raise
+                self._deferred.pop(work.work_key, None)
                 self._replaying_routes.discard(work.route_key)
-                raise
-            self._deferred.pop(work.work_key, None)
-            self._replaying_routes.discard(work.route_key)
-            await self._admit_deferred()
+                await self._admit_deferred()
+        if self.bot_telemetry is not None:
+            await self.bot_telemetry.record_terminal(work, outcome)
+
+    async def _observe_committed(
+        self,
+        work: ShadowEvaluationWork,
+        result: ShadowEvaluationResult,
+    ) -> None:
+        if self.bot_telemetry is not None:
+            await self.bot_telemetry.record_result(work, result)
+        if self.committed_handler is not None:
+            await self.committed_handler(work, result)
 
     @staticmethod
     def _pending_for_work(work: ShadowEvaluationWork) -> ShadowPendingWork:

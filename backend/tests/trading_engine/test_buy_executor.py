@@ -12,6 +12,8 @@ from datetime import datetime
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from app.trading_engine.buy_executor import (
+    _find_existing_stable_buy_trade,
+    _find_existing_stable_pending_order,
     execute_buy,
     execute_limit_buy,
 )
@@ -19,6 +21,8 @@ from app.trading_engine.buy_executor_close_short import (
     execute_buy_close_short,
     _reconcile_close_short_fill,
 )
+from app.models import Account, Bot, PendingOrder, Position, Trade, User
+from app.utils.timeutil import utcnow
 
 
 # ---------------------------------------------------------------------------
@@ -30,6 +34,7 @@ def _make_bot(**overrides):
     bot = MagicMock()
     bot.id = overrides.get("id", 1)
     bot.user_id = overrides.get("user_id", 10)
+    bot.account_id = overrides.get("account_id", 101)
     bot.strategy_config = overrides.get("strategy_config", {})
     return bot
 
@@ -37,7 +42,9 @@ def _make_bot(**overrides):
 def _make_position(**overrides):
     pos = MagicMock()
     pos.id = overrides.get("id", 100)
+    pos.bot_id = overrides.get("bot_id", 1)
     pos.user_id = overrides.get("user_id", 10)
+    pos.account_id = overrides.get("account_id", 101)
     pos.product_id = overrides.get("product_id", "ETH-USD")
     pos.strategy_config_snapshot = overrides.get("strategy_config_snapshot", {})
     pos.total_quote_spent = overrides.get("total_quote_spent", 0.0)
@@ -108,6 +115,9 @@ def _make_db():
     db.add = MagicMock()
     db.commit = AsyncMock()
     db.refresh = AsyncMock()
+    result = MagicMock()
+    result.scalar_one_or_none.return_value = None
+    db.execute = AsyncMock(return_value=result)
     return db
 
 
@@ -142,6 +152,77 @@ def _patch_externals():
 # ===========================================================================
 # execute_buy
 # ===========================================================================
+
+
+@pytest.mark.asyncio
+async def test_stable_order_ledger_queries_are_exact_account_and_bot_scoped(db_session):
+    owner = User(email="stable-order-owner@example.com", hashed_password="x", created_at=utcnow())
+    outsider = User(email="stable-order-outsider@example.com", hashed_password="x", created_at=utcnow())
+    db_session.add_all([owner, outsider])
+    await db_session.flush()
+    accounts = [
+        Account(user_id=owner.id, name="Target", type="cex", exchange="coinbase"),
+        Account(user_id=owner.id, name="Same user", type="cex", exchange="coinbase"),
+        Account(user_id=outsider.id, name="Different user", type="cex", exchange="coinbase"),
+    ]
+    db_session.add_all(accounts)
+    await db_session.flush()
+    bots = [
+        Bot(
+            user_id=account.user_id, account_id=account.id, name=f"Stable bot {index}",
+            strategy_type="indicator_based", strategy_config={}, product_ids=["BTC-USD"],
+        )
+        for index, account in enumerate(accounts)
+    ]
+    db_session.add_all(bots)
+    await db_session.flush()
+    positions = [
+        Position(
+            bot_id=bot.id, account_id=account.id, user_id=account.user_id,
+            product_id="BTC-USD", status="open",
+        )
+        for bot, account in zip(bots, accounts)
+    ]
+    db_session.add_all(positions)
+    await db_session.flush()
+    foreign_trades = [
+        Trade(
+            position_id=position.id, side="buy", quote_amount=10.0, base_amount=0.001,
+            price=10000.0, trade_type="initial", order_id="shared-order",
+        )
+        for position in positions[1:]
+    ]
+    foreign_pending = [
+        PendingOrder(
+            position_id=position.id, bot_id=bot.id, order_id=order_id,
+            product_id="BTC-USD", side="BUY", order_type="LIMIT", limit_price=10000.0,
+            quote_amount=10.0, base_amount=0.001, trade_type="initial", status="pending",
+        )
+        for position, bot, order_id in zip(
+            positions[1:], bots[1:], ("same-user-pending", "different-user-pending"),
+        )
+    ]
+    db_session.add_all([*foreign_trades, *foreign_pending])
+    await db_session.flush()
+
+    assert await _find_existing_stable_buy_trade(db_session, bots[0], "shared-order") is None
+    assert await _find_existing_stable_pending_order(db_session, bots[0], "same-user-pending") is None
+    assert await _find_existing_stable_pending_order(db_session, bots[0], "different-user-pending") is None
+
+    target_trade = Trade(
+        position_id=positions[0].id, side="buy", quote_amount=10.0, base_amount=0.001,
+        price=10000.0, trade_type="initial", order_id="target-order",
+    )
+    target_pending = PendingOrder(
+        position_id=positions[0].id, bot_id=bots[0].id, order_id="target-pending",
+        product_id="BTC-USD", side="BUY", order_type="LIMIT", limit_price=10000.0,
+        quote_amount=10.0, base_amount=0.001, trade_type="initial", status="pending",
+    )
+    db_session.add_all([target_trade, target_pending])
+    await db_session.flush()
+
+    assert await _find_existing_stable_buy_trade(db_session, bots[0], "target-order") is target_trade
+    assert await _find_existing_stable_pending_order(db_session, bots[0], "target-pending") is target_pending
 
 
 class TestExecuteBuy:
@@ -179,6 +260,164 @@ class TestExecuteBuy:
         assert position.entry_fees_quote == pytest.approx(4.5)
         # DB should be committed
         db.commit.assert_awaited()
+
+    @pytest.mark.asyncio
+    async def test_market_buy_forwards_stable_client_order_id(self):
+        db = _make_db()
+        exchange = _make_exchange()
+        tc = _make_trading_client()
+        stable_id = "01f6ac9e-bb14-5d61-b4f0-98d6ba3f5082"
+
+        trade = await execute_buy(
+            db=db,
+            exchange=exchange,
+            trading_client=tc,
+            bot=_make_bot(),
+            product_id="ETH-USD",
+            position=_make_position(),
+            quote_amount=100.0,
+            current_price=3000.0,
+            trade_type="initial",
+            client_order_id=stable_id,
+        )
+
+        assert trade is not None
+        assert tc.buy.await_args.kwargs["client_order_id"] == stable_id
+
+    @pytest.mark.asyncio
+    async def test_market_buy_revalidates_authorization_at_actual_submit_boundary(self):
+        db = _make_db()
+        exchange = _make_exchange()
+        tc = _make_trading_client()
+        stable_id = "01f6ac9e-bb14-5d61-b4f0-98d6ba3f5082"
+        entry_authorization = MagicMock(stable_order_identity=stable_id)
+        entry_authorization.begin_submission = AsyncMock()
+        entry_authorization.finish_booked = AsyncMock()
+
+        async def _buy(**kwargs):
+            entry_authorization.begin_submission.assert_awaited_once_with()
+            return {
+                "success_response": {"order_id": "order-abc-123"},
+                "error_response": {},
+            }
+
+        tc.buy.side_effect = _buy
+        trade = await execute_buy(
+            db=db,
+            exchange=exchange,
+            trading_client=tc,
+            bot=_make_bot(),
+            product_id="ETH-USD",
+            position=_make_position(),
+            quote_amount=100.0,
+            current_price=3000.0,
+            trade_type="initial",
+            entry_authorization=entry_authorization,
+        )
+
+        assert trade is not None
+        assert tc.buy.await_args.kwargs["client_order_id"] == stable_id
+        entry_authorization.finish_booked.assert_awaited_once_with()
+
+    @pytest.mark.asyncio
+    async def test_stable_market_replay_returns_exact_account_trade_without_rebooking(self):
+        db = _make_db()
+        existing_trade = MagicMock()
+        existing_trade.order_id = "order-abc-123"
+        existing_trade.position_id = 90
+        db.execute.return_value.scalar_one_or_none.return_value = existing_trade
+        position = _make_position(total_quote_spent=3000.0, total_base_acquired=1.0)
+        tc = _make_trading_client()
+
+        trade = await execute_buy(
+            db=db,
+            exchange=_make_exchange(),
+            trading_client=tc,
+            bot=_make_bot(account_id=101),
+            product_id="ETH-USD",
+            position=position,
+            quote_amount=100.0,
+            current_price=3000.0,
+            trade_type="initial",
+            client_order_id="01f6ac9e-bb14-5d61-b4f0-98d6ba3f5082",
+        )
+
+        assert trade is existing_trade
+        assert position.total_quote_spent == pytest.approx(3000.0)
+        assert position.total_base_acquired == pytest.approx(1.0)
+        db.add.assert_not_called()
+        tc.invalidate_balance_cache.assert_not_awaited()
+        statement = db.execute.await_args.args[0]
+        assert "positions.account_id" in str(statement)
+        assert 101 in statement.compile().params.values()
+
+    @pytest.mark.asyncio
+    async def test_stable_paper_replay_checks_durable_ledger_before_balance_mutation(self):
+        db = _make_db()
+        existing_trade = MagicMock()
+        stable_id = "01f6ac9e-bb14-5d61-b4f0-98d6ba3f5082"
+        existing_trade.order_id = f"paper-{stable_id}"
+        db.execute.return_value.scalar_one_or_none.return_value = existing_trade
+        exchange = _make_exchange()
+        exchange.is_paper_trading = MagicMock(return_value=True)
+        tc = _make_trading_client()
+
+        trade = await execute_buy(
+            db=db,
+            exchange=exchange,
+            trading_client=tc,
+            bot=_make_bot(account_id=101),
+            product_id="ETH-USD",
+            position=_make_position(account_id=101),
+            quote_amount=100.0,
+            current_price=3000.0,
+            trade_type="initial",
+            client_order_id=stable_id,
+        )
+
+        assert trade is existing_trade
+        tc.buy.assert_not_awaited()
+        db.add.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_stable_market_order_rejects_position_from_another_account(self):
+        tc = _make_trading_client()
+
+        with pytest.raises(ValueError, match="exact account and bot"):
+            await execute_buy(
+                db=_make_db(),
+                exchange=_make_exchange(),
+                trading_client=tc,
+                bot=_make_bot(account_id=101),
+                product_id="ETH-USD",
+                position=_make_position(account_id=202),
+                quote_amount=100.0,
+                current_price=3000.0,
+                trade_type="initial",
+                client_order_id="01f6ac9e-bb14-5d61-b4f0-98d6ba3f5082",
+            )
+
+        tc.buy.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_stable_market_order_rejects_position_from_another_bot(self):
+        tc = _make_trading_client()
+
+        with pytest.raises(ValueError, match="exact account and bot"):
+            await execute_buy(
+                db=_make_db(),
+                exchange=_make_exchange(),
+                trading_client=tc,
+                bot=_make_bot(id=1, account_id=101),
+                product_id="ETH-USD",
+                position=_make_position(bot_id=2, account_id=101),
+                quote_amount=100.0,
+                current_price=3000.0,
+                trade_type="initial",
+                client_order_id="01f6ac9e-bb14-5d61-b4f0-98d6ba3f5082",
+            )
+
+        tc.buy.assert_not_awaited()
 
     @pytest.mark.asyncio
     async def test_post_only_entry_with_no_bid_raises_not_returns_none(self):
@@ -505,6 +744,33 @@ class TestExecuteBuy:
         tc.buy_limit.assert_awaited_once()
 
     @pytest.mark.asyncio
+    async def test_post_only_entry_preserves_mode_and_stable_client_order_id(self):
+        db = _make_db()
+        exchange = _make_exchange()
+        tc = _make_trading_client()
+        stable_id = "01f6ac9e-bb14-5d61-b4f0-98d6ba3f5082"
+        position = _make_position(
+            strategy_config_snapshot={"base_execution_type": "post_only_limit"}
+        )
+
+        trade = await execute_buy(
+            db=db,
+            exchange=exchange,
+            trading_client=tc,
+            bot=_make_bot(),
+            product_id="ETH-USD",
+            position=position,
+            quote_amount=100.0,
+            current_price=3000.0,
+            trade_type="initial",
+            client_order_id=stable_id,
+        )
+
+        assert trade is None
+        assert tc.buy_limit.await_args.kwargs["post_only"] is True
+        assert tc.buy_limit.await_args.kwargs["client_order_id"] == stable_id
+
+    @pytest.mark.asyncio
     async def test_base_execution_type_market_routes_to_market_buy(self):
         """Base order with base_execution_type='market' (default) uses market buy."""
         db = _make_db()
@@ -677,6 +943,81 @@ class TestExecuteLimitBuy:
         assert pending.status == "pending"
         db.add.assert_called()
         db.commit.assert_awaited()
+
+    @pytest.mark.asyncio
+    async def test_limit_buy_forwards_stable_client_order_id(self):
+        tc = _make_trading_client()
+        stable_id = "01f6ac9e-bb14-5d61-b4f0-98d6ba3f5082"
+
+        pending = await execute_limit_buy(
+            db=_make_db(),
+            exchange=_make_exchange(),
+            trading_client=tc,
+            bot=_make_bot(),
+            product_id="ETH-USD",
+            position=_make_position(),
+            quote_amount=100.0,
+            limit_price=2900.0,
+            trade_type="initial",
+            client_order_id=stable_id,
+        )
+
+        assert pending is not None
+        assert tc.buy_limit.await_args.kwargs["client_order_id"] == stable_id
+
+    @pytest.mark.asyncio
+    async def test_stable_limit_replay_returns_exact_account_pending_order_without_duplicate(self):
+        db = _make_db()
+        existing_pending = MagicMock()
+        existing_pending.order_id = "limit-order-456"
+        db.execute.return_value.scalar_one_or_none.return_value = existing_pending
+
+        pending = await execute_limit_buy(
+            db=db,
+            exchange=_make_exchange(),
+            trading_client=_make_trading_client(),
+            bot=_make_bot(account_id=101),
+            product_id="ETH-USD",
+            position=_make_position(account_id=101),
+            quote_amount=100.0,
+            limit_price=2900.0,
+            trade_type="initial",
+            client_order_id="01f6ac9e-bb14-5d61-b4f0-98d6ba3f5082",
+        )
+
+        assert pending is existing_pending
+        db.add.assert_not_called()
+        statement = db.execute.await_args.args[0]
+        assert "bots.account_id" in str(statement)
+        assert 101 in statement.compile().params.values()
+
+    @pytest.mark.asyncio
+    async def test_stable_paper_limit_replay_checks_ledger_before_balance_mutation(self):
+        db = _make_db()
+        stable_id = "01f6ac9e-bb14-5d61-b4f0-98d6ba3f5082"
+        existing_pending = MagicMock()
+        existing_pending.order_id = f"paper-{stable_id}"
+        db.execute.return_value.scalar_one_or_none.return_value = existing_pending
+        exchange = _make_exchange()
+        exchange.is_paper_trading = MagicMock(return_value=True)
+        tc = _make_trading_client()
+
+        pending = await execute_limit_buy(
+            db=db,
+            exchange=exchange,
+            trading_client=tc,
+            bot=_make_bot(account_id=101),
+            product_id="ETH-USD",
+            position=_make_position(account_id=101),
+            quote_amount=100.0,
+            limit_price=2900.0,
+            trade_type="initial",
+            client_order_id=stable_id,
+        )
+
+        assert pending is existing_pending
+        tc.buy_limit.assert_not_awaited()
+        db.add.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_limit_buy_propguard_block_raises(self):
@@ -1047,6 +1388,11 @@ class TestCancelSafeBuyFinalize:
         tc = _make_trading_client()
         bot = _make_bot()
         position = _make_position()
+        entry_authorization = MagicMock(
+            stable_order_identity="01f6ac9e-bb14-5d61-b4f0-98d6ba3f5082",
+        )
+        entry_authorization.begin_submission = AsyncMock()
+        entry_authorization.finish_booked = AsyncMock()
 
         buy_returned = asyncio.Event()
 
@@ -1077,6 +1423,7 @@ class TestCancelSafeBuyFinalize:
             quote_amount=100.0,
             current_price=3000.0,
             trade_type="initial",
+            entry_authorization=entry_authorization,
         ))
         await buy_returned.wait()
         await asyncio.sleep(0)  # let execute_buy advance into fill reconcile
@@ -1090,6 +1437,8 @@ class TestCancelSafeBuyFinalize:
         db.commit.assert_awaited()
         assert position.total_base_acquired == 1.0
         assert position.total_quote_spent == 3000.0
+        entry_authorization.begin_submission.assert_awaited_once_with()
+        entry_authorization.finish_booked.assert_awaited_once_with()
 
     @pytest.mark.asyncio
     async def test_exhausted_pair_budget_defers_market_buy(self):
@@ -1167,6 +1516,11 @@ class TestCancelSafeLimitBuyAndCloseShortFinalize:
         db = _make_db()
         exchange = _make_exchange()
         tc = _make_trading_client()
+        entry_authorization = MagicMock(
+            stable_order_identity="01f6ac9e-bb14-5d61-b4f0-98d6ba3f5082",
+        )
+        entry_authorization.begin_submission = AsyncMock()
+        entry_authorization.finish_booked = AsyncMock()
 
         placed = asyncio.Event()
 
@@ -1191,6 +1545,7 @@ class TestCancelSafeLimitBuyAndCloseShortFinalize:
             quote_amount=100.0,
             limit_price=2900.0,
             trade_type="safety_order_1",
+            entry_authorization=entry_authorization,
         ))
         await placed.wait()
         await asyncio.sleep(0)
@@ -1205,6 +1560,8 @@ class TestCancelSafeLimitBuyAndCloseShortFinalize:
         assert pending.order_id == "limit-order-456"
         assert pending.status == "pending"
         db.commit.assert_awaited()
+        entry_authorization.begin_submission.assert_awaited_once_with()
+        entry_authorization.finish_booked.assert_awaited_once_with()
 
     @pytest.mark.asyncio
     async def test_cancel_after_close_short_placed_still_books_close(self):

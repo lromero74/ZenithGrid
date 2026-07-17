@@ -307,10 +307,12 @@ when work is partial or a decision changes.
   - [x] Bucket-specific authoritative REST repair evidence
   - [x] Authoritative no-trade window proof for startup/reconnect quarantine repair
   - [x] Sparse no-trade rollups through shared candle-gap filling
+  - [x] Causal sparse direct-timeframe history repair with REST/stream synthetic-metadata parity
+  - [x] Causal hierarchical rollups and restart-stable synthetic provenance
   - [x] Independent parity-comparison and candle-progress freshness gates
   - [x] Evidence-volume, product-breadth, exact-cohort, and recovery acceptance gates
   - [ ] Evidence-sufficient production shadow-ingestion acceptance run
-- [ ] Phase 4 - Bot subscription index and shadow evaluator
+- [x] Phase 4 - Bot subscription index and shadow evaluator
   - [x] Immutable account-scoped startup subscription index and supervisor retention
   - [x] Bounded periodic DB subscription reconciliation and additive socket deltas
   - [x] Event-driven bot/category/account subscription invalidation
@@ -318,6 +320,8 @@ when work is partial or a decision changes.
   - [x] Bounded per-route account-scoped claims/results with atomic pending lease commit/release
   - [x] Global route/memory ceiling and usage telemetry before scheduler activation
   - [x] Fixed-worker FIFO scheduler with bounded evaluator/Redis stages and replay-safe overflow
+  - [x] Exact 5,000-route structural burst test across per-account journal ceilings
+  - [x] Process-lifetime scheduler backlog high-water telemetry for production headroom review
   - [x] Immutable as-of candle snapshots using each bot's own lookbacks
   - [x] Exact-account read-only strategy adapter with external-data suppression
   - [x] Bounded restart-safe prior-indicator checkpoint committed with the route watermark
@@ -326,13 +330,30 @@ when work is partial or a decision changes.
   - [x] Authoritative bot reload, filters, and existing strategy analysis invocation
   - [x] Closed multi-timeframe prior-indicator state and REST decision comparison
   - [x] Restart-safe prior state and bounded shadow-result comparison
-  - [x] Same-user second-account, managed-account, and different-user routing isolation tests
+  - [x] Same-user second-account, shared-manager RBAC, and different-user routing isolation tests
 - [ ] Phase 5 - Canary execution owner
-  - [ ] Authoritative engine configuration and bot allowlist
-  - [ ] REST/stream ownership fence and decision idempotency
+  - [x] Authoritative operator-controlled engine configuration, execution kill switch, and exact-route allowlist
+  - [x] REST new-entry fence preserving existing-position management
+  - [x] Initial exact-account execution-decision claim scaffold (not execution-ready)
+  - [x] Token-aware Redis decision claim/resume/commit with repeated exact scope, explicit outcomes, and real-Redis tests
+  - [x] Stable exchange idempotency identity and unknown-order reconciliation
+  - [x] Durable exact-route `rest -> draining -> stream` ownership state and monotonic epoch
+  - [x] Exact-route live stream lease bound to ownership epoch, subscription fingerprint, and leader generation
+  - [x] Atomic exact-route entry-attempt lease and REST-to-stream transition exclusion
+  - [x] Shared strict REST/stream fastest-closed-candle decision identity
+  - [x] Shared atomic REST/stream final-entry authorizer after preflights and before exchange side effects
+  - [x] Exact-canary runtime route activation and live-lease renewal controller
+  - [x] Atomic activation/lease creation and explicit failed-start handback primitive
+  - [x] Stream base-order handler using the existing order executor; DCA/exits remain REST-owned
+  - [x] Explicit reconciled stream-to-REST handback; lease loss alone never grants REST ownership
+  - [x] Stopped-bot subscription-only canary with zero evaluation and execution routes
   - [ ] Stopped bot, paper bot, then explicitly approved real canary
-- [ ] Phase 6 - UI and operational observability
-  - [ ] Stream health/admin endpoint, metrics, alerts, per-bot engine/coverage UI
+- [x] Phase 6 - UI and operational observability
+  - [x] Stream health/admin endpoint, metrics, alerts, per-bot engine/coverage UI
+  - [x] Superuser-only split-process stream health endpoint backed by the trader Redis publication
+  - [x] Aggregate exact-route activation, renewal, loss, and handback health alerts without tenant identifiers
+  - [x] Per-bot authoritative entry-engine UI with REST-owned DCA/exit disclosure
+  - [x] Streaming evaluated-pair coverage, rolling latency, and actionable degraded-reason UI
 - [ ] Phase 7 - REST monitor reduction
   - [ ] Remove stream-owned new-entry pairs from normal REST slices
   - [ ] Preserve REST repair/fallback and rehearse global rollback
@@ -396,6 +417,167 @@ request failures provide no proof. Late-trade `require_change` gaps still demand
 content, and empty histories remain WARMING with normal repair backoff. The fix does not add
 requests, raise the shared 20/minute or repair-owner 10/minute ceilings, change concurrency, or
 alter normal monitor breadth. Acceptance evidence must restart after the corrective deploy.
+
+Phase 5 now has a default-off ownership foundation on
+`feat/stream-canary-ownership-fence`. One pure selector maps validated operator flags and
+an exact `(account_id, bot_id, category_user_id)` canary route to `rest`, `stream_shadow`,
+or `stream`; users cannot set this through bot configuration. A separate default-off
+execution flag prevents non-shadow ingestion alone from transferring ownership. The REST
+pair processor consults that selector only at the
+new-entry boundary, so a future stream-owned bot cannot open a duplicate base/simultaneous
+deal while REST continues DCA and exits for every exact-account open position. A separate
+exact-account/user/bot/product/timeframe/close base-order claim with a 48-hour TTL is available
+for the future stream handler. Token-aware Lua now resumes an ambiguous same-token claim,
+blocks foreign tokens with an explicit busy outcome, validates repeated scope, and commits
+idempotently under real Redis; DCA/exit phases remain excluded until position identity is
+included. A separate durable exact account/user/bot/product/fastest-timeframe/base-order record
+starts only from explicit REST initialization, increments a bounded epoch on the atomic move to
+draining, and activates stream ownership only for the same subscription fingerprint, trading
+leader generation, transition token, and epoch. Missing, malformed, stale, and cross-account
+state fails closed; the durable record has no expiry, so lease loss cannot silently return
+ownership to REST. A separate short exact-route lease can be acquired or renewed only while that
+same durable stream epoch, subscription fingerprint, trading-leader generation, and transition
+token remain active. Lease payloads repeat the full account scope, contenders cannot renew or
+release another token, and expiry leaves the durable stream owner unchanged for explicit
+reconciliation. Each exact account/category-owner/bot/product/timeframe/candle/base-order decision
+now also derives one deterministic UUIDv5 exchange identity. The existing buy executor accepts that
+identity without changing current callers and preserves configured market, limit, and post-only
+routing through Coinbase. Coinbase ambiguous-response recovery resubmits the same create-order POST
+identity, relying on the exchange's duplicate-order safeguard rather than an unbounded historical
+order scan; tests simulate a lost first response for both market and limit orders. Exact-account and
+bot-scoped ledger reconciliation returns already-booked market trades or pending limit orders without
+changing position totals or publishing another fill. Paper clients preserve the deterministic identity,
+and committed paper retries consult that durable ledger before simulated balance mutation. An exact-route
+atomic authorizer now combines durable route ownership, the live stream lease, the candle decision, and a
+renewable execution-attempt lease in one Redis operation. A deterministic decision token survives process
+retries while a separate attempt token serializes the active worker; another candle on the same route remains
+busy rather than corrupting or overtaking it. REST-to-stream transition cannot enter draining while a REST
+attempt is active, so that worker retains renewal authority until explicit completion or release; draining
+then prevents new REST authorization before stream activation. Stream completion and release must present
+the attempt's captured epoch and lease token even after lease loss, while cross-account keys remain isolated
+in exact account Redis hash slots. The process lifecycle now installs one shared final authorizer even when
+stream ingestion is disabled. Normal REST monitor base/simultaneous entries, accepted TradingView buys, and
+bull-flag buys on stable-identity exchanges all claim it after their final data/balance/slippage preflights,
+renew synchronously at the actual market/limit submit boundary, retain ambiguous attempts, and complete only
+after durable trade or pending-order booking inside the cancellation-safe finalize span. Exact-account/bot
+ledger replay prevents Coinbase and paper retries, including bull-flag retries, from booking the same order
+twice. Pre-submit cancellation fails any already-committed empty position before releasing the attempt.
+Unsupported exchanges, DCA, exits, and current REST scan breadth remain unchanged. A real PaperTradingClient
+plus real Redis integration test covers the first-canary execution lifecycle. An exact-canary runtime controller turns each subscription's fastest product route into
+a durable stream owner and publishes an in-memory execution fence only after its matching live lease is
+acquired. It renews each route independently, removes authorization immediately on missing, busy, malformed,
+or failed renewal, and never changes the durable owner back to REST. Exact allowlist enforcement inside the
+controller prevents a lifecycle caller from transferring a same-user second account or different-user bot;
+durable activation and lease creation occur in one Redis operation, and failed, partial, or cancelled startup
+uses an explicit exact-fence handback that removes the lease, increments the epoch, and restores REST only
+when no entry attempt is active. A new trading leader reconciles an old durable route only after its lease and
+entry attempt are absent; subscription changes use the same exclusion before publishing a new index. Lease loss
+alone still leaves the route stream-owned and entry-disabled. Lifecycle authenticates ownership from the process
+trading-leader token after history repair and starts durable evaluation workers only after activation. The handler
+reuses the shadow evaluator's exact-account filters and immutable full signal, then invokes the existing
+`StrategyTradingEngine` with an exact stream authorization and `position_override=None`. DCA/exits remain
+REST-owned, while one shared simultaneous-deal gate preserves configured new same-pair base deals. Real Redis
+plus the actual `PaperTradingClient` proves one booked order and replay suppression without another balance
+mutation. Empty-condition entries still defer to the authoritative strategy decision, legacy `conditional_dca`
+loads the registered indicator strategy, and simultaneous deals union current base-order inputs with frozen
+position inputs. Retryable pre-submit failures, busy authorization, and ambiguous post-submit responses release
+the evaluation claim but retain durable work for the same stable exchange identity. Executable subscription and
+authoritative reload queries require account ownership or an active manager membership, so expired, read-only,
+or absent shared-account access cannot load credentials. Fatal ingestion task failure stops workers and revokes live route leases without implicitly
+granting REST ownership. Production remains `stream_shadow`; real execution still requires acceptance evidence
+and explicit canary approval.
+
+Phase 6 now has a partial operational slice on the same branch. The trader's existing bounded Redis health
+publication includes aggregate target and active execution-route counts, renewal-task state, and cumulative
+activation, renewal, lease-loss, explicit-handback, and telemetry failures. It emits machine-readable alerts for
+incomplete route activation, stopped renewal, ownership failures, or unavailable sampling without publishing
+account, bot, category-user, or product identifiers. Sampling failure cannot suppress the base health publication,
+and blocked handback preserves the prior target while reporting the failure. A superuser-only web endpoint reads
+that publication, so split-process deployments do not depend on web-process memory. Per-bot monitor telemetry now
+resolves the authoritative operator configuration for the exact account/bot/category-owner route and tells
+Indicator Logs whether configured base-entry ownership is REST or streaming; non-executing shadow comparison is
+shown separately, and DCA and exits remain REST-owned. Account-backed telemetry always requires current account
+access, so a revoked manager cannot retain visibility merely because they originally created the bot. When
+streaming is configured to own base entries,
+the existing fair-slice counts are explicitly labeled as a REST monitor pass; they are not misrepresented as
+streaming coverage. Phase 6 is now complete: the durable coordinator publishes one product-free, exact-account
+snapshot per bot under an account-qualified Redis key with a 24-hour TTL. Each snapshot retains at most 60 close
+boundaries and reports latest and rolling eligible/completed/evaluated/suppressed/failed coverage, p95/max
+close-to-evaluation latency, and stable degraded-reason totals for warming, disconnect, stale timeframe, gap
+repair, product-offline, category-excluded, capacity-gated, failed, and other policy suppressions. Capture and
+result recording mutate memory without awaiting Redis. One coalescing background publisher serializes snapshots,
+bounds each write timeout, and prevents older concurrent writes from replacing newer state; telemetry outages
+cannot delay ingestion, comparison observation, strategy evaluation, or execution. Reads validate the full
+bounded schema, finite counters/latencies, timestamps, allowed reason vocabulary, and exact account/bot/category-
+user scope before returning the snapshot, while ordinary users never receive product or shard identifiers.
+Existing REST monitor telemetry keys and stored payload identities are now account-qualified as well. These
+changes do not alter subscriptions, Coinbase REST request budgets, fair slicing, strategy conditions, or execution
+flags. Production remains at `v3.36.5` in shadow mode until this slice is released.
+
+**Production observation (2026-07-15 12:36 UTC):** `v3.36.5` retained 100% of 319 intended
+product subscriptions with live heartbeat/message flow, zero parse failures, sequence gaps, evaluator failures,
+capture failures, pending scheduler work, timeouts, or overflows. The exact evaluation cohort expanded to 4,558
+of the 5,000 route ceiling (91.16%), correctly raising `shadow_evaluation_capacity_high`; 47 durable journal items
+remained with no live scheduler backlog. Do not raise the ceiling or expand canaries without a separate measured
+capacity decision. The candle acceptance cohort also changed to 2,194 series while quiet-gap repair continued, so
+its evidence window reset and the production acceptance gate remains open. Two reconnects had occurred without a
+sequence gap or subscription-coverage loss. This evidence does not authorize paper or real canary execution.
+
+**Capacity and cohort follow-up (2026-07-15 13:14 UTC):** the production service had not
+restarted (`NRestarts=0`) when the 2,194-series acceptance clock moved. The clock was resetting
+fail-closed because 945 required histories were still WARMING, not because subscription transport
+or the process had failed. Reconciliation also reset the shared acceptance/parity generation for
+lookback-only changes even though evidence identity is the exact product/timeframe set. The branch
+now preserves generation state for same-series depth changes; if a deeper lookback makes history
+WARMING, the existing readiness observation still resets the clock. Genuine series additions,
+removals, continuity gaps, and warming transitions remain fail-closed. A deterministic coordinator
+test reserved, admitted, evaluated, committed, and acknowledged exactly 5,000 same-close routes
+across account splits of 2,000/2,000/1,000 using the default four workers, with zero deferred,
+overflowed, failed, timed-out, or pending work; 5,001 routes still fail at construction. A live
+read-only sample saw a 475-item minute burst drain before the next six-second poll with zero
+failures, followed by a later 128-item boundary sample. The aggregate health snapshot now retains
+the process-lifetime scheduler-pending high-water so a tagged shadow deployment can measure true
+burst pressure without relying on polling timing. This structural and live evidence does not yet
+authorize a paper or real canary; the production acceptance gates remain open and the 5,000-route
+ceiling and Coinbase REST budgets remain unchanged.
+
+**Stopped-canary implementation (2026-07-15):** `STREAM_CANARY_BOT_IDS` now has one narrow,
+explicit purpose: allow an exact stopped bot with no open positions to contribute its filtered public
+candle requirements for subscription/warm-up validation. The immutable subscription marks evaluation
+disabled, exposes zero fastest-close routes, never enters the coordinator, and cannot activate an
+execution fence. Stable-pair, category, eligible-product, account-active, exchange, and current manager
+access checks remain authoritative. Same-user second-account and different-user stopped bots are not
+included unless their exact bot IDs are separately allowlisted. A stopped bot with an exact-account open
+position is never downgraded to subscription-only; its existing-position evaluation requirements remain
+active. `STREAM_CANARY_ROUTES=account_id:bot_id:category_user_id` remains the distinct execution
+authority. This closes the code path for canary progression step 1 but does not mark the operational
+stopped-bot exercise complete, enable a paper bot, or authorize real execution.
+
+**Sparse-history acceptance correction (2026-07-15):** a live read-only inspection found the
+acceptance generation resetting every health publication because 690 required histories remained
+WARMING. Five direct one-minute requirements (`FLOKI-USD`, `FLOW-USD`, `FLUID-USD`, `FOX-USD`, and
+`GFI-USD`) each required 200 candles, while Coinbase returned only 8-55 trade-bearing rows in the
+authoritative 200-minute windows. The normal REST monitor already fills internal no-trade intervals
+before indicator evaluation, but direct stream backfill retained only Coinbase's sparse rows and
+therefore could never reach lookback. Stream repair now spends unused capacity in each conservative
+300-bucket page on earlier history, uses the last real pre-window close to causally fill the leading
+edge, and fills later quiet buckets from the prior close. It never backfills earlier buckets from a
+future candle. Exact parity requests and bucket-specific gap proof keep their original exact windows.
+Synthetic metadata survives the typed stream model so otherwise-identical REST and stream inputs hash
+identically. Aggregation into Coinbase-native target timeframes suppresses internal source-bucket
+provenance that Coinbase's direct target candles cannot provide; same-timeframe repair and synthetic
+target timeframes retain it. Live hierarchical rollups use the latest retained pre-window close and defer rather than
+inventing a leading price when none exists. Redis checkpoint v2 retains synthetic flag/count provenance
+across restarts while loading legacy v1 checkpoints with safe defaults. A 2026-07-16 live public-data
+sample confirmed all five blocked pairs had a real seed in
+the spare 100-minute region. Exact page multiples predeclare and permit the additional seed page. The
+20-request/minute shared ceiling and 10-request/minute repair allocation remain unchanged; missing
+seeds, empty responses, and malformed data fail closed. Production remains on `v3.36.5`, so the
+acceptance window must restart after this correction is tagged and deployed.
+
+REST comparison now uses the same strict fastest-closed-candle constructor that future REST and stream
+execution will use for `ExecutionDecision`. Missing, unsupported, misaligned, or still-open candle series
+fail closed, and identical exact-account stream work coordinates produce the same stable exchange UUID.
 
 Phase 4 now also has an unwired Redis state foundation for shadow evaluation. It keeps one
 route hash plus one expiry index per exact `account_id`, caps each account at 5,000 routes,
@@ -482,7 +664,7 @@ and route retention covers the next supported monthly close. Exact
 state overrides the detached position's older indicator snapshot, while the first shadow
 evaluation may still seed from authoritative position state. Real-Redis tests prove the
 state survives a store/process restart; same-user second-account, different-user, and
-managed-account tests prove it does not cross tenant/account/category boundaries.
+shared-manager RBAC tests prove it does not cross tenant/account/category boundaries.
 
 The adapter records raw `base_order`, `safety_order`, and `take_profit` strategy flags but
 keeps `action=hold`; it does not claim those flags are executable buy/sell decisions before
@@ -665,6 +847,21 @@ above keeps the shared repair/parity cap unchanged. The prior evidence is invali
 fresh schema-v3 evidence window only after the corrective release reports fresh parity,
 `history_ready_100=true`, and no explicit repair-SLA breach.
 
+**Evaluator-enabled production note (2026-07-14):** `v3.36.2` passed a fresh 900-second
+combined-topology Lightsail resource gate with shadow ingestion and evaluation enabled:
+43.60% CPU, 674,177,024-byte service memory peak, 2,304,746-byte stream Redis peak,
+66,917 bytes/second WebSocket ingress, 0.416-second maximum API latency, 30/30 healthy API
+probes, and zero restarts, trading-leader losses, or OOM events. All 272 intended products
+were confirmed across six connected shards with no reconnect or sequence gap. The
+evaluator replayed 646 previously failed cold routes and subsequently processed more than
+10,000 cold-history routes with zero failures, timeouts, overflows, capture failures, or
+health alerts; these are non-comparable suppressions and do not count toward the strategy
+decision gate. At the post-sample check, 1,325 retained series were still warming and 408
+were degraded, so `history_ready_100`, candle/parity progress, evidence duration/volume,
+recovery, and decision-comparison gates correctly remained false. Keep the shared
+20-request/minute REST ceiling unchanged and allow the production data to warm; do not
+credit or manually override this incomplete evidence window.
+
 Subscription coverage is not credited when the client merely sends a request. A product
 is confirmed only when Coinbase's `subscriptions` control envelope acknowledges it under
 `market_trades`, or when a valid `market_trades` event provides equivalent evidence on the
@@ -741,7 +938,8 @@ Use `Decimal` while ingesting/aggregating. Convert only at the existing strategy
 boundary if current indicator code requires floats.
 
 Add settings validation. `STREAM_MARKET_DATA_ENABLED` must not imply execution unless
-shadow mode is explicitly disabled and the canary allowlist is non-empty.
+shadow mode is explicitly disabled, `STREAM_EXECUTION_ENABLED` is explicitly true, and
+the exact account/bot/category-user canary route allowlist is non-empty.
 
 Fixtures must cover snapshot/update messages, multiple trades per update, unknown
 message types, malformed numerics, out-of-order trades, duplicate trade IDs, missing
@@ -963,7 +1161,7 @@ Open-position persistence remains the existing database source of truth.
 
 ### Phase 5 - Canary execution owner
 
-Add explicit bot configuration/feature control, for example:
+Use operator-controlled configuration rather than user-editable bot configuration:
 
 ```json
 {
@@ -971,8 +1169,9 @@ Add explicit bot configuration/feature control, for example:
 }
 ```
 
-Backend validation is authoritative. The UI may expose this only after operational
-readiness; do not let arbitrary users enable an unfinished engine.
+Backend validation is authoritative. Stream ownership requires an independent execution
+kill switch and an exact account/bot/category-user route match. The UI may expose this only
+after operational readiness; do not let arbitrary users enable an unfinished engine.
 
 Execution fencing:
 
@@ -1213,7 +1412,7 @@ Before enabling `evaluation_engine=stream` for a real bot:
 - [ ] Shadow strategy decisions meet the quantified paired-comparison gate on identical context.
 - [ ] Duplicate-event/reconnect tests produce no duplicate decision ownership.
 - [ ] Split-process topology test proves only trader evaluates and web can read health.
-- [ ] Same-user second-account and different-user isolation tests pass.
+- [x] Same-user second-account, shared-manager RBAC, and different-user isolation tests pass.
 - [ ] Paper canary reaches the defined decision sample volume and exercises restart/disconnect/kill-switch cases.
 - [ ] Real canary has explicit user approval and conservative order limits.
 - [ ] Rollback/kill switch is rehearsed before real execution.
@@ -1226,7 +1425,7 @@ Before enabling `evaluation_engine=stream` for a real bot:
 2. Enable `STREAM_MARKET_DATA_ENABLED=true`, `STREAM_SHADOW_MODE=true` on Lightsail.
 3. Observe ingestion/parity only; current REST monitor remains sole execution owner.
 4. Ship shadow evaluator; compare results without orders.
-5. Enable paper canary by bot allowlist.
+5. Enable paper canary by exact account/bot/category-user route allowlist.
 6. Enable one real canary only after acceptance review.
 7. Expand progressively; never bulk-switch all bots.
 
@@ -1253,6 +1452,8 @@ Every phase must have an immediate configuration rollback:
 STREAM_MARKET_DATA_ENABLED=false
 STREAM_SHADOW_MODE=true
 STREAM_SHADOW_EVALUATION_ENABLED=false
+STREAM_EXECUTION_ENABLED=false
+STREAM_CANARY_ROUTES=
 all bots evaluation_engine=rest
 ```
 

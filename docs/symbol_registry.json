@@ -587,6 +587,7 @@
   "backend/app/coinbase_api/order_api.py": {
     "classes": {},
     "functions": [
+      "_resolve_client_order_id",
       "buy_eth_with_btc",
       "buy_with_usd",
       "cancel_order",
@@ -655,6 +656,7 @@
         "convert_newlines",
         "get_cors_origins_list",
         "get_stream_canary_bot_ids",
+        "get_stream_canary_routes",
         "is_postgres",
         "parse_cors_origins",
         "require_non_default_secret_in_production",
@@ -778,6 +780,7 @@
         "list_products",
         "sell_eth_for_btc",
         "sell_for_usd",
+        "supports_stable_order_identity",
         "test_connection"
       ]
     },
@@ -939,6 +942,7 @@
         "list_products",
         "sell_eth_for_btc",
         "sell_for_usd",
+        "supports_stable_order_identity",
         "test_connection"
       ]
     },
@@ -1099,6 +1103,12 @@
       "to_mt5_symbol"
     ]
   },
+  "backend/app/exchange_clients/order_identity.py": {
+    "classes": {},
+    "functions": [
+      "validate_client_order_id"
+    ]
+  },
   "backend/app/exchange_clients/paper_trading_client.py": {
     "classes": {
       "PaperTradingClient": [
@@ -1152,6 +1162,7 @@
         "place_order",
         "sell_eth_for_btc",
         "sell_for_usd",
+        "supports_stable_order_identity",
         "test_connection",
         "use_db_session"
       ]
@@ -1204,6 +1215,7 @@
         "list_products",
         "sell_eth_for_btc",
         "sell_for_usd",
+        "supports_stable_order_identity",
         "test_connection"
       ]
     },
@@ -1226,6 +1238,7 @@
     "classes": {
       "TradingClient": [
         "__init__",
+        "_stable_order_kwargs",
         "buy",
         "buy_limit",
         "cancel_order",
@@ -1592,6 +1605,50 @@
       "assess_acceptance"
     ]
   },
+  "backend/app/market_stream/bot_telemetry.py": {
+    "classes": {
+      "StreamBotTelemetryStore": [
+        "__init__",
+        "_key",
+        "_require_identity",
+        "_validate_latencies",
+        "_validate_metric",
+        "_validate_pass",
+        "_validate_payload",
+        "_validate_percentage",
+        "_validate_reasons",
+        "_validate_rolling",
+        "_validate_timestamp",
+        "_validated_scope",
+        "publish_bot_stream_telemetry",
+        "read_bot_stream_telemetry"
+      ],
+      "StreamBotTelemetryTracker": [
+        "__init__",
+        "_degraded_reason",
+        "_eligible_pairs",
+        "_mark_dirty",
+        "_pass_snapshot",
+        "_percentage",
+        "_percentile_95",
+        "_rolling_snapshot",
+        "_run_publisher",
+        "_state_for",
+        "flush",
+        "record_capture",
+        "record_captures",
+        "record_result",
+        "record_terminal",
+        "replace_subscription_index",
+        "snapshot_for_bot",
+        "start",
+        "stop"
+      ]
+    },
+    "functions": [
+      "load_bot_stream_telemetry"
+    ]
+  },
   "backend/app/market_stream/candle_builder.py": {
     "classes": {
       "OneMinuteCandleBuilder": [
@@ -1740,12 +1797,50 @@
       "decision_comparison_metrics_key"
     ]
   },
+  "backend/app/market_stream/entry_authorizer.py": {
+    "classes": {
+      "EntryAuthorizationRequest": [
+        "__post_init__",
+        "attempt_key",
+        "route_lease_key",
+        "route_scope"
+      ],
+      "EntryAuthorizationSession": [
+        "__init__",
+        "_renew_loop",
+        "authorize",
+        "begin_submission",
+        "complete_booked",
+        "ensure_active",
+        "finish_booked",
+        "mark_submission_started",
+        "matches_scope",
+        "release_pre_submit",
+        "stable_order_identity",
+        "start_renewal",
+        "stop_renewal"
+      ],
+      "FinalEntryAuthorizer": [
+        "__init__",
+        "_keys_and_args",
+        "authorize",
+        "complete",
+        "release",
+        "renew"
+      ]
+    },
+    "functions": [
+      "build_rest_entry_authorization_session",
+      "build_stream_entry_authorization_session"
+    ]
+  },
   "backend/app/market_stream/evaluation_coordinator.py": {
     "classes": {
       "ShadowEvaluationCoordinator": [
         "__init__",
         "_acknowledge_terminal",
         "_admit_deferred",
+        "_observe_committed",
         "_pending_for_work",
         "_subscription_matches_pending",
         "_work_from_pending",
@@ -1789,6 +1884,24 @@
     },
     "functions": []
   },
+  "backend/app/market_stream/execution_fence.py": {
+    "classes": {
+      "ExecutionDecision": [
+        "__post_init__",
+        "redis_key",
+        "stable_order_identity"
+      ],
+      "ExecutionDecisionFence": [
+        "__init__",
+        "_validated_args",
+        "claim",
+        "complete"
+      ]
+    },
+    "functions": [
+      "execution_decision_from_candles"
+    ]
+  },
   "backend/app/market_stream/gap_repair.py": {
     "classes": {
       "BoundedCandleBackfill": [
@@ -1812,6 +1925,8 @@
         "publish",
         "record_connected",
         "record_disconnected",
+        "record_execution",
+        "record_execution_failure",
         "record_message",
         "record_parse_failure",
         "record_raw_message",
@@ -1826,7 +1941,9 @@
         "snapshot"
       ]
     },
-    "functions": []
+    "functions": [
+      "read_published_stream_health"
+    ]
   },
   "backend/app/market_stream/invalidation.py": {
     "classes": {
@@ -1880,6 +1997,13 @@
     },
     "functions": [
       "is_valid_product_id"
+    ]
+  },
+  "backend/app/market_stream/ownership.py": {
+    "classes": {},
+    "functions": [
+      "get_bot_evaluation_engine",
+      "rest_owns_new_entries"
     ]
   },
   "backend/app/market_stream/parity.py": {
@@ -1992,6 +2116,69 @@
       "rollup_closed_candles"
     ]
   },
+  "backend/app/market_stream/route_ownership.py": {
+    "classes": {
+      "RouteOwnershipScope": [
+        "__post_init__",
+        "entry_attempt_key",
+        "redis_key"
+      ],
+      "RouteOwnershipStore": [
+        "__init__",
+        "_decode_record",
+        "_scope_args",
+        "_validated_transition_args",
+        "activate_stream",
+        "begin_stream_transition",
+        "hand_back_to_rest",
+        "initialize_rest",
+        "load"
+      ],
+      "StreamOwnershipLease": [
+        "__init__",
+        "_validated_lease_args",
+        "acquire",
+        "activate_and_acquire",
+        "lease_key",
+        "release",
+        "renew"
+      ]
+    },
+    "functions": [
+      "_is_valid_fencing_identity",
+      "_stored_integer",
+      "_validated_fence_args"
+    ]
+  },
+  "backend/app/market_stream/route_ownership_controller.py": {
+    "classes": {
+      "StreamRouteFence": [
+        "lease_arguments"
+      ],
+      "StreamRouteOwnershipController": [
+        "__init__",
+        "_activate_scope",
+        "_hand_back_all",
+        "_hand_back_fence",
+        "_new_token",
+        "_reconcile_previous_leader",
+        "_release_all",
+        "_renew_loop",
+        "_scopes_for_subscription",
+        "_validate_active_record",
+        "abort_startup",
+        "activate_index",
+        "active_scopes",
+        "execution_telemetry",
+        "fence_for",
+        "renew_once",
+        "replace_subscription_index",
+        "start",
+        "stop"
+      ]
+    },
+    "functions": []
+  },
   "backend/app/market_stream/shadow_evaluator.py": {
     "classes": {
       "ShadowStrategyEvaluator": [
@@ -2005,8 +2192,11 @@
         "_load_scope",
         "_position_projection",
         "_signal_summary",
-        "_suppressed",
-        "_uses_external_indicators"
+        "_uses_external_indicators",
+        "analyze_snapshot",
+        "prepare_current",
+        "result_from_analysis",
+        "suppressed"
       ]
     },
     "functions": []
@@ -2063,6 +2253,16 @@
       "shadow_work_journal_key"
     ]
   },
+  "backend/app/market_stream/stream_base_order_handler.py": {
+    "classes": {
+      "StreamBaseOrderHandler": [
+        "__call__",
+        "__init__",
+        "_scope"
+      ]
+    },
+    "functions": []
+  },
   "backend/app/market_stream/subscriptions.py": {
     "classes": {
       "BotStreamSubscription": [
@@ -2099,9 +2299,11 @@
         "_record_recovered_reconnects",
         "_repair_candles",
         "_run",
+        "_run_guarded",
         "_run_parity",
         "_run_shard",
         "_run_subscription_invalidation_listener",
+        "_stop_execution_components",
         "_subscribe_missing_products",
         "_update_repair_backoff",
         "queue_product_statuses",
@@ -2234,6 +2436,7 @@
       "_bull_flag_entry_gates",
       "_check_bull_flag_exits",
       "_enter_bull_flag_position",
+      "_execute_bull_flag_entry_order",
       "_execute_bull_flag_exit",
       "_order_succeeded",
       "_resolve_entry_usd_amount",
@@ -2303,6 +2506,7 @@
       "_log_indicator_evaluations",
       "_log_signal_decisions",
       "_resolve_strategy",
+      "_rest_entry_authorization",
       "_submit_rest_decision_observation",
       "process_bot_pair"
     ]
@@ -3014,6 +3218,7 @@
       "get_latest_git_tag",
       "get_latest_git_tag_cached",
       "get_market_data",
+      "get_market_stream_health",
       "get_pair_monitor_status",
       "get_performance_capacity",
       "get_performance_summary",
@@ -3098,6 +3303,7 @@
     "functions": [
       "_check_ip_rate_limit",
       "_check_rate_limit",
+      "_prepare_webhook_entry_input",
       "_within_limit",
       "tradingview_webhook"
     ]
@@ -3305,6 +3511,8 @@
   "backend/app/services/bot_scan_telemetry.py": {
     "classes": {},
     "functions": [
+      "_telemetry_key",
+      "_valid_telemetry_payload",
       "get_bot_scan_telemetry",
       "update_bot_scan_telemetry"
     ]
@@ -3384,6 +3592,7 @@
   "backend/app/services/candle_requirements.py": {
     "classes": {},
     "functions": [
+      "base_order_phase_is_applicable",
       "build_bot_candle_requirements",
       "build_phase_candle_requirements",
       "merge_candle_requirements"
@@ -4939,11 +5148,16 @@
     "classes": {},
     "functions": [
       "_create_buy_trade_record",
+      "_find_existing_paper_buy_replay",
+      "_find_existing_stable_buy_trade",
+      "_find_existing_stable_pending_order",
       "_handle_unconfirmed_buy",
       "_post_buy_operations",
       "_reconcile_buy_fill",
+      "_resolve_buy_order_identity",
       "_submit_buy_market_order",
       "_validate_and_reject",
+      "_validate_stable_order_account",
       "execute_buy",
       "execute_limit_buy"
     ]
@@ -5101,6 +5315,7 @@
       "_execute_buy_trade",
       "_log_budget_blocker_if_applicable",
       "_prevalidate_buy_order",
+      "_prevalidate_new_entry_slippage",
       "_run_new_position_preflight",
       "_verify_buy_balance_toctou"
     ]
