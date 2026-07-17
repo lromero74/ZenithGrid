@@ -45,9 +45,23 @@ def test_indicator_requirements_use_authoritative_warmup_lookbacks_for_every_pai
 
     assert requirements == {
         ("BTC-USD", "ONE_MINUTE"): 200,
-        ("BTC-USD", "FOUR_HOUR"): 100,
+        ("BTC-USD", "FOUR_HOUR"): 74,
         ("ETH-USD", "ONE_MINUTE"): 200,
-        ("ETH-USD", "FOUR_HOUR"): 100,
+        ("ETH-USD", "FOUR_HOUR"): 74,
+    }
+
+
+def test_synthetic_requirements_fit_one_coinbase_base_candle_request():
+    bot = _bot(config={
+        "base_order_conditions": [
+            {"indicator": "rsi", "timeframe": "THREE_MINUTE"},
+            {"indicator": "rsi", "timeframe": "TEN_MINUTE"},
+        ],
+    })
+
+    assert build_phase_candle_requirements(bot, "BTC-USD", []) == {
+        ("BTC-USD", "THREE_MINUTE"): 99,
+        ("BTC-USD", "TEN_MINUTE"): 149,
     }
 
 
@@ -76,7 +90,7 @@ def test_position_snapshot_config_can_derive_frozen_requirements_without_mutatin
 
     requirements = build_bot_candle_requirements(bot, ["BTC-USD"], strategy_config=frozen)
 
-    assert requirements == {("BTC-USD", "FOUR_HOUR"): 100}
+    assert requirements == {("BTC-USD", "FOUR_HOUR"): 74}
     assert bot.strategy_config["base_order_conditions"][0]["timeframe"] == "ONE_MINUTE"
 
 

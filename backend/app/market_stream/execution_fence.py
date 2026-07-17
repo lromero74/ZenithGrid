@@ -157,6 +157,7 @@ def execution_decision_from_candles(
     candles_by_timeframe: Mapping[str, Sequence[Any]],
     as_of_timestamp: int,
     phase: str = "base_order",
+    allow_trailing_open: bool = False,
 ) -> ExecutionDecision:
     """Build the exact entry identity from the fastest analyzed closed candle."""
     if not isinstance(candles_by_timeframe, Mapping):
@@ -167,6 +168,8 @@ def execution_decision_from_candles(
         or as_of_timestamp < 0
     ):
         raise ValueError("execution decision as-of timestamp is invalid")
+    if not isinstance(allow_trailing_open, bool):
+        raise ValueError("execution decision trailing-open policy is invalid")
     timeframes = tuple(
         timeframe
         for timeframe, candles in candles_by_timeframe.items()
@@ -178,28 +181,36 @@ def execution_decision_from_candles(
     if not timeframes:
         raise ValueError("execution decision has no supported candle series")
     timeframe = min(timeframes, key=TIMEFRAME_MAP.__getitem__)
-    latest = candles_by_timeframe[timeframe][-1]
-    raw_start = latest.get("start") if isinstance(latest, Mapping) else getattr(latest, "start", None)
-    if isinstance(raw_start, bool):
-        raise ValueError("execution decision latest candle start is invalid")
-    try:
-        candle_start = int(raw_start)
-    except (TypeError, ValueError, OverflowError) as exc:
-        raise ValueError("execution decision latest candle start is invalid") from exc
-    if isinstance(raw_start, float) and raw_start != candle_start:
-        raise ValueError("execution decision latest candle start is invalid")
-    decision = ExecutionDecision(
-        account_id=account_id,
-        bot_id=bot_id,
-        category_user_id=category_user_id,
-        product_id=product_id,
-        timeframe=timeframe,
-        candle_start=candle_start,
-        phase=phase,
-    )
-    if candle_start + TIMEFRAME_MAP[timeframe] > as_of_timestamp:
-        raise ValueError("execution decision latest candle is not closed")
-    return decision
+    candles = candles_by_timeframe[timeframe]
+    candidates = reversed(candles) if allow_trailing_open else (candles[-1],)
+    for candidate in candidates:
+        raw_start = (
+            candidate.get("start")
+            if isinstance(candidate, Mapping)
+            else getattr(candidate, "start", None)
+        )
+        if isinstance(raw_start, bool):
+            raise ValueError("execution decision latest candle start is invalid")
+        try:
+            candle_start = int(raw_start)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError("execution decision latest candle start is invalid") from exc
+        if isinstance(raw_start, float) and raw_start != candle_start:
+            raise ValueError("execution decision latest candle start is invalid")
+        decision = ExecutionDecision(
+            account_id=account_id,
+            bot_id=bot_id,
+            category_user_id=category_user_id,
+            product_id=product_id,
+            timeframe=timeframe,
+            candle_start=candle_start,
+            phase=phase,
+        )
+        if candle_start + TIMEFRAME_MAP[timeframe] <= as_of_timestamp:
+            return decision
+        if not allow_trailing_open:
+            raise ValueError("execution decision latest candle is not closed")
+    raise ValueError("execution decision has no closed candle")
 
 
 class ExecutionDecisionFence:

@@ -172,6 +172,7 @@ async def _prepare_webhook_entry_input(request, exchange, bot, product_id: str, 
         product_id=product_id,
         candles_by_timeframe={timeframe: candles},
         as_of_timestamp=end,
+        allow_trailing_open=True,
     )
     app_state = getattr(getattr(request, "app", None), "state", None)
     return candles, build_rest_entry_authorization_session(

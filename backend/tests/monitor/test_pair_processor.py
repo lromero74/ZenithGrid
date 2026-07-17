@@ -703,13 +703,14 @@ class TestRestDecisionComparisonObservation:
             },
         )
         interval = 600
+        lookback = 149
         end = (int(utcnow().timestamp()) // interval) * interval
         candles = [
             {
-                "start": end - ((150 - index) * interval),
+                "start": end - ((lookback - index) * interval),
                 "open": 100, "high": 101, "low": 99, "close": 100.5, "volume": 2,
             }
-            for index in range(150)
+            for index in range(lookback)
         ]
         monitor.get_candles_cached = AsyncMock(return_value=candles)
         monitor._previous_indicators_cache[(bot.account_id, bot.id, "ETH-BTC")] = {}
@@ -754,7 +755,7 @@ class TestRestDecisionComparisonObservation:
         assert observation.input_fingerprint == candle_input_fingerprint(
             "ETH-BTC",
             {"TEN_MINUTE": candles},
-            {"TEN_MINUTE": 150},
+            {"TEN_MINUTE": lookback},
             as_of_end=end,
             current_price=100.5,
         )
@@ -913,6 +914,28 @@ class TestPairProcessorSimultaneousDeals:
                 "ETH-BTC",
                 {"FIVE_MINUTE": [{"start": 1_784_067_000}]},
             )
+
+    def test_rest_entry_authorization_uses_latest_closed_candle(self):
+        monitor = _make_monitor()
+        monitor.exchange.supports_stable_order_identity = True
+        monitor._final_entry_authorizer = FinalEntryAuthorizer(AsyncMock())
+        bot = _make_bot(account_id=10, user_id=7)
+
+        with patch("app.monitor.pair_processor.utcnow") as now:
+            now.return_value.timestamp.return_value = 1_784_067_090
+            session = _rest_entry_authorization(
+                monitor,
+                bot,
+                "ETH-BTC",
+                {
+                    "ONE_MINUTE": [
+                        {"start": 1_784_067_000},
+                        {"start": 1_784_067_060},
+                    ],
+                },
+            )
+
+        assert session.request.decision.candle_start == 1_784_067_000
 
     @pytest.mark.asyncio
     async def test_rest_new_entry_forwards_shared_final_authorization(self, db_session):
