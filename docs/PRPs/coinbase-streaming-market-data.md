@@ -727,6 +727,22 @@ and Redis reported no evictions, rejected connections, blocked clients, or persi
 This is convergence and resilience evidence only; it does not credit history readiness or any post-readiness
 volume, parity, recovery, or canary gate.
 
+**`v3.38.4` heavy-warmup resource and convergence observation (2026-07-17 13:49 UTC):** dormant
+operator tooling releases preserved the uninterrupted `v3.38.1` backend PID and 11:23 UTC start. Production
+retained 304/304 subscription coverage, all six connected shards, fresh heartbeat/message flow, zero reconnects,
+sequence gaps, parse failures, service restarts, or stream-owned routes. Every one-minute history was ready;
+the remaining higher-timeframe warmup decreased from 888 to 813 series during the bounded observation and
+continued to use the unchanged ten repair requests/minute owner allocation. Because the acceptance contract
+starts only after every required timeframe is ready, audited closes and parity comparisons correctly remained
+zero and the paper preflight failed closed without changing the environment or process.
+
+The paired 900-second combined-topology resource sample from 13:33-13:48 UTC passed every automated check
+under simultaneous stream warming and normal REST monitor load: 62.88% aggregate service CPU,
+1,129,332,736-byte service memory peak, 3,609,217-byte stream Redis peak, 132,288 bytes/second WebSocket
+ingress, 0.303-second maximum API latency, 30/30 healthy probes, stable topology/counters/wall clock, and zero
+restarts, leader losses, or OOM events. This independently reconfirms the resource-budget review flag. It does
+not credit history readiness, the post-ready evidence window, parity, recovery, or canary gates.
+
 **Sparse-history acceptance correction (2026-07-15):** a live read-only inspection found the
 acceptance generation resetting every health publication because 690 required histories remained
 WARMING. Five direct one-minute requirements (`FLOKI-USD`, `FLOW-USD`, `FLUID-USD`, `FOX-USD`, and
