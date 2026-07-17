@@ -428,11 +428,126 @@ async def test_acknowledgement_failure_keeps_route_replayable():
 
     report = await coordinator.capture_closes(())
     await coordinator.scheduler.join()
+    telemetry = await coordinator.telemetry()
     await coordinator.stop()
 
     assert report.replayed == 1
     assert handler.await_count == 1
     assert journal.pending == {}
+    assert telemetry["terminal_acknowledgement_failures"] == 1
+    assert telemetry["failures"] == 1
+
+
+@pytest.mark.asyncio
+async def test_acknowledgement_timeout_keeps_committed_route_replayable():
+    subscription = _subscription()
+    index = StreamSubscriptionIndex((subscription,))
+    pipeline = StreamCandlePipeline(redis=AsyncMock())
+    pipeline.configure_requirements(index.requirements)
+    pipeline.store.append(_candle(), recorded_at=NOW)
+    journal = FakeJournal()
+    handler_started = asyncio.Event()
+    release_handler = asyncio.Event()
+
+    async def delayed_result(work):
+        handler_started.set()
+        await release_handler.wait()
+        return _result(work)
+
+    handler = AsyncMock(side_effect=delayed_result)
+    coordinator = ShadowEvaluationCoordinator(
+        index,
+        pipeline,
+        journal,
+        FakeStateStore(),
+        handler,
+        redis_timeout_seconds=0.01,
+    )
+    await coordinator.start()
+    await coordinator.capture_closes((_candle(),))
+    await handler_started.wait()
+
+    await coordinator._coordination_lock.acquire()
+    release_handler.set()
+    await asyncio.sleep(0.02)
+    coordinator._coordination_lock.release()
+    await coordinator.scheduler.join()
+    recovering = await coordinator.telemetry()
+
+    report = await coordinator.capture_closes(())
+    await coordinator.scheduler.join()
+    recovered = await coordinator.telemetry()
+    await coordinator.stop()
+
+    assert report.replayed == 1
+    assert handler.await_count == 1
+    assert journal.pending == {}
+    assert recovering["terminal_recovery_pending"] == 1
+    assert recovering["pending"] == 1
+    assert recovered["terminal_recovery_pending"] == 0
+    assert recovered["terminal_acknowledgement_failures"] == 1
+    assert recovered["failures"] == 1
+
+
+@pytest.mark.asyncio
+async def test_terminal_recovery_transfer_cannot_exceed_global_capacity():
+    subscription = _subscription()
+    index = StreamSubscriptionIndex((subscription,))
+    pipeline = StreamCandlePipeline(redis=AsyncMock())
+    pipeline.configure_requirements(index.requirements)
+    pipeline.store.append(_candle(), recorded_at=NOW)
+    journal = FakeJournal()
+    handler_started = asyncio.Event()
+    release_handler = asyncio.Event()
+
+    async def delayed_result(work):
+        handler_started.set()
+        await release_handler.wait()
+        return _result(work)
+
+    coordinator = ShadowEvaluationCoordinator(
+        index,
+        pipeline,
+        journal,
+        FakeStateStore(),
+        AsyncMock(side_effect=delayed_result),
+        max_pending=1,
+        redis_timeout_seconds=0.01,
+    )
+    await coordinator.start()
+    await coordinator.capture_closes((_candle(),))
+    await handler_started.wait()
+
+    pipeline.store.append(_candle(120), recorded_at=NOW)
+    original_snapshot = pipeline.snapshot_as_of
+    capture_snapshot_started = asyncio.Event()
+    release_snapshot = asyncio.Event()
+
+    async def blocked_snapshot(product_id, requirements, *, as_of_end):
+        if as_of_end == 180:
+            capture_snapshot_started.set()
+            await release_snapshot.wait()
+        return await original_snapshot(product_id, requirements, as_of_end=as_of_end)
+
+    pipeline.snapshot_as_of = blocked_snapshot
+    newer_capture = asyncio.create_task(coordinator.capture_closes((_candle(120),)))
+    await capture_snapshot_started.wait()
+    release_handler.set()
+    await asyncio.sleep(0.02)
+    release_snapshot.set()
+
+    with pytest.raises(RuntimeError, match="global durable work capacity"):
+        await newer_capture
+    await coordinator.scheduler.join()
+    report = await coordinator.capture_closes(())
+    await coordinator.scheduler.join()
+    await coordinator.stop()
+
+    assert report.replayed == 1
+    assert journal.pending == {}
+    assert coordinator.scheduler.pending_work == 0
+    assert coordinator.scheduler.terminal_pending_work == 0
+    assert coordinator._terminal_recovery.qsize() == 0
 
 
 @pytest.mark.asyncio

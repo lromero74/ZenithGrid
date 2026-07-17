@@ -596,6 +596,23 @@ remained confirmed, scheduler pending returned to zero after the boundary burst,
 parse, evaluator-failure, timeout, overflow, and active repair-SLA-breach counters remained zero. This is
 progress evidence only; history readiness and the acceptance generation remain open.
 
+**Terminal-journal recovery correction (2026-07-17):** a 09:39 UTC production inspection found four
+committed shadow routes whose bounded terminal acknowledgement timed out while the coordinator lock was
+busy. Their exact-account Redis journal records remained durable, so a restart would replay them and the
+committed state fence prevented duplicate strategy or order execution, but the records were absent from
+the in-memory deferred set and health still reported zero evaluator failures. The coordinator now places
+any canceled terminal handoff in a nonblocking recovery queue, drains it under the coordination lock on
+the next close, deduplicates the committed result, and clears the journal without waiting for restart.
+The scheduler also publishes a tenant-free terminal acknowledgement failure count through aggregate
+health and includes it in the existing failure alert. Terminal handoff retains both global and exact-
+account capacity until the coordinator owns and drains the recovery record, preventing concurrent
+captures from exceeding either ceiling while leaving unrelated accounts schedulable. Regressions
+reproduce the lock-contention timeout and capacity-transfer races, proving one strategy call, one replay,
+journal cleanup, global bounds, and exact-account fairness. All 813 market-stream tests pass. This
+correction adds no Coinbase request and changes no REST or repair budget. Production `v3.37.0` does not
+contain it, so existing acceptance evidence cannot authorize a paper canary until a tagged correction is
+deployed and a clean post-restart evidence generation is collected.
+
 **Sparse-history acceptance correction (2026-07-15):** a live read-only inspection found the
 acceptance generation resetting every health publication because 690 required histories remained
 WARMING. Five direct one-minute requirements (`FLOKI-USD`, `FLOW-USD`, `FLUID-USD`, `FOX-USD`, and

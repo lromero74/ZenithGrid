@@ -85,6 +85,7 @@ class ShadowEvaluationCoordinator:
             raise ValueError("shadow coordinator committed handler is invalid")
         self._coordination_lock = asyncio.Lock()
         self._deferred: dict[tuple[int, int, int, str, str, int], ShadowPendingWork] = {}
+        self._terminal_recovery: asyncio.Queue[ShadowPendingWork] = asyncio.Queue(maxsize=max_pending)
         self._replaying_routes: set[tuple[int, int, int, str, str]] = set()
         self._journal_usage = None
         self._journal_usage_refreshed_at = 0.0
@@ -132,15 +133,23 @@ class ShadowEvaluationCoordinator:
             self._journal_usage = await self.journal.usage(max_accounts=self.max_pending)
             self._journal_usage_refreshed_at = now
         journal_usage = self._journal_usage
+        terminal_recovery_pending = self._terminal_recovery.qsize()
         telemetry = {
             "enabled": True,
             "routes": self.subscription_index.route_count,
             "route_capacity": self.scheduler.max_routes,
-            "pending": self.scheduler.pending_work + len(self._deferred),
+            "pending": (
+                self.scheduler.pending_work
+                + self.scheduler.terminal_pending_work
+                + len(self._deferred)
+                + terminal_recovery_pending
+            ),
             "peak_scheduler_pending": self.scheduler.peak_pending_work,
             "pending_capacity": self.max_pending,
             "scheduler_pending": self.scheduler.pending_work,
+            "terminal_pending": self.scheduler.terminal_pending_work,
             "deferred_pending": len(self._deferred),
+            "terminal_recovery_pending": terminal_recovery_pending,
             "durable_pending": journal_usage.pending_work,
             "durable_accounts": journal_usage.account_count,
             "durable_memory_bytes": journal_usage.memory_bytes,
@@ -151,7 +160,12 @@ class ShadowEvaluationCoordinator:
             "overflowed": self.scheduler.overflowed_work,
             "stale": self.scheduler.stale_work + self.stale_journal_work,
             "commit_observer_failures": self.scheduler.commit_observer_failures,
-            "failures": self.scheduler.failed_work + self.scheduler.commit_observer_failures,
+            "terminal_acknowledgement_failures": self.scheduler.terminal_acknowledgement_failures,
+            "failures": (
+                self.scheduler.failed_work
+                + self.scheduler.commit_observer_failures
+                + self.scheduler.terminal_acknowledgement_failures
+            ),
         }
         if self.comparison_store is not None:
             if (
@@ -200,6 +214,11 @@ class ShadowEvaluationCoordinator:
 
     async def capture_closes(self, candles: Iterable[ClosedCandle]) -> ShadowCaptureReport:
         async with self._coordination_lock:
+            while not self._terminal_recovery.empty():
+                pending = self._terminal_recovery.get_nowait()
+                self._deferred[pending_work_key(pending)] = pending
+                self._replaying_routes.discard(pending_work_key(pending)[:-1])
+                self.scheduler.release_terminal_recovery(pending.route.account_id)
             replayed = await self._admit_deferred()
             reserved = 0
             admitted = 0
@@ -220,7 +239,14 @@ class ShadowEvaluationCoordinator:
                     pending = self._pending_for_work(work)
                     by_account.setdefault(subscription.account_id, []).append((work, pending))
             captured_count = sum(len(account_work) for account_work in by_account.values())
-            if self.scheduler.pending_work + len(self._deferred) + captured_count > self.max_pending:
+            if (
+                self.scheduler.pending_work
+                + self.scheduler.terminal_pending_work
+                + len(self._deferred)
+                + self._terminal_recovery.qsize()
+                + captured_count
+                > self.max_pending
+            ):
                 raise RuntimeError("shadow evaluator global durable work capacity exceeded")
             for account_work in by_account.values():
                 reserved += await self.journal.reserve_many(tuple(pending for _work, pending in account_work))
@@ -278,23 +304,22 @@ class ShadowEvaluationCoordinator:
         return ShadowEvaluationWork(subscription, pending.route.timeframe, pending.candle_start, snapshot)
 
     async def _acknowledge_terminal(self, work: ShadowEvaluationWork, outcome: str) -> None:
-        async with self._coordination_lock:
-            pending = self._pending_for_work(work)
-            if outcome == "failed":
-                self._deferred[work.work_key] = pending
-                self._replaying_routes.discard(work.route_key)
-            else:
-                try:
-                    await self.journal.acknowledge(pending)
-                except Exception:
+        pending = self._pending_for_work(work)
+        try:
+            async with self._coordination_lock:
+                if outcome == "failed":
                     self._deferred[work.work_key] = pending
                     self._replaying_routes.discard(work.route_key)
-                    raise
-                self._deferred.pop(work.work_key, None)
-                self._replaying_routes.discard(work.route_key)
-                await self._admit_deferred()
-        if self.bot_telemetry is not None:
-            await self.bot_telemetry.record_terminal(work, outcome)
+                else:
+                    await self.journal.acknowledge(pending)
+                    self._deferred.pop(work.work_key, None)
+                    self._replaying_routes.discard(work.route_key)
+                    await self._admit_deferred()
+            if self.bot_telemetry is not None:
+                await self.bot_telemetry.record_terminal(work, outcome)
+        except BaseException:
+            self._terminal_recovery.put_nowait(pending)
+            raise
 
     async def _observe_committed(
         self,
