@@ -714,6 +714,18 @@ OOM events. Every automated resource check passed against the documented limits.
 resource-budget review flag once the same acceptance generation reaches history readiness; it does not waive
 any history, six-hour, volume, breadth, parity, decision-comparison, or recovery requirement.
 
+**`v3.38.2` uninterrupted acceptance observation (2026-07-17 12:29 UTC):** the operator-only rollback
+tooling was deployed without restarting the `v3.38.1` backend process, preserving its 11:23 UTC evidence
+generation. Required-history warming continued from 1,356 at 12:01 UTC through 1,287, 1,283, 1,250, and
+1,248 of 2,101 series during a bounded sample ending at 12:29 UTC. Production retained 307/307 subscription
+coverage across six connected shards, zero service restarts, zero reconnects, zero sequence gaps, and zero
+Coinbase throttling events. Eight checkpoint-write timeouts occurred in two isolated four-series bursts at
+11:26 and 12:18 UTC, with two bot-telemetry publication timeouts in the latter burst; all were fail-soft and
+subsequent writes recovered without a restart. No checkpoint or telemetry timeout recurred after 12:18 UTC,
+and Redis reported no evictions, rejected connections, blocked clients, or persistence work in progress.
+This is convergence and resilience evidence only; it does not credit history readiness or any post-readiness
+volume, parity, recovery, or canary gate.
+
 **Sparse-history acceptance correction (2026-07-15):** a live read-only inspection found the
 acceptance generation resetting every health publication because 690 required histories remained
 WARMING. Five direct one-minute requirements (`FLOKI-USD`, `FLOW-USD`, `FLUID-USD`, `FOX-USD`, and
@@ -1685,7 +1697,7 @@ provide a separately reviewed idempotent migration/rollback.
 | Risk | Mitigation |
 |---|---|
 | Silent WebSocket gap causes false indicator state | Sequence/time gap detection, fail-closed entries, bounded REST repair |
-| Locally built candles diverge from Coinbase | Seven-day shadow parity, tolerances, quarantine, REST reference |
+| Locally built candles diverge from Coinbase | Quantitative shadow parity, tolerances, quarantine, REST reference |
 | Duplicate reconnect events place duplicate orders | Stable trade dedupe plus bot/product/candle decision `SET NX` key |
 | Stream overload on 2 vCPU host | Sharded connections, bounded queues, recorded load tests, lag alerts |
 | High-volume ticker bandwidth | Subscribe only required products; evaluate ticker vs level2 needs; configurable shards |
