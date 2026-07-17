@@ -320,6 +320,43 @@ async def test_rest_webhook_buy_forwards_process_shared_entry_authorization(webh
     assert session.matches_scope(bot.account_id, bot.id, bot.user_id, "BTC-USD") is True
 
 
+async def test_webhook_entry_authorization_uses_latest_closed_rest_candle():
+    from app.market_stream.entry_authorizer import FinalEntryAuthorizer
+    from app.routers.webhook_router import _prepare_webhook_entry_input
+
+    end = 1_784_067_300
+    bot = MagicMock(
+        account_id=10,
+        id=41,
+        user_id=7,
+        strategy_config={},
+        strategy_type="indicator_based",
+    )
+    exchange = MagicMock(supports_stable_order_identity=True)
+    exchange.get_candles = AsyncMock(return_value=[
+        {"start": end - 300},
+        {"start": end},
+    ])
+    request = SimpleNamespace(
+        app=SimpleNamespace(
+            state=SimpleNamespace(
+                market_stream_entry_authorizer=FinalEntryAuthorizer(AsyncMock()),
+            ),
+        ),
+    )
+
+    with patch("time.time", return_value=end):
+        _candles, session = await _prepare_webhook_entry_input(
+            request,
+            exchange,
+            bot,
+            "BTC-USD",
+            "buy",
+        )
+
+    assert session.request.decision.candle_start == end - 300
+
+
 async def test_duplicate_webhook_token_across_accounts_fails_closed(webhook_setup, db_session):
     from app.routers.webhook_router import tradingview_webhook, TradingViewAlert, _rate_limit_store
 

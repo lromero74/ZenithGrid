@@ -577,7 +577,7 @@ same-user/different-account, and different-user routes retain full REST ownershi
 coverage passed across ownership, monitoring, evaluator, pair processing, bull-flag fallback, telemetry,
 webhooks, and route replacement. The AI batch path also now reuses the authoritative exact-account open-
 position loader, closing an unscoped `bot_id` reload that could contaminate budget and capacity across
-accounts. The repository-wide backend validation completed with 9,080 passing tests and 60 skips, full
+accounts. The repository-wide backend validation completed with 9,085 passing tests and 60 skips, full
 Python lint, a current symbol registry, and clean tenant-isolation and regression audits. Operational
 kill-switch rehearsal remains open, so Phase 7 is not complete.
 
@@ -625,11 +625,56 @@ million messages, zero reconnects, sequence gaps, or parse failures, and no acti
 history warming had improved to 990 of 2,101 series. The unchanged `v3.37.0` process had nevertheless
 logged 20 terminal acknowledgement timeouts across seven separate minute boundaries since 09:39 UTC,
 and its durable journal had grown to 217 records while aggregate health still reported zero failures.
-This recurring load evidence confirms the correction is release-blocking rather than a one-off log
-artifact. Draft pull request `#18` tracks the clean, mergeable feature branch and its validation evidence;
-it has no configured remote checks and remains intentionally unapproved. Do not credit a production
-acceptance window or enable the paper candidate until the reviewed branch is explicitly approved, merged,
-tagged, deployed, and restarted with the new counters visible.
+This recurring load evidence confirmed the correction was release-blocking rather than a one-off log
+artifact. Pull request `#18` was reviewed and merged as `bdbe8a37`, tagged `v3.38.0`, and deployed to
+Lightsail at 10:36 UTC through the canonical backend ship path. The release used pre-deploy PostgreSQL
+backup `/home/ubuntu/backups/zenithgrid-pre-v3.38.0-20260717T103554Z.dump` (SHA-256
+`6f75576c174759236eb2323596b810daaaf28bbee7ce0aa629eb4e046374bf21`) and the migration runner's
+second backup; no migration was required. The merged feature branch was deleted locally and remotely.
+
+**`v3.38.0` post-deploy generation (2026-07-17 10:43 UTC):** the combined production service held the
+renewing `zenith:trading-leader` lease with `NRestarts=0`, reported the exact release tag, and retained
+307/307 subscriptions. Across the first five observed one-minute close boundaries, received messages
+rose from 30,528 to 67,152 and completed shadow evaluations rose from 1,154 to 4,274. One sample caught
+148 live scheduler items during a close-boundary burst; the next sample had drained live, durable, and
+terminal-recovery pending work to zero. All five retained zero reconnects, sequence gaps, parse failures,
+evaluation failures, timeouts, overflows, or terminal acknowledgement failures. The scheduler's
+process-lifetime peak was 698 of the fixed 5,000 pending-work ceiling (13.96%). Route occupancy was 4,351
+of the separate 5,000-route ceiling (87.02%), so the existing capacity alert remains valid; neither ceiling
+nor the shared 20-request/minute and repair-owner 10-request/minute Coinbase REST budgets were changed.
+The pre-release durable journal backlog was absent after restart and neither durable nor recovery work grew
+during the sampled boundaries; the duplicate-evaluation guarantee remains covered by the committed-state
+replay regressions.
+
+This is a new fail-closed evidence generation, not Phase 3 acceptance. Required history warming moved from
+1,774 to 1,765 series during those samples, so the evidence clock correctly remained at zero closes and
+zero parity comparisons. Pre-existing bounded checkpoint timeouts and sparse repair retries remained
+visible; closed candles stay available in memory, repairs back off, and no active repair-SLA breach was
+recorded. The automated acceptance checker remains false until history, volume, breadth, parity, recovery,
+and resource gates all pass. Do not enable the paper candidate from this early observation.
+
+**REST candle-identity correction (2026-07-17):** the post-deploy log audit found 66 REST pair-processing
+failures on `v3.38.0` with `execution decision candle start is invalid`, plus 1,284 identical failures before
+the release on `v3.37.0`. The affected cycles included `RSI OVERSOLD (USD)`, `RSI RUNNING (USD)`, and
+`MACD (USD)`, so this was a pre-existing opportunity-miss defect rather than a streaming execution failure.
+The REST synthetic-timeframe cache grouped base candles by list position instead of exchange bucket; a
+history beginning one or two minutes into a three-minute bucket therefore produced an invalid decision
+start. Coinbase can also include a currently forming native candle, which the strict close-event identity
+correctly rejected but REST polling had not removed. The patch aligns native request ends, discards Coinbase's
+inclusive forming boundary, and uses the existing time-bucket-aware aggregate helper with partial groups
+excluded. Synthetic requests obtain at most `factor - 1` extra base rows within the same API call and retain
+the largest truthful closed lookback supported by Coinbase's 300-base-candle response limit (`3m=99`,
+`10m=149`, and `4h=74`). Requirement discovery and cache metadata share those derived limits, so a larger
+configured warmup never treats a deficient response as complete or repeatedly refetches it. REST polling
+and direct buy webhooks defensively select the newest
+aligned, fully closed candle for deterministic order identity, while stream close events remain strict.
+Configured conditions, exact-account identity, fair slicing, and Coinbase request counts remain unchanged;
+REST analysis and comparison now use the same closed inputs as stream evaluation. The focused monitor,
+webhook, fence, requirements, and gap-repair suites pass 148 tests. The `v3.38.0` observation above is diagnostic only; production
+acceptance must restart after this correction is tagged and deployed as `v3.38.1`.
+The finalized repository-wide validation passes 9,093 backend tests with 60 skips, full Python lint,
+TypeScript type checking, symbol-registry verification, architecture JSON validation, and the clean
+328-test regression audit.
 
 **Sparse-history acceptance correction (2026-07-15):** a live read-only inspection found the
 acceptance generation resetting every health publication because 690 required histories remained
@@ -653,9 +698,11 @@ the spare 100-minute region. Exact page multiples predeclare and permit the addi
 seeds, empty responses, and malformed data fail closed. Production remains on `v3.36.5`, so the
 acceptance window must restart after this correction is tagged and deployed.
 
-REST comparison now uses the same strict fastest-closed-candle constructor that future REST and stream
-execution will use for `ExecutionDecision`. Missing, unsupported, misaligned, or still-open candle series
-fail closed, and identical exact-account stream work coordinates produce the same stable exchange UUID.
+REST comparison and stream execution use the same fastest-closed-candle constructor for
+`ExecutionDecision`. Stream close events retain strict latest-candle validation; REST polling may carry a
+trailing forming candle and explicitly walks backward to the newest closed candle. Missing, unsupported,
+misaligned, or entirely open candle series fail closed, and identical exact-account work coordinates
+produce the same stable exchange UUID.
 
 Phase 4 now also has an unwired Redis state foundation for shadow evaluation. It keeps one
 route hash plus one expiry index per exact `account_id`, caps each account at 5,000 routes,
