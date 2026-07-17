@@ -13,6 +13,8 @@ def test_activation_wrapper_is_fail_closed_and_reuses_rollback_topology():
     source = SCRIPT.read_text()
 
     assert "source \"$ROOT_DIR/deployment/rollback-stream-execution.sh\"" in source
+    assert "tracked_checkout_changes" in source
+    assert 'if ! checkout_changes="$(tracked_checkout_changes)"' in source
     assert "--resource-budget-reviewed" in source
     assert "preflight_stream_paper_canary.py" in source
     assert source.count("preflight_stream_paper_canary.py") == 2

@@ -1656,6 +1656,16 @@ regression re-audits found no remaining release blocker. The activation tooling 
 quantitative gate still prevents activation, so these results do not check the paper-canary or real-canary
 rollout boxes.
 
+**v3.38.4 production clean-check correction (2026-07-17):** the dormant v3.38.3 preflight failed
+closed on the incomplete Phase 3 gate without changing `backend/.env`, the backend PID, or its restart count.
+That verification also showed the canonical deployer's untracked `frontend/dist`, `frontend/releases`, and
+release-pointer artifacts would make both root wrappers reject the production checkout before their safety
+checks. The wrappers now retain the exact-tag requirement, reject every tracked or staged change and every
+unexpected untracked path, abort when checkout inspection fails, and allow only the versioned release directory,
+active `dist` symlink, and previous-release pointer. Focused tests cover both
+activation and rollback checks; no
+stream flag or ownership state was changed in production.
+
 ---
 
 ## Rollout and Deployment

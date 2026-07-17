@@ -4,6 +4,19 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ENV_FILE="$ROOT_DIR/backend/.env"
 
+tracked_checkout_changes() {
+    local entry
+    git status --porcelain | while IFS= read -r entry; do
+        case "$entry" in
+            "?? frontend/.previous-frontend-release"|"?? frontend/dist"|"?? frontend/releases/")
+                ;;
+            *)
+                printf '%s\n' "$entry"
+                ;;
+        esac
+    done
+}
+
 select_trading_topology() {
     local combined_active=0
     local trader_active=0
@@ -69,7 +82,12 @@ main() {
 
     cd "$ROOT_DIR"
     git describe --tags --exact-match >/dev/null
-    if [[ -n "$(git status --porcelain)" ]]; then
+    local checkout_changes
+    if ! checkout_changes="$(tracked_checkout_changes)"; then
+        echo "Unable to inspect the production checkout; refusing stream rollback." >&2
+        exit 2
+    fi
+    if [[ -n "$checkout_changes" ]]; then
         echo "Production checkout must be clean before stream rollback." >&2
         exit 2
     fi
