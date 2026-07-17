@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.38.3] - 2026-07-17
+
+### Added
+- **Paper streaming canaries now have a fail-closed activation command.** Before changing production, it requires the complete quantitative shadow gate and explicit resource review, validates one active compatible paper bot with at least 20 currently filtered products and zero open positions for the exact account-and-bot scope, and refuses existing stream ownership. It stops both trader and active split web processes before repeating the same preflight, closing API position/configuration races. After restart it revalidates the paper account and filtered-subscription fingerprint, then verifies every expected route and live lease plus clean renewal/activation counters before restoring split web traffic. Early failures leave configuration untouched; any failure after activation configuration is written invokes the global REST handback.
+
 ## [v3.38.2] - 2026-07-17
 
 ### Added
