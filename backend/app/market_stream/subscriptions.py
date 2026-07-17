@@ -24,6 +24,7 @@ def subscription_fingerprint(subscription: "BotStreamSubscription") -> str:
         "evaluation_requirements": sorted(subscription.evaluation_requirements),
         "requirements": sorted(subscription.requirements),
         "strategy_type": subscription.strategy_type,
+        "new_entry_supported": subscription.new_entry_supported,
     }
     encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False)
     return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
@@ -39,6 +40,7 @@ class BotStreamSubscription:
     open_position_product_ids: tuple[str, ...]
     evaluation_requirements: tuple[tuple[str, str, int], ...] | None = None
     evaluation_enabled: bool = True
+    new_entry_supported: bool = False
 
     def __post_init__(self) -> None:
         identities = (self.bot_id, self.category_user_id, self.account_id)
@@ -48,6 +50,8 @@ class BotStreamSubscription:
             raise ValueError("stream subscription requires positive bot, user, and account scope")
         if not isinstance(self.evaluation_enabled, bool):
             raise ValueError("stream subscription evaluation flag must be boolean")
+        if not isinstance(self.new_entry_supported, bool):
+            raise ValueError("stream subscription new-entry support flag must be boolean")
         if not self.strategy_type or not self.requirements:
             raise ValueError("stream subscription requires a strategy and candle requirements")
         retained_lookbacks = {}

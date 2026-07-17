@@ -824,6 +824,48 @@ class TestProcessBot:
         assert "ETH-BTC" in result
 
     @pytest.mark.asyncio
+    async def test_stream_owned_bot_only_rest_scans_open_position_pairs(self, db_session):
+        """REST retains DCA/exit coverage without fetching stream-owned new-entry pairs."""
+        monitor = MultiBotMonitor(exchange=_make_exchange())
+        bot = _make_bot(
+            strategy_type="indicator_based",
+            product_ids=["ETH-USD", "SOL-USD"],
+            strategy_config={"base_order_conditions": [{"type": "rsi"}]},
+        )
+        position = _make_position(product_id="ETH-USD")
+        mock_result = MagicMock()
+        mock_result.scalars.return_value.all.return_value = [position]
+        db_session.execute = AsyncMock(return_value=mock_result)
+
+        processed_pairs = []
+
+        async def fake_pair(_monitor, _db, _bot, product_id, **_kwargs):
+            processed_pairs.append(product_id)
+            return {"action": "none", "pair": product_id}
+
+        with (
+            patch("app.monitor.bot_runner.rest_owns_new_entries", return_value=False) as ownership,
+            patch("app.monitor.bot_runner.StrategyRegistry.get_strategy", return_value=MagicMock(spec=[])),
+            patch(
+                "app.monitor.scannable_pairs.get_available_trading_products",
+                new_callable=AsyncMock,
+                return_value={"ETH-USD", "SOL-USD"},
+            ),
+            patch("app.monitor.bot_runner._process_bot_pair", side_effect=fake_pair),
+            patch("app.monitor.multi_bot_monitor.asyncio.sleep", new_callable=AsyncMock),
+        ):
+            result = await monitor.process_bot(db_session, bot)
+
+        assert processed_pairs == ["ETH-USD"]
+        assert set(result) == {"ETH-USD"}
+        ownership.assert_called_once()
+        assert ownership.call_args.args[:3] == (bot.account_id, bot.id, bot.user_id)
+        assert ownership.call_args.kwargs == {
+            "strategy_type": "indicator_based",
+            "strategy_config": bot.strategy_config,
+        }
+
+    @pytest.mark.asyncio
     async def test_wide_bot_processes_only_pair_slice_per_cycle(self, db_session):
         """Wide scanner bots yield after a bounded pair slice."""
         monitor = MultiBotMonitor(exchange=_make_exchange())

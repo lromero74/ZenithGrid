@@ -172,3 +172,31 @@ def test_subscription_fingerprint_changes_with_phase_applicable_route_requiremen
 
     assert subscription_fingerprint(entry) != subscription_fingerprint(exit_route)
     assert subscription_fingerprint(entry) != subscription_fingerprint(subscription_only)
+
+
+def test_subscription_fingerprint_changes_when_new_entry_support_changes():
+    unsupported = _subscription(1, 10)
+    supported = BotStreamSubscription(
+        bot_id=unsupported.bot_id,
+        category_user_id=unsupported.category_user_id,
+        account_id=unsupported.account_id,
+        strategy_type=unsupported.strategy_type,
+        requirements=unsupported.requirements,
+        open_position_product_ids=unsupported.open_position_product_ids,
+        new_entry_supported=True,
+    )
+
+    assert subscription_fingerprint(unsupported) != subscription_fingerprint(supported)
+
+
+def test_subscription_rejects_non_boolean_new_entry_support():
+    with pytest.raises(ValueError, match="new-entry support"):
+        BotStreamSubscription(
+            bot_id=1,
+            category_user_id=101,
+            account_id=10,
+            strategy_type="indicator_based",
+            requirements=(("BTC-USD", "ONE_MINUTE", 200),),
+            open_position_product_ids=(),
+            new_entry_supported="yes",
+        )

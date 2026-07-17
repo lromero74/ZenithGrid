@@ -302,6 +302,8 @@ async def _bull_flag_entry_gates(
         bot.id,
         bot.user_id,
         StreamMarketDataConfig.from_settings(settings),
+        strategy_type=bot.strategy_type,
+        strategy_config=bot.strategy_config or {},
     ):
         logger.warning(
             "Bull flag entries are disabled while streaming owns bot %s new entries",

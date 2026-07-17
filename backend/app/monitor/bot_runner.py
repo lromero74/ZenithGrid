@@ -24,6 +24,9 @@ from app.database import async_session_maker
 from app.exchange_clients.base import ExchangeClient
 from app.exchange_clients.paper_trading_client import simulate_slippage_ctx
 from app.models import Bot
+from app.config import settings
+from app.market_stream.config import StreamMarketDataConfig
+from app.market_stream.ownership import rest_owns_new_entries
 from app.services.bot_scan_telemetry import update_bot_scan_telemetry
 from app.monitor.batch_analyzer import process_bot_batch as _process_bot_batch
 from app.monitor.bull_flag_processor import process_bull_flag_bot as _process_bull_flag_bot
@@ -113,6 +116,24 @@ class BotRunnerMixin:
             if _early is not None:
                 await update_bot_scan_telemetry(bot.account_id, bot.id, finished_at=utcnow().isoformat())
                 return _early
+
+            if not rest_owns_new_entries(
+                bot.account_id,
+                bot.id,
+                bot.user_id,
+                StreamMarketDataConfig.from_settings(settings),
+                strategy_type=bot.strategy_type,
+                strategy_config=bot.strategy_config or {},
+            ):
+                before_count = len(trading_pairs)
+                trading_pairs = [pair for pair in trading_pairs if pair in pairs_with_positions]
+                logger.info(
+                    "Streaming owns new entries for bot %s; REST retained %d open-position pair(s)"
+                    " and removed %d new-entry pair(s) before fair slicing",
+                    bot.id,
+                    len(trading_pairs),
+                    before_count - len(trading_pairs),
+                )
 
             eligible_pair_count = len(trading_pairs)
             trading_pairs = _apply_fair_pair_slice(

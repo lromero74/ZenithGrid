@@ -59,6 +59,7 @@ def _work(*, bot_id=41, account_id=10, category_user_id=7, strategy_type="indica
         strategy_type=strategy_type,
         requirements=(("BTC-USD", "ONE_MINUTE", 3),),
         open_position_product_ids=(),
+        new_entry_supported=True,
     )
     return ShadowEvaluationWork(subscription, "ONE_MINUTE", 180, snapshot)
 

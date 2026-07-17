@@ -55,6 +55,8 @@ async def get_indicator_scan_telemetry(
             bot.id,
             bot.user_id,
             StreamMarketDataConfig.from_settings(settings),
+            strategy_type=bot.strategy_type,
+            strategy_config=bot.strategy_config or {},
         )
     stream_telemetry = None
     if bot.account_id is not None and configured_engine is not EvaluationEngine.REST:

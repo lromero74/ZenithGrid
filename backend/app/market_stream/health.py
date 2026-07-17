@@ -92,9 +92,10 @@ class StreamHealthTracker:
             "durable_pending", "durable_accounts", "durable_memory_bytes", "failures",
         }
         allowed = required | {
-            "scheduler_pending", "deferred_pending", "peak_scheduler_pending", "completed", "deduplicated",
+            "scheduler_pending", "terminal_pending", "deferred_pending", "peak_scheduler_pending",
+            "completed", "deduplicated",
             "failed", "timed_out", "overflowed", "stale", "capture_failures",
-            "commit_observer_failures",
+            "commit_observer_failures", "terminal_acknowledgement_failures", "terminal_recovery_pending",
             "decision_comparisons", "decision_matches", "decision_divergences",
             "input_mismatches", "config_mismatches", "prior_mismatches", "position_mismatches",
             "rest_comparison_accepted", "rest_comparison_completed", "rest_comparison_failed",

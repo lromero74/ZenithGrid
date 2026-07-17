@@ -968,6 +968,49 @@ async def test_scheduler_notifies_terminal_work_after_commit_and_deduplicated_re
 
 
 @pytest.mark.asyncio
+async def test_failed_terminal_handoff_retains_only_its_exact_account_capacity():
+    subscriptions = (
+        _subscription(bot_id=1, account_id=10, product_id="BTC-USD", requirements=(("ONE_MINUTE", 1),)),
+        _subscription(bot_id=2, account_id=10, product_id="ETH-USD", requirements=(("ONE_MINUTE", 1),)),
+        _subscription(bot_id=3, account_id=20, product_id="SOL-USD", requirements=(("ONE_MINUTE", 1),)),
+    )
+    index = StreamSubscriptionIndex(subscriptions)
+    pipeline = StreamCandlePipeline(redis=AsyncMock())
+    pipeline.configure_requirements(index.requirements)
+    works = []
+    for subscription in subscriptions:
+        candle = _candle(60, product_id=subscription.requirements[0][0])
+        pipeline.store.append(candle, recorded_at=NOW)
+        snapshot = await _snapshot(
+            pipeline,
+            product_id=candle.product_id,
+            as_of_end=120,
+            requirements={"ONE_MINUTE": 1},
+        )
+        works.append(ShadowEvaluationWork(subscription, "ONE_MINUTE", 60, snapshot))
+    scheduler = _scheduler(
+        index,
+        AsyncMock(),
+        terminal_handler=AsyncMock(side_effect=RuntimeError("redis unavailable")),
+        max_pending=3,
+        max_pending_per_account=1,
+    )
+    await scheduler.start()
+
+    assert scheduler.enqueue_work(works[0]).accepted == 1
+    await scheduler.join()
+    same_account = scheduler.enqueue_work(works[1])
+    other_account = scheduler.enqueue_work(works[2])
+
+    assert same_account.overflowed == 1
+    assert other_account.accepted == 1
+    scheduler.release_terminal_recovery(10)
+    assert scheduler.enqueue_work(works[1]).accepted == 1
+    await scheduler.join()
+    await scheduler.stop()
+
+
+@pytest.mark.asyncio
 async def test_scheduler_leaves_failed_work_unacknowledged_for_durable_replay():
     subscription = _subscription(requirements=(("ONE_MINUTE", 1),))
     index = StreamSubscriptionIndex((subscription,))

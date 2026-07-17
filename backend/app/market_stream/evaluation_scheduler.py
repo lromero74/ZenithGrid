@@ -188,7 +188,9 @@ class ShadowEvaluationScheduler:
         self._deferred_route_starts: dict[tuple[int, int, int, str, str], int] = {}
         self._active_work: dict[int, ShadowEvaluationWork] = {}
         self._pending_by_account: dict[int, int] = {}
+        self._terminal_pending_by_account: dict[int, int] = {}
         self.pending_work = 0
+        self.terminal_pending_work = 0
         self.peak_pending_work = 0
         self.completed_work = 0
         self.deduplicated_work = 0
@@ -197,6 +199,7 @@ class ShadowEvaluationScheduler:
         self.overflowed_work = 0
         self.stale_work = 0
         self.commit_observer_failures = 0
+        self.terminal_acknowledgement_failures = 0
 
     @property
     def subscription_index(self) -> StreamSubscriptionIndex:
@@ -305,8 +308,13 @@ class ShadowEvaluationScheduler:
                 self.overflowed_work += 1
                 deferred.append(work)
                 continue
-            account_pending = self._pending_by_account.get(work.subscription.account_id, 0)
-            if self.pending_work >= self.max_pending or account_pending >= self.max_pending_per_account:
+            account_id = work.subscription.account_id
+            account_pending = self._pending_by_account.get(account_id, 0)
+            terminal_pending = self._terminal_pending_by_account.get(account_id, 0)
+            if (
+                self.pending_work + self.terminal_pending_work >= self.max_pending
+                or account_pending + terminal_pending >= self.max_pending_per_account
+            ):
                 overflowed += 1
                 self.overflowed_work += 1
                 deferred.append(work)
@@ -319,7 +327,7 @@ class ShadowEvaluationScheduler:
             self._claim_tokens[work.work_key] = str(uuid4())
             self.pending_work += 1
             self.peak_pending_work = max(self.peak_pending_work, self.pending_work)
-            self._pending_by_account[work.subscription.account_id] = account_pending + 1
+            self._pending_by_account[account_id] = account_pending + 1
             if deferred_start is not None and work.trigger_start <= deferred_start:
                 self._deferred_route_starts.pop(work.route_key, None)
             accepted += 1
@@ -359,8 +367,18 @@ class ShadowEvaluationScheduler:
                     self._claim_tokens.pop(work.work_key, None)
                     self.pending_work -= 1
                     self._decrement_account(work.subscription.account_id)
+                    if outcome is not None:
+                        self.terminal_pending_work += 1
+                        terminal_pending = self._terminal_pending_by_account.get(work.subscription.account_id, 0)
+                        self._terminal_pending_by_account[work.subscription.account_id] = terminal_pending + 1
                 if outcome is not None:
-                    await self._notify_terminal(work, outcome)
+                    terminal_acknowledged = False
+                    try:
+                        terminal_acknowledged = await self._notify_terminal(work, outcome)
+                    finally:
+                        self.terminal_pending_work -= 1
+                        if terminal_acknowledged:
+                            self._decrement_terminal(work.subscription.account_id)
             finally:
                 queue.task_done()
 
@@ -488,21 +506,28 @@ class ShadowEvaluationScheduler:
         route = ":".join(str(value) for value in work.route_key)
         return zlib.crc32(route.encode("ascii")) % self.worker_count
 
-    async def _notify_terminal(self, work: ShadowEvaluationWork, outcome: str) -> None:
+    async def _notify_terminal(self, work: ShadowEvaluationWork, outcome: str) -> bool:
         if self.terminal_handler is None:
-            return
+            return True
         try:
-            await asyncio.wait_for(
-                self.terminal_handler(work, outcome),
-                timeout=self.redis_timeout_seconds,
-            )
+            await self.terminal_handler(work, outcome)
+            return True
         except Exception as exc:
+            self.terminal_acknowledgement_failures += 1
             logger.warning(
                 "Shadow evaluation terminal acknowledgement failed for route=%s start=%s: %s",
                 work.route_key,
                 work.trigger_start,
                 exc,
             )
+            return False
+
+    def release_terminal_recovery(self, account_id: int) -> None:
+        if not isinstance(account_id, int) or isinstance(account_id, bool) or account_id <= 0:
+            raise ValueError("terminal recovery account must be a positive integer")
+        if self._terminal_pending_by_account.get(account_id, 0) <= 0:
+            raise ValueError("terminal recovery account has no retained capacity")
+        self._decrement_terminal(account_id)
 
     def _decrement_account(self, account_id: int) -> None:
         pending = self._pending_by_account.get(account_id, 0) - 1
@@ -510,3 +535,10 @@ class ShadowEvaluationScheduler:
             self._pending_by_account[account_id] = pending
         else:
             self._pending_by_account.pop(account_id, None)
+
+    def _decrement_terminal(self, account_id: int) -> None:
+        pending = self._terminal_pending_by_account.get(account_id, 0) - 1
+        if pending > 0:
+            self._terminal_pending_by_account[account_id] = pending
+        else:
+            self._terminal_pending_by_account.pop(account_id, None)

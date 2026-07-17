@@ -347,6 +347,7 @@ when work is partial or a decision changes.
   - [x] Stream base-order handler using the existing order executor; DCA/exits remain REST-owned
   - [x] Explicit reconciled stream-to-REST handback; lease loss alone never grants REST ownership
   - [x] Stopped-bot subscription-only canary with zero evaluation and execution routes
+  - [x] Production stopped-bot subscription-only exercise with exact-route isolation and zero execution work
   - [ ] Stopped bot, paper bot, then explicitly approved real canary
 - [x] Phase 6 - UI and operational observability
   - [x] Stream health/admin endpoint, metrics, alerts, per-bot engine/coverage UI
@@ -355,7 +356,8 @@ when work is partial or a decision changes.
   - [x] Per-bot authoritative entry-engine UI with REST-owned DCA/exit disclosure
   - [x] Streaming evaluated-pair coverage, rolling latency, and actionable degraded-reason UI
 - [ ] Phase 7 - REST monitor reduction
-  - [ ] Remove stream-owned new-entry pairs from normal REST slices
+  - [x] Remove stream-owned new-entry pairs from normal REST slices
+  - [x] Preserve open-position DCA/exits and unsupported/live-spread/external-indicator REST fallback
   - [ ] Preserve REST repair/fallback and rehearse global rollback
 
 **Handoff status (2026-07-14):** Phases 0-2 shipped in `v3.35.0`; Phase 3 code is
@@ -462,7 +464,9 @@ renew synchronously at the actual market/limit submit boundary, retain ambiguous
 after durable trade or pending-order booking inside the cancellation-safe finalize span. Exact-account/bot
 ledger replay prevents Coinbase and paper retries, including bull-flag retries, from booking the same order
 twice. Pre-submit cancellation fails any already-committed empty position before releasing the attempt.
-Unsupported exchanges, DCA, exits, and current REST scan breadth remain unchanged. A real PaperTradingClient
+Unsupported exchanges, DCA, and exits remain unchanged. At this historical Phase 5 stage, REST scan breadth
+also remained unchanged; the Phase 7 release later removes only compatible stream-owned new-entry pairs
+before fair slicing while retaining every open-position pair for REST DCA and exits. A real PaperTradingClient
 plus real Redis integration test covers the first-canary execution lifecycle. An exact-canary runtime controller turns each subscription's fastest product route into
 a durable stream owner and publishes an in-memory execution fence only after its matching live lease is
 acquired. It renews each route independently, removes authorization immediately on missing, busy, malformed,
@@ -552,6 +556,80 @@ position is never downgraded to subscription-only; its existing-position evaluat
 active. `STREAM_CANARY_ROUTES=account_id:bot_id:category_user_id` remains the distinct execution
 authority. This closes the code path for canary progression step 1 but does not mark the operational
 stopped-bot exercise complete, enable a paper bot, or authorize real execution.
+
+**Stopped-canary production exercise (2026-07-17):** on tagged production `v3.37.0`, stopped
+real-account bot `64` was temporarily and exactly allowlisted through `STREAM_CANARY_BOT_IDS` while
+stream execution remained disabled. The authoritative loader retained 360 public candle requirements,
+created zero evaluation requirements and zero open-position routes, and the health snapshot retained
+full subscription coverage with no execution route. Removing the allowlist and restarting restored the
+original environment. This proves the stopped subscription-only step; it does not authorize the paper
+route, a real execution route, or credit any acceptance evidence gathered across either restart.
+
+**REST monitor reduction implementation (2026-07-17):** the Phase 7 code now removes compatible,
+exact-route stream-owned new-entry products before REST fair slicing and candle analysis. Exact-account
+open-position products remain in the REST pass for frozen-config DCA and exits. One authoritative
+compatibility helper keeps unsupported strategies, live-spread conditions, and AI/fear-greed external
+indicators on REST, and the same decision drives execution fencing, buy-webhook fencing, shadow
+suppression, subscription fingerprints, durable route activation/handback, and Indicator Logs ownership
+labels. New-entry ownership always uses current bot config while frozen position config remains
+authoritative only for DCA/exit analysis. Execution-disabled, shadow, non-allowlisted,
+same-user/different-account, and different-user routes retain full REST ownership. Unit/integration
+coverage passed across ownership, monitoring, evaluator, pair processing, bull-flag fallback, telemetry,
+webhooks, and route replacement. The AI batch path also now reuses the authoritative exact-account open-
+position loader, closing an unscoped `bot_id` reload that could contaminate budget and capacity across
+accounts. The repository-wide backend validation completed with 9,080 passing tests and 60 skips, full
+Python lint, a current symbol registry, and clean tenant-isolation and regression audits. Operational
+kill-switch rehearsal remains open, so Phase 7 is not complete.
+
+**Current production acceptance observation (2026-07-17 09:10 UTC):** tagged production `v3.37.0`
+reported 307/307 confirmed subscriptions across six connected shards, 1.65 million messages, zero
+reconnects, sequence gaps, parse failures, evaluator failures, timeouts, or overflow, and 108,035
+completed shadow evaluations. History repair reduced the warming cohort from approximately 1,414 after
+the 06:04 UTC restart to 1,085 of 2,101 required series without an active repair-SLA breach. Because
+history is not 100% ready, the schema-v3 evidence generation correctly remains at zero trade-bearing
+closes and zero parity comparisons and resets rather than crediting incomplete input. Repeated bounded
+sparse-series repair failures remain visible in service logs and fail closed. Keep the shared
+20-request/minute Coinbase ceiling and 10-request/minute repair allocation unchanged; no paper or real
+canary is authorized by this observation.
+
+At 09:31 UTC the same uninterrupted process had advanced to 1.84 million messages and 121,190 completed
+shadow evaluations while the warming cohort fell further to 1,052. All 307 subscriptions and six shards
+remained confirmed, scheduler pending returned to zero after the boundary burst, and reconnect, gap,
+parse, evaluator-failure, timeout, overflow, and active repair-SLA-breach counters remained zero. This is
+progress evidence only; history readiness and the acceptance generation remain open.
+
+**Terminal-journal recovery correction (2026-07-17):** a 09:39 UTC production inspection found four
+committed shadow routes whose bounded terminal acknowledgement timed out while the coordinator lock was
+busy. Their exact-account Redis journal records remained durable, so a restart would replay them and the
+committed state fence prevented duplicate strategy or order execution, but the records were absent from
+the in-memory deferred set and health still reported zero evaluator failures. The scheduler had applied
+its short Redis-operation deadline to the entire terminal callback, including legitimate coordinator-lock
+waits during minute-boundary capture. Terminal work now retains bounded global and exact-account capacity
+while waiting for that lock, and the timeout is applied only to the actual Redis journal acknowledgement.
+Genuine Redis failures enter a bounded recovery queue; the next close drains it under the coordination
+lock, deduplicates the committed result, and clears the journal without waiting for restart.
+The scheduler also publishes a tenant-free terminal acknowledgement failure count through aggregate
+health and includes it in the existing failure alert. Terminal handoff retains both global and exact-
+account capacity until the coordinator owns and drains the recovery record, preventing concurrent
+captures from exceeding either ceiling while leaving unrelated accounts schedulable. Regressions
+prove a lock wait longer than the Redis deadline completes without a failure, a hung Redis acknowledgement
+still times out and replays safely, and capacity transfer preserves global bounds and exact-account
+fairness. Shutdown while terminal work waits on the lock also restores the committed journal record after
+restart without a second strategy evaluation. All 815 market-stream tests pass. This
+correction adds no Coinbase request and changes no REST or repair budget. Production `v3.37.0` does not
+contain it, so existing acceptance evidence cannot authorize a paper canary until a tagged correction is
+deployed and a clean post-restart evidence generation is collected.
+
+At 10:09 UTC production remained healthy at the socket layer with 307/307 subscriptions, 2.19
+million messages, zero reconnects, sequence gaps, or parse failures, and no active repair-SLA breach;
+history warming had improved to 990 of 2,101 series. The unchanged `v3.37.0` process had nevertheless
+logged 20 terminal acknowledgement timeouts across seven separate minute boundaries since 09:39 UTC,
+and its durable journal had grown to 217 records while aggregate health still reported zero failures.
+This recurring load evidence confirms the correction is release-blocking rather than a one-off log
+artifact. Draft pull request `#18` tracks the clean, mergeable feature branch and its validation evidence;
+it has no configured remote checks and remains intentionally unapproved. Do not credit a production
+acceptance window or enable the paper candidate until the reviewed branch is explicitly approved, merged,
+tagged, deployed, and restarted with the new counters visible.
 
 **Sparse-history acceptance correction (2026-07-15):** a live read-only inspection found the
 acceptance generation resetting every health publication because 690 required histories remained
@@ -1194,6 +1272,18 @@ Canary progression:
 5. progressively larger product universes;
 6. all compatible Coinbase bots.
 
+The paper-bot canary gate is quantitative rather than time-based. One exact paper route
+must produce at least 1,000 completed eligible pair evaluations across at least 20 distinct
+fastest-timeframe closes, with 100% terminal coverage, zero evaluation/execution failures,
+and no unexplained ownership, input, prior-state, position, or configuration mismatch. At
+least one condition-matching base-order decision must traverse the real paper executor and
+book exactly one paper position/order; replay of that same candle must book nothing else.
+Evidence must also include at least one completed close before and after each controlled
+service restart, WebSocket disconnect/reconnect, and execution kill-switch handback/restore.
+The route must return to REST ownership before the paper gate is credited. These thresholds
+fit within the existing bounded 60-pass exact-bot telemetry window for the selected 24-pair
+paper candidate and do not require increasing Coinbase REST budgets.
+
 Bots created during development remain stopped.
 
 ### Phase 6 - UI and operational observability
@@ -1399,7 +1489,7 @@ Before enabling `evaluation_engine=stream` for a real bot:
 - [ ] At least 100,000 audited trade-bearing closes across at least six continuous production hours.
 - [ ] At least 95% of eligible 1m products contribute three or more audited closes.
 - [ ] 100% intended online product subscriptions confirmed.
-- [ ] Heartbeat/reconnect/gap metrics visible and alertable.
+- [x] Heartbeat/reconnect/gap metrics visible and alertable.
 - [ ] >= 99.9% eligible 1m candle-close availability.
 - [ ] 100% intended stream-routed history requirements warmed before evidence collection.
 - [ ] >= 99.9% candle-close publish latency <= 2 seconds.
@@ -1410,12 +1500,33 @@ Before enabling `evaluation_engine=stream` for a real bot:
 - [ ] No unresolved gap older than repair SLA.
 - [ ] At least one bounded gap recovery, continuity-preserving restart, and successful reconnect recovery observed.
 - [ ] Shadow strategy decisions meet the quantified paired-comparison gate on identical context.
-- [ ] Duplicate-event/reconnect tests produce no duplicate decision ownership.
-- [ ] Split-process topology test proves only trader evaluates and web can read health.
+- [x] Duplicate-event/reconnect tests produce no duplicate decision ownership.
+- [x] Split-process topology test proves only trader evaluates and web can read health.
 - [x] Same-user second-account, shared-manager RBAC, and different-user isolation tests pass.
 - [ ] Paper canary reaches the defined decision sample volume and exercises restart/disconnect/kill-switch cases.
 - [ ] Real canary has explicit user approval and conservative order limits.
 - [ ] Rollback/kill switch is rehearsed before real execution.
+
+**Independent acceptance evidence (2026-07-17):** a focused 14-test suite proved global
+trade-ID deduplication, disconnect-boundary quarantine, exact-account scheduler replay
+deduplication, concurrent comparison finalization, ambiguous-submit stable-identity replay,
+web-role evaluator exclusion, process-role health verification, split-role dual probes,
+authenticated Redis-backed web health reads, and reversible split deployment wiring. The
+repository-wide 9,080-test run also passed. These close only the duplicate/reconnect-test and
+split-topology structural gates; they do not substitute for the live production recovery,
+latency, parity, or paper-canary evidence gates.
+
+The same production health publication exposes fresh heartbeat/message timestamps, per-shard
+connection and reconnect counts, sequence-gap counts, per-series repair state, and bounded
+machine-readable alerts through the superuser endpoint; this closes the metrics-visibility
+gate without crediting the still-incomplete production evidence window.
+
+**Paper candidate preflight (2026-07-17):** the exact production route
+`account_id=9, bot_id=57, category_user_id=7` remains an active 24-product paper bot named
+`RSI RUNNING (BTC) (Paper)` with zero exact-account open positions. Its current indicator-based
+configuration uses only local RSI/BB-percent candle inputs and passes the authoritative stream
+new-entry compatibility policy. It remains REST-owned and was not modified or canary-enabled;
+this read-only preflight identifies the candidate but provides no paper-canary credit.
 
 ---
 
