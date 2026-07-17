@@ -47,8 +47,45 @@ def test_stream_execution_rollback_preserves_environment_before_mutation():
 
     assert backup_index < stop_index
     assert 'git describe --tags --exact-match' in source
-    assert 'git status --porcelain' in source
+    assert 'tracked_checkout_changes' in source
+    assert '?? frontend/.previous-frontend-release' in source
+    assert '?? frontend/dist' in source
+    assert '?? frontend/releases/' in source
     assert 'fedora.local' in source
+
+
+def test_checkout_check_allows_only_canonical_frontend_artifacts():
+    command = f'''
+source "{SCRIPT}"
+git() {{
+    printf '%s\n' \
+        '?? frontend/.previous-frontend-release' \
+        '?? frontend/dist' \
+        '?? frontend/releases/' \
+        '?? unexpected.txt' \
+        ' M tracked.txt' \
+        'M  staged.txt'
+}}
+tracked_checkout_changes
+'''
+
+    result = subprocess.run(("bash", "-c", command), capture_output=True, text=True, check=False)
+
+    assert result.returncode == 0
+    assert result.stdout.splitlines() == ["?? unexpected.txt", " M tracked.txt", "M  staged.txt"]
+
+
+def test_checkout_check_propagates_git_status_failure():
+    command = f'''
+source "{SCRIPT}"
+git() {{ return 3; }}
+tracked_checkout_changes
+'''
+
+    result = subprocess.run(("bash", "-c", command), capture_output=True, text=True, check=False)
+
+    assert result.returncode == 3
+    assert 'if ! checkout_changes="$(tracked_checkout_changes)"' in SCRIPT.read_text()
 
 
 @pytest.mark.parametrize(

@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.38.4] - 2026-07-17
+
+### Fixed
+- **Stream activation and rollback commands now accept canonical production frontend artifacts.** Exact-tag, tracked-file, unexpected-untracked-file, and checkout-inspection safety checks remain enforced, while the versioned release directory, active `dist` symlink, and previous-release pointer created by the deployment script no longer make the operator commands unusable.
+
 ## [v3.38.3] - 2026-07-17
 
 ### Added
