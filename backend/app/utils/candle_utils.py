@@ -44,6 +44,12 @@ SYNTHETIC_TIMEFRAMES = {
     "ONE_MONTH": ("ONE_DAY", 30),
 }
 
+MAX_COINBASE_CANDLES_PER_REQUEST = 300
+SYNTHETIC_LOOKBACK_LIMITS = {
+    timeframe: (MAX_COINBASE_CANDLES_PER_REQUEST - aggregation_factor + 1) // aggregation_factor
+    for timeframe, (_base_timeframe, aggregation_factor) in SYNTHETIC_TIMEFRAMES.items()
+}
+
 
 def timeframe_to_seconds(timeframe: str) -> int:
     """Convert timeframe string to seconds.

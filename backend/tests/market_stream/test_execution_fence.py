@@ -134,6 +134,38 @@ def test_execution_decision_from_candles_uses_fastest_latest_closed_series():
     )
 
 
+def test_execution_decision_from_candles_can_ignore_rest_trailing_open_candle():
+    decision = execution_decision_from_candles(
+        account_id=10,
+        bot_id=41,
+        category_user_id=7,
+        product_id="BTC-USD",
+        candles_by_timeframe={
+            "ONE_MINUTE": [
+                {"start": 1_784_067_000},
+                {"start": 1_784_067_060},
+            ],
+        },
+        as_of_timestamp=1_784_067_090,
+        allow_trailing_open=True,
+    )
+
+    assert decision.candle_start == 1_784_067_000
+
+
+def test_execution_decision_from_candles_rest_mode_fails_when_no_candle_is_closed():
+    with pytest.raises(ValueError, match="no closed candle"):
+        execution_decision_from_candles(
+            account_id=10,
+            bot_id=41,
+            category_user_id=7,
+            product_id="BTC-USD",
+            candles_by_timeframe={"ONE_MINUTE": [{"start": 1_784_067_060}]},
+            as_of_timestamp=1_784_067_090,
+            allow_trailing_open=True,
+        )
+
+
 @pytest.mark.parametrize(
     "candles_by_timeframe",
     [

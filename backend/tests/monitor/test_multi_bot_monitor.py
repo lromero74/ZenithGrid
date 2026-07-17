@@ -390,7 +390,7 @@ class TestCandleWarmup:
 
         assert len(requests) == 14
         assert requests[("ETH-BTC", "ONE_MINUTE")] == 300
-        assert requests[("ETH-BTC", "FOUR_HOUR")] == 100
+        assert requests[("ETH-BTC", "FOUR_HOUR")] == 74
         assert requests[("SOL-BTC", "TEN_MINUTE")] == 100
 
     @pytest.mark.asyncio
@@ -682,6 +682,95 @@ class TestGetCandlesCached:
             result = await MultiBotMonitor.get_candles_cached(monitor, "ETH-BTC", "THREE_MINUTE", 100)
 
         assert result == aggregated
+
+    @pytest.mark.asyncio
+    async def test_synthetic_timeframe_aligns_groups_to_exchange_boundaries(self):
+        exchange = _make_exchange()
+        monitor = MultiBotMonitor(exchange=exchange)
+        base_candles = [
+            {
+                "start": start,
+                "open": 1,
+                "high": 1,
+                "low": 1,
+                "close": 1,
+                "volume": 1,
+            }
+            for start in range(60, 600, 60)
+        ]
+
+        with (
+            patch.object(
+                monitor,
+                "get_candles_cached",
+                new_callable=AsyncMock,
+                return_value=base_candles,
+            ) as base_fetch,
+            patch("app.monitor.candle_cache.fill_candle_gaps", return_value=base_candles),
+        ):
+            result = await MultiBotMonitor.get_candles_cached(
+                monitor,
+                "ETH-BTC",
+                "THREE_MINUTE",
+                2,
+            )
+
+        assert len(result) == 2
+        assert all(int(candle["start"]) % 180 == 0 for candle in result)
+        assert all(candle.get("_partial") is not True for candle in result)
+        base_fetch.assert_awaited_once_with("ETH-BTC", "ONE_MINUTE", 8)
+
+    @pytest.mark.asyncio
+    async def test_synthetic_timeframe_caps_and_caches_single_request_capacity(self):
+        exchange = _make_exchange()
+        monitor = MultiBotMonitor(exchange=exchange)
+        exchange.get_candles = AsyncMock(return_value=[
+            {
+                "start": start,
+                "open": 1,
+                "high": 1,
+                "low": 1,
+                "close": 1,
+                "volume": 1,
+            }
+            for start in range(60, 18_000, 60)
+        ])
+
+        with patch("app.monitor.candle_cache.time.time", return_value=18_000):
+            first = await monitor.get_candles_cached("ETH-BTC", "THREE_MINUTE", 200)
+            second = await monitor.get_candles_cached("ETH-BTC", "THREE_MINUTE", 200)
+
+        assert len(first) == 99
+        assert second == first
+        assert monitor._candle_cache["ETH-BTC:THREE_MINUTE"][2] == 99
+        exchange.get_candles.assert_awaited_once_with(
+            product_id="ETH-BTC",
+            start=60,
+            end=18_000,
+            granularity="ONE_MINUTE",
+        )
+
+    @pytest.mark.asyncio
+    async def test_native_timeframe_discards_inclusive_forming_boundary(self):
+        exchange = _make_exchange()
+        monitor = MultiBotMonitor(exchange=exchange)
+        exchange.get_candles = AsyncMock(return_value=[
+            {"start": 120, "open": 1, "high": 1, "low": 1, "close": 1, "volume": 1},
+            {"start": 180, "open": 2, "high": 2, "low": 2, "close": 2, "volume": 1},
+        ])
+
+        with patch("app.monitor.candle_cache.time.time", return_value=210):
+            result = await monitor.get_candles_cached("ETH-BTC", "ONE_MINUTE", 1)
+
+        assert result == [
+            {"start": 120, "open": 1, "high": 1, "low": 1, "close": 1, "volume": 1},
+        ]
+        exchange.get_candles.assert_awaited_once_with(
+            product_id="ETH-BTC",
+            start=120,
+            end=180,
+            granularity="ONE_MINUTE",
+        )
 
     @pytest.mark.asyncio
     async def test_returns_empty_on_exchange_error(self):

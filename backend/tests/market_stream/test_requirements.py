@@ -648,7 +648,7 @@ async def test_loader_uses_only_exact_account_frozen_position_requirements(db_se
     assert subscription.open_position_product_ids == ("ETH-USD",)
     assert subscription.requirements == (
         ("BTC-USD", "ONE_MINUTE", 200),
-        ("ETH-USD", "FOUR_HOUR", 100),
+        ("ETH-USD", "FOUR_HOUR", 74),
     )
 
     redis = AsyncMock()
@@ -725,11 +725,11 @@ async def test_active_open_pair_unions_current_entry_and_frozen_requirements(db_
 
     subscription = (await loader.load_subscription_index({"BTC-USD"})).subscription_for_bot(bot.id)
 
-    expected = [("BTC-USD", "FOUR_HOUR", 100)]
+    expected = [("BTC-USD", "FOUR_HOUR", 74)]
     if active:
         expected.append(("BTC-USD", "ONE_MINUTE", 200))
     assert subscription.requirements == tuple(expected)
-    expected_evaluation = [("BTC-USD", "FOUR_HOUR", 100)]
+    expected_evaluation = [("BTC-USD", "FOUR_HOUR", 74)]
     if active:
         expected_evaluation.append(("BTC-USD", "ONE_MINUTE", 200))
     assert subscription.evaluation_requirements == tuple(expected_evaluation)

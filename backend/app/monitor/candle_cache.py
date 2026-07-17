@@ -14,6 +14,8 @@ from typing import Any, Dict, List, Optional
 
 from app.constants import CANDLE_CACHE_DEFAULT_TTL, CANDLE_CACHE_TTL, EMPTY_CANDLE_CACHE_TTL
 from app.utils.candle_utils import (
+    MAX_COINBASE_CANDLES_PER_REQUEST,
+    SYNTHETIC_LOOKBACK_LIMITS,
     SYNTHETIC_TIMEFRAMES,
     aggregate_candles,
     fill_candle_gaps,
@@ -45,6 +47,10 @@ class CandleCacheMixin:
         This dramatically reduces API calls since candles don't change until the next
         candle closes.
         """
+        lookback_candles = min(
+            lookback_candles,
+            SYNTHETIC_LOOKBACK_LIMITS.get(granularity, lookback_candles),
+        )
         # Candle data is public (same for all users/accounts). Use one canonical
         # cache entry per product/timeframe so the freshest candle history can
         # serve multiple lookback sizes without duplicating exchange calls.
@@ -134,7 +140,10 @@ class CandleCacheMixin:
 
                 # Need N x base candles to create the requested number of synthetic candles
                 # Coinbase API limit is 300 candles max per request, so we cap accordingly
-                base_candles_needed = min(lookback_candles * aggregation_factor, 300)
+                base_candles_needed = min(
+                    lookback_candles * aggregation_factor + aggregation_factor - 1,
+                    MAX_COINBASE_CANDLES_PER_REQUEST,
+                )
                 base_candles = await self.get_candles_cached(
                     product_id, base_timeframe, base_candles_needed
                 )
@@ -146,7 +155,12 @@ class CandleCacheMixin:
                     base_candles = fill_candle_gaps(base_candles, base_interval_seconds, base_candles_needed)
                     filled_count = len(base_candles)
 
-                    candles = aggregate_candles(base_candles, aggregation_factor)
+                    candles = aggregate_candles(
+                        base_candles,
+                        aggregation_factor,
+                        base_interval_seconds=base_interval_seconds,
+                        include_partial=False,
+                    )[-lookback_candles:]
                     if filled_count > original_count:
                         logger.info(
                             f"  📊 Gap-filled {product_id}: {original_count}→{filled_count} {base_timeframe}, "
@@ -169,7 +183,7 @@ class CandleCacheMixin:
 
             # Calculate time range based on granularity
             granularity_seconds = timeframe_to_seconds(granularity)
-            end_time = int(time.time())
+            end_time = (int(time.time()) // granularity_seconds) * granularity_seconds
             start_time = end_time - (lookback_candles * granularity_seconds)
 
             candles = await self.exchange.get_candles(
@@ -177,6 +191,13 @@ class CandleCacheMixin:
             )
 
             # All exchange adapters now return candles oldest-first (chronological)
+            if candles:
+                candles = [
+                    candle
+                    for candle in candles
+                    if candle.get("start", candle.get("time")) is None
+                    or int(candle.get("start", candle.get("time"))) < end_time
+                ]
 
             # Gap-fill sparse candles (BTC pairs often have low volume)
             # This ensures indicators have continuous data like charting platforms

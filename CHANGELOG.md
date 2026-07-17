@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.38.1] - 2026-07-17
+
+### Fixed
+- **REST indicator bots no longer abandon otherwise valid pair evaluations when candle histories include synthetic or still-forming intervals.** Native and synthetic monitor histories now contain exchange-aligned closed candles, and REST order identity uses the newest fully closed candle. Synthetic lookbacks are truthfully capped to the largest history available in one Coinbase request instead of caching a shorter response as complete. Configured indicator conditions, strict streaming close-event validation, and Coinbase request counts are unchanged.
+
 ## [v3.38.0] - 2026-07-17
 
 ### Changed
