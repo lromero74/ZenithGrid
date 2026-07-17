@@ -971,7 +971,7 @@
       },
       {
         "name": "botsApi",
-        "purpose": "Bot CRUD, strategies, logs, decisions, scanners, indicators, bulk ops; getAll(projectionTimeframe?, accountId?) supports account-scoped bot lists for account-specific views. Unreleased: exports BotScanTelemetry and getScanTelemetry(id), which reads /bots/{id}/indicator-logs/scan-telemetry for latest-pass coverage."
+        "purpose": "Bot CRUD, strategies, logs, decisions, scanners, indicators, bulk ops; getAll(projectionTimeframe?, accountId?) supports account-scoped bot lists for account-specific views. v3.37.0 exports BotScanTelemetry and getScanTelemetry(id), which reads /bots/{id}/indicator-logs/scan-telemetry for latest-pass coverage."
       },
       {
         "name": "templatesApi",

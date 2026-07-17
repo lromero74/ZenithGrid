@@ -268,6 +268,8 @@ async def tradingview_webhook(
             bot.id,
             bot.user_id,
             StreamMarketDataConfig.from_settings(settings),
+            strategy_type=bot.strategy_type,
+            strategy_config=bot.strategy_config or {},
         )
         if evaluation_engine is EvaluationEngine.STREAM:
             return WebhookResponse(

@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.38.0] - 2026-07-17
+
+### Changed
+- **Stream-owned canaries no longer consume normal REST new-entry scan breadth.** Compatible exact-route canaries remove new-entry products before REST fair slicing while retaining every open-position product for DCA and exits. Unsupported strategies, live-spread conditions, external AI/fear-greed indicators, shadow mode, the execution kill switch, and non-allowlisted accounts keep full REST ownership.
+
+### Fixed
+- **Minute-boundary coordinator contention no longer masquerades as a Redis acknowledgement timeout.** Terminal workers retain bounded global and exact-account capacity while waiting for the coordinator lock; only the actual Redis journal operation uses the short Redis deadline. Genuine Redis failures enter bounded exact-account recovery and replay committed bookkeeping without rerunning strategy logic, while aggregate health counts and alerts on the failure.
+- **Stream entry ownership now stays consistent across monitors, webhooks, UI, subscriptions, and durable route fences.** Current bot configuration is the single new-entry compatibility input, unsupported configuration changes fingerprint the subscription and explicitly hand ownership back to REST, and missing compatibility metadata fails closed to REST instead of activating a stream fence.
+- **AI batch position budgets now remain isolated to the bot's exact account.** Batch analysis reuses the authoritative account-scoped open-position loader, preventing same-user second accounts or different users from affecting capacity, deployed budget, pair selection, or execution.
+
 ## [v3.37.0] - 2026-07-16
 
 ### Added

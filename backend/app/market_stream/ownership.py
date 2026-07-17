@@ -3,6 +3,11 @@
 from enum import Enum
 
 from app.market_stream.config import StreamMarketDataConfig
+from app.strategies.indicator_based_helpers import needs_aggregate_indicators
+from app.trading_engine.execution_mode import strategy_needs_live_spread
+
+
+SUPPORTED_STREAM_ENTRY_STRATEGIES = frozenset({"conditional_dca", "indicator_based"})
 
 
 class EvaluationEngine(str, Enum):
@@ -11,11 +16,36 @@ class EvaluationEngine(str, Enum):
     STREAM = "stream"
 
 
+def stream_new_entry_unsupported_reason(strategy_type: str, strategy_config: dict | None) -> str | None:
+    """Return why a strategy cannot safely transfer new-entry ownership to the stream evaluator."""
+    if strategy_type not in SUPPORTED_STREAM_ENTRY_STRATEGIES:
+        return "strategy is not supported by stream evaluation"
+    config = strategy_config or {}
+    if strategy_needs_live_spread(strategy_type, config):
+        return "live spread is unavailable in stream evaluation"
+    needs = needs_aggregate_indicators(
+        config.get("base_order_conditions", []),
+        config.get("safety_order_conditions", []),
+        config.get("take_profit_conditions", []),
+    )
+    if needs["ai_buy"] or needs["ai_sell"] or needs["fear_greed"]:
+        return "external indicators are not stream-safe"
+    return None
+
+
+def stream_supports_new_entries(strategy_type: str, strategy_config: dict | None) -> bool:
+    """Return whether stream evaluation can own new entries for this strategy configuration."""
+    return stream_new_entry_unsupported_reason(strategy_type, strategy_config) is None
+
+
 def get_bot_evaluation_engine(
     account_id: int,
     bot_id: int,
     category_user_id: int,
     config: StreamMarketDataConfig,
+    *,
+    strategy_type: str | None = None,
+    strategy_config: dict | None = None,
 ) -> EvaluationEngine:
     """Resolve one bot's engine from validated operator-controlled configuration."""
     scope_ids = (account_id, bot_id, category_user_id)
@@ -30,6 +60,8 @@ def get_bot_evaluation_engine(
         and not config.shadow_mode
         and config.execution_enabled
         and scope_ids in config.canary_routes
+        and strategy_type is not None
+        and stream_supports_new_entries(strategy_type, strategy_config)
     ):
         return EvaluationEngine.STREAM
     return EvaluationEngine.REST
@@ -40,6 +72,16 @@ def rest_owns_new_entries(
     bot_id: int,
     category_user_id: int,
     config: StreamMarketDataConfig,
+    *,
+    strategy_type: str | None = None,
+    strategy_config: dict | None = None,
 ) -> bool:
     """Return whether REST may open positions for the bot under the ownership fence."""
-    return get_bot_evaluation_engine(account_id, bot_id, category_user_id, config) is not EvaluationEngine.STREAM
+    return get_bot_evaluation_engine(
+        account_id,
+        bot_id,
+        category_user_id,
+        config,
+        strategy_type=strategy_type,
+        strategy_config=strategy_config,
+    ) is not EvaluationEngine.STREAM

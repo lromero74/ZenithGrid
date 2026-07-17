@@ -1009,6 +1009,8 @@ class TestPairProcessorSimultaneousDeals:
             "max_simultaneous_same_pair": 3,
         })
         position = _make_position(strategy_config_snapshot=bot.strategy_config.copy())
+        position.strategy_config_snapshot["ownership_marker"] = "frozen-position"
+        bot.strategy_config["ownership_marker"] = "current-entry"
         strategy = _make_strategy()
 
         with patch(
@@ -1034,6 +1036,7 @@ class TestPairProcessorSimultaneousDeals:
         assert engine_class.call_count == 1
         ownership_fence.assert_called_once()
         assert ownership_fence.call_args.args[:3] == (bot.account_id, bot.id, bot.user_id)
+        assert ownership_fence.call_args.kwargs["strategy_config"] == bot.strategy_config
         engine_class.return_value.process_signal.assert_awaited_once()
         assert engine_class.return_value.process_signal.await_args.kwargs["position_override"] is position
 

@@ -30,6 +30,7 @@ def _subscription(**overrides):
         "category_user_id": 7,
         "account_id": 10,
         "strategy_type": "indicator_based",
+        "new_entry_supported": True,
         "requirements": (
             ("BTC-USD", "ONE_MINUTE", 20),
             ("BTC-USD", "FIVE_MINUTE", 20),
@@ -114,6 +115,19 @@ async def test_subscription_only_stopped_canary_cannot_activate_execution_fence(
 
 
 @pytest.mark.asyncio
+async def test_unsupported_exact_canary_cannot_activate_execution_fence():
+    controller, store, lease = _controller(allowed_routes=((10, 41, 7),))
+    subscription = _subscription(new_entry_supported=False)
+
+    assert await controller.activate_index(StreamSubscriptionIndex((subscription,))) == 0
+
+    assert controller.active_scopes == ()
+    assert controller.execution_telemetry()["target_routes"] == 0
+    store.initialize_rest.assert_not_awaited()
+    lease.activate_and_acquire.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 async def test_transition_to_subscription_only_hands_back_every_active_execution_fence():
     controller, store, _lease = _controller(allowed_routes=((10, 41, 7),))
     active = _subscription()
@@ -122,6 +136,21 @@ async def test_transition_to_subscription_only_hands_back_every_active_execution
     subscription_only = _subscription(evaluation_requirements=(), evaluation_enabled=False)
 
     assert await controller.replace_subscription_index(StreamSubscriptionIndex((subscription_only,))) == 0
+
+    assert controller.active_scopes == ()
+    assert controller.execution_telemetry()["target_routes"] == 0
+    assert store.hand_back_to_rest.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_strategy_becoming_unsupported_hands_back_every_active_execution_fence():
+    controller, store, _lease = _controller(allowed_routes=((10, 41, 7),))
+    active = _subscription()
+    store.load.side_effect = lambda scope: _record(scope, fingerprint=subscription_fingerprint(active))
+    await controller.activate_index(StreamSubscriptionIndex((active,)))
+    unsupported = _subscription(new_entry_supported=False)
+
+    assert await controller.replace_subscription_index(StreamSubscriptionIndex((unsupported,))) == 0
 
     assert controller.active_scopes == ()
     assert controller.execution_telemetry()["target_routes"] == 0
