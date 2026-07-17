@@ -307,6 +307,8 @@ when work is partial or a decision changes.
   - [x] Bucket-specific authoritative REST repair evidence
   - [x] Authoritative no-trade window proof for startup/reconnect quarantine repair
   - [x] Sparse no-trade rollups through shared candle-gap filling
+  - [x] Causal sparse direct-timeframe history repair with REST/stream synthetic-metadata parity
+  - [x] Causal hierarchical rollups and restart-stable synthetic provenance
   - [x] Independent parity-comparison and candle-progress freshness gates
   - [x] Evidence-volume, product-breadth, exact-cohort, and recovery acceptance gates
   - [ ] Evidence-sufficient production shadow-ingestion acceptance run
@@ -550,6 +552,28 @@ position is never downgraded to subscription-only; its existing-position evaluat
 active. `STREAM_CANARY_ROUTES=account_id:bot_id:category_user_id` remains the distinct execution
 authority. This closes the code path for canary progression step 1 but does not mark the operational
 stopped-bot exercise complete, enable a paper bot, or authorize real execution.
+
+**Sparse-history acceptance correction (2026-07-15):** a live read-only inspection found the
+acceptance generation resetting every health publication because 690 required histories remained
+WARMING. Five direct one-minute requirements (`FLOKI-USD`, `FLOW-USD`, `FLUID-USD`, `FOX-USD`, and
+`GFI-USD`) each required 200 candles, while Coinbase returned only 8-55 trade-bearing rows in the
+authoritative 200-minute windows. The normal REST monitor already fills internal no-trade intervals
+before indicator evaluation, but direct stream backfill retained only Coinbase's sparse rows and
+therefore could never reach lookback. Stream repair now spends unused capacity in each conservative
+300-bucket page on earlier history, uses the last real pre-window close to causally fill the leading
+edge, and fills later quiet buckets from the prior close. It never backfills earlier buckets from a
+future candle. Exact parity requests and bucket-specific gap proof keep their original exact windows.
+Synthetic metadata survives the typed stream model so otherwise-identical REST and stream inputs hash
+identically. Aggregation into Coinbase-native target timeframes suppresses internal source-bucket
+provenance that Coinbase's direct target candles cannot provide; same-timeframe repair and synthetic
+target timeframes retain it. Live hierarchical rollups use the latest retained pre-window close and defer rather than
+inventing a leading price when none exists. Redis checkpoint v2 retains synthetic flag/count provenance
+across restarts while loading legacy v1 checkpoints with safe defaults. A 2026-07-16 live public-data
+sample confirmed all five blocked pairs had a real seed in
+the spare 100-minute region. Exact page multiples predeclare and permit the additional seed page. The
+20-request/minute shared ceiling and 10-request/minute repair allocation remain unchanged; missing
+seeds, empty responses, and malformed data fail closed. Production remains on `v3.36.5`, so the
+acceptance window must restart after this correction is tagged and deployed.
 
 REST comparison now uses the same strict fastest-closed-candle constructor that future REST and stream
 execution will use for `ExecutionDecision`. Missing, unsupported, misaligned, or still-open candle series

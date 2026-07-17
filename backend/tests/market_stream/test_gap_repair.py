@@ -313,7 +313,7 @@ async def test_paginated_backfill_discards_each_inclusive_page_end_without_dupli
 async def test_paginated_backfill_rejects_candle_beyond_individual_page_end():
     async def fetch(_product_id, start, end, _granularity):
         candles = [_rest_candle(value) for value in range(start, end + 60, 60)]
-        if start == 36_000:
+        if start == 24_000:
             candles.append(_rest_candle(end + 60))
         return candles
 
@@ -330,7 +330,7 @@ async def test_paginated_backfill_rejects_candle_beyond_individual_page_end():
 async def test_paginated_backfill_rejects_candle_before_individual_page_start():
     async def fetch(_product_id, start, end, _granularity):
         candles = [_rest_candle(start), _rest_candle(end)]
-        if start == 54_000:
+        if start == 42_000:
             candles.append(_rest_candle(start - 60))
         return candles
 
@@ -344,7 +344,7 @@ async def test_paginated_backfill_rejects_candle_before_individual_page_start():
 
 
 @pytest.mark.asyncio
-async def test_paginated_backfill_accepts_sparse_pages_with_boundary_only_rows():
+async def test_paginated_backfill_fills_sparse_authoritative_pages_to_exact_lookback():
     async def fetch(_product_id, start, end, _granularity):
         return [_rest_candle(start), _rest_candle(end)]
 
@@ -352,19 +352,53 @@ async def test_paginated_backfill_accepts_sparse_pages_with_boundary_only_rows()
 
     result = await service.backfill_requirements({("BTC-USD", "ONE_MINUTE"): 400}, end=60_000)
 
-    assert [candle.start for candle in result.completed[("BTC-USD", "ONE_MINUTE")]] == [36_000, 54_000]
+    candles = result.completed[("BTC-USD", "ONE_MINUTE")]
+    assert len(candles) == 400
+    assert candles[0].start == 36_000
+    assert candles[-1].start == 59_940
+    assert sum(candle.volume for candle in candles) == Decimal("2.5")
     assert result.errors == {}
     assert result.request_count == 2
 
 
 @pytest.mark.asyncio
 async def test_requirement_backfill_reports_exact_authoritative_target_window():
-    fetch = AsyncMock(return_value=[_rest_candle(120), _rest_candle(180)])
+    fetch = AsyncMock(return_value=[_rest_candle(0), _rest_candle(120), _rest_candle(180)])
     service = BoundedCandleBackfill(fetch_candles=fetch, max_requests_per_run=1)
 
     result = await service.backfill_requirements({("THIN-USD", "ONE_MINUTE"): 2}, end=180)
 
     assert result.coverage_windows == {("THIN-USD", "ONE_MINUTE"): (60, 180)}
+
+
+@pytest.mark.asyncio
+async def test_requirement_backfill_fills_sparse_direct_timeframe_to_exact_lookback():
+    prior = dict(_rest_candle(29_940), open="90", high="90", low="90", close="90")
+    fetch = AsyncMock(return_value=[prior, _rest_candle(30_060), _rest_candle(30_180)])
+    service = BoundedCandleBackfill(fetch_candles=fetch, max_requests_per_run=1)
+
+    result = await service.backfill_requirements({("THIN-USD", "ONE_MINUTE"): 5}, end=30_300)
+
+    candles = result.completed[("THIN-USD", "ONE_MINUTE")]
+    assert [candle.start for candle in candles] == [30_000, 30_060, 30_120, 30_180, 30_240]
+    assert candles[0].close == Decimal("90")
+    assert candles[0]._synthetic is True
+    assert [candle.volume for candle in candles] == [
+        Decimal("0"), Decimal("2.5"), Decimal("0"), Decimal("2.5"), Decimal("0"),
+    ]
+    fetch.assert_awaited_once_with("THIN-USD", 12_300, 30_300, "ONE_MINUTE")
+    assert result.coverage_windows == {("THIN-USD", "ONE_MINUTE"): (30_000, 30_300)}
+
+
+@pytest.mark.asyncio
+async def test_requirement_backfill_fails_closed_without_causal_leading_seed():
+    fetch = AsyncMock(return_value=[_rest_candle(30_060), _rest_candle(30_180)])
+    service = BoundedCandleBackfill(fetch_candles=fetch, max_requests_per_run=1)
+
+    result = await service.backfill_requirements({("THIN-USD", "ONE_MINUTE"): 5}, end=30_300)
+
+    assert result.completed == {}
+    assert "prior close" in result.errors[("THIN-USD", "ONE_MINUTE")]
 
 
 @pytest.mark.asyncio
@@ -429,6 +463,28 @@ async def test_paginated_backfill_reserves_shared_budget_for_every_public_reques
 
     assert result.request_count == 2
     assert permit.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_causal_seed_page_for_exact_multiple_is_predeclared_and_permitted():
+    permit = AsyncMock()
+
+    async def fetch(_product_id, start, end, _granularity):
+        return [_rest_candle(start), _rest_candle(end)]
+
+    service = BoundedCandleBackfill(
+        fetch_candles=fetch,
+        max_concurrency=2,
+        max_requests_per_run=2,
+        request_permit=permit,
+        request_owner="repair",
+    )
+
+    result = await service.backfill_requirements({("BTC-USD", "ONE_MINUTE"): 300}, end=60_000)
+
+    assert result.request_count == 2
+    assert permit.await_count == 2
+    assert len(result.completed[("BTC-USD", "ONE_MINUTE")]) == 300
     assert all(call.args == ("repair",) for call in permit.await_args_list)
 
 

@@ -10,6 +10,7 @@ from app.market_stream.decision_comparison import (
     strategy_decision_fingerprint,
 )
 from app.market_stream.models import ClosedCandle
+from app.market_stream.rollups import rollup_closed_candles
 
 
 def _stream_candle(start, *, timeframe="ONE_MINUTE", close="100"):
@@ -50,6 +51,54 @@ def test_candle_fingerprint_matches_rest_and_stream_for_identical_closed_inputs(
 
     assert candle_input_fingerprint("BTC-USD", stream, requirements, as_of_end=360, current_price=100) == (
         candle_input_fingerprint("BTC-USD", rest, requirements, as_of_end=360, current_price=100)
+    )
+
+
+def test_candle_fingerprint_matches_sparse_synthetic_metadata_across_rest_and_stream():
+    stream = ClosedCandle(
+        product_id="BTC-USD",
+        timeframe="ONE_MINUTE",
+        start=60,
+        open=Decimal("99"),
+        high=Decimal("99"),
+        low=Decimal("99"),
+        close=Decimal("99"),
+        volume=Decimal("0"),
+        trade_count=0,
+        _synthetic=True,
+    )
+    rest = dict(_rest_candle(60, close=99.0), open="99", high="99", low="99", volume="0", _synthetic=True)
+
+    assert candle_input_fingerprint(
+        "BTC-USD", {"ONE_MINUTE": (stream,)}, {"ONE_MINUTE": 1}, as_of_end=120, current_price=99,
+    ) == candle_input_fingerprint(
+        "BTC-USD", {"ONE_MINUTE": (rest,)}, {"ONE_MINUTE": 1}, as_of_end=120, current_price=99,
+    )
+
+
+def test_native_rollup_fingerprint_matches_direct_rest_without_internal_bucket_metadata():
+    source = tuple(
+        ClosedCandle(
+            product_id="BTC-USD",
+            timeframe="ONE_MINUTE",
+            start=start,
+            open=Decimal("99"),
+            high=Decimal("99"),
+            low=Decimal("99"),
+            close=Decimal("99"),
+            volume=Decimal("1"),
+            trade_count=1,
+        )
+        for start in (0, 120, 180, 240)
+    )
+    stream = rollup_closed_candles(source, "FIVE_MINUTE", source_start=0, source_end=300)
+    rest = [dict(_rest_candle(0, close=99), open="99", high="99", low="99", volume="4")]
+
+    assert stream[0]._synthetic_count == 0
+    assert candle_input_fingerprint(
+        "BTC-USD", {"FIVE_MINUTE": stream}, {"FIVE_MINUTE": 1}, as_of_end=300, current_price=99,
+    ) == candle_input_fingerprint(
+        "BTC-USD", {"FIVE_MINUTE": rest}, {"FIVE_MINUTE": 1}, as_of_end=300, current_price=99,
     )
 
 

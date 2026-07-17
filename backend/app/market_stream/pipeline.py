@@ -414,15 +414,23 @@ class StreamCandlePipeline:
                 target_history = self.store.get_history(product_id, timeframe)
                 if target_history and target_history[-1].start >= target_start:
                     continue
+                source_history = self.store.get_history(product_id, source_timeframe)
                 history = tuple(
-                    candle for candle in self.store.get_history(product_id, source_timeframe)
+                    candle for candle in source_history
                     if target_start <= candle.start < target_end
                 )
+                prior_close = next(
+                    (candle.close for candle in reversed(source_history) if candle.start < target_start),
+                    None,
+                )
+                if history and history[0].start > target_start and prior_close is None:
+                    continue
                 rolled = rollup_closed_candles(
                     history,
                     timeframe,
                     source_start=target_start,
                     source_end=target_end,
+                    prior_close=prior_close,
                 )
                 if not rolled:
                     continue
