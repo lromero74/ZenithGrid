@@ -157,6 +157,18 @@ class FailOnceAcknowledgeJournal(FakeJournal):
         return await super().acknowledge(work)
 
 
+class HangOnceAcknowledgeJournal(FakeJournal):
+    def __init__(self, pending=()):
+        super().__init__(pending)
+        self.hang_once = True
+
+    async def acknowledge(self, work):
+        if self.hang_once:
+            self.hang_once = False
+            await asyncio.Event().wait()
+        return await super().acknowledge(work)
+
+
 def _result(work):
     return ShadowEvaluationResult(
         route=work.shadow_route,
@@ -439,7 +451,42 @@ async def test_acknowledgement_failure_keeps_route_replayable():
 
 
 @pytest.mark.asyncio
-async def test_acknowledgement_timeout_keeps_committed_route_replayable():
+async def test_redis_acknowledgement_timeout_keeps_committed_route_replayable():
+    subscription = _subscription()
+    index = StreamSubscriptionIndex((subscription,))
+    pipeline = StreamCandlePipeline(redis=AsyncMock())
+    pipeline.configure_requirements(index.requirements)
+    pipeline.store.append(_candle(), recorded_at=NOW)
+    journal = HangOnceAcknowledgeJournal()
+    handler = AsyncMock(side_effect=_result)
+    coordinator = ShadowEvaluationCoordinator(
+        index,
+        pipeline,
+        journal,
+        FakeStateStore(),
+        handler,
+        redis_timeout_seconds=0.01,
+    )
+    await coordinator.start()
+
+    await coordinator.capture_closes((_candle(),))
+    await coordinator.scheduler.join()
+    recovering = await coordinator.telemetry()
+    report = await coordinator.capture_closes(())
+    await coordinator.scheduler.join()
+    recovered = await coordinator.telemetry()
+    await coordinator.stop()
+
+    assert recovering["terminal_recovery_pending"] == 1
+    assert report.replayed == 1
+    assert handler.await_count == 1
+    assert journal.pending == {}
+    assert recovered["terminal_recovery_pending"] == 0
+    assert recovered["terminal_acknowledgement_failures"] == 1
+
+
+@pytest.mark.asyncio
+async def test_coordinator_lock_contention_does_not_timeout_terminal_acknowledgement():
     subscription = _subscription()
     index = StreamSubscriptionIndex((subscription,))
     pipeline = StreamCandlePipeline(redis=AsyncMock())
@@ -472,25 +519,63 @@ async def test_acknowledgement_timeout_keeps_committed_route_replayable():
     await asyncio.sleep(0.02)
     coordinator._coordination_lock.release()
     await coordinator.scheduler.join()
-    recovering = await coordinator.telemetry()
-
-    report = await coordinator.capture_closes(())
-    await coordinator.scheduler.join()
-    recovered = await coordinator.telemetry()
+    telemetry = await coordinator.telemetry()
     await coordinator.stop()
 
-    assert report.replayed == 1
     assert handler.await_count == 1
     assert journal.pending == {}
-    assert recovering["terminal_recovery_pending"] == 1
-    assert recovering["pending"] == 1
-    assert recovered["terminal_recovery_pending"] == 0
-    assert recovered["terminal_acknowledgement_failures"] == 1
-    assert recovered["failures"] == 1
+    assert telemetry["terminal_recovery_pending"] == 0
+    assert telemetry["terminal_acknowledgement_failures"] == 0
+    assert telemetry["failures"] == 0
 
 
 @pytest.mark.asyncio
-async def test_terminal_recovery_transfer_cannot_exceed_global_capacity():
+async def test_shutdown_while_terminal_waits_for_lock_replays_after_restart():
+    subscription = _subscription()
+    index = StreamSubscriptionIndex((subscription,))
+    pipeline = StreamCandlePipeline(redis=AsyncMock())
+    pipeline.configure_requirements(index.requirements)
+    pipeline.store.append(_candle(), recorded_at=NOW)
+    journal = FakeJournal()
+    state = FakeStateStore()
+    handler_started = asyncio.Event()
+    release_handler = asyncio.Event()
+
+    async def delayed_result(work):
+        handler_started.set()
+        await release_handler.wait()
+        return _result(work)
+
+    handler = AsyncMock(side_effect=delayed_result)
+    first = ShadowEvaluationCoordinator(index, pipeline, journal, state, handler)
+    await first.start()
+    await first.capture_closes((_candle(),))
+    await handler_started.wait()
+
+    await first._coordination_lock.acquire()
+    release_handler.set()
+    for _attempt in range(100):
+        if first.scheduler.terminal_pending_work == 1:
+            break
+        await asyncio.sleep(0)
+    assert first.scheduler.terminal_pending_work == 1
+    await asyncio.wait_for(first.stop(), timeout=0.1)
+    first._coordination_lock.release()
+
+    assert len(await journal.load_account(10)) == 1
+    assert first._terminal_recovery.qsize() == 1
+
+    second = ShadowEvaluationCoordinator(index, pipeline, journal, state, handler)
+    await second.start()
+    await second.scheduler.join()
+    await second.stop()
+
+    assert handler.await_count == 1
+    assert journal.pending == {}
+
+
+@pytest.mark.asyncio
+async def test_terminal_lock_wait_cannot_exceed_global_capacity():
     subscription = _subscription()
     index = StreamSubscriptionIndex((subscription,))
     pipeline = StreamCandlePipeline(redis=AsyncMock())
@@ -543,7 +628,7 @@ async def test_terminal_recovery_transfer_cannot_exceed_global_capacity():
     await coordinator.scheduler.join()
     await coordinator.stop()
 
-    assert report.replayed == 1
+    assert report.replayed == 0
     assert journal.pending == {}
     assert coordinator.scheduler.pending_work == 0
     assert coordinator.scheduler.terminal_pending_work == 0

@@ -510,10 +510,7 @@ class ShadowEvaluationScheduler:
         if self.terminal_handler is None:
             return True
         try:
-            await asyncio.wait_for(
-                self.terminal_handler(work, outcome),
-                timeout=self.redis_timeout_seconds,
-            )
+            await self.terminal_handler(work, outcome)
             return True
         except Exception as exc:
             self.terminal_acknowledgement_failures += 1
