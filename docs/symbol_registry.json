@@ -2003,7 +2003,9 @@
     "classes": {},
     "functions": [
       "get_bot_evaluation_engine",
-      "rest_owns_new_entries"
+      "rest_owns_new_entries",
+      "stream_new_entry_unsupported_reason",
+      "stream_supports_new_entries"
     ]
   },
   "backend/app/market_stream/parity.py": {
@@ -2192,7 +2194,6 @@
         "_load_scope",
         "_position_projection",
         "_signal_summary",
-        "_uses_external_indicators",
         "analyze_snapshot",
         "prepare_current",
         "result_from_analysis",

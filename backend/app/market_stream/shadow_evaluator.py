@@ -32,12 +32,8 @@ from app.services.rebalance.rebalancer_gates import (
 )
 from app.services.strategy_config import build_effective_strategy_config
 from app.strategies import StrategyRegistry
-from app.strategies.indicator_based_helpers import needs_aggregate_indicators
-from app.trading_engine.execution_mode import strategy_needs_live_spread
+from app.market_stream.ownership import stream_new_entry_unsupported_reason
 from app.trading_engine.position_manager import get_deal_cooldown_remaining
-
-
-SUPPORTED_SHADOW_STRATEGIES = frozenset({"conditional_dca", "indicator_based"})
 
 
 @dataclass(frozen=True)
@@ -264,18 +260,15 @@ class ShadowStrategyEvaluator:
             current_requirements = self.requirement_builder(bot, [product_id])
             if current_requirements != queued_requirements:
                 return "strategy candle requirements changed after enqueue"
-        if bot.strategy_type not in SUPPORTED_SHADOW_STRATEGIES:
-            return "strategy is not supported by shadow evaluation"
         config = (
             position.strategy_config_snapshot
             if position and position.strategy_config_snapshot is not None
             else bot.strategy_config
         )
         config = config or {}
-        if strategy_needs_live_spread(bot.strategy_type, config):
-            return "live spread is unavailable in shadow evaluation"
-        if self._uses_external_indicators(config):
-            return "external indicators are not shadow-safe"
+        unsupported_reason = stream_new_entry_unsupported_reason(bot.strategy_type, config)
+        if unsupported_reason:
+            return unsupported_reason.replace("stream", "shadow")
         return None
 
     async def _analyze(
@@ -427,15 +420,6 @@ class ShadowStrategyEvaluator:
         signals = strategy_signal_names(signal)
         reason = f"raw strategy signals: {','.join(signals)}" if signals else "no raw strategy signals"
         return signals, reason
-
-    @staticmethod
-    def _uses_external_indicators(config: dict[str, Any]) -> bool:
-        needs = needs_aggregate_indicators(
-            config.get("base_order_conditions", []),
-            config.get("safety_order_conditions", []),
-            config.get("take_profit_conditions", []),
-        )
-        return needs["ai_buy"] or needs["ai_sell"] or needs["fear_greed"]
 
     @staticmethod
     def suppressed(work: ShadowEvaluationWork, reason: str) -> ShadowEvaluationResult:
