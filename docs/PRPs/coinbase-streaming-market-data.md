@@ -613,6 +613,16 @@ correction adds no Coinbase request and changes no REST or repair budget. Produc
 contain it, so existing acceptance evidence cannot authorize a paper canary until a tagged correction is
 deployed and a clean post-restart evidence generation is collected.
 
+At 10:09 UTC production remained healthy at the socket layer with 307/307 subscriptions, 2.19
+million messages, zero reconnects, sequence gaps, or parse failures, and no active repair-SLA breach;
+history warming had improved to 990 of 2,101 series. The unchanged `v3.37.0` process had nevertheless
+logged 20 terminal acknowledgement timeouts across seven separate minute boundaries since 09:39 UTC,
+and its durable journal had grown to 217 records while aggregate health still reported zero failures.
+This recurring load evidence confirms the correction is release-blocking rather than a one-off log
+artifact. No pull request currently exists for the feature branch. Do not credit a production acceptance
+window or enable the paper candidate until the reviewed branch is explicitly approved, merged, tagged,
+deployed, and restarted with the new counters visible.
+
 **Sparse-history acceptance correction (2026-07-15):** a live read-only inspection found the
 acceptance generation resetting every health publication because 690 required histories remained
 WARMING. Five direct one-minute requirements (`FLOKI-USD`, `FLOW-USD`, `FLUID-USD`, `FOX-USD`, and
