@@ -347,6 +347,7 @@ when work is partial or a decision changes.
   - [x] Stream base-order handler using the existing order executor; DCA/exits remain REST-owned
   - [x] Explicit reconciled stream-to-REST handback; lease loss alone never grants REST ownership
   - [x] Bounded stopped-service global handback command with exact-account validation and leader/attempt fencing
+  - [x] Phase-3-gated exact-paper activation command with filtered-route and post-start lease verification
   - [x] Stopped-bot subscription-only canary with zero evaluation and execution routes
   - [x] Production stopped-bot subscription-only exercise with exact-route isolation and zero execution work
   - [ ] Stopped bot, paper bot, then explicitly approved real canary
@@ -1620,10 +1621,40 @@ gate without crediting the still-incomplete production evidence window.
 
 **Paper candidate preflight (2026-07-17):** the exact production route
 `account_id=9, bot_id=57, category_user_id=7` remains an active 24-product paper bot named
-`RSI RUNNING (BTC) (Paper)` with zero exact-account open positions. Its current indicator-based
+`RSI RUNNING (BTC) (Paper)` with zero exact account-and-bot open positions. Its current indicator-based
 configuration uses only local RSI/BB-percent candle inputs and passes the authoritative stream
 new-entry compatibility policy. It remains REST-owned and was not modified or canary-enabled;
 this read-only preflight identifies the candidate but provides no paper-canary credit.
+
+**Paper activation admission implementation (2026-07-17):** the root-only
+`deployment/enable-stream-paper-canary.sh` command now requires a clean tagged Lightsail checkout, the
+complete machine-readable Phase 3 gate with explicit resource-budget review, and zero pre-existing
+stream-owned routes before changing service state. Its exact-account database preflight accepts only an
+active CEX paper account and active compatible spot bot with zero exact `(account_id, bot_id)` open positions.
+Same-user second-account and different-user positions cannot affect admission. The expected activation count
+comes from the authoritative category/stability/listing-filtered `StreamRequirementLoader` subscription rather
+than the bot's raw product list and must retain at least 20 unique products. The wrapper also stops an active
+split web process before the stopped-service leader fence and second preflight, so API position or bot mutations
+cannot race the flat handoff. The same preflight must return identical evidence again so a last-second REST
+position, bot edit, or filter change leaves application services stopped and configuration untouched. After the
+atomic environment update, a separate verifier reloads the exact paper account and bot plus the authoritative
+filtered subscription. It permits a position opened by the newly active canary, but the filtered subscription
+count and shared fingerprint
+must still match the stopped preflight and every stream-owned record. The verifier then requires the configured
+exact route, one live lease per route, running renewal, and zero activation, renewal, lease-loss, or handback
+failures. A failed start, database revalidation, subscription comparison, health check, ownership count, lease
+count, or renewal check invokes the global REST handback. Split web traffic is restored only after stream
+verification succeeds or global REST handback completes successfully. Direct configuration or ownership mutation
+therefore fails closed. This closes the activation mechanism only; the paper canary remains gated on Phase 3
+evidence and has not been enabled.
+
+**v3.38.3 release verification (2026-07-17):** 25 focused paper-canary tests, 863 broader
+market-stream/deployment tests (2 skipped), and the final-tree repository backend suite (9,134 passed, 60
+skipped) are green. Full Python lint, shell syntax, symbol-registry, JSON, and diff checks pass. The unchanged
+frontend suite passes 2,846 tests; TypeScript has no errors and ESLint has no errors. Account-safety and
+regression re-audits found no remaining release blocker. The activation tooling ships dormant: the Phase 3
+quantitative gate still prevents activation, so these results do not check the paper-canary or real-canary
+rollout boxes.
 
 ---
 
@@ -1633,7 +1664,8 @@ this read-only preflight identifies the candidate but provides no paper-canary c
 2. Enable `STREAM_MARKET_DATA_ENABLED=true`, `STREAM_SHADOW_MODE=true` on Lightsail.
 3. Observe ingestion/parity only; current REST monitor remains sole execution owner.
 4. Ship shadow evaluator; compare results without orders.
-5. Enable paper canary by exact account/bot/category-user route allowlist.
+5. Enable the exact paper route only after Phase 3 passes:
+   `sudo deployment/enable-stream-paper-canary.sh --route 9:57:7 --resource-budget-reviewed --yes`.
 6. Enable one real canary only after acceptance review.
 7. Expand progressively; never bulk-switch all bots.
 
