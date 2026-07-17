@@ -624,9 +624,10 @@ history warming had improved to 990 of 2,101 series. The unchanged `v3.37.0` pro
 logged 20 terminal acknowledgement timeouts across seven separate minute boundaries since 09:39 UTC,
 and its durable journal had grown to 217 records while aggregate health still reported zero failures.
 This recurring load evidence confirms the correction is release-blocking rather than a one-off log
-artifact. No pull request currently exists for the feature branch. Do not credit a production acceptance
-window or enable the paper candidate until the reviewed branch is explicitly approved, merged, tagged,
-deployed, and restarted with the new counters visible.
+artifact. Draft pull request `#18` tracks the clean, mergeable feature branch and its validation evidence;
+it has no configured remote checks and remains intentionally unapproved. Do not credit a production
+acceptance window or enable the paper candidate until the reviewed branch is explicitly approved, merged,
+tagged, deployed, and restarted with the new counters visible.
 
 **Sparse-history acceptance correction (2026-07-15):** a live read-only inspection found the
 acceptance generation resetting every health publication because 690 required histories remained
