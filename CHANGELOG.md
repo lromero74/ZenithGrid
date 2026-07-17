@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.38.0] - 2026-07-17
+
 ### Changed
 - **Stream-owned canaries no longer consume normal REST new-entry scan breadth.** Compatible exact-route canaries remove new-entry products before REST fair slicing while retaining every open-position product for DCA and exits. Unsupported strategies, live-spread conditions, external AI/fear-greed indicators, shadow mode, the execution kill switch, and non-allowlisted accounts keep full REST ownership.
 

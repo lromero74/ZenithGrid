@@ -464,7 +464,9 @@ renew synchronously at the actual market/limit submit boundary, retain ambiguous
 after durable trade or pending-order booking inside the cancellation-safe finalize span. Exact-account/bot
 ledger replay prevents Coinbase and paper retries, including bull-flag retries, from booking the same order
 twice. Pre-submit cancellation fails any already-committed empty position before releasing the attempt.
-Unsupported exchanges, DCA, exits, and current REST scan breadth remain unchanged. A real PaperTradingClient
+Unsupported exchanges, DCA, and exits remain unchanged. At this historical Phase 5 stage, REST scan breadth
+also remained unchanged; the Phase 7 release later removes only compatible stream-owned new-entry pairs
+before fair slicing while retaining every open-position pair for REST DCA and exits. A real PaperTradingClient
 plus real Redis integration test covers the first-canary execution lifecycle. An exact-canary runtime controller turns each subscription's fastest product route into
 a durable stream owner and publishes an in-memory execution fence only after its matching live lease is
 acquired. It renews each route independently, removes authorization immediately on missing, busy, malformed,
