@@ -1861,6 +1861,7 @@
       "ShadowEvaluationScheduler": [
         "__init__",
         "_decrement_account",
+        "_decrement_terminal",
         "_notify_committed",
         "_notify_terminal",
         "_process_work",
@@ -1869,6 +1870,7 @@
         "enqueue_snapshot",
         "enqueue_work",
         "join",
+        "release_terminal_recovery",
         "replace_subscription_index",
         "run_worker",
         "start",
