@@ -18,6 +18,7 @@ from typing import Any, Dict, Iterator, List, Optional
 from sqlalchemy import select
 
 from app.exchange_clients.base import ExchangeClient
+from app.exchange_clients.order_identity import validate_client_order_id
 from app.models import Account
 from app.trading_engine.book_depth_guard import (
     calculate_vwap_from_asks,
@@ -66,6 +67,10 @@ class PaperTradingClient(ExchangeClient):
     Inherits from ExchangeClient base class and overrides order methods
     to simulate execution without hitting real exchanges.
     """
+
+    @property
+    def supports_stable_order_identity(self) -> bool:
+        return True
 
     def __init__(
         self,
@@ -876,6 +881,7 @@ class PaperTradingClient(ExchangeClient):
         side: str,
         size: Optional[str] = None,
         funds: Optional[str] = None,
+        client_order_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Create market order (wrapper around place_order).
 
@@ -886,13 +892,27 @@ class PaperTradingClient(ExchangeClient):
         size_float = float(size) if size else None
         funds_float = float(funds) if funds else None
 
-        raw = await self.place_order(
-            product_id=product_id,
-            side=side.lower(),
-            order_type="market",
-            size=size_float,
-            funds=funds_float,
-        )
+        if client_order_id is None:
+            raw = await self.place_order(
+                product_id=product_id,
+                side=side.lower(),
+                order_type="market",
+                size=size_float,
+                funds=funds_float,
+            )
+        else:
+            stable_id = validate_client_order_id(client_order_id)
+            stable_order_id = f"paper-{stable_id}"
+            raw = await self.place_order(
+                product_id=product_id,
+                side=side.lower(),
+                order_type="market",
+                size=size_float,
+                funds=funds_float,
+            )
+            self._order_cache.pop(raw["order_id"], None)
+            raw = {**raw, "order_id": stable_order_id, "client_order_id": stable_id}
+            self._order_cache[stable_order_id] = raw
 
         # Wrap in standard envelope for trading engine compatibility
         return {
@@ -913,6 +933,7 @@ class PaperTradingClient(ExchangeClient):
         size: Optional[str] = None,
         funds: Optional[str] = None,
         post_only: bool = False,  # accepted for interface parity; maker-only only meaningful on Coinbase
+        client_order_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
         Create limit order (paper trading treats as market order).
@@ -921,7 +942,9 @@ class PaperTradingClient(ExchangeClient):
         not at the limit price.
         """
         logger.info(f"Paper trading: Limit order requested at {limit_price}, executing as market")
-        return await self.create_market_order(product_id, side, size, funds)
+        return await self.create_market_order(
+            product_id, side, size, funds, client_order_id=client_order_id,
+        )
 
     async def list_orders(
         self,

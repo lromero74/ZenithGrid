@@ -317,7 +317,7 @@ def _normalize_candle(candle: Any, timeframe: str) -> dict[str, Any]:
         normalized[field] = number.hex()
     for field in ("_synthetic", "_synthetic_count", "_synthetic_total"):
         raw = value(field)
-        if raw is not _MISSING:
+        if raw is not _MISSING and raw not in (False, 0):
             normalized[field] = _canonical_json_value(raw)
     return normalized
 

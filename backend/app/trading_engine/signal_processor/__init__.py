@@ -14,6 +14,7 @@ from app.currency_utils import get_quote_currency
 from app.trading_engine.execution_mode import strategy_needs_live_spread, ticker_spread_pct
 from app.exchange_clients.base import ExchangeClient
 from app.models import Bot
+from app.market_stream.entry_authorizer import EntryAuthorizationSession
 from app.strategies import TradingStrategy
 from app.exchange_clients.trading_client import TradingClient
 from app.trading_engine.order_logger import save_ai_log
@@ -67,6 +68,7 @@ async def process_signal(
     candles_by_timeframe: Optional[Dict[str, List[Dict[str, Any]]]] = None,
     position_override: Any = _POSITION_NOT_SET,
     open_positions_count: Optional[int] = None,
+    entry_authorization: Optional[EntryAuthorizationSession] = None,
 ) -> Dict[str, Any]:
     """
     Process market data with bot's strategy — orchestrator function.
@@ -102,7 +104,7 @@ async def process_signal(
     ctx = TradeContext(
         db=db, exchange=exchange, trading_client=trading_client,
         bot=bot, product_id=product_id, current_price=current_price,
-        strategy=strategy,
+        strategy=strategy, entry_authorization=entry_authorization,
     )
 
     # 1. Get current state FIRST (needed for web search context)

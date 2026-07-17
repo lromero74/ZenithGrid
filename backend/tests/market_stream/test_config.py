@@ -11,26 +11,35 @@ def test_stream_config_is_disabled_and_shadow_only_by_default():
     assert config.enabled is False
     assert config.shadow_mode is True
     assert config.shadow_evaluation_enabled is False
+    assert config.execution_enabled is False
     assert config.allowed_lateness_seconds == 1
     assert config.repair_interval_seconds == 60
     assert config.subscription_reconcile_seconds == 60
     assert config.product_reconcile_seconds == 3600
     assert config.canary_bot_ids == ()
+    assert config.canary_routes == ()
 
 
-def test_execution_mode_requires_explicit_canary_allowlist():
+def test_execution_mode_without_execution_gate_remains_valid_but_cannot_own_routes():
+    config = StreamMarketDataConfig(enabled=True, shadow_mode=False)
+
+    assert config.execution_enabled is False
+
+
+def test_execution_gate_requires_explicit_exact_canary_allowlist():
     with pytest.raises(ValidationError, match="canary"):
-        StreamMarketDataConfig(enabled=True, shadow_mode=False)
+        StreamMarketDataConfig(enabled=True, shadow_mode=False, execution_enabled=True)
 
 
-def test_execution_mode_accepts_positive_canary_bot_ids():
+def test_execution_mode_accepts_positive_exact_canary_routes():
     config = StreamMarketDataConfig(
         enabled=True,
         shadow_mode=False,
-        canary_bot_ids=(41, 42),
+        execution_enabled=True,
+        canary_routes=((10, 41, 7), (11, 42, 8)),
     )
 
-    assert config.canary_bot_ids == (41, 42)
+    assert config.canary_routes == ((10, 41, 7), (11, 42, 8))
 
 
 @pytest.mark.parametrize("value", [0, -1])
@@ -39,11 +48,18 @@ def test_canary_bot_ids_must_be_positive(value):
         StreamMarketDataConfig(canary_bot_ids=(value,))
 
 
+@pytest.mark.parametrize("route", [(0, 41, 7), (10, -1, 7), (10, 41, 0)])
+def test_canary_routes_must_be_fully_positive(route):
+    with pytest.raises(ValidationError):
+        StreamMarketDataConfig(canary_routes=(route,))
+
+
 def test_stream_config_maps_all_application_settings():
     settings = SimpleNamespace(
         stream_market_data_enabled=True,
         stream_shadow_mode=False,
         stream_shadow_evaluation_enabled=False,
+        stream_execution_enabled=True,
         stream_connection_shards=4,
         stream_subscribe_chunk_size=25,
         stream_subscribe_delay_seconds=0.5,
@@ -55,6 +71,7 @@ def test_stream_config_maps_all_application_settings():
         stream_reconnect_max_seconds=90,
         stream_parity_sample_size=12,
         get_stream_canary_bot_ids=lambda: [41, 42],
+        get_stream_canary_routes=lambda: [(10, 41, 7), (11, 42, 8)],
     )
 
     config = StreamMarketDataConfig.from_settings(settings)
@@ -63,6 +80,7 @@ def test_stream_config_maps_all_application_settings():
         "enabled": True,
         "shadow_mode": False,
         "shadow_evaluation_enabled": False,
+        "execution_enabled": True,
         "connection_shards": 4,
         "subscribe_chunk_size": 25,
         "subscribe_delay_seconds": 0.5,
@@ -74,6 +92,7 @@ def test_stream_config_maps_all_application_settings():
         "reconnect_max_seconds": 90,
         "parity_sample_size": 12,
         "canary_bot_ids": (41, 42),
+        "canary_routes": ((10, 41, 7), (11, 42, 8)),
     }
 
 
@@ -82,6 +101,7 @@ def test_stream_config_rejects_unsafe_connection_limit_from_settings():
         stream_market_data_enabled=False,
         stream_shadow_mode=True,
         stream_shadow_evaluation_enabled=False,
+        stream_execution_enabled=False,
         stream_connection_shards=0,
         stream_subscribe_chunk_size=50,
         stream_subscribe_delay_seconds=0.25,
@@ -93,6 +113,7 @@ def test_stream_config_rejects_unsafe_connection_limit_from_settings():
         stream_reconnect_max_seconds=60,
         stream_parity_sample_size=20,
         get_stream_canary_bot_ids=lambda: [],
+        get_stream_canary_routes=lambda: [],
     )
 
     with pytest.raises(ValidationError, match="connection_shards"):

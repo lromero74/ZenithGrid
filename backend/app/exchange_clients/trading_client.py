@@ -8,7 +8,7 @@ Works with any exchange type (CEX or DEX) that implements ExchangeClient interfa
 """
 
 import logging
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
 from app.exchange_clients.base import ExchangeClient
 from app.currency_utils import get_quote_currency
@@ -34,6 +34,13 @@ class TradingClient:
             exchange: ExchangeClient instance (CoinbaseAdapter, DEXClient, etc.)
         """
         self.exchange = exchange
+
+    def _stable_order_kwargs(self, client_order_id: Optional[str]) -> Dict[str, str]:
+        if client_order_id is None:
+            return {}
+        if not getattr(self.exchange, "supports_stable_order_identity", False):
+            raise ValueError("exchange does not support a stable order identity")
+        return {"client_order_id": client_order_id}
 
     async def get_balance(self, currency: str) -> float:
         """
@@ -72,7 +79,12 @@ class TradingClient:
         quote_currency = get_quote_currency(product_id)
         return await self.get_balance(quote_currency)
 
-    async def buy(self, product_id: str, quote_amount: float) -> Dict[str, Any]:
+    async def buy(
+        self,
+        product_id: str,
+        quote_amount: float,
+        client_order_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
         """
         Buy base currency with quote currency (market order)
 
@@ -87,6 +99,15 @@ class TradingClient:
         """
         quote_currency = get_quote_currency(product_id)
 
+        if client_order_id is not None and quote_currency in ("BTC", "USD", "USDT", "USDC"):
+            kwargs = self._stable_order_kwargs(client_order_id)
+            return await self.exchange.create_market_order(
+                product_id=product_id,
+                side="BUY",
+                funds=str(quote_amount),
+                **kwargs,
+            )
+
         if quote_currency == "BTC":
             # Buy with BTC
             return await self.exchange.buy_eth_with_btc(btc_amount=quote_amount, product_id=product_id)
@@ -97,7 +118,8 @@ class TradingClient:
             raise ValueError(f"Unsupported quote currency: {quote_currency}")
 
     async def buy_limit(self, product_id: str, limit_price: float, quote_amount: float,
-                        post_only: bool = False) -> Dict[str, Any]:
+                        post_only: bool = False,
+                        client_order_id: Optional[str] = None) -> Dict[str, Any]:
         """
         Buy base currency with quote currency using a limit order
 
@@ -110,13 +132,16 @@ class TradingClient:
         Returns:
             Order response from exchange
         """
+        kwargs = self._stable_order_kwargs(client_order_id)
         return await self.exchange.create_limit_order(
             product_id=product_id, side="BUY", limit_price=limit_price, funds=str(quote_amount),
             post_only=post_only,
+            **kwargs,
         )
 
     async def sell_limit(self, product_id: str, limit_price: float, base_amount: float,
-                         post_only: bool = False) -> Dict[str, Any]:
+                         post_only: bool = False,
+                         client_order_id: Optional[str] = None) -> Dict[str, Any]:
         """
         Sell base currency for quote currency using a limit order
 
@@ -129,12 +154,19 @@ class TradingClient:
         Returns:
             Order response from exchange
         """
+        kwargs = self._stable_order_kwargs(client_order_id)
         return await self.exchange.create_limit_order(
             product_id=product_id, side="SELL", limit_price=limit_price, size=str(base_amount),
             post_only=post_only,
+            **kwargs,
         )
 
-    async def sell(self, product_id: str, base_amount: float) -> Dict[str, Any]:
+    async def sell(
+        self,
+        product_id: str,
+        base_amount: float,
+        client_order_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
         """
         Sell base currency for quote currency
 
@@ -148,6 +180,15 @@ class TradingClient:
             Order response from exchange
         """
         quote_currency = get_quote_currency(product_id)
+
+        if client_order_id is not None and quote_currency in ("BTC", "USD", "USDT", "USDC"):
+            kwargs = self._stable_order_kwargs(client_order_id)
+            return await self.exchange.create_market_order(
+                product_id=product_id,
+                side="SELL",
+                size=str(base_amount),
+                **kwargs,
+            )
 
         if quote_currency == "BTC":
             # Sell for BTC

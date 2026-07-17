@@ -20,7 +20,9 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import settings
 from app.models import Bot, Position
+from app.market_stream.config import StreamMarketDataConfig
 from app.market_stream.decision_comparison import (
     StrategyAnalysisObservation,
     candle_input_fingerprint,
@@ -29,8 +31,14 @@ from app.market_stream.decision_comparison import (
     strategy_decision_fingerprint,
     strategy_signal_names,
 )
+from app.market_stream.entry_authorizer import (
+    EntryAuthorizationSession,
+    build_rest_entry_authorization_session,
+)
+from app.market_stream.execution_fence import execution_decision_from_candles
 from app.market_stream.shadow_state import ShadowRoute
-from app.services.candle_requirements import build_phase_candle_requirements
+from app.market_stream.ownership import rest_owns_new_entries
+from app.services.candle_requirements import base_order_phase_is_applicable, build_phase_candle_requirements
 from app.trading_engine.execution_mode import strategy_needs_live_spread, ticker_spread_pct
 from app.services.indicator_log_service import log_indicator_evaluation
 from app.services.pnl_service import calculate_profit
@@ -351,13 +359,17 @@ def _submit_rest_decision_observation(
         )
         if not timeframes:
             raise ValueError("REST decision comparison has no candle timeframes")
-        trigger_timeframe = min(timeframes, key=TIMEFRAME_MAP.__getitem__)
-        latest = candles_by_timeframe[trigger_timeframe][-1]
-        raw_start = latest.get("start") if isinstance(latest, dict) else getattr(latest, "start", None)
-        candle_start = int(raw_start)
+        execution_decision = execution_decision_from_candles(
+            account_id=bot.account_id,
+            bot_id=bot.id,
+            category_user_id=bot.user_id,
+            product_id=product_id,
+            candles_by_timeframe=candles_by_timeframe,
+            as_of_timestamp=int(utcnow().timestamp()),
+        )
+        trigger_timeframe = execution_decision.timeframe
+        candle_start = execution_decision.candle_start
         as_of_end = candle_start + TIMEFRAME_MAP[trigger_timeframe]
-        if as_of_end > int(utcnow().timestamp()):
-            raise ValueError("REST decision comparison latest candle is not closed")
         bot_requirements = build_phase_candle_requirements(
             bot,
             product_id,
@@ -587,19 +599,37 @@ async def _log_indicator_evaluations(
 # ---------------------------------------------------------------------------
 
 
+def _rest_entry_authorization(
+    monitor: Any,
+    bot: Bot,
+    product_id: str,
+    candles_by_timeframe: dict,
+) -> EntryAuthorizationSession | None:
+    exchange = getattr(monitor, "exchange", None)
+    if not bool(getattr(exchange, "supports_stable_order_identity", False)):
+        return None
+    decision = execution_decision_from_candles(
+        account_id=bot.account_id,
+        bot_id=bot.id,
+        category_user_id=bot.user_id,
+        product_id=product_id,
+        candles_by_timeframe=candles_by_timeframe,
+        as_of_timestamp=int(utcnow().timestamp()),
+    )
+    return build_rest_entry_authorization_session(
+        getattr(monitor, "_final_entry_authorizer", None),
+        exchange,
+        decision,
+    )
+
+
 async def _execute_trades(
     monitor, db: AsyncSession, bot: Bot, product_id: str, strategy: Any,
     candles: list, current_price: float, candles_by_timeframe: dict,
     signal_data: dict, all_pair_positions: List[Position],
-    strategy_config: dict,
+    strategy_config: dict, *, allow_new_entries: bool = True,
 ) -> dict:
     """Process existing positions for DCA/sell and open new deals if eligible."""
-    from app.trading_engine.position_manager import all_positions_exhausted_safety_orders
-
-    max_same_pair = strategy_config.get("max_simultaneous_same_pair", 1)
-    # Grace-inclusive: don't open a new same-pair deal until existing deals have spent
-    # their grace SOs too.
-    effective_max = effective_max_safety_orders(strategy_config)
     same_pair_count = len(all_pair_positions)
 
     # Process each existing position for DCA/sell
@@ -629,30 +659,50 @@ async def _execute_trades(
             result = pos_result
 
     # Check if a new simultaneous deal can be opened
-    if (bot.is_active
+    if (allow_new_entries
+            and bot.is_active
             and same_pair_count > 0
-            and same_pair_count < max_same_pair
-            and all_positions_exhausted_safety_orders(all_pair_positions, effective_max)):
+            and base_order_phase_is_applicable(strategy_config, all_pair_positions)):
         logger.info(f"  🔄 All {same_pair_count} position(s) exhausted SOs — evaluating new simultaneous deal")
         new_engine = StrategyTradingEngine(
             db=db, exchange=monitor.exchange, bot=bot, strategy=strategy, product_id=product_id,
         )
+        entry_authorization = _rest_entry_authorization(
+            monitor, bot, product_id, candles_by_timeframe,
+        )
+        entry_kwargs = (
+            {"entry_authorization": entry_authorization}
+            if entry_authorization is not None
+            else {}
+        )
         new_result = await new_engine.process_signal(
             candles, current_price, pre_analyzed_signal=signal_data,
             candles_by_timeframe=candles_by_timeframe, position_override=None,
+            **entry_kwargs,
         )
         logger.info(f"  New simultaneous deal result: {new_result['action']} - {new_result['reason']}")
         if new_result.get("action") not in ("none", "hold"):
             result = new_result
-    elif same_pair_count == 0:
+    elif same_pair_count == 0 and allow_new_entries:
         # No existing positions — normal flow
         engine = StrategyTradingEngine(
             db=db, exchange=monitor.exchange, bot=bot, strategy=strategy, product_id=product_id,
         )
+        entry_authorization = _rest_entry_authorization(
+            monitor, bot, product_id, candles_by_timeframe,
+        )
+        entry_kwargs = (
+            {"entry_authorization": entry_authorization}
+            if entry_authorization is not None
+            else {}
+        )
         result = await engine.process_signal(
             candles, current_price, pre_analyzed_signal=signal_data,
             candles_by_timeframe=candles_by_timeframe,
+            **entry_kwargs,
         )
+    elif same_pair_count == 0:
+        result = {"action": "none", "reason": "REST new-entry ownership disabled"}
 
     return result
 
@@ -790,6 +840,12 @@ async def process_bot_pair(
             monitor, db, bot, product_id, strategy,
             candles, current_price, candles_by_timeframe,
             signal_data, all_pair_positions, strategy_config,
+            allow_new_entries=rest_owns_new_entries(
+                bot.account_id,
+                bot.id,
+                bot.user_id,
+                StreamMarketDataConfig.from_settings(settings),
+            ),
         )
 
         logger.info(f"  Result: {result['action']} - {result['reason']}")

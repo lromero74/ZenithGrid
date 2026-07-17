@@ -367,6 +367,22 @@ class TestExecuteBuy:
         assert call_args[9] == signal        # signal_data
         assert call_args[10] is False        # commit_on_error
 
+    @pytest.mark.asyncio
+    @patch("app.trading_engine.trading_engine_v2.buy_executor")
+    async def test_execute_buy_forwards_stable_client_order_id(self, mock_be, engine):
+        mock_be.execute_buy = AsyncMock(return_value=None)
+        stable_id = "01f6ac9e-bb14-5d61-b4f0-98d6ba3f5082"
+
+        await engine.execute_buy(
+            position=MagicMock(),
+            quote_amount=0.02,
+            current_price=0.04,
+            trade_type="initial",
+            client_order_id=stable_id,
+        )
+
+        assert mock_be.execute_buy.await_args.kwargs["client_order_id"] == stable_id
+
 
 # ===========================================================================
 # Delegation: execute_limit_buy
@@ -392,6 +408,22 @@ class TestExecuteLimitBuy:
 
         assert result is mock_pending
         mock_be.execute_limit_buy.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    @patch("app.trading_engine.trading_engine_v2.buy_executor")
+    async def test_execute_limit_buy_forwards_stable_client_order_id(self, mock_be, engine):
+        mock_be.execute_limit_buy = AsyncMock(return_value=MagicMock())
+        stable_id = "01f6ac9e-bb14-5d61-b4f0-98d6ba3f5082"
+
+        await engine.execute_limit_buy(
+            position=MagicMock(),
+            quote_amount=0.01,
+            limit_price=0.033,
+            trade_type="initial",
+            client_order_id=stable_id,
+        )
+
+        assert mock_be.execute_limit_buy.await_args.kwargs["client_order_id"] == stable_id
 
 
 # ===========================================================================
@@ -533,6 +565,21 @@ class TestProcessSignal:
 
         call_args = mock_sp.process_signal.call_args[0]
         assert call_args[9] == multi_tf  # candles_by_timeframe
+
+    @pytest.mark.asyncio
+    @patch("app.trading_engine.trading_engine_v2.signal_processor")
+    async def test_process_signal_forwards_final_entry_authorization_by_keyword(self, mock_sp, engine):
+        mock_sp.process_signal = AsyncMock(return_value={"action": "hold"})
+        mock_sp._POSITION_NOT_SET = signal_processor._POSITION_NOT_SET
+        entry_authorization = MagicMock()
+
+        await engine.process_signal(
+            candles=[],
+            current_price=0.035,
+            entry_authorization=entry_authorization,
+        )
+
+        assert mock_sp.process_signal.await_args.kwargs["entry_authorization"] is entry_authorization
 
 
 # ===========================================================================

@@ -69,6 +69,7 @@ class BotRunnerMixin:
             # Bull flag strategy uses a different processing flow
             if bot.strategy_type == "bull_flag":
                 await update_bot_scan_telemetry(
+                    bot.account_id,
                     bot.id,
                     configured_pairs=len(bot.get_trading_pairs()),
                     eligible_pairs=0,
@@ -87,6 +88,7 @@ class BotRunnerMixin:
             trading_pairs = bot.get_trading_pairs()
             configured_pair_count = len(trading_pairs)
             await update_bot_scan_telemetry(
+                bot.account_id,
                 bot.id,
                 configured_pairs=configured_pair_count,
                 eligible_pairs=0,
@@ -109,7 +111,7 @@ class BotRunnerMixin:
                 db, bot, trading_pairs, pairs_with_positions
             )
             if _early is not None:
-                await update_bot_scan_telemetry(bot.id, finished_at=utcnow().isoformat())
+                await update_bot_scan_telemetry(bot.account_id, bot.id, finished_at=utcnow().isoformat())
                 return _early
 
             eligible_pair_count = len(trading_pairs)
@@ -117,6 +119,7 @@ class BotRunnerMixin:
                 self, bot, trading_pairs, pairs_with_positions
             )
             await update_bot_scan_telemetry(
+                bot.account_id,
                 bot.id,
                 eligible_pairs=eligible_pair_count,
                 selected_pairs=len(trading_pairs),
@@ -152,6 +155,7 @@ class BotRunnerMixin:
             errors = [str(value.get("error", "")) for value in pair_results if value.get("error")]
             timed_out = sum("timed out" in error.lower() for error in errors)
             await update_bot_scan_telemetry(
+                bot.account_id,
                 bot.id,
                 completed_pairs=max(0, len(pair_results) - len(errors)),
                 timed_out_pairs=timed_out,
@@ -164,6 +168,7 @@ class BotRunnerMixin:
         except Exception as e:
             logger.error(f"Error processing bot {bot.name}: {e}", exc_info=True)
             await update_bot_scan_telemetry(
+                bot.account_id,
                 bot.id,
                 error_pairs=1,
                 finished_at=utcnow().isoformat(),

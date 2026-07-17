@@ -6,6 +6,7 @@ and bull flag patterns, enter positions, and manage trailing stops.
 Extracted from MultiBotMonitor.process_bull_flag_bot().
 """
 
+import asyncio
 import logging
 from typing import Any, Dict, Optional, Tuple  # Tuple used by exit helper
 
@@ -162,6 +163,7 @@ async def process_bull_flag_bot(monitor, db: AsyncSession, bot: Bot) -> Dict[str
         # Step 1: Get open positions for this bot
         open_positions_query = select(Position).where(
             Position.bot_id == bot.id,
+            Position.account_id == bot.account_id,
             Position.status == "open",
         )
         open_positions_result = await db.execute(open_positions_query)
@@ -291,6 +293,21 @@ async def _bull_flag_entry_gates(
 ) -> bool:
     """Step 3: max-position + rebalancer gates. Returns False when new entries
     must be skipped this cycle (the gate has already committed)."""
+    from app.config import settings
+    from app.market_stream.config import StreamMarketDataConfig
+    from app.market_stream.ownership import rest_owns_new_entries
+
+    if not rest_owns_new_entries(
+        bot.account_id,
+        bot.id,
+        bot.user_id,
+        StreamMarketDataConfig.from_settings(settings),
+    ):
+        logger.warning(
+            "Bull flag entries are disabled while streaming owns bot %s new entries",
+            bot.id,
+        )
+        return False
     if len(open_positions) >= max_concurrent:
         logger.info(
             f"  At max positions ({len(open_positions)}/{max_concurrent}), skipping scan"
@@ -411,141 +428,185 @@ async def _enter_bull_flag_position(
     monitor, db: AsyncSession, bot: Bot, opportunity: dict,
     existing_product_ids: set, max_concurrent: int, results,
 ) -> None:
-    """Step 5: enter one scanned opportunity — place the market buy, reconcile
-    the fill (fail closed), and book the Position + Trade."""
-    from app.models import Position
-
+    """Step 5: authorize and finalize one scanned opportunity."""
     product_id = opportunity.get("product_id")
     pattern = opportunity.get("pattern")
-
     if not product_id or not pattern:
         return
-
     if product_id in existing_product_ids:
         logger.info(f"  Skipping {product_id} - already have position")
         return
 
+    entry_authorization = None
     try:
         usd_amount = await _resolve_entry_usd_amount(monitor, bot, max_concurrent)
-
         if usd_amount < 10.0:
             logger.warning(
                 f"  Position size ${usd_amount:.2f} below minimum for {product_id}"
             )
             return
-
         current_price = pattern.get("entry_price", 0)
         if current_price <= 0:
             current_price = await monitor.exchange.get_current_price(product_id)
-
         if not current_price or current_price <= 0:
             logger.warning(f"  Could not get entry price for {product_id}")
             return
 
-        # Real ExchangeClient surface — never invent create_market_buy_order
-        order = await monitor.exchange.create_market_order(
-            product_id=product_id,
-            side="BUY",
-            funds=f"{usd_amount:.2f}",
-        )
+        if bool(getattr(monitor.exchange, "supports_stable_order_identity", False)):
+            from app.market_stream.entry_authorizer import build_rest_entry_authorization_session
+            from app.market_stream.execution_fence import ExecutionDecision
 
-        if not _order_succeeded(order):
-            logger.error(
-                "  Buy order failed for %s: %s", product_id, order,
+            decision = ExecutionDecision(
+                account_id=bot.account_id,
+                bot_id=bot.id,
+                category_user_id=bot.user_id,
+                product_id=product_id,
+                timeframe=(bot.strategy_config or {}).get("timeframe", "FIFTEEN_MINUTE"),
+                candle_start=int(pattern.get("confirmation_timestamp", 0)),
+                phase="base_order",
             )
-            results["errors"].append(f"Entry error {product_id}: order not successful")
-            return
-
-        success = order.get("success_response") or {}
-        order_id = (
-            order.get("order_id")
-            or success.get("order_id")
-            or ""
-        )
-        if not order_id:
-            results["errors"].append(
-                f"Entry error {product_id}: no order_id in response"
+            entry_authorization = build_rest_entry_authorization_session(
+                getattr(monitor, "_final_entry_authorizer", None),
+                monitor.exchange,
+                decision,
             )
-            return
+            outcome = await entry_authorization.authorize()
+            if not entry_authorization.authorized:
+                logger.info("Bull flag entry authorization denied for %s: %s", product_id, outcome.value)
+                return
+            entry_authorization.start_renewal()
 
-        # Reconcile actual fill — do not book requested size as filled
-        from app.trading_engine.fill_reconciler import reconcile_order_fill
+        from app.trading_engine.cancel_safe import run_order_finalize
 
-        fill_data = await reconcile_order_fill(
-            exchange=monitor.exchange,
-            order_id=order_id,
-            product_id=product_id,
-            max_retries=10,
-            adjust_btc_fees=True,
-            round_base_to_precision=True,
-        )
-        filled_base = float(fill_data.filled_size or 0)
-        filled_quote = float(fill_data.filled_value or 0)
-        fill_price = float(fill_data.average_price or 0)
-        fee_quote = float(getattr(fill_data, "total_fees", 0) or 0)
-
-        if filled_base <= 0 or fill_price <= 0:
-            logger.error(
-                "  Buy fill unconfirmed for %s order %s "
-                "(base=%s price=%s) — not booking position",
-                product_id, order_id, filled_base, fill_price,
-            )
-            results["errors"].append(
-                f"Entry error {product_id}: fill unconfirmed (fail closed)"
-            )
-            return
-        if filled_quote <= 0:
-            filled_quote = filled_base * fill_price
-
-        position = Position(
-            bot_id=bot.id,
-            account_id=bot.account_id,
-            user_id=bot.user_id,
-            product_id=product_id,
-            status="open",
-            opened_at=utcnow(),
-            average_buy_price=0.0,
-            total_base_acquired=0.0,
-            total_quote_spent=0.0,
-            initial_quote_balance=filled_quote,
-            max_quote_allowed=filled_quote,
-            strategy_config_snapshot=(
-                bot.strategy_config.copy() if bot.strategy_config else {}
+        entry = await run_order_finalize(
+            _execute_bull_flag_entry_order(
+                monitor, db, bot, product_id, pattern, usd_amount, entry_authorization,
             ),
+            label=f"bull flag buy {product_id}",
         )
-        setup_bull_flag_position_stops(position, pattern)
-        db.add(position)
-        await db.flush()  # need position.id for Trade FK
-
-        from app.trading_engine.buy_executor import _create_buy_trade_record
-        await _create_buy_trade_record(
-            db=db,
-            position=position,
-            order_id=order_id,
-            actual_base_amount=filled_base,
-            actual_quote_amount=filled_quote,
-            actual_price=fill_price,
-            trade_type="initial",
-            signal_data={"trigger_reason": "bull_flag_entry"},
-            fee_quote=fee_quote,
-        )
-
-        results["entries"].append({
-            "product_id": product_id,
-            "price": fill_price,
-            "quantity": filled_base,
-            "usd_amount": filled_quote,
-            "stop_loss": pattern.get("stop_loss"),
-            "take_profit_target": pattern.get("take_profit_target"),
-        })
-
+        if entry is None:
+            existing_product_ids.add(product_id)
+            return
+        results["entries"].append(entry)
         logger.info(
-            f"  ✅ Entered {product_id}: ${filled_quote:.2f} at ${fill_price:.4f}, "
+            f"  ✅ Entered {product_id}: ${entry['usd_amount']:.2f} at ${entry['price']:.4f}, "
             f"SL=${pattern.get('stop_loss')}, TP=${pattern.get('take_profit_target')}"
         )
-
         existing_product_ids.add(product_id)
 
+    except asyncio.CancelledError:
+        if entry_authorization is not None:
+            await entry_authorization.stop_renewal()
+            if not entry_authorization.submission_started:
+                await entry_authorization.release_pre_submit()
+        raise
     except Exception as e:
+        if entry_authorization is not None:
+            await entry_authorization.stop_renewal()
+            if not entry_authorization.submission_started:
+                try:
+                    await entry_authorization.release_pre_submit()
+                except Exception:
+                    logger.error("Failed to release bull flag entry authorization", exc_info=True)
         logger.error(f"  Error entering {product_id}: {e}")
         results["errors"].append(f"Entry error {product_id}: {e}")
+
+
+async def _execute_bull_flag_entry_order(
+    monitor,
+    db: AsyncSession,
+    bot: Bot,
+    product_id: str,
+    pattern: dict,
+    usd_amount: float,
+    entry_authorization,
+) -> dict | None:
+    """Submit, reconcile, and durably book a bull-flag entry."""
+    from app.models import Position
+    from app.trading_engine.buy_executor import (
+        _create_buy_trade_record,
+        _find_existing_stable_buy_trade,
+    )
+    from app.trading_engine.fill_reconciler import reconcile_order_fill
+
+    if entry_authorization is not None:
+        await entry_authorization.begin_submission()
+    identity_kwargs = (
+        {"client_order_id": entry_authorization.stable_order_identity}
+        if entry_authorization is not None
+        else {}
+    )
+    order = await monitor.exchange.create_market_order(
+        product_id=product_id,
+        side="BUY",
+        funds=f"{usd_amount:.2f}",
+        **identity_kwargs,
+    )
+    if not _order_succeeded(order):
+        raise ValueError("order not successful")
+    success = order.get("success_response") or {}
+    order_id = order.get("order_id") or success.get("order_id") or ""
+    if not order_id:
+        raise ValueError("no order_id in response")
+    if entry_authorization is not None:
+        existing_trade = await _find_existing_stable_buy_trade(db, bot, order_id)
+        if existing_trade is not None:
+            await entry_authorization.finish_booked()
+            logger.info("Stable bull flag replay found existing trade for %s", product_id)
+            return None
+
+    fill_data = await reconcile_order_fill(
+        exchange=monitor.exchange,
+        order_id=order_id,
+        product_id=product_id,
+        max_retries=10,
+        adjust_btc_fees=True,
+        round_base_to_precision=True,
+    )
+    filled_base = float(fill_data.filled_size or 0)
+    filled_quote = float(fill_data.filled_value or 0)
+    fill_price = float(fill_data.average_price or 0)
+    fee_quote = float(getattr(fill_data, "total_fees", 0) or 0)
+    if filled_base <= 0 or fill_price <= 0:
+        raise ValueError("fill unconfirmed (fail closed)")
+    if filled_quote <= 0:
+        filled_quote = filled_base * fill_price
+
+    position = Position(
+        bot_id=bot.id,
+        account_id=bot.account_id,
+        user_id=bot.user_id,
+        product_id=product_id,
+        status="open",
+        opened_at=utcnow(),
+        average_buy_price=0.0,
+        total_base_acquired=0.0,
+        total_quote_spent=0.0,
+        initial_quote_balance=filled_quote,
+        max_quote_allowed=filled_quote,
+        strategy_config_snapshot=(bot.strategy_config.copy() if bot.strategy_config else {}),
+    )
+    setup_bull_flag_position_stops(position, pattern)
+    db.add(position)
+    await db.flush()
+    await _create_buy_trade_record(
+        db=db,
+        position=position,
+        order_id=order_id,
+        actual_base_amount=filled_base,
+        actual_quote_amount=filled_quote,
+        actual_price=fill_price,
+        trade_type="initial",
+        signal_data={"trigger_reason": "bull_flag_entry"},
+        fee_quote=fee_quote,
+    )
+    if entry_authorization is not None:
+        await entry_authorization.finish_booked()
+    return {
+        "product_id": product_id,
+        "price": fill_price,
+        "quantity": filled_base,
+        "usd_amount": filled_quote,
+        "stop_loss": pattern.get("stop_loss"),
+        "take_profit_target": pattern.get("take_profit_target"),
+    }

@@ -30,7 +30,10 @@ from pydantic import BaseModel, field_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import settings
 from app.database import get_db
+from app.market_stream.config import StreamMarketDataConfig
+from app.market_stream.ownership import EvaluationEngine, get_bot_evaluation_engine
 from app.models import Bot
 
 logger = logging.getLogger(__name__)
@@ -136,6 +139,48 @@ class WebhookResponse(BaseModel):
     reason: str = ""
 
 
+async def _prepare_webhook_entry_input(request, exchange, bot, product_id: str, side: str):
+    """Fetch the fastest decision series and build a shared REST entry session."""
+    import time as _time
+
+    from app.market_stream.entry_authorizer import build_rest_entry_authorization_session
+    from app.market_stream.execution_fence import execution_decision_from_candles
+    from app.services.candle_requirements import build_phase_candle_requirements
+    from app.utils.candle_utils import TIMEFRAME_MAP
+
+    end = int(_time.time())
+    requirements = build_phase_candle_requirements(bot, product_id, [])
+    timeframe = min(
+        (key[1] for key in requirements),
+        key=TIMEFRAME_MAP.__getitem__,
+        default="FIVE_MINUTE",
+    )
+    lookback = min(max(requirements.get((product_id, timeframe), 12), 2), 300)
+    start = end - TIMEFRAME_MAP[timeframe] * lookback
+    try:
+        candles = await exchange.get_candles(product_id, start, end, timeframe)
+    except Exception as exc:
+        logger.warning("Webhook: failed to fetch candles for %s: %s", product_id, exc)
+        candles = []
+    if side != "buy" or not bool(getattr(exchange, "supports_stable_order_identity", False)):
+        return candles, None
+
+    decision = execution_decision_from_candles(
+        account_id=bot.account_id,
+        bot_id=bot.id,
+        category_user_id=bot.user_id,
+        product_id=product_id,
+        candles_by_timeframe={timeframe: candles},
+        as_of_timestamp=end,
+    )
+    app_state = getattr(getattr(request, "app", None), "state", None)
+    return candles, build_rest_entry_authorization_session(
+        getattr(app_state, "market_stream_entry_authorizer", None),
+        exchange,
+        decision,
+    )
+
+
 # ---------------------------------------------------------------------------
 # Webhook endpoint
 # ---------------------------------------------------------------------------
@@ -162,12 +207,20 @@ async def tradingview_webhook(
 
     # 2. Look up bot by webhook token
     result = await db.execute(
-        select(Bot).where(Bot.webhook_token == alert.token)
+        select(Bot).where(Bot.webhook_token == alert.token).limit(2)
     )
-    bot = result.scalars().first()
-    if not bot:
-        logger.warning(f"Webhook rejected: unknown token prefix {alert.token[:8]}...")
+    matching_bots = list(result.scalars().all())
+    if len(matching_bots) != 1:
+        if len(matching_bots) > 1:
+            logger.error(
+                "Webhook rejected: token prefix %s... matches multiple bots",
+                alert.token[:8],
+            )
+        else:
+            logger.warning(f"Webhook rejected: unknown token prefix {alert.token[:8]}...")
+        # Fail closed without revealing whether the token is absent or corruptly duplicated.
         raise HTTPException(status_code=404, detail="Not found")
+    bot = matching_bots[0]
 
     logger.info(f"Webhook received for bot '{bot.name}' (id={bot.id}): side={alert.side}")
 
@@ -203,6 +256,26 @@ async def tradingview_webhook(
             reason=f"Symbol {product_id} not configured on this bot",
         )
 
+    if alert.side == "buy":
+        if settings.process_role == "web":
+            return WebhookResponse(
+                status="rejected",
+                action="none",
+                reason="Buy webhooks cannot execute on the web-only process",
+            )
+        evaluation_engine = get_bot_evaluation_engine(
+            bot.account_id,
+            bot.id,
+            bot.user_id,
+            StreamMarketDataConfig.from_settings(settings),
+        )
+        if evaluation_engine is EvaluationEngine.STREAM:
+            return WebhookResponse(
+                status="rejected",
+                action="none",
+                reason="Direct buy webhooks are disabled while streaming owns new entries",
+            )
+
     # 5. Build exchange client + strategy + engine, then run process_signal
     from app.services.exchange_service import get_exchange_client_for_account
     from app.strategies import StrategyRegistry
@@ -230,18 +303,20 @@ async def tradingview_webhook(
             reason=f"Price fetch failed: {e}",
         )
 
-    # Fetch candles for the strategy (same as the monitor loop does)
-    import time as _time
-    end = int(_time.time())
-    start = end - 3600  # 1 hour of candles
-    candles: list[dict[str, Any]] = []
+    side_lower = alert.side.lower().strip()
     try:
-        candles = await exchange.get_candles(product_id, start, end, "FIVE_MINUTE")
-    except Exception as e:
-        logger.warning(f"Webhook: failed to fetch candles for {product_id}: {e}")
+        candles, entry_authorization = await _prepare_webhook_entry_input(
+            request, exchange, bot, product_id, side_lower,
+        )
+    except (RuntimeError, ValueError) as exc:
+        logger.error("Webhook buy authorization unavailable: %s", exc)
+        return WebhookResponse(
+            status="error",
+            action="none",
+            reason=f"Buy authorization unavailable: {exc}",
+        )
 
     # 6. Build pre-analyzed signal from the webhook alert
-    side_lower = alert.side.lower().strip()
     signal_data: dict[str, Any] = {
         "signal_type": side_lower,  # "buy" or "sell"
         "confidence": 100,  # Webhook signals are explicit — full confidence
@@ -285,10 +360,16 @@ async def tradingview_webhook(
     )
 
     try:
+        entry_kwargs = (
+            {"entry_authorization": entry_authorization}
+            if entry_authorization is not None
+            else {}
+        )
         result = await engine.process_signal(
             candles=candles,
             current_price=current_price,
             pre_analyzed_signal=signal_data,
+            **entry_kwargs,
         )
     except Exception as e:
         logger.error(f"Webhook: process_signal failed for bot '{bot.name}': {e}", exc_info=True)

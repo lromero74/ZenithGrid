@@ -171,6 +171,46 @@ class TestVersionEndpoint:
         assert response.json()["single_user_mode"] is True
 
 
+class TestMarketStreamHealthEndpoint:
+    def _app(self):
+        from app.auth.dependencies import require_superuser
+        from app.routers import system_router
+
+        app = FastAPI()
+        app.include_router(system_router.router)
+        app.dependency_overrides[require_superuser] = lambda: MagicMock(spec=User, is_superuser=True)
+        return app
+
+    def test_requires_superuser_authentication(self):
+        from app.routers import system_router
+
+        app = FastAPI()
+        app.include_router(system_router.router)
+
+        response = TestClient(app).get("/api/market-stream/health")
+
+        assert response.status_code in (401, 403)
+
+    def test_superuser_reads_trader_published_health_from_redis(self):
+        redis = AsyncMock()
+        redis.get.return_value = '{"shadow_mode":true,"subscription":{"coverage_pct":100.0},"alerts":[]}'
+
+        with patch("app.routers.system_router.get_redis", new_callable=AsyncMock, return_value=redis):
+            response = TestClient(self._app()).get("/api/market-stream/health")
+
+        assert response.status_code == 200
+        assert response.json()["subscription"]["coverage_pct"] == 100.0
+
+    def test_missing_health_is_service_unavailable(self):
+        redis = AsyncMock()
+        redis.get.return_value = None
+
+        with patch("app.routers.system_router.get_redis", new_callable=AsyncMock, return_value=redis):
+            response = TestClient(self._app()).get("/api/market-stream/health")
+
+        assert response.status_code == 503
+
+
 class TestBrandEndpoint:
     """Tests for GET /api/brand"""
 

@@ -83,6 +83,42 @@ export interface BotScanTelemetry {
   deferred_pairs: number;
   started_at: string;
   finished_at: string | null;
+  entry_engine: 'rest' | 'stream';
+  observation_engine: 'stream_shadow' | null;
+  position_engine: 'rest';
+  stream?: BotStreamTelemetry | null;
+}
+
+export interface BotStreamPassTelemetry {
+  candle_close: string;
+  eligible_pairs: number;
+  captured_pairs: number;
+  evaluated_pairs: number;
+  suppressed_pairs: number;
+  failed_pairs: number;
+  pending_pairs: number;
+  coverage_pct: number | null;
+  evaluation_latency_ms_p95: number | null;
+  evaluation_latency_ms_max: number | null;
+  degraded_reasons: Record<string, number>;
+}
+
+export interface BotStreamRollingTelemetry {
+  passes: number;
+  eligible_pair_events: number;
+  completed_pair_events: number;
+  evaluated_pair_events: number;
+  suppressed_pair_events: number;
+  failed_pair_events: number;
+  coverage_pct: number | null;
+  evaluation_latency_ms_p95: number | null;
+  evaluation_latency_ms_max: number | null;
+  degraded_reasons: Record<string, number>;
+}
+
+export interface BotStreamTelemetry {
+  latest: BotStreamPassTelemetry;
+  rolling: BotStreamRollingTelemetry;
 }
 
 export interface BotTemplate {

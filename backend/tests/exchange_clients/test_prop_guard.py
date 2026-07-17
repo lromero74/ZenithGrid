@@ -672,6 +672,49 @@ class TestVolatilityAdjustment:
         assert actual_size < 1.0
 
     @pytest.mark.asyncio
+    async def test_market_order_preserves_stable_client_order_id(self):
+        state = _make_prop_firm_state(
+            daily_start_equity=100000.0,
+            initial_deposit=100000.0,
+        )
+        inner = _make_mock_inner_client(equity=99000.0)
+        inner.get_candles = AsyncMock(return_value=[])
+        guard = PropGuardClient(
+            inner=inner,
+            account_id=1,
+            db_session_maker=_make_mock_db_session_maker(state=state),
+        )
+        stable_id = "01f6ac9e-bb14-5d61-b4f0-98d6ba3f5082"
+
+        await guard.create_market_order(
+            product_id="BTC-USD", side="BUY", funds="10", client_order_id=stable_id,
+        )
+
+        assert inner.create_market_order.await_args.kwargs["client_order_id"] == stable_id
+
+    @pytest.mark.asyncio
+    async def test_limit_order_preserves_stable_client_order_id(self):
+        state = _make_prop_firm_state(
+            daily_start_equity=100000.0,
+            initial_deposit=100000.0,
+        )
+        inner = _make_mock_inner_client(equity=99000.0)
+        inner.get_candles = AsyncMock(return_value=[])
+        guard = PropGuardClient(
+            inner=inner,
+            account_id=1,
+            db_session_maker=_make_mock_db_session_maker(state=state),
+        )
+        stable_id = "01f6ac9e-bb14-5d61-b4f0-98d6ba3f5082"
+
+        await guard.create_limit_order(
+            product_id="BTC-USD", side="BUY", limit_price=49000.0,
+            funds="10", client_order_id=stable_id,
+        )
+
+        assert inner.create_limit_order.await_args.kwargs["client_order_id"] == stable_id
+
+    @pytest.mark.asyncio
     async def test_low_volatility_no_reduction(self):
         """Happy path: low vol keeps original size."""
         state = _make_prop_firm_state(

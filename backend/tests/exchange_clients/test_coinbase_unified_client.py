@@ -585,6 +585,21 @@ class TestOrderDelegation:
         mock.assert_called_once_with(client._request, "ETH-USD", "BUY", None, "100.00")
 
     @pytest.mark.asyncio
+    async def test_create_market_order_forwards_stable_client_order_id(self):
+        client = CoinbaseClient(key_name="k", private_key="p")
+        stable_id = "01f6ac9e-bb14-5d61-b4f0-98d6ba3f5082"
+
+        with patch("app.coinbase_api.order_api.create_market_order", new_callable=AsyncMock) as mock:
+            mock.return_value = {"order_id": "ord-stable"}
+            await client.create_market_order(
+                "ETH-USD", "BUY", funds="100.00", client_order_id=stable_id,
+            )
+
+        mock.assert_called_once_with(
+            client._request, "ETH-USD", "BUY", None, "100.00", client_order_id=stable_id,
+        )
+
+    @pytest.mark.asyncio
     async def test_create_limit_order_delegates(self):
         """create_limit_order delegates to order_api.create_limit_order."""
         client = CoinbaseClient(key_name="k", private_key="p")
@@ -601,6 +616,20 @@ class TestOrderDelegation:
         mock.assert_called_once_with(
             client._request, "BTC-USD", "BUY", 50000.0, "0.01", None, "gtd", end, post_only=False,
         )
+
+    @pytest.mark.asyncio
+    async def test_create_limit_order_forwards_stable_client_order_id(self):
+        client = CoinbaseClient(key_name="k", private_key="p")
+        stable_id = "01f6ac9e-bb14-5d61-b4f0-98d6ba3f5082"
+
+        with patch("app.coinbase_api.order_api.create_limit_order", new_callable=AsyncMock) as mock:
+            mock.return_value = {"order_id": "lmt-stable"}
+            await client.create_limit_order(
+                "BTC-USD", "BUY", limit_price=50000.0, funds="100.00",
+                client_order_id=stable_id,
+            )
+
+        assert mock.await_args.kwargs["client_order_id"] == stable_id
 
     @pytest.mark.asyncio
     async def test_create_limit_order_defaults(self):

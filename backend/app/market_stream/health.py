@@ -10,6 +10,20 @@ from app.market_stream.coinbase_protocol import ParsedProtocolMessage
 HEALTH_REDIS_KEY = "zenith:market-stream:health"
 
 
+async def read_published_stream_health(redis: Any) -> dict[str, Any] | None:
+    """Read the split-process-safe stream health snapshot from Redis."""
+    payload = await redis.get(HEALTH_REDIS_KEY)
+    if payload is None:
+        return None
+    try:
+        decoded = json.loads(payload)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("published stream health is invalid JSON") from exc
+    if not isinstance(decoded, dict):
+        raise ValueError("published stream health must be a JSON object")
+    return decoded
+
+
 class StreamHealthTracker:
     def __init__(
         self,
@@ -17,6 +31,7 @@ class StreamHealthTracker:
         stale_after_seconds: int,
         shadow_mode: bool,
         shadow_evaluation_enabled: bool = False,
+        execution_enabled: bool = False,
     ) -> None:
         self.stale_after_seconds = stale_after_seconds
         self.shadow_mode = shadow_mode
@@ -39,6 +54,37 @@ class StreamHealthTracker:
             "enabled": shadow_evaluation_enabled,
             "available": not shadow_evaluation_enabled,
         }
+        self._execution: dict[str, Any] = {
+            "enabled": execution_enabled,
+            "available": not execution_enabled,
+        }
+
+    def record_execution(self, telemetry: dict[str, Any]) -> None:
+        required = {
+            "enabled", "target_routes", "active_routes", "renewal_running",
+            "activation_failures", "renewal_failures", "renewal_losses", "handback_failures",
+        }
+        if not isinstance(telemetry, dict) or set(telemetry) != required:
+            raise ValueError("stream execution telemetry is invalid")
+        if telemetry["enabled"] is not True or not isinstance(telemetry["renewal_running"], bool):
+            raise ValueError("stream execution telemetry state is invalid")
+        for field in required - {"enabled", "renewal_running"}:
+            value = telemetry[field]
+            if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+                raise ValueError("stream execution telemetry counters must be non-negative integers")
+        if telemetry["active_routes"] > telemetry["target_routes"]:
+            raise ValueError("stream execution active routes exceed target routes")
+        self._execution = {
+            **telemetry,
+            "available": True,
+            "telemetry_failures": self._execution.get("telemetry_failures", 0),
+        }
+
+    def record_execution_failure(self) -> None:
+        if self._execution.get("enabled") is not True:
+            raise ValueError("stream execution telemetry is not enabled")
+        self._execution["available"] = False
+        self._execution["telemetry_failures"] = self._execution.get("telemetry_failures", 0) + 1
 
     def record_shadow_evaluation(self, telemetry: dict[str, Any]) -> None:
         required = {
@@ -46,7 +92,7 @@ class StreamHealthTracker:
             "durable_pending", "durable_accounts", "durable_memory_bytes", "failures",
         }
         allowed = required | {
-            "scheduler_pending", "deferred_pending", "completed", "deduplicated",
+            "scheduler_pending", "deferred_pending", "peak_scheduler_pending", "completed", "deduplicated",
             "failed", "timed_out", "overflowed", "stale", "capture_failures",
             "commit_observer_failures",
             "decision_comparisons", "decision_matches", "decision_divergences",
@@ -67,13 +113,22 @@ class StreamHealthTracker:
                 raise ValueError("shadow evaluation telemetry counters must be non-negative integers")
         if telemetry["route_capacity"] <= 0 or telemetry["pending_capacity"] <= 0:
             raise ValueError("shadow evaluation telemetry capacities must be positive")
-        if telemetry["routes"] > telemetry["route_capacity"] or telemetry["pending"] > telemetry["pending_capacity"]:
+        if (
+            telemetry["routes"] > telemetry["route_capacity"]
+            or telemetry["pending"] > telemetry["pending_capacity"]
+            or telemetry.get("peak_scheduler_pending", 0) > telemetry["pending_capacity"]
+        ):
             raise ValueError("shadow evaluation telemetry exceeds configured capacity")
         recorded = {field: telemetry[field] for field in allowed if field in telemetry}
         recorded["available"] = True
         recorded["telemetry_failures"] = self._shadow_evaluation.get("telemetry_failures", 0)
         recorded["route_usage_pct"] = round((telemetry["routes"] / telemetry["route_capacity"]) * 100, 6)
         recorded["pending_usage_pct"] = round((telemetry["pending"] / telemetry["pending_capacity"]) * 100, 6)
+        if "peak_scheduler_pending" in telemetry:
+            recorded["peak_scheduler_usage_pct"] = round(
+                (telemetry["peak_scheduler_pending"] / telemetry["pending_capacity"]) * 100,
+                6,
+            )
         comparison_capacity = telemetry.get("comparison_capacity", 0)
         if comparison_capacity > 0:
             comparison_used = telemetry.get("comparison_pending", 0) + telemetry.get("comparison_results", 0)
@@ -244,6 +299,16 @@ class StreamHealthTracker:
             alerts.append("decision_comparison_failures")
         if self._shadow_evaluation.get("enabled") is True and self._shadow_evaluation.get("available") is not True:
             alerts.append("shadow_evaluation_telemetry_unavailable")
+        if self._execution.get("active_routes", 0) < self._execution.get("target_routes", 0):
+            alerts.append("stream_execution_routes_incomplete")
+        if self._execution.get("target_routes", 0) and self._execution.get("renewal_running") is not True:
+            alerts.append("stream_execution_renewal_stopped")
+        if any(self._execution.get(field, 0) for field in (
+            "activation_failures", "renewal_failures", "renewal_losses", "handback_failures",
+        )):
+            alerts.append("stream_execution_ownership_failures")
+        if self._execution.get("enabled") is True and self._execution.get("available") is not True:
+            alerts.append("stream_execution_telemetry_unavailable")
         return {
             "shadow_mode": self.shadow_mode,
             "checked_at": checked_at.isoformat(),
@@ -266,6 +331,7 @@ class StreamHealthTracker:
                 "coverage_pct": coverage_pct,
             },
             "shadow_evaluation": dict(self._shadow_evaluation),
+            "execution": dict(self._execution),
             "alerts": alerts,
         }
 

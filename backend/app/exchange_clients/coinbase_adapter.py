@@ -29,6 +29,10 @@ class CoinbaseAdapter(ExchangeClient):
         # Now 'exchange' can be used anywhere an ExchangeClient is expected
     """
 
+    @property
+    def supports_stable_order_identity(self) -> bool:
+        return True
+
     def __init__(self, coinbase_client: CoinbaseClient):
         """
         Initialize the adapter with a CoinbaseClient instance.
@@ -186,13 +190,16 @@ class CoinbaseAdapter(ExchangeClient):
         side: str,
         size: Optional[str] = None,
         funds: Optional[str] = None,
+        client_order_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Create and execute a market order."""
+        kwargs = {"client_order_id": client_order_id} if client_order_id is not None else {}
         return await self._client.create_market_order(
             product_id=product_id,
             side=side,
             size=size,
             funds=funds,
+            **kwargs,
         )
 
     async def create_limit_order(
@@ -205,8 +212,10 @@ class CoinbaseAdapter(ExchangeClient):
         time_in_force: str = "gtc",
         end_time: Optional[datetime] = None,
         post_only: bool = False,
+        client_order_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Create a limit order. post_only=True is maker-only (Coinbase rejects a cross)."""
+        kwargs = {"client_order_id": client_order_id} if client_order_id is not None else {}
         return await self._client.create_limit_order(
             product_id=product_id,
             side=side,
@@ -216,6 +225,7 @@ class CoinbaseAdapter(ExchangeClient):
             time_in_force=time_in_force,
             end_time=end_time,
             post_only=post_only,
+            **kwargs,
         )
 
     async def get_order(self, order_id: str) -> Dict[str, Any]:

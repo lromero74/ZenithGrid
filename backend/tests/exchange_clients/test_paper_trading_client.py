@@ -1014,6 +1014,35 @@ class TestOrderWrappers:
         assert result["success"] is True
         assert float(result["filled_size"]) == pytest.approx(0.5)
 
+    @pytest.mark.asyncio
+    async def test_stable_client_order_id_is_preserved_on_paper_fill(self):
+        balances = {"BTC": 0.0, "ETH": 0.0, "USD": 100000.0}
+        account = _make_mock_account(paper_balances=balances)
+        db = _make_mock_db()
+        client = PaperTradingClient(account, db, real_client=_make_mock_real_client(price=50000.0))
+        stable_id = "01f6ac9e-bb14-5d61-b4f0-98d6ba3f5082"
+
+        first = await client.create_market_order(
+            product_id="BTC-USD", side="buy", funds="10000", client_order_id=stable_id,
+        )
+        assert first["order_id"] == f"paper-{stable_id}"
+        assert client.balances["USD"] == pytest.approx(90000.0)
+
+    @pytest.mark.asyncio
+    async def test_limit_order_forwards_stable_identity_to_paper_market_fill(self):
+        balances = {"BTC": 0.0, "ETH": 0.0, "USD": 100000.0}
+        account = _make_mock_account(paper_balances=balances)
+        client = PaperTradingClient(
+            account, _make_mock_db(), real_client=_make_mock_real_client(price=50000.0),
+        )
+        stable_id = "01f6ac9e-bb14-5d61-b4f0-98d6ba3f5082"
+
+        first = await client.create_limit_order(
+            "BTC-USD", "buy", 49000.0, funds="10000", client_order_id=stable_id,
+        )
+        assert first["order_id"] == f"paper-{stable_id}"
+        assert client.balances["USD"] == pytest.approx(90000.0)
+
 
 # =========================================================
 # Convenience trading methods

@@ -9,8 +9,14 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from app.monitor.pair_processor import process_bot_pair, _log_indicator_evaluations
+from app.monitor.pair_processor import (
+    _execute_trades,
+    _log_indicator_evaluations,
+    _rest_entry_authorization,
+    process_bot_pair,
+)
 from app.market_stream.decision_comparison import candle_input_fingerprint, decision_state_fingerprint
+from app.market_stream.entry_authorizer import FinalEntryAuthorizer
 from app.utils.timeutil import utcnow
 
 
@@ -66,6 +72,7 @@ def _make_position(
 def _make_monitor():
     monitor = MagicMock()
     monitor.exchange = MagicMock()
+    monitor.exchange.supports_stable_order_identity = False
     candles = [
         {"open": 0.05, "high": 0.052, "low": 0.049, "close": 0.051, "volume": 100}
     ] * 50
@@ -873,6 +880,73 @@ class TestPairProcessorSyntheticPctThreshold:
 
 
 class TestPairProcessorSimultaneousDeals:
+    def test_rest_entry_authorization_uses_exact_account_and_supported_exchange(self):
+        monitor = _make_monitor()
+        monitor.exchange.supports_stable_order_identity = True
+        monitor._final_entry_authorizer = FinalEntryAuthorizer(AsyncMock())
+        bot = _make_bot(account_id=10, user_id=7)
+
+        session = _rest_entry_authorization(
+            monitor,
+            bot,
+            "ETH-BTC",
+            {"FIVE_MINUTE": [{"start": 1_784_067_000}]},
+        )
+
+        assert session.matches_scope(10, bot.id, 7, "ETH-BTC") is True
+        assert session.request.decision_token == session.stable_order_identity
+
+        monitor.exchange.supports_stable_order_identity = False
+        assert _rest_entry_authorization(
+            monitor,
+            bot,
+            "ETH-BTC",
+            {},
+        ) is None
+
+        monitor.exchange.supports_stable_order_identity = True
+        monitor._final_entry_authorizer = None
+        with pytest.raises(RuntimeError, match="process-owned entry authorizer"):
+            _rest_entry_authorization(
+                monitor,
+                bot,
+                "ETH-BTC",
+                {"FIVE_MINUTE": [{"start": 1_784_067_000}]},
+            )
+
+    @pytest.mark.asyncio
+    async def test_rest_new_entry_forwards_shared_final_authorization(self, db_session):
+        monitor = _make_monitor()
+        bot = _make_bot()
+        strategy = _make_strategy()
+        entry_authorization = MagicMock()
+
+        with (
+            patch(
+                "app.monitor.pair_processor._rest_entry_authorization",
+                return_value=entry_authorization,
+            ),
+            patch("app.monitor.pair_processor.StrategyTradingEngine") as engine_class,
+        ):
+            engine_class.return_value.process_signal = AsyncMock(return_value=_make_engine_result())
+            await _execute_trades(
+                monitor,
+                db_session,
+                bot,
+                "ETH-BTC",
+                strategy,
+                [],
+                0.05,
+                {"FIVE_MINUTE": [{"start": 1_784_067_000}]},
+                {"base_order_signal": True},
+                [],
+                bot.strategy_config,
+            )
+
+        assert engine_class.return_value.process_signal.await_args.kwargs[
+            "entry_authorization"
+        ] is entry_authorization
+
     """Tests for simultaneous same-pair deal opening."""
 
     @pytest.mark.asyncio
@@ -924,6 +998,68 @@ class TestPairProcessorSimultaneousDeals:
 
         # Should create 2 engines: one for existing position, one for new simultaneous deal
         assert len(engine_instances) == 2
+
+    @pytest.mark.asyncio
+    async def test_stream_owner_blocks_rest_new_entry_but_keeps_existing_position_management(self, db_session):
+        monitor = _make_monitor()
+        bot = _make_bot(strategy_config={
+            "max_concurrent_deals": 2,
+            "max_safety_orders": 2,
+            "timeframe": "FIVE_MINUTE",
+            "max_simultaneous_same_pair": 3,
+        })
+        position = _make_position(strategy_config_snapshot=bot.strategy_config.copy())
+        strategy = _make_strategy()
+
+        with patch(
+            "app.trading_engine.position_manager.get_active_positions_for_pair",
+            new_callable=AsyncMock,
+            return_value=[position],
+        ), patch(
+            "app.trading_engine.position_manager.all_positions_exhausted_safety_orders",
+            return_value=True,
+        ), patch(
+            "app.monitor.pair_processor.rest_owns_new_entries",
+            return_value=False,
+        ) as ownership_fence, patch(
+            "app.monitor.pair_processor.StrategyRegistry.get_strategy",
+            return_value=strategy,
+        ), patch(
+            "app.monitor.pair_processor.StrategyTradingEngine",
+        ) as engine_class:
+            engine_class.return_value.process_signal = AsyncMock(return_value=_make_engine_result())
+
+            await process_bot_pair(monitor, db_session, bot, "ETH-BTC")
+
+        assert engine_class.call_count == 1
+        ownership_fence.assert_called_once()
+        assert ownership_fence.call_args.args[:3] == (bot.account_id, bot.id, bot.user_id)
+        engine_class.return_value.process_signal.assert_awaited_once()
+        assert engine_class.return_value.process_signal.await_args.kwargs["position_override"] is position
+
+    @pytest.mark.asyncio
+    async def test_stream_owner_blocks_rest_new_entry_when_pair_has_no_position(self, db_session):
+        monitor = _make_monitor()
+        bot = _make_bot()
+        strategy = _make_strategy()
+
+        with patch(
+            "app.trading_engine.position_manager.get_active_positions_for_pair",
+            new_callable=AsyncMock,
+            return_value=[],
+        ), patch(
+            "app.monitor.pair_processor.rest_owns_new_entries",
+            return_value=False,
+        ), patch(
+            "app.monitor.pair_processor.StrategyRegistry.get_strategy",
+            return_value=strategy,
+        ), patch(
+            "app.monitor.pair_processor.StrategyTradingEngine",
+        ) as engine_class:
+            result = await process_bot_pair(monitor, db_session, bot, "ETH-BTC")
+
+        assert result == {"action": "none", "reason": "REST new-entry ownership disabled"}
+        engine_class.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_no_simultaneous_deal_when_sos_not_exhausted(self, db_session):

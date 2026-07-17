@@ -43,7 +43,8 @@ def build_bot_candle_requirements(
     if bot.strategy_type == "bull_flag" or not pairs:
         return {}
     config = dict(strategy_config) if strategy_config is not None else (bot.strategy_config or {})
-    strategy = StrategyRegistry.get_strategy(bot.strategy_type, {**config, "user_id": bot.user_id})
+    strategy_type = "indicator_based" if bot.strategy_type == "conditional_dca" else bot.strategy_type
+    strategy = StrategyRegistry.get_strategy(strategy_type, {**config, "user_id": bot.user_id})
     if hasattr(strategy, "analyze_multiple_pairs_batch") and len(pairs) > 1:
         timeframe_lookbacks = dict(BATCH_CANDLE_REQUIREMENTS)
     else:
@@ -73,18 +74,11 @@ def build_phase_candle_requirements(
     strategy_config: Mapping[str, Any] | None = None,
 ) -> dict[tuple[str, str], int]:
     """Return the candle inputs consumed for the pair's currently applicable phases."""
-    from app.strategies.safety_order_calculator import effective_max_safety_orders
-    from app.trading_engine.position_manager import all_positions_exhausted_safety_orders
-
     config = dict(strategy_config) if strategy_config is not None else (bot.strategy_config or {})
     active_positions = tuple(positions)
     if active_positions:
         phases = ["safety_order_conditions", "take_profit_conditions"]
-        max_same_pair = max(int(config.get("max_simultaneous_same_pair", 1) or 1), 1)
-        if (
-            len(active_positions) < max_same_pair
-            and all_positions_exhausted_safety_orders(active_positions, effective_max_safety_orders(config))
-        ):
+        if base_order_phase_is_applicable(config, active_positions):
             phases.insert(0, "base_order_conditions")
     else:
         phases = ["base_order_conditions"]
@@ -95,6 +89,27 @@ def build_phase_candle_requirements(
         (product_id, timeframe): INDICATOR_WARMUP_LOOKBACKS.get(timeframe, 100)
         for timeframe in timeframes
     }
+
+
+def base_order_phase_is_applicable(
+    strategy_config: Mapping[str, Any],
+    positions: Iterable[Any],
+) -> bool:
+    """Return whether current same-pair positions permit another base-order deal."""
+    from app.strategies.safety_order_calculator import effective_max_safety_orders
+    from app.trading_engine.position_manager import all_positions_exhausted_safety_orders
+
+    active_positions = tuple(positions)
+    if not active_positions:
+        return True
+    max_same_pair = max(int(strategy_config.get("max_simultaneous_same_pair", 1) or 1), 1)
+    return (
+        len(active_positions) < max_same_pair
+        and all_positions_exhausted_safety_orders(
+            active_positions,
+            effective_max_safety_orders(dict(strategy_config)),
+        )
+    )
 
 
 def merge_candle_requirements(
