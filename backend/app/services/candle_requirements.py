@@ -4,17 +4,17 @@ from collections.abc import Iterable, Mapping
 from typing import Any
 
 from app.strategies import StrategyRegistry
-from app.utils.candle_utils import TIMEFRAME_MAP, get_timeframes_for_phases
+from app.utils.candle_utils import SYNTHETIC_LOOKBACK_LIMITS, TIMEFRAME_MAP, get_timeframes_for_phases
 
 
 BATCH_CANDLE_REQUIREMENTS = (
     ("FIVE_MINUTE", 100),
     ("ONE_MINUTE", 300),
-    ("THREE_MINUTE", 100),
+    ("THREE_MINUTE", 99),
     ("TEN_MINUTE", 100),
     ("ONE_HOUR", 100),
     ("FIFTEEN_MINUTE", 100),
-    ("FOUR_HOUR", 100),
+    ("FOUR_HOUR", 74),
 )
 
 INDICATOR_WARMUP_LOOKBACKS = {
@@ -54,11 +54,15 @@ def build_bot_candle_requirements(
             if not timeframes and config.get("timeframe"):
                 timeframes = {config["timeframe"]}
             timeframe_lookbacks = {
-                timeframe: INDICATOR_WARMUP_LOOKBACKS.get(timeframe, 100)
+                timeframe: min(
+                    INDICATOR_WARMUP_LOOKBACKS.get(timeframe, 100),
+                    SYNTHETIC_LOOKBACK_LIMITS.get(timeframe, INDICATOR_WARMUP_LOOKBACKS.get(timeframe, 100)),
+                )
                 for timeframe in timeframes
             }
         else:
-            timeframe_lookbacks = {config.get("timeframe", "FIVE_MINUTE"): 100}
+            timeframe = config.get("timeframe", "FIVE_MINUTE")
+            timeframe_lookbacks = {timeframe: min(100, SYNTHETIC_LOOKBACK_LIMITS.get(timeframe, 100))}
     return {
         (product_id, timeframe): lookback
         for product_id in pairs
@@ -86,7 +90,10 @@ def build_phase_candle_requirements(
     if not timeframes and config.get("timeframe"):
         timeframes = {config["timeframe"]}
     return {
-        (product_id, timeframe): INDICATOR_WARMUP_LOOKBACKS.get(timeframe, 100)
+        (product_id, timeframe): min(
+            INDICATOR_WARMUP_LOOKBACKS.get(timeframe, 100),
+            SYNTHETIC_LOOKBACK_LIMITS.get(timeframe, INDICATOR_WARMUP_LOOKBACKS.get(timeframe, 100)),
+        )
         for timeframe in timeframes
     }
 

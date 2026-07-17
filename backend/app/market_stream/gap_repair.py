@@ -11,10 +11,7 @@ from app.coinbase_api.public_market_data import get_candles_strict
 from app.market_stream.models import ClosedCandle
 from app.market_stream.candle_store import CandleStore
 from app.market_stream.rollups import rollup_closed_candles
-from app.utils.candle_utils import SYNTHETIC_TIMEFRAMES, TIMEFRAME_MAP
-
-
-MAX_COINBASE_CANDLES_PER_REQUEST = 300
+from app.utils.candle_utils import MAX_COINBASE_CANDLES_PER_REQUEST, SYNTHETIC_TIMEFRAMES, TIMEFRAME_MAP
 
 
 class BackfillError(ValueError):

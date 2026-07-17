@@ -366,6 +366,7 @@ def _submit_rest_decision_observation(
             product_id=product_id,
             candles_by_timeframe=candles_by_timeframe,
             as_of_timestamp=int(utcnow().timestamp()),
+            allow_trailing_open=True,
         )
         trigger_timeframe = execution_decision.timeframe
         candle_start = execution_decision.candle_start
@@ -615,6 +616,7 @@ def _rest_entry_authorization(
         product_id=product_id,
         candles_by_timeframe=candles_by_timeframe,
         as_of_timestamp=int(utcnow().timestamp()),
+        allow_trailing_open=True,
     )
     return build_rest_entry_authorization_session(
         getattr(monitor, "_final_entry_authorizer", None),
