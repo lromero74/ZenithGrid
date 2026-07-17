@@ -83,7 +83,12 @@ main() {
 
     cd "$ROOT_DIR"
     git describe --tags --exact-match >/dev/null
-    if [[ -n "$(git status --porcelain)" ]]; then
+    local checkout_changes
+    if ! checkout_changes="$(tracked_checkout_changes)"; then
+        echo "Unable to inspect the production checkout; refusing paper stream canary activation." >&2
+        exit 2
+    fi
+    if [[ -n "$checkout_changes" ]]; then
         echo "Production checkout must be clean before paper stream canary activation." >&2
         exit 2
     fi
