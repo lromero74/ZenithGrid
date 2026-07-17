@@ -2010,6 +2010,16 @@
       "stream_supports_new_entries"
     ]
   },
+  "backend/app/market_stream/paper_canary.py": {
+    "classes": {},
+    "functions": [
+      "parse_paper_canary_route",
+      "validate_paper_canary_activation",
+      "validate_paper_canary_admission",
+      "validate_paper_canary_route",
+      "validate_paper_canary_subscription"
+    ]
+  },
   "backend/app/market_stream/parity.py": {
     "classes": {
       "CandleParityService": [
