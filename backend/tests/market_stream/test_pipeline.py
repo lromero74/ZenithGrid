@@ -344,6 +344,40 @@ async def test_configured_three_minute_rollup_emits_once_on_full_boundary():
     assert checkpoints.save_checkpoint.await_count == 4
 
 
+def test_hierarchical_rollup_uses_causal_close_before_quiet_leading_bucket():
+    pipeline = StreamCandlePipeline(redis=AsyncMock(), checkpoint_store=AsyncMock())
+    pipeline.configure_requirements({("BTC-USD", "THREE_MINUTE"): 1})
+    starts = (-60, 60, 120)
+    closes = (Decimal("99"), Decimal("101"), Decimal("102"))
+    candles = tuple(
+        ClosedCandle(
+            product_id="BTC-USD",
+            timeframe="ONE_MINUTE",
+            start=int(BASE_TIME.timestamp()) + offset,
+            open=close,
+            high=close,
+            low=close,
+            close=close,
+            volume=Decimal("1"),
+            trade_count=1,
+        )
+        for offset, close in zip(starts, closes)
+    )
+    for candle in candles:
+        pipeline.store.append(candle, recorded_at=BASE_TIME + timedelta(seconds=181))
+
+    published = pipeline._rollup_ready_candles(
+        (candles[-1],),
+        recorded_at=BASE_TIME + timedelta(seconds=181),
+    )
+
+    assert len(published) == 1
+    assert published[0].start == int(BASE_TIME.timestamp())
+    assert published[0].open == Decimal("99")
+    assert published[0]._synthetic_count == 1
+    assert published[0]._synthetic_total == 3
+
+
 @pytest.mark.asyncio
 async def test_hierarchical_runtime_rollup_builds_ten_minute_from_five_minute_source():
     pipeline = StreamCandlePipeline(redis=AsyncMock(), checkpoint_store=AsyncMock())

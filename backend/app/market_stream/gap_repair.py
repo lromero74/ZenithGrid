@@ -46,6 +46,7 @@ class _BackfillPlan:
     source_timeframe: str
     source_start: int
     source_end: int
+    fetch_start: int
     aggregation_factor: int
     request_count: int
 
@@ -231,14 +232,21 @@ class BoundedCandleBackfill:
         if aligned_end <= 0:
             raise ValueError("backfill end does not contain a closed target timeframe")
         source_count = lookback * factor
-        request_count = (source_count + MAX_COINBASE_CANDLES_PER_REQUEST - 1) // MAX_COINBASE_CANDLES_PER_REQUEST
+        needs_seed = self.request_owner == "repair" and gap_anchor is None and source_count > 1
+        planned_count = source_count + (1 if needs_seed else 0)
+        request_count = (
+            planned_count + MAX_COINBASE_CANDLES_PER_REQUEST - 1
+        ) // MAX_COINBASE_CANDLES_PER_REQUEST
+        fetch_count = request_count * MAX_COINBASE_CANDLES_PER_REQUEST if needs_seed else source_count
+        source_start = aligned_end - (source_count * source_interval)
         return _BackfillPlan(
             product_id=product_id,
             timeframe=timeframe,
             lookback=lookback,
             source_timeframe=source_timeframe,
-            source_start=aligned_end - (source_count * source_interval),
+            source_start=source_start,
             source_end=aligned_end,
+            fetch_start=max(0, aligned_end - (fetch_count * source_interval)),
             aggregation_factor=factor,
             request_count=request_count,
         )
@@ -248,7 +256,7 @@ class BoundedCandleBackfill:
         page_span = MAX_COINBASE_CANDLES_PER_REQUEST * interval
         windows = tuple(
             (start, min(start + page_span, plan.source_end))
-            for start in range(plan.source_start, plan.source_end, page_span)
+            for start in range(plan.fetch_start, plan.source_end, page_span)
         )
 
         async def fetch_page(start: int, end: int):
@@ -283,13 +291,16 @@ class BoundedCandleBackfill:
         starts = [candle.start for candle in source]
         if len(starts) != len(set(starts)) or any(start % interval for start in starts):
             raise BackfillError(f"REST candle response for {plan.product_id} has duplicate or misaligned starts")
-        if plan.aggregation_factor == 1:
-            return source
+        prior = next((candle for candle in reversed(source) if candle.start < plan.source_start), None)
+        source = tuple(candle for candle in source if candle.start >= plan.source_start)
+        if not source:
+            return ()
         return rollup_closed_candles(
             source,
             plan.timeframe,
             source_start=plan.source_start,
             source_end=plan.source_end,
+            prior_close=prior.close if prior is not None else None,
         )
 
     async def repair_gap(

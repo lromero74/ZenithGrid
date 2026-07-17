@@ -37,7 +37,7 @@ class CandleCheckpointStore:
         if candle.start < 0 or candle.start % interval != 0:
             raise ValueError("checkpoint candle start is not timeframe-aligned")
         payload = {
-            "v": 1,
+            "v": 2,
             "s": candle.start,
             "o": str(candle.open),
             "h": str(candle.high),
@@ -45,6 +45,9 @@ class CandleCheckpointStore:
             "c": str(candle.close),
             "q": str(candle.volume),
             "n": candle.trade_count,
+            "x": candle._synthetic,
+            "xn": candle._synthetic_count,
+            "xt": candle._synthetic_total,
         }
         await self.redis.set(
             self.checkpoint_key(candle.product_id, candle.timeframe),
@@ -58,7 +61,8 @@ class CandleCheckpointStore:
             return None
         try:
             payload = json.loads(raw)
-            if not isinstance(payload, dict) or payload.get("v") != 1 or isinstance(payload.get("v"), bool):
+            version = payload.get("v") if isinstance(payload, dict) else None
+            if not isinstance(version, int) or isinstance(version, bool) or version not in (1, 2):
                 raise ValueError("unsupported checkpoint version")
             start = payload["s"]
             trade_count = payload["n"]
@@ -71,6 +75,20 @@ class CandleCheckpointStore:
             for field in ("o", "h", "l", "c", "q"):
                 if not isinstance(payload[field], str):
                     raise ValueError("checkpoint Decimal fields must be strings")
+            synthetic = False
+            synthetic_count = 0
+            synthetic_total = 0
+            if version == 2:
+                synthetic = payload["x"]
+                synthetic_count = payload["xn"]
+                synthetic_total = payload["xt"]
+                if not isinstance(synthetic, bool):
+                    raise ValueError("checkpoint synthetic flag must be boolean")
+                if any(
+                    not isinstance(value, int) or isinstance(value, bool) or value < 0
+                    for value in (synthetic_count, synthetic_total)
+                ):
+                    raise ValueError("checkpoint synthetic counts must be non-negative integers")
             return ClosedCandle(
                 product_id=product_id,
                 timeframe=timeframe,
@@ -81,6 +99,9 @@ class CandleCheckpointStore:
                 close=Decimal(payload["c"]),
                 volume=Decimal(payload["q"]),
                 trade_count=trade_count,
+                _synthetic=synthetic,
+                _synthetic_count=synthetic_count,
+                _synthetic_total=synthetic_total,
             )
         except (InvalidOperation, KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
             raise CheckpointError(f"invalid candle checkpoint for {product_id} {timeframe}: {exc}") from exc

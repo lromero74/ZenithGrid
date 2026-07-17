@@ -270,6 +270,41 @@ class TestFillCandleGaps:
         candles = [{"start": 0, "close": 100, "open": 100, "high": 101, "low": 99, "volume": 50}]
         assert fill_candle_gaps(candles, 60) == candles
 
+    def test_authoritative_window_fills_quiet_leading_and_trailing_buckets(self):
+        candles = [
+            {"start": 60, "open": 100, "high": 101, "low": 99, "close": 100, "volume": 50},
+            {"start": 180, "open": 101, "high": 102, "low": 100, "close": 101, "volume": 60},
+        ]
+
+        result = fill_candle_gaps(
+            candles,
+            60,
+            max_candles=5,
+            window_start=0,
+            window_end=300,
+            prior_close=98,
+        )
+
+        assert [candle["start"] for candle in result] == [0, 60, 120, 180, 240]
+        assert result[0]["close"] == 98
+        assert result[0]["volume"] == 0
+        assert result[-1]["close"] == 101
+        assert result[-1]["volume"] == 0
+
+    def test_authoritative_window_requires_both_aligned_bounds(self):
+        candles = [{"start": 60, "open": 100, "high": 100, "low": 100, "close": 100, "volume": 1}]
+
+        with pytest.raises(ValueError, match="bounds"):
+            fill_candle_gaps(candles, 60, window_start=0)
+        with pytest.raises(ValueError, match="aligned"):
+            fill_candle_gaps(candles, 60, window_start=1, window_end=121)
+
+    def test_authoritative_window_rejects_leading_fill_without_prior_close(self):
+        candles = [{"start": 60, "open": 100, "high": 100, "low": 100, "close": 100, "volume": 1}]
+
+        with pytest.raises(ValueError, match="prior close"):
+            fill_candle_gaps(candles, 60, max_candles=2, window_start=0, window_end=120)
+
     def test_max_candles_limit(self):
         """Edge case: max_candles limits output size."""
         candles = [

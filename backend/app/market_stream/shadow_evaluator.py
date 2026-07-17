@@ -404,7 +404,7 @@ class ShadowStrategyEvaluator:
 
     @staticmethod
     def _candle_mapping(candle: Any) -> dict[str, Any]:
-        return {
+        mapped = {
             "start": candle.start,
             "open": float(candle.open),
             "high": float(candle.high),
@@ -413,6 +413,12 @@ class ShadowStrategyEvaluator:
             "volume": float(candle.volume),
             "trade_count": candle.trade_count,
         }
+        if candle._synthetic:
+            mapped["_synthetic"] = True
+        if candle._synthetic_count:
+            mapped["_synthetic_count"] = candle._synthetic_count
+            mapped["_synthetic_total"] = candle._synthetic_total
+        return mapped
 
     @staticmethod
     def _signal_summary(signal: dict[str, Any] | None) -> tuple[tuple[str, ...], str]:
