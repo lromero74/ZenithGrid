@@ -1237,6 +1237,18 @@ Canary progression:
 5. progressively larger product universes;
 6. all compatible Coinbase bots.
 
+The paper-bot canary gate is quantitative rather than time-based. One exact paper route
+must produce at least 1,000 completed eligible pair evaluations across at least 20 distinct
+fastest-timeframe closes, with 100% terminal coverage, zero evaluation/execution failures,
+and no unexplained ownership, input, prior-state, position, or configuration mismatch. At
+least one condition-matching base-order decision must traverse the real paper executor and
+book exactly one paper position/order; replay of that same candle must book nothing else.
+Evidence must also include at least one completed close before and after each controlled
+service restart, WebSocket disconnect/reconnect, and execution kill-switch handback/restore.
+The route must return to REST ownership before the paper gate is credited. These thresholds
+fit within the existing bounded 60-pass exact-bot telemetry window for the selected 24-pair
+paper candidate and do not require increasing Coinbase REST budgets.
+
 Bots created during development remain stopped.
 
 ### Phase 6 - UI and operational observability
@@ -1442,7 +1454,7 @@ Before enabling `evaluation_engine=stream` for a real bot:
 - [ ] At least 100,000 audited trade-bearing closes across at least six continuous production hours.
 - [ ] At least 95% of eligible 1m products contribute three or more audited closes.
 - [ ] 100% intended online product subscriptions confirmed.
-- [ ] Heartbeat/reconnect/gap metrics visible and alertable.
+- [x] Heartbeat/reconnect/gap metrics visible and alertable.
 - [ ] >= 99.9% eligible 1m candle-close availability.
 - [ ] 100% intended stream-routed history requirements warmed before evidence collection.
 - [ ] >= 99.9% candle-close publish latency <= 2 seconds.
@@ -1453,12 +1465,33 @@ Before enabling `evaluation_engine=stream` for a real bot:
 - [ ] No unresolved gap older than repair SLA.
 - [ ] At least one bounded gap recovery, continuity-preserving restart, and successful reconnect recovery observed.
 - [ ] Shadow strategy decisions meet the quantified paired-comparison gate on identical context.
-- [ ] Duplicate-event/reconnect tests produce no duplicate decision ownership.
-- [ ] Split-process topology test proves only trader evaluates and web can read health.
+- [x] Duplicate-event/reconnect tests produce no duplicate decision ownership.
+- [x] Split-process topology test proves only trader evaluates and web can read health.
 - [x] Same-user second-account, shared-manager RBAC, and different-user isolation tests pass.
 - [ ] Paper canary reaches the defined decision sample volume and exercises restart/disconnect/kill-switch cases.
 - [ ] Real canary has explicit user approval and conservative order limits.
 - [ ] Rollback/kill switch is rehearsed before real execution.
+
+**Independent acceptance evidence (2026-07-17):** a focused 14-test suite proved global
+trade-ID deduplication, disconnect-boundary quarantine, exact-account scheduler replay
+deduplication, concurrent comparison finalization, ambiguous-submit stable-identity replay,
+web-role evaluator exclusion, process-role health verification, split-role dual probes,
+authenticated Redis-backed web health reads, and reversible split deployment wiring. The
+repository-wide 9,080-test run also passed. These close only the duplicate/reconnect-test and
+split-topology structural gates; they do not substitute for the live production recovery,
+latency, parity, or paper-canary evidence gates.
+
+The same production health publication exposes fresh heartbeat/message timestamps, per-shard
+connection and reconnect counts, sequence-gap counts, per-series repair state, and bounded
+machine-readable alerts through the superuser endpoint; this closes the metrics-visibility
+gate without crediting the still-incomplete production evidence window.
+
+**Paper candidate preflight (2026-07-17):** the exact production route
+`account_id=9, bot_id=57, category_user_id=7` remains an active 24-product paper bot named
+`RSI RUNNING (BTC) (Paper)` with zero exact-account open positions. Its current indicator-based
+configuration uses only local RSI/BB-percent candle inputs and passes the authoritative stream
+new-entry compatibility policy. It remains REST-owned and was not modified or canary-enabled;
+this read-only preflight identifies the candidate but provides no paper-canary credit.
 
 ---
 
