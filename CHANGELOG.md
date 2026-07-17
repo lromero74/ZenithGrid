@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.38.2] - 2026-07-17
+
+### Added
+- **Operators can now return every streaming entry route to REST with one fail-closed rollback command.** The command backs up production configuration, stops the active trading service, refuses live leadership, leases, or entry attempts, hands each validated account-scoped route back atomically, disables streaming, and restarts only after ownership is safe. It never deletes or bypasses the trading-leader lease.
+
 ## [v3.38.1] - 2026-07-17
 
 ### Fixed

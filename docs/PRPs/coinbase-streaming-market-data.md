@@ -346,6 +346,7 @@ when work is partial or a decision changes.
   - [x] Atomic activation/lease creation and explicit failed-start handback primitive
   - [x] Stream base-order handler using the existing order executor; DCA/exits remain REST-owned
   - [x] Explicit reconciled stream-to-REST handback; lease loss alone never grants REST ownership
+  - [x] Bounded stopped-service global handback command with exact-account validation and leader/attempt fencing
   - [x] Stopped-bot subscription-only canary with zero evaluation and execution routes
   - [x] Production stopped-bot subscription-only exercise with exact-route isolation and zero execution work
   - [ ] Stopped bot, paper bot, then explicitly approved real canary
@@ -358,6 +359,7 @@ when work is partial or a decision changes.
 - [ ] Phase 7 - REST monitor reduction
   - [x] Remove stream-owned new-entry pairs from normal REST slices
   - [x] Preserve open-position DCA/exits and unsupported/live-spread/external-indicator REST fallback
+  - [x] Provide a fail-closed global rollback command that restores durable REST ownership before restart
   - [ ] Preserve REST repair/fallback and rehearse global rollback
 
 **Handoff status (2026-07-14):** Phases 0-2 shipped in `v3.35.0`; Phase 3 code is
@@ -675,6 +677,42 @@ acceptance must restart after this correction is tagged and deployed as `v3.38.1
 The finalized repository-wide validation passes 9,093 backend tests with 60 skips, full Python lint,
 TypeScript type checking, symbol-registry verification, architecture JSON validation, and the clean
 328-test regression audit.
+
+**Global rollback control (2026-07-17):** a dedicated ownership rollback service now scans only the
+versioned `zenith:market-stream:ownership` namespace under a hard 25,000-record bound, reconstructs and
+validates every exact account/category-owner/bot/product/timeframe scope against both its Redis key and
+stored payload, and preflights the complete set before mutation. It refuses any live route lease or entry
+attempt and uses the existing token-fenced Lua handback for each stream-owned record; an interrupted partial
+run is idempotently resumable while trading stays stopped. Same-user second-account and different-user
+real-Redis coverage proves every scope returns independently to REST and unrelated Redis data is untouched.
+The operator CLI additionally refuses mutation unless combined and split trader units are both inactive and
+the `zenith:trading-leader` lease is absent. `deployment/rollback-stream-execution.sh --yes` backs up the
+environment, stops the detected trading unit, performs handback before atomically disabling all stream flags,
+supports combined and split topology, and starts the prior unit only after success. It never deletes or
+bypasses the trading-leader key. Topology is recoverable from one enabled-but-stopped unit after a failed or
+interrupted attempt, while conflicting combined/split active or enabled states fail closed. Any failed start,
+health probe, ownership inspection, or zero-owner assertion explicitly stops the unit again. Sixteen focused
+tests, Python lint, shell syntax, and symbol-registry validation pass. This closes the missing operational
+mechanism, not the operational rehearsal gate; the command must
+still be exercised during the quantitative paper canary before Phase 7 is credited.
+The finalized repository-wide release validation passes 9,109 backend tests with 60 skips, full Python lint,
+TypeScript type checking, architecture JSON validation, and a clean 138-test regression audit.
+
+**`v3.38.1` acceptance restart (2026-07-17):** tagged production restarted at 11:23 UTC with 307/307
+confirmed subscriptions, zero reconnects, sequence gaps, parse failures, evaluation failures, timeouts,
+overflows, terminal acknowledgement failures, or REST candle-identity errors. The fresh schema-v3 tracker
+correctly held evidence at zero while required history warmed from 1,464 to 1,412 of 2,101 series by 11:42
+UTC under the unchanged ten repair requests/minute allocation. No active or cumulative repair-SLA breach
+was present. This proves broad bounded convergence but does not credit readiness, volume, parity, recovery,
+resource review, or canary gates.
+
+The same uninterrupted `v3.38.1` process then passed the complete 900-second combined-topology resource
+assessment from 11:29-11:44 UTC: 44.06% aggregate service CPU, 556,294,144-byte service memory peak,
+3,712,334-byte stream Redis peak, 61,027 bytes/second WebSocket ingress, 0.112-second maximum API latency,
+30/30 healthy API probes, stable topology/counters/wall clock, and zero restarts, trading-leader losses, or
+OOM events. Every automated resource check passed against the documented limits. This is sufficient for the
+resource-budget review flag once the same acceptance generation reaches history readiness; it does not waive
+any history, six-hour, volume, breadth, parity, decision-comparison, or recovery requirement.
 
 **Sparse-history acceptance correction (2026-07-15):** a live read-only inspection found the
 acceptance generation resetting every health publication because 690 required histories remained
@@ -1606,13 +1644,23 @@ trading-leader key.
 
 Every phase must have an immediate configuration rollback:
 
+```bash
+sudo deployment/rollback-stream-execution.sh --yes
+```
+
+The command verifies a clean tagged checkout, backs up `backend/.env`, stops the selected combined or split
+trader unit (including an enabled-but-stopped unit on a safe rerun), refuses an extant trading-leader lease or
+any exact-route lease/entry attempt, hands every
+validated durable route back to REST, atomically applies the disabled configuration below, restarts the same
+unit, and verifies zero remaining stream-owned records. Any failure leaves trading stopped for inspection.
+
 ```text
 STREAM_MARKET_DATA_ENABLED=false
 STREAM_SHADOW_MODE=true
 STREAM_SHADOW_EVALUATION_ENABLED=false
 STREAM_EXECUTION_ENABLED=false
 STREAM_CANARY_ROUTES=
-all bots evaluation_engine=rest
+STREAM_CANARY_BOT_IDS=
 ```
 
 Rollback behavior:
