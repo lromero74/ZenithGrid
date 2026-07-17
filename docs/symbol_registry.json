@@ -2183,6 +2183,13 @@
     },
     "functions": []
   },
+  "backend/app/market_stream/route_rollback.py": {
+    "classes": {},
+    "functions": [
+      "load_stream_ownership_records",
+      "rollback_all_stream_routes"
+    ]
+  },
   "backend/app/market_stream/shadow_evaluator.py": {
     "classes": {
       "ShadowStrategyEvaluator": [

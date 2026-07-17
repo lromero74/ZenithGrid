@@ -2225,6 +2225,10 @@
       "purpose": "Lifecycle-wired Phase 5 controller for exact allowlisted stream base-order routes. It derives one fastest timeframe per subscription product, reconciles stale prior-leader state only when its lease and entry attempt are absent, atomically activates durable stream ownership with a matching lease, verifies the stored fence, and only then publishes an in-memory StreamRouteFence. Phase 7 also requires subscription.new_entry_supported before counting or activating a target route. Failed, partial, or cancelled startup explicitly hands touched routes back to REST. Subscription replacement explicitly hands back removed, compatibility-disabled, or fingerprint-changed routes, refuses while an entry attempt is active, activates additions, and restarts renewal as needed; a strategy becoming unsupported therefore cannot leave a stale execution fence. Normal stop only releases leases, and renewal loss revokes the affected in-memory fence without implicit REST fallback. Renewal cadence cannot exceed one third of lease TTL; exact account/bot/category-user allowlisting isolates accounts and users. Phase 6 execution_telemetry exposes only aggregate target/active counts, renewal-running state, and cumulative activation, renewal, lease-loss, and handback failures, never route scopes or tenant identifiers."
     },
     {
+      "file": "market_stream/route_rollback.py",
+      "purpose": "Operator-only bounded global rollback for durable stream entry ownership. load_stream_ownership_records scans only route-ownership keys, excludes lease/entry-attempt keys, deduplicates Redis SCAN results, caps the unique record set at 25,000 by default, reconstructs and validates every exact account/bot/category-user/product/timeframe/phase scope against its Redis key, and fails closed on malformed, excessive, missing, or concurrently changed state. rollback_all_stream_routes completes a global preflight across every non-REST record before mutating any route and refuses the whole pass if any live stream lease or entry attempt exists. It then reuses RouteOwnershipStore.hand_back_to_rest and its existing exact-fence Lua contract for each current record; only HANDED_BACK or idempotent ALREADY_REST outcomes are accepted. Service/process quiescence and trading-leader absence are enforced by the operator CLI rather than this pure Redis service."
+    },
+    {
       "file": "market_stream/parity.py",
       "purpose": "Phase 3 shadow-candle parity observer. CandleParityService keeps a bounded fair latest-per-series queue; after 5 seconds it samples public REST under local/shared budgets with 30-second publication grace and exact price/volume tolerances. Only conclusive MATCH/MISSING/DIVERGED advances comparison freshness; publication lag and errors retry. Snapshots bind comparable totals and complete retained/validated series identity to the exact acceptance requirement-generation timestamp, so restart or membership changes cannot reuse stale volume or validation. Acceptance requires 10,000 samples and 100% retained-series validation rather than inferring coverage from elapsed time. Redis restores quarantine state fail-closed; removed/re-added series restart unknown. Three matches validate/recover and three divergences/misses quarantine. State caps at 5,000 series with safe capacity recovery; parity cannot create REST repair traffic or clear transport gaps."
     },
@@ -2925,7 +2929,7 @@
     ]
   },
   "deployment_tooling": {
-    "note": "Not part of the running app; scripts under deployment/ and installer/ that assist packaging/deploying the backend.",
+    "note": "Not part of the running app; scripts under deployment/, scripts/, and installer/ that assist packaging, deployment, and operator recovery.",
     "files": [
       {
         "file": "deployment/build-binary.sh",
@@ -2934,6 +2938,14 @@
       {
         "file": "deployment/build-installer-binary.sh",
         "purpose": "Slice 2 of docs/PRPs/executable-licensing.md: compiles installer/web_server.py (the GUI setup wizard's local server) into its own standalone Nuitka binary, zenithgrid-installer, so the wizard itself does not require a Python environment on the target machine."
+      },
+      {
+        "file": "deployment/rollback-stream-execution.sh",
+        "purpose": "Root-only confirmed production rollback wrapper for combined or split-process stream execution. It refuses fedora.local, requires a clean exactly tagged checkout and backend environment file, and selects exactly one active or, for resumable fail-closed reruns, enabled-but-stopped combined/trader unit; conflicting active/enabled or otherwise ambiguous topology is rejected. It preserves an environment backup and stops the selected trading unit before invoking the exact-route rollback CLI. Only after successful durable handback does it atomically replace the environment file through a permission-preserving temporary file, disabling stream ingestion, shadow evaluation, execution, canary routes, and subscription-only bot IDs while restoring shadow-mode defaults. A handback or environment-mutation failure after stop leaves the selected trading unit stopped; handback failure also leaves the live environment unchanged. It restarts the same unit, waits on the topology-specific health port, and performs a dry-run verification that zero durable routes remain stream-owned. Failed start, health verification, ownership inspection, or remaining-owner verification explicitly stops the selected unit again for fail-closed inspection. It never deletes the trading-leader key or starts the warm standby."
+      },
+      {
+        "file": "scripts/rollback_stream_execution.py",
+        "purpose": "Dry-run-by-default Redis CLI for inspecting or explicitly returning all durable stream routes to REST. --execute requires systemd and verifies both zenithgrid.service and zenithgrid-trader.service are stopped, then requires the zenith:trading-leader lease to be absent without deleting it before calling market_stream.route_rollback.rollback_all_stream_routes. Supports human or bounded JSON summaries and exits nonzero on any service, leader, Redis, scan, preflight, or handback failure. The deployment wrapper supplies topology-aware stop/restart sequencing; direct execution is refused while either combined or split trading ownership can still create or renew work."
       },
       {
         "file": "installer/web_server.py",
