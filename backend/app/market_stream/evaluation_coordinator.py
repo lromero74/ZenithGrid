@@ -274,7 +274,10 @@ class ShadowEvaluationCoordinator:
                 continue
             subscription = self.subscription_index.subscription_for_bot(pending.route.bot_id)
             if not self._subscription_matches_pending(subscription, pending):
-                await self.journal.acknowledge(pending)
+                await asyncio.wait_for(
+                    self.journal.acknowledge(pending),
+                    timeout=self.scheduler.redis_timeout_seconds,
+                )
                 self._deferred.pop(key, None)
                 self.stale_journal_work += 1
                 continue
@@ -311,7 +314,10 @@ class ShadowEvaluationCoordinator:
                     self._deferred[work.work_key] = pending
                     self._replaying_routes.discard(work.route_key)
                 else:
-                    await self.journal.acknowledge(pending)
+                    await asyncio.wait_for(
+                        self.journal.acknowledge(pending),
+                        timeout=self.scheduler.redis_timeout_seconds,
+                    )
                     self._deferred.pop(work.work_key, None)
                     self._replaying_routes.discard(work.route_key)
                     await self._admit_deferred()
