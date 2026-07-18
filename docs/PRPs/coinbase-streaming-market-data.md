@@ -1922,6 +1922,16 @@ expanded keeps its clock and normal live-SLA behavior. Focused tests reproduce c
 gap after 300 seconds, and the existing genuine live gap repaired after 300 seconds. Restart/Phase 3 credit remains
 open pending tagged production verification and eventual post-ready candle completion.
 
+**v3.38.18 production repaired-clock proof (2026-07-18):** the tagged Lightsail deploy captured and closed an exact
+490-series startup cohort with zero initial breaches. Across minute samples the cohort shrank 490 -> 461 -> 433 ->
+405 -> 377 -> 348 while the repaired counter rose 472 -> 614. Most importantly, after the oldest remaining startup
+gap crossed the 300-second SLA boundary and reached 363 seconds, both lifetime and active repair-SLA breach counters
+remained zero. Stream health simultaneously reported 42,895 messages, zero reconnects, zero sequence gaps, zero parse
+failures, and no 429, rate-limit, fatal, or traceback journal matches. This is sufficient production evidence that
+repaired exact startup gaps no longer create the false lifetime failure found in v3.38.17. The broader armed restart
+challenge remains open because 1,256 series were still warming, the exact cohort had not fully repaired, and no
+post-ready streamed candle had yet credited restart recovery.
+
 ---
 
 ## Rollout and Deployment
