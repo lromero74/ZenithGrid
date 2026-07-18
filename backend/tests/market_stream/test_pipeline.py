@@ -654,6 +654,62 @@ async def test_sparse_normalization_failure_clears_gap_but_keeps_evaluation_fail
 
 
 @pytest.mark.asyncio
+async def test_exact_gap_candle_preserves_history_and_restores_healthy_snapshot():
+    start = int(BASE_TIME.timestamp())
+    prior = ClosedCandle(
+        product_id="THIN-USD", timeframe="ONE_MINUTE", start=start - 60,
+        open=Decimal("90"), high=Decimal("90"), low=Decimal("90"), close=Decimal("90"),
+        volume=Decimal("1"), trade_count=1,
+    )
+    stale = ClosedCandle(
+        product_id="THIN-USD", timeframe="ONE_MINUTE", start=start,
+        open=Decimal("95"), high=Decimal("95"), low=Decimal("95"), close=Decimal("95"),
+        volume=Decimal("1"), trade_count=1,
+    )
+    repaired = {
+        "start": str(start),
+        "open": "100",
+        "high": "101",
+        "low": "99",
+        "close": "100.5",
+        "volume": "2.5",
+    }
+    backfill = BoundedCandleBackfill(fetch_candles=AsyncMock(return_value=[repaired]), max_requests_per_run=1)
+    checkpoints = AsyncMock()
+    pipeline = StreamCandlePipeline(redis=AsyncMock(), checkpoint_store=checkpoints)
+    requirement = {("THIN-USD", "ONE_MINUTE"): 2}
+    pipeline.configure_requirements(requirement)
+    pipeline.store.replace_history((prior, stale), recorded_at=BASE_TIME + timedelta(seconds=60))
+    pipeline.store.mark_gap("THIN-USD", "ONE_MINUTE", bucket_start=start)
+
+    result = await backfill.backfill_requirements(
+        requirement,
+        end=start + 300,
+        gap_anchors={("THIN-USD", "ONE_MINUTE"): start},
+    )
+    await pipeline.apply_backfill(
+        result.completed,
+        recorded_at=BASE_TIME + timedelta(seconds=300),
+        repair_fences=pipeline.get_repair_fences(requirement),
+        repair_windows=result.coverage_windows,
+    )
+    snapshot = await pipeline.snapshot_as_of(
+        "THIN-USD",
+        {"ONE_MINUTE": 2},
+        as_of_end=start + 60,
+    )
+
+    history = pipeline.store.get_history("THIN-USD", "ONE_MINUTE")
+    assert [candle.start for candle in history] == [start - 60, start]
+    assert history[-1].close == Decimal("100.5")
+    assert pipeline.get_gap_requirements() == {}
+    assert pipeline.get_warming_requirements() == {}
+    assert snapshot.blocked_reasons == ()
+    checkpoints.save_checkpoint.assert_awaited_once()
+    assert checkpoints.save_checkpoint.await_args.args[0].close == Decimal("100.5")
+
+
+@pytest.mark.asyncio
 async def test_late_trade_gap_is_not_cleared_by_unchanged_rest_bucket():
     pipeline = StreamCandlePipeline(redis=AsyncMock(), checkpoint_store=AsyncMock())
     requirement = {("BTC-USD", "ONE_MINUTE"): 1}
