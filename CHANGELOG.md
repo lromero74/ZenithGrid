@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.38.5] - 2026-07-17
+
+### Changed
+- **Streaming history warm-up and parity now share Coinbase capacity according to the work that can produce valid evidence.** A rolling process-wide ceiling permits at most 20 REST requests in any 60 seconds with at least one second between requests: history repair receives the full allowance while any required series is warming, repair and parity split it when ready gaps remain, and parity receives it when no eligible repair is pending. Reassigning capacity never resets already consumed requests, so breadth converges faster without increasing Coinbase pressure or creating minute-boundary bursts.
+
 ## [v3.38.4] - 2026-07-17
 
 ### Fixed
