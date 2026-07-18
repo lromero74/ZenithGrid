@@ -347,8 +347,14 @@ class CoinbaseStreamSupervisor:
                     for key, lookback in pending.items()
                     if self._repair_not_before.get(key, 0) <= checked_at.timestamp()
                 }
+                request_limit = None
                 if self.rest_budget is not None:
                     self._rebalance_rest_budget(at=checked_at)
+                    budget_snapshot = self.rest_budget.snapshot()
+                    request_limit = min(
+                        budget_snapshot["effective_max_requests_per_minute"],
+                        budget_snapshot["owner_limits"]["repair"],
+                    )
                 if pending:
                     repair_end = int(checked_at.timestamp() // 60) * 60
                     repair_fences = self.candle_pipeline.get_repair_fences(pending)
@@ -356,6 +362,7 @@ class CoinbaseStreamSupervisor:
                     result = await self.backfill.backfill_requirements(
                         pending, end=repair_end, gap_windows=gap_windows,
                         priority_keys=set(self.candle_pipeline.get_gap_requirements()) & set(pending),
+                        request_limit=request_limit,
                     )
                     degraded_after_apply = await self.candle_pipeline.apply_backfill(
                         result.completed,

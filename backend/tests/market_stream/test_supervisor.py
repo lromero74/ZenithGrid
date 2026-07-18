@@ -2292,6 +2292,44 @@ async def test_periodic_repair_failure_is_contained_until_next_tick():
 
 
 @pytest.mark.asyncio
+async def test_periodic_repair_limits_batch_to_effective_rest_budget():
+    key = ("BTC-USD", "ONE_MINUTE")
+    pipeline = MagicMock()
+    pipeline.get_repair_requirements.return_value = {key: 2}
+    pipeline.get_warming_requirements.return_value = {}
+    pipeline.get_gap_requirements.return_value = {key: 2}
+    pipeline.get_repair_fences.return_value = {key: None}
+    pipeline.get_repair_gap_windows.return_value = {key: (60, 120)}
+    pipeline.apply_backfill = AsyncMock()
+    backfill = AsyncMock()
+    backfill.backfill_requirements.return_value = RequirementBackfillResult(
+        completed={}, deferred=(key,), errors={}, request_count=0,
+    )
+    rest_budget = StreamRestRequestBudget(
+        max_requests_per_minute=15,
+        min_requests_per_minute=5,
+        clock=MagicMock(return_value=100.0),
+    )
+    for _ in range(4):
+        rest_budget.record_rate_limit()
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True),
+        redis=AsyncMock(),
+        candle_pipeline=pipeline,
+        requirement_loader=AsyncMock(),
+        backfill=backfill,
+        rest_budget=rest_budget,
+        sleep=AsyncMock(side_effect=asyncio.CancelledError),
+    )
+
+    with pytest.raises(asyncio.CancelledError):
+        await supervisor._repair_candles()
+
+    assert rest_budget.snapshot()["effective_max_requests_per_minute"] == 5
+    assert backfill.backfill_requirements.await_args.kwargs["request_limit"] == 5
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(("elapsed", "expected_sleep"), [(15.0, 45.0), (75.0, 0.0)])
 async def test_periodic_repair_interval_is_measured_from_iteration_start(elapsed, expected_sleep):
     key = ("BTC-USD", "ONE_MINUTE")
