@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.38.9] - 2026-07-17
+
+### Fixed
+- **Streaming reconnect gaps now repair before broad history warm-up.** Explicit GAP series use a separate fair weighted cursor and consume the existing 15-request physical slice before WARMING histories, while leftover capacity continues the normal warm-up cursor. A backed-off or oversized gap cannot block eligible breadth work, request pressure is unchanged, and a production-sized 304-gap cohort rotates without replaying the same slice.
+
 ## [v3.38.8] - 2026-07-17
 
 ### Added

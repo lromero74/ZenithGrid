@@ -223,6 +223,93 @@ async def test_requirement_backfill_advances_past_the_whole_selected_fair_slice(
 
 
 @pytest.mark.asyncio
+async def test_requirement_backfill_prioritizes_gaps_then_uses_remaining_capacity_for_warming():
+    async def fetch(_product_id, start, end, _granularity):
+        return [_rest_candle(value) for value in range(start, end, 60)]
+
+    service = BoundedCandleBackfill(fetch_candles=fetch, max_concurrency=2, max_requests_per_run=3)
+    requirements = {
+        ("AAA-USD", "ONE_MINUTE"): 1,
+        ("BBB-USD", "ONE_MINUTE"): 1,
+        ("GAP1-USD", "ONE_MINUTE"): 1,
+        ("GAP2-USD", "ONE_MINUTE"): 1,
+        ("GAP3-USD", "ONE_MINUTE"): 1,
+        ("GAP4-USD", "ONE_MINUTE"): 1,
+    }
+    priorities = {key for key in requirements if key[0].startswith("GAP")}
+
+    first = await service.backfill_requirements(requirements, end=60_000, priority_keys=priorities)
+    remaining = {key: value for key, value in requirements.items() if key not in first.completed}
+    second_priorities = priorities & set(remaining)
+    second = await service.backfill_requirements(remaining, end=60_060, priority_keys=second_priorities)
+
+    assert tuple(first.completed) == (
+        ("GAP1-USD", "ONE_MINUTE"),
+        ("GAP2-USD", "ONE_MINUTE"),
+        ("GAP3-USD", "ONE_MINUTE"),
+    )
+    assert tuple(second.completed) == (
+        ("GAP4-USD", "ONE_MINUTE"),
+        ("AAA-USD", "ONE_MINUTE"),
+        ("BBB-USD", "ONE_MINUTE"),
+    )
+
+
+@pytest.mark.asyncio
+async def test_requirement_backfill_uses_capacity_too_small_for_next_weighted_gap_for_warming():
+    async def fetch(_product_id, start, end, _granularity):
+        return [_rest_candle(value) for value in range(start, end, 60)]
+
+    service = BoundedCandleBackfill(fetch_candles=fetch, max_concurrency=2, max_requests_per_run=3)
+    requirements = {
+        ("GAP1-USD", "ONE_MINUTE"): 400,
+        ("GAP2-USD", "ONE_MINUTE"): 400,
+        ("WARM-USD", "ONE_MINUTE"): 1,
+    }
+    priorities = {("GAP1-USD", "ONE_MINUTE"), ("GAP2-USD", "ONE_MINUTE")}
+
+    result = await service.backfill_requirements(requirements, end=120_000, priority_keys=priorities)
+
+    assert tuple(result.completed) == (("GAP1-USD", "ONE_MINUTE"), ("WARM-USD", "ONE_MINUTE"))
+    assert result.deferred == (("GAP2-USD", "ONE_MINUTE"),)
+    assert result.request_count == 3
+
+
+@pytest.mark.asyncio
+async def test_requirement_backfill_rotates_production_sized_gap_cohort_before_warming():
+    async def fetch(_product_id, start, _end, _granularity):
+        return [_rest_candle(start)]
+
+    service = BoundedCandleBackfill(fetch_candles=fetch, max_concurrency=2, max_requests_per_run=15)
+    gaps = {(f"GAP{index:03d}-USD", "ONE_MINUTE"): 1 for index in range(304)}
+    warming = {(f"WARM{index:03d}-USD", "ONE_MINUTE"): 1 for index in range(100)}
+    requirements = {**gaps, **warming}
+
+    remaining = dict(requirements)
+    repaired = set()
+    batches = []
+    runs = 0
+    while remaining:
+        result = await service.backfill_requirements(
+            remaining,
+            end=60_000 + runs * 60,
+            priority_keys=set(gaps) & set(remaining),
+        )
+        assert result.request_count <= 15
+        assert repaired.isdisjoint(result.completed)
+        batches.append(set(result.completed))
+        repaired.update(result.completed)
+        remaining = {key: value for key, value in remaining.items() if key not in result.completed}
+        runs += 1
+
+    gap_run_count = (len(gaps) + 14) // 15
+    assert runs == (len(requirements) + 14) // 15
+    assert repaired == set(requirements)
+    assert set().union(*batches[:gap_run_count]) >= set(gaps)
+    assert all(batch <= set(gaps) for batch in batches[:gap_run_count - 1])
+
+
+@pytest.mark.asyncio
 async def test_requirement_backfill_does_not_starve_heavier_plan_between_light_plans():
     async def fetch(_product_id, start, end, _granularity):
         return [_rest_candle(value) for value in range(start, end, 60)]
