@@ -500,9 +500,9 @@ async def test_same_cohort_recovery_proofs_survive_warming_but_not_gap_stale_or_
     assert await stale.restore_snapshot(
         redis,
         requirements,
-        now=BASE_TIME + timedelta(seconds=184),
+        now=BASE_TIME + timedelta(seconds=244),
     ) is False
-    stale_snapshot = stale.snapshot(now=BASE_TIME + timedelta(seconds=184))
+    stale_snapshot = stale.snapshot(now=BASE_TIME + timedelta(seconds=244))
     assert stale_snapshot["restart_recovery_count"] == 0
     assert stale_snapshot["restart_recovery_pending"] is False
 
@@ -652,14 +652,46 @@ async def test_snapshot_restore_rejects_malformed_product_close_counts(invalid_c
 
 
 @pytest.mark.asyncio
-async def test_stale_snapshot_resets_continuity_instead_of_false_green_resume():
+async def test_production_sized_restart_restores_beyond_live_observation_gap():
     original = StreamAcceptanceTracker()
     original.configure_series({("BTC-USD", "ONE_MINUTE"): 1}, started_at=BASE_TIME)
     original.observe(degraded_series=set(), now=BASE_TIME + timedelta(seconds=1))
     redis = AsyncMock()
     redis.get.return_value = json.dumps(original.snapshot(now=BASE_TIME + timedelta(seconds=1)))
     restored = StreamAcceptanceTracker(continuity_gap_seconds=30)
-    restart_time = BASE_TIME + timedelta(seconds=32)
+    restart_time = BASE_TIME + timedelta(seconds=88)
+
+    continued = await restored.restore_snapshot(
+        redis,
+        {("BTC-USD", "ONE_MINUTE"): 1},
+        now=restart_time,
+    )
+
+    assert continued is True
+    snapshot = restored.snapshot(now=restart_time)
+    assert snapshot["window_started_at"] == restart_time.isoformat()
+    assert snapshot["expected_closes"] == 0
+    assert snapshot["restart_restore_max_age_seconds"] == 120
+    assert snapshot["restart_recovery_pending"] is True
+
+    restored.observe(degraded_series=set(), now=restart_time)
+    restored.observe(degraded_series=set(), now=restart_time + timedelta(seconds=31))
+    after_live_gap = restored.snapshot(now=restart_time + timedelta(seconds=31))
+    assert after_live_gap["restart_recovery_pending"] is False
+
+
+@pytest.mark.asyncio
+async def test_snapshot_older_than_restart_restore_bound_starts_clean():
+    original = StreamAcceptanceTracker()
+    original.configure_series({("BTC-USD", "ONE_MINUTE"): 1}, started_at=BASE_TIME)
+    original.observe(degraded_series=set(), now=BASE_TIME + timedelta(seconds=1))
+    redis = AsyncMock()
+    redis.get.return_value = json.dumps(original.snapshot(now=BASE_TIME + timedelta(seconds=1)))
+    restored = StreamAcceptanceTracker(
+        continuity_gap_seconds=30,
+        restart_restore_max_age_seconds=120,
+    )
+    restart_time = BASE_TIME + timedelta(seconds=122)
 
     continued = await restored.restore_snapshot(
         redis,
@@ -670,7 +702,7 @@ async def test_stale_snapshot_resets_continuity_instead_of_false_green_resume():
     assert continued is False
     snapshot = restored.snapshot(now=restart_time)
     assert snapshot["window_started_at"] == restart_time.isoformat()
-    assert snapshot["expected_closes"] == 0
+    assert snapshot["restart_recovery_pending"] is False
 
 
 @pytest.mark.asyncio
@@ -744,6 +776,8 @@ async def test_publish_uses_durable_but_expiring_redis_snapshot():
 def test_acceptance_rejects_invalid_limits_and_naive_timestamps():
     with pytest.raises(ValueError, match="positive"):
         StreamAcceptanceTracker(close_sla_seconds=0)
+    with pytest.raises(ValueError, match="positive"):
+        StreamAcceptanceTracker(restart_restore_max_age_seconds=0)
     tracker = StreamAcceptanceTracker()
     with pytest.raises(ValueError, match="timezone-aware"):
         tracker.configure_series({("BTC-USD", "ONE_MINUTE"): 1}, started_at=datetime(2026, 1, 1))

@@ -313,6 +313,7 @@ when work is partial or a decision changes.
   - [x] Evidence-volume, product-breadth, exact-cohort, and recovery acceptance gates
   - [x] Adaptive shared repair/parity REST allocation without increasing the global cap
   - [x] Restart recovery proof survives same-cohort warm-up without reusing quantitative evidence
+  - [x] Restart restore window accommodates fenced production startup without weakening live continuity
   - [ ] Evidence-sufficient production shadow-ingestion acceptance run
 - [x] Phase 4 - Bot subscription index and shadow evaluator
   - [x] Immutable account-scoped startup subscription index and supervisor retention
@@ -991,8 +992,10 @@ and no stream evaluator/canary may be enabled.
 
 Phase 3 acceptance evidence now publishes to `zenith:market-stream:acceptance` with a
 15-day TTL and restores only when the exact configured series set matches and the prior
-observation is no more than 30 seconds old. A longer observation outage, requirement-set
-change, missing key, or malformed snapshot starts a new evidence window. Every configured
+observation is no more than 120 seconds old. This restart-only bound accommodates the measured
+fenced production startup path; live observations retain a separate 30-second continuity-gap
+limit. An older restart snapshot, requirement-set change, missing key, or malformed snapshot
+starts a new evidence window. Every configured
 one-minute trade-bearing bucket contributes one expected close; quiet Coinbase intervals
 and partial startup buckets are excluded because both REST and WebSocket candle histories
 legitimately omit no-trade intervals. Subscription acknowledgements, heartbeats, sequence
@@ -1004,7 +1007,7 @@ requirements track the documented 300-second repair SLA. Any
 over-SLA incident remains a failed gate for the rest of that evidence window even after
 the series heals; active and cumulative breach counts remain distinct. Snapshots publish
 at least every 20 seconds under the five-second maximum health-loop interval so the
-30-second freshness check is continuously satisfiable. State is bounded at 5,000 series
+120-second restart freshness check has ample checkpoint headroom. State is bounded at 5,000 series
 and 25,000 pending publications; overflow is visible and conservatively becomes missing
 availability. Version-four snapshots persist the complete warming set and exact-cohort recovery
 proofs separately from quantitative evidence. A fresh exact-series restore discards pre-restart
@@ -1720,8 +1723,19 @@ changes, stale or malformed snapshots, observation gaps, REST backfill, and chec
 This correction itself provides no recovery or acceptance credit until exercised on tagged production.
 Because the first deployment upgrades a schema-v3 snapshot and intentionally starts clean, that deploy cannot
 earn restart credit. After production publishes a fresh schema-v4 snapshot, perform one bounded same-tag restart
-within the 30-second snapshot freshness limit. That second restart arms the challenge; its subsequent warm-up,
+within the 120-second restart snapshot freshness limit. That second restart arms the challenge; its subsequent warm-up,
 ready transition, and first new live trade-bearing candle are the production recovery exercise.
+
+**v3.38.6 production restart exercise (2026-07-17):** the schema-v4 deployment behaved fail closed,
+rejecting the schema-v3 snapshot and starting with zero inherited quantitative evidence or restart credit.
+The first same-tag exercise began from a 0.572-second-old snapshot, but normal Lightsail restart fencing took
+about 87 seconds from the last acceptance observation to stream-supervisor initialization: two startup attempts
+correctly refused the still-live trading-leader lease before the third acquired it. The shared 30-second limit
+therefore rejected the snapshot and left `restart_recovery_pending=false`. The schema-v4 correction separates the limits:
+restart restore accepts only an exact-cohort snapshot no more than 120 seconds old, while live health observations
+still reset every recovery proof after a gap over 30 seconds. Every restore continues to discard quantitative
+evidence, and future or older snapshots fail closed. This failed exercise grants no recovery or acceptance credit;
+repeat it only after the corrective tagged release publishes a fresh snapshot.
 
 ---
 

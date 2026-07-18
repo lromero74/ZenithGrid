@@ -27,6 +27,7 @@ class StreamAcceptanceTracker:
         close_sla_seconds: float = 2,
         repair_sla_seconds: float = 300,
         continuity_gap_seconds: float = 30,
+        restart_restore_max_age_seconds: float = 120,
         max_series: int = 5_000,
         max_pending: int = 25_000,
     ) -> None:
@@ -34,6 +35,7 @@ class StreamAcceptanceTracker:
             close_sla_seconds,
             repair_sla_seconds,
             continuity_gap_seconds,
+            restart_restore_max_age_seconds,
             max_series,
             max_pending,
         )
@@ -43,6 +45,7 @@ class StreamAcceptanceTracker:
         self.close_sla_seconds = close_sla_seconds
         self.repair_sla_seconds = repair_sla_seconds
         self.continuity_gap_seconds = continuity_gap_seconds
+        self.restart_restore_max_age_seconds = restart_restore_max_age_seconds
         self.max_series = max_series
         self.max_pending = max_pending
         self._requirements: tuple[tuple[str, str], ...] = ()
@@ -287,6 +290,7 @@ class StreamAcceptanceTracker:
             "on_time_pct": on_time_pct,
             "close_sla_seconds": self.close_sla_seconds,
             "repair_sla_seconds": self.repair_sla_seconds,
+            "restart_restore_max_age_seconds": self.restart_restore_max_age_seconds,
             "degraded_series_count": len(gap_ages),
             "oldest_degraded_age_seconds": round(max(gap_ages.values()), 3) if gap_ages else None,
             "repair_sla_breach_count": self._repair_sla_breach_count,
@@ -333,7 +337,7 @@ class StreamAcceptanceTracker:
             self.configure_series(requirements, started_at=checked_at)
             return False
         observation_gap = (checked_at - last_observed_at).total_seconds() if last_observed_at else None
-        if observation_gap is None or not 0 <= observation_gap <= self.continuity_gap_seconds:
+        if observation_gap is None or not 0 <= observation_gap <= self.restart_restore_max_age_seconds:
             self.configure_series(requirements, started_at=checked_at)
             return False
         self.configure_series(requirements, started_at=checked_at)
