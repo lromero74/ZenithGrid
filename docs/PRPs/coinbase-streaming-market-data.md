@@ -2005,6 +2005,20 @@ reset behavior, threshold, evidence counter, strategy route, execution owner, or
 invalidated v3.38.20 run earns no restart-completion credit; use the new reason telemetry to investigate any recurrence
 before attempting the bounded reconnect exercise.
 
+**v3.38.21 production reset-observability proof (2026-07-18):** tagged Lightsail production deployed healthy in
+combined shadow mode at 11:58:44 UTC with stream execution still disabled. The schema-v4 acceptance snapshot
+immediately published `window_reset_reason=restart_restored` and process-local `window_reset_count=2`, proving the
+new tenant-free fields are live and that this startup restored rather than discarded the prior evidence state. All
+267 intended products were active across six connected shards with 100% request/socket coverage, zero reconnects,
+sequence gaps, out-of-order messages, parse failures, or health alerts. The armed exact restart cohort then drained
+1,482 -> 1,395 -> 1,312 -> 1,225 -> 1,142 -> 1,060 -> 978 -> 898 -> 724 -> 563 -> 398 -> 312 -> 144 -> 66 -> 0
+while repaired-gap count rose 9 -> 1,491. It fully cleared at 12:23:19 UTC; reset reason/count remained unchanged and
+repair-SLA breach count remained zero throughout. Repeated repair-error summaries correlated with valid HTTP 200
+empty-candle responses on thin markets, not Coinbase 429/rate-limit events, and the bounded queue continued to
+converge without widening REST pressure. History warm-up is still in progress and restart recovery remains pending
+with count zero, so this proves deployment, reset observability, and exact-cohort repair only; it grants no
+restart-completion, reconnect-exercise, or Phase 3 acceptance credit yet.
+
 ---
 
 ## Rollout and Deployment
