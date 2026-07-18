@@ -237,6 +237,7 @@ def test_bounded_gap_bucket_window_spans_every_required_bucket():
     store.mark_gap("BTC-USD", "ONE_MINUTE", bucket_start=120)
     store.mark_gap("BTC-USD", "ONE_MINUTE", bucket_start=600)
 
+    assert store.get_gap_bucket_starts("BTC-USD", "ONE_MINUTE") == frozenset({60, 120, 600})
     assert store.get_gap_bucket_window("BTC-USD", "ONE_MINUTE") == (60, 660)
 
 
@@ -245,6 +246,7 @@ def test_unbounded_gap_has_no_bucket_anchor():
     store.mark_gap("BTC-USD", "ONE_MINUTE")
 
     assert store.get_gap_bucket_start("BTC-USD", "ONE_MINUTE") is None
+    assert store.get_gap_bucket_starts("BTC-USD", "ONE_MINUTE") is None
 
 
 def test_empty_authoritative_window_clears_only_ordinary_gap_proof():
