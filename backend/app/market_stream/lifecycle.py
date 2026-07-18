@@ -3,6 +3,7 @@
 import asyncio
 import logging
 import socket
+from datetime import datetime, timezone
 from functools import partial
 from typing import Any
 
@@ -33,6 +34,18 @@ REST_COMPARISON_DRAIN_TIMEOUT_SECONDS = 5.0
 logger = logging.getLogger(__name__)
 
 
+def _record_stream_rate_limit(
+    rest_budget: StreamRestRequestBudget,
+    acceptance_tracker: StreamAcceptanceTracker,
+    parity_service: CandleParityService | None,
+) -> None:
+    observed_at = datetime.now(timezone.utc)
+    rest_budget.record_rate_limit()
+    acceptance_tracker.record_coinbase_rate_limit(observed_at=observed_at)
+    if parity_service is not None:
+        parity_service.reset_evidence(observed_at)
+
+
 async def start_market_stream(app: Any, settings: Any, redis: Any, *, rest_monitor: Any = None) -> bool:
     app.state.market_stream_supervisor = None
     app.state.market_stream_rest_decision_recorder = None
@@ -60,6 +73,9 @@ async def start_market_stream(app: Any, settings: Any, redis: Any, *, rest_monit
         app.state.market_stream_entry_authorizer = None
         raise
     rest_budget = StreamRestRequestBudget()
+    acceptance_tracker = StreamAcceptanceTracker(
+        allowed_lateness_seconds=config.allowed_lateness_seconds,
+    )
     repair = BoundedCandleBackfill(
         max_requests_per_run=rest_budget.max_requests_per_minute,
         request_permit=rest_budget.reserve_request,
@@ -81,9 +97,15 @@ async def start_market_stream(app: Any, settings: Any, redis: Any, *, rest_monit
         if config.parity_sample_size > 0
         else None
     )
-    acceptance_tracker = StreamAcceptanceTracker(
-        allowed_lateness_seconds=config.allowed_lateness_seconds,
+    rate_limit_observer = partial(
+        _record_stream_rate_limit,
+        rest_budget,
+        acceptance_tracker,
+        parity_service,
     )
+    repair.rate_limit_observer = rate_limit_observer
+    if parity_service is not None:
+        parity_service.reference_backfill.rate_limit_observer = rate_limit_observer
     shadow_evaluation_factory = None
     execution_evaluation_factory = None
     route_ownership_controller = None

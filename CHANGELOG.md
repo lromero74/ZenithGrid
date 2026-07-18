@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.38.25] - 2026-07-18
+
+### Fixed
+- **Streaming repair now backs off globally when Coinbase reports throttling.** A public candle `429` pauses both repair and parity traffic, reduces their shared effective request ceiling with a bounded floor, and restores breadth one request at a time only after clean recovery intervals. The current ceiling, cooldown, owner usage, and throttle count are published in stream health, while the durable acceptance and parity evidence windows restart at the rejected request boundary so throttled data can never qualify a canary.
+
 ## [v3.38.24] - 2026-07-18
 
 ### Fixed

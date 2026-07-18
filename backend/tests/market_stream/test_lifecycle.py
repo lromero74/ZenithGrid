@@ -68,6 +68,10 @@ async def test_enabled_lifecycle_starts_and_stores_supervisor():
     assert supervisor_class.call_args.kwargs["rest_budget"] is repair_backfill.request_permit.__self__
     assert supervisor_class.call_args.kwargs["parity_service"] is parity_class.return_value
     assert supervisor_class.call_args.kwargs["acceptance_tracker"] is acceptance_class.return_value
+    repair_backfill.rate_limit_observer()
+    assert repair_backfill.request_permit.__self__.snapshot()["rate_limit_events"] == 1
+    acceptance_class.return_value.record_coinbase_rate_limit.assert_called_once()
+    parity_class.return_value.reset_evidence.assert_called_once()
     supervisor.start.assert_awaited_once_with()
     assert app.state.market_stream_supervisor is supervisor
 

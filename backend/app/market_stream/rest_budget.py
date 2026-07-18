@@ -11,13 +11,24 @@ class StreamRestRequestBudget:
         self,
         *,
         max_requests_per_minute: int = 15,
+        min_requests_per_minute: int | None = None,
         min_interval_seconds: float = 1,
+        rate_limit_cooldown_seconds: float = 60,
+        recovery_interval_seconds: float = 600,
         repair_requests_per_minute: int | None = None,
         parity_requests_per_minute: int | None = None,
         clock: Callable[[], float] = time.monotonic,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
     ) -> None:
-        if max_requests_per_minute <= 0 or min_interval_seconds <= 0:
+        minimum_limit = min(5, max_requests_per_minute) if min_requests_per_minute is None else min_requests_per_minute
+        if (
+            max_requests_per_minute <= 0
+            or minimum_limit <= 0
+            or minimum_limit > max_requests_per_minute
+            or min_interval_seconds <= 0
+            or rate_limit_cooldown_seconds <= 0
+            or recovery_interval_seconds <= 0
+        ):
             raise ValueError("stream REST budget and minimum interval must be positive")
         repair_limit = (
             max(1, (max_requests_per_minute + 1) // 2)
@@ -32,7 +43,10 @@ class StreamRestRequestBudget:
         if repair_limit <= 0 or parity_limit <= 0 or repair_limit + parity_limit > max_requests_per_minute:
             raise ValueError("repair and parity sub-budgets must be positive and fit the shared cap")
         self.max_requests_per_minute = max_requests_per_minute
+        self.min_requests_per_minute = minimum_limit
         self.min_interval_seconds = min_interval_seconds
+        self.rate_limit_cooldown_seconds = rate_limit_cooldown_seconds
+        self.recovery_interval_seconds = recovery_interval_seconds
         self.owner_limits = {"repair": repair_limit, "parity": parity_limit}
         self.clock = clock
         self.sleep = sleep
@@ -42,6 +56,23 @@ class StreamRestRequestBudget:
         self._requests_by_owner = {"repair": 0, "parity": 0}
         self._request_times: deque[float] = deque()
         self._request_times_by_owner = {"repair": deque(), "parity": deque()}
+        self._rate_limit_events = 0
+        self._last_rate_limit_at: float | None = None
+        self._throttled_limit = max_requests_per_minute
+
+    def record_rate_limit(self) -> None:
+        """Apply global feedback after Coinbase rejects one coordinated request."""
+        now = self.clock()
+        current_limit = self._effective_limit(now)
+        self._throttled_limit = max(self.min_requests_per_minute, int(current_limit * 0.8))
+        self._last_rate_limit_at = now
+        self._rate_limit_events += 1
+
+    def _effective_limit(self, now: float) -> int:
+        if self._last_rate_limit_at is None:
+            return self.max_requests_per_minute
+        recovered = int(max(0.0, now - self._last_rate_limit_at) // self.recovery_interval_seconds)
+        return min(self.max_requests_per_minute, self._throttled_limit + recovered)
 
     def set_owner_limits(self, *, repair: int, parity: int) -> None:
         """Reallocate the fixed global cap without permitting extra requests."""
@@ -60,6 +91,7 @@ class StreamRestRequestBudget:
         while True:
             async with self._lock:
                 now = self.clock()
+                effective_limit = self._effective_limit(now)
                 cutoff = now - 60
                 while self._request_times and self._request_times[0] <= cutoff:
                     self._request_times.popleft()
@@ -68,7 +100,12 @@ class StreamRestRequestBudget:
                         owner_times.popleft()
 
                 waits = []
-                if len(self._request_times) >= self.max_requests_per_minute:
+                if (
+                    self._last_rate_limit_at is not None
+                    and now < self._last_rate_limit_at + self.rate_limit_cooldown_seconds
+                ):
+                    waits.append(self._last_rate_limit_at + self.rate_limit_cooldown_seconds - now)
+                if len(self._request_times) >= effective_limit:
                     waits.append(self._request_times[0] + 60 - now)
                 owner_times = self._request_times_by_owner[owner]
                 owner_limit = self.owner_limits[owner]
@@ -93,11 +130,20 @@ class StreamRestRequestBudget:
             await self.sleep(wait)
 
     def snapshot(self) -> dict[str, object]:
+        now = self.clock()
+        cooldown_remaining = (
+            max(0.0, self._last_rate_limit_at + self.rate_limit_cooldown_seconds - now)
+            if self._last_rate_limit_at is not None
+            else 0.0
+        )
         return {
             "max_requests_per_minute": self.max_requests_per_minute,
+            "effective_max_requests_per_minute": self._effective_limit(now),
             "min_interval_seconds": self.min_interval_seconds,
             "window_requests": len(self._request_times),
             "owner_limits": dict(self.owner_limits),
             "total_requests": self._total_requests,
             "requests_by_owner": dict(self._requests_by_owner),
+            "rate_limit_events": self._rate_limit_events,
+            "cooldown_remaining_seconds": round(cooldown_remaining, 3),
         }

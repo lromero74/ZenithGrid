@@ -333,6 +333,7 @@ when work is partial or a decision changes.
   - [x] Publish tenant-free evidence-window reset cause and count
   - [x] Settle replayed late-trade gaps after three exact authoritative unchanged confirmations
   - [x] Clear series repair backoff when an unchanged-content generation settles
+  - [x] Apply Coinbase 429 feedback to the shared adaptive repair/parity ceiling
   - [ ] Armed production restart challenge completes after readiness and a new live candle
   - [ ] Tagged production bounded shard reconnect and gap-repair exercise completes
   - [ ] Evidence-sufficient production shadow-ingestion acceptance run
@@ -2056,6 +2057,20 @@ checkpoint I/O: unresolved first and second confirmations remain degraded and ba
 third confirmation clears both the failure count and retry deadline. A new gap arriving during checkpoint persistence
 therefore starts a new generation without inheriting the resolved attempt's delay. This changes no Coinbase request
 ceiling or cadence and grants no additional production acceptance credit until tagged live proof.
+
+**Adaptive Coinbase throttle feedback (2026-07-18):** v3.38.24 production returned six public candle `429`s while
+the stream coordinator remained inside its fixed 15-physical-request rolling-minute ceiling. The fixed cap prevented
+hidden retries but treated each rejection as a series-local repair failure, so unrelated queued series continued at
+the same rate and neither health nor the durable acceptance checker could prove a throttle-free evidence window.
+v3.38.25 routes the exact `PublicRateLimitError` back to the one shared repair/parity budget: all owners pause for 60
+seconds, the effective ceiling drops by 20% to a bounded five-request/minute floor, and one request/minute of breadth
+returns per ten clean minutes up to the unchanged 15-request maximum. Non-429 transport and coverage errors do not
+reduce capacity. Health publishes the effective ceiling, window usage, owner totals, cooldown, and process-local
+throttle count with an active alert. The durable acceptance tracker records every rejection and starts a new evidence
+generation at that boundary; parity resets to the identical generation, and the checker fails closed while cooldown
+is active or throttle evidence is malformed. Execution remains disabled and account routing, bot conditions, repair
+priority, and the maximum Coinbase ceiling are unchanged. This grants no production acceptance credit until the
+tagged release demonstrates a clean recovery window.
 
 ---
 

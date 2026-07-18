@@ -60,6 +60,58 @@ def test_default_stream_budget_leaves_headroom_below_prior_production_cap():
     assert budget.snapshot()["owner_limits"] == {"repair": 8, "parity": 7}
 
 
+@pytest.mark.asyncio
+async def test_coinbase_rate_limit_feedback_pauses_and_reduces_shared_capacity():
+    now = 0.0
+    waits = []
+
+    async def advance(delay):
+        nonlocal now
+        waits.append(delay)
+        now += delay
+
+    budget = StreamRestRequestBudget(
+        max_requests_per_minute=15,
+        min_requests_per_minute=5,
+        rate_limit_cooldown_seconds=30,
+        recovery_interval_seconds=600,
+        clock=lambda: now,
+        sleep=advance,
+    )
+
+    budget.record_rate_limit()
+    throttled = budget.snapshot()
+
+    assert throttled["effective_max_requests_per_minute"] == 12
+    assert throttled["rate_limit_events"] == 1
+    assert throttled["cooldown_remaining_seconds"] == 30
+
+    await budget.reserve_request("repair")
+
+    assert waits == [1.0] * 30
+    assert now == 30
+
+    now = 630
+    assert budget.snapshot()["effective_max_requests_per_minute"] == 13
+
+
+def test_repeated_coinbase_rate_limits_reduce_capacity_but_keep_bounded_breadth():
+    now = 0.0
+    budget = StreamRestRequestBudget(
+        max_requests_per_minute=15,
+        min_requests_per_minute=5,
+        clock=lambda: now,
+    )
+
+    for _ in range(10):
+        budget.record_rate_limit()
+
+    snapshot = budget.snapshot()
+
+    assert snapshot["effective_max_requests_per_minute"] == 5
+    assert snapshot["rate_limit_events"] == 10
+
+
 def test_budget_rebalances_owner_limits_without_changing_global_cap():
     budget = StreamRestRequestBudget(max_requests_per_minute=20)
 

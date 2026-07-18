@@ -72,6 +72,8 @@ class StreamAcceptanceTracker:
         self._repaired_gap_count = 0
         self._restart_recovery_count = 0
         self._reconnect_recovery_count = 0
+        self._coinbase_rate_limit_count = 0
+        self._last_coinbase_rate_limit_at: datetime | None = None
         self._restart_recovery_pending = False
         self._restart_recovery_gap_series: set[tuple[str, str]] = set()
         self._restart_recovery_seen_series: set[tuple[str, str]] = set()
@@ -133,6 +135,8 @@ class StreamAcceptanceTracker:
         self._repaired_gap_count = 0
         self._restart_recovery_count = 0
         self._reconnect_recovery_count = 0
+        self._coinbase_rate_limit_count = 0
+        self._last_coinbase_rate_limit_at = None
         self._restart_recovery_pending = False
         self._restart_recovery_gap_series.clear()
         self._restart_recovery_seen_series.clear()
@@ -144,6 +148,14 @@ class StreamAcceptanceTracker:
         if self._window_started_at is None:
             raise RuntimeError("acceptance series must be configured before recording reconnect recovery")
         self._reconnect_recovery_count += 1
+
+    def record_coinbase_rate_limit(self, *, observed_at: datetime) -> None:
+        checked_at = _require_aware(observed_at, "Coinbase rate-limit observation time")
+        if self._window_started_at is None:
+            raise RuntimeError("acceptance series must be configured before recording Coinbase rate limits")
+        self._reset_window(checked_at, preserve_recovery=True, reason="coinbase_rate_limit")
+        self._coinbase_rate_limit_count += 1
+        self._last_coinbase_rate_limit_at = checked_at
 
     def record_candles(self, candles: Iterable[ClosedCandle], *, published_at: datetime) -> int:
         checked_at = _require_aware(published_at, "acceptance candle publication time")
@@ -310,6 +322,10 @@ class StreamAcceptanceTracker:
             "availability_99_9": availability_pct is not None and availability_pct >= 99.9,
             "on_time_99_9": on_time_pct is not None and on_time_pct >= 99.9,
             "no_gap_over_repair_sla": self._repair_sla_breach_count == 0,
+            "no_coinbase_throttling": (
+                self._last_coinbase_rate_limit_at is None
+                or self._last_coinbase_rate_limit_at <= self._window_started_at
+            ),
         }
         return {
             "version": 4,
@@ -351,6 +367,10 @@ class StreamAcceptanceTracker:
             "repaired_gap_count": self._repaired_gap_count,
             "restart_recovery_count": self._restart_recovery_count,
             "reconnect_recovery_count": self._reconnect_recovery_count,
+            "coinbase_rate_limit_count": self._coinbase_rate_limit_count,
+            "last_coinbase_rate_limit_at": (
+                self._last_coinbase_rate_limit_at.isoformat() if self._last_coinbase_rate_limit_at else None
+            ),
             "restart_recovery_pending": self._restart_recovery_pending,
             "restart_recovery_gap_count": len(self._restart_recovery_gap_series),
             "restart_recovery_gaps": [
@@ -531,6 +551,18 @@ class StreamAcceptanceTracker:
             raise ValueError("acceptance last trade timestamp is invalid")
         self._last_trade_at = last_trade_at
         self._restore_counters(payload)
+        rate_limit_count = payload.get("coinbase_rate_limit_count", 0)
+        if not isinstance(rate_limit_count, int) or isinstance(rate_limit_count, bool) or rate_limit_count < 0:
+            raise ValueError("acceptance Coinbase rate-limit counter is invalid")
+        last_rate_limit = _parse_aware(
+            payload.get("last_coinbase_rate_limit_at"), "last_coinbase_rate_limit_at",
+        )
+        if last_rate_limit is not None and last_rate_limit > checked_at:
+            raise ValueError("acceptance Coinbase rate-limit timestamp is invalid")
+        if (rate_limit_count == 0) != (last_rate_limit is None):
+            raise ValueError("acceptance Coinbase rate-limit state is inconsistent")
+        self._coinbase_rate_limit_count = rate_limit_count
+        self._last_coinbase_rate_limit_at = last_rate_limit
         self._gap_started_at = self._restore_gaps(payload, checked_at=checked_at)
         self._active_repair_sla_breaches = self._restore_active_breaches(payload)
 
@@ -677,6 +709,7 @@ def assess_acceptance(
         "availability_99_9": acceptance_gates.get("availability_99_9") is True,
         "on_time_99_9": acceptance_gates.get("on_time_99_9") is True,
         "no_gap_over_repair_sla": acceptance_gates.get("no_gap_over_repair_sla") is True,
+        "no_coinbase_throttling": _coinbase_throttle_evidence_clean(health, acceptance),
         "gap_recovery_observed": (
             isinstance(acceptance.get("repaired_gap_count"), int)
             and not isinstance(acceptance.get("repaired_gap_count"), bool)
@@ -722,6 +755,36 @@ def assess_acceptance(
         "checks": checks,
         "failed_checks": failed,
     }
+
+
+def _coinbase_throttle_evidence_clean(health: dict[str, Any], acceptance: dict[str, Any]) -> bool:
+    rest_budget = health.get("rest_budget")
+    if not isinstance(rest_budget, dict):
+        return False
+    events = rest_budget.get("rate_limit_events")
+    cooldown = rest_budget.get("cooldown_remaining_seconds")
+    total = acceptance.get("coinbase_rate_limit_count")
+    if (
+        not isinstance(events, int)
+        or isinstance(events, bool)
+        or events < 0
+        or not isinstance(cooldown, (int, float))
+        or isinstance(cooldown, bool)
+        or cooldown != 0
+        or not isinstance(total, int)
+        or isinstance(total, bool)
+        or total < 0
+    ):
+        return False
+    last_raw = acceptance.get("last_coinbase_rate_limit_at")
+    if total == 0:
+        return last_raw is None
+    try:
+        last_rate_limit = _parse_aware(last_raw, "last_coinbase_rate_limit_at")
+        window_started = _parse_aware(acceptance.get("window_started_at"), "window_started_at")
+    except (TypeError, ValueError):
+        return False
+    return last_rate_limit is not None and window_started is not None and last_rate_limit <= window_started
 
 
 def _same_evidence_generation(acceptance: dict[str, Any], parity: dict[str, Any]) -> bool:
