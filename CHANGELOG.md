@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.38.21] - 2026-07-18
+
+### Added
+- **Streaming acceptance now explains every evidence-window reset.** Health snapshots expose a tenant-free reset reason and process-local reset count for startup configuration, restart snapshot outcomes, requirement membership changes, continuity gaps, history readiness transitions, and restart-ready transitions. This makes an invalidated production recovery challenge diagnosable without changing any acceptance gate, Coinbase request budget, bot condition, or execution path.
+
 ## [v3.38.20] - 2026-07-18
 
 ### Fixed

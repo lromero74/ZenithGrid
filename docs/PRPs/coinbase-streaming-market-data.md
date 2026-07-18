@@ -330,6 +330,7 @@ when work is partial or a decision changes.
   - [x] Do not enqueue enclosing late-trade repair before that timeframe bucket closes
   - [x] Extend exact restart quarantine through bounded initial shard subscription completion
   - [x] Tagged crossed-boundary startup retains exact cohort through the live repair SLA
+  - [x] Publish tenant-free evidence-window reset cause and count
   - [ ] Armed production restart challenge completes after readiness and a new live candle
   - [ ] Tagged production bounded shard reconnect and gap-repair exercise completes
   - [ ] Evidence-sufficient production shadow-ingestion acceptance run
@@ -1989,6 +1990,20 @@ failures, Coinbase 429s, or rate-limit events. The service remained active on ex
 (no unexpected restart). This closes the crossed-boundary startup-accounting correction only. Restart recovery remains pending with
 1,234 histories still WARMING, so the same-cohort restart-completion, reconnect exercise, and evidence-sufficient
 Phase 3 acceptance checklist items remain open.
+
+**v3.38.20 production challenge-invalidation finding (2026-07-18):** after the crossed-boundary cohort fully
+repaired at 10:36:19 UTC with zero lifetime or active breaches, history warm-up fell from 1,578 to 1,153 series while
+restart recovery remained pending. At 11:33:51 UTC the acceptance window reset, `restart_recovery_pending` became
+false, and `restart_recovery_count` remained zero while more than 1,100 histories were still WARMING. The service had
+continuous WebSocket traffic, zero reconnect/sequence/parse counters, no Coinbase 429 or rate-limit events, and no bot
+row update in the surrounding database window. Existing schema-v4 telemetry could not distinguish a requirement-set
+change from a live observation gap or another reset path after the snapshot was overwritten. v3.38.21 adds additive,
+tenant-free `window_reset_reason` and process-local `window_reset_count` fields. Reasons distinguish initial series
+configuration, missing/incompatible/stale restart snapshots, restore exceptions, requirement membership changes,
+live continuity gaps, history readiness transitions, restart-ready transitions, and successful restart restore. No
+reset behavior, threshold, evidence counter, strategy route, execution owner, or Coinbase request limit changes. The
+invalidated v3.38.20 run earns no restart-completion credit; use the new reason telemetry to investigate any recurrence
+before attempting the bounded reconnect exercise.
 
 ---
 

@@ -176,8 +176,8 @@ class CoinbaseStreamSupervisor:
                 except Exception as exc:
                     logger.warning("Streaming acceptance snapshot restore failed; starting a new window: %s", exc)
                     self.acceptance_tracker.configure_series(
-                        self._requirements,
-                        started_at=acceptance_started_at,
+                        self._requirements, started_at=acceptance_started_at,
+                        reset_reason="snapshot_restore_failed",
                     )
             else:
                 self.acceptance_tracker.clear_series()
@@ -557,8 +557,8 @@ class CoinbaseStreamSupervisor:
                         if self.acceptance_tracker is not None:
                             if requirements:
                                 self.acceptance_tracker.configure_series(
-                                    requirements,
-                                    started_at=generation_started_at,
+                                    requirements, started_at=generation_started_at,
+                                    reset_reason="requirements_changed",
                                 )
                             else:
                                 self.acceptance_tracker.clear_series()
