@@ -332,6 +332,7 @@ when work is partial or a decision changes.
   - [x] Tagged crossed-boundary startup retains exact cohort through the live repair SLA
   - [x] Publish tenant-free evidence-window reset cause and count
   - [x] Settle replayed late-trade gaps after three exact authoritative unchanged confirmations
+  - [x] Clear series repair backoff when an unchanged-content generation settles
   - [ ] Armed production restart challenge completes after readiness and a new live candle
   - [ ] Tagged production bounded shard reconnect and gap-repair exercise completes
   - [ ] Evidence-sufficient production shadow-ingestion acceptance run
@@ -2045,6 +2046,16 @@ post-startup minutes had no ordinary degraded series or new repair work, zero br
 immediate transport/repair regression. It does not yet grant specific unchanged-content production credit because no
 natural three-match content-gap event occurred in the observation window; restart completion, bounded reconnect, and
 Phase 3 acceptance gates remain open.
+
+**Settled-generation backoff correction (2026-07-18):** the v3.38.22 store correctly removed an exact gap after its
+third authoritative unchanged-content confirmation, but the supervisor independently classified the raw REST page as
+unchanged and retained that series' exponential-backoff deadline after the store was healthy. A later unrelated gap
+on the same product/timeframe could therefore inherit up to the previous generation's bounded delay. v3.38.24 makes
+post-apply pipeline health authoritative for backoff and captures that state under the candle mutation lock before
+checkpoint I/O: unresolved first and second confirmations remain degraded and back off normally, while the settled
+third confirmation clears both the failure count and retry deadline. A new gap arriving during checkpoint persistence
+therefore starts a new generation without inheriting the resolved attempt's delay. This changes no Coinbase request
+ceiling or cadence and grants no additional production acceptance credit until tagged live proof.
 
 ---
 

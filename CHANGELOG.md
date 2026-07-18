@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.38.24] - 2026-07-18
+
+### Fixed
+- **A repaired streaming candle no longer delays a later independent gap on the same market.** The pipeline now captures authoritative post-repair health under its mutation lock before checkpoint I/O, then clears that product/timeframe's exponential-backoff state when the repaired generation is healthy, including after the third unchanged-content confirmation. A gap arriving during checkpoint persistence starts fresh, still-unresolved repairs retain bounded backoff, and the shared 15-request/minute Coinbase ceiling, bot conditions, account routing, and execution ownership remain unchanged.
+
 ## [v3.38.23] - 2026-07-18
 
 ### Fixed
