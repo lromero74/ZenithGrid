@@ -27,6 +27,7 @@ from app.coinbase_api.public_market_data import (
     get_product_stats,
     get_ticker,
     list_products,
+    subscribe_public_rate_limits,
 )
 
 
@@ -97,6 +98,82 @@ class TestPublicRequest:
 
         assert result == {"data": "ok"}
         assert mock_client.get.call_count == 2
+
+    @pytest.mark.asyncio
+    async def test_retrying_public_request_notifies_process_observer_for_physical_429(self):
+        rate_limited_response = MagicMock(status_code=429)
+        success_response = MagicMock(status_code=200)
+        success_response.json.return_value = {"data": "ok"}
+        success_response.raise_for_status = MagicMock()
+        mock_client = AsyncMock()
+        mock_client.get.side_effect = [rate_limited_response, success_response]
+        mock_client.__aenter__ = AsyncMock(return_value=mock_client)
+        mock_client.__aexit__ = AsyncMock(return_value=False)
+        observer = MagicMock()
+        unsubscribe = subscribe_public_rate_limits(observer)
+
+        try:
+            with (
+                patch("app.coinbase_api.public_market_data.httpx.AsyncClient", return_value=mock_client),
+                patch("app.coinbase_api.public_market_data.asyncio.sleep", new_callable=AsyncMock),
+            ):
+                assert await _public_request("/test") == {"data": "ok"}
+        finally:
+            unsubscribe()
+
+        observer.assert_called_once_with()
+
+    @pytest.mark.asyncio
+    async def test_coordinated_request_can_suppress_process_observer_to_avoid_double_counting(self):
+        rate_limited_response = MagicMock(status_code=429)
+        mock_client = AsyncMock()
+        mock_client.get.return_value = rate_limited_response
+        mock_client.__aenter__ = AsyncMock(return_value=mock_client)
+        mock_client.__aexit__ = AsyncMock(return_value=False)
+        observer = MagicMock()
+        unsubscribe = subscribe_public_rate_limits(observer)
+
+        try:
+            with patch("app.coinbase_api.public_market_data.httpx.AsyncClient", return_value=mock_client):
+                with pytest.raises(RuntimeError, match="rate-limited"):
+                    await _public_request("/test", retry_on_failure=False, notify_rate_limit=False)
+        finally:
+            unsubscribe()
+
+        observer.assert_not_called()
+
+    def test_identical_observer_subscriptions_unsubscribe_independently(self):
+        import app.coinbase_api.public_market_data as public_market_data
+
+        observer = MagicMock()
+        unsubscribe_first = subscribe_public_rate_limits(observer)
+        unsubscribe_second = subscribe_public_rate_limits(observer)
+
+        try:
+            unsubscribe_first()
+            public_market_data._notify_public_rate_limit()
+        finally:
+            unsubscribe_second()
+
+        observer.assert_called_once_with()
+
+    def test_failing_observer_does_not_block_other_process_subscribers(self, caplog):
+        import app.coinbase_api.public_market_data as public_market_data
+
+        failing = MagicMock(side_effect=RuntimeError("observer failed"))
+        healthy = MagicMock()
+        unsubscribe_failing = subscribe_public_rate_limits(failing)
+        unsubscribe_healthy = subscribe_public_rate_limits(healthy)
+
+        try:
+            with caplog.at_level(logging.ERROR):
+                public_market_data._notify_public_rate_limit()
+        finally:
+            unsubscribe_failing()
+            unsubscribe_healthy()
+
+        healthy.assert_called_once_with()
+        assert "Public API rate-limit observer failed" in caplog.text
 
     @pytest.mark.asyncio
     async def test_raises_on_http_error(self):

@@ -334,6 +334,7 @@ when work is partial or a decision changes.
   - [x] Settle replayed late-trade gaps after three exact authoritative unchanged confirmations
   - [x] Clear series repair backoff when an unchanged-content generation settles
   - [x] Apply Coinbase 429 feedback to the shared adaptive repair/parity ceiling
+  - [x] Feed process-wide public Coinbase 429s into the shared adaptive stream ceiling
   - [ ] Armed production restart challenge completes after readiness and a new live candle
   - [ ] Tagged production bounded shard reconnect and gap-repair exercise completes
   - [ ] Evidence-sufficient production shadow-ingestion acceptance run
@@ -2080,6 +2081,20 @@ healthy with stream execution still disabled. v3.38.26 retains the concrete `Bou
 passes it into `CandleParityService`, and attaches the shared observer directly to that retained object. A new test
 starts lifecycle with the real parity service and proves both repair and parity backfills share the observer. The
 failed `v3.38.25` process produced no trading loop or acceptance evidence and grants no rollout credit.
+
+**Process-wide public throttle feedback (2026-07-18):** after v3.38.26 started cleanly, production logged public
+Coinbase `429`s for both subscribed and non-subscribed products while the stream budget still reported zero events.
+The rejections came through ordinary retrying public market-data paths, which intentionally sat outside the stream's
+15-request/minute repair/parity coordinator; the earlier observer therefore could not see aggregate process pressure.
+v3.38.27 adds a thread-safe subscription at the public HTTP boundary so every physical public `429`, including a
+legacy/paper candle or ticker request, schedules the same stream cooldown, adaptive ceiling reduction, acceptance
+generation reset, and parity reset on the stream owner loop. Coordinator-owned candle calls suppress the global
+notification and retain their exact local observer, preventing one rejection from being counted twice. The
+subscription is installed only after acceptance-safe supervisor startup and is removed on shutdown. This does not
+serialize ordinary multi-bot requests behind the stream queue, change pair selection or strategy conditions, increase
+the 15-request ceiling, or enable execution. The observed v3.38.26 events grant no acceptance credit because that
+release could not record them;
+tagged v3.38.27 production evidence must prove feedback and a subsequent clean convergence window.
 
 ---
 

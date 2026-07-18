@@ -71,4 +71,7 @@ def test_stream_backfill_default_disables_hidden_public_retries():
 
     backfill = BoundedCandleBackfill()
 
-    assert backfill.fetch_candles.keywords == {"retry_on_failure": False}
+    assert backfill.fetch_candles.keywords == {
+        "notify_rate_limit": False,
+        "retry_on_failure": False,
+    }
