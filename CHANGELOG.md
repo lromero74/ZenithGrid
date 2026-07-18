@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.38.18] - 2026-07-17
+
+### Fixed
+- **Repaired startup gaps no longer leave a false live-SLA failure.** When an exact restart-window gap repairs after five minutes while history is still warming, acceptance now discards that exempt gap's old clock before breach accounting. A series that remains degraded because its window expanded still retains its clock and fails the live SLA normally.
+
 ## [v3.38.17] - 2026-07-17
 
 ### Fixed
