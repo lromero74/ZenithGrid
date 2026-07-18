@@ -1021,12 +1021,11 @@ class CoinbaseStreamSupervisor:
             if self.acceptance_tracker is not None:
                 try:
                     if self.requirement_loader is None or self._requirements:
-                        degraded = set(self.candle_pipeline.get_gap_requirements())
-                        warming = set(self.candle_pipeline.get_warming_requirements())
+                        degraded, warming, restart_recovery = await self.candle_pipeline.get_acceptance_state()
                         continuous = self.acceptance_tracker.observe(
                             degraded_series=degraded,
                             warming_series=warming,
-                            restart_recovery=await self.candle_pipeline.get_restart_recovery_state(),
+                            restart_recovery=restart_recovery,
                             now=checked_at,
                         )
                         if not continuous and self.parity_service is not None:
