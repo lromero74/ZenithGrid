@@ -27,6 +27,7 @@ from app.market_stream.gap_repair import BoundedCandleBackfill
 from app.market_stream.parity import CandleParityService
 from app.market_stream.pipeline import StreamCandlePipeline
 from app.market_stream.requirements import StreamRequirementLoader
+from app.market_stream.rest_budget import StreamRestRequestBudget
 from app.market_stream.subscriptions import DEFAULT_MAX_SHADOW_ROUTES, StreamSubscriptionIndex
 
 
@@ -52,6 +53,7 @@ class CoinbaseStreamSupervisor:
         backfill: BoundedCandleBackfill | None = None,
         parity_service: CandleParityService | None = None,
         acceptance_tracker: StreamAcceptanceTracker | None = None,
+        rest_budget: StreamRestRequestBudget | None = None,
         shadow_evaluation_factory: Callable[[StreamSubscriptionIndex, StreamCandlePipeline], Any] | None = None,
         execution_evaluation_factory: Callable[[StreamSubscriptionIndex, StreamCandlePipeline], Any] | None = None,
         route_ownership_controller: Any = None,
@@ -82,6 +84,7 @@ class CoinbaseStreamSupervisor:
         self.backfill = backfill
         self.parity_service = parity_service
         self.acceptance_tracker = acceptance_tracker
+        self.rest_budget = rest_budget
         self.shadow_evaluation_factory = shadow_evaluation_factory
         self.execution_evaluation_factory = execution_evaluation_factory
         self.route_ownership_controller = route_ownership_controller
@@ -192,6 +195,8 @@ class CoinbaseStreamSupervisor:
         started_at = datetime.now(timezone.utc)
         await self.candle_pipeline.restore(products, started_at=started_at)
         if self.backfill is not None and self._requirements:
+            if self.rest_budget is not None:
+                self._rebalance_rest_budget(at=started_at)
             repair_end = int(started_at.timestamp() // 60) * 60
             repair_fences = self.candle_pipeline.get_repair_fences(self._requirements)
             gap_anchors = self.candle_pipeline.get_repair_gap_anchors(self._requirements)
@@ -323,6 +328,8 @@ class CoinbaseStreamSupervisor:
                     for key, lookback in pending.items()
                     if self._repair_not_before.get(key, 0) <= checked_at.timestamp()
                 }
+                if self.rest_budget is not None:
+                    self._rebalance_rest_budget(at=checked_at)
                 if pending:
                     repair_end = int(checked_at.timestamp() // 60) * 60
                     repair_fences = self.candle_pipeline.get_repair_fences(pending)
@@ -359,6 +366,25 @@ class CoinbaseStreamSupervisor:
                 logger.warning("Streaming candle repair iteration failed: %s", exc)
             await self.sleep(self.config.repair_interval_seconds)
 
+    def _rebalance_rest_budget(self, *, at: datetime | None = None) -> None:
+        if self.rest_budget is None:
+            return
+        checked_at = at or datetime.now(timezone.utc)
+        warming = bool(self.candle_pipeline.get_warming_requirements())
+        pending = self.candle_pipeline.get_repair_requirements(now=checked_at)
+        repair_pending = any(
+            self._repair_not_before.get(key, 0) <= checked_at.timestamp()
+            for key in pending
+        )
+        maximum = self.rest_budget.max_requests_per_minute
+        if warming:
+            self.rest_budget.set_owner_limits(repair=maximum, parity=0)
+        elif repair_pending:
+            repair = (maximum + 1) // 2
+            self.rest_budget.set_owner_limits(repair=repair, parity=maximum - repair)
+        else:
+            self.rest_budget.set_owner_limits(repair=0, parity=maximum)
+
     def _update_repair_backoff(
         self,
         attempted: set[tuple[str, str]],
@@ -384,7 +410,12 @@ class CoinbaseStreamSupervisor:
     async def _run_parity(self) -> None:
         while True:
             try:
-                await self.parity_service.run_ready()
+                warming = False
+                if self.rest_budget is not None:
+                    warming = bool(self.candle_pipeline.get_warming_requirements())
+                    self._rebalance_rest_budget()
+                if not warming:
+                    await self.parity_service.run_ready()
                 transitions = self.parity_service.drain_quarantine_transitions()
                 if self.parity_service.capacity_exhausted is True:
                     transitions += tuple(

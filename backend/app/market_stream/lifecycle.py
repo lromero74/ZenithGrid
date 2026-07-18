@@ -61,7 +61,7 @@ async def start_market_stream(app: Any, settings: Any, redis: Any, *, rest_monit
         raise
     rest_budget = StreamRestRequestBudget()
     repair = BoundedCandleBackfill(
-        max_requests_per_run=rest_budget.owner_limits["repair"],
+        max_requests_per_run=rest_budget.max_requests_per_minute,
         request_permit=rest_budget.reserve_request,
         request_owner="repair",
     )
@@ -75,7 +75,7 @@ async def start_market_stream(app: Any, settings: Any, redis: Any, *, rest_monit
             ),
             max_requests_per_minute=min(
                 config.parity_sample_size,
-                rest_budget.owner_limits["parity"],
+                rest_budget.max_requests_per_minute,
             ),
         )
         if config.parity_sample_size > 0
@@ -139,6 +139,7 @@ async def start_market_stream(app: Any, settings: Any, redis: Any, *, rest_monit
                 subscription_only_bot_ids=config.canary_bot_ids,
             ),
             backfill=repair,
+            rest_budget=rest_budget,
             parity_service=parity_service,
             acceptance_tracker=acceptance_tracker,
             shadow_evaluation_factory=shadow_evaluation_factory,

@@ -15,6 +15,7 @@ from app.market_stream.models import ClosedCandle, ProductStatusEvent
 from app.market_stream.parity import CandleParityService
 from app.market_stream.pipeline import StreamCandlePipeline
 from app.market_stream.coinbase_protocol import parse_coinbase_message
+from app.market_stream.rest_budget import StreamRestRequestBudget
 from app.market_stream.supervisor import CoinbaseStreamSupervisor
 from app.market_stream.subscriptions import BotStreamSubscription, StreamSubscriptionIndex
 
@@ -95,6 +96,78 @@ def _subscription_index(*product_ids):
         open_position_product_ids=(),
     )
     return StreamSubscriptionIndex((subscription,))
+
+
+def test_rest_budget_rebalances_for_warming_repairs_and_ready_parity():
+    budget = MagicMock(spec=StreamRestRequestBudget)
+    budget.max_requests_per_minute = 20
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True),
+        redis=AsyncMock(),
+        candle_pipeline=MagicMock(),
+        rest_budget=budget,
+    )
+
+    supervisor.candle_pipeline.get_warming_requirements.return_value = {("BTC-USD", "ONE_HOUR"): 100}
+    supervisor._rebalance_rest_budget()
+    budget.set_owner_limits.assert_called_with(repair=20, parity=0)
+
+    supervisor.candle_pipeline.get_warming_requirements.return_value = {}
+    supervisor.candle_pipeline.get_repair_requirements.return_value = {("BTC-USD", "ONE_HOUR"): 100}
+    supervisor._rebalance_rest_budget()
+    budget.set_owner_limits.assert_called_with(repair=10, parity=10)
+
+    supervisor.candle_pipeline.get_repair_requirements.return_value = {}
+    supervisor._rebalance_rest_budget()
+    budget.set_owner_limits.assert_called_with(repair=0, parity=20)
+
+
+def test_rest_budget_ignores_repairs_while_their_backoff_is_active():
+    now = datetime(2026, 7, 17, 12, 0, tzinfo=timezone.utc)
+    requirement = ("BTC-USD", "ONE_HOUR")
+    pipeline = MagicMock()
+    pipeline.get_warming_requirements.return_value = {}
+    pipeline.get_repair_requirements.return_value = {requirement: 100}
+    budget = MagicMock(spec=StreamRestRequestBudget)
+    budget.max_requests_per_minute = 20
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True),
+        redis=AsyncMock(),
+        candle_pipeline=pipeline,
+        rest_budget=budget,
+    )
+    supervisor._repair_not_before[requirement] = now.timestamp() + 30
+
+    supervisor._rebalance_rest_budget(at=now)
+    budget.set_owner_limits.assert_called_once_with(repair=0, parity=20)
+
+    supervisor._rebalance_rest_budget(at=now + timedelta(seconds=31))
+    budget.set_owner_limits.assert_called_with(repair=10, parity=10)
+
+
+@pytest.mark.asyncio
+async def test_parity_waits_without_rest_requests_until_history_is_ready():
+    pipeline = MagicMock()
+    pipeline.get_warming_requirements.return_value = {("BTC-USD", "ONE_HOUR"): 100}
+    pipeline.get_repair_requirements.return_value = {("BTC-USD", "ONE_HOUR"): 100}
+    parity = MagicMock()
+    parity.run_ready = AsyncMock()
+    budget = MagicMock(spec=StreamRestRequestBudget)
+    budget.max_requests_per_minute = 20
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True),
+        redis=AsyncMock(),
+        candle_pipeline=pipeline,
+        parity_service=parity,
+        rest_budget=budget,
+        sleep=AsyncMock(side_effect=asyncio.CancelledError),
+    )
+
+    with pytest.raises(asyncio.CancelledError):
+        await supervisor._run_parity()
+
+    parity.run_ready.assert_not_awaited()
+    budget.set_owner_limits.assert_called_once_with(repair=20, parity=0)
 
 
 @pytest.mark.asyncio
