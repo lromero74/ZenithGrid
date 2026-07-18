@@ -322,6 +322,7 @@ when work is partial or a decision changes.
   - [x] Plan closed exact-gap proof independently from full strategy-history warm-up
   - [x] Use one-page leading context for authoritative thin-market exact-gap proof
   - [x] Share aligned multi-timeframe exact-gap proof by unique physical page
+  - [x] Prove all bounded same-series gap buckets covered by one validated page
   - [ ] Armed production restart challenge completes after readiness and a new live candle
   - [ ] Tagged production bounded shard reconnect and gap-repair exercise completes
   - [ ] Evidence-sufficient production shadow-ingestion acceptance run
@@ -1832,6 +1833,24 @@ products remain separately charged, and a shared transport or validation failure
 A 304-product structural cohort with both aligned timeframes drains all 608 series in 21 slices using 304 physical
 requests, never exceeding 15 in a slice. This finding grants no Phase 3 acceptance credit until tagged production
 confirms the expected increase in series cleared per physical slice.
+
+**v3.38.13 production bounded-span finding (2026-07-17):** the tagged restart began at 05:34:41 UTC and its restore,
+requirement reconciliation, and shard subscription stages crossed consecutive minute boundaries. The resulting 912
+degraded series comprised 306 ONE_MINUTE, 269 FIVE_MINUTE, and 277 THREE_MINUTE series. Shared-page repair cleared
+15 series per useful slice (912 to 897 to 882 to 867, then 852), approximately doubling v3.38.12's 7-8-series
+yield, with zero Coinbase 429s, rate-limit events, reconnects, fatal errors, or tracebacks. The fleet cohort still
+breached the five-minute SLA: 867 series recorded a breach and 852 remained active at 399 seconds. Inspection showed
+that a single series can retain multiple bounded startup buckets, while the already-validated 300-candle page proves
+only its oldest bucket and replays the next anchor in a later cycle. v3.38.14 exposes the full bounded gap span from
+the candle store through the pipeline and uses that span only when it fits one canonical source page. A wider span
+falls back to exact oldest-bucket proof; unbounded gaps remain unchanged; ordinary buckets inside the authoritative
+window can clear together; and unchanged content-change/late-trade gaps remain degraded. A regression audit exposed
+that sparse normalization could synthesize an absent content-change bucket from a prior close and mistake the changed
+fill for authoritative late-trade evidence. The store now preserves the captured baseline whenever the candidate is
+synthetic, so a fill can neither overwrite nor prove a content-change gap; direct store and end-to-end supervisor tests
+cover the absent required bucket plus later real bucket case. Both initial startup repair and periodic repair use the
+same authoritative window path. This correction grants no Phase 3 acceptance credit until verified on tagged
+production.
 
 ---
 
