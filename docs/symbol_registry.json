@@ -1906,6 +1906,9 @@
   },
   "backend/app/market_stream/gap_repair.py": {
     "classes": {
+      "BackfillCoverageError": [
+        "__init__"
+      ],
       "BoundedCandleBackfill": [
         "__init__",
         "_convert_rest_candle",

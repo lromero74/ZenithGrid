@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from app.market_stream.gap_repair import BoundedCandleBackfill
 from app.market_stream.models import ClosedCandle, ProductStreamState, TradeEvent
 from app.market_stream.pipeline import StreamCandlePipeline
 
@@ -607,6 +608,49 @@ async def test_empty_rest_window_clears_quarantine_but_keeps_history_warming():
 
     assert pipeline.get_gap_requirements() == {}
     assert pipeline.get_warming_requirements() == requirement
+
+
+@pytest.mark.asyncio
+async def test_sparse_normalization_failure_clears_gap_but_keeps_evaluation_fail_closed():
+    start = int(BASE_TIME.timestamp())
+    fetch = AsyncMock(return_value=[
+        {
+            "start": str(start + 60),
+            "open": "100",
+            "high": "101",
+            "low": "99",
+            "close": "100.5",
+            "volume": "2.5",
+        },
+    ])
+    backfill = BoundedCandleBackfill(fetch_candles=fetch, max_requests_per_run=1)
+    checkpoints = AsyncMock()
+    pipeline = StreamCandlePipeline(redis=AsyncMock(), checkpoint_store=checkpoints)
+    requirement = {("THIN-USD", "ONE_MINUTE"): 5}
+    pipeline.configure_requirements(requirement)
+    pipeline.store.mark_gap("THIN-USD", "ONE_MINUTE", bucket_start=start + 120)
+
+    result = await backfill.backfill_requirements(requirement, end=start + 300)
+    await pipeline.apply_backfill(
+        result.completed,
+        recorded_at=BASE_TIME + timedelta(seconds=300),
+        repair_fences=pipeline.get_repair_fences(requirement),
+        repair_windows=result.coverage_windows,
+    )
+    snapshot = await pipeline.snapshot_as_of(
+        "THIN-USD",
+        {"ONE_MINUTE": 5},
+        as_of_end=start + 300,
+    )
+
+    assert result.completed == {}
+    assert result.coverage_windows == {("THIN-USD", "ONE_MINUTE"): (start, start + 300)}
+    assert pipeline.get_gap_requirements() == {}
+    assert pipeline.get_warming_requirements() == requirement
+    assert pipeline.store.get_history("THIN-USD", "ONE_MINUTE") == ()
+    assert "ONE_MINUTE:warming" in snapshot.blocked_reasons
+    assert "ONE_MINUTE:insufficient_history" in snapshot.blocked_reasons
+    checkpoints.save.assert_not_awaited()
 
 
 @pytest.mark.asyncio

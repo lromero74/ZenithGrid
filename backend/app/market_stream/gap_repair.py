@@ -19,6 +19,14 @@ class BackfillError(ValueError):
     """A REST candle response cannot be safely loaded into stream history."""
 
 
+class BackfillCoverageError(BackfillError):
+    """Validated REST coverage could not be normalized into candle history."""
+
+    def __init__(self, message: str, *, coverage_window: tuple[int, int]) -> None:
+        super().__init__(message)
+        self.coverage_window = coverage_window
+
+
 @dataclass(frozen=True)
 class BackfillBatchResult:
     completed: dict[str, tuple[ClosedCandle, ...]]
@@ -169,6 +177,8 @@ class BoundedCandleBackfill:
                         (plan.source_start, plan.source_end),
                     )
                 return key, candles, None, (plan.source_start, plan.source_end)
+            except BackfillCoverageError as exc:
+                return key, (), str(exc), exc.coverage_window
             except Exception as exc:
                 return key, (), str(exc), None
 
@@ -342,13 +352,19 @@ class BoundedCandleBackfill:
         source = tuple(candle for candle in source if candle.start >= plan.source_start)
         if not source:
             return ()
-        return rollup_closed_candles(
-            source,
-            plan.timeframe,
-            source_start=plan.source_start,
-            source_end=plan.source_end,
-            prior_close=prior.close if prior is not None else None,
-        )
+        try:
+            return rollup_closed_candles(
+                source,
+                plan.timeframe,
+                source_start=plan.source_start,
+                source_end=plan.source_end,
+                prior_close=prior.close if prior is not None else None,
+            )
+        except ValueError as exc:
+            raise BackfillCoverageError(
+                str(exc),
+                coverage_window=(plan.source_start, plan.source_end),
+            ) from exc
 
     async def repair_gap(
         self,

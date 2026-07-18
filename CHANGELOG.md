@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.38.10] - 2026-07-17
+
+### Fixed
+- **Validated sparse-market repair windows no longer lose no-trade proof.** When valid Coinbase candle pages cannot form complete strategy history without a causal prior close, the stream keeps the authoritative REST coverage needed to clear the exact gap while leaving the history fail-closed for normal warm-up. Transport failures and malformed or out-of-window responses still provide no proof, and the 15-request physical ceiling is unchanged.
+
 ## [v3.38.9] - 2026-07-17
 
 ### Fixed
