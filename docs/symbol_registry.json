@@ -629,6 +629,7 @@
       ]
     },
     "functions": [
+      "_notify_public_rate_limit",
       "_public_request",
       "bulk_prices_for_products",
       "get_btc_usd_price",
@@ -639,7 +640,8 @@
       "get_product",
       "get_product_stats",
       "get_ticker",
-      "list_products"
+      "list_products",
+      "subscribe_public_rate_limits"
     ]
   },
   "backend/app/coinbase_api/transaction_api.py": {

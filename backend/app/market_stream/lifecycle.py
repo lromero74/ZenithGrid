@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from functools import partial
 from typing import Any
 
+from app.coinbase_api.public_market_data import subscribe_public_rate_limits
 from app.market_stream.acceptance import StreamAcceptanceTracker
 from app.market_stream.config import StreamMarketDataConfig
 from app.market_stream.bot_telemetry import StreamBotTelemetryStore
@@ -41,7 +42,8 @@ def _record_stream_rate_limit(
 ) -> None:
     observed_at = datetime.now(timezone.utc)
     rest_budget.record_rate_limit()
-    acceptance_tracker.record_coinbase_rate_limit(observed_at=observed_at)
+    if acceptance_tracker.window_started_at is not None:
+        acceptance_tracker.record_coinbase_rate_limit(observed_at=observed_at)
     if parity_service is not None:
         parity_service.reset_evidence(observed_at)
 
@@ -52,6 +54,7 @@ async def start_market_stream(app: Any, settings: Any, redis: Any, *, rest_monit
     app.state.market_stream_rest_monitor = None
     app.state.market_stream_entry_monitor = rest_monitor
     app.state.market_stream_entry_authorizer = None
+    app.state.market_stream_rate_limit_unsubscribe = None
     entry_authorizer = FinalEntryAuthorizer(redis)
     app.state.market_stream_entry_authorizer = entry_authorizer
     if rest_monitor is not None:
@@ -111,6 +114,7 @@ async def start_market_stream(app: Any, settings: Any, redis: Any, *, rest_monit
     repair.rate_limit_observer = rate_limit_observer
     if parity_backfill is not None:
         parity_backfill.rate_limit_observer = rate_limit_observer
+    rate_limit_unsubscribe = None
     shadow_evaluation_factory = None
     execution_evaluation_factory = None
     route_ownership_controller = None
@@ -185,11 +189,19 @@ async def start_market_stream(app: Any, settings: Any, redis: Any, *, rest_monit
                     app.state.market_stream_rest_decision_recorder = None
                     app.state.market_stream_rest_monitor = None
             return False
+        loop = asyncio.get_running_loop()
+        rate_limit_unsubscribe = subscribe_public_rate_limits(
+            partial(loop.call_soon_threadsafe, rate_limit_observer),
+        )
+        app.state.market_stream_rate_limit_unsubscribe = rate_limit_unsubscribe
     except BaseException:
         try:
             if supervisor is not None:
                 await supervisor.stop()
         finally:
+            if rate_limit_unsubscribe is not None:
+                rate_limit_unsubscribe()
+                app.state.market_stream_rate_limit_unsubscribe = None
             if rest_decision_recorder is not None:
                 rest_decision_recorder.close_admission()
                 await rest_decision_recorder.stop()
@@ -214,6 +226,10 @@ async def stop_market_stream(app: Any) -> None:
     recorder = getattr(app.state, "market_stream_rest_decision_recorder", None)
     rest_monitor = getattr(app.state, "market_stream_rest_monitor", None)
     entry_monitor = getattr(app.state, "market_stream_entry_monitor", None)
+    rate_limit_unsubscribe = getattr(app.state, "market_stream_rate_limit_unsubscribe", None)
+    if rate_limit_unsubscribe is not None:
+        rate_limit_unsubscribe()
+        app.state.market_stream_rate_limit_unsubscribe = None
     if recorder is not None:
         recorder.close_admission()
     if rest_monitor is not None:
@@ -237,3 +253,4 @@ async def stop_market_stream(app: Any) -> None:
             app.state.market_stream_rest_monitor = None
             app.state.market_stream_entry_monitor = None
             app.state.market_stream_entry_authorizer = None
+            app.state.market_stream_rate_limit_unsubscribe = None

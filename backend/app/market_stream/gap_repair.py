@@ -64,6 +64,7 @@ class BoundedCandleBackfill:
         fetch_candles: Callable[[str, int, int, str], Awaitable[list[dict[str, Any]]]] = partial(
             get_candles_strict,
             retry_on_failure=False,
+            notify_rate_limit=False,
         ),
         max_concurrency: int = 2,
         max_requests_per_run: int = 20,
