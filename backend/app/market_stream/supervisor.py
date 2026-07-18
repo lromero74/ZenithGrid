@@ -357,25 +357,17 @@ class CoinbaseStreamSupervisor:
                         pending, end=repair_end, gap_windows=gap_windows,
                         priority_keys=set(self.candle_pipeline.get_gap_requirements()) & set(pending),
                     )
-                    await self.candle_pipeline.apply_backfill(
+                    degraded_after_apply = await self.candle_pipeline.apply_backfill(
                         result.completed,
                         recorded_at=datetime.fromtimestamp(repair_end, tz=timezone.utc),
                         repair_fences=repair_fences,
                         repair_windows=result.coverage_windows,
                     )
                     self._log_repair_result(result)
-                    unchanged = {
-                        key
-                        for key, candles in result.completed.items()
-                        if repair_fences.get(key) is not None
-                        and candles
-                        and candles[-1].start <= repair_fences[key]
-                    }
                     self._update_repair_backoff(
                         set(result.completed) | set(result.errors),
-                        self.candle_pipeline.get_repair_requirements(now=checked_at),
+                        degraded_after_apply,
                         checked_at=checked_at,
-                        unchanged=unchanged,
                     )
             except asyncio.CancelledError:
                 raise
@@ -411,11 +403,9 @@ class CoinbaseStreamSupervisor:
         degraded: dict[tuple[str, str], int],
         *,
         checked_at: datetime,
-        unchanged: set[tuple[str, str]] | None = None,
     ) -> None:
-        unchanged = unchanged or set()
         for key in attempted:
-            if key not in degraded and key not in unchanged:
+            if key not in degraded:
                 self._repair_failures.pop(key, None)
                 self._repair_not_before.pop(key, None)
                 continue
