@@ -336,6 +336,7 @@ when work is partial or a decision changes.
   - [x] Apply Coinbase 429 feedback to the shared adaptive repair/parity ceiling
   - [x] Feed process-wide public Coinbase 429s into the shared adaptive stream ceiling
   - [x] Bound each atomic repair batch to the current adaptive global/owner allowance
+  - [x] Start a fresh live repair-SLA clock when an old restart-only series gains an unplanned gap
   - [ ] Armed production restart challenge completes after readiness and a new live candle
   - [ ] Tagged production bounded shard reconnect and gap-repair exercise completes
   - [ ] Evidence-sufficient production shadow-ingestion acceptance run
@@ -2136,6 +2137,19 @@ lifetime repair-SLA breach counts remained zero. This proves adaptive global fee
 post-throttle repair application beyond the live 300-second SLA boundary on the tagged release. It does not complete
 Phase 3: the exact restart cohort still had 1,343 WARMING and 269 degraded series, restart recovery was pending,
 parity had not begun, and the quantitative/reconnect gates remained open. Paper and real execution remain disabled.
+
+**v3.38.28 mixed restart/live gap-clock finding and correction (2026-07-18):** continued tagged observation showed
+the adaptive repair cohort converging from 269 to 115 degraded series while its effective limit recovered from five
+to seven requests/minute without another Coinbase rejection. Four apparent live repair-SLA breaches then appeared.
+The affected series had held exact planned restart gaps since `17:35:05Z`, correctly exempt from the live 300-second
+SLA while 1,491 other histories remained WARMING. When a later live bucket expanded one of those same series beyond
+the exact restart window, acceptance correctly removed restart exemption but retained the old exempt gap timestamp,
+making the new live generation appear more than twenty minutes old immediately. v3.38.29 resets the repair clock
+only for a still-degraded series transitioning from the exact restart cohort to non-exempt live repair; unrelated
+gaps and already-recorded lifetime breaches remain unchanged, and the new clock still fails closed after 300 seconds.
+A regression holds the planned restart gap beyond its SLA while another series keeps readiness blocked, introduces
+the same-series live expansion, proves no immediate breach, and then proves the genuine overdue breach. The
+v3.38.28 generation is invalid and grants no Phase 3 credit; a fresh tagged generation is required.
 
 ---
 
