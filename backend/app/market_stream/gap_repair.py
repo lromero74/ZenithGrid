@@ -165,11 +165,12 @@ class BoundedCandleBackfill:
         if not plans:
             return RequirementBackfillResult({}, (), {}, 0)
         selected, deferred, errors = self._select_backfill_plans(plans, priority_keys or set())
+        page_cache: dict[tuple[str, int, int, str], asyncio.Task[list[dict[str, Any]]]] = {}
 
         async def fetch_one(plan: _BackfillPlan):
             key = (plan.product_id, plan.timeframe)
             try:
-                candles = await self._fetch_source_history(plan)
+                candles = await self._fetch_source_history(plan, page_cache=page_cache)
                 if not candles:
                     return (
                         key, (),
@@ -185,7 +186,7 @@ class BoundedCandleBackfill:
         results = await asyncio.gather(*(fetch_one(plan) for plan in selected))
         completed = {key: candles for key, candles, error, _window in results if error is None}
         errors.update({key: error for key, _candles, error, _window in results if error is not None})
-        request_count = sum(plan.request_count for plan in selected)
+        request_count = len(page_cache)
         coverage_windows = {
             key: window for key, _candles, _error, window in results if window is not None
         }
@@ -240,15 +241,19 @@ class BoundedCandleBackfill:
         deferred = []
         errors = {}
         remaining = request_limit
+        selected_pages: set[tuple[str, int, int, str]] = set()
         last_selected_offset = None
         first_deferred_offset = None
         for offset, plan in enumerate(ordered):
             key = (plan.product_id, plan.timeframe)
-            if plan.request_count > self.max_requests_per_run:
+            plan_pages = set(self._plan_request_windows(plan))
+            incremental_request_count = len(plan_pages - selected_pages)
+            if len(plan_pages) > self.max_requests_per_run:
                 errors[key] = "series requires more requests than the per-run backfill budget"
-            elif plan.request_count <= remaining:
+            elif incremental_request_count <= remaining:
                 selected.append(plan)
-                remaining -= plan.request_count
+                selected_pages.update(plan_pages)
+                remaining -= incremental_request_count
                 last_selected_offset = offset
             else:
                 deferred.append(key)
@@ -290,6 +295,10 @@ class BoundedCandleBackfill:
                 anchored_gap = True
         if aligned_end <= 0:
             raise ValueError("backfill end does not contain a closed target timeframe")
+        if anchored_gap and target_interval <= MAX_COINBASE_CANDLES_PER_REQUEST * TIMEFRAME_MAP["ONE_MINUTE"]:
+            source_timeframe = "ONE_MINUTE"
+            factor = target_interval // TIMEFRAME_MAP[source_timeframe]
+            source_interval = TIMEFRAME_MAP[source_timeframe]
         source_count = factor if anchored_gap else lookback * factor
         needs_seed = self.request_owner == "repair" and not anchored_gap and source_count > 1
         planned_count = source_count + (1 if needs_seed else 0)
@@ -314,21 +323,40 @@ class BoundedCandleBackfill:
             request_count=request_count,
         )
 
-    async def _fetch_source_history(self, plan: _BackfillPlan) -> tuple[ClosedCandle, ...]:
+    def _plan_request_windows(self, plan: _BackfillPlan) -> tuple[tuple[str, int, int, str], ...]:
         interval = TIMEFRAME_MAP[plan.source_timeframe]
         page_span = MAX_COINBASE_CANDLES_PER_REQUEST * interval
-        windows = tuple(
-            (start, min(start + page_span, plan.source_end))
+        return tuple(
+            (plan.product_id, start, min(start + page_span, plan.source_end), plan.source_timeframe)
             for start in range(plan.fetch_start, plan.source_end, page_span)
         )
 
-        async def fetch_page(start: int, end: int):
+    async def _fetch_source_history(
+        self,
+        plan: _BackfillPlan,
+        *,
+        page_cache: dict[tuple[str, int, int, str], asyncio.Task[list[dict[str, Any]]]] | None = None,
+    ) -> tuple[ClosedCandle, ...]:
+        page_cache = page_cache if page_cache is not None else {}
+        request_windows = self._plan_request_windows(plan)
+        interval = TIMEFRAME_MAP[plan.source_timeframe]
+
+        async def fetch_page(product_id: str, start: int, end: int, timeframe: str):
             async with self._semaphore:
                 if self.request_permit is not None:
                     await self.request_permit(self.request_owner)
-                return await self.fetch_candles(plan.product_id, start, end, plan.source_timeframe)
+                return await self.fetch_candles(product_id, start, end, timeframe)
 
-        pages = await asyncio.gather(*(fetch_page(start, end) for start, end in windows))
+        page_tasks = []
+        for request_window in request_windows:
+            task = page_cache.get(request_window)
+            if task is None:
+                task = asyncio.create_task(fetch_page(*request_window))
+                page_cache[request_window] = task
+            page_tasks.append(task)
+
+        pages = await asyncio.gather(*page_tasks)
+        windows = tuple((start, end) for _product_id, start, end, _timeframe in request_windows)
         try:
             converted_pages = tuple(
                 tuple(self._convert_rest_candle(plan.product_id, candle, plan.source_timeframe) for candle in page)
