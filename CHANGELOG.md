@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.38.20] - 2026-07-18
+
+### Fixed
+- **Startup subscription pacing no longer creates false live repair-SLA breaches.** The exact planned-restart quarantine now extends through each shard's first completed subscription, including an initial connection retry, so crossing a candle boundary during the bounded startup plan remains one restart-recovery window. Later reconnects and products added after startup remain ordinary live gaps, and the unchanged shared 15-request/minute Coinbase REST ceiling continues to protect breadth from throttling.
+
 ## [v3.38.19] - 2026-07-18
 
 ### Fixed
