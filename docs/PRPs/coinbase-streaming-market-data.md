@@ -320,6 +320,7 @@ when work is partial or a decision changes.
   - [x] Gap-first fair repair selection within the unchanged physical REST ceiling
   - [x] Preserve validated sparse REST coverage when history normalization remains incomplete
   - [x] Plan closed exact-gap proof independently from full strategy-history warm-up
+  - [x] Use one-page leading context for authoritative thin-market exact-gap proof
   - [ ] Armed production restart challenge completes after readiness and a new live candle
   - [ ] Tagged production bounded shard reconnect and gap-repair exercise completes
   - [ ] Evidence-sufficient production shadow-ingestion acceptance run
@@ -1805,6 +1806,16 @@ for direct timeframes or the exact underlying source span for synthetic timefram
 Full lookback completion remains on the normal fair warm-up cursor, evaluation remains fail-closed until that history
 is ready, and the physical rolling ceiling remains 15 requests per minute. Structural tests drain 304 anchored gaps
 with 700-candle lookbacks in the theoretical 21 slices without replay or early warm-up displacement. This correction
+grants no acceptance or recovery-exercise credit until verified on tagged production.
+
+**v3.38.11 production context-page finding (2026-07-17):** the one-request exact-bucket plan reached the full
+15-series selection slice, but thin-market one-bucket Coinbase queries commonly returned non-authoritative no-data
+or 404 responses. The first two live batches logged 11 and 13 errors; only one of the 306 restart gaps cleared, and
+all 305 remaining gaps breached the five-minute SLA. v3.38.12 keeps the exact target coverage window and one-request
+weight, but uses the otherwise-unused leading capacity of that same 300-source-candle page to obtain an authoritative
+Coinbase response and causal context. Only the exact target bucket is eligible for gap proof; any transport failure,
+malformed page, bounds/alignment failure, or other validation error still carries no proof. Direct and synthetic
+structural tests assert the contextual page bounds, exact target coverage, and single repair permit. This correction
 grants no acceptance or recovery-exercise credit until verified on tagged production.
 
 ---

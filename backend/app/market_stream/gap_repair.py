@@ -296,7 +296,11 @@ class BoundedCandleBackfill:
         request_count = (
             planned_count + MAX_COINBASE_CANDLES_PER_REQUEST - 1
         ) // MAX_COINBASE_CANDLES_PER_REQUEST
-        fetch_count = request_count * MAX_COINBASE_CANDLES_PER_REQUEST if needs_seed else source_count
+        fetch_count = (
+            MAX_COINBASE_CANDLES_PER_REQUEST
+            if anchored_gap
+            else request_count * MAX_COINBASE_CANDLES_PER_REQUEST if needs_seed else source_count
+        )
         source_start = aligned_end - (source_count * source_interval)
         return _BackfillPlan(
             product_id=product_id,
