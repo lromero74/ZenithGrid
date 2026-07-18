@@ -72,6 +72,7 @@ class BoundedCandleBackfill:
         self.request_owner = request_owner
         self._semaphore = asyncio.Semaphore(max_concurrency)
         self._selection_cursor = 0
+        self._priority_selection_cursor = 0
 
     async def backfill(self, product_id: str, *, lookback: int, end: int) -> tuple[ClosedCandle, ...]:
         if not product_id or lookback <= 0:
@@ -140,6 +141,7 @@ class BoundedCandleBackfill:
         *,
         end: int,
         gap_anchors: dict[tuple[str, str], int] | None = None,
+        priority_keys: set[tuple[str, str]] | None = None,
     ) -> RequirementBackfillResult:
         gap_anchors = gap_anchors or {}
         plans = tuple(
@@ -154,31 +156,7 @@ class BoundedCandleBackfill:
         )
         if not plans:
             return RequirementBackfillResult({}, (), {}, 0)
-        start = self._selection_cursor % len(plans)
-        ordered = plans[start:] + plans[:start]
-        selected = []
-        deferred = []
-        errors = {}
-        remaining = self.max_requests_per_run
-        last_selected_offset = None
-        first_deferred_offset = None
-        for offset, plan in enumerate(ordered):
-            key = (plan.product_id, plan.timeframe)
-            if plan.request_count > self.max_requests_per_run:
-                errors[key] = "series requires more requests than the per-run backfill budget"
-            elif plan.request_count <= remaining:
-                selected.append(plan)
-                remaining -= plan.request_count
-                last_selected_offset = offset
-            else:
-                deferred.append(key)
-                if first_deferred_offset is None:
-                    first_deferred_offset = offset
-        if first_deferred_offset is not None:
-            cursor_advance = first_deferred_offset
-        else:
-            cursor_advance = last_selected_offset + 1 if last_selected_offset is not None else 1
-        self._selection_cursor = (start + cursor_advance) % len(plans)
+        selected, deferred, errors = self._select_backfill_plans(plans, priority_keys or set())
 
         async def fetch_one(plan: _BackfillPlan):
             key = (plan.product_id, plan.timeframe)
@@ -204,6 +182,74 @@ class BoundedCandleBackfill:
         return RequirementBackfillResult(
             completed, tuple(deferred), errors, request_count, coverage_windows,
         )
+
+    def _select_backfill_plans(
+        self,
+        plans: tuple[_BackfillPlan, ...],
+        priority_keys: set[tuple[str, str]],
+    ) -> tuple[list[_BackfillPlan], list[tuple[str, str]], dict[tuple[str, str], str]]:
+        priority = tuple(plan for plan in plans if (plan.product_id, plan.timeframe) in priority_keys)
+        regular = tuple(plan for plan in plans if (plan.product_id, plan.timeframe) not in priority_keys)
+        selected, deferred, errors, used, self._priority_selection_cursor = self._select_plan_group(
+            priority,
+            cursor=self._priority_selection_cursor,
+            request_limit=self.max_requests_per_run,
+        )
+        remaining = self.max_requests_per_run - used
+        if remaining == 0:
+            deferred.extend((plan.product_id, plan.timeframe) for plan in regular)
+            return selected, deferred, errors
+        normal_selected, normal_deferred, normal_errors, _used, self._selection_cursor = self._select_plan_group(
+            regular,
+            cursor=self._selection_cursor,
+            request_limit=remaining,
+        )
+        selected.extend(normal_selected)
+        deferred.extend(normal_deferred)
+        errors.update(normal_errors)
+        return selected, deferred, errors
+
+    def _select_plan_group(
+        self,
+        plans: tuple[_BackfillPlan, ...],
+        *,
+        cursor: int,
+        request_limit: int,
+    ) -> tuple[
+        list[_BackfillPlan],
+        list[tuple[str, str]],
+        dict[tuple[str, str], str],
+        int,
+        int,
+    ]:
+        if not plans:
+            return [], [], {}, 0, cursor
+        start = cursor % len(plans)
+        ordered = plans[start:] + plans[:start]
+        selected = []
+        deferred = []
+        errors = {}
+        remaining = request_limit
+        last_selected_offset = None
+        first_deferred_offset = None
+        for offset, plan in enumerate(ordered):
+            key = (plan.product_id, plan.timeframe)
+            if plan.request_count > self.max_requests_per_run:
+                errors[key] = "series requires more requests than the per-run backfill budget"
+            elif plan.request_count <= remaining:
+                selected.append(plan)
+                remaining -= plan.request_count
+                last_selected_offset = offset
+            else:
+                deferred.append(key)
+                if first_deferred_offset is None:
+                    first_deferred_offset = offset
+        cursor_advance = (
+            first_deferred_offset
+            if first_deferred_offset is not None
+            else last_selected_offset + 1 if last_selected_offset is not None else 1
+        )
+        return selected, deferred, errors, request_limit - remaining, (start + cursor_advance) % len(plans)
 
     def _plan_source(
         self,
