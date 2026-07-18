@@ -2072,6 +2072,15 @@ is active or throttle evidence is malformed. Execution remains disabled and acco
 priority, and the maximum Coinbase ceiling are unchanged. This grants no production acceptance credit until the
 tagged release demonstrates a clean recovery window.
 
+**v3.38.25 failed-start finding and rollback (2026-07-18):** the tagged deploy stopped the combined service before
+startup, then failed closed because lifecycle attached the parity observer through a nonexistent
+`CandleParityService.reference_backfill` attribute. Unit wiring used a permissive `MagicMock`, so the invalid concrete
+contract was not exercised. Production was immediately checked out at the last known-good `v3.38.24` tag and returned
+healthy with stream execution still disabled. v3.38.26 retains the concrete `BoundedCandleBackfill` in lifecycle,
+passes it into `CandleParityService`, and attaches the shared observer directly to that retained object. A new test
+starts lifecycle with the real parity service and proves both repair and parity backfills share the observer. The
+failed `v3.38.25` process produced no trading loop or acceptance evidence and grants no rollout credit.
+
 ---
 
 ## Rollout and Deployment

@@ -81,14 +81,19 @@ async def start_market_stream(app: Any, settings: Any, redis: Any, *, rest_monit
         request_permit=rest_budget.reserve_request,
         request_owner="repair",
     )
+    parity_backfill = (
+        BoundedCandleBackfill(
+            max_concurrency=1,
+            max_requests_per_run=1,
+            request_permit=rest_budget.reserve_request,
+            request_owner="parity",
+        )
+        if config.parity_sample_size > 0
+        else None
+    )
     parity_service = (
         CandleParityService(
-            reference_backfill=BoundedCandleBackfill(
-                max_concurrency=1,
-                max_requests_per_run=1,
-                request_permit=rest_budget.reserve_request,
-                request_owner="parity",
-            ),
+            reference_backfill=parity_backfill,
             max_requests_per_minute=min(
                 config.parity_sample_size,
                 rest_budget.max_requests_per_minute,
@@ -104,8 +109,8 @@ async def start_market_stream(app: Any, settings: Any, redis: Any, *, rest_monit
         parity_service,
     )
     repair.rate_limit_observer = rate_limit_observer
-    if parity_service is not None:
-        parity_service.reference_backfill.rate_limit_observer = rate_limit_observer
+    if parity_backfill is not None:
+        parity_backfill.rate_limit_observer = rate_limit_observer
     shadow_evaluation_factory = None
     execution_evaluation_factory = None
     route_ownership_controller = None
