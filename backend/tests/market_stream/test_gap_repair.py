@@ -592,6 +592,38 @@ async def test_requirement_backfill_anchors_existing_request_to_oldest_closed_ga
 
 
 @pytest.mark.asyncio
+async def test_requirement_backfill_proves_a_bounded_gap_span_from_one_context_page():
+    fetch = AsyncMock(return_value=[_rest_candle(12_120)])
+    service = BoundedCandleBackfill(fetch_candles=fetch, max_requests_per_run=1)
+
+    result = await service.backfill_requirements(
+        {("QUIET-USD", "ONE_MINUTE"): 700},
+        end=60_000,
+        gap_windows={("QUIET-USD", "ONE_MINUTE"): (30_000, 30_120)},
+    )
+
+    fetch.assert_awaited_once_with("QUIET-USD", 12_120, 30_120, "ONE_MINUTE")
+    assert result.coverage_windows == {("QUIET-USD", "ONE_MINUTE"): (30_000, 30_120)}
+    assert result.request_count == 1
+
+
+@pytest.mark.asyncio
+async def test_requirement_backfill_keeps_exact_oldest_proof_when_gap_span_exceeds_one_page():
+    fetch = AsyncMock(return_value=[])
+    service = BoundedCandleBackfill(fetch_candles=fetch, max_requests_per_run=1)
+
+    result = await service.backfill_requirements(
+        {("QUIET-USD", "ONE_MINUTE"): 700},
+        end=60_000,
+        gap_windows={("QUIET-USD", "ONE_MINUTE"): (60, 30_120)},
+    )
+
+    fetch.assert_awaited_once_with("QUIET-USD", 0, 120, "ONE_MINUTE")
+    assert result.coverage_windows == {("QUIET-USD", "ONE_MINUTE"): (60, 120)}
+    assert result.request_count == 1
+
+
+@pytest.mark.asyncio
 async def test_synthetic_gap_anchor_fetches_only_exact_target_bucket_in_one_request():
     fetch = AsyncMock(return_value=[_rest_candle(12_240)])
     permit = AsyncMock()

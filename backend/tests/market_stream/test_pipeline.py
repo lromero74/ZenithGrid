@@ -59,6 +59,9 @@ def test_repair_gap_anchors_are_scoped_to_requested_series():
     assert pipeline.get_repair_gap_anchors({("BTC-USD", "ONE_MINUTE"): 2}) == {
         ("BTC-USD", "ONE_MINUTE"): 60,
     }
+    assert pipeline.get_repair_gap_windows({("BTC-USD", "ONE_MINUTE"): 2}) == {
+        ("BTC-USD", "ONE_MINUTE"): (60, 120),
+    }
 
 
 @pytest.mark.asyncio

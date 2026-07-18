@@ -132,6 +132,16 @@ class StreamCandlePipeline:
             if (anchor := self.store.get_gap_bucket_start(*key)) is not None
         }
 
+    def get_repair_gap_windows(
+        self,
+        requirements: dict[tuple[str, str], int],
+    ) -> dict[tuple[str, str], tuple[int, int]]:
+        return {
+            key: window
+            for key in requirements
+            if (window := self.store.get_gap_bucket_window(*key)) is not None
+        }
+
     async def apply_parity_quarantine(
         self,
         transitions: Iterable[tuple[str, str, bool]],

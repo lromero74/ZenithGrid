@@ -121,6 +121,11 @@ class CandleStore:
         incoming = {candle.start: candle for candle in ordered}
         authoritative_starts = repaired_starts if repaired_starts is not None else {candle.start for candle in ordered}
         change_required = self._change_required_gaps.get(key, {})
+        for start, baseline in change_required.items():
+            candidate = incoming.get(start)
+            if candidate is not None and candidate._synthetic:
+                incoming[start] = baseline
+        ordered = [incoming[start] for start in sorted(incoming)]
         required_starts = self._forced_gaps.get(key)
         proven_starts = {
             start for start in authoritative_starts
@@ -170,6 +175,13 @@ class CandleStore:
         if not required_starts:
             return None
         return min(required_starts)
+
+    def get_gap_bucket_window(self, product_id: str, timeframe: str) -> tuple[int, int] | None:
+        """Return the full bounded gap span, including the latest required bucket."""
+        required_starts = self._forced_gaps.get((product_id, timeframe))
+        if not required_starts:
+            return None
+        return min(required_starts), max(required_starts) + TIMEFRAME_MAP[timeframe]
 
     def _record_proven_starts(
         self,

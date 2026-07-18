@@ -149,9 +149,11 @@ class BoundedCandleBackfill:
         *,
         end: int,
         gap_anchors: dict[tuple[str, str], int] | None = None,
+        gap_windows: dict[tuple[str, str], tuple[int, int]] | None = None,
         priority_keys: set[tuple[str, str]] | None = None,
     ) -> RequirementBackfillResult:
         gap_anchors = gap_anchors or {}
+        gap_windows = gap_windows or {}
         plans = tuple(
             self._plan_source(
                 product_id,
@@ -159,6 +161,7 @@ class BoundedCandleBackfill:
                 lookback,
                 end,
                 gap_anchor=gap_anchors.get((product_id, timeframe)),
+                gap_window=gap_windows.get((product_id, timeframe)),
             )
             for (product_id, timeframe), lookback in sorted(requirements.items())
         )
@@ -274,6 +277,7 @@ class BoundedCandleBackfill:
         end: int,
         *,
         gap_anchor: int | None = None,
+        gap_window: tuple[int, int] | None = None,
     ) -> _BackfillPlan:
         if not product_id or timeframe not in TIMEFRAME_MAP or lookback <= 0 or end <= 0:
             raise ValueError("backfill plan requires a product, supported timeframe, lookback, and end")
@@ -282,6 +286,18 @@ class BoundedCandleBackfill:
         source_interval = TIMEFRAME_MAP[source_timeframe]
         aligned_end = (end // target_interval) * target_interval
         anchored_gap = False
+        gap_window_end = None
+        if gap_window is not None:
+            if (
+                not isinstance(gap_window, tuple)
+                or len(gap_window) != 2
+                or any(not isinstance(value, int) or isinstance(value, bool) for value in gap_window)
+                or gap_window[0] < 0
+                or gap_window[0] >= gap_window[1]
+                or any(value % target_interval for value in gap_window)
+            ):
+                raise ValueError("backfill gap window must contain aligned target-timeframe boundaries")
+            gap_anchor, gap_window_end = gap_window
         if gap_anchor is not None:
             if (
                 not isinstance(gap_anchor, int)
@@ -291,7 +307,7 @@ class BoundedCandleBackfill:
             ):
                 raise ValueError("backfill gap anchor must be a non-negative target-timeframe boundary")
             if gap_anchor + target_interval <= aligned_end:
-                aligned_end = gap_anchor + target_interval
+                aligned_end = min(gap_window_end or gap_anchor + target_interval, aligned_end)
                 anchored_gap = True
         if aligned_end <= 0:
             raise ValueError("backfill end does not contain a closed target timeframe")
@@ -299,7 +315,10 @@ class BoundedCandleBackfill:
             source_timeframe = "ONE_MINUTE"
             factor = target_interval // TIMEFRAME_MAP[source_timeframe]
             source_interval = TIMEFRAME_MAP[source_timeframe]
-        source_count = factor if anchored_gap else lookback * factor
+        source_count = (aligned_end - gap_anchor) // source_interval if anchored_gap else lookback * factor
+        if anchored_gap and source_count > MAX_COINBASE_CANDLES_PER_REQUEST:
+            aligned_end = gap_anchor + target_interval
+            source_count = factor
         needs_seed = self.request_owner == "repair" and not anchored_gap and source_count > 1
         planned_count = source_count + (1 if needs_seed else 0)
         request_count = (
