@@ -317,6 +317,7 @@ when work is partial or a decision changes.
   - [x] Tagged same-cohort production restart arms the schema-v4 recovery challenge
   - [x] Operator-safe single-shard recovery exercise command and fail-closed production wrapper
   - [x] Physical REST retry accounting and 15-request/minute headroom after live Coinbase throttling
+  - [x] Gap-first fair repair selection within the unchanged physical REST ceiling
   - [ ] Armed production restart challenge completes after readiness and a new live candle
   - [ ] Tagged production bounded shard reconnect and gap-repair exercise completes
   - [ ] Evidence-sufficient production shadow-ingestion acceptance run
@@ -1769,6 +1770,19 @@ repaired-gap counters to advance within the bounded timeout. Accepted/completed 
 overtakes the close acknowledgement, and completion publication remains pending for retry after transient Redis
 failure. The natural reconnect earns no restart or acceptance
 credit, and the new operator exercise remains unchecked until it passes on tagged production.
+
+**v3.38.8 production gap-priority finding (2026-07-17):** the tagged deployment remained healthy at
+304/304 subscription coverage across six connected shards with zero reconnects, parse failures, fatal errors, or
+Coinbase 429s, proving the 15-request physical ceiling and hidden-retry correction are safe. However, 28 minutes
+after restart, 302 of the 304 quarantined one-minute startup buckets were still degraded and had breached the
+five-minute repair SLA while 1,737 broader histories continued warming. The adaptive owner budget correctly gave
+repair all 15 permits, but the backfill planner's single fair cursor still interleaved explicit GAP and WARMING
+plans across the 2,077-series cohort. v3.38.9 gives GAP plans their own fair weighted cursor ahead of WARMING plans
+inside the unchanged 15-request slice; unused slots continue the existing warm-up cursor, backed-off gaps are
+excluded before selection, and oversized/error plans cannot anchor either cursor. Structural tests drain a shrinking
+304-gap plus 100-warming cohort without replay, keep warm-up behind the gap cohort except for leftover capacity, and
+prove backed-off gaps do not starve breadth.
+This correction grants no acceptance or reconnect-exercise credit until verified on tagged production.
 
 ---
 
