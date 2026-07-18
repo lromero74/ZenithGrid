@@ -358,6 +358,7 @@ async def test_restored_gap_cohort_blocks_boundary_probe_without_live_repair_sla
     assert ready["window_started_at"] == (BASE_TIME + timedelta(seconds=318)).isoformat()
     assert ready["restart_recovery_gap_count"] == 0
     assert ready["restart_capture_next_bucket"] is True
+    assert ready["repair_sla_breach_count"] == 0
 
     live_start = BASE_START + 360
     restored.record_trades((_trade("BTC-USD", live_start),))
@@ -368,6 +369,39 @@ async def test_restored_gap_cohort_blocks_boundary_probe_without_live_repair_sla
     recovered = restored.snapshot(now=BASE_TIME + timedelta(seconds=422))
     assert recovered["restart_recovery_count"] == 1
     assert recovered["restart_recovery_pending"] is False
+
+
+@pytest.mark.asyncio
+async def test_repaired_restart_gap_does_not_breach_while_warming_still_blocks_recovery():
+    gap_key = ("BTC-USD", "ONE_MINUTE")
+    warming_key = ("BTC-USD", "ONE_HOUR")
+    requirements = {gap_key: 1, warming_key: 2}
+    original = StreamAcceptanceTracker(continuity_gap_seconds=600)
+    original.configure_series(requirements, started_at=BASE_TIME)
+    original.observe(degraded_series=set(), now=BASE_TIME + timedelta(seconds=10))
+    redis = AsyncMock()
+    redis.get.return_value = json.dumps(original.snapshot(now=BASE_TIME + timedelta(seconds=10)))
+    restored = StreamAcceptanceTracker(repair_sla_seconds=300, continuity_gap_seconds=600)
+    await restored.restore_snapshot(redis, requirements, now=BASE_TIME + timedelta(seconds=15))
+
+    restored.observe(
+        degraded_series={gap_key},
+        warming_series={warming_key},
+        restart_recovery=({gap_key}, False),
+        now=BASE_TIME + timedelta(seconds=16),
+    )
+    restored.observe(
+        degraded_series=set(),
+        warming_series={warming_key},
+        restart_recovery=(set(), False),
+        now=BASE_TIME + timedelta(seconds=318),
+    )
+    snapshot = restored.snapshot(now=BASE_TIME + timedelta(seconds=318))
+
+    assert snapshot["restart_recovery_pending"] is True
+    assert snapshot["restart_recovery_gap_count"] == 0
+    assert snapshot["warming_series_count"] == 1
+    assert snapshot["repair_sla_breach_count"] == 0
 
 
 @pytest.mark.asyncio

@@ -326,6 +326,7 @@ when work is partial or a decision changes.
   - [x] Measure repair cadence from iteration start under the unchanged rolling REST cap
   - [x] Separate planned restart-quarantine recovery from live 300-second repair-SLA evidence
   - [x] Read GAP, WARMING, and exact restart-window state atomically during repair
+  - [x] Discard repaired exempt clocks before live repair-SLA accounting
   - [ ] Armed production restart challenge completes after readiness and a new live candle
   - [ ] Tagged production bounded shard reconnect and gap-repair exercise completes
   - [ ] Evidence-sufficient production shadow-ingestion acceptance run
@@ -1908,6 +1909,18 @@ with one mutation-locked pipeline snapshot containing GAP, WARMING, exact restar
 This changes no repair selection, cadence, REST budget, or restart exemption rule. Restart/Phase 3 checklist credit
 remains open until a tagged restart crosses the SLA boundary without false lifetime breaches and later completes the
 post-ready streamed-candle challenge.
+
+**v3.38.17 production repaired-clock finding (2026-07-18):** the tagged deploy restored and captured 260 exact
+startup-window series with zero initial breaches. At 353 seconds, the cohort had shrunk to 185 and active breaches
+were zero, but the lifetime counter had advanced to 15 despite zero reconnects and zero sequence gaps. Atomic pipeline
+state was coherent; the remaining issue was ordering inside acceptance. A repaired exact member was removed from the
+cohort, but its old gap clock remained until after breach accounting. If WARMING still blocked the overall restart
+transition, no evidence reset cleared that clock, so each successful post-SLA repair was charged once and immediately
+deactivated. v3.38.18 snapshots the pre-observation exempt cohort and removes clocks only for those members that are no
+longer globally GAP before breach accounting. A member that loses exact identity but remains GAP because its window
+expanded keeps its clock and normal live-SLA behavior. Focused tests reproduce continued WARMING, a repaired exempt
+gap after 300 seconds, and the existing genuine live gap repaired after 300 seconds. Restart/Phase 3 credit remains
+open pending tagged production verification and eventual post-ready candle completion.
 
 ---
 

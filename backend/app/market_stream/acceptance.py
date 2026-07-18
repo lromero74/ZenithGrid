@@ -211,6 +211,7 @@ class StreamAcceptanceTracker:
         restart_degraded, restart_quarantine_pending = restart_recovery or (set(), False)
         restart_degraded = restart_degraded & degraded
         was_warming = bool(self._warming_series)
+        restart_exempt_before = set(self._restart_recovery_gap_series)
         restart_was_blocked = self._restart_recovery_pending and bool(
             self._warming_series
             or self._restart_recovery_gap_series
@@ -252,7 +253,10 @@ class StreamAcceptanceTracker:
         self._warming_series = warming
         self._readiness_observed = True
         self._audit_closed_buckets(checked_at)
-        self._repaired_gap_count += len(set(self._gap_started_at) - degraded)
+        repaired = set(self._gap_started_at) - degraded
+        self._repaired_gap_count += len(repaired)
+        for key in restart_exempt_before & repaired:
+            self._gap_started_at.pop(key, None)
         for key in degraded:
             self._gap_started_at.setdefault(key, checked_at)
         self._update_repair_breaches(checked_at)
