@@ -60,6 +60,8 @@ class StreamAcceptanceTracker:
         self._last_trade_at: datetime | None = None
         self._window_started_at: datetime | None = None
         self._last_observed_at: datetime | None = None
+        self._window_reset_reason: str | None = None
+        self._window_reset_count = 0
         self._expected_closes = 0
         self._emitted_closes = 0
         self._missing_closes = 0
@@ -86,8 +88,11 @@ class StreamAcceptanceTracker:
         requirements: dict[tuple[str, str], int],
         *,
         started_at: datetime,
+        reset_reason: str = "series_configured",
     ) -> None:
         checked_at = _require_aware(started_at, "acceptance started_at")
+        if not reset_reason:
+            raise ValueError("acceptance reset reason cannot be empty")
         series = tuple(sorted(requirements))
         one_minute_products = tuple(sorted({
             product_id for product_id, timeframe in series if timeframe == "ONE_MINUTE"
@@ -101,7 +106,7 @@ class StreamAcceptanceTracker:
         self._product_expected_closes = {product_id: 0 for product_id in one_minute_products}
         self._warming_series = set()
         self._readiness_observed = False
-        self._reset_window(checked_at)
+        self._reset_window(checked_at, reason=reset_reason)
 
     def clear_series(self) -> None:
         self._requirements = ()
@@ -116,6 +121,8 @@ class StreamAcceptanceTracker:
         self._last_trade_at = None
         self._window_started_at = None
         self._last_observed_at = None
+        self._window_reset_reason = "series_cleared"
+        self._window_reset_count += 1
         self._expected_closes = 0
         self._emitted_closes = 0
         self._missing_closes = 0
@@ -223,11 +230,13 @@ class StreamAcceptanceTracker:
             self._last_observed_at is not None
             and (checked_at - self._last_observed_at).total_seconds() > self.continuity_gap_seconds
         ):
-            self._reset_window(checked_at)
+            self._reset_window(checked_at, reason="continuity_gap")
             continuous = False
             reset_window = True
         elif bool(warming) != was_warming:
-            self._reset_window(checked_at, preserve_recovery=True)
+            self._reset_window(
+                checked_at, preserve_recovery=True, reason="history_readiness_transition",
+            )
             continuous = False
             reset_window = True
 
@@ -246,7 +255,9 @@ class StreamAcceptanceTracker:
         )
         if restart_was_blocked and not restart_blocked:
             if not reset_window:
-                self._reset_window(checked_at, preserve_recovery=True)
+                self._reset_window(
+                    checked_at, preserve_recovery=True, reason="restart_ready_transition",
+                )
             continuous = False
         if not restart_blocked and self._restart_recovery_pending and not self._restart_boundary_buckets:
             self._restart_capture_next_bucket = True
@@ -304,6 +315,8 @@ class StreamAcceptanceTracker:
             "version": 4,
             "checked_at": checked_at.isoformat(),
             "window_started_at": self._window_started_at.isoformat() if self._window_started_at else None,
+            "window_reset_reason": self._window_reset_reason,
+            "window_reset_count": self._window_reset_count,
             "last_observed_at": self._last_observed_at.isoformat() if self._last_observed_at else None,
             "last_trade_at": self._last_trade_at.isoformat() if self._last_trade_at else None,
             "window_age_seconds": round(window_age, 3),
@@ -374,26 +387,40 @@ class StreamAcceptanceTracker:
         checked_at = _require_aware(now or datetime.now(timezone.utc), "acceptance restore time")
         raw = await redis.get(ACCEPTANCE_REDIS_KEY)
         if not raw:
-            self.configure_series(requirements, started_at=checked_at)
+            self.configure_series(
+                requirements, started_at=checked_at, reset_reason="snapshot_missing",
+            )
             return False
         payload = json.loads(raw)
         expected_series = [_serialize_series(key) for key in sorted(requirements)]
         last_observed_at = _parse_aware(payload.get("last_observed_at"), "last_observed_at")
         if payload.get("version") != 4 or payload.get("series") != expected_series:
-            self.configure_series(requirements, started_at=checked_at)
+            self.configure_series(
+                requirements, started_at=checked_at, reset_reason="snapshot_incompatible",
+            )
             return False
         observation_gap = (checked_at - last_observed_at).total_seconds() if last_observed_at else None
         if observation_gap is None or not 0 <= observation_gap <= self.restart_restore_max_age_seconds:
-            self.configure_series(requirements, started_at=checked_at)
+            self.configure_series(
+                requirements, started_at=checked_at, reset_reason="snapshot_stale",
+            )
             return False
-        self.configure_series(requirements, started_at=checked_at)
+        self.configure_series(
+            requirements, started_at=checked_at, reset_reason="restart_restore_prepare",
+        )
         self._restore_state(payload, checked_at=checked_at, last_observed_at=last_observed_at)
-        self._reset_window(checked_at, preserve_recovery=True)
+        self._reset_window(checked_at, preserve_recovery=True, reason="restart_restored")
         self._restart_recovery_pending = True
         self._restart_gap_capture_pending = True
         return True
 
-    def _reset_window(self, started_at: datetime, *, preserve_recovery: bool = False) -> None:
+    def _reset_window(
+        self,
+        started_at: datetime,
+        *,
+        preserve_recovery: bool = False,
+        reason: str,
+    ) -> None:
         recovery = (
             self._repaired_gap_count,
             self._restart_recovery_count,
@@ -404,6 +431,8 @@ class StreamAcceptanceTracker:
             self._restart_gap_capture_pending,
         )
         self._window_started_at = started_at
+        self._window_reset_reason = reason
+        self._window_reset_count += 1
         self._last_observed_at = None
         first_bucket = _next_full_bucket(started_at)
         self._next_bucket = {product_id: first_bucket for product_id in self._one_minute_products}

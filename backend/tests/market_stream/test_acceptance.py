@@ -560,6 +560,7 @@ async def test_restart_recovery_survives_warming_and_requires_a_post_ready_live_
     assert first_warming["expected_closes"] == 0
     assert first_warming["restart_recovery_count"] == 0
     assert first_warming["restart_recovery_pending"] is True
+    assert first_warming["window_reset_reason"] == "history_readiness_transition"
 
     restored.observe(
         degraded_series=set(),
@@ -569,6 +570,7 @@ async def test_restart_recovery_survives_warming_and_requires_a_post_ready_live_
     repeated_warming = restored.snapshot(now=BASE_TIME + timedelta(seconds=76))
     assert repeated_warming["window_started_at"] == (BASE_TIME + timedelta(seconds=71)).isoformat()
     assert repeated_warming["restart_recovery_pending"] is True
+    assert repeated_warming["window_reset_count"] == first_warming["window_reset_count"]
 
     restored.observe(
         degraded_series=set(),
@@ -580,6 +582,8 @@ async def test_restart_recovery_survives_warming_and_requires_a_post_ready_live_
     assert ready["gates"]["history_ready_100"] is True
     assert ready["restart_recovery_pending"] is True
     assert ready["restart_capture_next_bucket"] is True
+    assert ready["window_reset_reason"] == "history_readiness_transition"
+    assert ready["window_reset_count"] == first_warming["window_reset_count"] + 1
 
     live_start = BASE_START + 120
     restored.record_trades((_trade("BTC-USD", live_start),))
@@ -862,11 +866,14 @@ async def test_production_sized_restart_restores_beyond_live_observation_gap():
     assert snapshot["expected_closes"] == 0
     assert snapshot["restart_restore_max_age_seconds"] == 120
     assert snapshot["restart_recovery_pending"] is True
+    assert snapshot["window_reset_reason"] == "restart_restored"
+    assert snapshot["window_reset_count"] >= 2
 
     restored.observe(degraded_series=set(), now=restart_time)
     restored.observe(degraded_series=set(), now=restart_time + timedelta(seconds=31))
     after_live_gap = restored.snapshot(now=restart_time + timedelta(seconds=31))
     assert after_live_gap["restart_recovery_pending"] is False
+    assert after_live_gap["window_reset_reason"] == "continuity_gap"
 
 
 @pytest.mark.asyncio
@@ -907,7 +914,9 @@ async def test_requirement_change_resets_acceptance_window():
     continued = await restored.restore_snapshot(redis, REQUIREMENTS, now=restart_time)
 
     assert continued is False
-    assert restored.snapshot(now=restart_time)["eligible_one_minute_series"] == 2
+    snapshot = restored.snapshot(now=restart_time)
+    assert snapshot["eligible_one_minute_series"] == 2
+    assert snapshot["window_reset_reason"] == "snapshot_incompatible"
 
 
 @pytest.mark.asyncio
