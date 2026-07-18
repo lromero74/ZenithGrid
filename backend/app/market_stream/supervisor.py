@@ -1060,6 +1060,8 @@ class CoinbaseStreamSupervisor:
                     except Exception as exc:
                         self.health.record_execution_failure()
                         logger.warning("Coinbase stream execution telemetry failed: %s", exc)
+                if self.rest_budget is not None:
+                    self.health.record_rest_budget(self.rest_budget.snapshot())
                 await self.health.publish(self.redis, ttl_seconds=max(15, self.config.stale_after_seconds * 3))
             except asyncio.CancelledError:
                 raise

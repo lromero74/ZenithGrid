@@ -87,6 +87,36 @@ def test_clear_series_disables_acceptance_until_requirements_return():
         tracker.record_trades((_trade("BTC-USD", BASE_START),))
 
 
+@pytest.mark.asyncio
+async def test_coinbase_rate_limit_starts_durable_clean_evidence_generation():
+    tracker = StreamAcceptanceTracker()
+    tracker.configure_series(REQUIREMENTS, started_at=BASE_TIME)
+    throttled_at = BASE_TIME + timedelta(seconds=30)
+
+    tracker.record_coinbase_rate_limit(observed_at=throttled_at)
+    tracker.observe(degraded_series=set(), now=throttled_at + timedelta(seconds=1))
+    snapshot = tracker.snapshot(now=throttled_at + timedelta(seconds=1))
+
+    assert snapshot["window_started_at"] == throttled_at.isoformat()
+    assert snapshot["window_reset_reason"] == "coinbase_rate_limit"
+    assert snapshot["coinbase_rate_limit_count"] == 1
+    assert snapshot["last_coinbase_rate_limit_at"] == throttled_at.isoformat()
+    assert snapshot["gates"]["no_coinbase_throttling"] is True
+
+    redis = AsyncMock()
+    redis.get.return_value = json.dumps(snapshot)
+    restored = StreamAcceptanceTracker()
+
+    assert await restored.restore_snapshot(
+        redis,
+        REQUIREMENTS,
+        now=throttled_at + timedelta(seconds=5),
+    ) is True
+    restored_snapshot = restored.snapshot(now=throttled_at + timedelta(seconds=5))
+    assert restored_snapshot["coinbase_rate_limit_count"] == 1
+    assert restored_snapshot["last_coinbase_rate_limit_at"] == throttled_at.isoformat()
+
+
 def test_quiet_product_interval_is_not_counted_as_a_missing_candle():
     tracker = StreamAcceptanceTracker(allowed_lateness_seconds=2)
     tracker.configure_series(REQUIREMENTS, started_at=BASE_TIME)
@@ -1008,6 +1038,10 @@ def test_acceptance_assessment_requires_all_automated_gates_and_explicit_resourc
         "last_heartbeat_at": checked_at.isoformat(),
         "subscription": {"coverage_pct": 100.0},
         "shards": {"0": {"connected": True}},
+        "rest_budget": {
+            "rate_limit_events": 0,
+            "cooldown_remaining_seconds": 0,
+        },
     }
     acceptance = {
         "version": 4,
@@ -1020,6 +1054,8 @@ def test_acceptance_assessment_requires_all_automated_gates_and_explicit_resourc
         "restart_recovery_count": 1,
         "restart_recovery_pending": False,
         "reconnect_recovery_count": 1,
+        "coinbase_rate_limit_count": 0,
+        "last_coinbase_rate_limit_at": None,
         "product_sample_coverage_pct": 100.0,
         "gates": {
             "evidence_window": True,
@@ -1029,6 +1065,7 @@ def test_acceptance_assessment_requires_all_automated_gates_and_explicit_resourc
             "availability_99_9": True,
             "on_time_99_9": True,
             "no_gap_over_repair_sla": True,
+            "no_coinbase_throttling": True,
         },
     }
     parity = {
@@ -1064,6 +1101,18 @@ def test_acceptance_assessment_requires_all_automated_gates_and_explicit_resourc
     assert pending_review["checks"]["resource_budget_reviewed"] is False
     assert approved["ready_for_phase_4"] is True
     assert approved["parity_match_pct"] == 100.0
+
+    health["rest_budget"]["rate_limit_events"] = 1
+    health["rest_budget"]["cooldown_remaining_seconds"] = 10
+    throttled = assess_acceptance(
+        health,
+        acceptance,
+        parity,
+        now=checked_at,
+        resource_budget_approved=True,
+    )
+    assert throttled["checks"]["no_coinbase_throttling"] is False
+    assert throttled["ready_for_phase_4"] is False
 
 
 def test_acceptance_assessment_rejects_insufficient_samples_and_missing_edge_evidence():

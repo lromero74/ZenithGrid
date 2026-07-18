@@ -8,7 +8,7 @@ from decimal import Decimal, InvalidOperation
 from functools import partial
 from typing import Any
 
-from app.coinbase_api.public_market_data import get_candles_strict
+from app.coinbase_api.public_market_data import PublicRateLimitError, get_candles_strict
 from app.market_stream.models import ClosedCandle
 from app.market_stream.candle_store import CandleStore
 from app.market_stream.rollups import rollup_closed_candles
@@ -69,6 +69,7 @@ class BoundedCandleBackfill:
         max_requests_per_run: int = 20,
         request_permit: Callable[[str], Awaitable[None]] | None = None,
         request_owner: str = "repair",
+        rate_limit_observer: Callable[[], None] | None = None,
     ) -> None:
         if max_concurrency <= 0 or max_requests_per_run <= 0:
             raise ValueError("backfill concurrency and request budget must be positive")
@@ -78,6 +79,7 @@ class BoundedCandleBackfill:
         self.max_requests_per_run = max_requests_per_run
         self.request_permit = request_permit
         self.request_owner = request_owner
+        self.rate_limit_observer = rate_limit_observer
         self._semaphore = asyncio.Semaphore(max_concurrency)
         self._selection_cursor = 0
         self._priority_selection_cursor = 0
@@ -90,10 +92,7 @@ class BoundedCandleBackfill:
         if end <= 0 or end % 60 != 0:
             raise ValueError("backfill end must be a positive one-minute boundary")
         start = end - (lookback * 60)
-        async with self._semaphore:
-            if self.request_permit is not None:
-                await self.request_permit(self.request_owner)
-            raw_candles = await self.fetch_candles(product_id, start, end, "ONE_MINUTE")
+        raw_candles = await self._fetch_with_permit(product_id, start, end, "ONE_MINUTE")
         try:
             candles = tuple(sorted(
                 (self._convert_rest_candle(product_id, candle) for candle in raw_candles),
@@ -110,6 +109,23 @@ class BoundedCandleBackfill:
         if any(start_value < 0 or start_value % 60 != 0 for start_value in starts):
             raise BackfillError(f"REST candle response for {product_id} contains misaligned starts")
         return candles
+
+    async def _fetch_with_permit(
+        self,
+        product_id: str,
+        start: int,
+        end: int,
+        timeframe: str,
+    ) -> list[dict[str, Any]]:
+        async with self._semaphore:
+            if self.request_permit is not None:
+                await self.request_permit(self.request_owner)
+            try:
+                return await self.fetch_candles(product_id, start, end, timeframe)
+            except PublicRateLimitError:
+                if self.rate_limit_observer is not None:
+                    self.rate_limit_observer()
+                raise
 
     async def backfill_many(
         self,
@@ -360,17 +376,11 @@ class BoundedCandleBackfill:
         request_windows = self._plan_request_windows(plan)
         interval = TIMEFRAME_MAP[plan.source_timeframe]
 
-        async def fetch_page(product_id: str, start: int, end: int, timeframe: str):
-            async with self._semaphore:
-                if self.request_permit is not None:
-                    await self.request_permit(self.request_owner)
-                return await self.fetch_candles(product_id, start, end, timeframe)
-
         page_tasks = []
         for request_window in request_windows:
             task = page_cache.get(request_window)
             if task is None:
-                task = asyncio.create_task(fetch_page(*request_window))
+                task = asyncio.create_task(self._fetch_with_permit(*request_window))
                 page_cache[request_window] = task
             page_tasks.append(task)
 
