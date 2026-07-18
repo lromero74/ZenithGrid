@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.38.22] - 2026-07-18
+
+### Fixed
+- **Repeated authoritative candle matches no longer leave late-trade repair gaps stuck forever.** A closed candle that Coinbase REST confirms unchanged three times now settles as an already-incorporated or replayed trade, before the five-minute repair SLA. Confirmations are isolated to the exact product, timeframe, bucket, and captured baseline; changed data still repairs immediately, while synthetic or empty responses never count. The shared 15-request/minute Coinbase ceiling, bot conditions, account routing, and execution ownership are unchanged.
+
 ## [v3.38.21] - 2026-07-18
 
 ### Added
