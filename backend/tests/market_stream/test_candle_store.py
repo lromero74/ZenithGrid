@@ -333,6 +333,125 @@ def test_late_trade_gap_requires_authoritative_bucket_content_to_change():
     assert store.get_health("BTC-USD", "ONE_MINUTE") is ProductStreamState.HEALTHY
 
 
+def test_settled_authoritative_equivalent_can_prove_content_change_gap():
+    store = CandleStore()
+    original = _candle(0)
+    store.append(original)
+    store.mark_gap("BTC-USD", "ONE_MINUTE", bucket_start=0, require_change=True)
+
+    rest_equivalent = ClosedCandle(**{**original.__dict__, "trade_count": 0})
+    store.replace_history([rest_equivalent], repaired_starts={0})
+    assert store.get_health("BTC-USD", "ONE_MINUTE") is ProductStreamState.GAP
+    store.replace_history([rest_equivalent], repaired_starts={0})
+    assert store.get_health("BTC-USD", "ONE_MINUTE") is ProductStreamState.GAP
+    store.replace_history([rest_equivalent], repaired_starts={0})
+    assert store.get_health("BTC-USD", "ONE_MINUTE") is ProductStreamState.HEALTHY
+
+
+def test_settled_synthetic_equivalent_cannot_prove_content_change_gap():
+    store = CandleStore()
+    original = _candle(0)
+    store.append(original)
+    store.mark_gap("BTC-USD", "ONE_MINUTE", bucket_start=0, require_change=True)
+    synthetic = ClosedCandle(**{
+        **original.__dict__,
+        "trade_count": 0,
+        "_synthetic": True,
+        "_synthetic_count": 1,
+        "_synthetic_total": 1,
+    })
+
+    for _attempt in range(3):
+        store.replace_history([synthetic], repaired_starts={0})
+
+    assert store.get_health("BTC-USD", "ONE_MINUTE") is ProductStreamState.GAP
+    for _attempt in range(2):
+        store.replace_history([original], repaired_starts={0})
+        assert store.get_health("BTC-USD", "ONE_MINUTE") is ProductStreamState.GAP
+    store.replace_history([original], repaired_starts={0})
+    assert store.get_health("BTC-USD", "ONE_MINUTE") is ProductStreamState.HEALTHY
+
+
+def test_mixed_synthetic_and_real_span_confirms_only_exact_real_bucket():
+    store = CandleStore()
+    first = _candle(0)
+    second = _candle(60)
+    store.replace_history([first, second])
+    store.mark_gap("BTC-USD", "ONE_MINUTE", bucket_start=0, require_change=True)
+    store.mark_gap("BTC-USD", "ONE_MINUTE", bucket_start=60, require_change=True)
+    synthetic_first = ClosedCandle(**{
+        **first.__dict__,
+        "_synthetic": True,
+        "_synthetic_count": 1,
+        "_synthetic_total": 1,
+    })
+
+    for _attempt in range(3):
+        store.replace_history(
+            [synthetic_first, second],
+            repaired_starts={0, 60},
+        )
+
+    assert store.get_gap_bucket_starts("BTC-USD", "ONE_MINUTE") == frozenset({0})
+
+
+def test_authoritative_confirmations_are_scoped_to_exact_content_gap_bucket():
+    store = CandleStore()
+    first = _candle(0)
+    second = _candle(60)
+    store.replace_history([first, second])
+    store.mark_gap("BTC-USD", "ONE_MINUTE", bucket_start=0, require_change=True)
+    store.mark_gap("BTC-USD", "ONE_MINUTE", bucket_start=60, require_change=True)
+
+    changed_first = ClosedCandle(**{**first.__dict__, "volume": Decimal("2")})
+    rest_equivalent_second = ClosedCandle(**{**second.__dict__, "trade_count": 0})
+    for _attempt in range(2):
+        store.replace_history(
+            [changed_first, rest_equivalent_second],
+            repaired_starts={0, 60},
+        )
+
+    assert store.get_gap_bucket_starts("BTC-USD", "ONE_MINUTE") == frozenset({60})
+
+    store.replace_history([rest_equivalent_second], repaired_starts={60})
+    assert store.get_health("BTC-USD", "ONE_MINUTE") is ProductStreamState.HEALTHY
+
+
+def test_resolved_confirmation_count_does_not_leak_to_new_gap_generation():
+    store = CandleStore()
+    original = _candle(0)
+    store.append(original)
+    store.mark_gap("BTC-USD", "ONE_MINUTE", bucket_start=0, require_change=True)
+    rest_equivalent = ClosedCandle(**{**original.__dict__, "trade_count": 0})
+    for _attempt in range(3):
+        store.replace_history([rest_equivalent], repaired_starts={0})
+    assert store.get_health("BTC-USD", "ONE_MINUTE") is ProductStreamState.HEALTHY
+
+    store.mark_gap("BTC-USD", "ONE_MINUTE", bucket_start=0, require_change=True)
+    store.replace_history([rest_equivalent], repaired_starts={0})
+
+    assert store.get_health("BTC-USD", "ONE_MINUTE") is ProductStreamState.GAP
+
+
+def test_configuration_removal_discards_content_confirmation_generation():
+    store = CandleStore()
+    key = ("BTC-USD", "ONE_MINUTE")
+    original = _candle(0)
+    store.replace_configuration({key: 1}, {})
+    store.append(original)
+    store.mark_gap(*key, bucket_start=0, require_change=True)
+    for _attempt in range(2):
+        store.replace_history([original], repaired_starts={0})
+
+    store.replace_configuration({}, {})
+    store.replace_configuration({key: 1}, {})
+    store.append(original)
+    store.mark_gap(*key, bucket_start=0, require_change=True)
+    store.replace_history([original], repaired_starts={0})
+
+    assert store.get_health(*key) is ProductStreamState.GAP
+
+
 def test_late_trade_gap_rejects_no_trade_window_proof_without_changed_content():
     store = CandleStore()
     store.append(_candle(0))
