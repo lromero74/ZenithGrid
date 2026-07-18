@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.38.12] - 2026-07-17
+
+### Fixed
+- **Thin-market exact-gap checks now use the unused context in their single Coinbase page.** Gap proof still costs one physical request and applies only to the exact target bucket, but the request includes leading market history so Coinbase can return an authoritative response when a one-bucket query would return no-data/404. This preserves 15-series-per-minute repair capacity without treating transport or validation failures as proof.
+
 ## [v3.38.11] - 2026-07-17
 
 ### Fixed
