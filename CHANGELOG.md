@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.38.15] - 2026-07-17
+
+### Fixed
+- **Streaming repair cadence now includes work time instead of adding it to the interval.** A repair iteration subtracts its elapsed runtime from the configured 60-second cadence, recovering the 15-19 seconds previously spent idle after each production batch. Overruns retry immediately, while the unchanged shared rolling budget still enforces at most 15 physical Coinbase requests per minute with minimum spacing.
+
 ## [v3.38.14] - 2026-07-17
 
 ### Fixed
