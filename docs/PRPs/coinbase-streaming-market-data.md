@@ -321,6 +321,7 @@ when work is partial or a decision changes.
   - [x] Preserve validated sparse REST coverage when history normalization remains incomplete
   - [x] Plan closed exact-gap proof independently from full strategy-history warm-up
   - [x] Use one-page leading context for authoritative thin-market exact-gap proof
+  - [x] Share aligned multi-timeframe exact-gap proof by unique physical page
   - [ ] Armed production restart challenge completes after readiness and a new live candle
   - [ ] Tagged production bounded shard reconnect and gap-repair exercise completes
   - [ ] Evidence-sufficient production shadow-ingestion acceptance run
@@ -1817,6 +1818,20 @@ Coinbase response and causal context. Only the exact target bucket is eligible f
 malformed page, bounds/alignment failure, or other validation error still carries no proof. Direct and synthetic
 structural tests assert the contextual page bounds, exact target coverage, and single repair permit. This correction
 grants no acceptance or recovery-exercise credit until verified on tagged production.
+
+**v3.38.12 production shared-page finding (2026-07-17):** the contextual request made exact-gap proof materially
+more effective, but the tagged restart crossed a five-minute boundary and quarantined aligned ONE_MINUTE and
+FIVE_MINUTE buckets for roughly 303 products. The cohort therefore opened at 606 degraded series. Successive repair
+slices cleared 8, 8, 8, and 7 series, reaching 575 active gaps after the five-minute boundary; 582 series had already
+recorded an SLA breach. No Coinbase 429, reconnect, fatal, or process-health regression was observed. The remaining
+breadth bottleneck is duplicate physical work: the aligned one- and five-minute proof plans for one product request
+separate Coinbase pages even though one validated one-minute page covers both exact target windows. v3.38.13 selects
+closed target gaps up to five hours from a canonical one-minute source, charges the slice by unique physical page,
+and shares the resulting task inside the batch. Exact per-timeframe proof bounds remain independent, different
+products remain separately charged, and a shared transport or validation failure carries no proof for any consumer.
+A 304-product structural cohort with both aligned timeframes drains all 608 series in 21 slices using 304 physical
+requests, never exceeding 15 in a slice. This finding grants no Phase 3 acceptance credit until tagged production
+confirms the expected increase in series cleared per physical slice.
 
 ---
 
