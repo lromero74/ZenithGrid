@@ -324,6 +324,7 @@ when work is partial or a decision changes.
   - [x] Share aligned multi-timeframe exact-gap proof by unique physical page
   - [x] Prove all bounded same-series gap buckets covered by one validated page
   - [x] Measure repair cadence from iteration start under the unchanged rolling REST cap
+  - [x] Separate planned restart-quarantine recovery from live 300-second repair-SLA evidence
   - [ ] Armed production restart challenge completes after readiness and a new live candle
   - [ ] Tagged production bounded shard reconnect and gap-repair exercise completes
   - [ ] Evidence-sufficient production shadow-ingestion acceptance run
@@ -1864,6 +1865,36 @@ the interval from iteration start and sleeps only the remainder, floored at zero
 StreamRestRequestBudget remains authoritative for the rolling 15-request global ceiling, minimum request spacing,
 and dynamic repair/parity allocation, so this recovers idle cadence without increasing Coinbase pressure. This
 correction grants no Phase 3 acceptance credit until verified on tagged production.
+
+**v3.38.15 production restart-accounting finding (2026-07-18):** fixed cadence used the full unchanged
+15-request/minute rolling REST budget and cleared 30 series per minute (612 to 582 to 552 to 522), with zero
+Coinbase 429s, rate-limit events, reconnects, fatal errors, or tracebacks. The planned fleet restart cohort still
+could not meet the live five-minute gap SLA: 432 series remained degraded at 383 seconds and 492 series had recorded
+a breach. This is an acceptance-accounting error rather than evidence of live continuity loss. Every process start
+intentionally quarantines its partial first bucket, and the bounded global REST ceiling makes repairing hundreds of
+those planned gaps inside 300 seconds mathematically impossible. The next correction captures only exact GAP series
+marked by restored-bucket expiry while the restored pipeline quarantine is pending, blocks restart credit until that
+cohort and warm-up
+both clear, and excludes only that captured cohort from the live repair-SLA counter. A later gap, a gap outside the
+captured cohort, or a repaired cohort member that gaps again remains subject to the normal 300-second SLA. Quantitative
+evidence restarts when planned recovery completes, and restart credit still requires a newly streamed trade-bearing
+candle afterward. This grants no Phase 3 acceptance credit until the correction is tagged and production-verified.
+
+**v3.38.16 restart-cohort implementation (2026-07-17):** the pipeline now retains a separate bounded set for only
+the partial product buckets created by checkpoint restore; reconnect and subscription-change quarantine never enter
+that set. As each restore bucket expires, the pipeline records the exact configured series and bounded window it marks
+GAP, then atomically reports only series whose entire current unresolved window still equals that startup window. An
+additional live bucket on the same series therefore removes the exemption. Acceptance adds each exact series at most
+once,
+closes capture when every startup bucket expires, then permits the cohort only to shrink. The cohort blocks restart
+boundary credit
+and is excluded from repair-SLA breaches, but a later/outside gap or a repaired member that gaps again is tracked by
+the normal five-minute SLA. When the cohort and WARMING state both clear, quantitative evidence resets before exactly
+one newly streamed trade-bearing boundary is armed. Additive bounded telemetry reports capture state and cohort
+membership. Tests cover delayed startup-gap materialization, reconnect exclusion, later live gaps, non-reentry,
+post-recovery boundary proof, supervisor propagation, and quarantine expiry. Repository gates pass with 9,216 tests,
+60 skips, zero failures/warnings, full flake8, TypeScript, file-size, JSON, and symbol-registry validation. Keep the
+production restart and Phase 3 acceptance checklist items open until tagged live evidence verifies these semantics.
 
 ---
 
