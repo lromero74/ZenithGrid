@@ -231,6 +231,15 @@ def test_oldest_gap_bucket_start_advances_only_after_each_gap_is_proven():
     assert store.get_gap_bucket_start("BTC-USD", "ONE_MINUTE") == 600
 
 
+def test_bounded_gap_bucket_window_spans_every_required_bucket():
+    store = CandleStore()
+    store.mark_gap("BTC-USD", "ONE_MINUTE", bucket_start=60)
+    store.mark_gap("BTC-USD", "ONE_MINUTE", bucket_start=120)
+    store.mark_gap("BTC-USD", "ONE_MINUTE", bucket_start=600)
+
+    assert store.get_gap_bucket_window("BTC-USD", "ONE_MINUTE") == (60, 660)
+
+
 def test_unbounded_gap_has_no_bucket_anchor():
     store = CandleStore()
     store.mark_gap("BTC-USD", "ONE_MINUTE")
@@ -257,6 +266,54 @@ def test_empty_authoritative_window_does_not_clear_content_change_gap():
     store.record_repair_window("BTC-USD", "ONE_MINUTE", (0, 120))
 
     assert store.get_health("BTC-USD", "ONE_MINUTE") is ProductStreamState.GAP
+
+
+def test_bounded_repair_span_clears_ordinary_buckets_but_retains_unchanged_content_gap():
+    store = CandleStore()
+    original = _candle(120)
+    store.append(original)
+    store.mark_gap("BTC-USD", "ONE_MINUTE", bucket_start=60)
+    store.mark_gap("BTC-USD", "ONE_MINUTE", bucket_start=120, require_change=True)
+
+    store.replace_history(
+        [original],
+        repaired_starts={120},
+        repaired_window=(60, 180),
+    )
+
+    assert store.get_gap_bucket_window("BTC-USD", "ONE_MINUTE") == (120, 180)
+    assert store.get_health("BTC-USD", "ONE_MINUTE") is ProductStreamState.GAP
+
+
+def test_synthetic_span_fill_cannot_overwrite_or_prove_content_change_gap():
+    store = CandleStore()
+    original = _candle(60)
+    store.append(original)
+    store.mark_gap("BTC-USD", "ONE_MINUTE", bucket_start=60, require_change=True)
+    store.mark_gap("BTC-USD", "ONE_MINUTE", bucket_start=120)
+    synthetic = ClosedCandle(
+        **{
+            **original.__dict__,
+            "open": Decimal("90"),
+            "high": Decimal("90"),
+            "low": Decimal("90"),
+            "close": Decimal("90"),
+            "volume": Decimal("0"),
+            "trade_count": 0,
+            "_synthetic": True,
+            "_synthetic_count": 1,
+            "_synthetic_total": 1,
+        }
+    )
+
+    store.replace_history(
+        [synthetic, _candle(120)],
+        repaired_starts={60, 120},
+        repaired_window=(60, 180),
+    )
+
+    assert store.get_history("BTC-USD", "ONE_MINUTE")[0] == original
+    assert store.get_gap_bucket_window("BTC-USD", "ONE_MINUTE") == (60, 120)
 
 
 def test_late_trade_gap_requires_authoritative_bucket_content_to_change():

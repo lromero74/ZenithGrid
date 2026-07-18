@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.38.14] - 2026-07-17
+
+### Fixed
+- **One validated repair page now proves every bounded startup gap it actually covers.** Consecutive ordinary quarantine buckets for one product/timeframe are repaired as a single bounded span when that span fits one Coinbase page, avoiding repeated oldest-bucket replay. Wider spans retain exact oldest-bucket proof, and content-change gaps still require changed authoritative candle data before they clear; synthetic gap fills cannot overwrite their baseline or count as proof.
+
 ## [v3.38.13] - 2026-07-17
 
 ### Fixed
