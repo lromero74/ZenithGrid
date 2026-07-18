@@ -58,13 +58,14 @@ async def test_enabled_lifecycle_starts_and_stores_supervisor():
     ):
         assert await start_market_stream(app, settings, AsyncMock()) is True
 
-    assert parity_class.call_args.kwargs["max_requests_per_minute"] == 10
+    assert parity_class.call_args.kwargs["max_requests_per_minute"] == 12
     parity_backfill = parity_class.call_args.kwargs["reference_backfill"]
     repair_backfill = supervisor_class.call_args.kwargs["backfill"]
     assert parity_backfill.request_owner == "parity"
     assert repair_backfill.request_owner == "repair"
-    assert repair_backfill.max_requests_per_run == 10
+    assert repair_backfill.max_requests_per_run == 20
     assert parity_backfill.request_permit.__self__ is repair_backfill.request_permit.__self__
+    assert supervisor_class.call_args.kwargs["rest_budget"] is repair_backfill.request_permit.__self__
     assert supervisor_class.call_args.kwargs["parity_service"] is parity_class.return_value
     assert supervisor_class.call_args.kwargs["acceptance_tracker"] is acceptance_class.return_value
     supervisor.start.assert_awaited_once_with()

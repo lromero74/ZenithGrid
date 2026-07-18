@@ -30,7 +30,7 @@ async def test_shared_budget_spaces_background_requests_and_caps_combined_minute
         ("repair", 0.0),
         ("parity", 1.0),
         ("repair", 2.0),
-        ("parity", 60.0),
+        ("parity", 61.0),
     ]
     assert budget.snapshot()["total_requests"] == 4
     assert budget.snapshot()["requests_by_owner"] == {"parity": 2, "repair": 2}
@@ -53,6 +53,95 @@ def test_budget_rejects_explicit_zero_owner_sublimit():
         StreamRestRequestBudget(repair_requests_per_minute=0)
 
 
+def test_budget_rebalances_owner_limits_without_changing_global_cap():
+    budget = StreamRestRequestBudget(max_requests_per_minute=20)
+
+    budget.set_owner_limits(repair=20, parity=0)
+    assert budget.snapshot()["owner_limits"] == {"repair": 20, "parity": 0}
+    assert budget.snapshot()["max_requests_per_minute"] == 20
+
+    budget.set_owner_limits(repair=0, parity=20)
+    assert budget.snapshot()["owner_limits"] == {"repair": 0, "parity": 20}
+
+    with pytest.raises(ValueError, match="owner limits"):
+        budget.set_owner_limits(repair=20, parity=1)
+    with pytest.raises(ValueError, match="owner limits"):
+        budget.set_owner_limits(repair=0, parity=0)
+
+
+@pytest.mark.asyncio
+async def test_rebalancing_does_not_reset_consumed_global_capacity():
+    now = 0.0
+
+    async def advance(delay):
+        nonlocal now
+        now += delay
+
+    budget = StreamRestRequestBudget(
+        max_requests_per_minute=3,
+        min_interval_seconds=0.001,
+        clock=lambda: now,
+        sleep=advance,
+    )
+    budget.set_owner_limits(repair=3, parity=0)
+    await budget.reserve_request("repair")
+    await budget.reserve_request("repair")
+    budget.set_owner_limits(repair=0, parity=3)
+
+    await budget.reserve_request("parity")
+    assert now < 60
+    await budget.reserve_request("parity")
+    assert now == 60
+
+
+@pytest.mark.asyncio
+async def test_budget_enforces_cap_across_fixed_minute_boundary():
+    now = 58.0
+    reservations = []
+
+    async def advance(delay):
+        nonlocal now
+        now += delay
+
+    budget = StreamRestRequestBudget(
+        max_requests_per_minute=3,
+        min_interval_seconds=1,
+        clock=lambda: now,
+        sleep=advance,
+    )
+    budget.set_owner_limits(repair=3, parity=0)
+
+    for _ in range(4):
+        await budget.reserve_request("repair")
+        reservations.append(now)
+
+    assert reservations == [58.0, 59.0, 60.0, 118.0]
+
+
+@pytest.mark.asyncio
+async def test_owner_reallocation_rechecks_waiters_within_spacing_interval():
+    now = 0.0
+    waits = []
+
+    async def advance(delay):
+        nonlocal now
+        waits.append(delay)
+        now += delay
+        budget.set_owner_limits(repair=0, parity=2)
+
+    budget = StreamRestRequestBudget(
+        max_requests_per_minute=2,
+        min_interval_seconds=1,
+        clock=lambda: now,
+        sleep=advance,
+    )
+    await budget.reserve_request("parity")
+    await budget.reserve_request("parity")
+
+    assert waits == [1]
+    assert budget.snapshot()["requests_by_owner"]["parity"] == 2
+
+
 @pytest.mark.asyncio
 async def test_queued_repair_overflow_releases_lock_for_reserved_parity_capacity():
     now = 0.0
@@ -61,7 +150,7 @@ async def test_queued_repair_overflow_releases_lock_for_reserved_parity_capacity
 
     async def advance_or_block(delay):
         nonlocal now
-        if delay > 1:
+        if delay >= 1:
             repair_waiting.set()
             await release_repair.wait()
             now = 60.0
