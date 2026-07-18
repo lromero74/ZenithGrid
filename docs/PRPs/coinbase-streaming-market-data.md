@@ -331,6 +331,7 @@ when work is partial or a decision changes.
   - [x] Extend exact restart quarantine through bounded initial shard subscription completion
   - [x] Tagged crossed-boundary startup retains exact cohort through the live repair SLA
   - [x] Publish tenant-free evidence-window reset cause and count
+  - [x] Settle replayed late-trade gaps after three exact authoritative unchanged confirmations
   - [ ] Armed production restart challenge completes after readiness and a new live candle
   - [ ] Tagged production bounded shard reconnect and gap-repair exercise completes
   - [ ] Evidence-sufficient production shadow-ingestion acceptance run
@@ -2018,6 +2019,20 @@ empty-candle responses on thin markets, not Coinbase 429/rate-limit events, and 
 converge without widening REST pressure. History warm-up is still in progress and restart recovery remains pending
 with count zero, so this proves deployment, reset observability, and exact-cohort repair only; it grants no
 restart-completion, reconnect-exercise, or Phase 3 acceptance credit yet.
+
+**v3.38.21 production unchanged-content finding (2026-07-18):** after the exact restart cohort cleared with zero
+breaches, an ordinary live late-trade cohort appeared. By 12:36 UTC it contained 296 degraded series and 24 lifetime
+repair-SLA breaches despite 267/267 active products, zero reconnects or sequence gaps, and no Coinbase 429/rate-limit
+events. The persistent members were bounded content-change repairs: Coinbase REST repeatedly returned the same
+non-synthetic OHLCV already stored for replayed or already-incorporated trades. The store intentionally required a
+content difference, so authoritative equality could never prove the bucket and exponential retry backoff carried it
+past five minutes. This invalidates the v3.38.21 quantitative acceptance generation. v3.38.22 treats the third
+successful authoritative unchanged response as settled, which occurs on the existing 0/60/180-second retry cadence
+before the 300-second SLA. Confirmation state lives beside the captured content-gap baseline and is isolated by exact
+product, timeframe, and bucket; changed content still proves immediately, while synthetic fills, empty windows,
+sibling buckets, resolved generations, and removed configuration cannot contribute or leak confirmation. This adds no
+Coinbase request, changes no repair cadence or physical ceiling, and grants no production credit until tagged live
+evidence verifies the correction.
 
 ---
 

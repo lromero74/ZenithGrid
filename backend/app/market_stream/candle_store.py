@@ -7,6 +7,9 @@ from app.market_stream.models import ClosedCandle, ProductStreamState
 from app.utils.candle_utils import TIMEFRAME_MAP
 
 
+UNCHANGED_CONTENT_CONFIRMATIONS_REQUIRED = 3
+
+
 class PublishedCandleConflict(ValueError):
     """A closed candle would overwrite or reorder published history."""
 
@@ -24,6 +27,7 @@ class CandleStore:
         self._history: dict[tuple[str, str], list[ClosedCandle]] = defaultdict(list)
         self._forced_gaps: dict[tuple[str, str], set[int] | None] = {}
         self._change_required_gaps: dict[tuple[str, str], dict[int, ClosedCandle]] = {}
+        self._unchanged_change_confirmations: dict[tuple[str, str], dict[int, int]] = {}
         self._parity_quarantines: set[tuple[str, str]] = set()
         self._updated_at: dict[tuple[str, str], datetime] = {}
 
@@ -72,6 +76,7 @@ class CandleStore:
             self._history.pop(key, None)
             self._forced_gaps.pop(key, None)
             self._change_required_gaps.pop(key, None)
+            self._unchanged_change_confirmations.pop(key, None)
             self._parity_quarantines.discard(key)
             self._updated_at.pop(key, None)
         for key in keys:
@@ -120,6 +125,10 @@ class CandleStore:
             self.record_repair_window(*key, repaired_window)
         incoming = {candle.start: candle for candle in ordered}
         authoritative_starts = repaired_starts if repaired_starts is not None else {candle.start for candle in ordered}
+        authoritative_nonsynthetic = {
+            start: candle for start, candle in incoming.items()
+            if start in authoritative_starts and not candle._synthetic
+        }
         change_required = self._change_required_gaps.get(key, {})
         for start, baseline in change_required.items():
             candidate = incoming.get(start)
@@ -127,17 +136,22 @@ class CandleStore:
                 incoming[start] = baseline
         ordered = [incoming[start] for start in sorted(incoming)]
         required_starts = self._forced_gaps.get(key)
-        proven_starts = {
-            start for start in authoritative_starts
-            if start not in change_required
-            or (
-                incoming.get(start) is not None
-                and any(
-                    getattr(incoming[start], field) != getattr(change_required[start], field)
-                    for field in ("open", "high", "low", "close", "volume")
-                )
+        changed_starts = {
+            start for start, baseline in change_required.items()
+            if start in authoritative_nonsynthetic
+            and any(
+                getattr(authoritative_nonsynthetic[start], field) != getattr(baseline, field)
+                for field in ("open", "high", "low", "close", "volume")
             )
         }
+        confirmations = self._unchanged_change_confirmations.setdefault(key, {})
+        for start in (set(authoritative_nonsynthetic) & set(change_required)) - changed_starts:
+            confirmations[start] = confirmations.get(start, 0) + 1
+        settled_starts = {
+            start for start, count in confirmations.items()
+            if count >= UNCHANGED_CONTENT_CONFIRMATIONS_REQUIRED
+        }
+        proven_starts = (authoritative_starts - set(change_required)) | changed_starts | settled_starts
         if repaired_window is not None and required_starts is not None:
             window_start, window_end = repaired_window
             proven_starts.update(
@@ -201,6 +215,7 @@ class CandleStore:
         if required_starts is None:
             self._forced_gaps.pop(key, None)
             self._change_required_gaps.pop(key, None)
+            self._unchanged_change_confirmations.pop(key, None)
             return
         unresolved = required_starts - proven_starts
         if unresolved:
@@ -210,9 +225,15 @@ class CandleStore:
                 self._change_required_gaps[key] = {
                     start: candle for start, candle in change_required.items() if start in unresolved
                 }
+            confirmations = self._unchanged_change_confirmations.get(key)
+            if confirmations is not None:
+                self._unchanged_change_confirmations[key] = {
+                    start: count for start, count in confirmations.items() if start in unresolved
+                }
             return
         self._forced_gaps.pop(key, None)
         self._change_required_gaps.pop(key, None)
+        self._unchanged_change_confirmations.pop(key, None)
 
     @staticmethod
     def _validate_repair_window(
