@@ -2096,6 +2096,18 @@ the 15-request ceiling, or enable execution. The observed v3.38.26 events grant 
 release could not record them;
 tagged v3.38.27 production evidence must prove feedback and a subsequent clean convergence window.
 
+**v3.38.27 tagged production throttle proof (2026-07-18):** the canonical Lightsail deploy started the combined
+service at `2026-07-18T16:46:54Z` with all six shards connected, 261/261 subscriptions, stream execution disabled,
+and the shared REST ceiling initially clean at 15/minute. Five natural ordinary public candle `429`s arrived from
+`16:56:03Z` through `16:57:03Z` for both subscribed and non-subscribed products. The process-wide observer recorded
+exactly five budget and durable acceptance events, reset the evidence window to `coinbase_rate_limit` at the last
+physical rejection, activated `stream_rest_rate_limited`, paused all stream REST owners, and reduced effective
+capacity to the bounded five-request/minute floor. At `16:59:43Z` cooldown was zero, the alert had cleared, the rolling
+window contained exactly five requests, no later `429` had appeared, and execution remained disabled. This proves
+aggregate public feedback, single physical-event accounting, adaptive pause/reduction, and bounded resumption on the
+tagged release. It does not grant Phase 3 acceptance: the restart cohort was still warming, parity remained at zero
+capacity behind repair, and the quantitative, restart-completion, and reconnect gates remained open.
+
 ---
 
 ## Rollout and Deployment
