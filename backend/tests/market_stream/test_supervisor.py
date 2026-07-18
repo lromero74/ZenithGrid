@@ -568,6 +568,7 @@ async def test_acceptance_loop_observes_repairs_and_publishes_durable_snapshot()
     pipeline.get_repair_requirements.return_value = degraded
     pipeline.get_gap_requirements.return_value = degraded
     pipeline.get_warming_requirements.return_value = {}
+    pipeline.get_restart_recovery_state = AsyncMock(return_value=({("BTC-USD", "ONE_MINUTE")}, True))
     sleep = AsyncMock(side_effect=[None, None, None, None, asyncio.CancelledError])
     supervisor = CoinbaseStreamSupervisor(
         StreamMarketDataConfig(enabled=True),
@@ -583,6 +584,7 @@ async def test_acceptance_loop_observes_repairs_and_publishes_durable_snapshot()
     assert acceptance.observe.call_count == 5
     assert acceptance.observe.call_args.kwargs["degraded_series"] == set(degraded)
     assert acceptance.observe.call_args.kwargs["warming_series"] == set()
+    assert acceptance.observe.call_args.kwargs["restart_recovery"] == ({("BTC-USD", "ONE_MINUTE")}, True)
     assert acceptance.publish.await_count == 2
     assert acceptance.publish.await_args.kwargs["ttl_seconds"] == 1_296_000
 
@@ -727,6 +729,7 @@ async def test_acceptance_window_reset_resets_parity_evidence_generation():
     pipeline = MagicMock()
     pipeline.get_gap_requirements.return_value = {}
     pipeline.get_warming_requirements.return_value = {("BTC-USD", "ONE_MINUTE"): 100}
+    pipeline.get_restart_recovery_state = AsyncMock(return_value=(set(), False))
     supervisor = CoinbaseStreamSupervisor(
         StreamMarketDataConfig(enabled=True),
         redis=AsyncMock(),
@@ -1134,6 +1137,7 @@ async def test_health_loop_preserves_restart_recovery_challenge_through_warming(
     pipeline = MagicMock()
     pipeline.get_gap_requirements.return_value = {}
     pipeline.get_warming_requirements.return_value = {("BTC-USD", "ONE_HOUR"): 2}
+    pipeline.get_restart_recovery_state = AsyncMock(return_value=(set(), False))
     supervisor = CoinbaseStreamSupervisor(
         StreamMarketDataConfig(enabled=True),
         redis=AsyncMock(),

@@ -1016,7 +1016,6 @@ class CoinbaseStreamSupervisor:
 
     async def _publish_health(self) -> None:
         interval = max(1.0, min(5.0, self.config.stale_after_seconds / 2))
-        ttl_seconds = max(15, self.config.stale_after_seconds * 3)
         while True:
             checked_at = datetime.now(timezone.utc)
             if self.acceptance_tracker is not None:
@@ -1027,6 +1026,7 @@ class CoinbaseStreamSupervisor:
                         continuous = self.acceptance_tracker.observe(
                             degraded_series=degraded,
                             warming_series=warming,
+                            restart_recovery=await self.candle_pipeline.get_restart_recovery_state(),
                             now=checked_at,
                         )
                         if not continuous and self.parity_service is not None:
@@ -1070,7 +1070,7 @@ class CoinbaseStreamSupervisor:
                     except Exception as exc:
                         self.health.record_execution_failure()
                         logger.warning("Coinbase stream execution telemetry failed: %s", exc)
-                await self.health.publish(self.redis, ttl_seconds=ttl_seconds)
+                await self.health.publish(self.redis, ttl_seconds=max(15, self.config.stale_after_seconds * 3))
             except asyncio.CancelledError:
                 raise
             except Exception as exc:

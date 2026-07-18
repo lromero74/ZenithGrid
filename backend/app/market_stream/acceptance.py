@@ -71,6 +71,9 @@ class StreamAcceptanceTracker:
         self._restart_recovery_count = 0
         self._reconnect_recovery_count = 0
         self._restart_recovery_pending = False
+        self._restart_recovery_gap_series: set[tuple[str, str]] = set()
+        self._restart_recovery_seen_series: set[tuple[str, str]] = set()
+        self._restart_gap_capture_pending = False
         self._restart_boundary_buckets: set[tuple[str, int]] = set()
         self._restart_capture_next_bucket = False
 
@@ -124,6 +127,9 @@ class StreamAcceptanceTracker:
         self._restart_recovery_count = 0
         self._reconnect_recovery_count = 0
         self._restart_recovery_pending = False
+        self._restart_recovery_gap_series.clear()
+        self._restart_recovery_seen_series.clear()
+        self._restart_gap_capture_pending = False
         self._restart_boundary_buckets.clear()
         self._restart_capture_next_bucket = False
 
@@ -154,6 +160,9 @@ class StreamAcceptanceTracker:
         if completed_restart_boundary and self._restart_recovery_pending and not self._restart_boundary_buckets:
             self._restart_recovery_count += 1
             self._restart_recovery_pending = False
+            self._restart_recovery_gap_series.clear()
+            self._restart_recovery_seen_series.clear()
+            self._restart_gap_capture_pending = False
         return added
 
     def record_trades(self, trades: Iterable[TradeEvent]) -> int:
@@ -190,6 +199,7 @@ class StreamAcceptanceTracker:
         *,
         degraded_series: set[tuple[str, str]],
         warming_series: set[tuple[str, str]] | None = None,
+        restart_recovery: tuple[set[tuple[str, str]], bool] | None = None,
         now: datetime | None = None,
     ) -> bool:
         checked_at = _require_aware(now or datetime.now(timezone.utc), "acceptance observation time")
@@ -197,24 +207,51 @@ class StreamAcceptanceTracker:
             raise RuntimeError("acceptance series must be configured before observation")
         configured = set(self._requirements)
         warming = (warming_series or set()) & configured
+        degraded = degraded_series & configured
+        restart_degraded, restart_quarantine_pending = restart_recovery or (set(), False)
+        restart_degraded = restart_degraded & degraded
         was_warming = bool(self._warming_series)
+        restart_was_blocked = self._restart_recovery_pending and bool(
+            self._warming_series
+            or self._restart_recovery_gap_series
+            or self._restart_gap_capture_pending
+        )
         continuous = not warming and not was_warming
+        reset_window = False
         if (
             self._last_observed_at is not None
             and (checked_at - self._last_observed_at).total_seconds() > self.continuity_gap_seconds
         ):
             self._reset_window(checked_at)
             continuous = False
+            reset_window = True
         elif bool(warming) != was_warming:
             self._reset_window(checked_at, preserve_recovery=True)
-            if not warming and self._restart_recovery_pending:
-                self._restart_capture_next_bucket = True
-        elif not warming and self._restart_recovery_pending and not self._restart_boundary_buckets:
+            continuous = False
+            reset_window = True
+
+        self._restart_recovery_gap_series &= restart_degraded
+        if self._restart_recovery_pending and self._restart_gap_capture_pending:
+            self._restart_recovery_gap_series.update(
+                restart_degraded - self._restart_recovery_seen_series
+            )
+            self._restart_recovery_seen_series.update(restart_degraded)
+            if not restart_quarantine_pending:
+                self._restart_gap_capture_pending = False
+        restart_blocked = self._restart_recovery_pending and bool(
+            warming
+            or self._restart_recovery_gap_series
+            or self._restart_gap_capture_pending
+        )
+        if restart_was_blocked and not restart_blocked:
+            if not reset_window:
+                self._reset_window(checked_at, preserve_recovery=True)
+            continuous = False
+        if not restart_blocked and self._restart_recovery_pending and not self._restart_boundary_buckets:
             self._restart_capture_next_bucket = True
         self._warming_series = warming
         self._readiness_observed = True
         self._audit_closed_buckets(checked_at)
-        degraded = degraded_series & configured
         self._repaired_gap_count += len(set(self._gap_started_at) - degraded)
         for key in degraded:
             self._gap_started_at.setdefault(key, checked_at)
@@ -298,6 +335,11 @@ class StreamAcceptanceTracker:
             "restart_recovery_count": self._restart_recovery_count,
             "reconnect_recovery_count": self._reconnect_recovery_count,
             "restart_recovery_pending": self._restart_recovery_pending,
+            "restart_recovery_gap_count": len(self._restart_recovery_gap_series),
+            "restart_recovery_gaps": [
+                _serialize_series(key) for key in sorted(self._restart_recovery_gap_series)
+            ],
+            "restart_gap_capture_pending": self._restart_gap_capture_pending,
             "restart_recovery_boundary_pending_count": len(self._restart_boundary_buckets),
             "restart_capture_next_bucket": self._restart_capture_next_bucket,
             "active_repair_sla_breach_count": len(self._active_repair_sla_breaches),
@@ -344,6 +386,7 @@ class StreamAcceptanceTracker:
         self._restore_state(payload, checked_at=checked_at, last_observed_at=last_observed_at)
         self._reset_window(checked_at, preserve_recovery=True)
         self._restart_recovery_pending = True
+        self._restart_gap_capture_pending = True
         return True
 
     def _reset_window(self, started_at: datetime, *, preserve_recovery: bool = False) -> None:
@@ -352,6 +395,9 @@ class StreamAcceptanceTracker:
             self._restart_recovery_count,
             self._reconnect_recovery_count,
             self._restart_recovery_pending,
+            set(self._restart_recovery_gap_series),
+            set(self._restart_recovery_seen_series),
+            self._restart_gap_capture_pending,
         )
         self._window_started_at = started_at
         self._last_observed_at = None
@@ -373,6 +419,9 @@ class StreamAcceptanceTracker:
         self._restart_recovery_count = 0
         self._reconnect_recovery_count = 0
         self._restart_recovery_pending = False
+        self._restart_recovery_gap_series.clear()
+        self._restart_recovery_seen_series.clear()
+        self._restart_gap_capture_pending = False
         self._restart_boundary_buckets.clear()
         self._restart_capture_next_bucket = False
         if preserve_recovery:
@@ -381,10 +430,15 @@ class StreamAcceptanceTracker:
                 self._restart_recovery_count,
                 self._reconnect_recovery_count,
                 self._restart_recovery_pending,
+                self._restart_recovery_gap_series,
+                self._restart_recovery_seen_series,
+                self._restart_gap_capture_pending,
             ) = recovery
 
     def _update_repair_breaches(self, checked_at: datetime) -> None:
         for key, started_at in self._gap_started_at.items():
+            if key in self._restart_recovery_gap_series:
+                continue
             age = (checked_at - started_at).total_seconds()
             if age > self.repair_sla_seconds and key not in self._active_repair_sla_breaches:
                 self._active_repair_sla_breaches.add(key)
