@@ -44,6 +44,34 @@ def test_health_counts_unknown_parse_failures_and_reconnects():
     assert snapshot["shards"]["2"]["reconnects"] == 1
 
 
+def test_health_snapshot_exposes_adaptive_rest_budget_and_active_throttle_alert():
+    tracker = StreamHealthTracker(stale_after_seconds=10, shadow_mode=True)
+    budget = {
+        "max_requests_per_minute": 15,
+        "effective_max_requests_per_minute": 12,
+        "min_interval_seconds": 1,
+        "window_requests": 7,
+        "owner_limits": {"repair": 15, "parity": 0},
+        "total_requests": 42,
+        "requests_by_owner": {"repair": 42, "parity": 0},
+        "rate_limit_events": 1,
+        "cooldown_remaining_seconds": 45,
+    }
+
+    tracker.record_rest_budget(budget)
+    snapshot = tracker.snapshot(now=BASE_TIME)
+
+    assert snapshot["rest_budget"] == budget
+    assert "stream_rest_rate_limited" in snapshot["alerts"]
+
+
+def test_health_rejects_malformed_rest_budget_telemetry():
+    tracker = StreamHealthTracker(stale_after_seconds=10, shadow_mode=True)
+
+    with pytest.raises(ValueError, match="REST budget"):
+        tracker.record_rest_budget({"rate_limit_events": -1})
+
+
 def test_health_snapshot_includes_bounded_shadow_evaluation_usage_and_alerts():
     tracker = StreamHealthTracker(stale_after_seconds=10, shadow_mode=True, shadow_evaluation_enabled=True)
     tracker.record_shadow_evaluation({

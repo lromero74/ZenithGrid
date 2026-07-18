@@ -58,6 +58,40 @@ class StreamHealthTracker:
             "enabled": execution_enabled,
             "available": not execution_enabled,
         }
+        self._rest_budget: dict[str, Any] | None = None
+
+    def record_rest_budget(self, telemetry: dict[str, Any]) -> None:
+        required = {
+            "max_requests_per_minute", "effective_max_requests_per_minute", "min_interval_seconds",
+            "window_requests", "owner_limits", "total_requests", "requests_by_owner",
+            "rate_limit_events", "cooldown_remaining_seconds",
+        }
+        if not isinstance(telemetry, dict) or set(telemetry) != required:
+            raise ValueError("stream REST budget telemetry is invalid")
+        numeric = required - {"owner_limits", "requests_by_owner"}
+        if any(
+            not isinstance(telemetry[field], (int, float))
+            or isinstance(telemetry[field], bool)
+            or telemetry[field] < 0
+            for field in numeric
+        ):
+            raise ValueError("stream REST budget counters must be non-negative")
+        expected_owners = {"repair", "parity"}
+        if any(
+            not isinstance(telemetry[field], dict)
+            or set(telemetry[field]) != expected_owners
+            or any(not isinstance(value, int) or isinstance(value, bool) or value < 0
+                   for value in telemetry[field].values())
+            for field in ("owner_limits", "requests_by_owner")
+        ):
+            raise ValueError("stream REST budget owner telemetry is invalid")
+        if telemetry["effective_max_requests_per_minute"] > telemetry["max_requests_per_minute"]:
+            raise ValueError("stream REST budget effective limit exceeds its ceiling")
+        self._rest_budget = {
+            **telemetry,
+            "owner_limits": dict(telemetry["owner_limits"]),
+            "requests_by_owner": dict(telemetry["requests_by_owner"]),
+        }
 
     def record_execution(self, telemetry: dict[str, Any]) -> None:
         required = {
@@ -310,6 +344,8 @@ class StreamHealthTracker:
             alerts.append("stream_execution_ownership_failures")
         if self._execution.get("enabled") is True and self._execution.get("available") is not True:
             alerts.append("stream_execution_telemetry_unavailable")
+        if self._rest_budget is not None and self._rest_budget.get("cooldown_remaining_seconds", 0) > 0:
+            alerts.append("stream_rest_rate_limited")
         return {
             "shadow_mode": self.shadow_mode,
             "checked_at": checked_at.isoformat(),
@@ -333,6 +369,7 @@ class StreamHealthTracker:
             },
             "shadow_evaluation": dict(self._shadow_evaluation),
             "execution": dict(self._execution),
+            "rest_budget": dict(self._rest_budget) if self._rest_budget is not None else None,
             "alerts": alerts,
         }
 

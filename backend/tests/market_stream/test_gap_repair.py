@@ -1,10 +1,11 @@
 import asyncio
 from datetime import datetime, timezone
 from decimal import Decimal
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
+from app.coinbase_api.public_market_data import PublicRateLimitError
 from app.market_stream.gap_repair import BackfillError, BoundedCandleBackfill
 from app.market_stream.candle_store import CandleStore
 from app.market_stream.models import ProductStreamState
@@ -52,6 +53,36 @@ async def test_backfill_rejects_candle_beyond_coinbase_inclusive_end():
 
     with pytest.raises(BackfillError, match="outside"):
         await service.backfill("BTC-USD", lookback=2, end=180)
+
+
+@pytest.mark.asyncio
+async def test_backfill_reports_coinbase_rate_limit_to_shared_budget_before_propagating():
+    observer = Mock()
+    service = BoundedCandleBackfill(
+        fetch_candles=AsyncMock(side_effect=PublicRateLimitError("throttled")),
+        max_requests_per_run=1,
+        rate_limit_observer=observer,
+    )
+
+    with pytest.raises(PublicRateLimitError, match="throttled"):
+        await service.backfill("BTC-USD", lookback=1, end=180)
+
+    observer.assert_called_once_with()
+
+
+@pytest.mark.asyncio
+async def test_backfill_does_not_report_non_rate_limit_failures_as_throttling():
+    observer = Mock()
+    service = BoundedCandleBackfill(
+        fetch_candles=AsyncMock(side_effect=RuntimeError("transport failed")),
+        max_requests_per_run=1,
+        rate_limit_observer=observer,
+    )
+
+    with pytest.raises(RuntimeError, match="transport failed"):
+        await service.backfill("BTC-USD", lookback=1, end=180)
+
+    observer.assert_not_called()
 
 
 @pytest.mark.asyncio
