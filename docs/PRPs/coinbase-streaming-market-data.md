@@ -312,6 +312,7 @@ when work is partial or a decision changes.
   - [x] Independent parity-comparison and candle-progress freshness gates
   - [x] Evidence-volume, product-breadth, exact-cohort, and recovery acceptance gates
   - [x] Adaptive shared repair/parity REST allocation without increasing the global cap
+  - [x] Restart recovery proof survives same-cohort warm-up without reusing quantitative evidence
   - [ ] Evidence-sufficient production shadow-ingestion acceptance run
 - [x] Phase 4 - Bot subscription index and shadow evaluator
   - [x] Immutable account-scoped startup subscription index and supervisor retention
@@ -997,7 +998,7 @@ and partial startup buckets are excluded because both REST and WebSocket candle 
 legitimately omit no-trade intervals. Subscription acknowledgements, heartbeats, sequence
 checks, and bounded REST parity independently guard transport completeness. Emitted closes
 count as on-time only at `<= 2s`; the one-second default lateness window leaves publication
-headroom. WARMING requirements block and reset the evidence window through a separate
+headroom. WARMING transitions block and reset the evidence window through a separate
 100%-history-readiness gate, while only explicit sequence/reconnect/late-trade GAP
 requirements track the documented 300-second repair SLA. Any
 over-SLA incident remains a failed gate for the rest of that evidence window even after
@@ -1005,13 +1006,15 @@ the series heals; active and cumulative breach counts remain distinct. Snapshots
 at least every 20 seconds under the five-second maximum health-loop interval so the
 30-second freshness check is continuously satisfiable. State is bounded at 5,000 series
 and 25,000 pending publications; overflow is visible and conservatively becomes missing
-availability. Version-three snapshots persist pending trade buckets, the complete warming
-set, bounded gap-recovery evidence, and restart-boundary state. Restart recovery is credited only
-after every trade-bearing bucket restored as unpublished completes after startup; when the snapshot
-has no unpublished bucket, the first new accepted trade-bearing bucket becomes the boundary probe.
-An unrelated candle cannot hide a restored boundary loss. Reconnect recovery requires a previously live shard in the same
+availability. Version-four snapshots persist the complete warming set and exact-cohort recovery
+proofs separately from quantitative evidence. A fresh exact-series restore discards pre-restart
+close, latency, volume, and breadth samples and arms a restart challenge. Warm-up retains that
+challenge without advancing evidence; the ready transition starts a new evidence window and arms
+the first new live trade-bearing bucket as the boundary probe. Only that streamed post-ready candle
+can credit restart recovery; REST repair, checkpoints, and unrelated candles cannot. Reconnect recovery requires a previously live shard in the same
 evidence generation, a valid post-reconnect envelope, full confirmed coverage, and no remaining
-GAP/WARMING requirement on that shard. Restart cannot erase missing-candle, readiness, or edge-case evidence.
+GAP/WARMING requirement on that shard. Series-membership changes, stale snapshots, and observation gaps
+erase recovery proofs rather than carrying them into a different cohort.
 Bucket-specific ordinary startup/reconnect gaps clear only when a valid authoritative REST
 response covers every affected bucket; a covered absent bucket proves a legitimate no-trade
 minute, while an unrelated sparse window cannot clear it. Late-trade gaps require the affected
@@ -1037,7 +1040,7 @@ failures, restarts, leader loss, or OOM events). The same run exposed invalid ac
 assumptions: sparse no-trade intervals produced false missing closes and 1,977 false
 post-SLA gaps, while parity telemetry expired behind comparison work. The corrective stage
 above keeps the shared repair/parity cap unchanged. The prior evidence is invalid; start a
-fresh schema-v3 evidence window only after the corrective release reports fresh parity,
+fresh then-current schema-v3 evidence window only after the corrective release reports fresh parity,
 `history_ready_100=true`, and no explicit repair-SLA breach.
 
 **Evaluator-enabled production note (2026-07-14):** `v3.36.2` passed a fresh 900-second
@@ -1613,7 +1616,7 @@ Before enabling `evaluation_engine=stream` for a real bot:
       context-identical comparisons; every input/config/prior/position mismatch is investigated and
       no unexplained mismatch remains.
 - [ ] No unresolved gap older than repair SLA.
-- [ ] At least one bounded gap recovery, continuity-preserving restart, and successful reconnect recovery observed.
+- [ ] At least one bounded gap recovery, same-cohort restart recovery, and successful reconnect recovery observed.
 - [ ] Shadow strategy decisions meet the quantified paired-comparison gate on identical context.
 - [x] Duplicate-event/reconnect tests produce no duplicate decision ownership.
 - [x] Split-process topology test proves only trader evaluates and web can read health.
@@ -1698,6 +1701,27 @@ splits it after readiness when an eligible repair remains, and assigns it to par
 backoff. Tests prove reassignment does not reset consumed global capacity, cannot burst across a fixed-minute
 boundary, and is recomputed consistently by repair and parity. This accelerates convergence without claiming any still-open acceptance,
 paper-canary, real-canary, or rollback-rehearsal gate.
+
+**v3.38.5 post-release resource evidence and restart-gate correction (2026-07-17):** a second
+15-minute production sample passed all 15 resource checks under adaptive repair load. Across 30/30
+healthy probes it measured 47.533606% process CPU, 1,042,366,464 peak process RSS bytes, 3,750,437
+peak Redis stream bytes, 51,527.183944 WebSocket bytes/second, and 0.146274-second maximum API
+latency, with zero service restarts, leader losses, OOM events, or probe failures. Subscription coverage
+remained 304/304 across six shards with zero reconnects, sequence gaps, parse failures, or Coinbase
+429/throttle logs, and all one-minute history was ready while higher timeframes continued converging.
+The run also proved the schema-v3 restart gate was infeasible for this production-sized cohort: only the
+latest candle per series is checkpointed, so a restart necessarily re-enters higher-timeframe warm-up;
+the first health observation then reset the restored restart challenge, and no later path re-armed it.
+Schema v4 therefore treats recovery as an exact-series-cohort proof separate from quantitative
+acceptance. A fresh matching snapshot arms the challenge, warm-up resets pre-restart close/latency/volume/
+breadth evidence but retains recovery proofs, the transition to full readiness starts a clean evidence window,
+and only a newly streamed post-ready trade-bearing candle can credit restart recovery. Requirement membership
+changes, stale or malformed snapshots, observation gaps, REST backfill, and checkpoints cannot grant credit.
+This correction itself provides no recovery or acceptance credit until exercised on tagged production.
+Because the first deployment upgrades a schema-v3 snapshot and intentionally starts clean, that deploy cannot
+earn restart credit. After production publishes a fresh schema-v4 snapshot, perform one bounded same-tag restart
+within the 30-second snapshot freshness limit. That second restart arms the challenge; its subsequent warm-up,
+ready transition, and first new live trade-bearing candle are the production recovery exercise.
 
 ---
 

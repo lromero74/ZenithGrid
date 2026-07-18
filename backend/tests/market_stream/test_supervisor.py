@@ -1093,6 +1093,58 @@ async def test_lookback_reconciliation_resets_shared_evidence_only_when_real_his
 
 
 @pytest.mark.asyncio
+async def test_health_loop_preserves_restart_recovery_challenge_through_warming():
+    requirements = {
+        ("BTC-USD", "ONE_MINUTE"): 1,
+        ("BTC-USD", "ONE_HOUR"): 2,
+    }
+    started_at = datetime(2026, 7, 17, 12, 0, tzinfo=timezone.utc)
+    original = StreamAcceptanceTracker(continuity_gap_seconds=120)
+    original.configure_series(requirements, started_at=started_at)
+    original.observe(degraded_series=set(), warming_series=set(), now=started_at + timedelta(seconds=10))
+    redis = AsyncMock()
+    redis.get.return_value = json.dumps(original.snapshot(now=started_at + timedelta(seconds=10)))
+    acceptance = StreamAcceptanceTracker(continuity_gap_seconds=120)
+    await acceptance.restore_snapshot(redis, requirements, now=started_at + timedelta(seconds=15))
+    parity = CandleParityService(reference_loader=AsyncMock())
+    parity.retain_series(requirements, evidence_started_at=acceptance.window_started_at)
+    pipeline = MagicMock()
+    pipeline.get_gap_requirements.return_value = {}
+    pipeline.get_warming_requirements.return_value = {("BTC-USD", "ONE_HOUR"): 2}
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True),
+        redis=AsyncMock(),
+        candle_pipeline=pipeline,
+        acceptance_tracker=acceptance,
+        parity_service=parity,
+        sleep=AsyncMock(side_effect=asyncio.CancelledError),
+    )
+
+    for checked_at in (started_at + timedelta(seconds=16), started_at + timedelta(seconds=21)):
+        with patch("app.market_stream.supervisor.datetime") as supervisor_datetime:
+            supervisor_datetime.now.return_value = checked_at
+            with pytest.raises(asyncio.CancelledError):
+                await supervisor._publish_health()
+
+    warming = acceptance.snapshot(now=started_at + timedelta(seconds=21))
+    assert warming["window_started_at"] == (started_at + timedelta(seconds=16)).isoformat()
+    assert warming["restart_recovery_pending"] is True
+
+    pipeline.get_warming_requirements.return_value = {}
+    ready_at = started_at + timedelta(seconds=25)
+    with patch("app.market_stream.supervisor.datetime") as supervisor_datetime:
+        supervisor_datetime.now.return_value = ready_at
+        with pytest.raises(asyncio.CancelledError):
+            await supervisor._publish_health()
+
+    ready = acceptance.snapshot(now=ready_at)
+    assert ready["window_started_at"] == ready_at.isoformat()
+    assert ready["restart_recovery_pending"] is True
+    assert ready["restart_capture_next_bucket"] is True
+    assert parity.snapshot(now=ready_at)["evidence_started_at"] == ready_at.isoformat()
+
+
+@pytest.mark.asyncio
 async def test_reconciliation_retries_activation_before_committing_subscription_index():
     initial = _subscription_index("BTC-USD")
     expanded = _subscription_index("BTC-USD", "ETH-USD")
