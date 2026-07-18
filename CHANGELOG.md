@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.38.23] - 2026-07-18
+
+### Fixed
+- **USD-only portfolio rebalancing no longer strands BTC during USDC conversion.** USD↔USDC intermediary routes now reconcile Coinbase's terminal first-leg fill and size the BTC second leg from the actual acquired amount using the shared balance haircut and precision rules. Returned order failures trigger the same direction-correct rollback as raised errors, preventing fees from making the second leg oversize and leaving a temporary BTC allocation. All balance, fill, and order operations remain scoped to the selected account.
+
 ## [v3.38.22] - 2026-07-18
 
 ### Fixed
