@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.38.7] - 2026-07-17
+
+### Fixed
+- **Normal fenced production restarts can now arm streaming restart-recovery evidence.** Restart snapshot restoration now has a separate, strict 120-second age limit, accommodating the measured Lightsail leader-lease and startup sequence without weakening the 30-second live observation-gap reset. Restores still require the exact series cohort, discard all quantitative evidence, and reject stale or future snapshots.
+
 ## [v3.38.6] - 2026-07-17
 
 ### Fixed
