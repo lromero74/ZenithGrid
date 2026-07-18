@@ -387,6 +387,9 @@ class StreamCandlePipeline:
                 for timeframe in self._required_timeframes.get(event.product_id, {"ONE_MINUTE"}):
                     interval = TIMEFRAME_MAP[timeframe]
                     affected_start = (event.bucket_start // interval) * interval
+                    publication_deadline = affected_start + interval + self.builder.allowed_lateness_seconds
+                    if received_at.timestamp() < publication_deadline:
+                        continue
                     self.store.mark_gap(
                         event.product_id,
                         timeframe,

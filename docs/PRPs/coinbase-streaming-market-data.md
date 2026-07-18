@@ -327,6 +327,7 @@ when work is partial or a decision changes.
   - [x] Separate planned restart-quarantine recovery from live 300-second repair-SLA evidence
   - [x] Read GAP, WARMING, and exact restart-window state atomically during repair
   - [x] Discard repaired exempt clocks before live repair-SLA accounting
+  - [x] Do not enqueue enclosing late-trade repair before that timeframe bucket closes
   - [ ] Armed production restart challenge completes after readiness and a new live candle
   - [ ] Tagged production bounded shard reconnect and gap-repair exercise completes
   - [ ] Evidence-sufficient production shadow-ingestion acceptance run
@@ -1938,6 +1939,21 @@ zero throughout. Restart recovery correctly stayed pending with `restart_capture
 strategy histories were still WARMING. The warming count then began declining after the gap-first queue drained;
 this is the documented latest-candle checkpoint behavior, not a transport failure. Do not credit the armed restart
 challenge until all histories are ready and the subsequent streamed boundary candle completes it.
+
+**v3.38.18 production open-bucket repair finding (2026-07-18):** after the exact startup cohort cleared, a live
+late-trade cohort grew to 168 degraded series and crossed the 300-second SLA despite zero reconnects, sequence gaps,
+parse failures, Coinbase 429s, or rate-limit logs. One late one-minute correction was unconditionally marking every
+configured enclosing timeframe GAP. At 09:08 UTC, 22 of the 42 remaining active breaches were `ONE_DAY` buckets for
+the still-open UTC day; several still-open 4h/1h buckets had the same defect and could not possibly be repaired before
+their own close. A separate read-only three-minute Coinbase sample of the 26 affected products observed 69 update
+trades with 0.103-second p99 and 0.119-second maximum delivery lag, ruling out upstream transport delay as the primary
+cause. v3.38.19 propagates a late correction only when the enclosing bucket's own close plus allowed-lateness deadline
+has passed. The closed one-minute source remains GAP and blocks downstream rollup publication until authoritative
+repair; a genuinely closed enclosing bucket still enters repair. Tests cover all seven production timeframes at an
+open boundary, a closed three-minute control, and post-repair heartbeat publication of the deferred rollup. The REST
+ceiling, selection cadence, account routing, strategy
+conditions, and execution ownership are unchanged. This finding invalidates no quantitative window because history
+was still WARMING, but it blocks restart/reconnect/acceptance credit until verified on the tagged correction.
 
 ---
 
