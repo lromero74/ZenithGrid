@@ -821,7 +821,7 @@ async def test_supervisor_uses_one_requirement_loader_and_repair_coordinator():
     pipeline.get_gap_requirements = MagicMock(return_value={})
     pipeline.get_warming_requirements = MagicMock(return_value={})
     pipeline.get_repair_fences = MagicMock(return_value={("BTC-USD", "ONE_MINUTE"): None})
-    pipeline.get_repair_gap_anchors = MagicMock(return_value={})
+    pipeline.get_repair_gap_windows = MagicMock(return_value={})
     pipeline.apply_backfill = AsyncMock()
     requirement_loader = AsyncMock()
     subscription_index = MagicMock()
@@ -861,7 +861,7 @@ async def test_supervisor_uses_one_requirement_loader_and_repair_coordinator():
     pipeline.configure_requirements.assert_called_once_with(requirements)
     backfill.backfill_requirements.assert_awaited_once()
     assert backfill.backfill_requirements.await_args.args == (requirements,)
-    assert backfill.backfill_requirements.await_args.kwargs["gap_anchors"] == {}
+    assert backfill.backfill_requirements.await_args.kwargs["gap_windows"] == {}
     pipeline.apply_backfill.assert_awaited_once()
     acceptance.restore_snapshot.assert_awaited_once()
     assert acceptance.restore_snapshot.await_args.args == (supervisor.redis, requirements)
@@ -2102,7 +2102,7 @@ async def test_running_reconciliation_activates_empty_shard_without_restarting_e
     pipeline.get_repair_fences = MagicMock(return_value={
         ("BTC-USD", "ONE_MINUTE"): None,
     })
-    pipeline.get_repair_gap_anchors = MagicMock(return_value={})
+    pipeline.get_repair_gap_windows = MagicMock(return_value={})
     pipeline.get_repair_requirements = MagicMock(return_value={})
     backfill = AsyncMock()
     backfill.backfill_requirements.return_value = RequirementBackfillResult(
@@ -2209,7 +2209,7 @@ async def test_supervisor_fails_closed_and_restarts_acceptance_window_when_telem
     pipeline.configure_requirements = MagicMock(return_value=requirements)
     pipeline.get_repair_requirements = MagicMock(return_value={})
     pipeline.get_repair_fences = MagicMock(return_value={})
-    pipeline.get_repair_gap_anchors = MagicMock(return_value={})
+    pipeline.get_repair_gap_windows = MagicMock(return_value={})
     requirement_loader = AsyncMock()
     subscription_index = MagicMock()
     subscription_index.requirements = requirements
@@ -2253,7 +2253,7 @@ async def test_periodic_repair_failure_is_contained_until_next_tick():
     pipeline.get_repair_requirements.return_value = {("BTC-USD", "ONE_MINUTE"): 2}
     pipeline.get_gap_requirements.return_value = {("BTC-USD", "ONE_MINUTE"): 2}
     pipeline.get_repair_fences.return_value = {("BTC-USD", "ONE_MINUTE"): None}
-    pipeline.get_repair_gap_anchors.return_value = {("BTC-USD", "ONE_MINUTE"): 60}
+    pipeline.get_repair_gap_windows.return_value = {("BTC-USD", "ONE_MINUTE"): (60, 120)}
     backfill = AsyncMock()
     backfill.backfill_requirements.side_effect = RuntimeError("temporary REST failure")
     sleep = AsyncMock(side_effect=asyncio.CancelledError)
@@ -2270,8 +2270,8 @@ async def test_periodic_repair_failure_is_contained_until_next_tick():
         await supervisor._repair_candles()
 
     backfill.backfill_requirements.assert_awaited_once()
-    assert backfill.backfill_requirements.await_args.kwargs["gap_anchors"] == {
-        ("BTC-USD", "ONE_MINUTE"): 60,
+    assert backfill.backfill_requirements.await_args.kwargs["gap_windows"] == {
+        ("BTC-USD", "ONE_MINUTE"): (60, 120),
     }
     assert backfill.backfill_requirements.await_args.kwargs["priority_keys"] == {
         ("BTC-USD", "ONE_MINUTE"),
@@ -2285,7 +2285,7 @@ async def test_degraded_completed_repair_uses_backoff_instead_of_refetching_each
     pipeline = MagicMock()
     pipeline.get_repair_requirements.return_value = requirement
     pipeline.get_repair_fences.return_value = {("THIN-USD", "ONE_MINUTE"): None}
-    pipeline.get_repair_gap_anchors.return_value = {}
+    pipeline.get_repair_gap_windows.return_value = {}
     pipeline.apply_backfill = AsyncMock()
     backfill = AsyncMock()
     backfill.backfill_requirements.return_value = RequirementBackfillResult(
@@ -2326,7 +2326,7 @@ async def test_backed_off_gap_does_not_block_eligible_warming_repair():
     pipeline.get_repair_requirements.return_value = {gap: 2, warming: 2}
     pipeline.get_gap_requirements.return_value = {gap: 2}
     pipeline.get_repair_fences.return_value = {warming: None}
-    pipeline.get_repair_gap_anchors.return_value = {}
+    pipeline.get_repair_gap_windows.return_value = {}
     pipeline.apply_backfill = AsyncMock()
     backfill = AsyncMock()
     backfill.backfill_requirements.return_value = RequirementBackfillResult(
@@ -2380,7 +2380,7 @@ async def test_periodic_repair_clears_authoritatively_empty_old_reconnect_gap():
 
 
 @pytest.mark.asyncio
-async def test_periodic_repair_advances_distant_gap_anchors_across_eligible_cycles():
+async def test_periodic_repair_clears_distant_gap_anchors_from_one_bounded_page():
     key = ("QUIET-USD", "ONE_MINUTE")
     pipeline = StreamCandlePipeline(redis=AsyncMock())
     pipeline.configure_requirements({key: 1})
@@ -2388,33 +2388,19 @@ async def test_periodic_repair_advances_distant_gap_anchors_across_eligible_cycl
     pipeline.store.mark_gap(*key, bucket_start=600)
     fetch = AsyncMock(return_value=[])
     backfill = BoundedCandleBackfill(fetch_candles=fetch, max_requests_per_run=1)
-    sleep_calls = 0
-    supervisor = None
-
-    async def advance_backoff_then_cancel(_delay):
-        nonlocal sleep_calls
-        sleep_calls += 1
-        if sleep_calls == 1:
-            supervisor._repair_not_before[key] = 0
-            return
-        raise asyncio.CancelledError
-
     supervisor = CoinbaseStreamSupervisor(
         StreamMarketDataConfig(enabled=True),
         redis=AsyncMock(),
         candle_pipeline=pipeline,
         requirement_loader=AsyncMock(),
         backfill=backfill,
-        sleep=advance_backoff_then_cancel,
+        sleep=AsyncMock(side_effect=asyncio.CancelledError),
     )
 
     with pytest.raises(asyncio.CancelledError):
         await supervisor._repair_candles()
 
-    assert [call.args for call in fetch.await_args_list] == [
-        ("QUIET-USD", 0, 120, "ONE_MINUTE"),
-        ("QUIET-USD", 0, 660, "ONE_MINUTE"),
-    ]
+    fetch.assert_awaited_once_with("QUIET-USD", 0, 660, "ONE_MINUTE")
     assert pipeline.get_gap_requirements() == {}
     assert pipeline.get_warming_requirements() == {key: 1}
 
@@ -2462,6 +2448,61 @@ async def test_periodic_repair_retains_unchanged_late_trade_gap_with_backoff():
     assert pipeline.get_gap_requirements() == {key: 1}
     assert supervisor._repair_failures[key] == 1
     assert supervisor._repair_not_before[key] > 0
+
+
+@pytest.mark.asyncio
+async def test_periodic_span_repair_does_not_replace_late_trade_baseline_with_synthetic_fill():
+    key = ("BTC-USD", "ONE_MINUTE")
+    baseline = ClosedCandle(
+        product_id=key[0],
+        timeframe=key[1],
+        start=60,
+        open=Decimal("100"),
+        high=Decimal("101"),
+        low=Decimal("99"),
+        close=Decimal("100.5"),
+        volume=Decimal("2.5"),
+        trade_count=1,
+    )
+    pipeline = StreamCandlePipeline(redis=AsyncMock())
+    pipeline.configure_requirements({key: 2})
+    pipeline.store.append(baseline)
+    pipeline.store.mark_gap(*key, bucket_start=60, require_change=True)
+    pipeline.store.mark_gap(*key, bucket_start=120)
+    fetch = AsyncMock(return_value=[
+        {
+            "start": "0",
+            "open": "90",
+            "high": "90",
+            "low": "90",
+            "close": "90",
+            "volume": "1",
+        },
+        {
+            "start": "120",
+            "open": "110",
+            "high": "111",
+            "low": "109",
+            "close": "110.5",
+            "volume": "1",
+        },
+    ])
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True),
+        redis=AsyncMock(),
+        candle_pipeline=pipeline,
+        requirement_loader=AsyncMock(),
+        backfill=BoundedCandleBackfill(fetch_candles=fetch, max_requests_per_run=1),
+        sleep=AsyncMock(side_effect=asyncio.CancelledError),
+    )
+
+    with pytest.raises(asyncio.CancelledError):
+        await supervisor._repair_candles()
+
+    fetch.assert_awaited_once_with("BTC-USD", 0, 180, "ONE_MINUTE")
+    assert pipeline.store.get_history(*key)[0] == baseline
+    assert pipeline.store.get_gap_bucket_window(*key) == (60, 120)
+    assert pipeline.get_gap_requirements() == {key: 2}
 
 
 def test_successful_unchanged_repair_backs_off_until_history_advances():
