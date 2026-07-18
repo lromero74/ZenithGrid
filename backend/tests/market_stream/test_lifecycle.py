@@ -77,6 +77,24 @@ async def test_enabled_lifecycle_starts_and_stores_supervisor():
 
 
 @pytest.mark.asyncio
+async def test_enabled_lifecycle_wires_rate_limit_observer_to_concrete_parity_backfill():
+    app = SimpleNamespace(state=SimpleNamespace())
+    settings = MagicMock(stream_market_data_enabled=True)
+    config = MagicMock(parity_sample_size=12, allowed_lateness_seconds=1)
+    supervisor = MagicMock(start=AsyncMock(return_value=True))
+
+    with (
+        patch("app.market_stream.lifecycle.StreamMarketDataConfig.from_settings", return_value=config),
+        patch("app.market_stream.lifecycle.CoinbaseStreamSupervisor", return_value=supervisor) as supervisor_class,
+    ):
+        assert await start_market_stream(app, settings, AsyncMock()) is True
+
+    parity = supervisor_class.call_args.kwargs["parity_service"]
+    repair = supervisor_class.call_args.kwargs["backfill"]
+    assert parity._backfill.rate_limit_observer is repair.rate_limit_observer
+
+
+@pytest.mark.asyncio
 async def test_zero_parity_budget_disables_parity_without_disabling_stream_ingestion():
     app = SimpleNamespace(state=SimpleNamespace())
     settings = MagicMock(stream_market_data_enabled=True)
