@@ -1932,6 +1932,13 @@ repaired exact startup gaps no longer create the false lifetime failure found in
 challenge remains open because 1,256 series were still warming, the exact cohort had not fully repaired, and no
 post-ready streamed candle had yet credited restart recovery.
 
+The same uninterrupted run fully repaired the startup cohort at 08:42:55 UTC, about 23.5 minutes after service
+start. The cohort reached zero, repaired-gap count reached 962, and lifetime/active repair-SLA breaches remained
+zero throughout. Restart recovery correctly stayed pending with `restart_capture_next_bucket=false` because 1,575
+strategy histories were still WARMING. The warming count then began declining after the gap-first queue drained;
+this is the documented latest-candle checkpoint behavior, not a transport failure. Do not credit the armed restart
+challenge until all histories are ready and the subsequent streamed boundary candle completes it.
+
 ---
 
 ## Rollout and Deployment
