@@ -1,10 +1,13 @@
+import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from app.market_stream.lifecycle import start_market_stream, stop_market_stream
+from app.market_stream.acceptance import StreamAcceptanceTracker
 from app.market_stream.entry_authorizer import FinalEntryAuthorizer
+from app.market_stream.lifecycle import _record_stream_rate_limit, start_market_stream, stop_market_stream
+from app.market_stream.rest_budget import StreamRestRequestBudget
 
 
 @pytest.mark.asyncio
@@ -74,6 +77,66 @@ async def test_enabled_lifecycle_starts_and_stores_supervisor():
     parity_class.return_value.reset_evidence.assert_called_once()
     supervisor.start.assert_awaited_once_with()
     assert app.state.market_stream_supervisor is supervisor
+
+
+@pytest.mark.asyncio
+async def test_lifecycle_process_wide_public_rate_limit_feedback_is_cross_loop_safe_and_unsubscribed():
+    app = SimpleNamespace(state=SimpleNamespace())
+    settings = MagicMock(stream_market_data_enabled=True)
+    config = MagicMock(parity_sample_size=0, allowed_lateness_seconds=1)
+    supervisor = MagicMock(start=AsyncMock(return_value=True), stop=AsyncMock())
+    unsubscribe = MagicMock()
+
+    with (
+        patch("app.market_stream.lifecycle.StreamMarketDataConfig.from_settings", return_value=config),
+        patch("app.market_stream.lifecycle.StreamAcceptanceTracker") as acceptance_class,
+        patch("app.market_stream.lifecycle.CoinbaseStreamSupervisor", return_value=supervisor) as supervisor_class,
+        patch(
+            "app.market_stream.lifecycle.subscribe_public_rate_limits",
+            return_value=unsubscribe,
+        ) as subscribe,
+    ):
+        assert await start_market_stream(app, settings, AsyncMock()) is True
+        await asyncio.to_thread(subscribe.call_args.args[0])
+        await asyncio.sleep(0)
+        await stop_market_stream(app)
+
+    budget = supervisor_class.call_args.kwargs["rest_budget"]
+    assert budget.snapshot()["rate_limit_events"] == 1
+    acceptance_class.return_value.record_coinbase_rate_limit.assert_called_once()
+    unsubscribe.assert_called_once_with()
+
+
+@pytest.mark.asyncio
+async def test_lifecycle_does_not_subscribe_public_rate_limit_feedback_before_start_succeeds():
+    app = SimpleNamespace(state=SimpleNamespace())
+    settings = MagicMock(stream_market_data_enabled=True)
+    config = MagicMock(parity_sample_size=0, allowed_lateness_seconds=1)
+    supervisor = MagicMock(
+        start=AsyncMock(side_effect=RuntimeError("stream failed")),
+        stop=AsyncMock(),
+    )
+    with (
+        patch("app.market_stream.lifecycle.StreamMarketDataConfig.from_settings", return_value=config),
+        patch("app.market_stream.lifecycle.CoinbaseStreamSupervisor", return_value=supervisor),
+        patch("app.market_stream.lifecycle.subscribe_public_rate_limits") as subscribe,
+    ):
+        with pytest.raises(RuntimeError, match="stream failed"):
+            await start_market_stream(app, settings, AsyncMock())
+
+    subscribe.assert_not_called()
+
+
+def test_process_rate_limit_feedback_handles_successful_empty_requirement_cohort():
+    budget = StreamRestRequestBudget()
+    acceptance = StreamAcceptanceTracker()
+    parity = MagicMock()
+
+    _record_stream_rate_limit(budget, acceptance, parity)
+
+    assert budget.snapshot()["rate_limit_events"] == 1
+    assert acceptance.snapshot()["coinbase_rate_limit_count"] == 0
+    parity.reset_evidence.assert_called_once()
 
 
 @pytest.mark.asyncio
