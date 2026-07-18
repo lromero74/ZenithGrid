@@ -431,6 +431,41 @@ async def test_paginated_backfill_rejects_candle_before_individual_page_start():
 
 
 @pytest.mark.asyncio
+async def test_paginated_backfill_transport_failure_carries_no_partial_coverage():
+    async def fetch(_product_id, start, end, _granularity):
+        if start == 24_000:
+            return [_rest_candle(start), _rest_candle(end)]
+        raise RuntimeError("transport unavailable")
+
+    service = BoundedCandleBackfill(fetch_candles=fetch, max_concurrency=2, max_requests_per_run=2)
+
+    result = await service.backfill_requirements({("BTC-USD", "ONE_MINUTE"): 400}, end=60_000)
+
+    assert result.completed == {}
+    assert "transport unavailable" in result.errors[("BTC-USD", "ONE_MINUTE")]
+    assert result.coverage_windows == {}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "candles",
+    [
+        [_rest_candle(60), _rest_candle(60)],
+        [_rest_candle(61)],
+        [dict(_rest_candle(60), close="invalid")],
+    ],
+)
+async def test_requirement_backfill_invalid_pages_carry_no_coverage(candles):
+    service = BoundedCandleBackfill(fetch_candles=AsyncMock(return_value=candles), max_requests_per_run=1)
+
+    result = await service.backfill_requirements({("BTC-USD", "ONE_MINUTE"): 2}, end=180)
+
+    assert result.completed == {}
+    assert ("BTC-USD", "ONE_MINUTE") in result.errors
+    assert result.coverage_windows == {}
+
+
+@pytest.mark.asyncio
 async def test_paginated_backfill_fills_sparse_authoritative_pages_to_exact_lookback():
     async def fetch(_product_id, start, end, _granularity):
         return [_rest_candle(start), _rest_candle(end)]
@@ -486,6 +521,7 @@ async def test_requirement_backfill_fails_closed_without_causal_leading_seed():
 
     assert result.completed == {}
     assert "prior close" in result.errors[("THIN-USD", "ONE_MINUTE")]
+    assert result.coverage_windows == {("THIN-USD", "ONE_MINUTE"): (30_000, 30_300)}
 
 
 @pytest.mark.asyncio
