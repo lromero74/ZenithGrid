@@ -1913,6 +1913,7 @@
         "__init__",
         "_convert_rest_candle",
         "_fetch_source_history",
+        "_plan_request_windows",
         "_plan_source",
         "_select_backfill_plans",
         "_select_plan_group",
