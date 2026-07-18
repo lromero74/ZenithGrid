@@ -2272,7 +2272,7 @@
     },
     {
       "file": "market_stream/rest_budget.py",
-      "purpose": "Authoritative shared Coinbase REST coordinator for stream repair and parity. It enforces an unchanged maximum of 15 physical requests per rolling 60 seconds plus minimum spacing and owner sub-budgets. A public candle 429 pauses both owners for 60 seconds, reduces the effective ceiling by 20% to a bounded five-request/minute floor, then restores one request/minute of breadth per ten clean minutes. Its bounded health snapshot exposes effective capacity, current window usage, owner totals, cooldown, and throttle count; the lifecycle simultaneously starts matching durable acceptance and parity evidence generations so throttled data cannot qualify a canary."
+      "purpose": "Authoritative shared Coinbase REST coordinator for stream repair and parity. It enforces an unchanged maximum of 15 physical requests per rolling 60 seconds plus minimum spacing and owner sub-budgets. A public candle 429 pauses both owners for 60 seconds, reduces the effective ceiling by 20% to a bounded five-request/minute floor, then restores one request/minute of breadth per ten clean minutes. Its bounded health snapshot exposes effective capacity, current window usage, owner totals, cooldown, and throttle count; lifecycle retains the exact concrete repair and parity backfills, attaches the same observer directly to both, and simultaneously starts matching durable acceptance and parity evidence generations so throttled data cannot qualify a canary."
     },
     {
       "file": "market_stream/supervisor.py",

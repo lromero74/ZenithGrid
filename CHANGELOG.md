@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.38.26] - 2026-07-18
+
+### Fixed
+- **Adaptive stream throttling now starts with the concrete parity service.** Lifecycle retains the exact parity backfill it constructs and attaches Coinbase rate-limit feedback directly to that object, rather than reaching through a nonexistent service attribute. A concrete-class startup regression test complements the mocked wiring test, and production remains fail-closed if any future startup contract drifts.
+
 ## [v3.38.25] - 2026-07-18
 
 ### Fixed
