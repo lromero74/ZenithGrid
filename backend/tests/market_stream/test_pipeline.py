@@ -275,7 +275,11 @@ async def test_exact_boundary_startup_quarantines_until_first_full_minute():
     pipeline = StreamCandlePipeline(redis=AsyncMock(), checkpoint_store=checkpoints)
     pipeline.configure_requirements({("BTC-USD", "ONE_MINUTE"): 1})
     await pipeline.restore(("BTC-USD",), started_at=BASE_TIME)
-    assert await pipeline.get_restart_recovery_state() == (set(), True)
+    assert await pipeline.get_acceptance_state() == (
+        set(),
+        {("BTC-USD", "ONE_MINUTE")},
+        (set(), True),
+    )
 
     await pipeline.process_trades(
         (_trade("startup", 1),), received_at=BASE_TIME + timedelta(seconds=1), product_ids=("BTC-USD",),
@@ -285,7 +289,11 @@ async def test_exact_boundary_startup_quarantines_until_first_full_minute():
     )
 
     assert closed == ()
-    assert await pipeline.get_restart_recovery_state() == ({("BTC-USD", "ONE_MINUTE")}, False)
+    assert await pipeline.get_acceptance_state() == (
+        {("BTC-USD", "ONE_MINUTE")},
+        set(),
+        ({("BTC-USD", "ONE_MINUTE")}, False),
+    )
     assert pipeline.store.get_health("BTC-USD", "ONE_MINUTE") is ProductStreamState.GAP
 
     pipeline.store.mark_gap(
@@ -293,7 +301,11 @@ async def test_exact_boundary_startup_quarantines_until_first_full_minute():
         "ONE_MINUTE",
         bucket_start=int(BASE_TIME.timestamp()) + 60,
     )
-    assert await pipeline.get_restart_recovery_state() == (set(), False)
+    assert await pipeline.get_acceptance_state() == (
+        {("BTC-USD", "ONE_MINUTE")},
+        set(),
+        (set(), False),
+    )
 
 
 @pytest.mark.asyncio
@@ -310,7 +322,7 @@ async def test_reconnect_quarantine_is_not_reported_as_restart_quarantine():
         observed_at=BASE_TIME + timedelta(seconds=10),
     )
 
-    assert await pipeline.get_restart_recovery_state() == (set(), False)
+    assert await pipeline.get_acceptance_state() == (set(), set(), (set(), False))
 
 
 @pytest.mark.asyncio

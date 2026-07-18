@@ -210,13 +210,20 @@ class StreamCandlePipeline:
             if self.store.get_health(*key, include_parity_quarantine=False) is ProductStreamState.WARMING
         }
 
-    async def get_restart_recovery_state(self) -> tuple[set[tuple[str, str]], bool]:
+    async def get_acceptance_state(self) -> tuple[
+        set[tuple[str, str]],
+        set[tuple[str, str]],
+        tuple[set[tuple[str, str]], bool],
+    ]:
         async with self._mutation_lock:
+            current_gaps = set(self.get_gap_requirements())
+            warming = set(self.get_warming_requirements())
             exact_restart_gaps = {
                 key for key, window in self._restart_gap_windows.items()
                 if self.store.get_gap_bucket_window(*key) == window
             }
-            return exact_restart_gaps, bool(self._restart_quarantined_buckets)
+            restart_recovery = exact_restart_gaps, bool(self._restart_quarantined_buckets)
+            return current_gaps, warming, restart_recovery
 
     async def snapshot_as_of(
         self,

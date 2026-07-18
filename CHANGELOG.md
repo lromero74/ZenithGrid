@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.38.17] - 2026-07-17
+
+### Fixed
+- **Streaming acceptance now reads repair state atomically.** GAP, WARMING, exact restart-window identity, and pending startup quarantine are captured under one pipeline lock, preventing a concurrently repaired startup series from being briefly misclassified as a live five-minute SLA breach. Restart recovery rules and the shared Coinbase REST ceiling are unchanged.
+
 ## [v3.38.16] - 2026-07-17
 
 ### Fixed

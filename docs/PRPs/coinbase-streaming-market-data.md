@@ -325,6 +325,7 @@ when work is partial or a decision changes.
   - [x] Prove all bounded same-series gap buckets covered by one validated page
   - [x] Measure repair cadence from iteration start under the unchanged rolling REST cap
   - [x] Separate planned restart-quarantine recovery from live 300-second repair-SLA evidence
+  - [x] Read GAP, WARMING, and exact restart-window state atomically during repair
   - [ ] Armed production restart challenge completes after readiness and a new live candle
   - [ ] Tagged production bounded shard reconnect and gap-repair exercise completes
   - [ ] Evidence-sufficient production shadow-ingestion acceptance run
@@ -1895,6 +1896,18 @@ membership. Tests cover delayed startup-gap materialization, reconnect exclusion
 post-recovery boundary proof, supervisor propagation, and quarantine expiry. Repository gates pass with 9,216 tests,
 60 skips, zero failures/warnings, full flake8, TypeScript, file-size, JSON, and symbol-registry validation. Keep the
 production restart and Phase 3 acceptance checklist items open until tagged live evidence verifies these semantics.
+
+**v3.38.16 production atomicity finding (2026-07-18):** a fresh same-tag restore armed the restart challenge and
+closed capture with 260 exact startup-window series. At 333 seconds, the cohort had shrunk to 200 and correctly showed
+zero active or historical repair-SLA breaches, with no Coinbase 429, rate-limit, fatal, traceback, or acceptance
+publication failures. By 674 seconds, the cohort had shrunk to 110 and active breaches remained zero, but the lifetime
+breach counter had incorrectly advanced to 90. The supervisor read global GAP state synchronously, then awaited the
+locked exact restart-window state; a repair completing between those reads could transiently pair stale GAP membership
+with post-repair loss of restart identity, retroactively charging the old gap clock. v3.38.17 replaces those split reads
+with one mutation-locked pipeline snapshot containing GAP, WARMING, exact restart identity, and pending quarantine.
+This changes no repair selection, cadence, REST budget, or restart exemption rule. Restart/Phase 3 checklist credit
+remains open until a tagged restart crosses the SLA boundary without false lifetime breaches and later completes the
+post-ready streamed-candle challenge.
 
 ---
 
