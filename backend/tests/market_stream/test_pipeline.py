@@ -309,6 +309,117 @@ async def test_exact_boundary_startup_quarantines_until_first_full_minute():
 
 
 @pytest.mark.asyncio
+async def test_planned_subscription_boundary_extends_exact_restart_gap_window():
+    checkpoints = AsyncMock()
+    checkpoints.load_checkpoint.return_value = None
+    pipeline = StreamCandlePipeline(redis=AsyncMock(), checkpoint_store=checkpoints)
+    pipeline.configure_requirements({("BTC-USD", "ONE_MINUTE"): 1})
+    await pipeline.restore(("BTC-USD",), started_at=BASE_TIME + timedelta(seconds=50))
+    await pipeline.begin_observation(
+        ("BTC-USD",),
+        observed_at=BASE_TIME + timedelta(seconds=65),
+        planned_restart=True,
+    )
+
+    await pipeline.process_trades(
+        (), received_at=BASE_TIME + timedelta(seconds=122), product_ids=("BTC-USD",),
+    )
+
+    key = ("BTC-USD", "ONE_MINUTE")
+    assert pipeline.get_repair_gap_windows({key: 1}) == {
+        key: (int(BASE_TIME.timestamp()), int(BASE_TIME.timestamp()) + 120),
+    }
+    assert await pipeline.get_acceptance_state() == ({key}, set(), ({key}, False))
+
+
+@pytest.mark.asyncio
+async def test_planned_subscription_retry_does_not_exempt_interior_live_gap():
+    checkpoints = AsyncMock()
+    checkpoints.load_checkpoint.return_value = None
+    pipeline = StreamCandlePipeline(redis=AsyncMock(), checkpoint_store=checkpoints)
+    pipeline.configure_requirements({("BTC-USD", "ONE_MINUTE"): 1})
+    await pipeline.restore(("BTC-USD",), started_at=BASE_TIME + timedelta(seconds=50))
+    await pipeline.begin_observation(
+        ("BTC-USD",),
+        observed_at=BASE_TIME + timedelta(seconds=125),
+        planned_restart=True,
+    )
+    await pipeline.process_trades(
+        (), received_at=BASE_TIME + timedelta(seconds=182), product_ids=("BTC-USD",),
+    )
+
+    key = ("BTC-USD", "ONE_MINUTE")
+    assert await pipeline.get_acceptance_state() == ({key}, set(), ({key}, False))
+
+    pipeline.store.mark_gap(
+        "BTC-USD", "ONE_MINUTE", bucket_start=int(BASE_TIME.timestamp()) + 60,
+    )
+
+    assert await pipeline.get_acceptance_state() == ({key}, set(), (set(), False))
+
+
+@pytest.mark.asyncio
+async def test_partially_repaired_planned_subscription_gaps_remain_exact_restart_state():
+    checkpoints = AsyncMock()
+    checkpoints.load_checkpoint.return_value = None
+    pipeline = StreamCandlePipeline(redis=AsyncMock(), checkpoint_store=checkpoints)
+    pipeline.configure_requirements({("BTC-USD", "ONE_MINUTE"): 1})
+    await pipeline.restore(("BTC-USD",), started_at=BASE_TIME + timedelta(seconds=50))
+    await pipeline.begin_observation(
+        ("BTC-USD",),
+        observed_at=BASE_TIME + timedelta(seconds=125),
+        planned_restart=True,
+    )
+    await pipeline.process_trades(
+        (), received_at=BASE_TIME + timedelta(seconds=182), product_ids=("BTC-USD",),
+    )
+
+    key = ("BTC-USD", "ONE_MINUTE")
+    pipeline.store.record_repair_window(
+        *key,
+        (int(BASE_TIME.timestamp()), int(BASE_TIME.timestamp()) + 60),
+    )
+
+    assert await pipeline.get_acceptance_state() == ({key}, set(), ({key}, False))
+
+
+@pytest.mark.asyncio
+async def test_planned_subscription_does_not_create_restart_state_for_later_product():
+    checkpoints = AsyncMock()
+    checkpoints.load_checkpoint.return_value = None
+    pipeline = StreamCandlePipeline(redis=AsyncMock(), checkpoint_store=checkpoints)
+    await pipeline.restore(("BTC-USD",), started_at=BASE_TIME + timedelta(seconds=50))
+
+    await pipeline.begin_observation(
+        ("ETH-USD",),
+        observed_at=BASE_TIME + timedelta(seconds=65),
+        planned_restart=True,
+    )
+    await pipeline.process_trades(
+        (), received_at=BASE_TIME + timedelta(seconds=122), product_ids=("BTC-USD", "ETH-USD"),
+    )
+
+    assert await pipeline.get_acceptance_state() == (
+        set(),
+        set(),
+        ({("BTC-USD", "ONE_MINUTE")}, False),
+    )
+
+
+@pytest.mark.asyncio
+async def test_observation_rejects_reset_and_planned_restart_together():
+    pipeline = StreamCandlePipeline(redis=AsyncMock(), checkpoint_store=AsyncMock())
+
+    with pytest.raises(ValueError, match="cannot reset and extend"):
+        await pipeline.begin_observation(
+            ("BTC-USD",),
+            observed_at=BASE_TIME,
+            restart=True,
+            planned_restart=True,
+        )
+
+
+@pytest.mark.asyncio
 async def test_reconnect_quarantine_is_not_reported_as_restart_quarantine():
     pipeline = StreamCandlePipeline(redis=AsyncMock(), checkpoint_store=AsyncMock())
     await pipeline.process_trades(

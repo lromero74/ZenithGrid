@@ -57,7 +57,7 @@ class StreamCandlePipeline:
         self._checkpoint_semaphore = asyncio.Semaphore(checkpoint_write_concurrency)
         self._quarantined_buckets: set[tuple[str, int]] = set()
         self._restart_quarantined_buckets: set[tuple[str, int]] = set()
-        self._restart_gap_windows: dict[tuple[str, str], tuple[int, int]] = {}
+        self._restart_gap_buckets: dict[tuple[str, str], set[int]] = {}
         self._required_timeframes: dict[str, set[str]] = {}
         self._requirements: dict[tuple[str, str], int] = {}
         self._rollup_targets: dict[str, dict[str, set[str]]] = {}
@@ -109,8 +109,8 @@ class StreamCandlePipeline:
         self._restart_quarantined_buckets = {
             key for key in self._restart_quarantined_buckets if key[0] not in removed_products
         }
-        self._restart_gap_windows = {
-            key: window for key, window in self._restart_gap_windows.items()
+        self._restart_gap_buckets = {
+            key: buckets for key, buckets in self._restart_gap_buckets.items()
             if key in self._requirements
         }
         return dict(self._requirements)
@@ -219,8 +219,11 @@ class StreamCandlePipeline:
             current_gaps = set(self.get_gap_requirements())
             warming = set(self.get_warming_requirements())
             exact_restart_gaps = {
-                key for key, window in self._restart_gap_windows.items()
-                if self.store.get_gap_bucket_window(*key) == window
+                key for key, restart_buckets in self._restart_gap_buckets.items()
+                if (
+                    (gap_buckets := self.store.get_gap_bucket_starts(*key)) is not None
+                    and gap_buckets.issubset(restart_buckets)
+                )
             }
             restart_recovery = exact_restart_gaps, bool(self._restart_quarantined_buckets)
             return current_gaps, warming, restart_recovery
@@ -485,9 +488,12 @@ class StreamCandlePipeline:
         *,
         observed_at: datetime,
         restart: bool = False,
+        planned_restart: bool = False,
     ) -> None:
         if observed_at.tzinfo is None or observed_at.utcoffset() is None:
             raise ValueError("stream observation timestamp must be timezone-aware")
+        if restart and planned_restart:
+            raise ValueError("stream observation cannot reset and extend restart state together")
         products = tuple(product_ids)
         bucket_start = int(observed_at.timestamp() // ONE_MINUTE_SECONDS) * ONE_MINUTE_SECONDS
         async with self._mutation_lock:
@@ -495,8 +501,15 @@ class StreamCandlePipeline:
             self._quarantined_buckets.update(buckets)
             if restart:
                 self._restart_quarantined_buckets.clear()
-                self._restart_gap_windows.clear()
+                self._restart_gap_buckets.clear()
                 self._restart_quarantined_buckets.update(buckets)
+            elif planned_restart:
+                restart_products = {
+                    product_id for product_id, _bucket_start in self._restart_quarantined_buckets
+                }
+                self._restart_quarantined_buckets.update(
+                    bucket for bucket in buckets if bucket[0] in restart_products
+                )
 
     async def quarantine_products(self, product_ids: Iterable[str], *, observed_at: datetime) -> int:
         products = tuple(product_ids)
@@ -521,10 +534,8 @@ class StreamCandlePipeline:
                     affected_start = (bucket_start // interval) * interval
                     self.store.mark_gap(product_id, timeframe, bucket_start=affected_start)
                     if restart_bucket:
-                        self._restart_gap_windows[(product_id, timeframe)] = (
-                            affected_start,
-                            affected_start + interval,
-                        )
+                        key = (product_id, timeframe)
+                        self._restart_gap_buckets.setdefault(key, set()).add(affected_start)
         self._quarantined_buckets = {
             key for key in self._quarantined_buckets
             if key[0] not in permitted or key[1] + deadline_offset > now.timestamp()
