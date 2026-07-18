@@ -176,6 +176,13 @@ class CandleStore:
             return None
         return min(required_starts)
 
+    def get_gap_bucket_starts(self, product_id: str, timeframe: str) -> frozenset[int] | None:
+        """Return the exact buckets needing proof, or None for no bounded gap."""
+        required_starts = self._forced_gaps.get((product_id, timeframe))
+        if not required_starts:
+            return None
+        return frozenset(required_starts)
+
     def get_gap_bucket_window(self, product_id: str, timeframe: str) -> tuple[int, int] | None:
         """Return the full bounded gap span, including the latest required bucket."""
         required_starts = self._forced_gaps.get((product_id, timeframe))

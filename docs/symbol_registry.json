@@ -1681,6 +1681,7 @@
         "_validated_time",
         "append",
         "get_gap_bucket_start",
+        "get_gap_bucket_starts",
         "get_gap_bucket_window",
         "get_health",
         "get_history",

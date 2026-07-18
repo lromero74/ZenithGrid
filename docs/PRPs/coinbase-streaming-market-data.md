@@ -328,6 +328,7 @@ when work is partial or a decision changes.
   - [x] Read GAP, WARMING, and exact restart-window state atomically during repair
   - [x] Discard repaired exempt clocks before live repair-SLA accounting
   - [x] Do not enqueue enclosing late-trade repair before that timeframe bucket closes
+  - [x] Extend exact restart quarantine through bounded initial shard subscription completion
   - [ ] Armed production restart challenge completes after readiness and a new live candle
   - [ ] Tagged production bounded shard reconnect and gap-repair exercise completes
   - [ ] Evidence-sufficient production shadow-ingestion acceptance run
@@ -1954,6 +1955,25 @@ open boundary, a closed three-minute control, and post-repair heartbeat publicat
 ceiling, selection cadence, account routing, strategy
 conditions, and execution ownership are unchanged. This finding invalidates no quantitative window because history
 was still WARMING, but it blocks restart/reconnect/acceptance credit until verified on the tagged correction.
+
+**v3.38.19 production startup-subscription finding (2026-07-18):** the tagged correction eliminated the impossible
+open 5m/15m/1h/4h/day repair gaps: the new startup cohort contained only `ONE_MINUTE` and its closed `THREE_MINUTE`
+rollup. The run then exposed a separate planned-boundary accounting defect. Checkpoint restore began in one partial
+minute, while the bounded multi-message subscription plan completed after the next minute started. Restore correctly
+classified the first minute as planned restart quarantine, but each shard's first completed subscription used the
+ordinary observation path and classified the second planned startup minute as a live gap. The exact cohort therefore
+fell from 520 to roughly half while degraded state remained near the original size, and 227 live repair-SLA breaches
+appeared despite zero reconnects, sequence gaps, parse failures, Coinbase 429s, or rate-limit events. v3.38.20 extends
+only an already-restored product's exact restart quarantine through its shard's first successfully completed
+subscription. An initial socket failure does not consume that one-time extension; every connection after the first
+successful subscription remains an ordinary reconnect, and a product first added later cannot enter restart state.
+Multiple planned minutes for one series retain exact bucket identity while repair still uses one bounded request
+window. A remaining nonempty subset stays restart-exempt after partial repair, while any interior or outside live gap
+immediately removes the exemption. Tests cover a crossed startup boundary, delayed initial connection, genuine
+reconnect exclusion, later-product isolation, non-contiguous retry gaps, partial repair, and invalid reset/extend flags.
+The REST budget, selection cadence, account routing, strategy conditions, and execution ownership remain
+unchanged. This grants no Phase 3 acceptance credit until the tagged correction crosses the five-minute boundary in
+production without false live breaches and the broader restart challenge later completes.
 
 ---
 

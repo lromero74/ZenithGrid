@@ -390,7 +390,9 @@ async def test_supervisor_restores_and_forwards_messages_to_single_candle_pipeli
 
     pipeline.restore.assert_awaited_once()
     assert pipeline.restore.await_args.args == (("BTC-USD",),)
-    pipeline.begin_observation.assert_awaited_once()
+    pipeline.begin_observation.assert_awaited_once_with(
+        ("BTC-USD",), observed_at=ANY, planned_restart=True,
+    )
     trades = pipeline.process_trades.await_args.args[0]
     assert trades[0].product_id == "BTC-USD"
     assert pipeline.process_trades.await_args.kwargs["product_ids"] == ("BTC-USD",)
@@ -2652,6 +2654,7 @@ async def test_shard_reconnects_with_bounded_backoff_after_connection_failure():
         delays.append(delay)
 
     acceptance = MagicMock()
+    pipeline = AsyncMock()
     supervisor = CoinbaseStreamSupervisor(
         StreamMarketDataConfig(enabled=True, subscribe_delay_seconds=0.125, reconnect_max_seconds=5),
         redis=AsyncMock(),
@@ -2660,6 +2663,7 @@ async def test_shard_reconnects_with_bounded_backoff_after_connection_failure():
         sleep=record_sleep,
         jitter=lambda _low, _high: 1.0,
         acceptance_tracker=acceptance,
+        candle_pipeline=pipeline,
     )
     acceptance.window_started_at = datetime(2026, 7, 13, tzinfo=timezone.utc)
     task = asyncio.create_task(supervisor._run_shard(0, ("BTC-USD",)))
@@ -2677,6 +2681,9 @@ async def test_shard_reconnects_with_bounded_backoff_after_connection_failure():
     assert max(delays) <= 5
     assert supervisor.health.snapshot()["reconnects"] == 1
     assert socket.closed is True
+    pipeline.begin_observation.assert_awaited_once_with(
+        ("BTC-USD",), observed_at=ANY, planned_restart=True,
+    )
 
 
 @pytest.mark.asyncio
@@ -2685,6 +2692,7 @@ async def test_reconnect_recovery_requires_prior_live_connection_in_same_generat
     second = BlockingSocket([(FIXTURE_DIR / "subscriptions.json").read_text()])
     contexts = iter([SocketContext(first), SocketContext(second)])
     acceptance = MagicMock()
+    pipeline = AsyncMock()
     acceptance.window_started_at = datetime(2026, 7, 13, tzinfo=timezone.utc)
     supervisor = CoinbaseStreamSupervisor(
         StreamMarketDataConfig(enabled=True, subscribe_delay_seconds=0.125),
@@ -2692,6 +2700,7 @@ async def test_reconnect_recovery_requires_prior_live_connection_in_same_generat
         connect=lambda _endpoint: next(contexts),
         sleep=AsyncMock(),
         acceptance_tracker=acceptance,
+        candle_pipeline=pipeline,
     )
     task = asyncio.create_task(supervisor._run_shard(0, ("BTC-USD",)))
     for _ in range(100):
@@ -2700,6 +2709,9 @@ async def test_reconnect_recovery_requires_prior_live_connection_in_same_generat
         await asyncio.sleep(0.01)
 
     assert supervisor._pending_reconnect_recoveries == {0}
+    assert pipeline.begin_observation.await_count == 2
+    assert pipeline.begin_observation.await_args_list[0].kwargs["planned_restart"] is True
+    assert pipeline.begin_observation.await_args_list[1].kwargs["planned_restart"] is False
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task

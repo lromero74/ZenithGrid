@@ -906,6 +906,7 @@ class CoinbaseStreamSupervisor:
             self._shard_products[shard_id].update(products)
         self.health.register_products(tuple(sorted(self._shard_products[shard_id])))
         reconnect_attempt = 0
+        initial_observation_pending = True
         while True:
             while not self._shard_products[shard_id]:
                 await self._shard_update_events[shard_id].wait()
@@ -928,8 +929,9 @@ class CoinbaseStreamSupervisor:
                         self.health.record_subscription_requested(shard_id, connected_products)
                         await self.candle_pipeline.begin_observation(
                             connected_products,
-                            observed_at=datetime.now(timezone.utc),
+                            observed_at=datetime.now(timezone.utc), planned_restart=initial_observation_pending,
                         )
+                        initial_observation_pending = False
                         self._active_websockets[shard_id] = websocket
                         self._socket_products[shard_id] = set(connected_products)
                     async for raw_message in websocket:
@@ -1007,7 +1009,6 @@ class CoinbaseStreamSupervisor:
                     raise
                 except Exception as exc:
                     logger.warning("Coinbase stream shard %s candle quarantine failed: %s", shard_id, exc)
-
             self.health.record_reconnect(shard_id)
             base_delay = min(2 ** min(reconnect_attempt, 10), self.config.reconnect_max_seconds)
             delay = min(base_delay * self.jitter(0.8, 1.2), self.config.reconnect_max_seconds)
