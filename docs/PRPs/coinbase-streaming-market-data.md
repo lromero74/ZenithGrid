@@ -335,6 +335,7 @@ when work is partial or a decision changes.
   - [x] Clear series repair backoff when an unchanged-content generation settles
   - [x] Apply Coinbase 429 feedback to the shared adaptive repair/parity ceiling
   - [x] Feed process-wide public Coinbase 429s into the shared adaptive stream ceiling
+  - [x] Bound each atomic repair batch to the current adaptive global/owner allowance
   - [ ] Armed production restart challenge completes after readiness and a new live candle
   - [ ] Tagged production bounded shard reconnect and gap-repair exercise completes
   - [ ] Evidence-sufficient production shadow-ingestion acceptance run
@@ -2107,6 +2108,20 @@ window contained exactly five requests, no later `429` had appeared, and executi
 aggregate public feedback, single physical-event accounting, adaptive pause/reduction, and bounded resumption on the
 tagged release. It does not grant Phase 3 acceptance: the restart cohort was still warming, parity remained at zero
 capacity behind repair, and the quantitative, restart-completion, and reconnect gates remained open.
+
+**Adaptive-batch repair-SLA finding and correction (2026-07-18):** the same v3.38.27 evidence generation exposed a
+second-order cadence defect after the process-wide feedback correctly reduced effective capacity to five requests per
+minute. Repair selection still admitted the configured maximum of fifteen physical pages into one atomic batch, then
+waited for permits across roughly three rolling windows before applying any completed histories. With no additional
+Coinbase rejection after `16:57:03Z`, six ordinary live series crossed the 300-second repair SLA: one- and three-minute
+AMP-USD, VIRTUAL-USD, and WLD-USD. This invalidates that acceptance generation even though the shared rolling ceiling
+itself remained intact. v3.38.28 snapshots the post-reallocation budget and limits each repair batch to the smaller of
+the current effective global ceiling and repair-owner allowance. Fair priority/warming cursors retain all deferred
+work; a history needing more pages than a temporary adaptive allowance is deferred rather than mislabeled as a
+permanent oversized error, while the configured fifteen-page hard maximum remains authoritative. Focused regressions
+and the complete 948-test market-stream suite prove the bounded selection and unchanged fair/pagination behavior. The
+fix raises no Coinbase ceiling, changes no strategy condition or account route, and grants no acceptance credit until
+a fresh tagged production generation proves live repair cadence and convergence.
 
 ---
 

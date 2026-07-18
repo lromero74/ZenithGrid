@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.38.28] - 2026-07-18
+
+### Fixed
+- **Adaptive stream throttling now preserves live gap-repair cadence.** Repair selects no more physical pages per batch than the shared budget can currently admit for its owner, so a five-request/minute throttle floor no longer creates a fifteen-page atomic batch that waits across three rolling windows before applying results. Temporarily larger histories remain fairly deferred rather than being treated as permanent errors; the configured 15-request maximum, Coinbase cooldown, multi-bot breadth, strategy conditions, and execution ownership remain unchanged.
+
 ## [v3.38.27] - 2026-07-18
 
 ### Fixed

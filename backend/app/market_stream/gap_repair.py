@@ -168,7 +168,15 @@ class BoundedCandleBackfill:
         gap_anchors: dict[tuple[str, str], int] | None = None,
         gap_windows: dict[tuple[str, str], tuple[int, int]] | None = None,
         priority_keys: set[tuple[str, str]] | None = None,
+        request_limit: int | None = None,
     ) -> RequirementBackfillResult:
+        selection_limit = self.max_requests_per_run if request_limit is None else request_limit
+        if (
+            not isinstance(selection_limit, int)
+            or isinstance(selection_limit, bool)
+            or not 1 <= selection_limit <= self.max_requests_per_run
+        ):
+            raise ValueError("temporary request limit must be between 1 and the per-run backfill budget")
         gap_anchors = gap_anchors or {}
         gap_windows = gap_windows or {}
         plans = tuple(
@@ -184,7 +192,9 @@ class BoundedCandleBackfill:
         )
         if not plans:
             return RequirementBackfillResult({}, (), {}, 0)
-        selected, deferred, errors = self._select_backfill_plans(plans, priority_keys or set())
+        selected, deferred, errors = self._select_backfill_plans(
+            plans, priority_keys or set(), request_limit=selection_limit,
+        )
         page_cache: dict[tuple[str, int, int, str], asyncio.Task[list[dict[str, Any]]]] = {}
 
         async def fetch_one(plan: _BackfillPlan):
@@ -218,15 +228,17 @@ class BoundedCandleBackfill:
         self,
         plans: tuple[_BackfillPlan, ...],
         priority_keys: set[tuple[str, str]],
+        *,
+        request_limit: int,
     ) -> tuple[list[_BackfillPlan], list[tuple[str, str]], dict[tuple[str, str], str]]:
         priority = tuple(plan for plan in plans if (plan.product_id, plan.timeframe) in priority_keys)
         regular = tuple(plan for plan in plans if (plan.product_id, plan.timeframe) not in priority_keys)
         selected, deferred, errors, used, self._priority_selection_cursor = self._select_plan_group(
             priority,
             cursor=self._priority_selection_cursor,
-            request_limit=self.max_requests_per_run,
+            request_limit=request_limit,
         )
-        remaining = self.max_requests_per_run - used
+        remaining = request_limit - used
         if remaining == 0:
             deferred.extend((plan.product_id, plan.timeframe) for plan in regular)
             return selected, deferred, errors
