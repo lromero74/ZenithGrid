@@ -2034,6 +2034,18 @@ sibling buckets, resolved generations, and removed configuration cannot contribu
 Coinbase request, changes no repair cadence or physical ceiling, and grants no production credit until tagged live
 evidence verifies the correction.
 
+**v3.38.22 initial production proof (2026-07-18):** tagged Lightsail production deployed healthy at 14:01 UTC in
+combined shadow mode with stream execution disabled. The planned startup cohort reached 266 degraded/exact-restart
+series, then drained through 206 -> 161 -> 131 -> 116 -> 86 -> 56 -> 41 -> 11 -> 0 while repaired-gap count rose
+101 -> 367. It fully cleared by 14:24 UTC with zero lifetime or active repair-SLA breaches, stable
+`window_reset_reason=restart_restored` / `window_reset_count=2`, 266/266 active subscription coverage, zero reconnects,
+sequence gaps, out-of-order messages, parse failures, health alerts, Coinbase 429s, or rate-limit events. The next ten
+post-startup minutes had no ordinary degraded series or new repair work, zero breaches, and history warm-up declined
+1,641 -> 1,557 without an evidence reset. This proves the tagged deployment, unchanged startup isolation, and no
+immediate transport/repair regression. It does not yet grant specific unchanged-content production credit because no
+natural three-match content-gap event occurred in the observation window; restart completion, bounded reconnect, and
+Phase 3 acceptance gates remain open.
+
 ---
 
 ## Rollout and Deployment
