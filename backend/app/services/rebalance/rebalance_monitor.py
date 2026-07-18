@@ -29,6 +29,7 @@ from app.precision import format_base_amount_for_api
 from app.services.realmoney_audit import set_subsystem
 from app.services.exchange_service import get_exchange_client_for_account
 from app.services.session_maker_mixin import SessionMakerMixin
+from app.trading_engine.fill_reconciler import reconcile_order_fill
 from app.trading_engine.sell_executor import SELL_BALANCE_HAIRCUT
 from app.services.rebalance.rebalance_planning import (
     EXCHANGE_MIN_USD, DEFAULT_MIN_TRADE_PCT, TARGET_CURRENCIES,
@@ -502,45 +503,11 @@ class RebalanceMonitor(SessionMakerMixin):
                 f"no BTC-USD price available for intermediary route"
             )
             return
-        btc_amount = round(usd_amount / btc_price, 8)
         if from_curr == "USD":
             # USD → BTC → USDC
             r1 = await client.buy_with_usd(usd_amount, "BTC-USD")
             self._log_trade_result(r1, {**trade, "to_currency": "BTC"}, account)
-            if not r1.get("success_response"):
-                return
-            try:
-                result = await client.create_market_order(
-                    product_id="BTC-USDC",
-                    side="SELL",
-                    size=f"{btc_amount:.8f}",
-                )
-            except Exception:
-                logger.error(
-                    "Rebalance: USD→USDC second leg (BTC→USDC sell) failed — "
-                    "portfolio left in intermediate state (BTC). "
-                    "Attempting rollback: selling BTC back to USD.",
-                    exc_info=True,
-                )
-                # Attempt rollback: sell the BTC back to USD
-                try:
-                    rollback = await client.sell_for_usd(btc_amount, "BTC-USD")
-                    self._log_trade_result(
-                        rollback,
-                        {**trade, "from_currency": "BTC", "to_currency": "USD"},
-                        account,
-                    )
-                    logger.warning(
-                        "Rebalance: USD→USDC rollback completed — "
-                        "BTC sold back to USD, portfolio restored"
-                    )
-                except Exception:
-                    logger.error(
-                        "Rebalance: USD→USDC rollback ALSO failed — "
-                        "portfolio stuck in BTC. Manual intervention required.",
-                        exc_info=True,
-                    )
-                return
+            first_product = "BTC-USD"
         else:
             # USDC → BTC → USD
             r1 = await client.create_market_order(
@@ -549,41 +516,104 @@ class RebalanceMonitor(SessionMakerMixin):
                 funds=f"{usd_amount:.2f}",
             )
             self._log_trade_result(r1, {**trade, "from_currency": "USDC", "to_currency": "BTC"}, account)
-            if not r1.get("success_response"):
+            first_product = "BTC-USDC"
+
+        first_order_id = r1.get("success_response", {}).get("order_id", "")
+        if not first_order_id:
+            return
+        first_fill = await reconcile_order_fill(
+            client,
+            first_order_id,
+            first_product,
+            round_base_to_precision=True,
+        )
+        if not first_fill.reconciled or first_fill.filled_size <= 0:
+            logger.error(
+                "Rebalance: %s→%s intermediary BTC fill could not be "
+                "reconciled; stopping before the second leg",
+                from_curr,
+                to_curr,
+            )
+            return
+        btc_amount = float(format_base_amount_for_api(
+            first_fill.filled_size * SELL_BALANCE_HAIRCUT,
+            "BTC",
+        ))
+        if btc_amount <= 0:
+            return
+
+        if from_curr == "USD":
+            try:
+                result = await client.create_market_order(
+                    product_id="BTC-USDC",
+                    side="SELL",
+                    size=f"{btc_amount:.8f}",
+                )
+            except Exception:
+                result = None
+                logger.exception("Rebalance: USD→USDC second leg raised")
+            if result and result.get("success_response", {}).get("order_id"):
+                self._log_trade_result(result, trade, account)
                 return
+            if result:
+                self._log_trade_result(result, trade, account)
+            logger.error(
+                "Rebalance: USD→USDC second leg failed; attempting to sell "
+                "the reconciled intermediary BTC back to USD"
+            )
+            try:
+                rollback = await client.sell_for_usd(btc_amount, "BTC-USD")
+                self._log_trade_result(
+                    rollback,
+                    {**trade, "from_currency": "BTC", "to_currency": "USD"},
+                    account,
+                )
+                if not rollback.get("success_response", {}).get("order_id"):
+                    logger.error(
+                        "Rebalance: USD→USDC rollback was rejected; intermediary "
+                        "BTC requires manual review"
+                    )
+            except Exception:
+                logger.exception(
+                    "Rebalance: USD→USDC rollback failed; intermediary BTC "
+                    "requires manual review"
+                )
+        else:
             try:
                 result = await client.sell_for_usd(btc_amount, "BTC-USD")
             except Exception:
-                logger.error(
-                    "Rebalance: USDC→USD second leg (BTC→USD sell) failed — "
-                    "portfolio left in intermediate state (BTC). "
-                    "Attempting rollback: buying USDC back with BTC.",
-                    exc_info=True,
-                )
-                # Attempt rollback: buy USDC back with the BTC
-                try:
-                    rollback = await client.create_market_order(
-                        product_id="BTC-USDC",
-                        side="BUY",
-                        funds=f"{usd_amount:.2f}",
-                    )
-                    self._log_trade_result(
-                        rollback,
-                        {**trade, "from_currency": "BTC", "to_currency": "USDC"},
-                        account,
-                    )
-                    logger.warning(
-                        "Rebalance: USDC→USD rollback completed — "
-                        "USDC bought back, portfolio restored"
-                    )
-                except Exception:
-                    logger.error(
-                        "Rebalance: USDC→USD rollback ALSO failed — "
-                        "portfolio stuck in BTC. Manual intervention required.",
-                        exc_info=True,
-                    )
+                result = None
+                logger.exception("Rebalance: USDC→USD second leg raised")
+            if result and result.get("success_response", {}).get("order_id"):
+                self._log_trade_result(result, trade, account)
                 return
-        self._log_trade_result(result, trade, account)
+            if result:
+                self._log_trade_result(result, trade, account)
+            logger.error(
+                "Rebalance: USDC→USD second leg failed; attempting to sell "
+                "the reconciled intermediary BTC back to USDC"
+            )
+            try:
+                rollback = await client.create_market_order(
+                    product_id="BTC-USDC",
+                    side="SELL",
+                    size=f"{btc_amount:.8f}",
+                )
+                self._log_trade_result(
+                    rollback,
+                    {**trade, "from_currency": "BTC", "to_currency": "USDC"},
+                    account,
+                )
+                if not rollback.get("success_response", {}).get("order_id"):
+                    logger.error(
+                        "Rebalance: USDC→USD rollback was rejected; intermediary "
+                        "BTC requires manual review"
+                    )
+            except Exception:
+                logger.exception(
+                    "Rebalance: USDC→USD rollback failed; intermediary BTC "
+                    "requires manual review"
+                )
 
     async def _execute_direct_trade(
         self, client, trade: dict, usd_amount: float, prices: dict,

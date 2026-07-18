@@ -1381,6 +1381,13 @@ class TestConvertCurrency:
         monitor = RebalanceMonitor()
         client = AsyncMock()
         client.buy_with_usd.return_value = {"success_response": {"order_id": "buy-btc-1"}}
+        client.get_order.return_value = {
+            "status": "FILLED",
+            "filled_size": "0.00097500",
+            "filled_value": "97.50",
+            "average_filled_price": "100000",
+            "total_fees": "1.50",
+        }
         client.create_market_order.return_value = {"success_response": {"order_id": "sell-btc-usdc-1"}}
 
         account = MagicMock()
@@ -1403,6 +1410,7 @@ class TestConvertCurrency:
         client.create_market_order.assert_called_once()
         call_kwargs = client.create_market_order.call_args
         assert call_kwargs[1]["product_id"] == "BTC-USDC" or call_kwargs[0][0] == "BTC-USDC"
+        assert call_kwargs.kwargs["size"] == "0.00097402"
         client.convert_currency.assert_not_called()
 
     @pytest.mark.asyncio
@@ -1413,6 +1421,13 @@ class TestConvertCurrency:
         monitor = RebalanceMonitor()
         client = AsyncMock()
         client.create_market_order.return_value = {"success_response": {"order_id": "buy-btc-usdc-1"}}
+        client.get_order.return_value = {
+            "status": "FILLED",
+            "filled_size": "0.00097000",
+            "filled_value": "48.50",
+            "average_filled_price": "50000",
+            "total_fees": "0.50",
+        }
         client.sell_for_usd.return_value = {"success_response": {"order_id": "sell-btc-1"}}
 
         account = MagicMock()
@@ -1435,7 +1450,179 @@ class TestConvertCurrency:
         assert call_kwargs[1]["product_id"] == "BTC-USDC" or call_kwargs[0][0] == "BTC-USDC"
         # Step 2: sell BTC for USD
         client.sell_for_usd.assert_called_once()
+        assert client.sell_for_usd.call_args.args[0] == pytest.approx(0.00096903)
         client.convert_currency.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_usdc_to_usd_returned_second_leg_failure_sells_btc_back_to_usdc(self):
+        """A non-raising Coinbase rejection must not strand intermediary BTC."""
+        from app.services.rebalance.rebalance_monitor import RebalanceMonitor
+
+        monitor = RebalanceMonitor()
+        client = AsyncMock()
+        client.create_market_order.side_effect = [
+            {"success_response": {"order_id": "buy-btc-usdc-1"}},
+            {"success_response": {"order_id": "rollback-btc-usdc-1"}},
+        ]
+        client.get_order.return_value = {
+            "status": "FILLED",
+            "filled_size": "0.00305158",
+            "filled_value": "195.706652229",
+            "average_filled_price": "64132.89",
+            "total_fees": "2.348479827",
+        }
+        client.sell_for_usd.return_value = {
+            "error_response": {"message": "Insufficient balance in source account"}
+        }
+        account = MagicMock(name="account")
+        account.name = "Test"
+        trade = {
+            "from_currency": "USDC",
+            "to_currency": "USD",
+            "usd_amount": 200.06,
+            "product_id": "USDC-USD",
+            "side": "SELL",
+        }
+
+        await monitor._execute_trade(
+            client, account, trade, {"BTC-USD": 64130.565},
+        )
+
+        assert client.create_market_order.await_count == 2
+        rollback = client.create_market_order.await_args_list[1]
+        assert rollback.kwargs["product_id"] == "BTC-USDC"
+        assert rollback.kwargs["side"] == "SELL"
+        assert rollback.kwargs["size"] == "0.00304852"
+        assert client.sell_for_usd.await_args.args[0] == pytest.approx(0.00304852)
+
+    @pytest.mark.asyncio
+    async def test_usd_to_usdc_returned_second_leg_failure_sells_btc_back_to_usd(self):
+        """The reverse route also recovers from a returned order rejection."""
+        from app.services.rebalance.rebalance_monitor import RebalanceMonitor
+
+        client = AsyncMock()
+        client.buy_with_usd.return_value = {
+            "success_response": {"order_id": "buy-btc-usd-1"}
+        }
+        client.get_order.return_value = {
+            "status": "FILLED",
+            "filled_size": "0.00195000",
+            "filled_value": "195.00",
+            "average_filled_price": "100000",
+            "total_fees": "3.00",
+        }
+        client.create_market_order.return_value = {
+            "error_response": {"message": "BTC-USDC temporarily unavailable"}
+        }
+        client.sell_for_usd.return_value = {
+            "success_response": {"order_id": "rollback-btc-usd-1"}
+        }
+        account = MagicMock()
+        account.name = "Test"
+        trade = {
+            "from_currency": "USD",
+            "to_currency": "USDC",
+            "usd_amount": 200.0,
+            "product_id": "USDC-USD",
+            "side": "BUY",
+        }
+
+        await RebalanceMonitor()._execute_trade(
+            client, account, trade, {"BTC-USD": 100000.0},
+        )
+
+        failed_second_leg = client.create_market_order.await_args
+        assert failed_second_leg.kwargs["side"] == "SELL"
+        assert failed_second_leg.kwargs["size"] == "0.00194805"
+        client.sell_for_usd.assert_awaited_once_with(
+            pytest.approx(0.00194805), "BTC-USD",
+        )
+
+    @pytest.mark.asyncio
+    async def test_intermediary_fill_and_orders_remain_on_exact_account_client(self):
+        """Same-user and different-user account clients must remain untouched."""
+        from app.services.rebalance.rebalance_monitor import RebalanceMonitor
+
+        target = MagicMock()
+        target.id = 101
+        target.user_id = 7
+        target.name = "Target"
+        target.rebalance_enabled = True
+        target.rebalance_target_usd_pct = 100.0
+        target.rebalance_target_btc_pct = 0.0
+        target.rebalance_target_eth_pct = 0.0
+        target.rebalance_target_usdc_pct = 0.0
+        target.rebalance_drift_threshold_pct = 2.0
+        target.rebalance_min_trade_pct = 2.0
+        target.min_balance_usd = 0.0
+        target.min_balance_btc = 0.0
+        target.min_balance_eth = 0.0
+        target.min_balance_usdc = 0.0
+        target.min_balance_usdt = 0.0
+        target.dust_sweep_enabled = False
+
+        same_user_foreign = MagicMock(id=102, user_id=7)
+        different_user_foreign = MagicMock(id=201, user_id=8)
+        target_client = AsyncMock()
+        target_client.get_usd_balance.return_value = 0.0
+        target_client.get_btc_balance.return_value = 0.0
+        target_client.get_eth_balance.return_value = 0.0
+        target_client.get_usdc_balance.return_value = 200.0
+        target_client.get_current_price.side_effect = lambda product: {
+            "BTC-USD": 50_000.0,
+            "ETH-USD": 2_000.0,
+            "USDC-USD": 1.0,
+        }[product]
+        target_client.create_market_order.return_value = {
+            "success_response": {"order_id": "target-first-leg"}
+        }
+        target_client.get_order.return_value = {
+            "status": "FILLED",
+            "filled_size": "0.00390000",
+            "filled_value": "195.00",
+            "average_filled_price": "50000",
+            "total_fees": "3.00",
+        }
+        target_client.sell_for_usd.return_value = {
+            "success_response": {"order_id": "target-second-leg"}
+        }
+        same_user_client = AsyncMock()
+        different_user_client = AsyncMock()
+        clients = {
+            target.id: target_client,
+            same_user_foreign.id: same_user_client,
+            different_user_foreign.id: different_user_client,
+        }
+
+        async def exact_account_client(_db, account_id, **_kwargs):
+            return clients[account_id]
+
+        positions = MagicMock()
+        positions.scalars.return_value.all.return_value = []
+        db = AsyncMock()
+        db.execute.return_value = positions
+
+        with (
+            patch(
+                "app.services.rebalance.rebalance_monitor.get_exchange_client_for_account",
+                side_effect=exact_account_client,
+            ) as get_client,
+            patch(
+                "app.services.rebalance.rebalance_monitor.get_min_usd_by_currency",
+                return_value={"USD": 1.0, "BTC": 1.0, "ETH": 1.0, "USDC": 1.0},
+            ),
+            patch(
+                "app.services.order_validation.validate_order_size",
+                return_value=(True, None),
+            ),
+        ):
+            await RebalanceMonitor()._process_account(target, db)
+
+        assert get_client.await_args.args[1] == target.id
+        target_client.get_order.assert_awaited_once_with("target-first-leg")
+        target_client.sell_for_usd.assert_awaited_once()
+        assert same_user_client.mock_calls == []
+        assert different_user_client.mock_calls == []
 
     @pytest.mark.asyncio
     async def test_usd_to_usdc_first_leg_failure_aborts(self):
