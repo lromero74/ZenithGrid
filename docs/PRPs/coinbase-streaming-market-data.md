@@ -314,6 +314,8 @@ when work is partial or a decision changes.
   - [x] Adaptive shared repair/parity REST allocation without increasing the global cap
   - [x] Restart recovery proof survives same-cohort warm-up without reusing quantitative evidence
   - [x] Restart restore window accommodates fenced production startup without weakening live continuity
+  - [x] Tagged same-cohort production restart arms the schema-v4 recovery challenge
+  - [ ] Armed production restart challenge completes after readiness and a new live candle
   - [ ] Evidence-sufficient production shadow-ingestion acceptance run
 - [x] Phase 4 - Bot subscription index and shadow evaluator
   - [x] Immutable account-scoped startup subscription index and supervisor retention
@@ -1736,6 +1738,17 @@ restart restore accepts only an exact-cohort snapshot no more than 120 seconds o
 still reset every recovery proof after a gap over 30 seconds. Every restore continues to discard quantitative
 evidence, and future or older snapshots fail closed. This failed exercise grants no recovery or acceptance credit;
 repeat it only after the corrective tagged release publishes a fresh snapshot.
+
+**v3.38.7 production restart evidence (2026-07-17):** the corrective deployment restored the exact
+2,077-series schema-v4 cohort within the 120-second bound and armed `restart_recovery_pending=true` while
+discarding all quantitative evidence. A separate same-tag restart then began from a 0.686-second-old checkpoint
+and returned healthy without a systemd retry. Its fresh acceptance snapshot retained the armed challenge through
+initial warm-up with `restart_recovery_count=0`, `expected_closes=0`, and `emitted_closes=0`; 1,760 series were
+still warming. Transport remained 304/304 across six connected shards with zero reconnects, sequence gaps, parse
+failures, Coinbase throttling, leader loss, or startup errors. This proves exact-cohort challenge arming and clean
+evidence reset on the real fenced restart path. It does not yet prove recovery completion: keep the production
+checklist item open until `warming_series_count=0`, the ready transition occurs, and the first newly streamed
+trade-bearing candle sets `restart_recovery_count>=1` and `restart_recovery_pending=false`.
 
 ---
 
