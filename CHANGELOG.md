@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.38.19] - 2026-07-18
+
+### Fixed
+- **Late trades no longer create impossible gaps for candles that are still open.** A correction to a closed one-minute candle now propagates repair state only to enclosing timeframe buckets whose own publication deadline has passed. Still-open 3m/5m/15m/1h/4h/day buckets remain unpublished and will use the corrected source history when they close, avoiding unnecessary Coinbase repair requests without weakening fail-closed handling for already-published candles.
+
 ## [v3.38.18] - 2026-07-17
 
 ### Fixed

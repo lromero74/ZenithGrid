@@ -509,11 +509,14 @@ def test_long_synthetic_timeframe_uses_hierarchical_bounded_sources():
 
 
 @pytest.mark.asyncio
-async def test_late_published_trade_forces_required_series_into_repair():
+async def test_late_trade_does_not_gap_an_enclosing_bucket_that_is_still_open():
     pipeline = StreamCandlePipeline(redis=AsyncMock(), checkpoint_store=AsyncMock())
     pipeline.configure_requirements({
-        ("BTC-USD", "ONE_MINUTE"): 1,
-        ("BTC-USD", "THREE_MINUTE"): 1,
+        ("BTC-USD", timeframe): 1
+        for timeframe in (
+            "ONE_MINUTE", "THREE_MINUTE", "FIVE_MINUTE", "FIFTEEN_MINUTE",
+            "ONE_HOUR", "FOUR_HOUR", "ONE_DAY",
+        )
     })
     await pipeline.process_trades(
         (_trade("original", 1),), received_at=BASE_TIME + timedelta(seconds=1), product_ids=("BTC-USD",),
@@ -527,10 +530,80 @@ async def test_late_published_trade_forces_required_series_into_repair():
     )
 
     assert pipeline.repair_event_count == 1
-    assert pipeline.get_repair_requirements(now=BASE_TIME + timedelta(seconds=63)) == {
+    assert pipeline.get_gap_requirements() == {("BTC-USD", "ONE_MINUTE"): 1440}
+
+
+@pytest.mark.asyncio
+async def test_late_trade_gaps_an_enclosing_bucket_after_it_has_closed():
+    pipeline = StreamCandlePipeline(redis=AsyncMock(), checkpoint_store=AsyncMock())
+    pipeline.configure_requirements({
+        ("BTC-USD", "ONE_MINUTE"): 3,
+        ("BTC-USD", "THREE_MINUTE"): 1,
+    })
+    for minute in range(3):
+        await pipeline.process_trades(
+            (_trade(f"original-{minute}", (minute * 60) + 1),),
+            received_at=BASE_TIME + timedelta(seconds=(minute * 60) + 6),
+            product_ids=("BTC-USD",),
+        )
+    await pipeline.process_trades(
+        (), received_at=BASE_TIME + timedelta(seconds=182), product_ids=("BTC-USD",),
+    )
+
+    await pipeline.process_trades(
+        (_trade("late", 30),), received_at=BASE_TIME + timedelta(seconds=183), product_ids=("BTC-USD",),
+    )
+
+    assert pipeline.get_gap_requirements() == {
         ("BTC-USD", "ONE_MINUTE"): 3,
         ("BTC-USD", "THREE_MINUTE"): 1,
     }
+
+
+@pytest.mark.asyncio
+async def test_open_enclosing_bucket_publishes_after_late_source_repairs():
+    pipeline = StreamCandlePipeline(redis=AsyncMock(), checkpoint_store=AsyncMock())
+    requirements = {
+        ("BTC-USD", "ONE_MINUTE"): 3,
+        ("BTC-USD", "THREE_MINUTE"): 1,
+    }
+    pipeline.configure_requirements(requirements)
+    for minute in range(3):
+        await pipeline.process_trades(
+            (_trade(f"original-{minute}", (minute * 60) + 1),),
+            received_at=BASE_TIME + timedelta(seconds=(minute * 60) + 6),
+            product_ids=("BTC-USD",),
+        )
+        await pipeline.process_trades(
+            (), received_at=BASE_TIME + timedelta(seconds=((minute + 1) * 60) + 2),
+            product_ids=("BTC-USD",),
+        )
+        if minute == 0:
+            await pipeline.process_trades(
+                (_trade("late", 30),),
+                received_at=BASE_TIME + timedelta(seconds=63),
+                product_ids=("BTC-USD",),
+            )
+
+    original = pipeline.store.get_history("BTC-USD", "ONE_MINUTE")[0]
+    corrected = ClosedCandle(
+        product_id=original.product_id, timeframe=original.timeframe, start=original.start,
+        open=original.open, high=original.high, low=original.low, close=original.close,
+        volume=original.volume + 1, trade_count=original.trade_count,
+    )
+    await pipeline.apply_backfill(
+        {("BTC-USD", "ONE_MINUTE"): (corrected,)},
+        recorded_at=BASE_TIME + timedelta(seconds=183),
+        repair_fences=pipeline.get_repair_fences(requirements),
+    )
+    published = await pipeline.process_trades(
+        (), received_at=BASE_TIME + timedelta(seconds=184), product_ids=("BTC-USD",),
+    )
+
+    assert pipeline.get_gap_requirements() == {}
+    assert [(candle.timeframe, candle.start) for candle in published] == [
+        ("THREE_MINUTE", int(BASE_TIME.timestamp())),
+    ]
 
 
 @pytest.mark.asyncio
