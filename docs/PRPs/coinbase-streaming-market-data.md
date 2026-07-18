@@ -323,6 +323,7 @@ when work is partial or a decision changes.
   - [x] Use one-page leading context for authoritative thin-market exact-gap proof
   - [x] Share aligned multi-timeframe exact-gap proof by unique physical page
   - [x] Prove all bounded same-series gap buckets covered by one validated page
+  - [x] Measure repair cadence from iteration start under the unchanged rolling REST cap
   - [ ] Armed production restart challenge completes after readiness and a new live candle
   - [ ] Tagged production bounded shard reconnect and gap-repair exercise completes
   - [ ] Evidence-sufficient production shadow-ingestion acceptance run
@@ -1851,6 +1852,18 @@ synthetic, so a fill can neither overwrite nor prove a content-change gap; direc
 cover the absent required bucket plus later real bucket case. Both initial startup repair and periodic repair use the
 same authoritative window path. This correction grants no Phase 3 acceptance credit until verified on tagged
 production.
+
+**v3.38.14 production fixed-cadence finding (2026-07-17):** the tagged restart produced 610 degraded series,
+materially below v3.38.13's 912-series two-boundary cohort. Each useful repair slice fully removed 15 series
+(610 to 595 to 580 to 565, then 550), confirming that bounded span proof no longer replays a selected series'
+oldest startup bucket. At 417 seconds, 565 series had recorded an SLA breach and 550 remained active. The service
+stayed healthy on the tagged version with zero Coinbase 429s, rate-limit events, reconnects, fatal errors, or
+tracebacks. Batch log timestamps also showed a separate utilization loss: useful iterations began 75-79 seconds
+apart because 15-19 seconds of request work was followed by the full configured 60-second sleep. v3.38.15 measures
+the interval from iteration start and sleeps only the remainder, floored at zero for an overrun. The unchanged shared
+StreamRestRequestBudget remains authoritative for the rolling 15-request global ceiling, minimum request spacing,
+and dynamic repair/parity allocation, so this recovers idle cadence without increasing Coinbase pressure. This
+correction grants no Phase 3 acceptance credit until verified on tagged production.
 
 ---
 

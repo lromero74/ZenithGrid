@@ -5,6 +5,7 @@ import inspect
 import json
 import logging
 import random
+import time
 from collections.abc import Awaitable, Callable, Iterable
 from datetime import datetime, timezone
 from typing import Any
@@ -63,6 +64,7 @@ class CoinbaseStreamSupervisor:
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
         wait_for: Callable[..., Awaitable[Any]] = asyncio.wait_for,
         jitter: Callable[[float, float], float] = random.uniform,
+        monotonic: Callable[[], float] = time.monotonic,
         candle_pipeline: StreamCandlePipeline | None = None,
         requirement_loader: StreamRequirementLoader | None = None,
         backfill: BoundedCandleBackfill | None = None,
@@ -78,10 +80,7 @@ class CoinbaseStreamSupervisor:
             raise ValueError("stream requirement loader and backfill coordinator must be configured together")
         if config.shadow_evaluation_enabled != (shadow_evaluation_factory is not None):
             raise ValueError("stream shadow evaluation flag and coordinator factory must match")
-        execution_components_ready = (
-            execution_evaluation_factory is not None
-            and route_ownership_controller is not None
-        )
+        execution_components_ready = execution_evaluation_factory is not None and route_ownership_controller is not None
         if config.execution_enabled != execution_components_ready:
             raise ValueError("stream execution flag, coordinator, and ownership controller must match")
         self.config = config
@@ -90,7 +89,7 @@ class CoinbaseStreamSupervisor:
         self.connect = connect
         self.sleep = sleep
         self.wait_for = wait_for
-        self.jitter = jitter
+        self.jitter, self.monotonic = jitter, monotonic
         self.candle_pipeline = candle_pipeline or StreamCandlePipeline(
             redis=redis,
             allowed_lateness_seconds=config.allowed_lateness_seconds,
@@ -338,6 +337,7 @@ class CoinbaseStreamSupervisor:
 
     async def _repair_candles(self) -> None:
         while True:
+            iteration_started_at = self.monotonic()
             checked_at = datetime.now(timezone.utc)
             pending = {}
             try:
@@ -382,7 +382,8 @@ class CoinbaseStreamSupervisor:
             except Exception as exc:
                 self._update_repair_backoff(set(pending), pending, checked_at=checked_at)
                 logger.warning("Streaming candle repair iteration failed: %s", exc)
-            await self.sleep(self.config.repair_interval_seconds)
+            elapsed = max(0.0, self.monotonic() - iteration_started_at)
+            await self.sleep(max(0.0, self.config.repair_interval_seconds - elapsed))
 
     def _rebalance_rest_budget(self, *, at: datetime | None = None) -> None:
         if self.rest_budget is None:
