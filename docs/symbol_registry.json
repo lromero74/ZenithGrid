@@ -2119,6 +2119,7 @@
       "StreamRestRequestBudget": [
         "__init__",
         "reserve_request",
+        "set_owner_limits",
         "snapshot"
       ]
     },
@@ -2313,6 +2314,7 @@
         "_observe_task",
         "_publish_health",
         "_publish_parity",
+        "_rebalance_rest_budget",
         "_reconcile_pending_product_statuses",
         "_reconcile_product_universe",
         "_reconcile_subscriptions",

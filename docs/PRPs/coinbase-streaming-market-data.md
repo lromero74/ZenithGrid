@@ -311,6 +311,7 @@ when work is partial or a decision changes.
   - [x] Causal hierarchical rollups and restart-stable synthetic provenance
   - [x] Independent parity-comparison and candle-progress freshness gates
   - [x] Evidence-volume, product-breadth, exact-cohort, and recovery acceptance gates
+  - [x] Adaptive shared repair/parity REST allocation without increasing the global cap
   - [ ] Evidence-sufficient production shadow-ingestion acceptance run
 - [x] Phase 4 - Bot subscription index and shadow evaluator
   - [x] Immutable account-scoped startup subscription index and supervisor retention
@@ -1681,6 +1682,22 @@ unexpected untracked path, abort when checkout inspection fails, and allow only 
 active `dist` symlink, and previous-release pointer. Focused tests cover both
 activation and rollback checks; no
 stream flag or ownership state was changed in production.
+
+**v3.38.4 shadow resource observation and adaptive-budget follow-up (2026-07-17):** a fresh
+15-minute production sample passed every configured resource ceiling with 30/30 samples:
+62.881499% peak process CPU, 1,129,332,736 peak process RSS bytes, 3,609,217 peak Redis stream
+bytes, 132,288 peak WebSocket bytes/second, 0.3021-second maximum public API latency, and zero
+process restarts, leader-lease failures, or OOM events. All 304 intended products remained subscribed
+across six healthy shards with no reconnect, sequence-gap, or parse failures. Required one-minute
+history was ready, while 813 higher-timeframe requirements were still warming and therefore correctly
+prevented acceptance and parity evidence from starting. The fixed 10/10 repair/parity owner split was
+wasting the parity half because parity evidence is intentionally inadmissible and reset during warm-up.
+The v3.38.5 implementation tightens the process-wide ceiling to at most 20 REST requests in any rolling
+60 seconds with one-second minimum spacing, assigns all capacity to repair while any requirement is warming,
+splits it after readiness when an eligible repair remains, and assigns it to parity when repair is idle or in
+backoff. Tests prove reassignment does not reset consumed global capacity, cannot burst across a fixed-minute
+boundary, and is recomputed consistently by repair and parity. This accelerates convergence without claiming any still-open acceptance,
+paper-canary, real-canary, or rollback-rehearsal gate.
 
 ---
 
