@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.38.8] - 2026-07-17
+
+### Added
+- **Operators can now exercise one streaming shard's reconnect and repair path without enabling trading.** The root-only command requires a clean exact-tag production checkout, a root-owned short-lived authority file, one active trader, complete schema-v4 shadow readiness, full subscription coverage, no existing repair or restart challenge, a safe candle boundary, an explicit shard, and confirmation. It closes only that shard's socket with a bounded handshake, persists a ten-minute Redis cooldown across trader restarts, and passes only after the selected shard's exact reconnect recovery plus gap-repair counters advance within the bounded timeout. Completion is monotonic and retried after transient Redis publication failures, including reconnects that finish before the initial acknowledgement is polled.
+
+### Fixed
+- **Streaming candle repair now accounts for every physical Coinbase request.** Repair and parity requests no longer retry underneath the shared permit coordinator, the rolling ceiling is reduced from 20 to 15 requests per minute for headroom, and an eligible explicit transport gap temporarily receives the full bounded allowance without starving parity while repair is backed off. Ordinary non-stream public market-data calls retain their existing single retry.
+
 ## [v3.38.7] - 2026-07-17
 
 ### Fixed

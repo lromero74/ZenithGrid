@@ -2077,6 +2077,19 @@
     },
     "functions": []
   },
+  "backend/app/market_stream/recovery_exercise.py": {
+    "classes": {},
+    "functions": [
+      "_command_payload",
+      "is_safe_recovery_exercise_time",
+      "parse_recovery_exercise_command",
+      "recovery_exercise_authority_matches",
+      "recovery_exercise_result_key",
+      "recovery_exercise_telemetry_rejection_reason",
+      "remove_recovery_exercise_authority",
+      "write_recovery_exercise_authority"
+    ]
+  },
   "backend/app/market_stream/requirements.py": {
     "classes": {
       "StreamRequirementLoader": [
@@ -2309,16 +2322,21 @@
         "__init__",
         "_apply_product_statuses",
         "_capture_shadow_closes",
+        "_handle_recovery_exercise_message",
         "_listen_for_subscription_invalidations",
         "_log_repair_result",
         "_observe_task",
         "_publish_health",
         "_publish_parity",
+        "_publish_pending_recovery_exercise_completion",
+        "_publish_recovery_exercise_result",
         "_rebalance_rest_budget",
         "_reconcile_pending_product_statuses",
         "_reconcile_product_universe",
         "_reconcile_subscriptions",
         "_record_recovered_reconnects",
+        "_recovery_exercise_rejection_reason",
+        "_reject_recovery_exercise",
         "_repair_candles",
         "_run",
         "_run_guarded",

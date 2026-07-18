@@ -314,6 +314,11 @@ when work is partial or a decision changes.
   - [x] Adaptive shared repair/parity REST allocation without increasing the global cap
   - [x] Restart recovery proof survives same-cohort warm-up without reusing quantitative evidence
   - [x] Restart restore window accommodates fenced production startup without weakening live continuity
+  - [x] Tagged same-cohort production restart arms the schema-v4 recovery challenge
+  - [x] Operator-safe single-shard recovery exercise command and fail-closed production wrapper
+  - [x] Physical REST retry accounting and 15-request/minute headroom after live Coinbase throttling
+  - [ ] Armed production restart challenge completes after readiness and a new live candle
+  - [ ] Tagged production bounded shard reconnect and gap-repair exercise completes
   - [ ] Evidence-sufficient production shadow-ingestion acceptance run
 - [x] Phase 4 - Bot subscription index and shadow evaluator
   - [x] Immutable account-scoped startup subscription index and supervisor retention
@@ -1736,6 +1741,34 @@ restart restore accepts only an exact-cohort snapshot no more than 120 seconds o
 still reset every recovery proof after a gap over 30 seconds. Every restore continues to discard quantitative
 evidence, and future or older snapshots fail closed. This failed exercise grants no recovery or acceptance credit;
 repeat it only after the corrective tagged release publishes a fresh snapshot.
+
+**v3.38.7 production restart evidence (2026-07-17):** the corrective deployment restored the exact
+2,077-series schema-v4 cohort within the 120-second bound and armed `restart_recovery_pending=true` while
+discarding all quantitative evidence. A separate same-tag restart then began from a 0.686-second-old checkpoint
+and returned healthy without a systemd retry. Its fresh acceptance snapshot retained the armed challenge through
+initial warm-up with `restart_recovery_count=0`, `expected_closes=0`, and `emitted_closes=0`; 1,760 series were
+still warming. Transport remained 304/304 across six connected shards with zero reconnects, sequence gaps, parse
+failures, Coinbase throttling, leader loss, or startup errors. This proves exact-cohort challenge arming and clean
+evidence reset on the real fenced restart path. It does not yet prove recovery completion: keep the production
+checklist item open until `warming_series_count=0`, the ready transition occurs, and the first newly streamed
+trade-bearing candle sets `restart_recovery_count>=1` and `restart_recovery_pending=false`.
+
+**v3.38.7 natural reconnect and throttle finding (2026-07-17):** before the armed challenge reached
+readiness, shard 2 reconnected naturally and 497 series became degraded. Repair exceeded its SLA and invalidated
+the current acceptance window. Two consecutive Coinbase 429 log entries exposed a physical-request accounting
+loophole: one coordinator-permitted public candle call could retry beneath the permit layer, so the configured
+logical ceiling was not a strict physical ceiling. v3.38.8 disables hidden retries for stream repair and parity,
+reduces the process-wide rolling allowance from 20 to 15 physical requests per minute for 25% headroom, and gives
+eligible explicit transport gaps the full allowance while repair can proceed, while backed-off gaps leave parity
+capacity available. Normal non-stream callers retain their existing
+single retry. It also adds a fail-closed, root-only exact-tag command that may close one selected shadow shard only
+after a root-owned short-lived authority file, complete schema-v4 readiness, full coverage, no active gap or restart
+challenge, one unambiguous trader subscriber, and a safe configured timeframe boundary. A Redis NX cooldown survives
+trader restart, socket close is time-bounded, and success requires the selected shard's exact reconnect recovery plus
+repaired-gap counters to advance within the bounded timeout. Accepted/completed state is monotonic when recovery
+overtakes the close acknowledgement, and completion publication remains pending for retry after transient Redis
+failure. The natural reconnect earns no restart or acceptance
+credit, and the new operator exercise remains unchecked until it passes on tagged production.
 
 ---
 
