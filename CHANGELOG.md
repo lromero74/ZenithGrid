@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.38.29] - 2026-07-18
+
+### Fixed
+- **A new live candle gap no longer inherits an old restart-recovery clock.** If a product/timeframe remains in planned restart quarantine past the five-minute live repair SLA and then acquires an additional unplanned gap while other histories are still warming, the new live repair generation now starts its own SLA clock instead of failing immediately with the exempt restart gap's age. Genuine live gaps still fail closed after 300 seconds; Coinbase request ceilings, multi-bot routing, strategy conditions, and execution ownership remain unchanged.
+
 ## [v3.38.28] - 2026-07-18
 
 ### Fixed
