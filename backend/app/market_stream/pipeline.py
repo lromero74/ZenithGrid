@@ -290,7 +290,7 @@ class StreamCandlePipeline:
         recorded_at: datetime,
         repair_fences: dict[tuple[str, str], int | None],
         repair_windows: dict[tuple[str, str], tuple[int, int]] | None = None,
-    ) -> None:
+    ) -> dict[tuple[str, str], int]:
         checkpoint_candles = []
         repair_windows = repair_windows or {}
         async with self._mutation_lock:
@@ -318,7 +318,9 @@ class StreamCandlePipeline:
                 if key in completed or key not in self._requirements:
                     continue
                 self.store.record_repair_window(*key, repaired_window)
+            degraded_after_apply = self.get_repair_requirements(now=recorded_at)
         await asyncio.gather(*(self._save_checkpoint(candle) for candle in checkpoint_candles))
+        return degraded_after_apply
 
     async def restore(self, product_ids: Iterable[str], *, started_at: datetime) -> int:
         if started_at.tzinfo is None or started_at.utcoffset() is None:

@@ -2329,7 +2329,7 @@ async def test_degraded_completed_repair_uses_backoff_instead_of_refetching_each
     pipeline.get_repair_requirements.return_value = requirement
     pipeline.get_repair_fences.return_value = {("THIN-USD", "ONE_MINUTE"): None}
     pipeline.get_repair_gap_windows.return_value = {}
-    pipeline.apply_backfill = AsyncMock()
+    pipeline.apply_backfill = AsyncMock(return_value=requirement)
     backfill = AsyncMock()
     backfill.backfill_requirements.return_value = RequirementBackfillResult(
         completed={("THIN-USD", "ONE_MINUTE"): (MagicMock(),)},
@@ -2494,6 +2494,71 @@ async def test_periodic_repair_retains_unchanged_late_trade_gap_with_backoff():
 
 
 @pytest.mark.asyncio
+async def test_settled_repair_does_not_backoff_gap_created_during_checkpoint_save():
+    key = ("BTC-USD", "ONE_MINUTE")
+    candle = ClosedCandle(
+        product_id=key[0],
+        timeframe=key[1],
+        start=60,
+        open=Decimal("100"),
+        high=Decimal("101"),
+        low=Decimal("99"),
+        close=Decimal("100.5"),
+        volume=Decimal("2.5"),
+        trade_count=1,
+    )
+    pipeline = StreamCandlePipeline(redis=AsyncMock())
+    pipeline.configure_requirements({key: 1})
+    pipeline.store.append(candle)
+    pipeline.store.mark_gap(*key, bucket_start=60, require_change=True)
+    for _ in range(2):
+        pipeline.store.replace_history(
+            (candle,),
+            recorded_at=datetime.fromtimestamp(120, tz=timezone.utc),
+            repaired_starts={60},
+            repaired_window=(60, 120),
+        )
+
+    checkpoint_started = asyncio.Event()
+    checkpoint_release = asyncio.Event()
+
+    async def blocking_checkpoint(_candle):
+        checkpoint_started.set()
+        await checkpoint_release.wait()
+
+    pipeline._save_checkpoint = blocking_checkpoint
+    fetch = AsyncMock(return_value=[{
+        "start": "60",
+        "open": "100",
+        "high": "101",
+        "low": "99",
+        "close": "100.5",
+        "volume": "2.5",
+    }])
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True),
+        redis=AsyncMock(),
+        candle_pipeline=pipeline,
+        requirement_loader=AsyncMock(),
+        backfill=BoundedCandleBackfill(fetch_candles=fetch, max_requests_per_run=1),
+        sleep=AsyncMock(side_effect=asyncio.CancelledError),
+    )
+    supervisor._repair_failures[key] = 2
+
+    repair_task = asyncio.create_task(supervisor._repair_candles())
+    await checkpoint_started.wait()
+    await pipeline.mark_products_gap({key[0]})
+    checkpoint_release.set()
+
+    with pytest.raises(asyncio.CancelledError):
+        await repair_task
+
+    assert pipeline.get_gap_requirements() == {key: 1}
+    assert key not in supervisor._repair_failures
+    assert key not in supervisor._repair_not_before
+
+
+@pytest.mark.asyncio
 async def test_periodic_span_repair_does_not_replace_late_trade_baseline_with_synthetic_fill():
     key = ("BTC-USD", "ONE_MINUTE")
     baseline = ClosedCandle(
@@ -2548,7 +2613,7 @@ async def test_periodic_span_repair_does_not_replace_late_trade_baseline_with_sy
     assert pipeline.get_gap_requirements() == {key: 2}
 
 
-def test_successful_unchanged_repair_backs_off_until_history_advances():
+def test_settled_unchanged_repair_clears_backoff_for_new_gap_generation():
     key = ("THIN-USD", "ONE_MINUTE")
     supervisor = CoinbaseStreamSupervisor(
         StreamMarketDataConfig(enabled=True, repair_interval_seconds=60),
@@ -2560,11 +2625,8 @@ def test_successful_unchanged_repair_backs_off_until_history_advances():
     checked_at = MagicMock()
     checked_at.timestamp.return_value = 1_000
 
-    supervisor._update_repair_backoff({key}, {}, checked_at=checked_at, unchanged={key})
-
-    assert supervisor._repair_failures[key] == 1
-    assert supervisor._repair_not_before[key] == 1_060
-
+    supervisor._repair_failures[key] = 2
+    supervisor._repair_not_before[key] = 900
     supervisor._update_repair_backoff({key}, {}, checked_at=checked_at)
 
     assert key not in supervisor._repair_failures
