@@ -329,6 +329,7 @@ when work is partial or a decision changes.
   - [x] Discard repaired exempt clocks before live repair-SLA accounting
   - [x] Do not enqueue enclosing late-trade repair before that timeframe bucket closes
   - [x] Extend exact restart quarantine through bounded initial shard subscription completion
+  - [x] Tagged crossed-boundary startup retains exact cohort through the live repair SLA
   - [ ] Armed production restart challenge completes after readiness and a new live candle
   - [ ] Tagged production bounded shard reconnect and gap-repair exercise completes
   - [ ] Evidence-sufficient production shadow-ingestion acceptance run
@@ -1974,6 +1975,20 @@ reconnect exclusion, later-product isolation, non-contiguous retry gaps, partial
 The REST budget, selection cadence, account routing, strategy conditions, and execution ownership remain
 unchanged. This grants no Phase 3 acceptance credit until the tagged correction crosses the five-minute boundary in
 production without false live breaches and the broader restart challenge later completes.
+
+**v3.38.20 production crossed-boundary proof (2026-07-18):** the tagged Lightsail service was restarted with
+checkpoint restore beginning at 10:16:52 UTC and the initial shard subscription completing after the minute boundary.
+Once both planned buckets expired, current GAP state and the exact restart cohort closed at the same 520 series:
+260 `ONE_MINUTE` and 260 `THREE_MINUTE`. This directly reproduces the v3.38.19 startup shape that previously caused
+the exact cohort to fall to roughly half while live GAP state remained near 520. On v3.38.20 the two counts remained
+equal and shrank together across production samples: 520 -> 490 -> 460 -> 430 -> 400 -> 370. At more than five
+minutes after capture, repaired-gap count had reached 2,043 while lifetime and active repair-SLA breach counts both
+remained zero. The same run processed 43,986 WebSocket messages with 260/260 intended products active, 100% request
+and socket coverage, and zero reconnects, sequence gaps, out-of-order messages, parse failures, shadow-evaluation
+failures, Coinbase 429s, or rate-limit events. The service remained active on exact tag v3.38.20 with `NRestarts=0`
+(no unexpected restart). This closes the crossed-boundary startup-accounting correction only. Restart recovery remains pending with
+1,234 histories still WARMING, so the same-cohort restart-completion, reconnect exercise, and evidence-sufficient
+Phase 3 acceptance checklist items remain open.
 
 ---
 
