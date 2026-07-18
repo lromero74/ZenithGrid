@@ -16,7 +16,7 @@ import asyncio
 import logging
 import threading
 import time
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 import httpx
 
@@ -37,6 +37,8 @@ BASE_URL = "https://api.coinbase.com"
 # loop and the secondary event loop without cross-loop RuntimeErrors.
 _rate_lock = threading.Lock()
 _last_request_time: float = 0.0
+_rate_limit_observer_lock = threading.Lock()
+_rate_limit_observers: dict[object, Callable[[], None]] = {}
 
 
 class CandleCoverageUnavailable(ValueError):
@@ -51,11 +53,37 @@ class PublicRateLimitError(RuntimeError):
     """A physical public request was throttled and must be retried by its coordinator."""
 
 
+def subscribe_public_rate_limits(observer: Callable[[], None]) -> Callable[[], None]:
+    """Subscribe to physical public API 429s and return an idempotent unsubscriber."""
+    if not callable(observer):
+        raise TypeError("public rate-limit observer must be callable")
+    token = object()
+    with _rate_limit_observer_lock:
+        _rate_limit_observers[token] = observer
+
+    def unsubscribe() -> None:
+        with _rate_limit_observer_lock:
+            _rate_limit_observers.pop(token, None)
+
+    return unsubscribe
+
+
+def _notify_public_rate_limit() -> None:
+    with _rate_limit_observer_lock:
+        observers = tuple(_rate_limit_observers.values())
+    for observer in observers:
+        try:
+            observer()
+        except Exception:
+            logger.exception("Public API rate-limit observer failed")
+
+
 async def _public_request(
     endpoint: str,
     params: Optional[Dict[str, str]] = None,
     *,
     retry_on_failure: bool = True,
+    notify_rate_limit: bool = True,
 ) -> Dict[str, Any]:
     """
     Make a rate-limited GET request to a public Coinbase endpoint.
@@ -84,6 +112,8 @@ async def _public_request(
 
             if resp.status_code == 429:
                 logger.warning("Public API rate-limited (429) for %s", endpoint)
+                if notify_rate_limit:
+                    _notify_public_rate_limit()
                 if not retry_on_failure:
                     raise PublicRateLimitError(f"Public API rate-limited (429) for {endpoint}")
                 await asyncio.sleep(1.0)
@@ -327,6 +357,7 @@ async def get_candles_strict(
     granularity: str = "FIVE_MINUTE",
     *,
     retry_on_failure: bool = True,
+    notify_rate_limit: bool = True,
 ) -> List[Dict[str, Any]]:
     """Fetch candles only when Coinbase authoritatively describes the window."""
     cache_key = f"candles_{product_id}_{granularity}"
@@ -347,6 +378,7 @@ async def get_candles_strict(
             f"/api/v3/brokerage/market/products/{product_id}/candles",
             params=params,
             retry_on_failure=retry_on_failure,
+            notify_rate_limit=notify_rate_limit,
         )
         if not isinstance(result, dict) or not isinstance(result.get("candles"), list):
             raise CandleCoverageUnavailable(

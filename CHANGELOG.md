@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.38.27] - 2026-07-18
+
+### Fixed
+- **Streaming repair now yields to Coinbase throttling caused anywhere in the process.** Public candle and ticker `429`s from paper or legacy monitor paths now trigger the same bounded stream cooldown, adaptive repair/parity ceiling reduction, and fresh acceptance/parity evidence generation as a stream-owned rejection. Coordinator-owned requests remain single-counted, feedback activates only after acceptance-safe supervisor startup and detaches on shutdown, and multi-bot routing, strategy conditions, and the 15-request/minute maximum are unchanged.
+
 ## [v3.38.26] - 2026-07-18
 
 ### Fixed
