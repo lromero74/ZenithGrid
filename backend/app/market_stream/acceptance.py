@@ -260,6 +260,12 @@ class StreamAcceptanceTracker:
             self._restart_recovery_seen_series.update(restart_degraded)
             if not restart_quarantine_pending:
                 self._restart_gap_capture_pending = False
+        newly_live_degraded = (
+            restart_exempt_before - self._restart_recovery_gap_series
+        ) & degraded
+        for key in newly_live_degraded:
+            self._gap_started_at[key] = checked_at
+            self._active_repair_sla_breaches.discard(key)
         restart_blocked = self._restart_recovery_pending and bool(
             warming
             or self._restart_recovery_gap_series

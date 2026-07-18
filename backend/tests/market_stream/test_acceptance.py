@@ -540,6 +540,48 @@ async def test_captured_restart_series_loses_exemption_when_exact_window_expands
 
 
 @pytest.mark.asyncio
+async def test_live_gap_expanding_old_restart_gap_starts_fresh_repair_sla_clock():
+    key = ("BTC-USD", "ONE_MINUTE")
+    warming_key = ("BTC-USD", "ONE_HOUR")
+    requirements = {key: 1, warming_key: 2}
+    original = StreamAcceptanceTracker(continuity_gap_seconds=600)
+    original.configure_series(requirements, started_at=BASE_TIME)
+    original.observe(degraded_series=set(), now=BASE_TIME + timedelta(seconds=10))
+    redis = AsyncMock()
+    redis.get.return_value = json.dumps(original.snapshot(now=BASE_TIME + timedelta(seconds=10)))
+    restored = StreamAcceptanceTracker(repair_sla_seconds=300, continuity_gap_seconds=600)
+    await restored.restore_snapshot(redis, requirements, now=BASE_TIME + timedelta(seconds=15))
+
+    restored.observe(
+        degraded_series={key},
+        warming_series={warming_key},
+        restart_recovery=({key}, False),
+        now=BASE_TIME + timedelta(seconds=16),
+    )
+    exempt = restored.snapshot(now=BASE_TIME + timedelta(seconds=317))
+    assert exempt["repair_sla_breach_count"] == 0
+
+    restored.observe(
+        degraded_series={key},
+        warming_series={warming_key},
+        restart_recovery=(set(), False),
+        now=BASE_TIME + timedelta(seconds=318),
+    )
+    live = restored.snapshot(now=BASE_TIME + timedelta(seconds=318))
+
+    assert live["restart_recovery_gap_count"] == 0
+    assert live["gap_started_at"] == {
+        "BTC-USD|ONE_MINUTE": (BASE_TIME + timedelta(seconds=318)).isoformat(),
+    }
+    assert live["repair_sla_breach_count"] == 0
+    assert live["active_repair_sla_breach_count"] == 0
+
+    overdue = restored.snapshot(now=BASE_TIME + timedelta(seconds=619))
+    assert overdue["repair_sla_breach_count"] == 1
+    assert overdue["active_repair_sla_breaches"] == ["BTC-USD|ONE_MINUTE"]
+
+
+@pytest.mark.asyncio
 async def test_clean_restart_boundary_falls_forward_to_first_new_trade_bucket():
     key = ("BTC-USD", "ONE_MINUTE")
     original = StreamAcceptanceTracker(continuity_gap_seconds=60)
