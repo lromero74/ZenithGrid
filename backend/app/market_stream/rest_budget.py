@@ -10,7 +10,7 @@ class StreamRestRequestBudget:
     def __init__(
         self,
         *,
-        max_requests_per_minute: int = 20,
+        max_requests_per_minute: int = 15,
         min_interval_seconds: float = 1,
         repair_requests_per_minute: int | None = None,
         parity_requests_per_minute: int | None = None,
