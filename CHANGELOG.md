@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.38.11] - 2026-07-17
+
+### Fixed
+- **Exact stream gaps no longer spend multiple REST requests rebuilding unrelated history.** A closed gap now plans only its exact target-timeframe bucket, so even a 700-candle strategy lookback consumes one physical request for gap proof. Full history still warms through the separate fair cursor, synthetic timeframes fetch the exact underlying source span, and the global 15-request rolling ceiling is unchanged.
+
 ## [v3.38.10] - 2026-07-17
 
 ### Fixed

@@ -319,6 +319,7 @@ when work is partial or a decision changes.
   - [x] Physical REST retry accounting and 15-request/minute headroom after live Coinbase throttling
   - [x] Gap-first fair repair selection within the unchanged physical REST ceiling
   - [x] Preserve validated sparse REST coverage when history normalization remains incomplete
+  - [x] Plan closed exact-gap proof independently from full strategy-history warm-up
   - [ ] Armed production restart challenge completes after readiness and a new live candle
   - [ ] Tagged production bounded shard reconnect and gap-repair exercise completes
   - [ ] Evidence-sufficient production shadow-ingestion acceptance run
@@ -1794,6 +1795,17 @@ otherwise authoritative no-trade coverage window. v3.38.10 preserves that valida
 can clear while incomplete strategy history remains WARMING and fail-closed. Transport errors, malformed pages,
 out-of-window candles, duplicates, and alignment failures still carry no proof. This correction grants no acceptance
 credit until the same behavior is verified on tagged production.
+
+**v3.38.10 production exact-gap planning finding (2026-07-17):** retaining validated sparse coverage improved
+live clearing, but the tagged restart still failed the five-minute repair SLA. The cohort fell from 306 to 294 after
+roughly six and a half minutes, while 297 series recorded a breach. Each exact gap was still weighted by the bot's
+entire strategy lookback, so a 700-candle requirement could consume three physical requests before the separate
+WARMING path retried the same history. v3.38.11 plans a closed gap as only its exact target bucket: one source candle
+for direct timeframes or the exact underlying source span for synthetic timeframes, always within one Coinbase page.
+Full lookback completion remains on the normal fair warm-up cursor, evaluation remains fail-closed until that history
+is ready, and the physical rolling ceiling remains 15 requests per minute. Structural tests drain 304 anchored gaps
+with 700-candle lookbacks in the theoretical 21 slices without replay or early warm-up displacement. This correction
+grants no acceptance or recovery-exercise credit until verified on tagged production.
 
 ---
 
