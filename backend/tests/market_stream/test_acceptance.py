@@ -321,6 +321,161 @@ async def test_restart_recovery_requires_a_post_restore_live_candle():
 
 
 @pytest.mark.asyncio
+async def test_restored_gap_cohort_blocks_boundary_probe_without_live_repair_sla_breach():
+    key = ("BTC-USD", "ONE_MINUTE")
+    original = StreamAcceptanceTracker(continuity_gap_seconds=600)
+    original.configure_series({key: 1}, started_at=BASE_TIME)
+    original.observe(degraded_series=set(), now=BASE_TIME + timedelta(seconds=10))
+    redis = AsyncMock()
+    redis.get.return_value = json.dumps(original.snapshot(now=BASE_TIME + timedelta(seconds=10)))
+    restored = StreamAcceptanceTracker(repair_sla_seconds=300, continuity_gap_seconds=600)
+    await restored.restore_snapshot(redis, {key: 1}, now=BASE_TIME + timedelta(seconds=15))
+
+    restored.observe(
+        degraded_series=set(),
+        restart_recovery=(set(), True),
+        now=BASE_TIME + timedelta(seconds=16),
+    )
+    capturing = restored.snapshot(now=BASE_TIME + timedelta(seconds=16))
+    assert capturing["restart_gap_capture_pending"] is True
+    assert capturing["restart_capture_next_bucket"] is False
+
+    restored.observe(
+        degraded_series={key},
+        restart_recovery=({key}, False),
+        now=BASE_TIME + timedelta(seconds=17),
+    )
+    blocked = restored.snapshot(now=BASE_TIME + timedelta(seconds=317))
+
+    assert blocked["restart_recovery_pending"] is True
+    assert blocked["restart_recovery_gap_count"] == 1
+    assert blocked["restart_capture_next_bucket"] is False
+    assert blocked["degraded_series_count"] == 1
+    assert blocked["repair_sla_breach_count"] == 0
+
+    restored.observe(degraded_series=set(), now=BASE_TIME + timedelta(seconds=318))
+    ready = restored.snapshot(now=BASE_TIME + timedelta(seconds=318))
+    assert ready["window_started_at"] == (BASE_TIME + timedelta(seconds=318)).isoformat()
+    assert ready["restart_recovery_gap_count"] == 0
+    assert ready["restart_capture_next_bucket"] is True
+
+    live_start = BASE_START + 360
+    restored.record_trades((_trade("BTC-USD", live_start),))
+    restored.record_candles(
+        (_candle("BTC-USD", live_start),),
+        published_at=BASE_TIME + timedelta(seconds=421),
+    )
+    recovered = restored.snapshot(now=BASE_TIME + timedelta(seconds=422))
+    assert recovered["restart_recovery_count"] == 1
+    assert recovered["restart_recovery_pending"] is False
+
+
+@pytest.mark.asyncio
+async def test_new_gap_outside_restored_cohort_retains_live_repair_sla():
+    restart_gap = ("BTC-USD", "ONE_MINUTE")
+    live_gap = ("ETH-USD", "ONE_MINUTE")
+    requirements = {restart_gap: 1, live_gap: 1}
+    original = StreamAcceptanceTracker(continuity_gap_seconds=600)
+    original.configure_series(requirements, started_at=BASE_TIME)
+    original.observe(degraded_series=set(), now=BASE_TIME + timedelta(seconds=10))
+    redis = AsyncMock()
+    redis.get.return_value = json.dumps(original.snapshot(now=BASE_TIME + timedelta(seconds=10)))
+    restored = StreamAcceptanceTracker(repair_sla_seconds=300, continuity_gap_seconds=600)
+    await restored.restore_snapshot(redis, requirements, now=BASE_TIME + timedelta(seconds=15))
+
+    restored.observe(
+        degraded_series={restart_gap},
+        restart_recovery=({restart_gap}, True),
+        now=BASE_TIME + timedelta(seconds=16),
+    )
+    restored.observe(
+        degraded_series={restart_gap, live_gap},
+        restart_recovery=({restart_gap}, True),
+        now=BASE_TIME + timedelta(seconds=20),
+    )
+    restored.observe(
+        degraded_series={restart_gap, live_gap},
+        restart_recovery=({restart_gap}, False),
+        now=BASE_TIME + timedelta(seconds=21),
+    )
+    snapshot = restored.snapshot(now=BASE_TIME + timedelta(seconds=322))
+
+    assert snapshot["restart_recovery_gap_count"] == 1
+    assert snapshot["repair_sla_breach_count"] == 1
+    assert snapshot["active_repair_sla_breach_count"] == 1
+    assert snapshot["active_repair_sla_breaches"] == ["ETH-USD|ONE_MINUTE"]
+
+
+@pytest.mark.asyncio
+async def test_repaired_restart_gap_cannot_reenter_exempt_cohort_while_capture_remains_open():
+    key = ("BTC-USD", "ONE_MINUTE")
+    pending_key = ("ETH-USD", "ONE_MINUTE")
+    requirements = {key: 1, pending_key: 1}
+    original = StreamAcceptanceTracker(continuity_gap_seconds=600)
+    original.configure_series(requirements, started_at=BASE_TIME)
+    original.observe(degraded_series=set(), now=BASE_TIME + timedelta(seconds=10))
+    redis = AsyncMock()
+    redis.get.return_value = json.dumps(original.snapshot(now=BASE_TIME + timedelta(seconds=10)))
+    restored = StreamAcceptanceTracker(repair_sla_seconds=300, continuity_gap_seconds=600)
+    await restored.restore_snapshot(redis, requirements, now=BASE_TIME + timedelta(seconds=15))
+
+    restored.observe(
+        degraded_series={key},
+        restart_recovery=({key}, True),
+        now=BASE_TIME + timedelta(seconds=16),
+    )
+    restored.observe(
+        degraded_series=set(),
+        restart_recovery=(set(), True),
+        now=BASE_TIME + timedelta(seconds=20),
+    )
+    restored.observe(
+        degraded_series={key, pending_key},
+        restart_recovery=({key, pending_key}, True),
+        now=BASE_TIME + timedelta(seconds=21),
+    )
+    restored.observe(
+        degraded_series={key, pending_key},
+        restart_recovery=({key, pending_key}, False),
+        now=BASE_TIME + timedelta(seconds=22),
+    )
+    snapshot = restored.snapshot(now=BASE_TIME + timedelta(seconds=322))
+
+    assert snapshot["restart_recovery_gaps"] == ["ETH-USD|ONE_MINUTE"]
+    assert snapshot["restart_capture_next_bucket"] is False
+    assert snapshot["repair_sla_breach_count"] == 1
+    assert snapshot["active_repair_sla_breaches"] == ["BTC-USD|ONE_MINUTE"]
+
+
+@pytest.mark.asyncio
+async def test_captured_restart_series_loses_exemption_when_exact_window_expands():
+    key = ("BTC-USD", "ONE_MINUTE")
+    original = StreamAcceptanceTracker(continuity_gap_seconds=600)
+    original.configure_series({key: 1}, started_at=BASE_TIME)
+    original.observe(degraded_series=set(), now=BASE_TIME + timedelta(seconds=10))
+    redis = AsyncMock()
+    redis.get.return_value = json.dumps(original.snapshot(now=BASE_TIME + timedelta(seconds=10)))
+    restored = StreamAcceptanceTracker(repair_sla_seconds=300, continuity_gap_seconds=600)
+    await restored.restore_snapshot(redis, {key: 1}, now=BASE_TIME + timedelta(seconds=15))
+
+    restored.observe(
+        degraded_series={key},
+        restart_recovery=({key}, True),
+        now=BASE_TIME + timedelta(seconds=16),
+    )
+    restored.observe(
+        degraded_series={key},
+        restart_recovery=(set(), True),
+        now=BASE_TIME + timedelta(seconds=20),
+    )
+    snapshot = restored.snapshot(now=BASE_TIME + timedelta(seconds=321))
+
+    assert snapshot["restart_recovery_gap_count"] == 0
+    assert snapshot["repair_sla_breach_count"] == 1
+    assert snapshot["active_repair_sla_breaches"] == ["BTC-USD|ONE_MINUTE"]
+
+
+@pytest.mark.asyncio
 async def test_clean_restart_boundary_falls_forward_to_first_new_trade_bucket():
     key = ("BTC-USD", "ONE_MINUTE")
     original = StreamAcceptanceTracker(continuity_gap_seconds=60)

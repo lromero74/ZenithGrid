@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.38.16] - 2026-07-17
+
+### Fixed
+- **Planned restart repair no longer counts as a live continuity failure.** Acceptance now identifies only the partial candle buckets intentionally quarantined during checkpoint restore, blocks restart proof until that exact cohort and history warm-up recover, then starts a fresh evidence window and requires a newly streamed trade-bearing candle. New live gaps, reconnect gaps, and repaired startup series that gap again remain subject to the five-minute repair SLA; the shared 15-request/minute Coinbase ceiling is unchanged.
+
 ## [v3.38.15] - 2026-07-17
 
 ### Fixed
