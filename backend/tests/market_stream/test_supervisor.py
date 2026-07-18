@@ -2373,7 +2373,7 @@ async def test_periodic_repair_clears_authoritatively_empty_old_reconnect_gap():
     with pytest.raises(asyncio.CancelledError):
         await supervisor._repair_candles()
 
-    fetch.assert_awaited_once_with("QUIET-USD", 60, 120, "ONE_MINUTE")
+    fetch.assert_awaited_once_with("QUIET-USD", 0, 120, "ONE_MINUTE")
     assert pipeline.get_gap_requirements() == {}
     assert pipeline.get_warming_requirements() == {key: 1}
     assert supervisor._repair_failures[key] == 1
@@ -2412,8 +2412,8 @@ async def test_periodic_repair_advances_distant_gap_anchors_across_eligible_cycl
         await supervisor._repair_candles()
 
     assert [call.args for call in fetch.await_args_list] == [
-        ("QUIET-USD", 60, 120, "ONE_MINUTE"),
-        ("QUIET-USD", 600, 660, "ONE_MINUTE"),
+        ("QUIET-USD", 0, 120, "ONE_MINUTE"),
+        ("QUIET-USD", 0, 660, "ONE_MINUTE"),
     ]
     assert pipeline.get_gap_requirements() == {}
     assert pipeline.get_warming_requirements() == {key: 1}
@@ -2458,7 +2458,7 @@ async def test_periodic_repair_retains_unchanged_late_trade_gap_with_backoff():
     with pytest.raises(asyncio.CancelledError):
         await supervisor._repair_candles()
 
-    fetch.assert_awaited_once_with("BTC-USD", 60, 120, "ONE_MINUTE")
+    fetch.assert_awaited_once_with("BTC-USD", 0, 120, "ONE_MINUTE")
     assert pipeline.get_gap_requirements() == {key: 1}
     assert supervisor._repair_failures[key] == 1
     assert supervisor._repair_not_before[key] > 0

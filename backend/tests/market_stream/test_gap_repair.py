@@ -540,23 +540,23 @@ async def test_empty_requirement_response_still_reports_authoritative_window():
 
 @pytest.mark.asyncio
 async def test_requirement_backfill_anchors_existing_request_to_oldest_closed_gap():
-    fetch = AsyncMock(return_value=[])
+    fetch = AsyncMock(return_value=[_rest_candle(12_060)])
     service = BoundedCandleBackfill(fetch_candles=fetch, max_requests_per_run=1)
 
     result = await service.backfill_requirements(
         {("QUIET-USD", "ONE_MINUTE"): 700},
         end=60_000,
-        gap_anchors={("QUIET-USD", "ONE_MINUTE"): 60},
+        gap_anchors={("QUIET-USD", "ONE_MINUTE"): 30_000},
     )
 
-    fetch.assert_awaited_once_with("QUIET-USD", 60, 120, "ONE_MINUTE")
-    assert result.coverage_windows == {("QUIET-USD", "ONE_MINUTE"): (60, 120)}
+    fetch.assert_awaited_once_with("QUIET-USD", 12_060, 30_060, "ONE_MINUTE")
+    assert result.coverage_windows == {("QUIET-USD", "ONE_MINUTE"): (30_000, 30_060)}
     assert result.request_count == 1
 
 
 @pytest.mark.asyncio
 async def test_synthetic_gap_anchor_fetches_only_exact_target_bucket_in_one_request():
-    fetch = AsyncMock(return_value=[])
+    fetch = AsyncMock(return_value=[_rest_candle(12_240)])
     permit = AsyncMock()
     service = BoundedCandleBackfill(
         fetch_candles=fetch,
@@ -567,12 +567,12 @@ async def test_synthetic_gap_anchor_fetches_only_exact_target_bucket_in_one_requ
     result = await service.backfill_requirements(
         {("QUIET-USD", "THREE_MINUTE"): 700},
         end=60_000,
-        gap_anchors={("QUIET-USD", "THREE_MINUTE"): 180},
+        gap_anchors={("QUIET-USD", "THREE_MINUTE"): 30_060},
     )
 
-    fetch.assert_awaited_once_with("QUIET-USD", 180, 360, "ONE_MINUTE")
+    fetch.assert_awaited_once_with("QUIET-USD", 12_240, 30_240, "ONE_MINUTE")
     permit.assert_awaited_once_with("repair")
-    assert result.coverage_windows == {("QUIET-USD", "THREE_MINUTE"): (180, 360)}
+    assert result.coverage_windows == {("QUIET-USD", "THREE_MINUTE"): (30_060, 30_240)}
     assert result.request_count == 1
 
 
