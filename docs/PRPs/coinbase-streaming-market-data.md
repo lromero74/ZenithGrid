@@ -318,6 +318,7 @@ when work is partial or a decision changes.
   - [x] Operator-safe single-shard recovery exercise command and fail-closed production wrapper
   - [x] Physical REST retry accounting and 15-request/minute headroom after live Coinbase throttling
   - [x] Gap-first fair repair selection within the unchanged physical REST ceiling
+  - [x] Preserve validated sparse REST coverage when history normalization remains incomplete
   - [ ] Armed production restart challenge completes after readiness and a new live candle
   - [ ] Tagged production bounded shard reconnect and gap-repair exercise completes
   - [ ] Evidence-sufficient production shadow-ingestion acceptance run
@@ -1783,6 +1784,16 @@ excluded before selection, and oversized/error plans cannot anchor either cursor
 304-gap plus 100-warming cohort without replay, keep warm-up behind the gap cohort except for leftover capacity, and
 prove backed-off gaps do not starve breadth.
 This correction grants no acceptance or reconnect-exercise credit until verified on tagged production.
+
+**v3.38.9 production sparse-coverage finding (2026-07-17):** the gap-first selector shipped without changing
+the physical request ceiling, but live evidence rejected the correction as sufficient. The restart began with 306
+one-minute gaps and added 305 due three-minute rollup gaps; after roughly ten minutes, 605 of 611 remained active,
+only seven repairs were observed, and 608 series had breached the five-minute SLA. Repair batches were rotating,
+but valid sparse Coinbase pages that lacked a causal leading close failed history normalization and discarded their
+otherwise authoritative no-trade coverage window. v3.38.10 preserves that validated window so the exact forced gap
+can clear while incomplete strategy history remains WARMING and fail-closed. Transport errors, malformed pages,
+out-of-window candles, duplicates, and alignment failures still carry no proof. This correction grants no acceptance
+credit until the same behavior is verified on tagged production.
 
 ---
 
