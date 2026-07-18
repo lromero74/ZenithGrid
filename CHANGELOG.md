@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.38.13] - 2026-07-17
+
+### Fixed
+- **Aligned restart gaps now share one authoritative Coinbase page per product.** Closed gaps up to five hours use a canonical one-minute proof page, so aligned one- and five-minute gaps can both clear from one validated response and one REST permit. Selection remains capped at 15 unique physical pages, different products remain separately budgeted, and a shared transport or validation failure cannot clear any timeframe.
+
 ## [v3.38.12] - 2026-07-17
 
 ### Fixed

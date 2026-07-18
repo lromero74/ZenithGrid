@@ -312,6 +312,43 @@ async def test_requirement_backfill_rotates_production_sized_gap_cohort_before_w
 
 
 @pytest.mark.asyncio
+async def test_requirement_backfill_drains_aligned_multitimeframe_gap_cohort_by_physical_page():
+    async def fetch(_product_id, start, _end, _granularity):
+        return [_rest_candle(start)]
+
+    service = BoundedCandleBackfill(fetch_candles=fetch, max_concurrency=2, max_requests_per_run=15)
+    requirements = {
+        (f"GAP{index:03d}-USD", timeframe): 700
+        for index in range(304)
+        for timeframe in ("ONE_MINUTE", "FIVE_MINUTE")
+    }
+    gap_anchors = {
+        key: 30_240 if key[1] == "ONE_MINUTE" else 30_000
+        for key in requirements
+    }
+
+    remaining = dict(requirements)
+    repaired = set()
+    request_counts = []
+    while remaining:
+        result = await service.backfill_requirements(
+            remaining,
+            end=60_000,
+            gap_anchors={key: gap_anchors[key] for key in remaining},
+            priority_keys=set(remaining),
+        )
+        assert repaired.isdisjoint(result.coverage_windows)
+        repaired.update(result.coverage_windows)
+        remaining = {key: value for key, value in remaining.items() if key not in result.coverage_windows}
+        request_counts.append(result.request_count)
+
+    assert len(request_counts) == 21
+    assert max(request_counts) == 15
+    assert sum(request_counts) == 304
+    assert repaired == set(requirements)
+
+
+@pytest.mark.asyncio
 async def test_requirement_backfill_does_not_starve_heavier_plan_between_light_plans():
     async def fetch(_product_id, start, end, _granularity):
         return [_rest_candle(value) for value in range(start, end, 60)]
@@ -573,6 +610,90 @@ async def test_synthetic_gap_anchor_fetches_only_exact_target_bucket_in_one_requ
     fetch.assert_awaited_once_with("QUIET-USD", 12_240, 30_240, "ONE_MINUTE")
     permit.assert_awaited_once_with("repair")
     assert result.coverage_windows == {("QUIET-USD", "THREE_MINUTE"): (30_060, 30_240)}
+    assert result.request_count == 1
+
+
+@pytest.mark.asyncio
+async def test_aligned_direct_gap_anchors_share_one_exact_proof_page():
+    fetch = AsyncMock(return_value=[_rest_candle(12_300)])
+    permit = AsyncMock()
+    service = BoundedCandleBackfill(
+        fetch_candles=fetch,
+        max_requests_per_run=1,
+        request_permit=permit,
+    )
+    requirements = {
+        ("QUIET-USD", "ONE_MINUTE"): 700,
+        ("QUIET-USD", "FIVE_MINUTE"): 700,
+    }
+
+    result = await service.backfill_requirements(
+        requirements,
+        end=60_000,
+        gap_anchors={
+            ("QUIET-USD", "ONE_MINUTE"): 30_240,
+            ("QUIET-USD", "FIVE_MINUTE"): 30_000,
+        },
+        priority_keys=set(requirements),
+    )
+
+    fetch.assert_awaited_once_with("QUIET-USD", 12_300, 30_300, "ONE_MINUTE")
+    permit.assert_awaited_once_with("repair")
+    assert result.deferred == ()
+    assert result.request_count == 1
+    assert result.coverage_windows == {
+        ("QUIET-USD", "ONE_MINUTE"): (30_240, 30_300),
+        ("QUIET-USD", "FIVE_MINUTE"): (30_000, 30_300),
+    }
+
+
+@pytest.mark.asyncio
+async def test_shared_exact_proof_page_failure_remains_fail_closed_for_every_timeframe():
+    fetch = AsyncMock(side_effect=RuntimeError("transport failed"))
+    service = BoundedCandleBackfill(fetch_candles=fetch, max_requests_per_run=1)
+    requirements = {
+        ("QUIET-USD", "ONE_MINUTE"): 700,
+        ("QUIET-USD", "FIVE_MINUTE"): 700,
+    }
+
+    result = await service.backfill_requirements(
+        requirements,
+        end=60_000,
+        gap_anchors={
+            ("QUIET-USD", "ONE_MINUTE"): 30_240,
+            ("QUIET-USD", "FIVE_MINUTE"): 30_000,
+        },
+        priority_keys=set(requirements),
+    )
+
+    assert fetch.await_count == 1
+    assert set(result.errors) == set(requirements)
+    assert result.coverage_windows == {}
+    assert result.request_count == 1
+
+
+@pytest.mark.asyncio
+async def test_exact_proof_pages_for_different_products_remain_separately_budgeted():
+    fetch = AsyncMock(return_value=[])
+    service = BoundedCandleBackfill(fetch_candles=fetch, max_requests_per_run=1)
+    requirements = {
+        ("AAA-USD", "ONE_MINUTE"): 700,
+        ("BBB-USD", "FIVE_MINUTE"): 700,
+    }
+
+    result = await service.backfill_requirements(
+        requirements,
+        end=60_000,
+        gap_anchors={
+            ("AAA-USD", "ONE_MINUTE"): 30_240,
+            ("BBB-USD", "FIVE_MINUTE"): 30_000,
+        },
+        priority_keys=set(requirements),
+    )
+
+    assert fetch.await_count == 1
+    assert len(result.deferred) == 1
+    assert len(result.coverage_windows) == 1
     assert result.request_count == 1
 
 
