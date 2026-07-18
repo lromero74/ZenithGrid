@@ -1209,6 +1209,10 @@ async def test_reconciliation_retries_activation_before_committing_subscription_
     assert pipeline.replace_requirements.await_count == 2
     assert pipeline.begin_observation.await_count == 2
     assert acceptance.configure_series.call_count == 2
+    assert all(
+        item.kwargs["reset_reason"] == "requirements_changed"
+        for item in acceptance.configure_series.call_args_list
+    )
 
 
 @pytest.mark.asyncio
