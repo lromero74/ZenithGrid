@@ -233,6 +233,57 @@ async def test_requirement_backfill_budgets_complete_paginated_series_and_rotate
 
 
 @pytest.mark.asyncio
+async def test_requirement_backfill_honors_temporary_request_limit():
+    async def fetch(_product_id, start, end, _granularity):
+        return [_rest_candle(value) for value in range(start, end, 60)]
+
+    service = BoundedCandleBackfill(fetch_candles=fetch, max_concurrency=2, max_requests_per_run=3)
+    requirements = {
+        (f"{product}-USD", "ONE_MINUTE"): 1
+        for product in ("AAA", "BBB", "CCC")
+    }
+
+    result = await service.backfill_requirements(requirements, end=60_000, request_limit=1)
+
+    assert tuple(result.completed) == (("AAA-USD", "ONE_MINUTE"),)
+    assert result.deferred == (("BBB-USD", "ONE_MINUTE"), ("CCC-USD", "ONE_MINUTE"))
+    assert result.errors == {}
+    assert result.request_count == 1
+
+
+@pytest.mark.asyncio
+async def test_requirement_backfill_defers_series_larger_than_temporary_limit_without_error():
+    async def fetch(_product_id, start, end, _granularity):
+        return [_rest_candle(value) for value in range(start, end, 60)]
+
+    service = BoundedCandleBackfill(fetch_candles=fetch, max_concurrency=2, max_requests_per_run=3)
+    requirements = {
+        ("AAA-USD", "ONE_MINUTE"): 400,
+        ("BBB-USD", "ONE_MINUTE"): 1,
+    }
+
+    result = await service.backfill_requirements(requirements, end=60_000, request_limit=1)
+
+    assert tuple(result.completed) == (("BBB-USD", "ONE_MINUTE"),)
+    assert result.deferred == (("AAA-USD", "ONE_MINUTE"),)
+    assert result.errors == {}
+    assert result.request_count == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("request_limit", [0, 4, True])
+async def test_requirement_backfill_rejects_invalid_temporary_request_limit(request_limit):
+    service = BoundedCandleBackfill(fetch_candles=AsyncMock(), max_requests_per_run=3)
+
+    with pytest.raises(ValueError, match="temporary request limit"):
+        await service.backfill_requirements(
+            {("BTC-USD", "ONE_MINUTE"): 1},
+            end=60_000,
+            request_limit=request_limit,
+        )
+
+
+@pytest.mark.asyncio
 async def test_requirement_backfill_advances_past_the_whole_selected_fair_slice():
     async def fetch(_product_id, start, end, _granularity):
         return [_rest_candle(value) for value in range(start, end, 60)]
