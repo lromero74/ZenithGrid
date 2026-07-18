@@ -53,6 +53,13 @@ def test_budget_rejects_explicit_zero_owner_sublimit():
         StreamRestRequestBudget(repair_requests_per_minute=0)
 
 
+def test_default_stream_budget_leaves_headroom_below_prior_production_cap():
+    budget = StreamRestRequestBudget()
+
+    assert budget.max_requests_per_minute == 15
+    assert budget.snapshot()["owner_limits"] == {"repair": 8, "parity": 7}
+
+
 def test_budget_rebalances_owner_limits_without_changing_global_cap():
     budget = StreamRestRequestBudget(max_requests_per_minute=20)
 

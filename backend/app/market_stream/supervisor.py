@@ -2,6 +2,7 @@
 
 import asyncio
 import inspect
+import json
 import logging
 import random
 from collections.abc import Awaitable, Callable, Iterable
@@ -26,9 +27,23 @@ from app.market_stream.models import ProductStatusEvent
 from app.market_stream.gap_repair import BoundedCandleBackfill
 from app.market_stream.parity import CandleParityService
 from app.market_stream.pipeline import StreamCandlePipeline
+from app.market_stream.recovery_exercise import (
+    RECOVERY_EXERCISE_COMMAND_MAX_AGE_SECONDS,
+    RECOVERY_EXERCISE_COOLDOWN_SECONDS,
+    RECOVERY_EXERCISE_RESULT_TTL_SECONDS,
+    RECOVERY_EXERCISE_VERSION,
+    STREAM_RECOVERY_EXERCISE_COOLDOWN_KEY,
+    STREAM_RECOVERY_EXERCISE_CHANNEL,
+    RecoveryExerciseCommand,
+    recovery_exercise_telemetry_rejection_reason,
+    parse_recovery_exercise_command,
+    recovery_exercise_authority_matches,
+    recovery_exercise_result_key,
+)
 from app.market_stream.requirements import StreamRequirementLoader
 from app.market_stream.rest_budget import StreamRestRequestBudget
 from app.market_stream.subscriptions import DEFAULT_MAX_SHADOW_ROUTES, StreamSubscriptionIndex
+from app.utils.candle_utils import TIMEFRAME_MAP
 
 
 logger = logging.getLogger(__name__)
@@ -57,6 +72,7 @@ class CoinbaseStreamSupervisor:
         shadow_evaluation_factory: Callable[[StreamSubscriptionIndex, StreamCandlePipeline], Any] | None = None,
         execution_evaluation_factory: Callable[[StreamSubscriptionIndex, StreamCandlePipeline], Any] | None = None,
         route_ownership_controller: Any = None,
+        recovery_exercise_authorizer: Callable[[RecoveryExerciseCommand], bool] = recovery_exercise_authority_matches,
     ) -> None:
         if (requirement_loader is None) != (backfill is None):
             raise ValueError("stream requirement loader and backfill coordinator must be configured together")
@@ -88,6 +104,7 @@ class CoinbaseStreamSupervisor:
         self.shadow_evaluation_factory = shadow_evaluation_factory
         self.execution_evaluation_factory = execution_evaluation_factory
         self.route_ownership_controller = route_ownership_controller
+        self.recovery_exercise_authorizer = recovery_exercise_authorizer
         self.shadow_evaluation_coordinator = None
         self._evaluation_components_active = False
         self._requirements: dict[tuple[str, str], int] = {}
@@ -98,6 +115,8 @@ class CoinbaseStreamSupervisor:
         self.shadow_evaluation_failures = 0
         self.shadow_evaluation_telemetry_failures = 0
         self._pending_reconnect_recoveries: set[int] = set()
+        self._active_recovery_exercise: dict[str, Any] | None = None
+        self._pending_recovery_exercise_completion: dict[str, Any] | None = None
         self._live_shard_generations: dict[int, datetime] = {}
         self._eligible_products: tuple[str, ...] = ()
         self._desired_eligible_products: tuple[str, ...] = ()
@@ -371,13 +390,14 @@ class CoinbaseStreamSupervisor:
             return
         checked_at = at or datetime.now(timezone.utc)
         warming = bool(self.candle_pipeline.get_warming_requirements())
+        gaps = bool(self.candle_pipeline.get_gap_requirements())
         pending = self.candle_pipeline.get_repair_requirements(now=checked_at)
         repair_pending = any(
             self._repair_not_before.get(key, 0) <= checked_at.timestamp()
             for key in pending
         )
         maximum = self.rest_budget.max_requests_per_minute
-        if warming:
+        if warming or (gaps and repair_pending):
             self.rest_budget.set_owner_limits(repair=maximum, parity=0)
         elif repair_pending:
             repair = (maximum + 1) // 2
@@ -589,7 +609,10 @@ class CoinbaseStreamSupervisor:
         if inspect.isawaitable(pubsub):
             pubsub = await pubsub
         try:
-            await pubsub.subscribe(STREAM_SUBSCRIPTION_INVALIDATION_CHANNEL)
+            await pubsub.subscribe(
+                STREAM_SUBSCRIPTION_INVALIDATION_CHANNEL,
+                STREAM_RECOVERY_EXERCISE_CHANNEL,
+            )
             while True:
                 # Production redis-py 8.0.0 applies a read deadline to blocking
                 # listen(); idle channels then disconnect every five seconds.
@@ -598,7 +621,14 @@ class CoinbaseStreamSupervisor:
                 if not isinstance(message, dict):
                     await self.sleep(0.1)
                     continue
-                if message.get("type") == "message":
+                if message.get("type") != "message":
+                    continue
+                channel = message.get("channel")
+                if isinstance(channel, bytes):
+                    channel = channel.decode()
+                if channel == STREAM_RECOVERY_EXERCISE_CHANNEL:
+                    await self._handle_recovery_exercise_message(message.get("data"))
+                elif channel == STREAM_SUBSCRIPTION_INVALIDATION_CHANNEL:
                     self.request_subscription_reconciliation()
         finally:
             await pubsub.aclose()
@@ -614,6 +644,135 @@ class CoinbaseStreamSupervisor:
                     "Stream subscription invalidation listener failed; periodic fallback remains active: %s", exc,
                 )
             await self.sleep(1)
+
+    async def _publish_recovery_exercise_result(self, token: str, result: dict[str, Any]) -> None:
+        await self.redis.set(
+            recovery_exercise_result_key(token),
+            json.dumps(result, separators=(",", ":")),
+            ex=RECOVERY_EXERCISE_RESULT_TTL_SECONDS,
+        )
+
+    async def _reject_recovery_exercise(
+        self,
+        command: RecoveryExerciseCommand,
+        reason: str,
+        checked_at: datetime,
+    ) -> bool:
+        await self._publish_recovery_exercise_result(command.token, {
+            "version": RECOVERY_EXERCISE_VERSION,
+            "status": "rejected",
+            "token": command.token,
+            "reason": reason,
+            "rejected_at": checked_at.isoformat(),
+        })
+        return False
+
+    def _recovery_exercise_rejection_reason(
+        self,
+        command: RecoveryExerciseCommand,
+        checked_at: datetime,
+        acceptance: dict[str, Any],
+        health: dict[str, Any],
+    ) -> str | None:
+        age_seconds = (checked_at - command.requested_at).total_seconds()
+        if not 0 <= age_seconds <= RECOVERY_EXERCISE_COMMAND_MAX_AGE_SECONDS:
+            return "stale_command"
+        if not self.config.shadow_mode or self.config.execution_enabled:
+            return "shadow_only"
+        telemetry_reason = recovery_exercise_telemetry_rejection_reason(
+            health,
+            acceptance,
+            command.shard_id,
+        )
+        if telemetry_reason is not None:
+            return telemetry_reason
+        if self.candle_pipeline.get_warming_requirements():
+            return "history_not_ready"
+        if self.candle_pipeline.get_gap_requirements():
+            return "existing_gap"
+        if command.shard_id not in self._active_websockets:
+            return "shard_not_connected"
+        if self._pending_reconnect_recoveries or self._active_recovery_exercise is not None:
+            return "recovery_already_pending"
+        if checked_at.second > 15:
+            return "unsafe_minute_window"
+        bucket_end = ((int(checked_at.timestamp()) // 60) + 1) * 60
+        shard_timeframes = {
+            timeframe
+            for product_id, timeframe in self._requirements
+            if product_id in self._shard_products[command.shard_id]
+        }
+        if any(
+            timeframe != "ONE_MINUTE" and bucket_end % TIMEFRAME_MAP[timeframe] == 0
+            for timeframe in shard_timeframes
+        ):
+            return "unsafe_timeframe_boundary"
+        return None
+
+    async def _handle_recovery_exercise_message(
+        self,
+        raw: Any,
+        *,
+        received_at: datetime | None = None,
+    ) -> bool:
+        checked_at = received_at or datetime.now(timezone.utc)
+        try:
+            command = parse_recovery_exercise_command(raw)
+        except ValueError as exc:
+            logger.warning("Rejected malformed stream recovery exercise command: %s", exc)
+            return False
+        if self.acceptance_tracker is None or not self._requirements:
+            return await self._reject_recovery_exercise(command, "acceptance_unavailable", checked_at)
+        if not self.recovery_exercise_authorizer(command):
+            return await self._reject_recovery_exercise(command, "operator_authority_missing", checked_at)
+        acceptance = self.acceptance_tracker.snapshot(now=checked_at)
+        health = self.health.snapshot()
+        reason = self._recovery_exercise_rejection_reason(command, checked_at, acceptance, health)
+        if reason is not None:
+            return await self._reject_recovery_exercise(command, reason, checked_at)
+
+        cooldown_claimed = await self.redis.set(
+            STREAM_RECOVERY_EXERCISE_COOLDOWN_KEY,
+            command.token,
+            ex=RECOVERY_EXERCISE_COOLDOWN_SECONDS,
+            nx=True,
+        )
+        if not cooldown_claimed:
+            return await self._reject_recovery_exercise(command, "cooldown_active", checked_at)
+        shard_health = health.get("shards", {}).get(
+            str(command.shard_id),
+            health.get("shards", {}).get(command.shard_id, {}),
+        )
+        result = {
+            "version": RECOVERY_EXERCISE_VERSION,
+            "status": "accepted",
+            "token": command.token,
+            "shard_id": command.shard_id,
+            "accepted_at": checked_at.isoformat(),
+            "baseline_reconnects": health.get("reconnects", 0),
+            "baseline_shard_reconnects": shard_health.get("reconnects", 0),
+            "baseline_repaired_gap_count": acceptance.get("repaired_gap_count", 0),
+            "baseline_reconnect_recovery_count": acceptance.get("reconnect_recovery_count", 0),
+        }
+        self._active_recovery_exercise = result
+        websocket = self._active_websockets[command.shard_id]
+        try:
+            await self.wait_for(
+                websocket.close(code=1012, reason="bounded operator recovery exercise"),
+                timeout=5,
+            )
+        except Exception as exc:
+            if self._active_recovery_exercise is None:
+                return True
+            self._active_recovery_exercise = None
+            self._pending_recovery_exercise_completion = None
+            logger.warning("Stream recovery exercise could not close shard %s: %s", command.shard_id, exc)
+            return await self._reject_recovery_exercise(command, "socket_close_failed", checked_at)
+        if self._active_recovery_exercise is None:
+            return True
+        await self._publish_recovery_exercise_result(command.token, result)
+        logger.warning("Accepted bounded operator recovery exercise for stream shard %s", command.shard_id)
+        return True
 
     async def refresh_product_universe(self) -> bool:
         refreshed = eligible_product_ids(await self.product_loader())
@@ -876,7 +1035,7 @@ class CoinbaseStreamSupervisor:
                             self._pending_reconnect_recoveries.clear()
                             self._live_shard_generations.clear()
                         if continuous:
-                            self._record_recovered_reconnects(degraded, warming)
+                            await self._record_recovered_reconnects(degraded, warming, checked_at=checked_at)
                     if self._acceptance_ticks % 4 == 0:
                         await self.acceptance_tracker.publish(
                             self.redis,
@@ -918,11 +1077,14 @@ class CoinbaseStreamSupervisor:
                 logger.warning("Coinbase stream health publish failed: %s", exc)
             await self.sleep(interval)
 
-    def _record_recovered_reconnects(
+    async def _record_recovered_reconnects(
         self,
         degraded: set[tuple[str, str]],
         warming: set[tuple[str, str]],
+        *,
+        checked_at: datetime | None = None,
     ) -> None:
+        await self._publish_pending_recovery_exercise_completion()
         if not self._pending_reconnect_recoveries or self.acceptance_tracker is None:
             return
         coverage = self.health.snapshot().get("subscription", {}).get("coverage_pct")
@@ -944,3 +1106,25 @@ class CoinbaseStreamSupervisor:
         for shard_id in recovered_shards:
             self._pending_reconnect_recoveries.discard(shard_id)
             self.acceptance_tracker.record_reconnect_recovery()
+            active = self._active_recovery_exercise
+            if active is not None and active.get("shard_id") == shard_id:
+                self._pending_recovery_exercise_completion = {
+                    **active,
+                    "status": "completed",
+                    "completed_at": (checked_at or datetime.now(timezone.utc)).isoformat(),
+                }
+        await self._publish_pending_recovery_exercise_completion()
+
+    async def _publish_pending_recovery_exercise_completion(self) -> None:
+        completion = self._pending_recovery_exercise_completion
+        if completion is None:
+            return
+        try:
+            await self._publish_recovery_exercise_result(completion["token"], completion)
+        except Exception as exc:
+            logger.warning("Stream recovery exercise completion publication failed: %s", exc)
+            return
+        self._pending_recovery_exercise_completion = None
+        active = self._active_recovery_exercise
+        if active is not None and active.get("token") == completion["token"]:
+            self._active_recovery_exercise = None

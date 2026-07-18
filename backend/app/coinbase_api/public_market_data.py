@@ -47,14 +47,21 @@ class CandleCoverageUnavailable(ValueError):
         self.not_found = not_found
 
 
+class PublicRateLimitError(RuntimeError):
+    """A physical public request was throttled and must be retried by its coordinator."""
+
+
 async def _public_request(
     endpoint: str,
     params: Optional[Dict[str, str]] = None,
+    *,
+    retry_on_failure: bool = True,
 ) -> Dict[str, Any]:
     """
     Make a rate-limited GET request to a public Coinbase endpoint.
 
-    Retries once on 429 (rate-limited) after a 1-second backoff.
+    By default, retries once after a 429 or transport failure. Coordinated stream
+    callers disable retries so every physical request consumes a fresh permit.
     """
     global _last_request_time
 
@@ -76,13 +83,17 @@ async def _public_request(
                 resp = await client.get(url, params=params)
 
             if resp.status_code == 429:
-                logger.warning("Public API rate-limited (429), backing off 1s")
+                logger.warning("Public API rate-limited (429) for %s", endpoint)
+                if not retry_on_failure:
+                    raise PublicRateLimitError(f"Public API rate-limited (429) for {endpoint}")
                 await asyncio.sleep(1.0)
                 continue
 
             resp.raise_for_status()
             return resp.json()
 
+        except PublicRateLimitError:
+            raise
         except httpx.HTTPStatusError as exc:
             logger.error(
                 "Public API HTTP %s for %s: %s",
@@ -92,7 +103,7 @@ async def _public_request(
             )
             raise
         except Exception as exc:
-            if attempt == 0:
+            if retry_on_failure and attempt == 0:
                 logger.warning("Public API request failed (%s), retrying: %s", endpoint, exc)
                 await asyncio.sleep(0.5)
                 continue
@@ -314,6 +325,8 @@ async def get_candles_strict(
     start: int,
     end: int,
     granularity: str = "FIVE_MINUTE",
+    *,
+    retry_on_failure: bool = True,
 ) -> List[Dict[str, Any]]:
     """Fetch candles only when Coinbase authoritatively describes the window."""
     cache_key = f"candles_{product_id}_{granularity}"
@@ -333,6 +346,7 @@ async def get_candles_strict(
         result = await _public_request(
             f"/api/v3/brokerage/market/products/{product_id}/candles",
             params=params,
+            retry_on_failure=retry_on_failure,
         )
         if not isinstance(result, dict) or not isinstance(result.get("candles"), list):
             raise CandleCoverageUnavailable(
