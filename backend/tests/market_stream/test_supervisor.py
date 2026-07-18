@@ -2276,7 +2276,38 @@ async def test_periodic_repair_failure_is_contained_until_next_tick():
     assert backfill.backfill_requirements.await_args.kwargs["priority_keys"] == {
         ("BTC-USD", "ONE_MINUTE"),
     }
-    sleep.assert_awaited_once_with(supervisor.config.repair_interval_seconds)
+    assert sleep.await_args.args[0] == pytest.approx(supervisor.config.repair_interval_seconds, abs=0.1)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("elapsed", "expected_sleep"), [(15.0, 45.0), (75.0, 0.0)])
+async def test_periodic_repair_interval_is_measured_from_iteration_start(elapsed, expected_sleep):
+    key = ("BTC-USD", "ONE_MINUTE")
+    pipeline = MagicMock()
+    pipeline.get_repair_requirements.return_value = {key: 2}
+    pipeline.get_gap_requirements.return_value = {key: 2}
+    pipeline.get_repair_fences.return_value = {key: None}
+    pipeline.get_repair_gap_windows.return_value = {key: (60, 120)}
+    pipeline.apply_backfill = AsyncMock()
+    backfill = AsyncMock()
+    backfill.backfill_requirements.return_value = RequirementBackfillResult(
+        completed={}, deferred=(key,), errors={}, request_count=0,
+    )
+    sleep = AsyncMock(side_effect=asyncio.CancelledError)
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True, repair_interval_seconds=60),
+        redis=AsyncMock(),
+        candle_pipeline=pipeline,
+        requirement_loader=AsyncMock(),
+        backfill=backfill,
+        sleep=sleep,
+        monotonic=MagicMock(side_effect=[100.0, 100.0 + elapsed]),
+    )
+
+    with pytest.raises(asyncio.CancelledError):
+        await supervisor._repair_candles()
+
+    sleep.assert_awaited_once_with(expected_sleep)
 
 
 @pytest.mark.asyncio
@@ -2545,7 +2576,7 @@ async def test_repair_requirement_failure_is_contained_until_next_tick():
     with pytest.raises(asyncio.CancelledError):
         await supervisor._repair_candles()
 
-    sleep.assert_awaited_once_with(supervisor.config.repair_interval_seconds)
+    assert sleep.await_args.args[0] == pytest.approx(supervisor.config.repair_interval_seconds, abs=0.1)
 
 
 @pytest.mark.asyncio
