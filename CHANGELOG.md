@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.38.6] - 2026-07-17
+
+### Fixed
+- **Production-sized streaming cohorts can now prove restart recovery without reusing pre-restart acceptance samples.** Acceptance schema v4 keeps exact-cohort gap, reconnect, and restart recovery proofs through bounded history warm-up, resets quantitative close, latency, volume, breadth, and parity evidence, and starts a fresh evidence window when history becomes ready. A restored restart is credited only after readiness and a newly streamed trade-bearing candle closes; series-membership changes, stale snapshots, observation gaps, and malformed state still reset or reject the proof.
+
 ## [v3.38.5] - 2026-07-17
 
 ### Changed
