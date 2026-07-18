@@ -221,8 +221,8 @@ class CoinbaseStreamSupervisor:
             gap_anchors = self.candle_pipeline.get_repair_gap_anchors(self._requirements)
             repaired = await self.backfill.backfill_requirements(
                 self._requirements,
-                end=repair_end,
-                gap_anchors=gap_anchors,
+                end=repair_end, gap_anchors=gap_anchors,
+                priority_keys=set(gap_anchors),
             )
             await self.candle_pipeline.apply_backfill(
                 repaired.completed,
@@ -355,8 +355,8 @@ class CoinbaseStreamSupervisor:
                     gap_anchors = self.candle_pipeline.get_repair_gap_anchors(pending)
                     result = await self.backfill.backfill_requirements(
                         pending,
-                        end=repair_end,
-                        gap_anchors=gap_anchors,
+                        end=repair_end, gap_anchors=gap_anchors,
+                        priority_keys=set(self.candle_pipeline.get_gap_requirements()) & set(pending),
                     )
                     await self.candle_pipeline.apply_backfill(
                         result.completed,
