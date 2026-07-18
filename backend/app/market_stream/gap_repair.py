@@ -5,6 +5,7 @@ from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
+from functools import partial
 from typing import Any
 
 from app.coinbase_api.public_market_data import get_candles_strict
@@ -52,7 +53,10 @@ class BoundedCandleBackfill:
     def __init__(
         self,
         *,
-        fetch_candles: Callable[[str, int, int, str], Awaitable[list[dict[str, Any]]]] = get_candles_strict,
+        fetch_candles: Callable[[str, int, int, str], Awaitable[list[dict[str, Any]]]] = partial(
+            get_candles_strict,
+            retry_on_failure=False,
+        ),
         max_concurrency: int = 2,
         max_requests_per_run: int = 20,
         request_permit: Callable[[str], Awaitable[None]] | None = None,

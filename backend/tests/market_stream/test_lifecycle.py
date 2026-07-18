@@ -63,7 +63,7 @@ async def test_enabled_lifecycle_starts_and_stores_supervisor():
     repair_backfill = supervisor_class.call_args.kwargs["backfill"]
     assert parity_backfill.request_owner == "parity"
     assert repair_backfill.request_owner == "repair"
-    assert repair_backfill.max_requests_per_run == 20
+    assert repair_backfill.max_requests_per_run == 15
     assert parity_backfill.request_permit.__self__ is repair_backfill.request_permit.__self__
     assert supervisor_class.call_args.kwargs["rest_budget"] is repair_backfill.request_permit.__self__
     assert supervisor_class.call_args.kwargs["parity_service"] is parity_class.return_value

@@ -15,6 +15,7 @@ from app.market_stream.models import ClosedCandle, ProductStatusEvent
 from app.market_stream.parity import CandleParityService
 from app.market_stream.pipeline import StreamCandlePipeline
 from app.market_stream.coinbase_protocol import parse_coinbase_message
+from app.market_stream.recovery_exercise import STREAM_RECOVERY_EXERCISE_CHANNEL
 from app.market_stream.rest_budget import StreamRestRequestBudget
 from app.market_stream.supervisor import CoinbaseStreamSupervisor
 from app.market_stream.subscriptions import BotStreamSubscription, StreamSubscriptionIndex
@@ -113,6 +114,7 @@ def test_rest_budget_rebalances_for_warming_repairs_and_ready_parity():
     budget.set_owner_limits.assert_called_with(repair=20, parity=0)
 
     supervisor.candle_pipeline.get_warming_requirements.return_value = {}
+    supervisor.candle_pipeline.get_gap_requirements.return_value = {}
     supervisor.candle_pipeline.get_repair_requirements.return_value = {("BTC-USD", "ONE_HOUR"): 100}
     supervisor._rebalance_rest_budget()
     budget.set_owner_limits.assert_called_with(repair=10, parity=10)
@@ -122,14 +124,34 @@ def test_rest_budget_rebalances_for_warming_repairs_and_ready_parity():
     budget.set_owner_limits.assert_called_with(repair=0, parity=20)
 
 
+def test_rest_budget_prioritizes_explicit_gap_repair_without_raising_cap():
+    pipeline = MagicMock()
+    pipeline.get_warming_requirements.return_value = {}
+    pipeline.get_gap_requirements.return_value = {("BTC-USD", "ONE_MINUTE"): 100}
+    pipeline.get_repair_requirements.return_value = {("BTC-USD", "ONE_MINUTE"): 100}
+    budget = MagicMock(spec=StreamRestRequestBudget)
+    budget.max_requests_per_minute = 15
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True),
+        redis=AsyncMock(),
+        candle_pipeline=pipeline,
+        rest_budget=budget,
+    )
+
+    supervisor._rebalance_rest_budget()
+
+    budget.set_owner_limits.assert_called_once_with(repair=15, parity=0)
+
+
 def test_rest_budget_ignores_repairs_while_their_backoff_is_active():
     now = datetime(2026, 7, 17, 12, 0, tzinfo=timezone.utc)
     requirement = ("BTC-USD", "ONE_HOUR")
     pipeline = MagicMock()
     pipeline.get_warming_requirements.return_value = {}
+    pipeline.get_gap_requirements.return_value = {requirement: 100}
     pipeline.get_repair_requirements.return_value = {requirement: 100}
     budget = MagicMock(spec=StreamRestRequestBudget)
-    budget.max_requests_per_minute = 20
+    budget.max_requests_per_minute = 15
     supervisor = CoinbaseStreamSupervisor(
         StreamMarketDataConfig(enabled=True),
         redis=AsyncMock(),
@@ -139,16 +161,17 @@ def test_rest_budget_ignores_repairs_while_their_backoff_is_active():
     supervisor._repair_not_before[requirement] = now.timestamp() + 30
 
     supervisor._rebalance_rest_budget(at=now)
-    budget.set_owner_limits.assert_called_once_with(repair=0, parity=20)
+    budget.set_owner_limits.assert_called_once_with(repair=0, parity=15)
 
     supervisor._rebalance_rest_budget(at=now + timedelta(seconds=31))
-    budget.set_owner_limits.assert_called_with(repair=10, parity=10)
+    budget.set_owner_limits.assert_called_with(repair=15, parity=0)
 
 
 @pytest.mark.asyncio
 async def test_parity_waits_without_rest_requests_until_history_is_ready():
     pipeline = MagicMock()
     pipeline.get_warming_requirements.return_value = {("BTC-USD", "ONE_HOUR"): 100}
+    pipeline.get_gap_requirements.return_value = {}
     pipeline.get_repair_requirements.return_value = {("BTC-USD", "ONE_HOUR"): 100}
     parity = MagicMock()
     parity.run_ready = AsyncMock()
@@ -1371,11 +1394,254 @@ async def test_redis_invalidation_listener_coalesces_tenant_free_wakeups():
     with pytest.raises(asyncio.CancelledError):
         await supervisor._listen_for_subscription_invalidations()
 
-    pubsub.subscribe.assert_awaited_once_with(STREAM_SUBSCRIPTION_INVALIDATION_CHANNEL)
+    pubsub.subscribe.assert_awaited_once_with(
+        STREAM_SUBSCRIPTION_INVALIDATION_CHANNEL,
+        STREAM_RECOVERY_EXERCISE_CHANNEL,
+    )
     assert all(item.kwargs == {"timeout": 1.0} for item in pubsub.get_message.await_args_list)
     sleep.assert_awaited_once_with(0.1)
     pubsub.aclose.assert_awaited_once_with()
     assert supervisor._subscription_invalidated.is_set()
+
+
+@pytest.mark.asyncio
+async def test_redis_listener_routes_recovery_exercise_without_subscription_invalidation():
+    token = "a" * 32
+    payload = json.dumps({
+        "version": 1,
+        "action": "reconnect_shard",
+        "token": token,
+        "shard_id": 0,
+        "requested_at": "2026-07-17T12:01:05+00:00",
+    })
+    pubsub = FinitePubSub([
+        {"type": "message", "channel": STREAM_RECOVERY_EXERCISE_CHANNEL.encode(), "data": payload.encode()},
+    ])
+    redis = MagicMock()
+    redis.pubsub.return_value = pubsub
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True),
+        redis=redis,
+        candle_pipeline=AsyncMock(),
+        requirement_loader=AsyncMock(),
+        backfill=AsyncMock(),
+    )
+    supervisor._handle_recovery_exercise_message = AsyncMock()
+
+    with pytest.raises(asyncio.CancelledError):
+        await supervisor._listen_for_subscription_invalidations()
+
+    supervisor._handle_recovery_exercise_message.assert_awaited_once_with(payload.encode())
+    assert supervisor._subscription_invalidated.is_set() is False
+    pubsub.aclose.assert_awaited_once_with()
+
+
+def _ready_recovery_exercise_supervisor(*, redis=None, now=None):
+    checked_at = now or datetime(2026, 7, 17, 12, 1, 5, tzinfo=timezone.utc)
+    pipeline = MagicMock()
+    pipeline.get_warming_requirements.return_value = {}
+    pipeline.get_gap_requirements.return_value = {}
+    acceptance = MagicMock()
+    acceptance.snapshot.return_value = {
+        "version": 4,
+        "checked_at": checked_at.isoformat(),
+        "restart_recovery_pending": False,
+        "repair_sla_breach_count": 0,
+        "degraded_series_count": 0,
+        "warming_series_count": 0,
+        "repaired_gap_count": 2,
+        "reconnect_recovery_count": 3,
+        "gates": {"history_ready_100": True},
+    }
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True, shadow_mode=True, execution_enabled=False),
+        redis=redis or AsyncMock(),
+        candle_pipeline=pipeline,
+        acceptance_tracker=acceptance,
+        recovery_exercise_authorizer=lambda _command: True,
+    )
+    supervisor._requirements = {
+        ("BTC-USD", "ONE_MINUTE"): 100,
+        ("BTC-USD", "ONE_HOUR"): 100,
+    }
+    supervisor._shard_products[0].add("BTC-USD")
+    websocket = MagicMock()
+    websocket.close = AsyncMock()
+    supervisor._active_websockets[0] = websocket
+    supervisor.health.snapshot = MagicMock(return_value={
+        "subscription": {"coverage_pct": 100.0},
+        "shards": {0: {"connected": True}},
+    })
+    return supervisor, websocket, checked_at
+
+
+@pytest.mark.asyncio
+async def test_recovery_exercise_closes_one_ready_shadow_shard_and_publishes_acceptance():
+    redis = AsyncMock()
+    supervisor, websocket, checked_at = _ready_recovery_exercise_supervisor(redis=redis)
+    token = "a" * 32
+    command = json.dumps({
+        "version": 1,
+        "action": "reconnect_shard",
+        "token": token,
+        "shard_id": 0,
+        "requested_at": checked_at.isoformat(),
+    })
+
+    accepted = await supervisor._handle_recovery_exercise_message(command, received_at=checked_at)
+
+    assert accepted is True
+    websocket.close.assert_awaited_once_with(code=1012, reason="bounded operator recovery exercise")
+    assert redis.set.await_count == 2
+    cooldown_call, result_call = redis.set.await_args_list
+    assert cooldown_call.kwargs == {"ex": 600, "nx": True}
+    result_key, raw_result = result_call.args
+    assert result_key.endswith(token)
+    result = json.loads(raw_result)
+    assert result == {
+        "version": 1,
+        "status": "accepted",
+        "token": token,
+        "shard_id": 0,
+        "accepted_at": checked_at.isoformat(),
+        "baseline_reconnects": 0,
+        "baseline_shard_reconnects": 0,
+        "baseline_repaired_gap_count": 2,
+        "baseline_reconnect_recovery_count": 3,
+    }
+    assert result_call.kwargs == {"ex": 600}
+
+
+@pytest.mark.asyncio
+async def test_recovery_exercise_completion_can_overtake_socket_close_acknowledgement():
+    redis = AsyncMock()
+    supervisor, _websocket, checked_at = _ready_recovery_exercise_supervisor(redis=redis)
+    token = "9" * 32
+    command = json.dumps({
+        "version": 1,
+        "action": "reconnect_shard",
+        "token": token,
+        "shard_id": 0,
+        "requested_at": checked_at.isoformat(),
+    })
+
+    async def reconnect_during_close(close_awaitable, *, timeout):
+        assert timeout == 5
+        await close_awaitable
+        supervisor._pending_reconnect_recoveries.add(0)
+        await supervisor._record_recovered_reconnects(set(), set(), checked_at=checked_at)
+
+    supervisor.wait_for = reconnect_during_close
+
+    assert await supervisor._handle_recovery_exercise_message(command, received_at=checked_at) is True
+
+    result = json.loads(redis.set.await_args.args[1])
+    assert result["status"] == "completed"
+    assert result["token"] == token
+    assert supervisor._active_recovery_exercise is None
+
+
+@pytest.mark.asyncio
+async def test_recovery_exercise_rejects_second_command_during_cooldown():
+    redis = AsyncMock()
+    redis.set.side_effect = [True, None, False, None]
+    supervisor, websocket, checked_at = _ready_recovery_exercise_supervisor(redis=redis)
+
+    def command(token):
+        return json.dumps({
+            "version": 1,
+            "action": "reconnect_shard",
+            "token": token,
+            "shard_id": 0,
+            "requested_at": checked_at.isoformat(),
+        })
+
+    assert await supervisor._handle_recovery_exercise_message(
+        command("d" * 32), received_at=checked_at,
+    ) is True
+    replacement, _replacement_websocket, _ = _ready_recovery_exercise_supervisor(redis=redis)
+    assert await replacement._handle_recovery_exercise_message(
+        command("e" * 32), received_at=checked_at,
+    ) is False
+
+    result = json.loads(redis.set.await_args.args[1])
+    assert result["reason"] == "cooldown_active"
+    websocket.close.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("mutate", "reason"),
+    [
+        (lambda supervisor: supervisor.candle_pipeline.get_warming_requirements.return_value.update(
+            {("BTC-USD", "ONE_HOUR"): 100}
+        ), "history_not_ready"),
+        (lambda supervisor: supervisor.candle_pipeline.get_gap_requirements.return_value.update(
+            {("BTC-USD", "ONE_MINUTE"): 100}
+        ), "existing_gap"),
+        (lambda supervisor: supervisor.health.snapshot.return_value["subscription"].update(
+            {"coverage_pct": 99.0}
+        ), "subscription_coverage_incomplete"),
+        (lambda supervisor: supervisor.acceptance_tracker.snapshot.return_value.update(
+            {"restart_recovery_pending": True}
+        ), "restart_recovery_pending"),
+        (lambda supervisor: setattr(supervisor.config, "shadow_mode", False), "shadow_only"),
+        (lambda supervisor: setattr(supervisor, "recovery_exercise_authorizer", lambda _command: False),
+         "operator_authority_missing"),
+    ],
+)
+async def test_recovery_exercise_rejects_unsafe_runtime_state(mutate, reason):
+    redis = AsyncMock()
+    supervisor, websocket, checked_at = _ready_recovery_exercise_supervisor(redis=redis)
+    mutate(supervisor)
+    token = "b" * 32
+    command = json.dumps({
+        "version": 1,
+        "action": "reconnect_shard",
+        "token": token,
+        "shard_id": 0,
+        "requested_at": checked_at.isoformat(),
+    })
+
+    accepted = await supervisor._handle_recovery_exercise_message(command, received_at=checked_at)
+
+    assert accepted is False
+    websocket.close.assert_not_awaited()
+    result = json.loads(redis.set.await_args.args[1])
+    assert result["status"] == "rejected"
+    assert result["reason"] == reason
+
+
+@pytest.mark.asyncio
+async def test_recovery_exercise_rejects_higher_timeframe_boundary_and_stale_command():
+    boundary = datetime(2026, 7, 17, 12, 59, 5, tzinfo=timezone.utc)
+    redis = AsyncMock()
+    supervisor, websocket, _checked_at = _ready_recovery_exercise_supervisor(redis=redis, now=boundary)
+    token = "c" * 32
+    command = json.dumps({
+        "version": 1,
+        "action": "reconnect_shard",
+        "token": token,
+        "shard_id": 0,
+        "requested_at": boundary.isoformat(),
+    })
+
+    assert await supervisor._handle_recovery_exercise_message(command, received_at=boundary) is False
+    first = json.loads(redis.set.await_args.args[1])
+    assert first["reason"] == "unsafe_timeframe_boundary"
+
+    redis.reset_mock()
+    stale = json.dumps({
+        "version": 1,
+        "action": "reconnect_shard",
+        "token": token,
+        "shard_id": 0,
+        "requested_at": (boundary - timedelta(seconds=11)).isoformat(),
+    })
+    assert await supervisor._handle_recovery_exercise_message(stale, received_at=boundary) is False
+    second = json.loads(redis.set.await_args.args[1])
+    assert second["reason"] == "stale_command"
+    websocket.close.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -2350,7 +2616,8 @@ async def test_short_lived_connections_back_off_exponentially_until_valid_messag
     acceptance.record_reconnect_recovery.assert_not_called()
 
 
-def test_reconnect_recovery_waits_for_its_shard_requirements_and_live_coverage():
+@pytest.mark.asyncio
+async def test_reconnect_recovery_waits_for_its_shard_requirements_and_live_coverage():
     acceptance = MagicMock()
     supervisor = CoinbaseStreamSupervisor(
         StreamMarketDataConfig(enabled=True, connection_shards=3),
@@ -2368,6 +2635,12 @@ def test_reconnect_recovery_waits_for_its_shard_requirements_and_live_coverage()
     supervisor._active_websockets[1] = MagicMock()
     supervisor._active_websockets[2] = MagicMock()
     supervisor._pending_reconnect_recoveries = {0, 1, 2}
+    supervisor._active_recovery_exercise = {
+        "version": 1,
+        "status": "accepted",
+        "token": "f" * 32,
+        "shard_id": 1,
+    }
     supervisor.health.register_products(("BTC-USD", "ETH-USD"))
     subscription_message = parse_coinbase_message((FIXTURE_DIR / "subscriptions.json").read_text())
     for shard_id, product_id in enumerate(("BTC-USD", "ETH-USD")):
@@ -2379,13 +2652,48 @@ def test_reconnect_recovery_waits_for_its_shard_requirements_and_live_coverage()
             shard_id=shard_id,
         )
 
-    supervisor._record_recovered_reconnects({("BTC-USD", "ONE_MINUTE")}, set())
+    await supervisor._record_recovered_reconnects({("BTC-USD", "ONE_MINUTE")}, set())
 
     assert supervisor._pending_reconnect_recoveries == {0, 2}
     acceptance.record_reconnect_recovery.assert_called_once_with()
-    supervisor._record_recovered_reconnects(set(), set())
+    completed = json.loads(supervisor.redis.set.await_args.args[1])
+    assert completed["status"] == "completed"
+    assert completed["token"] == "f" * 32
+    assert completed["shard_id"] == 1
+    assert supervisor._active_recovery_exercise is None
+    await supervisor._record_recovered_reconnects(set(), set())
     assert acceptance.record_reconnect_recovery.call_count == 2
     assert supervisor._pending_reconnect_recoveries == {2}
+
+
+@pytest.mark.asyncio
+async def test_recovery_exercise_completion_retries_after_redis_failure():
+    redis = AsyncMock()
+    redis.set.side_effect = [ConnectionError("redis unavailable"), None]
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True),
+        redis=redis,
+        acceptance_tracker=MagicMock(),
+    )
+    supervisor._requirements = {("BTC-USD", "ONE_MINUTE"): 100}
+    supervisor._shard_products[0].add("BTC-USD")
+    supervisor._active_websockets[0] = MagicMock()
+    supervisor._pending_reconnect_recoveries = {0}
+    supervisor._active_recovery_exercise = {
+        "version": 1,
+        "status": "accepted",
+        "token": "a" * 32,
+        "shard_id": 0,
+    }
+    supervisor.health.snapshot = MagicMock(return_value={"subscription": {"coverage_pct": 100.0}})
+
+    await supervisor._record_recovered_reconnects(set(), set())
+    await supervisor._record_recovered_reconnects(set(), set())
+
+    assert redis.set.await_count == 2
+    assert supervisor._active_recovery_exercise is None
+    assert supervisor._pending_recovery_exercise_completion is None
+    supervisor.acceptance_tracker.record_reconnect_recovery.assert_called_once_with()
 
 
 @pytest.mark.asyncio
