@@ -636,6 +636,30 @@ async def test_health_loop_publishes_shadow_evaluation_capacity_and_contains_sam
 
 
 @pytest.mark.asyncio
+async def test_health_loop_publishes_causal_late_after_close_telemetry():
+    redis = AsyncMock()
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True),
+        redis=redis,
+        sleep=AsyncMock(side_effect=asyncio.CancelledError),
+    )
+    builder = supervisor.candle_pipeline.builder
+    builder.late_after_close_count = 6
+    builder.late_published_source_timely_count = 4
+    builder.late_published_source_late_count = 1
+    builder.late_deadline_count = 1
+
+    with pytest.raises(asyncio.CancelledError):
+        await supervisor._publish_health()
+
+    payload = json.loads(redis.set.await_args.args[1])
+    assert payload["candle_builder"]["late_after_close"] == 6
+    assert payload["candle_builder"]["late_published_source_timely"] == 4
+    assert payload["candle_builder"]["late_published_source_late"] == 1
+    assert payload["candle_builder"]["late_deadline"] == 1
+
+
+@pytest.mark.asyncio
 async def test_health_loop_times_out_shadow_telemetry_without_suppressing_base_health():
     async def timeout(awaitable, *, timeout):
         assert timeout == 2.0

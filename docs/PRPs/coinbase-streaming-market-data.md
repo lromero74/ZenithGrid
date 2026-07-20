@@ -310,6 +310,7 @@ when work is partial or a decision changes.
   - [x] Close on a per-shard minimum source-publication watermark after every redundant envelope is ingested
   - [x] Fence live REST history restoration to the per-product source-close watermark
   - [x] Reconcile preloaded REST candles at source-safe 1m and higher-timeframe close boundaries
+  - [x] Attribute late-after-close rejection to published/source-timely, published/source-late, or deadline-late cause
 - [ ] Phase 3 - Bounded REST parity service
   - [x] Sampling budget and publication-lag handling
   - [x] OHLCV tolerances, divergence quarantine, rolling metrics
@@ -2349,6 +2350,19 @@ authoritative reuse, synthetic replacement, rollup delivery, and requirement-rem
 at 984 seconds still showed 265/265 redundant coverage, zero reconnects, sequence gaps, parse failures, REST
 budget rate-limit events, or alerts, while `late_after_close` had reached 3,557, corroborating that the unfenced
 backfill race continued after the first sample. The v3.39.7 generation is invalid and grants no Phase 3 or canary credit.
+
+**v3.39.8 tagged reconciliation finding (2026-07-20):** exact tag `v3.39.8` started on Lightsail at
+`16:11:31Z` in combined shadow mode with no service restart, Coinbase throttle, reconnect, sequence, parse,
+watchdog, or traceback event. Its first source-safe window emitted 192/192 expected candles with 100% availability
+and on-time publication, but `late_after_close` rose to 1,652 by 156 seconds and 4,739 by 358 seconds while
+availability fell to 48%. A separate 90-second read-only Coinbase WebSocket sample across all 265 products observed
+1,556 envelopes and 2,990 update trades with zero source-late trades, timestamp regressions, or heartbeat overtakes;
+maximum trade publication lag was 0.439 seconds. This rules out ordinary exchange publication delay in that sample
+but does not identify which local fence rejects the production trades. v3.39.9 therefore adds bounded aggregate
+causal counters for source-timely trades rejected by an already-published fence, source-late trades rejected by that
+fence, and deadline-late trades rejected before publication. The health contract validates that these categories sum
+exactly to the existing late-after-close total. The diagnostic adds no product identifiers, REST traffic, account
+state, strategy behavior, or execution path. The v3.39.8 generation is invalid and grants no Phase 3 or canary credit.
 
 ---
 
