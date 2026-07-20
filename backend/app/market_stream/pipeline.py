@@ -233,12 +233,22 @@ class StreamCandlePipeline:
                 ) in degraded
         }
 
-    def get_gap_requirements(self) -> dict[tuple[str, str], int]:
-        return {
+    def get_gap_requirements(self, *, restart_only: bool = False) -> dict[tuple[str, str], int]:
+        if restart_only:
+            return {
+                key: self._requirements.get(key, 1)
+                for key, restart_buckets in self._restart_gap_buckets.items()
+                if (
+                    (gap_buckets := self.store.get_gap_bucket_starts(*key)) is not None
+                    and gap_buckets.issubset(restart_buckets)
+                )
+            }
+        gaps = {
             key: lookback
             for key, lookback in self._requirements.items()
             if self.store.get_health(*key, include_parity_quarantine=False) is ProductStreamState.GAP
         }
+        return gaps
 
     def get_warming_requirements(self) -> dict[tuple[str, str], int]:
         return {
@@ -255,13 +265,7 @@ class StreamCandlePipeline:
         async with self._mutation_lock:
             current_gaps = set(self.get_gap_requirements())
             warming = set(self.get_warming_requirements())
-            exact_restart_gaps = {
-                key for key, restart_buckets in self._restart_gap_buckets.items()
-                if (
-                    (gap_buckets := self.store.get_gap_bucket_starts(*key)) is not None
-                    and gap_buckets.issubset(restart_buckets)
-                )
-            }
+            exact_restart_gaps = set(self.get_gap_requirements(restart_only=True))
             restart_recovery = exact_restart_gaps, bool(self._restart_quarantined_buckets)
             return current_gaps, warming, restart_recovery
 

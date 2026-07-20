@@ -363,6 +363,55 @@ async def test_requirement_backfill_prioritizes_gaps_then_uses_remaining_capacit
 
 
 @pytest.mark.asyncio
+async def test_requirement_backfill_prioritizes_live_then_restart_then_warming():
+    async def fetch(_product_id, start, end, _granularity):
+        return [_rest_candle(value) for value in range(start, end, 60)]
+
+    service = BoundedCandleBackfill(fetch_candles=fetch, max_concurrency=1, max_requests_per_run=1)
+    live = ("LIVE-USD", "ONE_MINUTE")
+    restart = ("RESTART-USD", "ONE_MINUTE")
+    warming = ("WARM-USD", "ONE_MINUTE")
+    remaining = {live: 1, restart: 1, warming: 1}
+
+    selected = []
+    for _run in range(3):
+        result = await service.backfill_requirements(
+            remaining,
+            end=60_000,
+            priority_keys={live} & set(remaining),
+            secondary_priority_keys={restart} & set(remaining),
+        )
+        selected.extend(result.completed)
+        remaining = {key: value for key, value in remaining.items() if key not in result.completed}
+
+    assert selected == [live, restart, warming]
+
+
+@pytest.mark.asyncio
+async def test_requirement_backfill_rotates_restart_priority_tier_fairly():
+    async def fetch(_product_id, start, end, _granularity):
+        return [_rest_candle(value) for value in range(start, end, 60)]
+
+    service = BoundedCandleBackfill(fetch_candles=fetch, max_concurrency=1, max_requests_per_run=1)
+    restart = {
+        (f"RESTART-{suffix}", "ONE_MINUTE"): 1
+        for suffix in ("AAA", "BBB", "CCC")
+    }
+
+    results = [
+        await service.backfill_requirements(
+            restart,
+            end=60_000 + run * 60,
+            secondary_priority_keys=set(restart),
+        )
+        for run in range(3)
+    ]
+
+    assert [next(iter(result.completed)) for result in results] == list(restart)
+    assert all(result.request_count == 1 for result in results)
+
+
+@pytest.mark.asyncio
 async def test_requirement_backfill_uses_capacity_too_small_for_next_weighted_gap_for_warming():
     async def fetch(_product_id, start, end, _granularity):
         return [_rest_candle(value) for value in range(start, end, 60)]
@@ -855,6 +904,34 @@ async def test_aligned_direct_gap_anchors_share_one_exact_proof_page():
         ("QUIET-USD", "ONE_MINUTE"): (30_240, 30_300),
         ("QUIET-USD", "FIVE_MINUTE"): (30_000, 30_300),
     }
+
+
+@pytest.mark.asyncio
+async def test_shared_exact_proof_page_crosses_priority_tiers_without_extra_request():
+    fetch = AsyncMock(return_value=[_rest_candle(12_300)])
+    permit = AsyncMock()
+    service = BoundedCandleBackfill(
+        fetch_candles=fetch,
+        max_requests_per_run=1,
+        request_permit=permit,
+    )
+    live = ("QUIET-USD", "ONE_MINUTE")
+    restart = ("QUIET-USD", "FIVE_MINUTE")
+    requirements = {live: 700, restart: 700}
+
+    result = await service.backfill_requirements(
+        requirements,
+        end=60_000,
+        gap_anchors={live: 30_240, restart: 30_000},
+        priority_keys={live},
+        secondary_priority_keys={restart},
+    )
+
+    fetch.assert_awaited_once_with("QUIET-USD", 12_300, 30_300, "ONE_MINUTE")
+    permit.assert_awaited_once_with("repair")
+    assert result.deferred == ()
+    assert result.request_count == 1
+    assert set(result.coverage_windows) == set(requirements)
 
 
 @pytest.mark.asyncio

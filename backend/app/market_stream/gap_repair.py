@@ -88,6 +88,7 @@ class BoundedCandleBackfill:
         self._semaphore = asyncio.Semaphore(max_concurrency)
         self._selection_cursor = 0
         self._priority_selection_cursor = 0
+        self._secondary_priority_selection_cursor = 0
 
     async def backfill(self, product_id: str, *, lookback: int, end: int) -> tuple[ClosedCandle, ...]:
         if not product_id or lookback <= 0:
@@ -172,6 +173,7 @@ class BoundedCandleBackfill:
         gap_anchors: dict[tuple[str, str], int] | None = None,
         gap_windows: dict[tuple[str, str], tuple[int, int]] | None = None,
         priority_keys: set[tuple[str, str]] | None = None,
+        secondary_priority_keys: set[tuple[str, str]] | None = None,
         request_limit: int | None = None,
     ) -> RequirementBackfillResult:
         selection_limit = self.max_requests_per_run if request_limit is None else request_limit
@@ -197,7 +199,10 @@ class BoundedCandleBackfill:
         if not plans:
             return RequirementBackfillResult({}, (), {}, 0)
         selected, deferred, errors = self._select_backfill_plans(
-            plans, priority_keys or set(), request_limit=selection_limit,
+            plans,
+            priority_keys or set(),
+            secondary_priority_keys or set(),
+            request_limit=selection_limit,
         )
         page_cache: dict[tuple[str, int, int, str], asyncio.Task[list[dict[str, Any]]]] = {}
 
@@ -232,24 +237,41 @@ class BoundedCandleBackfill:
         self,
         plans: tuple[_BackfillPlan, ...],
         priority_keys: set[tuple[str, str]],
+        secondary_priority_keys: set[tuple[str, str]],
         *,
         request_limit: int,
     ) -> tuple[list[_BackfillPlan], list[tuple[str, str]], dict[tuple[str, str], str]]:
         priority = tuple(plan for plan in plans if (plan.product_id, plan.timeframe) in priority_keys)
-        regular = tuple(plan for plan in plans if (plan.product_id, plan.timeframe) not in priority_keys)
+        secondary_keys = secondary_priority_keys - priority_keys
+        secondary = tuple(plan for plan in plans if (plan.product_id, plan.timeframe) in secondary_keys)
+        regular = tuple(
+            plan for plan in plans
+            if (plan.product_id, plan.timeframe) not in priority_keys | secondary_keys
+        )
+        selected_pages: set[tuple[str, int, int, str]] = set()
         selected, deferred, errors, used, self._priority_selection_cursor = self._select_plan_group(
             priority,
             cursor=self._priority_selection_cursor,
             request_limit=request_limit,
+            selected_pages=selected_pages,
         )
         remaining = request_limit - used
-        if remaining == 0:
-            deferred.extend((plan.product_id, plan.timeframe) for plan in regular)
-            return selected, deferred, errors
+        secondary_selected, secondary_deferred, secondary_errors, used, secondary_cursor = self._select_plan_group(
+            secondary,
+            cursor=self._secondary_priority_selection_cursor,
+            request_limit=remaining,
+            selected_pages=selected_pages,
+        )
+        self._secondary_priority_selection_cursor = secondary_cursor
+        selected.extend(secondary_selected)
+        deferred.extend(secondary_deferred)
+        errors.update(secondary_errors)
+        remaining -= used
         normal_selected, normal_deferred, normal_errors, _used, self._selection_cursor = self._select_plan_group(
             regular,
             cursor=self._selection_cursor,
             request_limit=remaining,
+            selected_pages=selected_pages,
         )
         selected.extend(normal_selected)
         deferred.extend(normal_deferred)
@@ -262,6 +284,7 @@ class BoundedCandleBackfill:
         *,
         cursor: int,
         request_limit: int,
+        selected_pages: set[tuple[str, int, int, str]],
     ) -> tuple[
         list[_BackfillPlan],
         list[tuple[str, str]],
@@ -277,7 +300,6 @@ class BoundedCandleBackfill:
         deferred = []
         errors = {}
         remaining = request_limit
-        selected_pages: set[tuple[str, int, int, str]] = set()
         last_selected_offset = None
         first_deferred_offset = None
         for offset, plan in enumerate(ordered):
