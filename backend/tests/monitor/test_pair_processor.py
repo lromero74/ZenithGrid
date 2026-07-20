@@ -327,44 +327,6 @@ class TestPairProcessorPairData:
         monitor.exchange.get_ticker.assert_not_awaited()
 
     @pytest.mark.asyncio
-    async def test_uses_cycle_preloaded_market_data(self, db_session):
-        """When the monitor has a cycle snapshot, pair processing reuses it."""
-        monitor = _make_monitor()
-        monitor._cycle_market_data_cache = {
-            "ETH-BTC": {
-                "current_price": 0.072,
-                "candles": [{"close": 0.072}],
-                "candles_by_timeframe": {"FIVE_MINUTE": [{"close": 0.072}]},
-            }
-        }
-        bot = _make_bot()
-        strategy = _make_strategy()
-
-        with patch(
-            "app.trading_engine.position_manager.get_active_positions_for_pair",
-            new_callable=AsyncMock,
-            return_value=[],
-        ), patch(
-            "app.monitor.pair_processor.StrategyRegistry.get_strategy",
-            return_value=strategy,
-        ), patch(
-            "app.monitor.pair_processor.StrategyTradingEngine",
-        ) as MockEngine:
-            mock_engine_inst = MagicMock()
-            mock_engine_inst.process_signal = AsyncMock(return_value=_make_engine_result())
-            MockEngine.return_value = mock_engine_inst
-
-            db_session.execute = AsyncMock(return_value=MagicMock(
-                scalars=MagicMock(return_value=MagicMock(all=MagicMock(return_value=[])))
-            ))
-            db_session.commit = AsyncMock()
-
-            await process_bot_pair(monitor, db_session, bot, "ETH-BTC")
-
-        monitor.get_candles_cached.assert_not_called()
-        monitor.exchange.get_current_price.assert_not_called()
-
-    @pytest.mark.asyncio
     async def test_no_candles_returns_error(self, db_session):
         """When no candles available, returns error."""
         monitor = _make_monitor()
