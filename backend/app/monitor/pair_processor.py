@@ -103,12 +103,6 @@ async def _fetch_market_data(
 
     Returns (current_price, candles, candles_by_timeframe).
     """
-    if pair_data is None:
-        prefetched_cycle_data = getattr(monitor, "_cycle_market_data_cache", None)
-        if isinstance(prefetched_cycle_data, dict):
-            pair_data = prefetched_cycle_data.get(product_id)
-            if pair_data:
-                logger.info("    Using cycle-preloaded market data")
     if pair_data:
         logger.info("    Using pre-fetched market data")
         current_price = pair_data.get("current_price", 0)

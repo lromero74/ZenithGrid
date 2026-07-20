@@ -2547,7 +2547,6 @@
         "_record_pair_quality",
         "_reset_monitor_cycle_metrics",
         "_run_bot_wave",
-        "_warm_candle_cache_for_cycle",
         "cleanup_caches",
         "exchange",
         "get_active_bots",

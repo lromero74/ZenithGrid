@@ -347,6 +347,7 @@ when work is partial or a decision changes.
   - [x] Apply Coinbase 429 feedback to the shared adaptive repair/parity ceiling
   - [x] Feed process-wide public Coinbase 429s into the shared adaptive stream ceiling
   - [x] Bound each atomic repair batch to the current adaptive global/owner allowance
+  - [x] Remove speculative legacy candle warmup before eligibility filtering and fair slicing
   - [x] Start a fresh live repair-SLA clock when an old restart-only series gains an unplanned gap
   - [x] Require 100% redundant source confirmation in Phase 3 acceptance and recovery preflight
   - [ ] Armed production restart challenge completes after readiness and a new live candle
@@ -2220,6 +2221,23 @@ passed all 15 gates at 39.52% CPU, 734,408,704-byte peak service memory, 68,691 
 3,797,034-byte peak stream Redis usage with no restart, leader loss, OOM, or API failure; the same window nevertheless
 recorded 48 pair watchdog timeouts. The v3.39.2 generation is invalid and grants no Phase 3, recovery, parity, or
 canary credit; tagged production must prove the physical-emission fence.
+
+**v3.39.3 bounded-warmup finding (2026-07-20):** the physical-emission fence crossed every earlier throttle
+boundary with zero Coinbase 429s, zero API failures, and zero pair watchdog timeouts through the first 12 minutes.
+The 15-minute Lightsail sample passed all 15 resource gates at 39.07% CPU, 677,810,176-byte peak service memory,
+68,757 bytes/second WebSocket ingress, and 3,794,660-byte peak stream Redis usage with no restart, leader loss, or
+OOM. At 07:46:39 UTC, however, broad bot scans began timing out in clustered batches and accumulated 60 pair
+watchdog failures by 07:48:52 UTC while the public transport still reported zero 429s. Code tracing showed the
+legacy monitor built shared warmup requirements from all 382-392 configured products for each due wide bot before
+the authoritative fair slice limited actual evaluation. A proposed raw-pair slice preview was rejected because
+availability/category gates and warmup-driven pair-quality changes could make the later evaluated slice differ and
+nearly double REST work. Eager cycle warmup and its snapshot bypass are therefore removed. Bots now fetch on demand
+only after availability, category, rebalancer, stream-ownership, open-position, and fair-slice decisions are final.
+The existing process-wide TTL candle cache continues to reuse sufficient histories across bots, and per-key locks
+serialize same-market cache misses; callers that require a deeper history may correctly make a second serialized
+fetch. Timeout carry-forward, rotation state, strategy conditions, and the five-request-per-second public pacing
+limit are unchanged. This correction grants no Phase 3 or canary credit until a tagged production run proves the
+late watchdog batches are gone.
 
 ---
 

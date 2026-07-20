@@ -110,7 +110,6 @@ class TestMultiBotMonitorInit:
         assert monitor._candle_cache == {}
         assert monitor._empty_candle_cache == {}
         assert monitor._pair_quality_cache == {}
-        assert monitor._cycle_market_data_cache == {}
         assert monitor._exchange_cache == {}
 
     def test_init_sets_active_instance(self):
@@ -360,78 +359,31 @@ class TestPairSlicing:
         assert monitor._monitor_cycle_metrics["pair_scans_processed"] == 24
         assert monitor._monitor_cycle_metrics["pair_scans_deferred"] == 76
 
-
 # ===========================================================================
-# Class: TestCandleWarmup
+# Class: TestCandleScheduling
 # ===========================================================================
 
 
-class TestCandleWarmup:
-    """Tests for cycle-level candle warm-up planning and execution."""
-
-    def test_build_candle_warmup_requests_expands_batch_timeframes(self):
-        bot = _make_bot(
-            product_ids=["ETH-BTC", "SOL-BTC"],
-            strategy_type="ai_autonomous",
-            strategy_config={},
-        )
-
-        class _BatchStrategy:
-            def analyze_multiple_pairs_batch(self, *_args, **_kwargs):
-                return {}
-
-        from app.services.candle_requirements import build_bot_candle_requirements
-
-        with patch(
-            "app.services.candle_requirements.StrategyRegistry.get_strategy",
-            return_value=_BatchStrategy(),
-        ):
-            requests = build_bot_candle_requirements(bot, bot.get_trading_pairs())
-
-        assert len(requests) == 14
-        assert requests[("ETH-BTC", "ONE_MINUTE")] == 300
-        assert requests[("ETH-BTC", "FOUR_HOUR")] == 74
-        assert requests[("SOL-BTC", "TEN_MINUTE")] == 100
+class TestCandleScheduling:
+    """Tests that scheduling does not fetch candles before eligibility filtering."""
 
     @pytest.mark.asyncio
-    async def test_warm_candle_cache_for_cycle_prefetches_requests(self, db_session):
+    async def test_collect_due_bots_schedules_wide_bot_without_eager_candle_plan(self):
         monitor = MultiBotMonitor()
-        monitor._fallback_exchange = _make_exchange()
+        pairs = [f"COIN{i}-USD" for i in range(100)]
+        bot = _make_bot(bot_id=47, account_id=10, product_ids=pairs)
+        monitor._record_timed_out_pair(bot.id, "COIN98-USD")
+        db = MagicMock()
+        open_positions = MagicMock()
+        open_positions.all.return_value = [(bot.id, bot.account_id, "COIN99-USD")]
+        db.execute = AsyncMock(return_value=open_positions)
 
-        async def _warm_side_effect(product_id, granularity, lookback_candles):
-            candles = [{"close": 1.0}]
-            monitor._candle_cache[f"{product_id}:{granularity}"] = (
-                utcnow().timestamp(),
-                candles,
-                lookback_candles,
-            )
-            return candles
+        bots_to_process = await monitor._collect_due_bots(db, [bot])
 
-        monitor.get_candles_cached = AsyncMock(side_effect=_warm_side_effect)
-        bot = _make_bot(product_ids=["ETH-BTC"])
-        warmup_requests = {
-            ("ETH-BTC", "FIVE_MINUTE"): 100,
-            ("ETH-BTC", "ONE_MINUTE"): 200,
-        }
-
-        await monitor._warm_candle_cache_for_cycle(db_session, [bot], warmup_requests)
-
-        assert monitor.get_candles_cached.await_count == 2
-        monitor.get_candles_cached.assert_any_await(
-            product_id="ETH-BTC",
-            granularity="FIVE_MINUTE",
-            lookback_candles=100,
-        )
-        monitor.get_candles_cached.assert_any_await(
-            product_id="ETH-BTC",
-            granularity="ONE_MINUTE",
-            lookback_candles=200,
-        )
-        assert "ETH-BTC" in monitor._cycle_market_data_cache
-        snapshot = monitor._cycle_market_data_cache["ETH-BTC"]
-        assert snapshot["current_price"] == 1.0
-        assert snapshot["candles_by_timeframe"]["ONE_MINUTE"] == [{"close": 1.0}]
-
+        assert len(bots_to_process) == 1
+        assert bots_to_process[0][0] == bot.id
+        assert monitor._bot_pair_scan_cursor == {}
+        assert monitor._timed_out_pair_priority[bot.id] == ["COIN98-USD"]
 
 # ===========================================================================
 # Class: TestClearMonitorExchangeCache
@@ -996,6 +948,44 @@ class TestProcessBot:
         assert processed_pairs == product_ids[:6]
         assert set(result) == set(product_ids[:6])
         assert monitor._bot_pair_scan_cursor[bot.id] == 6
+
+    @pytest.mark.asyncio
+    async def test_wide_bot_fetches_candles_only_for_post_filter_slice(self, db_session):
+        """Unavailable configured pairs must not consume speculative candle requests."""
+        exchange = _make_exchange()
+        monitor = MultiBotMonitor(exchange=exchange)
+        product_ids = [f"COIN{i}-USD" for i in range(40)]
+        eligible_pairs = product_ids[20:]
+        bot = _make_bot(product_ids=product_ids, strategy_config={"max_concurrent_deals": 100})
+
+        mock_result = MagicMock()
+        mock_result.scalars.return_value.all.return_value = []
+        db_session.execute = AsyncMock(return_value=mock_result)
+
+        async def fetch_selected_pair(monitor_self, _db, _bot, product_id, **_kwargs):
+            await monitor_self.get_candles_cached(product_id, "FIVE_MINUTE", 1)
+            return {"action": "none", "pair": product_id}
+
+        with (
+            patch("app.monitor.bot_runner.StrategyRegistry.get_strategy", return_value=MagicMock(spec=[])),
+            patch(
+                "app.monitor.scannable_pairs.get_available_trading_products",
+                new_callable=AsyncMock,
+                return_value=set(eligible_pairs),
+            ),
+            patch("app.monitor.bot_runner._process_bot_pair", side_effect=fetch_selected_pair),
+            patch("app.monitor.multi_bot_monitor.asyncio.sleep", new_callable=AsyncMock),
+            patch("app.monitor.multi_bot_monitor.async_session_maker") as mock_session_maker,
+        ):
+            mock_session_maker.return_value.__aenter__ = AsyncMock(return_value=db_session)
+            mock_session_maker.return_value.__aexit__ = AsyncMock(return_value=False)
+
+            result = await monitor.process_bot(db_session, bot)
+
+        fetched_products = [call.kwargs["product_id"] for call in exchange.get_candles.await_args_list]
+        assert len(fetched_products) == 6
+        assert set(fetched_products) == set(eligible_pairs[:6])
+        assert set(result) == set(eligible_pairs[:6])
 
     @pytest.mark.asyncio
     async def test_stopped_bot_only_monitors_open_positions(self, db_session):
