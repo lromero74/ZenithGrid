@@ -874,3 +874,66 @@ async def test_telemetry_reports_bounded_global_usage_without_account_scope_deta
     assert telemetry["stream_comparison_not_comparable"] == 2
     assert "account_ids" not in telemetry
     assert _pending.route.account_id == 10
+
+
+@pytest.mark.asyncio
+async def test_decision_evidence_is_scoped_to_exact_acceptance_generation():
+    index = StreamSubscriptionIndex((_subscription(),))
+    pipeline = StreamCandlePipeline(redis=AsyncMock())
+    pipeline.configure_requirements(index.requirements)
+    comparison_store = MagicMock()
+    comparison_store.comparison_telemetry = AsyncMock(side_effect=[
+        {
+            "decision_comparisons": 100,
+            "decision_matches": 98,
+            "decision_divergences": 1,
+            "input_mismatches": 1,
+            "config_mismatches": 0,
+            "prior_mismatches": 0,
+            "position_mismatches": 0,
+        },
+        {
+            "decision_comparisons": 10_102,
+            "decision_matches": 10_098,
+            "decision_divergences": 2,
+            "input_mismatches": 2,
+            "config_mismatches": 0,
+            "prior_mismatches": 0,
+            "position_mismatches": 0,
+        },
+        {
+            "decision_comparisons": 10_102,
+            "decision_matches": 10_098,
+            "decision_divergences": 2,
+            "input_mismatches": 2,
+            "config_mismatches": 0,
+            "prior_mismatches": 0,
+            "position_mismatches": 0,
+        },
+    ])
+    coordinator = ShadowEvaluationCoordinator(
+        index,
+        pipeline,
+        FakeJournal(),
+        FakeStateStore(),
+        AsyncMock(),
+        comparison_store=comparison_store,
+    )
+
+    baseline = await coordinator.telemetry(decision_evidence_started_at=NOW)
+    coordinator._comparison_usage = None
+    evidence = await coordinator.telemetry(decision_evidence_started_at=NOW)
+    next_generation = await coordinator.telemetry(
+        decision_evidence_started_at=NOW.replace(minute=1),
+    )
+
+    assert baseline["decision_evidence_comparisons"] == 0
+    assert evidence["decision_evidence_comparisons"] == 10_002
+    assert evidence["decision_evidence_matches"] == 10_000
+    assert evidence["decision_evidence_divergences"] == 1
+    assert evidence["decision_evidence_input_mismatches"] == 1
+    assert evidence["decision_evidence_started_at"] == NOW.isoformat()
+    assert next_generation["decision_evidence_comparisons"] == 0
+    assert next_generation["decision_evidence_started_at"] == NOW.replace(minute=1).isoformat()
+    assert comparison_store.comparison_telemetry.await_count == 3
+    assert "account_ids" not in evidence

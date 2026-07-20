@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.39.12] - 2026-07-20
+
+### Fixed
+- **Paper-canary admission now enforces the documented strategy-decision evidence gate.** Phase 3 requires at least 10,000 same-generation, context-identical shadow/REST decisions with at least 99.9% matching outcomes. Exact-account comparison counters are aggregated without tenant identifiers, baselined whenever the candle evidence generation changes, and rejected if they regress, drift context, or do not reconcile exactly.
+
 ## [v3.39.11] - 2026-07-20
 
 ### Fixed

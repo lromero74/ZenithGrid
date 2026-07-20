@@ -163,15 +163,49 @@ class StreamHealthTracker:
             "comparison_pending", "comparison_results", "comparison_capacity",
             "rest_comparison_not_comparable", "stream_comparison_recorded",
             "stream_comparison_not_comparable", "rest_comparison_rejected",
+            "decision_evidence_version", "decision_evidence_started_at",
+            "decision_evidence_comparisons", "decision_evidence_matches",
+            "decision_evidence_divergences", "decision_evidence_input_mismatches",
+            "decision_evidence_config_mismatches", "decision_evidence_prior_mismatches",
+            "decision_evidence_position_mismatches",
         }
         if not isinstance(telemetry, dict) or not required.issubset(telemetry):
             raise ValueError("shadow evaluation telemetry is incomplete")
         if telemetry["enabled"] is not True:
             raise ValueError("active shadow evaluation telemetry must be enabled")
-        for field in (allowed - {"enabled"}) & telemetry.keys():
+        numeric_fields = allowed - {"enabled", "decision_evidence_started_at"}
+        for field in numeric_fields & telemetry.keys():
             value = telemetry[field]
             if not isinstance(value, int) or isinstance(value, bool) or value < 0:
                 raise ValueError("shadow evaluation telemetry counters must be non-negative integers")
+        evidence_start = telemetry.get("decision_evidence_started_at")
+        if evidence_start is not None and (not isinstance(evidence_start, str) or not evidence_start):
+            raise ValueError("shadow decision evidence start must be a timestamp string")
+        if evidence_start is not None:
+            try:
+                evidence_started_at = datetime.fromisoformat(evidence_start)
+            except ValueError as exc:
+                raise ValueError("shadow decision evidence start must be a valid timestamp") from exc
+            if evidence_started_at.tzinfo is None or evidence_started_at.utcoffset() is None:
+                raise ValueError("shadow decision evidence start must be timezone-aware")
+        evidence_fields = {
+            field: telemetry.get(field)
+            for field in (
+                "decision_evidence_comparisons", "decision_evidence_matches",
+                "decision_evidence_divergences", "decision_evidence_input_mismatches",
+                "decision_evidence_config_mismatches", "decision_evidence_prior_mismatches",
+                "decision_evidence_position_mismatches",
+            )
+        }
+        if any(value is not None for value in evidence_fields.values()) and (
+            telemetry.get("decision_evidence_version") != 1
+            or evidence_start is None
+            or any(value is None for value in evidence_fields.values())
+            or evidence_fields["decision_evidence_comparisons"] != sum(
+                value for field, value in evidence_fields.items() if field != "decision_evidence_comparisons"
+            )
+        ):
+            raise ValueError("shadow decision evidence telemetry is incomplete or inconsistent")
         if telemetry["route_capacity"] <= 0 or telemetry["pending_capacity"] <= 0:
             raise ValueError("shadow evaluation telemetry capacities must be positive")
         if (
