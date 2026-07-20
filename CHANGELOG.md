@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.39.4] - 2026-07-20
+
+### Fixed
+- **Wide bots no longer prefetch candles before eligibility filters and fair slicing.** Each bot now requests candles on demand only for pairs that survive availability, category, rebalancer, stream-ownership, and rotating-slice checks. The process-wide candle cache still reuses sufficient histories and serializes same-market misses, while timeout carry-forward, open-position monitoring, conditional rules, and Coinbase pacing remain unchanged.
+
 ## [v3.39.3] - 2026-07-20
 
 ### Fixed

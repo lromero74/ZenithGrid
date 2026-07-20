@@ -38,7 +38,6 @@ from app.monitor.candle_cache import CandleCacheMixin
 from app.monitor.scannable_pairs import ScannablePairsMixin
 from app.performance_metrics import record_server_timing
 from app.services.exchange_paper import exchange_is_paper
-from app.services.candle_requirements import build_bot_candle_requirements
 from app.utils.candle_utils import calculate_bot_check_interval
 
 logger = logging.getLogger(__name__)
@@ -143,8 +142,6 @@ class MultiBotMonitor(CandleCacheMixin, ScannablePairsMixin, BotRunnerMixin):
         self._monitor_cycle_unique_pairs_seen: set[str] = set()
         self._last_monitor_cycle_summary: Dict[str, Any] = {}
         self._last_monitor_cycle_finished_at: Optional[str] = None
-        # Per-cycle snapshot of prefetched candle bundles keyed by product_id.
-        self._cycle_market_data_cache: Dict[str, Dict[str, Any]] = {}
 
     def cleanup_caches(self) -> dict:
         """Evict expired/stale entries from all in-memory caches. Returns counts."""
@@ -520,21 +517,13 @@ class MultiBotMonitor(CandleCacheMixin, ScannablePairsMixin, BotRunnerMixin):
                 # Determine which bots are due for processing. Build a
                 # scalar work list so the parent DB session can close
                 # before the expensive per-bot/pair tasks run.
-                bots_to_process, candle_warmup_requests = await self._collect_due_bots(db, bots)
+                bots_to_process = await self._collect_due_bots(db, bots)
                 logger.info(
-                    "  🧭 Monitor cycle prep: due_bots=%s warmup_requests=%s pair_concurrency=%s bot_concurrency=%s",
+                    "  🧭 Monitor cycle prep: due_bots=%s pair_concurrency=%s bot_concurrency=%s",
                     len(bots_to_process),
-                    len(candle_warmup_requests),
                     self._pair_concurrency,
                     self._bot_concurrency,
                 )
-
-                if candle_warmup_requests:
-                    await self._warm_candle_cache_for_cycle(
-                        db,
-                        bots,
-                        candle_warmup_requests,
-                    )
 
                 # Snapshot active IDs/pairs while ORM relationships are
                 # still attached; pruning happens after the session closes.
@@ -576,11 +565,10 @@ class MultiBotMonitor(CandleCacheMixin, ScannablePairsMixin, BotRunnerMixin):
 
     async def _collect_due_bots(
         self, db: AsyncSession, bots: List[Bot]
-    ) -> tuple[List[tuple], Dict[tuple[str, str], int]]:
+    ) -> List[tuple]:
         """Build the (bot_id, name, needs_ai, interval, timeout) work list of bots
         due this cycle — scalars only, so the parent session can close first."""
         bots_to_process: List[tuple] = []
-        warmup_requests: Dict[tuple[str, str], int] = {}
         bot_ids = [bot.id for bot in bots]
         account_ids = [bot.account_id for bot in bots if bot.account_id is not None]
         open_position_pairs_by_bot_account: dict[tuple[int, int], set[str]] = {}
@@ -660,124 +648,10 @@ class MultiBotMonitor(CandleCacheMixin, ScannablePairsMixin, BotRunnerMixin):
                 bots_to_process.append(
                     (bot.id, bot.name, needs_ai_analysis, bot_check_interval, task_timeout)
                 )
-                bot_open_pairs = open_position_pairs_by_bot_account.get((bot.id, bot.account_id), set())
-                bot_pairs = bot.get_trading_pairs()
-                if bot_open_pairs or bot_pairs:
-                    bot_warmup_requests = build_bot_candle_requirements(bot, bot_pairs)
-                    for key, lookback in bot_warmup_requests.items():
-                        warmup_requests[key] = max(warmup_requests.get(key, 0), lookback)
             except Exception as e:
                 logger.error(f"Error scheduling bot {bot.name}: {e}")
                 continue
-        return bots_to_process, warmup_requests
-
-    async def _warm_candle_cache_for_cycle(
-        self,
-        db: AsyncSession,
-        bots: List[Bot],
-        warmup_requests: Dict[tuple[str, str], int],
-    ) -> None:
-        """Preload shared candle cache entries needed by due bots."""
-        if not warmup_requests:
-            return
-
-        exchange = self._fallback_exchange or self._current_exchange
-        if exchange is None:
-            for bot in bots:
-                if bot.account_id is None:
-                    continue
-                exchange = await self.get_exchange_for_bot(db, bot)
-                if exchange is not None:
-                    break
-        if exchange is None:
-            logger.debug("Skipping candle warm-up: no exchange client available")
-            return
-
-        self._cycle_market_data_cache = {}
-        warmup_concurrency = max(1, min(8, self._pair_concurrency * 2))
-        warmup_semaphore = asyncio.Semaphore(warmup_concurrency)
-        requests = list(warmup_requests.items())
-        logger.info(
-            "Warming shared candle cache for %s unique request(s) across %s bot(s) "
-            "(max %s concurrent)",
-            len(requests),
-            len(bots),
-            warmup_concurrency,
-        )
-
-        previous_exchange = self._current_exchange
-        self._current_exchange = exchange
-        try:
-            async def _warm_request(product_id: str, granularity: str, lookback_candles: int) -> None:
-                async with warmup_semaphore:
-                    await self.get_candles_cached(
-                        product_id=product_id,
-                        granularity=granularity,
-                        lookback_candles=lookback_candles,
-                    )
-
-            await asyncio.gather(*[
-                _warm_request(product_id, granularity, lookback)
-                for (product_id, granularity), lookback in requests
-            ], return_exceptions=True)
-            product_requests: Dict[str, List[tuple[str, int]]] = {}
-            for (product_id, granularity), lookback in requests:
-                product_requests.setdefault(product_id, []).append((granularity, lookback))
-
-            candle_priority = (
-                "ONE_MINUTE",
-                "THREE_MINUTE",
-                "FIVE_MINUTE",
-                "TEN_MINUTE",
-                "FIFTEEN_MINUTE",
-                "THIRTY_MINUTE",
-                "ONE_HOUR",
-                "TWO_HOUR",
-                "FOUR_HOUR",
-                "SIX_HOUR",
-                "ONE_DAY",
-            )
-            for product_id, granularity_requests in product_requests.items():
-                candles_by_timeframe: Dict[str, Any] = {}
-                current_price = 0.0
-                primary_candles: List[Dict[str, Any]] = []
-                for granularity, _lookback in granularity_requests:
-                    cache_key = f"{product_id}:{granularity}"
-                    cached_entry = self._candle_cache.get(cache_key)
-                    if not cached_entry:
-                        continue
-                    cached_candles = cached_entry[1]
-                    if not cached_candles:
-                        continue
-                    candles_by_timeframe[granularity] = cached_candles
-                    if not primary_candles:
-                        primary_candles = cached_candles
-                for granularity in candle_priority:
-                    tf_candles = candles_by_timeframe.get(granularity)
-                    if not tf_candles:
-                        continue
-                    last = tf_candles[-1]
-                    try:
-                        if isinstance(last, dict):
-                            current_price = float(last.get("close", 0) or 0)
-                        elif len(last) > 4:
-                            current_price = float(last[4])
-                    except (TypeError, ValueError, IndexError):
-                        current_price = 0.0
-                    if current_price > 0:
-                        break
-                if candles_by_timeframe:
-                    self._cycle_market_data_cache[product_id] = {
-                        "current_price": current_price,
-                        "candles": primary_candles or next(iter(candles_by_timeframe.values())),
-                        "candles_by_timeframe": candles_by_timeframe,
-                    }
-            logger.info(
-                "Primed cycle market data for %s product(s)",
-                len(self._cycle_market_data_cache),
-            )
-        finally:
-            self._current_exchange = previous_exchange
+        return bots_to_process
 
     async def _run_bot_wave(self, bots_to_process: List[tuple]) -> None:
         """Dispatch the due bots concurrently under the bot semaphore, budgeting
