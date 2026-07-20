@@ -1,6 +1,8 @@
 import asyncio
+import logging
 from datetime import datetime, timezone
 from decimal import Decimal
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
@@ -9,6 +11,7 @@ from app.coinbase_api.public_market_data import PublicRateLimitError
 from app.market_stream.gap_repair import BackfillError, BoundedCandleBackfill
 from app.market_stream.candle_store import CandleStore
 from app.market_stream.models import ProductStreamState
+from app.market_stream.repair_coordination import log_repair_result
 
 
 def _rest_candle(start: int):
@@ -20,6 +23,28 @@ def _rest_candle(start: int):
         "close": "100.5",
         "volume": "2.5",
     }
+
+
+def test_repair_error_log_includes_bounded_actionable_samples(caplog):
+    result = SimpleNamespace(
+        errors={
+            ("SOL-USD", "ONE_HOUR"): "coverage unavailable",
+            ("BTC-USD", "ONE_MINUTE"): "invalid response " + ("x" * 300),
+            ("ETH-USD", "FIVE_MINUTE"): "empty candles",
+            ("XRP-USD", "ONE_DAY"): "fourth error must not be logged",
+        },
+        deferred=(),
+    )
+
+    with caplog.at_level(logging.WARNING):
+        log_repair_result(result, logger=logging.getLogger("repair-test"))
+
+    assert "series=4" in caplog.text
+    assert "BTC-USD/ONE_MINUTE: invalid response" in caplog.text
+    assert "ETH-USD/FIVE_MINUTE: empty candles" in caplog.text
+    assert "SOL-USD/ONE_HOUR: coverage unavailable" in caplog.text
+    assert "XRP-USD" not in caplog.text
+    assert ("x" * 161) not in caplog.text
 
 
 @pytest.mark.asyncio
