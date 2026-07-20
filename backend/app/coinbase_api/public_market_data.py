@@ -39,6 +39,7 @@ PUBLIC_REQUEST_MIN_INTERVAL_SECONDS = 0.2
 _rate_lock = threading.Lock()
 _last_request_time: float = 0.0
 _last_physical_request_time: float = 0.0
+_priority_request_waiters = 0
 _rate_limit_observer_lock = threading.Lock()
 _rate_limit_observers: dict[object, Callable[[], None]] = {}
 
@@ -86,6 +87,7 @@ async def _public_request(
     *,
     retry_on_failure: bool = True,
     notify_rate_limit: bool = True,
+    priority: bool = False,
 ) -> Dict[str, Any]:
     """
     Make a rate-limited GET request to a public Coinbase endpoint.
@@ -93,65 +95,85 @@ async def _public_request(
     By default, retries once after a 429 or transport failure. Coordinated stream
     callers disable retries so every physical request consumes a fresh permit.
     """
-    global _last_request_time, _last_physical_request_time
+    global _last_request_time, _last_physical_request_time, _priority_request_waiters
 
     url = f"{BASE_URL}{endpoint}"
 
     for attempt in range(2):
-        # Every physical attempt reserves its own slot. Keeping the sleep outside
-        # the threading lock lets callers on either event loop make progress.
-        with _rate_lock:
-            now = time.monotonic()
-            wait = max(0.0, PUBLIC_REQUEST_MIN_INTERVAL_SECONDS - (now - _last_request_time))
-            _last_request_time = now + wait
-        if wait > 0.0:
-            await asyncio.sleep(wait)
-
+        priority_registered = False
+        if priority:
+            with _rate_lock:
+                _priority_request_waiters += 1
+                priority_registered = True
         try:
-            async with httpx.AsyncClient(timeout=10.0) as client:
-                # Event-loop stalls can wake multiple reserved slots together.
-                # Fence the actual I/O start so late sleepers cannot form a burst.
-                while True:
-                    with _rate_lock:
-                        now = time.monotonic()
-                        emission_wait = max(
-                            0.0,
-                            PUBLIC_REQUEST_MIN_INTERVAL_SECONDS - (now - _last_physical_request_time),
-                        )
-                        if emission_wait == 0.0:
-                            _last_physical_request_time = now
-                            break
-                    await asyncio.sleep(emission_wait)
-                resp = await client.get(url, params=params)
+            # Legacy callers reserve future slots so simultaneous cache misses
+            # spread out. Coordinated stream repair/parity already owns a stricter
+            # 15/minute budget, so it skips that unbounded tail and competes only
+            # for the next physical slot.
+            if not priority:
+                with _rate_lock:
+                    now = time.monotonic()
+                    wait = max(0.0, PUBLIC_REQUEST_MIN_INTERVAL_SECONDS - (now - _last_request_time))
+                    _last_request_time = now + wait
+                if wait > 0.0:
+                    await asyncio.sleep(wait)
 
-            if resp.status_code == 429:
-                logger.warning("Public API rate-limited (429) for %s", endpoint)
-                if notify_rate_limit:
-                    _notify_public_rate_limit()
-                if not retry_on_failure:
-                    raise PublicRateLimitError(f"Public API rate-limited (429) for {endpoint}")
-                await asyncio.sleep(1.0)
-                continue
+            try:
+                async with httpx.AsyncClient(timeout=10.0) as client:
+                    # Event-loop stalls can wake multiple reserved slots together.
+                    # Fence actual I/O and let bounded repair traffic take the
+                    # next slot instead of waiting behind every future reservation.
+                    while True:
+                        with _rate_lock:
+                            now = time.monotonic()
+                            if not priority and _priority_request_waiters > 0:
+                                emission_wait = PUBLIC_REQUEST_MIN_INTERVAL_SECONDS
+                            else:
+                                emission_wait = max(
+                                    0.0,
+                                    PUBLIC_REQUEST_MIN_INTERVAL_SECONDS - (now - _last_physical_request_time),
+                                )
+                            if emission_wait == 0.0:
+                                _last_physical_request_time = now
+                                if priority_registered:
+                                    _priority_request_waiters -= 1
+                                    priority_registered = False
+                                break
+                        await asyncio.sleep(emission_wait)
+                    resp = await client.get(url, params=params)
 
-            resp.raise_for_status()
-            return resp.json()
+                if resp.status_code == 429:
+                    logger.warning("Public API rate-limited (429) for %s", endpoint)
+                    if notify_rate_limit:
+                        _notify_public_rate_limit()
+                    if not retry_on_failure:
+                        raise PublicRateLimitError(f"Public API rate-limited (429) for {endpoint}")
+                    await asyncio.sleep(1.0)
+                    continue
 
-        except PublicRateLimitError:
-            raise
-        except httpx.HTTPStatusError as exc:
-            logger.error(
-                "Public API HTTP %s for %s: %s",
-                exc.response.status_code,
-                endpoint,
-                exc.response.text[:200],
-            )
-            raise
-        except Exception as exc:
-            if retry_on_failure and attempt == 0:
-                logger.warning("Public API request failed (%s), retrying: %s", endpoint, exc)
-                await asyncio.sleep(0.5)
-                continue
-            raise
+                resp.raise_for_status()
+                return resp.json()
+
+            except PublicRateLimitError:
+                raise
+            except httpx.HTTPStatusError as exc:
+                logger.error(
+                    "Public API HTTP %s for %s: %s",
+                    exc.response.status_code,
+                    endpoint,
+                    exc.response.text[:200],
+                )
+                raise
+            except Exception as exc:
+                if retry_on_failure and attempt == 0:
+                    logger.warning("Public API request failed (%s), retrying: %s", endpoint, exc)
+                    await asyncio.sleep(0.5)
+                    continue
+                raise
+        finally:
+            if priority_registered:
+                with _rate_lock:
+                    _priority_request_waiters -= 1
 
     raise RuntimeError(f"Public API request failed after retries: {endpoint}")
 
@@ -372,6 +394,7 @@ async def get_candles_strict(
     *,
     retry_on_failure: bool = True,
     notify_rate_limit: bool = True,
+    priority: bool = False,
 ) -> List[Dict[str, Any]]:
     """Fetch candles only when Coinbase authoritatively describes the window."""
     cache_key = f"candles_{product_id}_{granularity}"
@@ -388,11 +411,16 @@ async def get_candles_strict(
             "end": str(end),
             "granularity": granularity,
         }
+        request_kwargs = {
+            "retry_on_failure": retry_on_failure,
+            "notify_rate_limit": notify_rate_limit,
+        }
+        if priority:
+            request_kwargs["priority"] = True
         result = await _public_request(
             f"/api/v3/brokerage/market/products/{product_id}/candles",
             params=params,
-            retry_on_failure=retry_on_failure,
-            notify_rate_limit=notify_rate_limit,
+            **request_kwargs,
         )
         if not isinstance(result, dict) or not isinstance(result.get("candles"), list):
             raise CandleCoverageUnavailable(

@@ -10,6 +10,7 @@ from app.coinbase_api import public_market_data
 def reset_public_rate_limiter():
     public_market_data._last_request_time = 0.0
     public_market_data._last_physical_request_time = 0.0
+    public_market_data._priority_request_waiters = 0
 
 
 @pytest.mark.asyncio
@@ -72,12 +73,33 @@ async def test_normal_public_request_preserves_single_transport_retry():
     assert client.get.await_count == 2
 
 
-def test_stream_backfill_default_disables_hidden_public_retries():
+def test_stream_backfill_default_disables_hidden_public_retries_without_priority():
     from app.market_stream.gap_repair import BoundedCandleBackfill
 
     backfill = BoundedCandleBackfill()
 
     assert backfill.fetch_candles.keywords == {
         "notify_rate_limit": False,
+        "priority": False,
+        "retry_on_failure": False,
+    }
+
+
+def test_stream_backfill_priority_requires_coordinator_permit():
+    from app.market_stream.gap_repair import BoundedCandleBackfill
+
+    with pytest.raises(ValueError, match="priority backfill requires a request permit"):
+        BoundedCandleBackfill(priority=True)
+
+
+def test_coordinated_stream_backfill_enables_public_priority():
+    from app.market_stream.gap_repair import BoundedCandleBackfill
+
+    permit = AsyncMock()
+    backfill = BoundedCandleBackfill(request_permit=permit, priority=True)
+
+    assert backfill.fetch_candles.keywords == {
+        "notify_rate_limit": False,
+        "priority": True,
         "retry_on_failure": False,
     }
