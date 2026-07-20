@@ -311,6 +311,7 @@ when work is partial or a decision changes.
   - [x] Fence live REST history restoration to the per-product source-close watermark
   - [x] Reconcile preloaded REST candles at source-safe 1m and higher-timeframe close boundaries
   - [x] Attribute late-after-close rejection to published/source-timely, published/source-late, or deadline-late cause
+  - [x] Keep delayed pre-start source replay in fail-closed restart recovery without exempting live/new-product gaps
 - [ ] Phase 3 - Bounded REST parity service
   - [x] Sampling budget and publication-lag handling
   - [x] OHLCV tolerances, divergence quarantine, rolling metrics
@@ -2363,6 +2364,21 @@ causal counters for source-timely trades rejected by an already-published fence,
 fence, and deadline-late trades rejected before publication. The health contract validates that these categories sum
 exactly to the existing late-after-close total. The diagnostic adds no product identifiers, REST traffic, account
 state, strategy behavior, or execution path. The v3.39.8 generation is invalid and grants no Phase 3 or canary credit.
+
+**v3.39.9 causal attribution and restart-cohort finding (2026-07-20):** exact tag `v3.39.9` started on
+Lightsail at `16:39:33Z` in combined shadow mode with 265/265 products confirmed on both physical sources. By
+150 seconds, all 915 late-after-close updates were source-late and already published; source-timely/published and
+unpublished/deadline-late counters remained zero. The total then stayed exactly 915 through the 439-second sample,
+proving a bounded initial-subscription replay rather than a continuing watermark race. Nevertheless those historical
+updates entered the ordinary live gap cohort: at 439 seconds the generation had 69 active five-minute repair-SLA
+breaches, 64.54% availability, and 85.15% on-time publication. The service remained healthy with zero current-
+generation Coinbase rate-limit events, cooldown, reconnects, sequence gaps, parse failures, watchdogs, tracebacks,
+or alerts; the restored acceptance counter's prior 152 rate limits last occurred at `07:09:03Z`. v3.39.10 retains
+the exact per-product process-restore cutoff and adds an affected timeframe bucket to restart recovery only when its
+publication deadline was already past at that cutoff. Such gaps remain fail-closed and consume the bounded REST
+repair queue, including when first discovered after the initial quarantine capture closes. Post-start buckets, new
+products without a restart cutoff, series containing any live gap, and repaired series attempting to re-enter the
+cohort retain the live SLA. The v3.39.9 generation is invalid and grants no Phase 3 or canary credit.
 
 ---
 

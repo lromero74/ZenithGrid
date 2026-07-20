@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.39.10] - 2026-07-20
+
+### Fixed
+- **Delayed Coinbase startup replay no longer masquerades as a live repair-SLA failure.** Late updates for timeframe buckets whose publication deadline was already past when that product's process restore began remain fail-closed and require authoritative REST repair, but now join restart recovery even when discovered after the initial quarantine window. Post-start buckets, newly subscribed products, mixed historical/live gaps, and previously repaired series retain the live five-minute SLA.
+
 ## [v3.39.9] - 2026-07-20
 
 ### Added

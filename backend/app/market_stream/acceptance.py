@@ -253,12 +253,12 @@ class StreamAcceptanceTracker:
             reset_window = True
 
         self._restart_recovery_gap_series &= restart_degraded
-        if self._restart_recovery_pending and self._restart_gap_capture_pending:
+        if self._restart_recovery_pending:
             self._restart_recovery_gap_series.update(
                 restart_degraded - self._restart_recovery_seen_series
             )
             self._restart_recovery_seen_series.update(restart_degraded)
-            if not restart_quarantine_pending:
+            if self._restart_gap_capture_pending and not restart_quarantine_pending:
                 self._restart_gap_capture_pending = False
         newly_live_degraded = (
             restart_exempt_before - self._restart_recovery_gap_series
