@@ -133,6 +133,8 @@ def aggregate_candles(
         if any("trade_count" in candle for candle in group):
             aggregated_candle["trade_count"] = sum(int(candle.get("trade_count", 0)) for candle in group)
         if synthetic_count > 0:
+            if synthetic_count == len(group):
+                aggregated_candle["_synthetic"] = True
             aggregated_candle["_synthetic_count"] = synthetic_count
             aggregated_candle["_synthetic_total"] = len(group)
         if is_partial:
@@ -227,6 +229,16 @@ def prepare_market_context(
     }
 
 
+def _validate_prior_close(prior_close: Any) -> Decimal:
+    try:
+        prior_price = Decimal(str(prior_close))
+    except Exception as exc:
+        raise ValueError("authoritative candle prior close must be finite and positive") from exc
+    if not prior_price.is_finite() or prior_price <= 0:
+        raise ValueError("authoritative candle prior close must be finite and positive")
+    return prior_price
+
+
 def fill_candle_gaps(
     candles: List[Dict[str, Any]],
     interval_seconds: int,
@@ -263,14 +275,28 @@ def fill_candle_gaps(
         or window_end % interval_seconds
     ):
         raise ValueError("authoritative candle window bounds must be aligned")
-    if not candles:
-        return candles
-
     source = candles
     if window_start is not None:
         span = (window_end - window_start) // interval_seconds
         if span > max_candles:
             raise ValueError("authoritative candle window exceeds max_candles")
+        if not candles:
+            if prior_close is None:
+                return []
+            prior_price = _validate_prior_close(prior_close)
+            return [
+                {
+                    "start": start,
+                    "open": prior_price,
+                    "high": prior_price,
+                    "low": prior_price,
+                    "close": prior_price,
+                    "volume": 0,
+                    "trade_count": 0,
+                    "_synthetic": True,
+                }
+                for start in range(window_start, window_end, interval_seconds)
+            ]
         source = [
             candle
             for candle in candles
@@ -283,12 +309,7 @@ def fill_candle_gaps(
         if first_start > window_start:
             if prior_close is None:
                 raise ValueError("authoritative leading candle fill requires a prior close")
-            try:
-                prior_price = Decimal(str(prior_close))
-            except Exception as exc:
-                raise ValueError("authoritative candle prior close must be finite and positive") from exc
-            if not prior_price.is_finite() or prior_price <= 0:
-                raise ValueError("authoritative candle prior close must be finite and positive")
+            _validate_prior_close(prior_close)
             source = [{
                 "start": window_start,
                 "open": prior_close,
@@ -314,7 +335,7 @@ def fill_candle_gaps(
                 "trade_count": 0,
                 "_synthetic": True,
             }]
-    elif len(candles) < 2:
+    elif not candles or len(candles) < 2:
         return candles
 
     filled = []

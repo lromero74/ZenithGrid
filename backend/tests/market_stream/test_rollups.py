@@ -125,6 +125,73 @@ def test_rollup_rejects_quiet_leading_edge_without_causal_seed():
         rollup_closed_candles(candles, "THREE_MINUTE", source_start=0, source_end=180)
 
 
+def test_rollup_fills_fully_quiet_authoritative_window_from_prior_close():
+    rolled = rollup_closed_candles(
+        (),
+        "ONE_MINUTE",
+        source_start=60,
+        source_end=180,
+        prior_close=Decimal("99"),
+        product_id="QUIET-USD",
+        source_timeframe="ONE_MINUTE",
+    )
+
+    assert [candle.start for candle in rolled] == [60, 120]
+    assert all(candle.product_id == "QUIET-USD" for candle in rolled)
+    assert all(candle.close == Decimal("99") for candle in rolled)
+    assert all(candle.volume == 0 and candle.trade_count == 0 for candle in rolled)
+    assert all(candle._synthetic is True for candle in rolled)
+
+
+def test_empty_rollup_without_explicit_identity_preserves_legacy_empty_result():
+    assert rollup_closed_candles(
+        (),
+        "ONE_MINUTE",
+        source_start=60,
+        source_end=180,
+        prior_close=Decimal("99"),
+    ) == ()
+
+
+def test_rollup_aggregates_fully_quiet_authoritative_source_window():
+    rolled = rollup_closed_candles(
+        (),
+        "THREE_MINUTE",
+        source_start=0,
+        source_end=180,
+        prior_close=Decimal("99"),
+        product_id="QUIET-USD",
+        source_timeframe="ONE_MINUTE",
+    )
+
+    assert len(rolled) == 1
+    assert rolled[0].start == 0
+    assert rolled[0].close == Decimal("99")
+    assert rolled[0].volume == 0
+    assert rolled[0].trade_count == 0
+    assert rolled[0]._synthetic is True
+    assert rolled[0]._synthetic_count == 3
+    assert rolled[0]._synthetic_total == 3
+
+
+@pytest.mark.parametrize("timeframe", ["FIVE_MINUTE", "FIFTEEN_MINUTE", "ONE_HOUR"])
+def test_native_target_rollup_preserves_fully_synthetic_safety_flag(timeframe):
+    rolled = rollup_closed_candles(
+        (),
+        timeframe,
+        source_start=0,
+        source_end=TIMEFRAME_MAP[timeframe],
+        prior_close=Decimal("99"),
+        product_id="QUIET-USD",
+        source_timeframe="ONE_MINUTE",
+    )
+
+    assert len(rolled) == 1
+    assert rolled[0]._synthetic is True
+    assert rolled[0]._synthetic_count == 0
+    assert rolled[0]._synthetic_total == 0
+
+
 def test_bounded_same_timeframe_normalization_preserves_synthetic_provenance():
     candle = ClosedCandle(
         product_id="THIN-USD",
