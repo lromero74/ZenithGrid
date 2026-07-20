@@ -307,6 +307,7 @@ when work is partial or a decision changes.
   - [x] Maximum shared-lookback reconciliation and supervisor startup REST repair
   - [x] One-hour/count-bounded closed-bucket trade-ID retention suppresses delayed alternate-source replay
   - [x] Publish dedupe occupancy/evictions and fail acceptance/recovery preflight on any capacity eviction
+  - [x] Close on a per-shard minimum source-publication watermark after every redundant envelope is ingested
 - [ ] Phase 3 - Bounded REST parity service
   - [x] Sampling budget and publication-lag handling
   - [x] OHLCV tolerances, divergence quarantine, rolling metrics
@@ -2297,6 +2298,34 @@ continue to reject synthetic candles as proof of a content-change gap. The corre
 no coordinator limit, and touches no account-scoped state. Focused tests cover direct helper behavior, invalid priors,
 same-timeframe history, and exact bounded-gap normalization. Production remains on `v3.39.5`, so this grants no new
 Phase 3 or canary credit until a tagged generation proves that the sparse cohort drains without throttling.
+
+**v3.39.6 tagged quiet-window proof and startup timing finding (2026-07-20):** the canonical Lightsail deploy
+started exact tag `v3.39.6` at `14:44:39Z` in combined shadow mode with 266/266 products confirmed on both
+physical sources. At 14 minutes it had repaired 2,300 gaps and reduced active breaches to 114, compared with 224
+at the comparable v3.39.5 sample, while retaining zero Coinbase 429/rate-limit events, reconnects, sequence gaps,
+parse failures, bot watchdogs, tracebacks, or service restarts. That improvement proves the quiet-window correction
+is useful but does not validate the generation: 114 gaps still crossed the 300-second live SLA. The candle builder's
+late-after-close counter jumped to 648 during startup and then remained exactly flat. A separate read-only two-minute
+Coinbase sample across all breached products observed 2,500 snapshot trades and 171 update trades with 0.167-second
+p99, 0.324-second maximum source lag, and zero updates older than 62 seconds. The evidence isolates local sequential
+processing of the large dual-source startup snapshots: an update can be read locally just after the one-second
+deadline even though Coinbase published its envelope before that deadline. v3.39.7 preserves the strictly parsed
+envelope publication timestamp for deadline classification and as a feed-progress watermark. The pipeline advances a
+physical source's watermark only after ingesting that envelope, closes each shard against the minimum watermark across
+its active redundant sources, and atomically removes disconnected sources so failover continues without indefinite
+stalling. This prevents a fast source from publishing a bucket ahead of a second source's queued source-timely update.
+Local receipt time remains authoritative for future-skew checks, recorded publication time, health, and acceptance
+latency; an already-published bucket still enters fail-closed content repair. Focused parser, builder, pipeline, and
+supervisor tests reproduce local queue delay, consecutive and cross-source queued updates, pre-deadline heartbeats,
+source disconnect progress, shard isolation, source-late updates, restored closed buckets, and future-skew isolation.
+No REST request, coordinator capacity, account state, strategy condition, or execution owner changes. This invalid
+v3.39.6 generation grants no Phase 3/canary credit.
+
+The required v3.39.6 900-second read-only resource sample did pass every budget check: 47.18% aggregate CPU,
+588,484,608-byte service peak memory, 4,095,456-byte peak stream Redis usage, 95,349 bytes/second WebSocket ingress,
+0.076-second maximum API latency across 30/30 healthy fixed-cadence probes, and zero restart, leader-loss, or OOM
+events. Retain this as capacity evidence only; repeat or pair it with the eventual passing quantitative generation
+before setting `--resource-budget-reviewed`.
 
 ---
 

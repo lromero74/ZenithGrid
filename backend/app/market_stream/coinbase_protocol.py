@@ -23,6 +23,7 @@ class ProtocolParseError(ValueError):
 class ParsedProtocolMessage:
     channel: str
     sequence_num: int | None
+    published_at: datetime
     trades: tuple[TradeEvent, ...] = ()
     tickers: tuple[TickerEvent, ...] = ()
     statuses: tuple[ProductStatusEvent, ...] = ()
@@ -158,23 +159,28 @@ def parse_coinbase_message(raw_message: str) -> ParsedProtocolMessage:
         event_time = _parse_timestamp(payload["timestamp"])
 
         if channel == "market_trades":
-            return ParsedProtocolMessage(channel, sequence_num, trades=_parse_trades(payload, sequence_num))
+            return ParsedProtocolMessage(
+                channel, sequence_num, event_time, trades=_parse_trades(payload, sequence_num),
+            )
         if channel == "ticker":
-            return ParsedProtocolMessage(channel, sequence_num, tickers=_parse_tickers(payload, event_time))
+            return ParsedProtocolMessage(channel, sequence_num, event_time, tickers=_parse_tickers(payload, event_time))
         if channel == "status":
-            return ParsedProtocolMessage(channel, sequence_num, statuses=_parse_statuses(payload, event_time))
+            return ParsedProtocolMessage(
+                channel, sequence_num, event_time, statuses=_parse_statuses(payload, event_time),
+            )
         if channel == "heartbeats":
             if any(not isinstance(event, dict) or "current_time" not in event for event in events):
                 raise ValueError("heartbeat events must contain current_time")
             for event in events:
                 _validate_heartbeat_time(event["current_time"])
-            return ParsedProtocolMessage(channel, sequence_num, heartbeat=True)
+            return ParsedProtocolMessage(channel, sequence_num, event_time, heartbeat=True)
         if channel == "subscriptions":
             return ParsedProtocolMessage(
                 channel,
                 sequence_num,
+                event_time,
                 subscriptions=_parse_subscriptions(payload),
             )
-        return ParsedProtocolMessage(channel, sequence_num, unknown=True)
+        return ParsedProtocolMessage(channel, sequence_num, event_time, unknown=True)
     except (InvalidOperation, KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
         raise ProtocolParseError(f"invalid Coinbase {channel} message: {exc}") from exc

@@ -97,9 +97,19 @@ class OneMinuteCandleBuilder:
         self.closed_dedup_capacity_evictions = 0
         self._repair_events: deque[CandleRepairEvent] = deque(maxlen=dedup_window_size)
 
-    def ingest_trade(self, trade: TradeEvent, *, received_at: datetime) -> TradeIngestResult:
+    def ingest_trade(
+        self,
+        trade: TradeEvent,
+        *,
+        received_at: datetime,
+        source_published_at: datetime | None = None,
+    ) -> TradeIngestResult:
         if received_at.tzinfo is None or received_at.utcoffset() is None:
             raise ValueError("received_at must be timezone-aware")
+        if source_published_at is not None and (
+            source_published_at.tzinfo is None or source_published_at.utcoffset() is None
+        ):
+            raise ValueError("source_published_at must be timezone-aware")
         bucket_start = int(trade.event_time.timestamp() // ONE_MINUTE_SECONDS) * ONE_MINUTE_SECONDS
         key = (trade.product_id, bucket_start)
         bucket = self._buckets.get(key)
@@ -125,8 +135,12 @@ class OneMinuteCandleBuilder:
         if trade.snapshot:
             return TradeIngestResult(False, False, False, False, bucket_start)
         deadline = bucket_start + ONE_MINUTE_SECONDS + self.allowed_lateness_seconds
+        deadline_observed_at = min(
+            received_at,
+            max(trade.event_time, source_published_at or received_at),
+        )
         published = bucket_start <= self._last_closed_start.get(trade.product_id, -1)
-        if published or received_at.timestamp() >= deadline:
+        if published or deadline_observed_at.timestamp() >= deadline:
             self.late_after_close_count += 1
             self._repair_events.append(CandleRepairEvent(
                 product_id=trade.product_id,

@@ -23,6 +23,7 @@ def test_trade_messages_parse_all_events_with_decimal_values(name):
 
     expected = len(payload["events"][0]["trades"])
     assert result.channel == "market_trades"
+    assert result.published_at.isoformat() == payload["timestamp"].replace("Z", "+00:00")
     assert len(result.trades) == expected
     assert all(isinstance(trade.price, Decimal) for trade in result.trades)
     assert all(trade.event_time.tzinfo is timezone.utc for trade in result.trades)
