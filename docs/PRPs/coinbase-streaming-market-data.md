@@ -305,7 +305,7 @@ when work is partial or a decision changes.
   - [x] Compact, versioned, timeframe-aware Redis candle checkpoints
   - [x] Supervisor checkpoint restore and runtime candle/checkpoint publication wiring
   - [x] Maximum shared-lookback reconciliation and supervisor startup REST repair
-  - [x] Time/count-bounded closed-bucket trade-ID retention suppresses delayed alternate-source replay
+  - [x] One-hour/count-bounded closed-bucket trade-ID retention suppresses delayed alternate-source replay
   - [x] Publish dedupe occupancy/evictions and fail acceptance/recovery preflight on any capacity eviction
 - [ ] Phase 3 - Bounded REST parity service
   - [x] Sampling budget and publication-lag handling
@@ -2176,7 +2176,7 @@ The corrective implementation keeps six logical product cohorts but gives each t
 market-trade sources. The primary also carries ticker/status; the secondary carries only market trades. Confirmation
 and sequence state are source-specific, one-source loss leaves candle ingestion live on the alternate, and only the
 last clean-source transition quarantines products. Subscription deltas reach both sources, the bounded recovery
-exercise closes both sources, and the acceptance/recovery gates require 100% redundant confirmation. A ten-minute
+exercise closes both sources, and the acceptance/recovery gates require 100% redundant confirmation. A one-hour
 closed-bucket trade-ID retention layer suppresses delayed duplicate replay after the high-volume rolling ring evicts
 an ID. The feature does not raise or bypass the adaptive REST ceiling and remains shadow-only in production until a
 tagged run proves redundant coverage, natural one-source continuity, resource headroom, and a genuine both-source
@@ -2185,6 +2185,16 @@ fail-closed into ordinary late-trade repair, while occupancy and lifetime capaci
 eviction blocks Phase 3 acceptance and the bounded recovery exercise. Last-source sequence loss now uses the same
 exactly-once open-bucket quarantine as last-source EOF, and reconnect proof cannot complete until both sources are
 confirmed again. Phase 3, paper canary, and real execution remain open.
+
+**v3.39.0 delayed-source replay finding (2026-07-19):** the tagged dual-source deployment held 100% logical and
+redundant coverage across all 284 products and all 12 physical sockets, with no reconnect or sequence gap. Its
+15-minute Lightsail resource sample passed all 15 gates at 41.37% CPU, 751,632,384-byte peak service memory,
+68,201 bytes/second WebSocket ingress, and 3,710,589-byte peak stream Redis usage. After the original ten-minute
+closed-ID window expired, however, a lagging source delivered 2,786 already-closed trades and created hundreds of
+false multi-timeframe repair gaps despite only about 10,000 of the 250,000 retained-ID capacity being occupied.
+The production evidence therefore disproves the ten-minute assumption and invalidates the v3.39.0 acceptance
+generation. The default retention is extended to one hour while the hard capacity ceiling and fail-closed eviction
+gate remain unchanged; tagged production must prove the longer window before any recovery exercise or canary.
 
 ---
 
