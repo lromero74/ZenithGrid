@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.39.11] - 2026-07-20
+
+### Fixed
+- **Live candle gaps now repair ahead of restart backlog without increasing Coinbase traffic.** The bounded repair selector uses independent fair rotations for live gaps, exact restart-recovery gaps, and ordinary history warming in that order. All tiers still share the same adaptive request limit and 15-request-per-minute ceiling, so broad recovery continues without starving fresh signal candles or reintroducing throttling.
+
 ## [v3.39.10] - 2026-07-20
 
 ### Fixed
