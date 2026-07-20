@@ -1127,6 +1127,19 @@ def test_acceptance_assessment_requires_all_automated_gates_and_explicit_resourc
             "rate_limit_events": 0,
             "cooldown_remaining_seconds": 0,
         },
+        "shadow_evaluation": {
+            "enabled": True,
+            "available": True,
+            "decision_evidence_version": 1,
+            "decision_evidence_started_at": BASE_TIME.isoformat(),
+            "decision_evidence_comparisons": 10_000,
+            "decision_evidence_matches": 9_999,
+            "decision_evidence_divergences": 1,
+            "decision_evidence_input_mismatches": 0,
+            "decision_evidence_config_mismatches": 0,
+            "decision_evidence_prior_mismatches": 0,
+            "decision_evidence_position_mismatches": 0,
+        },
     }
     acceptance = {
         "version": 4,
@@ -1186,6 +1199,21 @@ def test_acceptance_assessment_requires_all_automated_gates_and_explicit_resourc
     assert pending_review["checks"]["resource_budget_reviewed"] is False
     assert approved["ready_for_phase_4"] is True
     assert approved["parity_match_pct"] == 100.0
+    assert approved["decision_match_pct"] == 99.99
+
+    health["shadow_evaluation"]["decision_evidence_matches"] = 9_989
+    health["shadow_evaluation"]["decision_evidence_divergences"] = 11
+    decision_degraded = assess_acceptance(
+        health,
+        acceptance,
+        parity,
+        now=checked_at,
+        resource_budget_approved=True,
+    )
+    assert decision_degraded["checks"]["decision_match_99_9"] is False
+    assert decision_degraded["ready_for_phase_4"] is False
+    health["shadow_evaluation"]["decision_evidence_matches"] = 9_999
+    health["shadow_evaluation"]["decision_evidence_divergences"] = 1
 
     health["subscription"]["redundant_coverage_pct"] = 99.0
     redundancy_degraded = assess_acceptance(
@@ -1222,6 +1250,80 @@ def test_acceptance_assessment_requires_all_automated_gates_and_explicit_resourc
     )
     assert throttled["checks"]["no_coinbase_throttling"] is False
     assert throttled["ready_for_phase_4"] is False
+
+
+def test_acceptance_assessment_rejects_missing_cross_generation_or_context_drift_decision_evidence():
+    checked_at = BASE_TIME + timedelta(hours=6)
+    health = {
+        "checked_at": checked_at.isoformat(),
+        "shadow_mode": True,
+        "last_heartbeat_at": checked_at.isoformat(),
+        "subscription": {"coverage_pct": 100.0, "redundant_coverage_pct": 100.0},
+        "candle_builder": {
+            "closed_dedup_trade_ids": 100,
+            "max_closed_dedup_trade_ids": 250_000,
+            "closed_dedup_capacity_evictions": 0,
+        },
+        "shards": {"0": {"connected": True}},
+        "rest_budget": {"rate_limit_events": 0, "cooldown_remaining_seconds": 0},
+        "shadow_evaluation": {
+            "enabled": True,
+            "available": True,
+            "decision_evidence_version": 1,
+            "decision_evidence_started_at": (BASE_TIME + timedelta(seconds=1)).isoformat(),
+            "decision_evidence_comparisons": 10_001,
+            "decision_evidence_matches": 10_000,
+            "decision_evidence_divergences": 0,
+            "decision_evidence_input_mismatches": 1,
+            "decision_evidence_config_mismatches": 0,
+            "decision_evidence_prior_mismatches": 0,
+            "decision_evidence_position_mismatches": 0,
+        },
+    }
+    acceptance = {
+        "version": 4,
+        "window_started_at": BASE_TIME.isoformat(),
+        "last_observed_at": checked_at.isoformat(),
+        "last_trade_at": checked_at.isoformat(),
+        "window_age_seconds": 6 * 60 * 60,
+        "expected_closes": 100_000,
+        "repaired_gap_count": 1,
+        "restart_recovery_count": 1,
+        "restart_recovery_pending": False,
+        "reconnect_recovery_count": 1,
+        "coinbase_rate_limit_count": 0,
+        "last_coinbase_rate_limit_at": None,
+        "product_sample_coverage_pct": 100.0,
+        "gates": {
+            "evidence_window": True,
+            "sample_volume": True,
+            "product_sample_coverage_95": True,
+            "history_ready_100": True,
+            "availability_99_9": True,
+            "on_time_99_9": True,
+            "no_gap_over_repair_sla": True,
+        },
+    }
+    parity = {
+        "evidence_version": 1,
+        "evidence_started_at": BASE_TIME.isoformat(),
+        "required_series": ["BTC-USD|ONE_MINUTE"],
+        "checked_at": checked_at.isoformat(),
+        "last_comparison_at": checked_at.isoformat(),
+        "capacity_exhausted": False,
+        "required_series_count": 1,
+        "validated_series_count": 1,
+        "totals": {"match": 10_000, "missing": 0, "diverged": 0},
+        "series": {"BTC-USD|ONE_MINUTE": {"validated": True, "quarantined": False}},
+    }
+
+    result = assess_acceptance(
+        health, acceptance, parity, now=checked_at, resource_budget_approved=True,
+    )
+
+    assert result["checks"]["decision_evidence_generation"] is False
+    assert result["checks"]["decision_context_identical"] is False
+    assert result["ready_for_phase_4"] is False
 
 
 def test_acceptance_assessment_rejects_insufficient_samples_and_missing_edge_evidence():

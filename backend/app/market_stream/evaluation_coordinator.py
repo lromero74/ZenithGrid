@@ -3,6 +3,7 @@
 import asyncio
 from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass
+from datetime import datetime
 
 from app.market_stream.evaluation_scheduler import (
     DEFAULT_MAX_PENDING_WORK,
@@ -23,6 +24,15 @@ from app.utils.candle_utils import TIMEFRAME_MAP
 
 
 SHADOW_USAGE_REFRESH_SECONDS = 60.0
+_DECISION_EVIDENCE_FIELDS = (
+    "decision_comparisons",
+    "decision_matches",
+    "decision_divergences",
+    "input_mismatches",
+    "config_mismatches",
+    "prior_mismatches",
+    "position_mismatches",
+)
 
 
 @dataclass(frozen=True)
@@ -91,6 +101,8 @@ class ShadowEvaluationCoordinator:
         self._journal_usage_refreshed_at = 0.0
         self._comparison_usage = None
         self._comparison_usage_refreshed_at = 0.0
+        self._decision_evidence_started_at: datetime | None = None
+        self._decision_evidence_baseline: dict[str, int] | None = None
         self.stale_journal_work = 0
         self.scheduler = ShadowEvaluationScheduler(
             subscription_index,
@@ -124,7 +136,15 @@ class ShadowEvaluationCoordinator:
             if self.bot_telemetry is not None:
                 await self.bot_telemetry.stop()
 
-    async def telemetry(self) -> dict[str, int | float | bool]:
+    async def telemetry(
+        self,
+        decision_evidence_started_at: datetime | None = None,
+    ) -> dict[str, int | float | bool | str]:
+        if decision_evidence_started_at is not None and (
+            decision_evidence_started_at.tzinfo is None
+            or decision_evidence_started_at.utcoffset() is None
+        ):
+            raise ValueError("decision evidence start must be timezone-aware")
         now = asyncio.get_running_loop().time()
         if (
             self._journal_usage is None
@@ -168,6 +188,12 @@ class ShadowEvaluationCoordinator:
             ),
         }
         if self.comparison_store is not None:
+            evidence_generation_changed = (
+                decision_evidence_started_at is not None
+                and decision_evidence_started_at != self._decision_evidence_started_at
+            )
+            if evidence_generation_changed:
+                self._comparison_usage = None
             if (
                 self._comparison_usage is None
                 or now - self._comparison_usage_refreshed_at >= SHADOW_USAGE_REFRESH_SECONDS
@@ -176,6 +202,24 @@ class ShadowEvaluationCoordinator:
                 self._comparison_usage = await self.comparison_store.comparison_telemetry(account_ids)
                 self._comparison_usage_refreshed_at = now
             telemetry.update(self._comparison_usage)
+            if decision_evidence_started_at is not None:
+                current = {field: self._comparison_usage[field] for field in _DECISION_EVIDENCE_FIELDS}
+                if evidence_generation_changed or self._decision_evidence_baseline is None:
+                    self._decision_evidence_started_at = decision_evidence_started_at
+                    self._decision_evidence_baseline = current
+                if any(current[field] < self._decision_evidence_baseline[field]
+                       for field in _DECISION_EVIDENCE_FIELDS):
+                    raise RuntimeError("decision comparison counters regressed within the evidence generation")
+                telemetry.update({
+                    "decision_evidence_version": 1,
+                    "decision_evidence_started_at": self._decision_evidence_started_at.isoformat(),
+                    **{
+                        f"decision_evidence_{field.removeprefix('decision_')}": (
+                            current[field] - self._decision_evidence_baseline[field]
+                        )
+                        for field in _DECISION_EVIDENCE_FIELDS
+                    },
+                })
         if self.rest_recorder is not None:
             telemetry.update({
                 "rest_comparison_accepted": self.rest_recorder.accepted,
@@ -199,6 +243,8 @@ class ShadowEvaluationCoordinator:
             if self.bot_telemetry is not None:
                 self.bot_telemetry.replace_subscription_index(subscription_index)
             self._comparison_usage = None
+            self._decision_evidence_started_at = None
+            self._decision_evidence_baseline = None
             if self.comparison_store is not None:
                 self.comparison_store.configure_route_capacities(subscription_index)
 

@@ -15,6 +15,7 @@ ONE_MINUTE_SECONDS = 60
 MIN_EVIDENCE_WINDOW_SECONDS = 6 * 60 * 60
 MIN_EXPECTED_CLOSES = 100_000
 MIN_PARITY_COMPARISONS = 10_000
+MIN_DECISION_COMPARISONS = 10_000
 MIN_PRODUCT_EXPECTED_CLOSES = 3
 MIN_PRODUCT_SAMPLE_COVERAGE_PCT = 95.0
 
@@ -668,6 +669,11 @@ def assess_acceptance(
     shards = health.get("shards") if isinstance(health.get("shards"), dict) else {}
     subscription = health.get("subscription") if isinstance(health.get("subscription"), dict) else {}
     candle_builder = health.get("candle_builder") if isinstance(health.get("candle_builder"), dict) else {}
+    decision_evidence = (
+        health.get("shadow_evaluation")
+        if isinstance(health.get("shadow_evaluation"), dict)
+        else {}
+    )
     parity_series = parity.get("series") if isinstance(parity.get("series"), dict) else {}
     parity_match_pct = _parity_match_pct(parity)
     parity_totals = parity.get("totals") if isinstance(parity.get("totals"), dict) else {}
@@ -680,6 +686,34 @@ def assess_acceptance(
     required_series_count = parity.get("required_series_count")
     validated_series_count = parity.get("validated_series_count")
     required_series = parity.get("required_series")
+    decision_fields = {
+        name: decision_evidence.get(f"decision_evidence_{name}")
+        for name in (
+            "comparisons", "matches", "divergences", "input_mismatches",
+            "config_mismatches", "prior_mismatches", "position_mismatches",
+        )
+    }
+    valid_decision_fields = all(
+        isinstance(value, int) and not isinstance(value, bool) and value >= 0
+        for value in decision_fields.values()
+    )
+    decision_comparisons = decision_fields["matches"] + decision_fields["divergences"] if valid_decision_fields else -1
+    decision_match_pct = (
+        _ratio_pct(decision_fields["matches"], decision_comparisons)
+        if decision_comparisons >= 0
+        else None
+    )
+    context_mismatches = (
+        sum(decision_fields[name] for name in (
+            "input_mismatches", "config_mismatches", "prior_mismatches", "position_mismatches",
+        ))
+        if valid_decision_fields
+        else -1
+    )
+    decision_evidence_valid = (
+        valid_decision_fields
+        and decision_fields["comparisons"] == decision_comparisons + context_mismatches
+    )
     checks = {
         "acceptance_schema_v4": acceptance.get("version") == 4 and not isinstance(acceptance.get("version"), bool),
         "health_fresh": _is_fresh(health.get("checked_at"), checked_at, 30),
@@ -758,6 +792,17 @@ def assess_acceptance(
             for state in parity_series.values()
         ),
         "parity_capacity_available": parity.get("capacity_exhausted") is False,
+        "decision_evaluation_available": (
+            decision_evidence.get("enabled") is True
+            and decision_evidence.get("available") is True
+        ),
+        "decision_evidence_generation": _same_evidence_generation(acceptance, {
+            "evidence_version": decision_evidence.get("decision_evidence_version"),
+            "evidence_started_at": decision_evidence.get("decision_evidence_started_at"),
+        }),
+        "decision_sample_volume": decision_evidence_valid and decision_comparisons >= MIN_DECISION_COMPARISONS,
+        "decision_context_identical": decision_evidence_valid and context_mismatches == 0,
+        "decision_match_99_9": decision_match_pct is not None and decision_match_pct >= 99.9,
         "resource_budget_reviewed": resource_budget_approved is True,
     }
     automated_checks = {
@@ -770,6 +815,8 @@ def assess_acceptance(
         "ready_for_phase_4": all(checks.values()),
         "parity_match_pct": parity_match_pct,
         "parity_comparisons": parity_comparisons,
+        "decision_comparisons": decision_comparisons,
+        "decision_match_pct": decision_match_pct,
         "checks": checks,
         "failed_checks": failed,
     }

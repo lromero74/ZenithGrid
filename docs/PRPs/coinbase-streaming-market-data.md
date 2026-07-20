@@ -356,6 +356,7 @@ when work is partial or a decision changes.
   - [x] Remove speculative legacy candle warmup before eligibility filtering and fair slicing
   - [x] Start a fresh live repair-SLA clock when an old restart-only series gains an unplanned gap
   - [x] Require 100% redundant source confirmation in Phase 3 acceptance and recovery preflight
+  - [x] Enforce same-generation quantified shadow/REST decision evidence in Phase 3 and canary admission
   - [ ] Armed production restart challenge completes after readiness and a new live candle
   - [ ] Tagged production bounded shard reconnect and gap-repair exercise completes
   - [ ] Evidence-sufficient production shadow-ingestion acceptance run
@@ -1318,7 +1319,10 @@ candle progress (300s) and a completed parity comparison (180s); shadow mode; a 
 heartbeat; every shard connected; 100% `market_trades`-confirmed intended products; all
 evidence-window/sample-volume/product-breadth/readiness/availability/latency/repair gates; observed bounded
 gap/restart/successful-reconnect recovery; >=10,000 comparable samples; >=99.9% REST parity; 100%
-required-series validation; zero parity quarantine; and available parity cardinality.
+required-series validation; zero parity quarantine; available parity cardinality; and at least 10,000
+same-generation context-identical shadow/REST decisions with >=99.9% matching outcomes. Decision evidence
+must reconcile exactly to match, divergence, and context-drift classifications; any input, configuration,
+prior-indicator, or position drift fails admission closed.
 Resource-budget approval remains an
 explicit manual input and cannot be inferred from a stale or partial snapshot.
 
@@ -2396,6 +2400,21 @@ gap, exact-restart-gap, and warming tiers in that order. It does not change the 
 15-request-per-minute ceiling, REST coordinator, gap proof, account routing, strategy conditions, or execution.
 The v3.39.10 generation validates restart attribution but remains quantitatively invalid and grants no Phase 3 or
 canary credit.
+
+**v3.39.11 tagged live-priority and resource evidence (2026-07-20):** exact tag `v3.39.11` started on Lightsail
+at `17:42:37Z`. At 560 seconds it retained 265/265 logical and redundant product coverage while reducing exact
+restart recovery from 250 to 145 series, with zero active/cumulative live repair-SLA breaches, current-generation
+Coinbase throttles/cooldown, alerts, reconnects, sequence gaps, or parser failures. No natural live gap occurred in
+that sample, so deterministic selector tests remain the direct live-over-restart ordering proof; production proves
+the unchanged shared 15-request/minute ceiling and continued restart breadth. A separate read-only 900.03-second
+resource window passed every automated budget gate: 46.06% aggregate service CPU, 567,119,872-byte peak service
+memory, 4,251,014-byte peak stream Redis usage, 78,772.59-byte/second WebSocket ingress, 0.0911-second maximum API
+latency across 30 cadence-valid probes, and zero service restarts, OOMs, or trading-leader losses. This is valid
+resource/headroom evidence for v3.39.11 but does not grant quantitative Phase 3 credit or replace a final-tag
+resource review. The completion audit then found that the documented 10,000 paired shadow/REST strategy-decision
+gate was not consumed by `assess_acceptance`; v3.39.12 adds exact-generation aggregate baselines and makes that
+gate mandatory before paper-canary admission. Raw comparison state remains exact-account scoped, while health and
+the assessor receive only tenant-free totals.
 
 ---
 
