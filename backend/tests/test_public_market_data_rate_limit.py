@@ -6,6 +6,12 @@ import pytest
 from app.coinbase_api import public_market_data
 
 
+@pytest.fixture(autouse=True)
+def reset_public_rate_limiter():
+    public_market_data._last_request_time = 0.0
+    public_market_data._last_physical_request_time = 0.0
+
+
 @pytest.mark.asyncio
 async def test_strict_stream_request_does_not_retry_429_outside_coordinator_budget():
     response = MagicMock()

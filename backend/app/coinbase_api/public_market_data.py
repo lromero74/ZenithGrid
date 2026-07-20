@@ -38,6 +38,7 @@ PUBLIC_REQUEST_MIN_INTERVAL_SECONDS = 0.2
 # loop and the secondary event loop without cross-loop RuntimeErrors.
 _rate_lock = threading.Lock()
 _last_request_time: float = 0.0
+_last_physical_request_time: float = 0.0
 _rate_limit_observer_lock = threading.Lock()
 _rate_limit_observers: dict[object, Callable[[], None]] = {}
 
@@ -92,7 +93,7 @@ async def _public_request(
     By default, retries once after a 429 or transport failure. Coordinated stream
     callers disable retries so every physical request consumes a fresh permit.
     """
-    global _last_request_time
+    global _last_request_time, _last_physical_request_time
 
     url = f"{BASE_URL}{endpoint}"
 
@@ -108,6 +109,19 @@ async def _public_request(
 
         try:
             async with httpx.AsyncClient(timeout=10.0) as client:
+                # Event-loop stalls can wake multiple reserved slots together.
+                # Fence the actual I/O start so late sleepers cannot form a burst.
+                while True:
+                    with _rate_lock:
+                        now = time.monotonic()
+                        emission_wait = max(
+                            0.0,
+                            PUBLIC_REQUEST_MIN_INTERVAL_SECONDS - (now - _last_physical_request_time),
+                        )
+                        if emission_wait == 0.0:
+                            _last_physical_request_time = now
+                            break
+                    await asyncio.sleep(emission_wait)
                 resp = await client.get(url, params=params)
 
             if resp.status_code == 429:

@@ -92,6 +92,7 @@ class TestRateLimitFunctionality:
 
         # Reset state
         public_market_data._last_request_time = 0.0
+        public_market_data._last_physical_request_time = 0.0
 
         sleep_calls = []
         last_time_at_sleep = []
@@ -133,7 +134,7 @@ class TestRateLimitFunctionality:
         # (i.e., _last_request_time was already advanced when sleep started)
         if sleep_calls:
             assert all(d > 0 for d in sleep_calls), "sleep duration should be positive"
-            assert sleep_calls[-1] >= 0.19, "public Coinbase requests must retain five-per-second pacing"
+            assert max(sleep_calls) >= 0.19, "public Coinbase requests must retain five-per-second pacing"
             # Slot should be reserved BEFORE sleep — not zero
             assert all(t > 0 for t in last_time_at_sleep), \
                 "_last_request_time must be set before asyncio.sleep is awaited"
@@ -142,10 +143,15 @@ class TestRateLimitFunctionality:
         from app.coinbase_api import public_market_data
 
         public_market_data._last_request_time = 0.0
+        public_market_data._last_physical_request_time = 0.0
         sleep_calls = []
+        clock = {"now": 100.0}
 
         async def mock_sleep(duration):
             sleep_calls.append(duration)
+            clock["now"] += duration
+            if duration == 0.5:
+                public_market_data._last_request_time = 101.0
 
         mock_resp = mock.MagicMock()
         mock_resp.status_code = 200
@@ -156,9 +162,54 @@ class TestRateLimitFunctionality:
         mock_client_instance.__aexit__ = mock.AsyncMock(return_value=False)
         mock_client_instance.get = mock.AsyncMock(side_effect=[RuntimeError("network failure"), mock_resp])
 
-        with mock.patch("app.coinbase_api.public_market_data.time.monotonic", return_value=100.0), \
-             mock.patch("app.coinbase_api.public_market_data.asyncio.sleep", side_effect=mock_sleep), \
-             mock.patch("httpx.AsyncClient", return_value=mock_client_instance):
+        with (
+            mock.patch(
+                "app.coinbase_api.public_market_data.time.monotonic",
+                side_effect=lambda: clock["now"],
+            ),
+            mock.patch("app.coinbase_api.public_market_data.asyncio.sleep", side_effect=mock_sleep),
+            mock.patch("httpx.AsyncClient", return_value=mock_client_instance),
+        ):
             asyncio.run(public_market_data._public_request("/test"))
 
-        assert sleep_calls == [0.5, public_market_data.PUBLIC_REQUEST_MIN_INTERVAL_SECONDS]
+        assert len(sleep_calls) == 2
+        assert sleep_calls[0] == 0.5
+        assert abs(sleep_calls[1] - 0.7) < 1e-9
+
+    def test_delayed_slot_cannot_start_inside_previous_physical_request_interval(self):
+        from app.coinbase_api import public_market_data
+
+        public_market_data._last_request_time = 0.0
+        public_market_data._last_physical_request_time = 100.0
+        sleep_calls = []
+        clock = {"now": 100.05}
+
+        def mock_monotonic():
+            return clock["now"]
+
+        async def mock_sleep(duration):
+            sleep_calls.append(duration)
+            clock["now"] += duration
+
+        mock_resp = mock.MagicMock()
+        mock_resp.status_code = 200
+        mock_resp.json.return_value = {}
+        mock_resp.raise_for_status = mock.MagicMock()
+        mock_client_instance = mock.AsyncMock()
+        mock_client_instance.__aenter__ = mock.AsyncMock(return_value=mock_client_instance)
+        mock_client_instance.__aexit__ = mock.AsyncMock(return_value=False)
+        mock_client_instance.get = mock.AsyncMock(return_value=mock_resp)
+
+        with mock.patch(
+            "app.coinbase_api.public_market_data.time.monotonic",
+            side_effect=mock_monotonic,
+        ), mock.patch(
+            "app.coinbase_api.public_market_data.asyncio.sleep", side_effect=mock_sleep,
+        ), mock.patch(
+            "httpx.AsyncClient", return_value=mock_client_instance,
+        ):
+            asyncio.run(public_market_data._public_request("/test"))
+
+        assert len(sleep_calls) == 1
+        assert abs(sleep_calls[0] - 0.15) < 1e-9
+        mock_client_instance.get.assert_awaited_once()
