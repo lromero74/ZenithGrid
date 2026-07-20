@@ -2263,6 +2263,23 @@ tenant data. The `v3.39.4`
 generation grants no Phase 3 or canary credit; tagged production must prove priority requests complete promptly,
 Coinbase remains throttle-free, history warming converges, and legacy watchdog pressure does not worsen.
 
+**v3.39.5 tagged priority proof and remaining cold-history finding (2026-07-20):** the canonical Lightsail backend
+deploy started the exact `v3.39.5` tag at `13:32:13Z` in the combined role with all 266 intended products at 100%
+logical and redundant subscription coverage. At the comparable four-minute checkpoint it had 30 pair watchdogs,
+down from `v3.39.4`'s 42, with zero Coinbase 429s, bot watchdogs, tracebacks, service restarts, or repair-SLA breaches.
+At 15 minutes it had 255 pair watchdogs versus `v3.39.4`'s 270, still with zero Coinbase 429s, bot watchdogs,
+tracebacks, or restarts. The repair coordinator completed its configured 15 requests in every rolling minute and
+240 requests total; bounded response samples appeared each minute, proving prioritized requests reached Coinbase
+instead of remaining behind the legacy reservation tail. The responses exposed the remaining blocker: many quiet
+or thin product windows returned valid empty candle pages or could not establish the causal prior close needed to
+synthesize history safely. At `13:47:59Z`, 1,306 series remained WARMING, 388 were degraded, availability was
+84.108199%, and 224 active / 256 lifetime repair-SLA breaches invalidated the acceptance generation. Restart and
+reconnect recovery counts remained zero and parity could not start while history was cold. The priority transport
+change is therefore production-safe and modestly reduces legacy timeout pressure, but it does not complete Phase 3.
+Do not enable a canary or raise the 15-request/minute ceiling from this evidence. Preserve the uninterrupted tagged
+generation so completed histories persist, then distinguish bounded cold-start convergence from a stalled
+sparse-history cohort before changing repair planning or request capacity.
+
 ---
 
 ## Rollout and Deployment
