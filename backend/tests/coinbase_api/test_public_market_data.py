@@ -46,6 +46,7 @@ def reset_rate_limiter():
     import app.coinbase_api.public_market_data as mod
     mod._last_request_time = 0.0
     mod._last_physical_request_time = 0.0
+    mod._priority_request_waiters = 0
 
 
 # ---------------------------------------------------------------------------
@@ -667,6 +668,32 @@ class TestGetCandles:
             result = await get_candles_strict("QUIET-USD", 1000, 2000)
 
         assert result == []
+
+    @pytest.mark.asyncio
+    async def test_strict_fetch_forwards_coordinated_priority_to_public_request(self):
+        request = AsyncMock(return_value={"candles": []})
+
+        with patch("app.coinbase_api.public_market_data._public_request", request):
+            await get_candles_strict(
+                "BTC-USD",
+                1000,
+                2000,
+                retry_on_failure=False,
+                notify_rate_limit=False,
+                priority=True,
+            )
+
+        request.assert_awaited_once_with(
+            "/api/v3/brokerage/market/products/BTC-USD/candles",
+            params={
+                "start": "1000",
+                "end": "2000",
+                "granularity": "FIVE_MINUTE",
+            },
+            retry_on_failure=False,
+            notify_rate_limit=False,
+            priority=True,
+        )
 
     @pytest.mark.asyncio
     async def test_strict_fetch_rejects_negative_cache_without_requesting_coinbase(self):

@@ -29,7 +29,15 @@ def update_repair_backoff(
 
 def log_repair_result(result: Any, *, logger: logging.Logger) -> None:
     if result.errors:
-        logger.warning("Streaming candle repair errors: series=%s", len(result.errors))
+        samples = "; ".join(
+            f"{product_id}/{timeframe}: {str(error)[:160]}"
+            for (product_id, timeframe), error in sorted(result.errors.items())[:3]
+        )
+        logger.warning(
+            "Streaming candle repair errors: series=%s samples=%s",
+            len(result.errors),
+            samples,
+        )
     if result.deferred:
         logger.info("Streaming candle repair deferred by request budget: series=%s", len(result.deferred))
 
