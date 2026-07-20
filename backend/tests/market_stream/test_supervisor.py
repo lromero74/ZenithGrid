@@ -2428,7 +2428,9 @@ async def test_supervisor_fails_closed_and_restarts_acceptance_window_when_telem
 async def test_periodic_repair_failure_is_contained_until_next_tick():
     pipeline = MagicMock()
     pipeline.get_repair_requirements.return_value = {("BTC-USD", "ONE_MINUTE"): 2}
-    pipeline.get_gap_requirements.return_value = {("BTC-USD", "ONE_MINUTE"): 2}
+    pipeline.get_gap_requirements.side_effect = lambda *, restart_only=False: (
+        {} if restart_only else {("BTC-USD", "ONE_MINUTE"): 2}
+    )
     pipeline.get_repair_fences.return_value = {("BTC-USD", "ONE_MINUTE"): None}
     pipeline.get_repair_gap_windows.return_value = {("BTC-USD", "ONE_MINUTE"): (60, 120)}
     backfill = AsyncMock()
@@ -2453,7 +2455,38 @@ async def test_periodic_repair_failure_is_contained_until_next_tick():
     assert backfill.backfill_requirements.await_args.kwargs["priority_keys"] == {
         ("BTC-USD", "ONE_MINUTE"),
     }
+    assert backfill.backfill_requirements.await_args.kwargs["secondary_priority_keys"] == set()
     assert sleep.await_args.args[0] == pytest.approx(supervisor.config.repair_interval_seconds, abs=0.1)
+
+
+@pytest.mark.asyncio
+async def test_periodic_repair_prioritizes_live_gaps_before_restart_recovery():
+    live = ("LIVE-USD", "ONE_MINUTE")
+    restart = ("RESTART-USD", "ONE_MINUTE")
+    warming = ("WARM-USD", "ONE_HOUR")
+    pipeline = MagicMock()
+    pipeline.get_repair_requirements.return_value = {live: 1, restart: 1, warming: 2}
+    pipeline.get_gap_requirements.side_effect = lambda *, restart_only=False: (
+        {restart: 1} if restart_only else {live: 1, restart: 1}
+    )
+    pipeline.get_repair_fences.return_value = {live: None, restart: None, warming: None}
+    pipeline.get_repair_gap_windows.return_value = {live: (60, 120), restart: (60, 120)}
+    backfill = AsyncMock()
+    backfill.backfill_requirements.side_effect = RuntimeError("stop after selection")
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True),
+        redis=AsyncMock(),
+        candle_pipeline=pipeline,
+        requirement_loader=AsyncMock(),
+        backfill=backfill,
+        sleep=AsyncMock(side_effect=asyncio.CancelledError),
+    )
+
+    with pytest.raises(asyncio.CancelledError):
+        await supervisor._repair_candles()
+
+    assert backfill.backfill_requirements.await_args.kwargs["priority_keys"] == {live}
+    assert backfill.backfill_requirements.await_args.kwargs["secondary_priority_keys"] == {restart}
 
 
 @pytest.mark.asyncio
@@ -2462,7 +2495,9 @@ async def test_periodic_repair_limits_batch_to_effective_rest_budget():
     pipeline = MagicMock()
     pipeline.get_repair_requirements.return_value = {key: 2}
     pipeline.get_warming_requirements.return_value = {}
-    pipeline.get_gap_requirements.return_value = {key: 2}
+    pipeline.get_gap_requirements.side_effect = lambda *, restart_only=False: (
+        {} if restart_only else {key: 2}
+    )
     pipeline.get_repair_fences.return_value = {key: None}
     pipeline.get_repair_gap_windows.return_value = {key: (60, 120)}
     pipeline.apply_backfill = AsyncMock()
@@ -2492,6 +2527,8 @@ async def test_periodic_repair_limits_batch_to_effective_rest_budget():
 
     assert rest_budget.snapshot()["effective_max_requests_per_minute"] == 5
     assert backfill.backfill_requirements.await_args.kwargs["request_limit"] == 5
+    assert backfill.backfill_requirements.await_args.kwargs["priority_keys"] == {key}
+    assert backfill.backfill_requirements.await_args.kwargs["secondary_priority_keys"] == set()
 
 
 @pytest.mark.asyncio

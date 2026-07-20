@@ -312,6 +312,7 @@ when work is partial or a decision changes.
   - [x] Reconcile preloaded REST candles at source-safe 1m and higher-timeframe close boundaries
   - [x] Attribute late-after-close rejection to published/source-timely, published/source-late, or deadline-late cause
   - [x] Keep delayed pre-start source replay in fail-closed restart recovery without exempting live/new-product gaps
+  - [x] Prioritize live gap repair ahead of restart recovery and warming within the unchanged REST ceiling
 - [ ] Phase 3 - Bounded REST parity service
   - [x] Sampling budget and publication-lag handling
   - [x] OHLCV tolerances, divergence quarantine, rolling metrics
@@ -2379,6 +2380,22 @@ publication deadline was already past at that cutoff. Such gaps remain fail-clos
 repair queue, including when first discovered after the initial quarantine capture closes. Post-start buckets, new
 products without a restart cutoff, series containing any live gap, and repaired series attempting to re-enter the
 cohort retain the live SLA. The v3.39.9 generation is invalid and grants no Phase 3 or canary credit.
+
+**v3.39.10 tagged restart-attribution proof and live-priority finding (2026-07-20):** exact tag `v3.39.10`
+started on Lightsail at `17:03:27Z` with full 265/265 dual-source coverage. At the matched 440-second boundary,
+active and cumulative live repair-SLA breaches were both zero, compared with 69 active and 73 cumulative on
+v3.39.9. Availability improved from 64.54% to 80.15% and on-time publication from 85.15% to 94.95%; 386 exact
+restart-recovery series remained fail-closed and warming. The 2,327 late-after-close total comprised 2,323
+published/source-late startup updates and four unpublished/deadline-late updates, with no source-timely/published
+rejects. Startup replay then remained flat. By 521 seconds the four genuinely live gaps had crossed the five-minute
+SLA because the single priority rotation still placed them behind hundreds of exact restart gaps: availability was
+84.83%, active/cumulative breaches were 4/4, and restart recovery had fallen to 375 series. Both samples retained
+zero current-generation Coinbase rate-limit events/cooldown, reconnects, sequence gaps, parser failures, alerts, or
+service errors. v3.39.11 therefore partitions the existing bounded repair selector into independently rotating live-
+gap, exact-restart-gap, and warming tiers in that order. It does not change the adaptive per-run request limit, shared
+15-request-per-minute ceiling, REST coordinator, gap proof, account routing, strategy conditions, or execution.
+The v3.39.10 generation validates restart attribution but remains quantitatively invalid and grants no Phase 3 or
+canary credit.
 
 ---
 

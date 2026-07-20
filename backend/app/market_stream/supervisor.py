@@ -373,9 +373,11 @@ class CoinbaseStreamSupervisor:
                     repair_end = int(checked_at.timestamp() // 60) * 60
                     repair_fences = self.candle_pipeline.get_repair_fences(pending)
                     gap_windows = self.candle_pipeline.get_repair_gap_windows(pending)
+                    gap_keys = set(self.candle_pipeline.get_gap_requirements()) & set(pending)
+                    restart_gap_keys = set(self.candle_pipeline.get_gap_requirements(restart_only=True)) & gap_keys
                     result = await self.backfill.backfill_requirements(
                         pending, end=repair_end, gap_windows=gap_windows,
-                        priority_keys=set(self.candle_pipeline.get_gap_requirements()) & set(pending),
+                        priority_keys=gap_keys - restart_gap_keys, secondary_priority_keys=restart_gap_keys,
                         request_limit=request_limit,
                     )
                     degraded_after_apply = await self.candle_pipeline.apply_backfill(
@@ -386,10 +388,8 @@ class CoinbaseStreamSupervisor:
                     )
                     log_repair_result(result, logger=logger)
                     update_repair_backoff(
-                        set(result.completed) | set(result.errors),
-                        degraded_after_apply,
-                        failures=self._repair_failures,
-                        not_before=self._repair_not_before,
+                        set(result.completed) | set(result.errors), degraded_after_apply,
+                        failures=self._repair_failures, not_before=self._repair_not_before,
                         interval_seconds=self.config.repair_interval_seconds,
                         checked_at=checked_at,
                     )
