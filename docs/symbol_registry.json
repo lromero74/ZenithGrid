@@ -2096,6 +2096,7 @@
         "quarantine_products",
         "replace_requirements",
         "restore",
+        "set_close_source_active",
         "snapshot_as_of"
       ]
     },

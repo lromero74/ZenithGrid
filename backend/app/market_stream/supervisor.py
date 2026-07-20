@@ -329,6 +329,8 @@ class CoinbaseStreamSupervisor:
                 await self.route_ownership_controller.stop()
 
     async def _run(self) -> None:
+        for source_key in self._source_locks:
+            await self.candle_pipeline.set_close_source_active(source_key, active=True)
         async with asyncio.TaskGroup() as tasks:
             for shard_id in range(self.config.connection_shards):
                 for source_id in range(self.config.market_trade_sources):
@@ -864,11 +866,7 @@ class CoinbaseStreamSupervisor:
         )
 
     async def _run_shard(
-        self,
-        shard_id: int,
-        products: tuple[str, ...] | None = None,
-        *,
-        source_id: int = 0,
+        self, shard_id: int, products: tuple[str, ...] | None = None, *, source_id: int = 0,
     ) -> None:
         source_key = (shard_id, source_id)
         channels = None if source_id == 0 else ("market_trades",)
@@ -882,6 +880,7 @@ class CoinbaseStreamSupervisor:
                 self._source_update_events[source_key].clear()
             try:
                 async with self.connect(COINBASE_MARKET_DATA_URL) as websocket:
+                    await self.candle_pipeline.set_close_source_active(source_key, active=True)
                     async with self._source_locks[source_key]:
                         connected_products = tuple(sorted(self._shard_products[shard_id]))
                         messages = build_subscription_messages(
@@ -941,6 +940,8 @@ class CoinbaseStreamSupervisor:
                         published = await self.candle_pipeline.process_trades(
                             message.trades,
                             received_at=received_at,
+                            source_published_at=message.published_at,
+                            source_key=source_key,
                             product_ids=subscribed_products,
                             sweep_rollups=message.heartbeat,
                         )
@@ -970,6 +971,7 @@ class CoinbaseStreamSupervisor:
                 async with self._source_locks[source_key]:
                     self._active_websockets.pop(source_key, None)
                     self._socket_products[source_key].clear()
+                await self.candle_pipeline.set_close_source_active(source_key, active=False)
                 if lost_products:
                     self._transport_observed_products.difference_update(lost_products)
                     generation = (
