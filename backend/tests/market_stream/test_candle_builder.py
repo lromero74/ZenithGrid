@@ -1,6 +1,8 @@
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
+import pytest
+
 from app.market_stream.candle_builder import OneMinuteCandleBuilder
 from app.market_stream.models import ClosedCandle, TradeEvent
 
@@ -193,6 +195,84 @@ def test_trade_after_close_deadline_emits_repair_event_without_mutating_candle()
     assert late_events[0].bucket_start == original.start
     assert late_events[0].reason == "late_after_close"
     assert builder.drain_repair_events() == ()
+
+
+def test_source_timely_trade_survives_local_processing_delay_before_bucket_close():
+    builder = OneMinuteCandleBuilder(allowed_lateness_seconds=2)
+
+    result = builder.ingest_trade(
+        _trade("queued", 59, "100"),
+        received_at=BASE_TIME + timedelta(seconds=63),
+        source_published_at=BASE_TIME + timedelta(seconds=61),
+    )
+    candles = builder.close_ready(now=BASE_TIME + timedelta(seconds=63))
+
+    assert result.accepted is True
+    assert result.late_after_close is False
+    assert [candle.trade_count for candle in candles] == [1]
+    assert builder.drain_repair_events() == ()
+
+
+def test_source_late_trade_still_requires_repair_when_local_processing_is_also_late():
+    builder = OneMinuteCandleBuilder(allowed_lateness_seconds=2)
+
+    result = builder.ingest_trade(
+        _trade("source-late", 59, "100"),
+        received_at=BASE_TIME + timedelta(seconds=64),
+        source_published_at=BASE_TIME + timedelta(seconds=63),
+    )
+
+    assert result.accepted is False
+    assert result.late_after_close is True
+    assert builder.drain_repair_events()[0].reason == "late_after_close"
+
+
+def test_source_publication_time_must_be_timezone_aware():
+    builder = OneMinuteCandleBuilder(allowed_lateness_seconds=2)
+
+    with pytest.raises(ValueError, match="source_published_at must be timezone-aware"):
+        builder.ingest_trade(
+            _trade("naive-source", 59, "100"),
+            received_at=BASE_TIME + timedelta(seconds=61),
+            source_published_at=datetime(2026, 7, 12, 12, 1),
+        )
+
+
+def test_source_publication_time_cannot_reopen_an_already_published_bucket():
+    builder = OneMinuteCandleBuilder(allowed_lateness_seconds=2)
+    builder.restore_closed(ClosedCandle(
+        product_id="BTC-USD",
+        timeframe="ONE_MINUTE",
+        start=int(BASE_TIME.timestamp()),
+        open=Decimal("100"),
+        high=Decimal("100"),
+        low=Decimal("100"),
+        close=Decimal("100"),
+        volume=Decimal("1"),
+        trade_count=1,
+    ))
+
+    result = builder.ingest_trade(
+        _trade("published", 59, "101"),
+        received_at=BASE_TIME + timedelta(seconds=63),
+        source_published_at=BASE_TIME + timedelta(seconds=61),
+    )
+
+    assert result.late_after_close is True
+    assert builder.drain_repair_events()[0].reason == "late_after_close"
+
+
+def test_source_publication_time_does_not_weaken_local_future_skew_guard():
+    builder = OneMinuteCandleBuilder(allowed_lateness_seconds=2, max_future_skew_seconds=5)
+
+    result = builder.ingest_trade(
+        _trade("future-source", 3600, "100"),
+        received_at=BASE_TIME,
+        source_published_at=BASE_TIME + timedelta(seconds=3600),
+    )
+
+    assert result.future_skew is True
+    assert builder.drain_repair_events()[0].reason == "future_skew"
 
 
 def test_trade_past_deadline_is_rejected_even_if_close_sweep_was_delayed():
