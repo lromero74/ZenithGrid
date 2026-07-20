@@ -45,6 +45,7 @@ def reset_rate_limiter():
     """Reset the module-level rate limiter between tests."""
     import app.coinbase_api.public_market_data as mod
     mod._last_request_time = 0.0
+    mod._last_physical_request_time = 0.0
 
 
 # ---------------------------------------------------------------------------
