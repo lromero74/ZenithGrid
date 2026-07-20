@@ -89,6 +89,15 @@ def test_health_snapshot_includes_bounded_shadow_evaluation_usage_and_alerts():
         "decision_comparisons": 10,
         "decision_matches": 9,
         "decision_divergences": 1,
+        "decision_evidence_version": 1,
+        "decision_evidence_started_at": BASE_TIME.isoformat(),
+        "decision_evidence_comparisons": 10,
+        "decision_evidence_matches": 9,
+        "decision_evidence_divergences": 1,
+        "decision_evidence_input_mismatches": 0,
+        "decision_evidence_config_mismatches": 0,
+        "decision_evidence_prior_mismatches": 0,
+        "decision_evidence_position_mismatches": 0,
         "rest_comparison_overflowed": 2,
         "comparison_pending": 100,
         "comparison_results": 1_000,
@@ -105,6 +114,8 @@ def test_health_snapshot_includes_bounded_shadow_evaluation_usage_and_alerts():
     assert snapshot["shadow_evaluation"]["terminal_pending"] == 2
     assert snapshot["shadow_evaluation"]["peak_scheduler_usage_pct"] == 86.0
     assert snapshot["shadow_evaluation"]["decision_matches"] == 9
+    assert snapshot["shadow_evaluation"]["decision_evidence_matches"] == 9
+    assert snapshot["shadow_evaluation"]["decision_evidence_started_at"] == BASE_TIME.isoformat()
     assert snapshot["shadow_evaluation"]["rest_comparison_overflowed"] == 2
     assert snapshot["shadow_evaluation"]["terminal_acknowledgement_failures"] == 2
     assert snapshot["shadow_evaluation"]["terminal_recovery_pending"] == 2
@@ -112,6 +123,38 @@ def test_health_snapshot_includes_bounded_shadow_evaluation_usage_and_alerts():
     assert "shadow_evaluation_capacity_high" in snapshot["alerts"]
     assert "shadow_evaluation_failures" in snapshot["alerts"]
     assert "decision_comparison_failures" in snapshot["alerts"]
+
+
+def test_health_rejects_incomplete_or_inconsistent_decision_evidence():
+    tracker = StreamHealthTracker(stale_after_seconds=10, shadow_mode=True, shadow_evaluation_enabled=True)
+    telemetry = {
+        "enabled": True,
+        "routes": 1,
+        "route_capacity": 5_000,
+        "pending": 0,
+        "pending_capacity": 5_000,
+        "durable_pending": 0,
+        "durable_accounts": 1,
+        "durable_memory_bytes": 512,
+        "failures": 0,
+        "decision_evidence_version": 1,
+        "decision_evidence_started_at": BASE_TIME.isoformat(),
+        "decision_evidence_comparisons": 2,
+        "decision_evidence_matches": 1,
+        "decision_evidence_divergences": 0,
+        "decision_evidence_input_mismatches": 0,
+        "decision_evidence_config_mismatches": 0,
+        "decision_evidence_prior_mismatches": 0,
+        "decision_evidence_position_mismatches": 0,
+    }
+
+    with pytest.raises(ValueError, match="decision evidence"):
+        tracker.record_shadow_evaluation(telemetry)
+
+    telemetry["decision_evidence_comparisons"] = 1
+    telemetry["decision_evidence_started_at"] = "not-a-timestamp"
+    with pytest.raises(ValueError, match="valid timestamp"):
+        tracker.record_shadow_evaluation(telemetry)
 
 
 def test_health_snapshot_includes_aggregate_execution_ownership_alerts():

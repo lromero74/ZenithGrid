@@ -1031,9 +1031,7 @@ class CoinbaseStreamSupervisor:
                             await self._record_recovered_reconnects(degraded, warming, checked_at=checked_at)
                     if self._acceptance_ticks % 4 == 0:
                         await self.acceptance_tracker.publish(
-                            self.redis,
-                            ttl_seconds=ACCEPTANCE_TTL_SECONDS,
-                            now=checked_at,
+                            self.redis, ttl_seconds=ACCEPTANCE_TTL_SECONDS, now=checked_at,
                         )
                 except asyncio.CancelledError:
                     raise
@@ -1043,8 +1041,9 @@ class CoinbaseStreamSupervisor:
             try:
                 if self.shadow_evaluation_coordinator is not None:
                     try:
+                        evidence_started_at = getattr(self.acceptance_tracker, "window_started_at", None)
                         telemetry = await self.wait_for(
-                            self.shadow_evaluation_coordinator.telemetry(),
+                            self.shadow_evaluation_coordinator.telemetry(evidence_started_at),
                             timeout=SHADOW_TELEMETRY_TIMEOUT_SECONDS,
                         )
                         telemetry = dict(telemetry)
