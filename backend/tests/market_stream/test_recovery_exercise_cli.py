@@ -13,7 +13,8 @@ SAFE_TIME = datetime(2026, 7, 17, 12, 1, 5, tzinfo=timezone.utc)
 def _health(*, reconnects, shard_reconnects=None):
     return {
         "reconnects": reconnects,
-        "subscription": {"coverage_pct": 100.0},
+        "subscription": {"coverage_pct": 100.0, "redundant_coverage_pct": 100.0},
+        "candle_builder": {"closed_dedup_capacity_evictions": 0},
         "shards": {
             "0": {"connected": True, "reconnects": reconnects if shard_reconnects is None else shard_reconnects},
         },

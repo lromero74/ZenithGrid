@@ -1078,7 +1078,12 @@ def test_acceptance_assessment_requires_all_automated_gates_and_explicit_resourc
         "checked_at": checked_at.isoformat(),
         "shadow_mode": True,
         "last_heartbeat_at": checked_at.isoformat(),
-        "subscription": {"coverage_pct": 100.0},
+        "subscription": {"coverage_pct": 100.0, "redundant_coverage_pct": 100.0},
+        "candle_builder": {
+            "closed_dedup_trade_ids": 100,
+            "max_closed_dedup_trade_ids": 250_000,
+            "closed_dedup_capacity_evictions": 0,
+        },
         "shards": {"0": {"connected": True}},
         "rest_budget": {
             "rate_limit_events": 0,
@@ -1143,6 +1148,30 @@ def test_acceptance_assessment_requires_all_automated_gates_and_explicit_resourc
     assert pending_review["checks"]["resource_budget_reviewed"] is False
     assert approved["ready_for_phase_4"] is True
     assert approved["parity_match_pct"] == 100.0
+
+    health["subscription"]["redundant_coverage_pct"] = 99.0
+    redundancy_degraded = assess_acceptance(
+        health,
+        acceptance,
+        parity,
+        now=checked_at,
+        resource_budget_approved=True,
+    )
+    assert redundancy_degraded["checks"]["subscription_redundancy_100"] is False
+    assert redundancy_degraded["ready_for_phase_4"] is False
+    health["subscription"]["redundant_coverage_pct"] = 100.0
+
+    health["candle_builder"]["closed_dedup_capacity_evictions"] = 1
+    dedup_exhausted = assess_acceptance(
+        health,
+        acceptance,
+        parity,
+        now=checked_at,
+        resource_budget_approved=True,
+    )
+    assert dedup_exhausted["checks"]["dedup_capacity_available"] is False
+    assert dedup_exhausted["ready_for_phase_4"] is False
+    health["candle_builder"]["closed_dedup_capacity_evictions"] = 0
 
     health["rest_budget"]["rate_limit_events"] = 1
     health["rest_budget"]["cooldown_remaining_seconds"] = 10

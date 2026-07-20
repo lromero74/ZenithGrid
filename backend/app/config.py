@@ -81,6 +81,7 @@ class Settings(BaseSettings):
     stream_shadow_evaluation_enabled: bool = False
     stream_execution_enabled: bool = False
     stream_connection_shards: int = Field(default=6, ge=1, le=32)
+    stream_market_trade_sources: int = Field(default=2, ge=1, le=2)
     stream_subscribe_chunk_size: int = Field(default=50, ge=1, le=250)
     stream_subscribe_delay_seconds: float = Field(default=0.25, ge=0.125, le=10)
     stream_allowed_lateness_seconds: float = Field(default=1, ge=0, le=30)

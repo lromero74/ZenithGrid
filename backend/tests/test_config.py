@@ -125,6 +125,11 @@ class TestStreamMarketDataSettings:
         with pytest.raises(ValidationError, match="stream_connection_shards"):
             Settings(stream_connection_shards=0)
 
+    @pytest.mark.parametrize("source_count", [0, 3])
+    def test_unsafe_market_trade_source_count_is_rejected_at_settings_load(self, source_count):
+        with pytest.raises(ValidationError, match="stream_market_trade_sources"):
+            Settings(stream_market_trade_sources=source_count)
+
     def test_negative_stream_lateness_is_rejected_at_settings_load(self):
         with pytest.raises(ValidationError, match="stream_allowed_lateness_seconds"):
             Settings(stream_allowed_lateness_seconds=-1)

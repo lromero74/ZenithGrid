@@ -222,9 +222,11 @@ Use a deterministic shard assignment:
 shard = stable_hash(product_id) % configured_shard_count
 ```
 
-Each shard maintains one market-data connection and subscribes in rate-limited chunks.
-Start with a conservative configurable product count per shard and tune from shadow
-metrics. Every shard also subscribes to heartbeats. Avoid connection-per-product.
+Each logical shard maintains two independent public market-trade sources and subscribes
+in rate-limited chunks. The primary source also carries ticker/status traffic; the
+secondary source carries only market trades and heartbeats. A product remains live while
+either source is confirmed and sequence-clean. Only a transition from one clean source to
+zero may quarantine open candles and enter REST repair. Avoid connection-per-product.
 
 Suggested configuration (environment/settings, with safe defaults):
 
@@ -233,6 +235,7 @@ STREAM_MARKET_DATA_ENABLED=false
 STREAM_SHADOW_MODE=true
 STREAM_SHADOW_EVALUATION_ENABLED=false
 STREAM_CONNECTION_SHARDS=6
+STREAM_MARKET_TRADE_SOURCES=2
 STREAM_SUBSCRIBE_CHUNK_SIZE=50
 STREAM_SUBSCRIBE_DELAY_SECONDS=0.25
 STREAM_ALLOWED_LATENESS_SECONDS=1
@@ -289,6 +292,12 @@ when work is partial or a decision changes.
   - [x] Deterministic connection sharding and subscription pacing
   - [x] Heartbeat, reconnect/backoff, lifecycle, and Redis health
   - [x] Trader-role/leader ownership integration; no strategy/execution calls
+  - [x] Two independent physical market-trade sources per logical shard
+  - [x] Source-specific subscription confirmation, sequence state, reconnects, and health
+  - [x] Preserve logical coverage on one-source EOF/sequence loss; quarantine only on last-source loss
+  - [x] Send subscription deltas to both sources while ticker/status remain primary-only
+  - [x] Recovery exercise closes both sources for one logical shard
+  - [ ] Tagged production proves redundant coverage and one-source EOF continuity within resource limits
 - [x] Phase 2 - Canonical 1m candle builder and rollups
   - [x] Trade deduplication, UTC buckets, allowed lateness, closed-candle publication
   - [x] Existing aggregation helper parity for all supported timeframes
@@ -296,6 +305,8 @@ when work is partial or a decision changes.
   - [x] Compact, versioned, timeframe-aware Redis candle checkpoints
   - [x] Supervisor checkpoint restore and runtime candle/checkpoint publication wiring
   - [x] Maximum shared-lookback reconciliation and supervisor startup REST repair
+  - [x] Time/count-bounded closed-bucket trade-ID retention suppresses delayed alternate-source replay
+  - [x] Publish dedupe occupancy/evictions and fail acceptance/recovery preflight on any capacity eviction
 - [ ] Phase 3 - Bounded REST parity service
   - [x] Sampling budget and publication-lag handling
   - [x] OHLCV tolerances, divergence quarantine, rolling metrics
@@ -337,6 +348,7 @@ when work is partial or a decision changes.
   - [x] Feed process-wide public Coinbase 429s into the shared adaptive stream ceiling
   - [x] Bound each atomic repair batch to the current adaptive global/owner allowance
   - [x] Start a fresh live repair-SLA clock when an old restart-only series gains an unplanned gap
+  - [x] Require 100% redundant source confirmation in Phase 3 acceptance and recovery preflight
   - [ ] Armed production restart challenge completes after readiness and a new live candle
   - [ ] Tagged production bounded shard reconnect and gap-repair exercise completes
   - [ ] Evidence-sufficient production shadow-ingestion acceptance run
@@ -2150,6 +2162,29 @@ gaps and already-recorded lifetime breaches remain unchanged, and the new clock 
 A regression holds the planned restart gap beyond its SLA while another series keeps readiness blocked, introduces
 the same-series live expansion, proves no immediate breach, and then proves the genuine overdue breach. The
 v3.38.28 generation is invalid and grants no Phase 3 credit; a fresh tagged generation is required.
+
+**v3.38.29 natural EOF capacity finding and dual-source correction (2026-07-19):** an overnight tagged observation
+processed more than 4.6 million WebSocket messages and approximately 1.99 GB without evaluator failures, timeouts,
+overflow, sequence gaps, parse failures, service restarts, or execution activation. It nevertheless recorded 23
+natural Coinbase EOF reconnects, concentrated on logical shards 3 and 4. Before a later process-wide rate-limit reset,
+a captured health snapshot proved 216 active gaps, 240 lifetime repair-SLA breaches, an oldest gap near 1,789 seconds,
+and an adaptive REST ceiling of seven requests/minute. At that ceiling a disconnected 44-product cohort can obtain at
+most 35 one-page repair permits in 300 seconds, so selection changes cannot satisfy the fixed SLA without either
+raising Coinbase pressure or relabeling genuine unavailability. This invalidates the v3.38.29 acceptance generation.
+
+The corrective implementation keeps six logical product cohorts but gives each two independent physical
+market-trade sources. The primary also carries ticker/status; the secondary carries only market trades. Confirmation
+and sequence state are source-specific, one-source loss leaves candle ingestion live on the alternate, and only the
+last clean-source transition quarantines products. Subscription deltas reach both sources, the bounded recovery
+exercise closes both sources, and the acceptance/recovery gates require 100% redundant confirmation. A ten-minute
+closed-bucket trade-ID retention layer suppresses delayed duplicate replay after the high-volume rolling ring evicts
+an ID. The feature does not raise or bypass the adaptive REST ceiling and remains shadow-only in production until a
+tagged run proves redundant coverage, natural one-source continuity, resource headroom, and a genuine both-source
+recovery. Closed-bucket replay protection is hard-capped at 250,000 retained trade IDs; oldest buckets evict
+fail-closed into ordinary late-trade repair, while occupancy and lifetime capacity evictions are published and any
+eviction blocks Phase 3 acceptance and the bounded recovery exercise. Last-source sequence loss now uses the same
+exactly-once open-bucket quarantine as last-source EOF, and reconnect proof cannot complete until both sources are
+confirmed again. Phase 3, paper canary, and real execution remain open.
 
 ---
 

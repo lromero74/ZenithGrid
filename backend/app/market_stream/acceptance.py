@@ -667,6 +667,7 @@ def assess_acceptance(
     acceptance_gates = acceptance.get("gates") if isinstance(acceptance.get("gates"), dict) else {}
     shards = health.get("shards") if isinstance(health.get("shards"), dict) else {}
     subscription = health.get("subscription") if isinstance(health.get("subscription"), dict) else {}
+    candle_builder = health.get("candle_builder") if isinstance(health.get("candle_builder"), dict) else {}
     parity_series = parity.get("series") if isinstance(parity.get("series"), dict) else {}
     parity_match_pct = _parity_match_pct(parity)
     parity_totals = parity.get("totals") if isinstance(parity.get("totals"), dict) else {}
@@ -689,6 +690,17 @@ def assess_acceptance(
         "shadow_mode": health.get("shadow_mode") is True,
         "heartbeat_fresh": _is_fresh(health.get("last_heartbeat_at"), checked_at, 30),
         "subscription_coverage_100": subscription.get("coverage_pct") == 100.0,
+        "subscription_redundancy_100": subscription.get("redundant_coverage_pct") == 100.0,
+        "dedup_capacity_available": (
+            isinstance(candle_builder.get("closed_dedup_capacity_evictions"), int)
+            and not isinstance(candle_builder.get("closed_dedup_capacity_evictions"), bool)
+            and candle_builder["closed_dedup_capacity_evictions"] == 0
+            and isinstance(candle_builder.get("closed_dedup_trade_ids"), int)
+            and not isinstance(candle_builder.get("closed_dedup_trade_ids"), bool)
+            and isinstance(candle_builder.get("max_closed_dedup_trade_ids"), int)
+            and not isinstance(candle_builder.get("max_closed_dedup_trade_ids"), bool)
+            and 0 <= candle_builder["closed_dedup_trade_ids"] <= candle_builder["max_closed_dedup_trade_ids"]
+        ),
         "all_shards_connected": bool(shards) and all(
             isinstance(state, dict) and state.get("connected") is True
             for state in shards.values()

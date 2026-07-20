@@ -39,17 +39,20 @@ def build_subscription_messages(
     chunk_size: int,
     *,
     include_heartbeat: bool = True,
+    channels: tuple[str, ...] = SUBSCRIPTION_CHANNELS,
 ) -> tuple[dict[str, Any], ...]:
     if chunk_size <= 0:
         raise ValueError("chunk_size must be positive")
     products = sorted({product_id for product_id in product_ids if product_id})
     if not products:
         raise ValueError("at least one product is required")
+    if not channels or len(set(channels)) != len(channels) or set(channels) - set(SUBSCRIPTION_CHANNELS):
+        raise ValueError("channels must be a unique non-empty subset of supported subscription channels")
 
     messages: list[dict[str, Any]] = []
     if include_heartbeat:
         messages.append({"type": "subscribe", "channel": "heartbeats"})
-    for channel in SUBSCRIPTION_CHANNELS:
+    for channel in channels:
         for start in range(0, len(products), chunk_size):
             messages.append({
                 "type": "subscribe",
