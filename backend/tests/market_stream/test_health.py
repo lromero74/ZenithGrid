@@ -369,6 +369,9 @@ def test_candle_builder_dedup_capacity_telemetry_is_published_and_validated():
     telemetry = {
         "duplicate_trades": 25,
         "late_after_close": 2,
+        "late_published_source_timely": 1,
+        "late_published_source_late": 0,
+        "late_deadline": 1,
         "closed_dedup_trade_ids": 100,
         "max_closed_dedup_trade_ids": 250_000,
         "closed_dedup_capacity_evictions": 1,
@@ -380,6 +383,12 @@ def test_candle_builder_dedup_capacity_telemetry_is_published_and_validated():
     assert "stream_dedup_capacity_exhausted" in tracker.snapshot(now=BASE_TIME)["alerts"]
     with pytest.raises(ValueError, match="candle builder"):
         tracker.record_candle_builder({**telemetry, "closed_dedup_trade_ids": -1})
+    with pytest.raises(ValueError, match="candle builder"):
+        tracker.record_candle_builder({**telemetry, "late_deadline": 0})
+    without_cause = dict(telemetry)
+    without_cause.pop("late_deadline")
+    with pytest.raises(ValueError, match="candle builder"):
+        tracker.record_candle_builder(without_cause)
 
 
 def test_forward_sequence_gap_is_reported_and_out_of_order_does_not_move_high_water_mark():
