@@ -5457,6 +5457,7 @@
   "backend/app/utils/candle_utils.py": {
     "classes": {},
     "functions": [
+      "_validate_prior_close",
       "aggregate_candles",
       "calculate_bot_check_interval",
       "fill_candle_gaps",

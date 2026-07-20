@@ -2263,6 +2263,41 @@ tenant data. The `v3.39.4`
 generation grants no Phase 3 or canary credit; tagged production must prove priority requests complete promptly,
 Coinbase remains throttle-free, history warming converges, and legacy watchdog pressure does not worsen.
 
+**v3.39.5 tagged priority proof and remaining cold-history finding (2026-07-20):** the canonical Lightsail backend
+deploy started the exact `v3.39.5` tag at `13:32:13Z` in the combined role with all 266 intended products at 100%
+logical and redundant subscription coverage. At the comparable four-minute checkpoint it had 30 pair watchdogs,
+down from `v3.39.4`'s 42, with zero Coinbase 429s, bot watchdogs, tracebacks, service restarts, or repair-SLA breaches.
+At 15 minutes it had 255 pair watchdogs versus `v3.39.4`'s 270, still with zero Coinbase 429s, bot watchdogs,
+tracebacks, or restarts. The repair coordinator completed its configured 15 requests in every rolling minute and
+240 requests total; bounded response samples appeared each minute, proving prioritized requests reached Coinbase
+instead of remaining behind the legacy reservation tail. The responses exposed the remaining blocker: many quiet
+or thin product windows returned valid empty candle pages or could not establish the causal prior close needed to
+synthesize history safely. At `13:47:59Z`, 1,306 series remained WARMING, 388 were degraded, availability was
+84.108199%, and 224 active / 256 lifetime repair-SLA breaches invalidated the acceptance generation. Restart and
+reconnect recovery counts remained zero and parity could not start while history was cold. The priority transport
+change is therefore production-safe and modestly reduces legacy timeout pressure, but it does not complete Phase 3.
+Do not enable a canary or raise the 15-request/minute ceiling from this evidence. Preserve the uninterrupted tagged
+generation so completed histories persist, then distinguish bounded cold-start convergence from a stalled
+sparse-history cohort before changing repair planning or request capacity. By `14:05:49Z`, after 34 uninterrupted
+minutes, degraded series had fallen from 388 to 122, active breaches from 224 to 102, and repaired gaps had risen
+from 1,356 to 1,622 across 510 coordinated requests with zero rate-limit events. WARMING rose to 1,563 as repaired
+gaps transitioned into insufficient-history state, proving fair progress rather than a dead queue while isolating
+history normalization as the next constraint.
+
+**v3.39.5 empty-window normalization finding and v3.39.6 correction (2026-07-20):** continued tagged observation
+showed the priority lane rotating fairly across products while bounded diagnostics repeatedly reported
+`REST backfill returned no candles` for exact quiet buckets. Read-only Coinbase samples confirmed those same
+300-minute context pages contained real candles before the requested bucket. `_fetch_source_history` identified the
+valid prior close, then filtered to the requested window and returned early when that window had no trade candles,
+preventing the existing causal gap-fill helper from synthesizing the REST-proven quiet interval. v3.39.6 removes
+that early discard and extends the shared rollup contract with explicit product/source identity for an entirely
+quiet authoritative window. A finite positive prior close produces correctly aligned zero-volume synthetic candles;
+a missing, invalid, non-positive, or non-finite prior still returns no history or fails closed. Existing store rules
+continue to reject synthetic candles as proof of a content-change gap. The correction adds no REST request, changes
+no coordinator limit, and touches no account-scoped state. Focused tests cover direct helper behavior, invalid priors,
+same-timeframe history, and exact bounded-gap normalization. Production remains on `v3.39.5`, so this grants no new
+Phase 3 or canary credit until a tagged generation proves that the sparse cohort drains without throttling.
+
 ---
 
 ## Rollout and Deployment
