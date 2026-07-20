@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.39.6] - 2026-07-20
+
+### Fixed
+- **Validated quiet Coinbase windows can now warm from their real prior close.** When a bounded REST page contains an authoritative candle before the requested window but no trades inside it, stream repair carries that close forward as zero-volume synthetic candles instead of discarding the page as empty. Pages without a finite positive prior close still fail closed, synthetic candles still cannot prove a late-trade content correction, and Coinbase request ceilings, account routing, strategy conditions, and execution ownership are unchanged.
+
 ## [v3.39.5] - 2026-07-20
 
 ### Changed

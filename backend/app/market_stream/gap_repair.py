@@ -430,8 +430,6 @@ class BoundedCandleBackfill:
             raise BackfillError(f"REST candle response for {plan.product_id} has duplicate or misaligned starts")
         prior = next((candle for candle in reversed(source) if candle.start < plan.source_start), None)
         source = tuple(candle for candle in source if candle.start >= plan.source_start)
-        if not source:
-            return ()
         try:
             return rollup_closed_candles(
                 source,
@@ -439,6 +437,8 @@ class BoundedCandleBackfill:
                 source_start=plan.source_start,
                 source_end=plan.source_end,
                 prior_close=prior.close if prior is not None else None,
+                product_id=plan.product_id,
+                source_timeframe=plan.source_timeframe,
             )
         except ValueError as exc:
             raise BackfillCoverageError(
