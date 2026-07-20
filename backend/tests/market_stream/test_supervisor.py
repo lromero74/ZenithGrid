@@ -396,6 +396,10 @@ async def test_supervisor_restores_and_forwards_messages_to_single_candle_pipeli
     )
     trades = pipeline.process_trades.await_args.args[0]
     assert trades[0].product_id == "BTC-USD"
+    assert pipeline.process_trades.await_args.kwargs["source_published_at"].isoformat() == (
+        "2026-07-12T12:00:00.250000+00:00"
+    )
+    assert pipeline.process_trades.await_args.kwargs["source_key"] in {(0, 0), (0, 1)}
     assert pipeline.process_trades.await_args.kwargs["product_ids"] == ("BTC-USD",)
     assert pipeline.process_trades.await_args.kwargs["sweep_rollups"] is False
 
@@ -3078,6 +3082,10 @@ async def test_one_source_disconnect_does_not_quarantine_when_alternate_is_confi
 
     pipeline.begin_observation.assert_not_awaited()
     pipeline.quarantine_products.assert_not_awaited()
+    assert pipeline.set_close_source_active.await_args_list == [
+        call((0, 0), active=True),
+        call((0, 0), active=False),
+    ]
     assert supervisor.health.snapshot()["subscription"]["coverage_pct"] == 100.0
 
 

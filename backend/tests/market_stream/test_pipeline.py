@@ -746,6 +746,308 @@ async def test_historical_snapshot_trade_does_not_gap_restored_history_but_late_
 
 
 @pytest.mark.asyncio
+async def test_source_timely_update_is_not_repaired_only_because_local_processing_crossed_deadline():
+    pipeline = StreamCandlePipeline(
+        redis=AsyncMock(), checkpoint_store=AsyncMock(), allowed_lateness_seconds=2,
+    )
+    requirement = {("BTC-USD", "ONE_MINUTE"): 1}
+    pipeline.configure_requirements(requirement)
+
+    published = await pipeline.process_trades(
+        (_trade("queued", 59),),
+        received_at=BASE_TIME + timedelta(seconds=63),
+        source_published_at=BASE_TIME + timedelta(seconds=61),
+        product_ids=("BTC-USD",),
+    )
+
+    assert published == ()
+    assert pipeline.get_gap_requirements() == {}
+
+
+@pytest.mark.asyncio
+async def test_queued_source_timely_updates_are_combined_before_source_deadline_closes_bucket():
+    pipeline = StreamCandlePipeline(
+        redis=AsyncMock(), checkpoint_store=AsyncMock(), allowed_lateness_seconds=2,
+    )
+    pipeline.configure_requirements({("BTC-USD", "ONE_MINUTE"): 1})
+
+    first = await pipeline.process_trades(
+        (_trade("queued-first", 58),),
+        received_at=BASE_TIME + timedelta(seconds=63),
+        source_published_at=BASE_TIME + timedelta(seconds=60.5),
+        product_ids=("BTC-USD",),
+    )
+    second = await pipeline.process_trades(
+        (_trade("queued-second", 59),),
+        received_at=BASE_TIME + timedelta(seconds=63.1),
+        source_published_at=BASE_TIME + timedelta(seconds=61),
+        product_ids=("BTC-USD",),
+    )
+    closed = await pipeline.process_trades(
+        (),
+        received_at=BASE_TIME + timedelta(seconds=63.2),
+        source_published_at=BASE_TIME + timedelta(seconds=62),
+        product_ids=("BTC-USD",),
+    )
+
+    assert first == second == ()
+    assert [candle.trade_count for candle in closed if candle.timeframe == "ONE_MINUTE"] == [2]
+    assert pipeline.get_gap_requirements() == {}
+
+
+@pytest.mark.asyncio
+async def test_queued_predeadline_heartbeat_does_not_close_before_following_timely_update():
+    pipeline = StreamCandlePipeline(
+        redis=AsyncMock(), checkpoint_store=AsyncMock(), allowed_lateness_seconds=2,
+    )
+    pipeline.configure_requirements({("BTC-USD", "ONE_MINUTE"): 1})
+    await pipeline.process_trades(
+        (_trade("open", 58),),
+        received_at=BASE_TIME + timedelta(seconds=61),
+        source_published_at=BASE_TIME + timedelta(seconds=60),
+        product_ids=("BTC-USD",),
+    )
+
+    heartbeat = await pipeline.process_trades(
+        (),
+        received_at=BASE_TIME + timedelta(seconds=63),
+        source_published_at=BASE_TIME + timedelta(seconds=60.5),
+        product_ids=("BTC-USD",),
+    )
+    update = await pipeline.process_trades(
+        (_trade("queued", 59),),
+        received_at=BASE_TIME + timedelta(seconds=63.1),
+        source_published_at=BASE_TIME + timedelta(seconds=61),
+        product_ids=("BTC-USD",),
+    )
+    closed = await pipeline.process_trades(
+        (),
+        received_at=BASE_TIME + timedelta(seconds=63.2),
+        source_published_at=BASE_TIME + timedelta(seconds=62),
+        product_ids=("BTC-USD",),
+    )
+
+    assert heartbeat == update == ()
+    assert [candle.trade_count for candle in closed if candle.timeframe == "ONE_MINUTE"] == [2]
+    assert pipeline.get_gap_requirements() == {}
+
+
+@pytest.mark.asyncio
+async def test_redundant_source_watermark_waits_for_both_queued_timely_updates_before_close():
+    pipeline = StreamCandlePipeline(
+        redis=AsyncMock(), checkpoint_store=AsyncMock(), allowed_lateness_seconds=2,
+    )
+    pipeline.configure_requirements({("BTC-USD", "ONE_MINUTE"): 1})
+    await pipeline.set_close_source_active((0, 0), active=True)
+    await pipeline.set_close_source_active((0, 1), active=True)
+
+    first = await pipeline.process_trades(
+        (_trade("queued-primary", 58),),
+        received_at=BASE_TIME + timedelta(seconds=63),
+        source_published_at=BASE_TIME + timedelta(seconds=60.5),
+        source_key=(0, 0),
+        product_ids=("BTC-USD",),
+    )
+    second = await pipeline.process_trades(
+        (_trade("queued-secondary", 59),),
+        received_at=BASE_TIME + timedelta(seconds=63.1),
+        source_published_at=BASE_TIME + timedelta(seconds=61),
+        source_key=(0, 1),
+        product_ids=("BTC-USD",),
+    )
+    primary_heartbeat = await pipeline.process_trades(
+        (),
+        received_at=BASE_TIME + timedelta(seconds=64),
+        source_published_at=BASE_TIME + timedelta(seconds=63),
+        source_key=(0, 0),
+        product_ids=("BTC-USD",),
+    )
+    published = await pipeline.process_trades(
+        (),
+        received_at=BASE_TIME + timedelta(seconds=64.1),
+        source_published_at=BASE_TIME + timedelta(seconds=63.1),
+        source_key=(0, 1),
+        product_ids=("BTC-USD",),
+    )
+
+    assert first == second == primary_heartbeat == ()
+    assert [candle.trade_count for candle in published if candle.timeframe == "ONE_MINUTE"] == [2]
+    assert pipeline.get_gap_requirements() == {}
+
+
+@pytest.mark.asyncio
+async def test_disconnected_lagging_source_is_removed_from_close_watermark():
+    pipeline = StreamCandlePipeline(
+        redis=AsyncMock(), checkpoint_store=AsyncMock(), allowed_lateness_seconds=2,
+    )
+    pipeline.configure_requirements({("BTC-USD", "ONE_MINUTE"): 1})
+    await pipeline.set_close_source_active((0, 0), active=True)
+    await pipeline.set_close_source_active((0, 1), active=True)
+    await pipeline.process_trades(
+        (_trade("primary", 59),),
+        received_at=BASE_TIME + timedelta(seconds=63),
+        source_published_at=BASE_TIME + timedelta(seconds=61),
+        source_key=(0, 0),
+        product_ids=("BTC-USD",),
+    )
+    await pipeline.process_trades(
+        (),
+        received_at=BASE_TIME + timedelta(seconds=63.1),
+        source_published_at=BASE_TIME + timedelta(seconds=61),
+        source_key=(0, 1),
+        product_ids=("BTC-USD",),
+    )
+
+    await pipeline.set_close_source_active((0, 1), active=False)
+    published = await pipeline.process_trades(
+        (),
+        received_at=BASE_TIME + timedelta(seconds=64),
+        source_published_at=BASE_TIME + timedelta(seconds=63),
+        source_key=(0, 0),
+        product_ids=("BTC-USD",),
+    )
+
+    assert [candle.trade_count for candle in published if candle.timeframe == "ONE_MINUTE"] == [1]
+    assert pipeline.get_gap_requirements() == {}
+
+
+@pytest.mark.asyncio
+async def test_reactivated_source_resets_old_close_watermark_until_new_envelope_arrives():
+    pipeline = StreamCandlePipeline(
+        redis=AsyncMock(), checkpoint_store=AsyncMock(), allowed_lateness_seconds=2,
+    )
+    pipeline.configure_requirements({("BTC-USD", "ONE_MINUTE"): 1})
+    await pipeline.set_close_source_active((0, 0), active=True)
+    await pipeline.set_close_source_active((0, 1), active=True)
+    await pipeline.process_trades(
+        (),
+        received_at=BASE_TIME + timedelta(seconds=124),
+        source_published_at=BASE_TIME + timedelta(seconds=123),
+        source_key=(0, 1),
+        product_ids=("BTC-USD",),
+    )
+
+    await pipeline.set_close_source_active((0, 1), active=False)
+    await pipeline.set_close_source_active((0, 1), active=True)
+    opened = await pipeline.process_trades(
+        (_trade("after-reconnect", 119),),
+        received_at=BASE_TIME + timedelta(seconds=123),
+        source_published_at=BASE_TIME + timedelta(seconds=121),
+        source_key=(0, 0),
+        product_ids=("BTC-USD",),
+    )
+    peer_advanced = await pipeline.process_trades(
+        (),
+        received_at=BASE_TIME + timedelta(seconds=124),
+        source_published_at=BASE_TIME + timedelta(seconds=123),
+        source_key=(0, 0),
+        product_ids=("BTC-USD",),
+    )
+    published = await pipeline.process_trades(
+        (),
+        received_at=BASE_TIME + timedelta(seconds=124.1),
+        source_published_at=BASE_TIME + timedelta(seconds=123),
+        source_key=(0, 1),
+        product_ids=("BTC-USD",),
+    )
+
+    assert opened == peer_advanced == ()
+    assert [candle.trade_count for candle in published if candle.timeframe == "ONE_MINUTE"] == [1]
+
+
+@pytest.mark.asyncio
+async def test_pending_source_on_another_shard_does_not_block_close_watermark():
+    pipeline = StreamCandlePipeline(
+        redis=AsyncMock(), checkpoint_store=AsyncMock(), allowed_lateness_seconds=2,
+    )
+    pipeline.configure_requirements({("BTC-USD", "ONE_MINUTE"): 1})
+    await pipeline.set_close_source_active((0, 0), active=True)
+    await pipeline.set_close_source_active((1, 0), active=True)
+
+    opened = await pipeline.process_trades(
+        (_trade("shard-zero", 59),),
+        received_at=BASE_TIME + timedelta(seconds=63),
+        source_published_at=BASE_TIME + timedelta(seconds=61),
+        source_key=(0, 0),
+        product_ids=("BTC-USD",),
+    )
+    published = await pipeline.process_trades(
+        (),
+        received_at=BASE_TIME + timedelta(seconds=64),
+        source_published_at=BASE_TIME + timedelta(seconds=63),
+        source_key=(0, 0),
+        product_ids=("BTC-USD",),
+    )
+
+    assert opened == ()
+    assert [candle.trade_count for candle in published if candle.timeframe == "ONE_MINUTE"] == [1]
+
+
+@pytest.mark.asyncio
+async def test_older_source_timestamp_cannot_move_close_watermark_backward():
+    pipeline = StreamCandlePipeline(
+        redis=AsyncMock(), checkpoint_store=AsyncMock(), allowed_lateness_seconds=2,
+    )
+    pipeline.configure_requirements({("BTC-USD", "ONE_MINUTE"): 1})
+    await pipeline.set_close_source_active((0, 0), active=True)
+    await pipeline.set_close_source_active((0, 1), active=True)
+    await pipeline.process_trades(
+        (_trade("open", 59),),
+        received_at=BASE_TIME + timedelta(seconds=63),
+        source_published_at=BASE_TIME + timedelta(seconds=61),
+        source_key=(0, 0),
+        product_ids=("BTC-USD",),
+    )
+    await pipeline.process_trades(
+        (),
+        received_at=BASE_TIME + timedelta(seconds=63),
+        source_published_at=BASE_TIME + timedelta(seconds=61),
+        source_key=(0, 1),
+        product_ids=("BTC-USD",),
+    )
+    await pipeline.process_trades(
+        (),
+        received_at=BASE_TIME + timedelta(seconds=64),
+        source_published_at=BASE_TIME + timedelta(seconds=63),
+        source_key=(0, 0),
+        product_ids=("BTC-USD",),
+    )
+    await pipeline.process_trades(
+        (),
+        received_at=BASE_TIME + timedelta(seconds=64.1),
+        source_published_at=BASE_TIME + timedelta(seconds=60),
+        source_key=(0, 0),
+        product_ids=("BTC-USD",),
+    )
+
+    published = await pipeline.process_trades(
+        (),
+        received_at=BASE_TIME + timedelta(seconds=64.2),
+        source_published_at=BASE_TIME + timedelta(seconds=63),
+        source_key=(0, 1),
+        product_ids=("BTC-USD",),
+    )
+
+    assert [candle.trade_count for candle in published if candle.timeframe == "ONE_MINUTE"] == [1]
+
+
+@pytest.mark.asyncio
+async def test_close_source_identity_must_be_valid_and_active():
+    pipeline = StreamCandlePipeline(redis=AsyncMock(), checkpoint_store=AsyncMock())
+
+    with pytest.raises(ValueError, match="non-negative shard and source"):
+        await pipeline.set_close_source_active((0, -1), active=True)
+    with pytest.raises(ValueError, match="not active"):
+        await pipeline.process_trades(
+            (),
+            received_at=BASE_TIME,
+            source_published_at=BASE_TIME,
+            source_key=(0, 0),
+            product_ids=("BTC-USD",),
+        )
+
+
+@pytest.mark.asyncio
 async def test_backfill_discards_series_removed_while_rest_request_was_in_flight():
     pipeline = StreamCandlePipeline(redis=AsyncMock(), checkpoint_store=AsyncMock())
     pipeline.configure_requirements({("BTC-USD", "ONE_MINUTE"): 1})

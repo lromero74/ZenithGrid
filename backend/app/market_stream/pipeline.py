@@ -62,6 +62,27 @@ class StreamCandlePipeline:
         self._requirements: dict[tuple[str, str], int] = {}
         self._rollup_targets: dict[str, dict[str, set[str]]] = {}
         self._requirements_configured = False
+        self._close_source_watermarks: dict[tuple[int, int], datetime | None] = {}
+
+    async def set_close_source_active(
+        self,
+        source_key: tuple[int, int],
+        *,
+        active: bool,
+    ) -> None:
+        if (
+            not isinstance(source_key, tuple)
+            or len(source_key) != 2
+            or any(not isinstance(value, int) or isinstance(value, bool) or value < 0 for value in source_key)
+        ):
+            raise ValueError("close source key must contain non-negative shard and source integers")
+        if not isinstance(active, bool):
+            raise ValueError("close source active flag must be boolean")
+        async with self._mutation_lock:
+            if active:
+                self._close_source_watermarks.setdefault(source_key, None)
+            else:
+                self._close_source_watermarks.pop(source_key, None)
 
     def configure_requirements(
         self,
@@ -367,12 +388,22 @@ class StreamCandlePipeline:
         trades: Iterable[TradeEvent],
         *,
         received_at: datetime,
+        source_published_at: datetime | None = None,
+        source_key: tuple[int, int] | None = None,
         product_ids: Iterable[str],
         sweep_rollups: bool = True,
     ) -> tuple[ClosedCandle, ...]:
+        if source_published_at is not None and (
+            source_published_at.tzinfo is None or source_published_at.utcoffset() is None
+        ):
+            raise ValueError("source_published_at must be timezone-aware")
+        if source_key is not None and source_published_at is None:
+            raise ValueError("source_key requires source_published_at")
         products = tuple(product_ids)
         permitted = set(products)
         async with self._mutation_lock:
+            if source_key is not None and source_key not in self._close_source_watermarks:
+                raise ValueError("close source is not active")
             required_products = set(self._required_timeframes) if self._requirements_configured else permitted
             for trade in trades:
                 if trade.product_id not in permitted:
@@ -383,7 +414,11 @@ class StreamCandlePipeline:
                 if (trade.product_id, bucket_start) in self._quarantined_buckets:
                     self.quarantined_trade_count += 1
                     continue
-                self.builder.ingest_trade(trade, received_at=received_at)
+                self.builder.ingest_trade(
+                    trade,
+                    received_at=received_at,
+                    source_published_at=source_published_at,
+                )
             repair_events = self.builder.drain_repair_events()
             self.repair_event_count += len(repair_events)
             for event in repair_events:
@@ -401,7 +436,29 @@ class StreamCandlePipeline:
                         bucket_start=affected_start,
                         require_change=True,
                     )
-            closed = self.builder.close_ready(now=received_at, product_ids=permitted & required_products)
+            close_observed_at = min(received_at, source_published_at) if source_published_at else received_at
+            if source_key is not None:
+                previous_watermark = self._close_source_watermarks[source_key]
+                self._close_source_watermarks[source_key] = (
+                    close_observed_at
+                    if previous_watermark is None
+                    else max(previous_watermark, close_observed_at)
+                )
+                shard_watermarks = tuple(
+                    watermark
+                    for (shard_id, _source_id), watermark in self._close_source_watermarks.items()
+                    if shard_id == source_key[0]
+                )
+                close_observed_at = (
+                    min(shard_watermarks)
+                    if shard_watermarks and all(watermark is not None for watermark in shard_watermarks)
+                    else None
+                )
+            closed = (
+                self.builder.close_ready(now=close_observed_at, product_ids=permitted & required_products)
+                if close_observed_at is not None
+                else ()
+            )
             for candle in closed:
                 self.store.append(candle, recorded_at=received_at)
             rollups = self._rollup_ready_candles(

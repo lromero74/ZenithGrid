@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.39.7] - 2026-07-20
+
+### Fixed
+- **Startup WebSocket queueing no longer manufactures late-trade repair gaps.** Coinbase envelope publication time now determines whether an otherwise-current update reached the source before the configured candle deadline. Candle closure follows the slowest active source in each redundant shard, advances only after that source's envelope is ingested, and stops waiting when a source disconnects. Local receipt time remains authoritative for future-skew rejection, recorded publication time, health, and acceptance latency. Updates for already-published candles still fail closed into REST repair, and Coinbase REST ceilings, account routing, strategy conditions, and execution ownership are unchanged.
+
 ## [v3.39.6] - 2026-07-20
 
 ### Fixed
