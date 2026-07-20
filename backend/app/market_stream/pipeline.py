@@ -58,6 +58,7 @@ class StreamCandlePipeline:
         self._quarantined_buckets: set[tuple[str, int]] = set()
         self._restart_quarantined_buckets: set[tuple[str, int]] = set()
         self._restart_gap_buckets: dict[tuple[str, str], set[int]] = {}
+        self._restart_observed_at: dict[str, float] = {}
         self._required_timeframes: dict[str, set[str]] = {}
         self._requirements: dict[tuple[str, str], int] = {}
         self._rollup_targets: dict[str, dict[str, set[str]]] = {}
@@ -148,6 +149,7 @@ class StreamCandlePipeline:
         for product_id in removed_products:
             self._product_close_watermarks.pop(product_id, None)
             self._product_close_shards.pop(product_id, None)
+            self._restart_observed_at.pop(product_id, None)
         return dict(self._requirements)
 
     async def replace_requirements(
@@ -469,6 +471,10 @@ class StreamCandlePipeline:
                         bucket_start=affected_start,
                         require_change=True,
                     )
+                    restart_observed_at = self._restart_observed_at.get(event.product_id)
+                    if restart_observed_at is not None and publication_deadline <= restart_observed_at:
+                        key = (event.product_id, timeframe)
+                        self._restart_gap_buckets.setdefault(key, set()).add(affected_start)
             close_observed_at = min(received_at, source_published_at) if source_published_at else received_at
             if source_key is not None:
                 previous_watermark = self._close_source_watermarks[source_key]
@@ -647,7 +653,9 @@ class StreamCandlePipeline:
             if restart:
                 self._restart_quarantined_buckets.clear()
                 self._restart_gap_buckets.clear()
+                self._restart_observed_at.clear()
                 self._restart_quarantined_buckets.update(buckets)
+                self._restart_observed_at.update({product_id: observed_at.timestamp() for product_id in products})
             elif planned_restart:
                 restart_products = {
                     product_id for product_id, _bucket_start in self._restart_quarantined_buckets
