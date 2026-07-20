@@ -2239,6 +2239,13 @@ fetch. Timeout carry-forward, rotation state, strategy conditions, and the five-
 limit are unchanged. This correction grants no Phase 3 or canary credit until a tagged production run proves the
 late watchdog batches are gone.
 
+The fixed pre-release baseline was extended through 08:18:43 UTC: the same `v3.39.3` process accumulated 427
+`Pair task timed out after 120s` events while retaining zero Coinbase 429s, zero service restarts, 100% logical and
+redundant subscription coverage, and a passing repair-SLA check. The machine-readable Phase 3 checker still failed
+15 gates, including history readiness, evidence volume, parity coverage/volume, restart recovery, and reconnect
+recovery. The post-`v3.39.4` comparison must use the same exact log pattern and must not treat throttle-free transport
+alone as breadth success.
+
 ---
 
 ## Rollout and Deployment
