@@ -63,6 +63,9 @@ class StreamCandlePipeline:
         self._rollup_targets: dict[str, dict[str, set[str]]] = {}
         self._requirements_configured = False
         self._close_source_watermarks: dict[tuple[int, int], datetime | None] = {}
+        self._product_close_watermarks: dict[str, datetime | None] = {}
+        self._product_close_shards: dict[str, int] = {}
+        self._last_published_rollup_start: dict[tuple[str, str], int] = {}
 
     async def set_close_source_active(
         self,
@@ -80,6 +83,10 @@ class StreamCandlePipeline:
             raise ValueError("close source active flag must be boolean")
         async with self._mutation_lock:
             if active:
+                if source_key not in self._close_source_watermarks:
+                    for product_id, shard_id in self._product_close_shards.items():
+                        if shard_id == source_key[0]:
+                            self._product_close_watermarks[product_id] = None
                 self._close_source_watermarks.setdefault(source_key, None)
             else:
                 self._close_source_watermarks.pop(source_key, None)
@@ -134,6 +141,13 @@ class StreamCandlePipeline:
             key: buckets for key, buckets in self._restart_gap_buckets.items()
             if key in self._requirements
         }
+        self._last_published_rollup_start = {
+            key: start for key, start in self._last_published_rollup_start.items()
+            if key in self._requirements
+        }
+        for product_id in removed_products:
+            self._product_close_watermarks.pop(product_id, None)
+            self._product_close_shards.pop(product_id, None)
         return dict(self._requirements)
 
     async def replace_requirements(
@@ -333,7 +347,25 @@ class StreamCandlePipeline:
                     repaired_window=repair_windows.get(key),
                 )
                 if key[1] == "ONE_MINUTE":
-                    self.builder.restore_closed(history[-1])
+                    watermark_known = bool(self._close_source_watermarks) or key[0] in self._product_close_watermarks
+                    close_watermark = self._product_close_watermarks.get(key[0])
+                    close_safe = next(
+                        (
+                            candle
+                            for candle in reversed(history)
+                            if (
+                                not watermark_known
+                                or (
+                                    close_watermark is not None
+                                    and candle.start + ONE_MINUTE_SECONDS + self.builder.allowed_lateness_seconds
+                                    <= close_watermark.timestamp()
+                                )
+                            )
+                        ),
+                        None,
+                    )
+                    if close_safe is not None:
+                        self.builder.restore_closed(close_safe)
                 checkpoint_candles.append(history[-1])
             for key, repaired_window in repair_windows.items():
                 if key in completed or key not in self._requirements:
@@ -405,6 +437,7 @@ class StreamCandlePipeline:
             if source_key is not None and source_key not in self._close_source_watermarks:
                 raise ValueError("close source is not active")
             required_products = set(self._required_timeframes) if self._requirements_configured else permitted
+            close_products = permitted & required_products
             for trade in trades:
                 if trade.product_id not in permitted:
                     raise ValueError("stream trade does not belong to the calling shard")
@@ -454,17 +487,41 @@ class StreamCandlePipeline:
                     if shard_watermarks and all(watermark is not None for watermark in shard_watermarks)
                     else None
                 )
+                for product_id in close_products:
+                    self._product_close_shards[product_id] = source_key[0]
+                    self._product_close_watermarks[product_id] = close_observed_at
             closed = (
-                self.builder.close_ready(now=close_observed_at, product_ids=permitted & required_products)
+                self.builder.close_ready(now=close_observed_at, product_ids=close_products)
                 if close_observed_at is not None
                 else ()
             )
+            reconciled_closed = []
             for candle in closed:
-                self.store.append(candle, recorded_at=received_at)
+                existing = next(
+                    (
+                        stored
+                        for stored in reversed(self.store.get_history(candle.product_id, candle.timeframe))
+                        if stored.start == candle.start
+                    ),
+                    None,
+                )
+                if existing is not None and existing._synthetic:
+                    history = tuple(
+                        candle if stored.start == candle.start else stored
+                        for stored in self.store.get_history(candle.product_id, candle.timeframe)
+                    )
+                    self.store.replace_history(history, recorded_at=received_at, repaired_starts=set())
+                    authoritative = candle
+                else:
+                    authoritative = existing or candle
+                self.store.append(authoritative, recorded_at=received_at)
+                reconciled_closed.append(authoritative)
+            closed = tuple(reconciled_closed)
             rollups = self._rollup_ready_candles(
                 closed,
                 recorded_at=received_at,
-                product_ids=products if sweep_rollups else (),
+                close_observed_at=close_observed_at,
+                product_ids=products if sweep_rollups and close_observed_at is not None else (),
             )
             self._expire_quarantined_buckets(products, received_at)
         published = closed + rollups
@@ -476,8 +533,10 @@ class StreamCandlePipeline:
         one_minute_candles: tuple[ClosedCandle, ...],
         *,
         recorded_at: datetime,
+        close_observed_at: datetime | None = None,
         product_ids: Iterable[str] = (),
     ) -> tuple[ClosedCandle, ...]:
+        close_clock = close_observed_at or recorded_at
         published = []
         pending = list(one_minute_candles)
         pending_keys = {
@@ -505,14 +564,28 @@ class StreamCandlePipeline:
             ):
                 interval = TIMEFRAME_MAP[timeframe]
                 target_end = int(
-                    (recorded_at.timestamp() - self.builder.allowed_lateness_seconds) // interval
+                    (close_clock.timestamp() - self.builder.allowed_lateness_seconds) // interval
                 ) * interval
                 target_start = target_end - interval
                 if target_start < 0:
                     continue
                 target_history = self.store.get_history(product_id, timeframe)
+                existing = None
                 if target_history and target_history[-1].start >= target_start:
-                    continue
+                    existing = next(
+                        (candle for candle in reversed(target_history) if candle.start == target_start),
+                        None,
+                    )
+                    if existing is None:
+                        continue
+                    target_key = (product_id, timeframe)
+                    if target_start <= self._last_published_rollup_start.get(target_key, -1):
+                        continue
+                    if not existing._synthetic:
+                        self._last_published_rollup_start[target_key] = target_start
+                        published.append(existing)
+                        pending.append(existing)
+                        continue
                 source_history = self.store.get_history(product_id, source_timeframe)
                 history = tuple(
                     candle for candle in source_history
@@ -536,7 +609,20 @@ class StreamCandlePipeline:
                 candidate = rolled[-1]
                 if candidate.start != target_start:
                     continue
-                if self.store.append(candidate, recorded_at=recorded_at):
+                if existing is not None and existing._synthetic and not candidate._synthetic:
+                    replacement = tuple(
+                        candidate if stored.start == candidate.start else stored
+                        for stored in target_history
+                    )
+                    self.store.replace_history(replacement, recorded_at=recorded_at, repaired_starts=set())
+                    stored = True
+                elif existing is not None:
+                    candidate = existing
+                    stored = True
+                else:
+                    stored = self.store.append(candidate, recorded_at=recorded_at)
+                if stored:
+                    self._last_published_rollup_start[(product_id, timeframe)] = candidate.start
                     published.append(candidate)
                     pending.append(candidate)
         return tuple(published)
