@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.39.9] - 2026-07-20
+
+### Added
+- **Stream health now attributes every late-after-close trade to its causal rejection fence.** Aggregate counters distinguish source-timely trades rejected after publication, source-late trades rejected after publication, and source/deadline-late trades rejected before publication, with a validated sum matching the existing total. This diagnostic-only release changes no candle, repair, Coinbase request, strategy, account, or execution behavior.
+
 ## [v3.39.8] - 2026-07-20
 
 ### Fixed

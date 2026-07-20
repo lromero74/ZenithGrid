@@ -87,6 +87,9 @@ class OneMinuteCandleBuilder:
         self.max_future_skew_seconds = max_future_skew_seconds
         self.duplicate_count = 0
         self.late_after_close_count = 0
+        self.late_published_source_timely_count = 0
+        self.late_published_source_late_count = 0
+        self.late_deadline_count = 0
         self._buckets: dict[tuple[str, int], _OpenBucket] = {}
         self._recent_ids: dict[str, set[str]] = defaultdict(set)
         self._recent_order: dict[str, deque[str]] = defaultdict(deque)
@@ -140,8 +143,16 @@ class OneMinuteCandleBuilder:
             max(trade.event_time, source_published_at or received_at),
         )
         published = bucket_start <= self._last_closed_start.get(trade.product_id, -1)
-        if published or deadline_observed_at.timestamp() >= deadline:
+        source_late = deadline_observed_at.timestamp() >= deadline
+        if published or source_late:
             self.late_after_close_count += 1
+            if published:
+                if source_late:
+                    self.late_published_source_late_count += 1
+                else:
+                    self.late_published_source_timely_count += 1
+            else:
+                self.late_deadline_count += 1
             self._repair_events.append(CandleRepairEvent(
                 product_id=trade.product_id,
                 trade_id=trade.trade_id,
@@ -265,6 +276,9 @@ class OneMinuteCandleBuilder:
         return {
             "duplicate_trades": self.duplicate_count,
             "late_after_close": self.late_after_close_count,
+            "late_published_source_timely": self.late_published_source_timely_count,
+            "late_published_source_late": self.late_published_source_late_count,
+            "late_deadline": self.late_deadline_count,
             "closed_dedup_trade_ids": self._closed_dedup_trade_id_count,
             "max_closed_dedup_trade_ids": self.max_closed_dedup_trade_ids,
             "closed_dedup_capacity_evictions": self.closed_dedup_capacity_evictions,

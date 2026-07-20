@@ -224,6 +224,7 @@ def test_source_late_trade_still_requires_repair_when_local_processing_is_also_l
 
     assert result.accepted is False
     assert result.late_after_close is True
+    assert builder.dedup_telemetry()["late_deadline"] == 1
     assert builder.drain_repair_events()[0].reason == "late_after_close"
 
 
@@ -259,7 +260,42 @@ def test_source_publication_time_cannot_reopen_an_already_published_bucket():
     )
 
     assert result.late_after_close is True
+    telemetry = builder.dedup_telemetry()
+    assert telemetry["late_published_source_timely"] == 1
+    assert telemetry["late_published_source_late"] == 0
+    assert telemetry["late_deadline"] == 0
     assert builder.drain_repair_events()[0].reason == "late_after_close"
+
+
+def test_published_bucket_records_source_late_rejection_separately():
+    builder = OneMinuteCandleBuilder(allowed_lateness_seconds=2)
+    builder.restore_closed(ClosedCandle(
+        product_id="BTC-USD",
+        timeframe="ONE_MINUTE",
+        start=int(BASE_TIME.timestamp()),
+        open=Decimal("100"),
+        high=Decimal("100"),
+        low=Decimal("100"),
+        close=Decimal("100"),
+        volume=Decimal("1"),
+        trade_count=1,
+    ))
+
+    result = builder.ingest_trade(
+        _trade("published-source-late", 59, "101"),
+        received_at=BASE_TIME + timedelta(seconds=64),
+        source_published_at=BASE_TIME + timedelta(seconds=63),
+    )
+
+    assert result.late_after_close is True
+    telemetry = builder.dedup_telemetry()
+    assert telemetry["late_published_source_timely"] == 0
+    assert telemetry["late_published_source_late"] == 1
+    assert telemetry["late_deadline"] == 0
+    assert telemetry["late_after_close"] == sum(
+        telemetry[key]
+        for key in ("late_published_source_timely", "late_published_source_late", "late_deadline")
+    )
 
 
 def test_source_publication_time_does_not_weaken_local_future_skew_guard():
@@ -285,6 +321,22 @@ def test_trade_past_deadline_is_rejected_even_if_close_sweep_was_delayed():
 
     assert result.late_after_close is True
     assert builder.close_ready(now=BASE_TIME + timedelta(seconds=70)) == ()
+
+
+def test_trade_at_exact_deadline_records_deadline_late_cause():
+    builder = OneMinuteCandleBuilder(allowed_lateness_seconds=2)
+
+    result = builder.ingest_trade(
+        _trade("at-deadline", 59, "100"),
+        received_at=BASE_TIME + timedelta(seconds=62),
+        source_published_at=BASE_TIME + timedelta(seconds=62),
+    )
+
+    assert result.late_after_close is True
+    telemetry = builder.dedup_telemetry()
+    assert telemetry["late_deadline"] == 1
+    assert telemetry["late_published_source_timely"] == 0
+    assert telemetry["late_published_source_late"] == 0
 
 
 def test_future_dated_trade_is_quarantined_without_creating_open_bucket():

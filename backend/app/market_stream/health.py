@@ -70,6 +70,7 @@ class StreamHealthTracker:
         required = {
             "duplicate_trades", "late_after_close", "closed_dedup_trade_ids",
             "max_closed_dedup_trade_ids", "closed_dedup_capacity_evictions",
+            "late_published_source_timely", "late_published_source_late", "late_deadline",
         }
         if (
             not isinstance(telemetry, dict)
@@ -77,6 +78,10 @@ class StreamHealthTracker:
             or any(not isinstance(value, int) or isinstance(value, bool) or value < 0 for value in telemetry.values())
             or telemetry["max_closed_dedup_trade_ids"] <= 0
             or telemetry["closed_dedup_trade_ids"] > telemetry["max_closed_dedup_trade_ids"]
+            or telemetry["late_after_close"] != sum(
+                telemetry[key]
+                for key in ("late_published_source_timely", "late_published_source_late", "late_deadline")
+            )
         ):
             raise ValueError("candle builder telemetry is invalid")
         self._candle_builder = dict(telemetry)
