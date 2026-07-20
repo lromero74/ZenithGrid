@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.39.3] - 2026-07-20
+
+### Fixed
+- **Delayed public Coinbase requests can no longer collapse into a burst.** The shared five-request-per-second queue now rechecks the actual physical request-start time, preserving broad market coverage while serializing slots that wake together after an event-loop stall.
+
 ## [v3.39.2] - 2026-07-20
 
 ### Fixed

@@ -2209,6 +2209,18 @@ slowing every request to one per second was rejected because a 284-product cold 
 one-minute candle TTL before completing. The v3.39.1 quantitative generation is invalid, and tagged production must
 prove that retry-safe pacing prevents further throttling before recovery or canary credit.
 
+**v3.39.2 physical-emission finding (2026-07-20):** tagged production reproduced the public throttle pattern
+within four minutes: `PYR-USD` and `PYTH-USD` candle requests both received 429 responses at 07:09:03 UTC
+despite every retry reserving a fresh transport slot. The reservation queue advanced by 200 ms, but an event-loop
+stall could wake multiple already-reserved sleepers together and let their physical requests start as a burst. A
+second process-wide fence now records the actual request-start time under the same loop-agnostic lock and makes a
+late sleeper re-wait until the preceding physical request is at least 200 ms old. This retains the breadth-safe
+five-request-per-second baseline while preventing delayed slot coalescence. The 15-minute resource sample still
+passed all 15 gates at 39.52% CPU, 734,408,704-byte peak service memory, 68,691 bytes/second WebSocket ingress, and
+3,797,034-byte peak stream Redis usage with no restart, leader loss, OOM, or API failure; the same window nevertheless
+recorded 48 pair watchdog timeouts. The v3.39.2 generation is invalid and grants no Phase 3, recovery, parity, or
+canary credit; tagged production must prove the physical-emission fence.
+
 ---
 
 ## Rollout and Deployment
