@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.39.5] - 2026-07-20
+
+### Changed
+- **Coordinator-bounded stream repair and parity now receive physical Coinbase request priority without increasing throughput.** Requests can enter the priority lane only when configured with the strict shared 15-per-minute permit; they skip the legacy future-reservation tail and take the next shared 200 ms physical slot while uncoordinated backfills remain ordinary traffic. Cancellation releases priority immediately, all requests remain serialized by the same emission fence, and repair warnings now include a bounded sample of actionable public-market errors.
+
 ## [v3.39.4] - 2026-07-20
 
 ### Fixed

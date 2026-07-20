@@ -2246,6 +2246,23 @@ redundant subscription coverage, and a passing repair-SLA check. The machine-rea
 recovery. The post-`v3.39.4` comparison must use the same exact log pattern and must not treat throttle-free transport
 alone as breadth success.
 
+**v3.39.4 on-demand REST finding (2026-07-20):** removing speculative cycle warmup did not solve aggregate
+authoritative REST contention. The tagged generation accumulated 42 pair watchdog timeouts by minute four and 270
+by minute fifteen, with zero Coinbase 429s, zero bot-level watchdogs, zero tracebacks, and zero service restarts.
+The stream acceptance snapshot simultaneously moved repaired restart gaps into cold-history warming, reaching 1,433
+warming series with no restart or reconnect completion. Audit found that the legacy transport lets bot cache misses
+reserve an unbounded tail of future 200 ms slots. Stream repair consumes its strict 15-request/minute permit before
+joining that same tail, so a permit is not proof of timely physical emission. Only lifecycle-wired repair and parity
+calls holding the shared coordinator permit now skip the future-reservation tail, register as physical-priority
+waiters, and still pass through the unchanged process-wide 200 ms actual-emission fence. Standalone backfills remain
+ordinary traffic, and priority construction without a permit is rejected. Ordinary requests yield while bounded work
+is physically waiting; cancellation releases the waiter count in `finally`, retries remain coordinator-owned, and no
+path can raise total Coinbase throughput. Repair warnings also publish at most three public product/timeframe error
+samples with each reason capped at 160 characters, making history failures diagnosable without unbounded logs or
+tenant data. The `v3.39.4`
+generation grants no Phase 3 or canary credit; tagged production must prove priority requests complete promptly,
+Coinbase remains throttle-free, history warming converges, and legacy watchdog pressure does not worsen.
+
 ---
 
 ## Rollout and Deployment

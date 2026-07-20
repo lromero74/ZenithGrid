@@ -61,22 +61,26 @@ class BoundedCandleBackfill:
     def __init__(
         self,
         *,
-        fetch_candles: Callable[[str, int, int, str], Awaitable[list[dict[str, Any]]]] = partial(
-            get_candles_strict,
-            retry_on_failure=False,
-            notify_rate_limit=False,
-        ),
+        fetch_candles: Callable[[str, int, int, str], Awaitable[list[dict[str, Any]]]] | None = None,
         max_concurrency: int = 2,
         max_requests_per_run: int = 20,
         request_permit: Callable[[str], Awaitable[None]] | None = None,
         request_owner: str = "repair",
         rate_limit_observer: Callable[[], None] | None = None,
+        priority: bool = False,
     ) -> None:
         if max_concurrency <= 0 or max_requests_per_run <= 0:
             raise ValueError("backfill concurrency and request budget must be positive")
         if request_owner not in {"repair", "parity"}:
             raise ValueError("backfill request owner must be repair or parity")
-        self.fetch_candles = fetch_candles
+        if priority and request_permit is None:
+            raise ValueError("priority backfill requires a request permit")
+        self.fetch_candles = fetch_candles or partial(
+            get_candles_strict,
+            retry_on_failure=False,
+            notify_rate_limit=False,
+            priority=priority,
+        )
         self.max_requests_per_run = max_requests_per_run
         self.request_permit = request_permit
         self.request_owner = request_owner
