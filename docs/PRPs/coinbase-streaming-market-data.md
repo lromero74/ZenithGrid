@@ -2196,6 +2196,19 @@ The production evidence therefore disproves the ten-minute assumption and invali
 generation. The default retention is extended to one hour while the hard capacity ceiling and fail-closed eviction
 gate remain unchanged; tagged production must prove the longer window before any recovery exercise or canary.
 
+**v3.39.1 process-wide public pacing finding (2026-07-19):** the one-hour replay correction crossed the former
+failure point with 256,257 messages, 51,443 duplicates suppressed, zero late trades at that boundary, zero capacity
+evictions, zero repair-SLA breaches, and 100% redundant coverage. A second 15-minute resource sample passed all 15
+gates at 42.53% CPU, 683,458,560-byte peak service memory, 69,964 bytes/second WebSocket ingress, and
+3,766,268-byte peak stream Redis usage. The run nevertheless accumulated repeated Coinbase 429s even after the
+stream-owned repair budget reached its five-request/minute floor. Logs proved unrelated legacy candle and ticker
+requests still used the public transport's 200 ms spacing and bypassed the stream rolling permit. Audit then found
+that a 429 or transport retry bypassed that shared slot reservation and could collide with an already scheduled
+request. Every physical attempt now reserves its own slot while the five-request-per-second baseline is retained;
+slowing every request to one per second was rejected because a 284-product cold warmup would exceed the 60-second
+one-minute candle TTL before completing. The v3.39.1 quantitative generation is invalid, and tagged production must
+prove that retry-safe pacing prevents further throttling before recovery or canary credit.
+
 ---
 
 ## Rollout and Deployment

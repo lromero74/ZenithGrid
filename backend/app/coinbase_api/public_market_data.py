@@ -31,8 +31,9 @@ from app.constants import (
 logger = logging.getLogger(__name__)
 
 BASE_URL = "https://api.coinbase.com"
+PUBLIC_REQUEST_MIN_INTERVAL_SECONDS = 0.2
 
-# Module-level rate limiting: 200ms minimum between requests.
+# Module-level pacing shared by every public Coinbase caller.
 # threading.Lock (not asyncio.Lock) so this is safe from both the main event
 # loop and the secondary event loop without cross-loop RuntimeErrors.
 _rate_lock = threading.Lock()
@@ -93,19 +94,18 @@ async def _public_request(
     """
     global _last_request_time
 
-    # Reserve a time slot atomically inside the threading.Lock, then sleep
-    # OUTSIDE it so other coroutines can proceed concurrently while we wait.
-    with _rate_lock:
-        now = time.monotonic()
-        wait = max(0.0, 0.2 - (now - _last_request_time))
-        _last_request_time = now + wait  # reserve slot before releasing lock
-
-    if wait > 0.0:
-        await asyncio.sleep(wait)
-
     url = f"{BASE_URL}{endpoint}"
 
     for attempt in range(2):
+        # Every physical attempt reserves its own slot. Keeping the sleep outside
+        # the threading lock lets callers on either event loop make progress.
+        with _rate_lock:
+            now = time.monotonic()
+            wait = max(0.0, PUBLIC_REQUEST_MIN_INTERVAL_SECONDS - (now - _last_request_time))
+            _last_request_time = now + wait
+        if wait > 0.0:
+            await asyncio.sleep(wait)
+
         try:
             async with httpx.AsyncClient(timeout=10.0) as client:
                 resp = await client.get(url, params=params)
