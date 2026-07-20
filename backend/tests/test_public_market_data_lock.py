@@ -133,6 +133,32 @@ class TestRateLimitFunctionality:
         # (i.e., _last_request_time was already advanced when sleep started)
         if sleep_calls:
             assert all(d > 0 for d in sleep_calls), "sleep duration should be positive"
+            assert sleep_calls[-1] >= 0.19, "public Coinbase requests must retain five-per-second pacing"
             # Slot should be reserved BEFORE sleep — not zero
             assert all(t > 0 for t in last_time_at_sleep), \
                 "_last_request_time must be set before asyncio.sleep is awaited"
+
+    def test_transport_retry_reserves_a_new_public_request_slot(self):
+        from app.coinbase_api import public_market_data
+
+        public_market_data._last_request_time = 0.0
+        sleep_calls = []
+
+        async def mock_sleep(duration):
+            sleep_calls.append(duration)
+
+        mock_resp = mock.MagicMock()
+        mock_resp.status_code = 200
+        mock_resp.json.return_value = {}
+        mock_resp.raise_for_status = mock.MagicMock()
+        mock_client_instance = mock.AsyncMock()
+        mock_client_instance.__aenter__ = mock.AsyncMock(return_value=mock_client_instance)
+        mock_client_instance.__aexit__ = mock.AsyncMock(return_value=False)
+        mock_client_instance.get = mock.AsyncMock(side_effect=[RuntimeError("network failure"), mock_resp])
+
+        with mock.patch("app.coinbase_api.public_market_data.time.monotonic", return_value=100.0), \
+             mock.patch("app.coinbase_api.public_market_data.asyncio.sleep", side_effect=mock_sleep), \
+             mock.patch("httpx.AsyncClient", return_value=mock_client_instance):
+            asyncio.run(public_market_data._public_request("/test"))
+
+        assert sleep_calls == [0.5, public_market_data.PUBLIC_REQUEST_MIN_INTERVAL_SECONDS]
