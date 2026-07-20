@@ -84,6 +84,23 @@ def test_closed_bucket_duplicate_is_suppressed_after_ring_eviction_within_replay
     assert builder.drain_repair_events() == ()
 
 
+def test_default_closed_bucket_dedup_suppresses_replay_until_one_hour_boundary():
+    builder = OneMinuteCandleBuilder(
+        allowed_lateness_seconds=2,
+        dedup_window_size=1,
+    )
+    original = _trade("original", 1, "100")
+    builder.ingest_trade(original, received_at=BASE_TIME + timedelta(seconds=1))
+    builder.close_ready(now=BASE_TIME + timedelta(seconds=62))
+    builder.ingest_trade(_trade("evict", 61, "101"), received_at=BASE_TIME + timedelta(seconds=61))
+
+    replay = builder.ingest_trade(original, received_at=BASE_TIME + timedelta(minutes=59))
+
+    assert replay.duplicate is True
+    assert replay.late_after_close is False
+    assert builder.drain_repair_events() == ()
+
+
 def test_closed_bucket_duplicate_past_replay_retention_fails_closed_as_late():
     builder = OneMinuteCandleBuilder(
         allowed_lateness_seconds=2,

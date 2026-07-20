@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.39.1] - 2026-07-19
+
+### Fixed
+- **Delayed redundant Coinbase trades no longer create false candle gaps after ten minutes.** Closed-candle trade IDs now remain available for one hour by default, covering the delayed physical-source replay observed in production while retaining the existing 250,000-ID hard ceiling, eviction telemetry, and fail-closed repair behavior.
+
 ## [v3.39.0] - 2026-07-19
 
 ### Added
