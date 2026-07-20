@@ -11,6 +11,8 @@ Covers:
 - get_timeframes_for_phases
 """
 
+from decimal import Decimal
+
 import pytest
 
 from app.utils.candle_utils import (
@@ -125,7 +127,28 @@ class TestAggregateCandles:
         ]
         result = aggregate_candles(candles, 3)
         assert len(result) == 1
+        assert "_synthetic" not in result[0]
         assert result[0]["_synthetic_count"] == 1
+        assert result[0]["_synthetic_total"] == 3
+
+    def test_aggregate_marks_only_fully_synthetic_group_as_synthetic(self):
+        candles = [
+            {
+                "start": start,
+                "open": 100,
+                "high": 100,
+                "low": 100,
+                "close": 100,
+                "volume": 0,
+                "_synthetic": True,
+            }
+            for start in (0, 60, 120)
+        ]
+
+        result = aggregate_candles(candles, 3)
+
+        assert result[0]["_synthetic"] is True
+        assert result[0]["_synthetic_count"] == 3
         assert result[0]["_synthetic_total"] == 3
 
     def test_aggregate_no_synthetic_no_keys(self):
@@ -264,6 +287,33 @@ class TestFillCandleGaps:
     def test_empty_candles(self):
         """Edge case: empty list returns empty."""
         assert fill_candle_gaps([], 60) == []
+
+    def test_empty_authoritative_window_fills_from_valid_prior_close(self):
+        result = fill_candle_gaps(
+            [],
+            60,
+            max_candles=3,
+            window_start=0,
+            window_end=180,
+            prior_close="99",
+        )
+
+        assert [candle["start"] for candle in result] == [0, 60, 120]
+        assert all(candle["close"] == Decimal("99") for candle in result)
+        assert all(candle["volume"] == 0 and candle["trade_count"] == 0 for candle in result)
+        assert all(candle["_synthetic"] is True for candle in result)
+
+    @pytest.mark.parametrize("prior_close", ["NaN", "Infinity", "0", "-1", object()])
+    def test_empty_authoritative_window_rejects_invalid_prior_close(self, prior_close):
+        with pytest.raises(ValueError, match="finite and positive"):
+            fill_candle_gaps(
+                [],
+                60,
+                max_candles=2,
+                window_start=0,
+                window_end=120,
+                prior_close=prior_close,
+            )
 
     def test_single_candle(self):
         """Edge case: single candle returns as-is."""

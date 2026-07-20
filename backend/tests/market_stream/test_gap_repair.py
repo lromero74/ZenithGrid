@@ -10,7 +10,7 @@ import pytest
 from app.coinbase_api.public_market_data import PublicRateLimitError
 from app.market_stream.gap_repair import BackfillError, BoundedCandleBackfill
 from app.market_stream.candle_store import CandleStore
-from app.market_stream.models import ProductStreamState
+from app.market_stream.models import ClosedCandle, ProductStreamState
 from app.market_stream.repair_coordination import log_repair_result
 
 
@@ -680,6 +680,77 @@ async def test_empty_requirement_response_still_reports_authoritative_window():
     assert result.completed == {}
     assert ("QUIET-USD", "ONE_MINUTE") in result.errors
     assert result.coverage_windows == {("QUIET-USD", "ONE_MINUTE"): (60, 180)}
+
+
+@pytest.mark.asyncio
+async def test_fully_quiet_requirement_uses_prior_context_to_build_authoritative_history():
+    fetch = AsyncMock(return_value=[_rest_candle(0)])
+    service = BoundedCandleBackfill(fetch_candles=fetch, max_requests_per_run=1)
+
+    result = await service.backfill_requirements({("QUIET-USD", "ONE_MINUTE"): 2}, end=180)
+
+    candles = result.completed[("QUIET-USD", "ONE_MINUTE")]
+    assert [candle.start for candle in candles] == [60, 120]
+    assert all(candle.close == Decimal("100.5") for candle in candles)
+    assert all(candle.volume == 0 and candle._synthetic is True for candle in candles)
+    assert result.errors == {}
+    assert result.coverage_windows == {("QUIET-USD", "ONE_MINUTE"): (60, 180)}
+
+
+@pytest.mark.asyncio
+async def test_fully_quiet_gap_uses_prior_context_to_build_exact_missing_bucket():
+    fetch = AsyncMock(return_value=[_rest_candle(60)])
+    service = BoundedCandleBackfill(fetch_candles=fetch, max_requests_per_run=1)
+
+    result = await service.backfill_requirements(
+        {("QUIET-USD", "ONE_MINUTE"): 700},
+        end=600,
+        gap_windows={("QUIET-USD", "ONE_MINUTE"): (120, 180)},
+    )
+
+    candles = result.completed[("QUIET-USD", "ONE_MINUTE")]
+    assert [candle.start for candle in candles] == [120]
+    assert candles[0].close == Decimal("100.5")
+    assert candles[0].volume == 0
+    assert candles[0]._synthetic is True
+    assert result.errors == {}
+    assert result.coverage_windows == {("QUIET-USD", "ONE_MINUTE"): (120, 180)}
+
+
+@pytest.mark.asyncio
+async def test_fully_quiet_native_target_cannot_prove_content_change_gap():
+    fetch = AsyncMock(return_value=[_rest_candle(0)])
+    service = BoundedCandleBackfill(fetch_candles=fetch, max_requests_per_run=1)
+    result = await service.backfill_requirements(
+        {("QUIET-USD", "FIVE_MINUTE"): 10},
+        end=900,
+        gap_windows={("QUIET-USD", "FIVE_MINUTE"): (300, 600)},
+    )
+    synthetic = result.completed[("QUIET-USD", "FIVE_MINUTE")]
+    original = ClosedCandle(
+        product_id="QUIET-USD",
+        timeframe="FIVE_MINUTE",
+        start=300,
+        open=Decimal("90"),
+        high=Decimal("91"),
+        low=Decimal("89"),
+        close=Decimal("90"),
+        volume=Decimal("1"),
+        trade_count=1,
+    )
+    store = CandleStore()
+    store.append(original)
+    store.mark_gap("QUIET-USD", "FIVE_MINUTE", bucket_start=300, require_change=True)
+
+    store.replace_history(
+        synthetic,
+        repaired_starts={candle.start for candle in synthetic},
+        repaired_window=result.coverage_windows[("QUIET-USD", "FIVE_MINUTE")],
+    )
+
+    assert synthetic[0]._synthetic is True
+    assert store.get_history("QUIET-USD", "FIVE_MINUTE") == (original,)
+    assert store.get_gap_bucket_window("QUIET-USD", "FIVE_MINUTE") == (300, 600)
 
 
 @pytest.mark.asyncio
