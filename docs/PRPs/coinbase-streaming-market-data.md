@@ -308,6 +308,8 @@ when work is partial or a decision changes.
   - [x] One-hour/count-bounded closed-bucket trade-ID retention suppresses delayed alternate-source replay
   - [x] Publish dedupe occupancy/evictions and fail acceptance/recovery preflight on any capacity eviction
   - [x] Close on a per-shard minimum source-publication watermark after every redundant envelope is ingested
+  - [x] Fence live REST history restoration to the per-product source-close watermark
+  - [x] Reconcile preloaded REST candles at source-safe 1m and higher-timeframe close boundaries
 - [ ] Phase 3 - Bounded REST parity service
   - [x] Sampling budget and publication-lag handling
   - [x] OHLCV tolerances, divergence quarantine, rolling metrics
@@ -2326,6 +2328,27 @@ The required v3.39.6 900-second read-only resource sample did pass every budget 
 0.076-second maximum API latency across 30/30 healthy fixed-cadence probes, and zero restart, leader-loss, or OOM
 events. Retain this as capacity evidence only; repeat or pair it with the eventual passing quantitative generation
 before setting `--resource-budget-reviewed`.
+
+**v3.39.7 tagged watermark finding (2026-07-20):** exact tag `v3.39.7` started on Lightsail at `15:36:57Z`
+with 265/265 products confirmed on both sources, zero reconnects, sequence gaps, parser failures, Coinbase rate-limit
+events, watchdogs, tracebacks, service restarts, or alerts. The source watermark eliminated the former immediate
+startup symptom: `late_after_close` stayed zero through the first drained boundary, and the first 39 published candles
+were all on time. By 319 seconds, however, periodic REST warming had advanced the builder's restored close fence while
+the source watermark was still draining; `late_after_close` then rose to 1,577 even though all 153 emitted closes were
+on time. This proves source-coordinated `close_ready` alone is insufficient because `apply_backfill` can independently
+publish the same logical bucket. v3.39.8 retains authoritative history warming but advances the builder's restored
+one-minute fence only through the product's current close-safe source watermark. A product remains pending before its
+first active-source envelope, and adding or reactivating a redundant source resets the product watermark for that
+shard until the source initializes. When REST history already contains the eventual non-synthetic stream-close
+bucket, the pipeline reuses that authoritative candle for close evaluation rather than overwriting it, throwing a
+published-candle conflict, or manufacturing another repair; same-bucket synthetic carry-forwards yield to real stream
+closes at both one-minute and rolled-up timeframes without proving or clearing repair state. Higher-timeframe due checks
+use the same source watermark, and an existing authoritative rollup is delivered once when its close boundary arrives.
+Focused tests reproduce live backfill/source queue ordering, pending activation, partial safe-history restoration,
+authoritative reuse, synthetic replacement, rollup delivery, and requirement-removal cleanup. A read-only follow-up
+at 984 seconds still showed 265/265 redundant coverage, zero reconnects, sequence gaps, parse failures, REST
+budget rate-limit events, or alerts, while `late_after_close` had reached 3,557, corroborating that the unfenced
+backfill race continued after the first sample. The v3.39.7 generation is invalid and grants no Phase 3 or canary credit.
 
 ---
 
