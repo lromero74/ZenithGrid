@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.39.0] - 2026-07-19
+
+### Added
+- **Coinbase streaming now keeps two independent market-trade feeds per logical shard.** A single WebSocket EOF or sequence failure can continue on its confirmed alternate without quarantining candles or consuming REST repair capacity; only loss of the last clean source enters fail-closed repair. Primary feeds retain ticker/status traffic, secondary feeds carry only trades and heartbeats, subscription changes reach both, and bounded recovery exercises close both sources.
+
+### Changed
+- **Stream promotion now requires full source redundancy and bounded replay protection.** Health publishes logical and redundant subscription coverage separately, Phase 3 acceptance and recovery preflight require 100% redundant confirmation, and delayed alternate-source replay remains deduplicated for ten minutes after candle close under a 250,000-ID hard ceiling. Capacity eviction is visible and blocks acceptance; last-source sequence loss drops partial buckets exactly like EOF, and reconnect proof waits for both feeds. Coinbase REST ceilings, multi-bot subscriptions, account-scoped execution, and strategy conditions are unchanged.
+
 ## [v3.38.29] - 2026-07-18
 
 ### Fixed

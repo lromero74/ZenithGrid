@@ -1657,8 +1657,11 @@
     "classes": {
       "OneMinuteCandleBuilder": [
         "__init__",
+        "_enforce_closed_dedup_capacity",
+        "_expire_closed_dedup",
         "_remember_trade_id",
         "close_ready",
+        "dedup_telemetry",
         "drain_repair_events",
         "ingest_trade",
         "quarantine_open",
@@ -1937,7 +1940,11 @@
       "StreamHealthTracker": [
         "__init__",
         "_record_sequence",
+        "_refresh_shard_state",
+        "_source_state",
+        "products_without_confirmation",
         "publish",
+        "record_candle_builder",
         "record_connected",
         "record_disconnected",
         "record_execution",
@@ -2105,6 +2112,14 @@
       "recovery_exercise_telemetry_rejection_reason",
       "remove_recovery_exercise_authority",
       "write_recovery_exercise_authority"
+    ]
+  },
+  "backend/app/market_stream/repair_coordination.py": {
+    "classes": {},
+    "functions": [
+      "log_repair_result",
+      "publish_parity_forever",
+      "update_repair_backoff"
     ]
   },
   "backend/app/market_stream/requirements.py": {
@@ -2306,6 +2321,13 @@
       "shadow_work_journal_key"
     ]
   },
+  "backend/app/market_stream/source_subscriptions.py": {
+    "classes": {},
+    "functions": [
+      "apply_source_subscription_deltas",
+      "begin_uncovered_observation"
+    ]
+  },
   "backend/app/market_stream/stream_base_order_handler.py": {
     "classes": {
       "StreamBaseOrderHandler": [
@@ -2343,10 +2365,8 @@
         "_capture_shadow_closes",
         "_handle_recovery_exercise_message",
         "_listen_for_subscription_invalidations",
-        "_log_repair_result",
         "_observe_task",
         "_publish_health",
-        "_publish_parity",
         "_publish_pending_recovery_exercise_completion",
         "_publish_recovery_exercise_result",
         "_rebalance_rest_budget",
@@ -2364,7 +2384,6 @@
         "_run_subscription_invalidation_listener",
         "_stop_execution_components",
         "_subscribe_missing_products",
-        "_update_repair_backoff",
         "queue_product_statuses",
         "reconcile_product_statuses",
         "reconcile_subscriptions",

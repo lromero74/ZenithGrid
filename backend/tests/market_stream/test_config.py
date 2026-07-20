@@ -12,6 +12,7 @@ def test_stream_config_is_disabled_and_shadow_only_by_default():
     assert config.shadow_mode is True
     assert config.shadow_evaluation_enabled is False
     assert config.execution_enabled is False
+    assert config.market_trade_sources == 2
     assert config.allowed_lateness_seconds == 1
     assert config.repair_interval_seconds == 60
     assert config.subscription_reconcile_seconds == 60
@@ -61,6 +62,7 @@ def test_stream_config_maps_all_application_settings():
         stream_shadow_evaluation_enabled=False,
         stream_execution_enabled=True,
         stream_connection_shards=4,
+        stream_market_trade_sources=2,
         stream_subscribe_chunk_size=25,
         stream_subscribe_delay_seconds=0.5,
         stream_allowed_lateness_seconds=3.5,
@@ -82,6 +84,7 @@ def test_stream_config_maps_all_application_settings():
         "shadow_evaluation_enabled": False,
         "execution_enabled": True,
         "connection_shards": 4,
+        "market_trade_sources": 2,
         "subscribe_chunk_size": 25,
         "subscribe_delay_seconds": 0.5,
         "allowed_lateness_seconds": 3.5,
@@ -103,6 +106,7 @@ def test_stream_config_rejects_unsafe_connection_limit_from_settings():
         stream_shadow_evaluation_enabled=False,
         stream_execution_enabled=False,
         stream_connection_shards=0,
+        stream_market_trade_sources=2,
         stream_subscribe_chunk_size=50,
         stream_subscribe_delay_seconds=0.25,
         stream_allowed_lateness_seconds=2,
@@ -118,3 +122,9 @@ def test_stream_config_rejects_unsafe_connection_limit_from_settings():
 
     with pytest.raises(ValidationError, match="connection_shards"):
         StreamMarketDataConfig.from_settings(settings)
+
+
+@pytest.mark.parametrize("source_count", [0, 3])
+def test_stream_config_rejects_unsafe_market_trade_source_count(source_count):
+    with pytest.raises(ValidationError, match="market_trade_sources"):
+        StreamMarketDataConfig(market_trade_sources=source_count)

@@ -249,6 +249,9 @@ def test_subscription_coverage_and_raw_bandwidth_are_visible_and_disconnect_safe
         "active_products": 0,
         "request_coverage_pct": 50.0,
         "coverage_pct": 0.0,
+        "market_trade_sources": 1,
+        "redundant_active_products": 0,
+        "redundant_coverage_pct": 0.0,
     }
     assert confirmed["subscription"] == {
         "intended_products": 2,
@@ -256,9 +259,68 @@ def test_subscription_coverage_and_raw_bandwidth_are_visible_and_disconnect_safe
         "active_products": 1,
         "request_coverage_pct": 50.0,
         "coverage_pct": 50.0,
+        "market_trade_sources": 1,
+        "redundant_active_products": 1,
+        "redundant_coverage_pct": 50.0,
     }
     assert confirmed["alerts"] == ["subscription_coverage_incomplete"]
     assert disconnected["subscription"]["active_products"] == 0
+
+
+def test_redundant_sources_preserve_logical_coverage_when_one_disconnects():
+    tracker = StreamHealthTracker(stale_after_seconds=10, shadow_mode=True, market_trade_sources=2)
+    tracker.register_products(["BTC-USD"])
+    acknowledgement = parse_coinbase_message((FIXTURE_DIR / "subscriptions.json").read_text())
+    for source_id in (0, 1):
+        tracker.record_connected(shard_id=0, product_count=1, source_id=source_id)
+        tracker.record_subscription_requested(shard_id=0, product_ids=("BTC-USD",), source_id=source_id)
+        tracker.record_message(acknowledgement, received_at=BASE_TIME, shard_id=0, source_id=source_id)
+
+    redundant = tracker.snapshot(now=BASE_TIME)
+    lost_products = tracker.record_disconnected(shard_id=0, source_id=0)
+    degraded = tracker.snapshot(now=BASE_TIME)
+
+    assert redundant["subscription"]["coverage_pct"] == 100.0
+    assert redundant["subscription"]["redundant_coverage_pct"] == 100.0
+    assert lost_products == ()
+    assert degraded["subscription"]["coverage_pct"] == 100.0
+    assert degraded["subscription"]["redundant_coverage_pct"] == 0.0
+    assert degraded["shards"]["0"]["connected"] is True
+    assert degraded["shards"]["0"]["sources"]["0"]["connected"] is False
+    assert degraded["shards"]["0"]["sources"]["1"]["connected"] is True
+
+
+def test_last_confirmed_source_disconnect_reports_only_newly_uncovered_products():
+    tracker = StreamHealthTracker(stale_after_seconds=10, shadow_mode=True, market_trade_sources=2)
+    tracker.register_products(["BTC-USD"])
+    acknowledgement = parse_coinbase_message((FIXTURE_DIR / "subscriptions.json").read_text())
+    for source_id in (0, 1):
+        tracker.record_connected(shard_id=0, product_count=1, source_id=source_id)
+        tracker.record_subscription_requested(shard_id=0, product_ids=("BTC-USD",), source_id=source_id)
+        tracker.record_message(acknowledgement, received_at=BASE_TIME, shard_id=0, source_id=source_id)
+
+    assert tracker.record_disconnected(shard_id=0, source_id=0) == ()
+    assert tracker.record_disconnected(shard_id=0, source_id=1) == ("BTC-USD",)
+    assert tracker.products_without_confirmation(("BTC-USD",)) == ("BTC-USD",)
+
+
+def test_sequence_state_is_independent_per_physical_source():
+    tracker = StreamHealthTracker(stale_after_seconds=10, shadow_mode=True, market_trade_sources=2)
+    tracker.register_products(["BTC-USD"])
+    first = parse_coinbase_message((FIXTURE_DIR / "market_trades_snapshot.json").read_text())
+    gap_payload = json.loads((FIXTURE_DIR / "market_trades_update_multiple.json").read_text())
+    gap_payload["sequence_num"] = 103
+    gap = parse_coinbase_message(json.dumps(gap_payload))
+    for source_id in (0, 1):
+        tracker.record_connected(shard_id=0, product_count=1, source_id=source_id)
+        tracker.record_subscription_requested(shard_id=0, product_ids=("BTC-USD",), source_id=source_id)
+        tracker.record_message(first, received_at=BASE_TIME, shard_id=0, source_id=source_id)
+
+    affected = tracker.record_message(gap, received_at=BASE_TIME, shard_id=0, source_id=0)
+
+    assert affected == ("BTC-USD",)
+    assert tracker.products_without_confirmation(affected) == ()
+    assert tracker.snapshot(now=BASE_TIME)["subscription"]["coverage_pct"] == 100.0
 
 
 def test_incremental_subscription_preserves_existing_confirmation_and_updates_coverage():
@@ -276,7 +338,7 @@ def test_incremental_subscription_preserves_existing_confirmation_and_updates_co
     assert snapshot["shards"]["0"]["product_count"] == 2
     assert snapshot["subscription"]["requested_products"] == 2
     assert snapshot["subscription"]["active_products"] == 1
-    assert "BTC-USD" in tracker._confirmed_products[0]
+    assert "BTC-USD" in tracker._confirmed_products[(0, 0)]
 
 
 def test_retain_products_removes_stale_transport_and_health_membership():
@@ -300,6 +362,24 @@ def test_health_rejects_negative_raw_message_size():
 
     with pytest.raises(ValueError, match="byte count"):
         tracker.record_raw_message(-1)
+
+
+def test_candle_builder_dedup_capacity_telemetry_is_published_and_validated():
+    tracker = StreamHealthTracker(stale_after_seconds=10, shadow_mode=True)
+    telemetry = {
+        "duplicate_trades": 25,
+        "late_after_close": 2,
+        "closed_dedup_trade_ids": 100,
+        "max_closed_dedup_trade_ids": 250_000,
+        "closed_dedup_capacity_evictions": 1,
+    }
+
+    tracker.record_candle_builder(telemetry)
+
+    assert tracker.snapshot(now=BASE_TIME)["candle_builder"] == telemetry
+    assert "stream_dedup_capacity_exhausted" in tracker.snapshot(now=BASE_TIME)["alerts"]
+    with pytest.raises(ValueError, match="candle builder"):
+        tracker.record_candle_builder({**telemetry, "closed_dedup_trade_ids": -1})
 
 
 def test_forward_sequence_gap_is_reported_and_out_of_order_does_not_move_high_water_mark():

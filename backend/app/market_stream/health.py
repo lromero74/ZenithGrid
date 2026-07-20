@@ -1,6 +1,7 @@
 """In-process health accounting and bounded Redis publication for market streams."""
 
 import json
+from collections.abc import Iterable
 from datetime import datetime, timezone
 from typing import Any
 
@@ -32,9 +33,13 @@ class StreamHealthTracker:
         shadow_mode: bool,
         shadow_evaluation_enabled: bool = False,
         execution_enabled: bool = False,
+        market_trade_sources: int = 1,
     ) -> None:
+        if market_trade_sources <= 0:
+            raise ValueError("market_trade_sources must be positive")
         self.stale_after_seconds = stale_after_seconds
         self.shadow_mode = shadow_mode
+        self.market_trade_sources = market_trade_sources
         self.messages_received = 0
         self.unknown_messages = 0
         self.parse_failures = 0
@@ -47,9 +52,9 @@ class StreamHealthTracker:
         self.registered_products: set[str] = set()
         self.product_last_event_at: dict[str, datetime] = {}
         self.shards: dict[int, dict[str, Any]] = {}
-        self._requested_products: dict[int, set[str]] = {}
-        self._confirmed_products: dict[int, set[str]] = {}
-        self._last_sequence: dict[int, int] = {}
+        self._requested_products: dict[tuple[int, int], set[str]] = {}
+        self._confirmed_products: dict[tuple[int, int], set[str]] = {}
+        self._last_sequence: dict[tuple[int, int], int] = {}
         self._shadow_evaluation: dict[str, Any] = {
             "enabled": shadow_evaluation_enabled,
             "available": not shadow_evaluation_enabled,
@@ -59,6 +64,22 @@ class StreamHealthTracker:
             "available": not execution_enabled,
         }
         self._rest_budget: dict[str, Any] | None = None
+        self._candle_builder: dict[str, int] = {}
+
+    def record_candle_builder(self, telemetry: dict[str, int]) -> None:
+        required = {
+            "duplicate_trades", "late_after_close", "closed_dedup_trade_ids",
+            "max_closed_dedup_trade_ids", "closed_dedup_capacity_evictions",
+        }
+        if (
+            not isinstance(telemetry, dict)
+            or set(telemetry) != required
+            or any(not isinstance(value, int) or isinstance(value, bool) or value < 0 for value in telemetry.values())
+            or telemetry["max_closed_dedup_trade_ids"] <= 0
+            or telemetry["closed_dedup_trade_ids"] > telemetry["max_closed_dedup_trade_ids"]
+        ):
+            raise ValueError("candle builder telemetry is invalid")
+        self._candle_builder = dict(telemetry)
 
     def record_rest_budget(self, telemetry: dict[str, Any]) -> None:
         required = {
@@ -194,6 +215,7 @@ class StreamHealthTracker:
         *,
         received_at: datetime,
         shard_id: int | None = None,
+        source_id: int = 0,
     ) -> tuple[str, ...]:
         self.messages_received += 1
         self.last_message_at = received_at
@@ -207,14 +229,16 @@ class StreamHealthTracker:
         }
         for product_id in product_ids:
             self.product_last_event_at[product_id] = received_at
-        sequence_gaps = self._record_sequence(message, shard_id=shard_id)
-        if shard_id is not None and message.channel == "market_trades":
-            requested = self._requested_products.get(shard_id, set())
-            self._confirmed_products.setdefault(shard_id, set()).update(product_ids & requested)
+        sequence_gaps = self._record_sequence(message, shard_id=shard_id, source_id=source_id)
+        if shard_id is not None and message.channel == "market_trades" and not sequence_gaps:
+            source_key = (shard_id, source_id)
+            requested = self._requested_products.get(source_key, set())
+            self._confirmed_products.setdefault(source_key, set()).update(product_ids & requested)
         if shard_id is not None and message.channel == "subscriptions":
-            requested = self._requested_products.get(shard_id, set())
+            source_key = (shard_id, source_id)
+            requested = self._requested_products.get(source_key, set())
             acknowledged = set(dict(message.subscriptions).get("market_trades", ()))
-            self._confirmed_products.setdefault(shard_id, set()).update(acknowledged & requested)
+            self._confirmed_products.setdefault(source_key, set()).update(acknowledged & requested)
         return sequence_gaps
 
     def record_raw_message(self, byte_count: int) -> None:
@@ -225,76 +249,125 @@ class StreamHealthTracker:
     def record_parse_failure(self) -> None:
         self.parse_failures += 1
 
-    def record_connected(self, shard_id: int, product_count: int) -> None:
-        state = self.shards.setdefault(shard_id, {"reconnects": 0, "sequence_gaps": 0})
-        state.update({"connected": True, "product_count": product_count})
+    def record_connected(self, shard_id: int, product_count: int, *, source_id: int = 0) -> None:
+        source = self._source_state(shard_id, source_id)
+        source.update({"connected": True, "product_count": product_count})
+        self._refresh_shard_state(shard_id)
 
-    def record_disconnected(self, shard_id: int) -> None:
-        state = self.shards.setdefault(shard_id, {"reconnects": 0})
-        state["connected"] = False
-        self._requested_products.pop(shard_id, None)
-        self._confirmed_products.pop(shard_id, None)
-        self._last_sequence.pop(shard_id, None)
+    def record_disconnected(self, shard_id: int, *, source_id: int = 0) -> tuple[str, ...]:
+        source_key = (shard_id, source_id)
+        previously_confirmed = set(self._confirmed_products.get(source_key, set()))
+        source = self._source_state(shard_id, source_id)
+        source["connected"] = False
+        self._requested_products.pop(source_key, None)
+        self._confirmed_products.pop(source_key, None)
+        self._last_sequence.pop(source_key, None)
+        self._refresh_shard_state(shard_id)
+        return self.products_without_confirmation(previously_confirmed)
 
-    def record_subscription_requested(self, shard_id: int, product_ids: tuple[str, ...]) -> None:
-        state = self.shards.get(shard_id)
+    def record_subscription_requested(
+        self,
+        shard_id: int,
+        product_ids: tuple[str, ...],
+        *,
+        source_id: int = 0,
+    ) -> None:
+        source = self._source_state(shard_id, source_id)
         products = set(product_ids)
-        if state is None or state.get("connected") is not True:
+        if source.get("connected") is not True:
             raise ValueError("stream shard must be connected before subscription is recorded")
         if not products or products - self.registered_products:
             raise ValueError("stream subscription products must be registered")
-        if len(products) != state.get("product_count"):
+        if len(products) != source.get("product_count"):
             raise ValueError("stream subscription coverage does not match the shard plan")
-        self._requested_products[shard_id] = products
-        self._confirmed_products[shard_id] = set()
+        source_key = (shard_id, source_id)
+        self._requested_products[source_key] = products
+        self._confirmed_products[source_key] = set()
 
-    def record_subscription_added(self, shard_id: int, product_ids: tuple[str, ...]) -> None:
-        state = self.shards.get(shard_id)
+    def record_subscription_added(
+        self,
+        shard_id: int,
+        product_ids: tuple[str, ...],
+        *,
+        source_id: int = 0,
+    ) -> None:
+        source = self._source_state(shard_id, source_id)
         products = set(product_ids)
-        if state is None or state.get("connected") is not True:
+        if source.get("connected") is not True:
             raise ValueError("stream shard must be connected before adding subscriptions")
         if not products or products - self.registered_products:
             raise ValueError("added stream subscription products must be registered")
-        requested = self._requested_products.setdefault(shard_id, set())
+        source_key = (shard_id, source_id)
+        requested = self._requested_products.setdefault(source_key, set())
         requested.update(products)
-        self._confirmed_products.setdefault(shard_id, set())
-        state["product_count"] = len(requested)
+        self._confirmed_products.setdefault(source_key, set())
+        source["product_count"] = len(requested)
+        self._refresh_shard_state(shard_id)
 
-    def record_subscription_removed(self, shard_id: int, product_ids: tuple[str, ...]) -> None:
+    def record_subscription_removed(
+        self,
+        shard_id: int,
+        product_ids: tuple[str, ...],
+        *,
+        source_id: int = 0,
+    ) -> None:
         removed = set(product_ids)
-        requested = self._requested_products.setdefault(shard_id, set())
+        source_key = (shard_id, source_id)
+        requested = self._requested_products.setdefault(source_key, set())
         requested.difference_update(removed)
-        self._confirmed_products.setdefault(shard_id, set()).difference_update(removed)
-        state = self.shards.get(shard_id)
-        if state is not None:
-            state["product_count"] = len(requested)
+        self._confirmed_products.setdefault(source_key, set()).difference_update(removed)
+        self._source_state(shard_id, source_id)["product_count"] = len(requested)
+        self._refresh_shard_state(shard_id)
 
-    def record_reconnect(self, shard_id: int) -> None:
+    def record_reconnect(self, shard_id: int, *, source_id: int = 0) -> None:
         self.reconnects += 1
-        state = self.shards.setdefault(
-            shard_id,
+        source = self._source_state(shard_id, source_id)
+        source["reconnects"] += 1
+        self._refresh_shard_state(shard_id)
+
+    def products_without_confirmation(self, product_ids: Iterable[str]) -> tuple[str, ...]:
+        confirmed = set().union(*self._confirmed_products.values()) if self._confirmed_products else set()
+        return tuple(sorted(set(product_ids) - confirmed))
+
+    def _source_state(self, shard_id: int, source_id: int) -> dict[str, Any]:
+        shard = self.shards.setdefault(shard_id, {"sources": {}})
+        return shard["sources"].setdefault(
+            str(source_id),
             {"connected": False, "product_count": 0, "reconnects": 0, "sequence_gaps": 0},
         )
-        state["reconnects"] += 1
+
+    def _refresh_shard_state(self, shard_id: int) -> None:
+        shard = self.shards[shard_id]
+        sources = tuple(shard["sources"].values())
+        shard.update({
+            "connected": any(source["connected"] for source in sources),
+            "product_count": max((source["product_count"] for source in sources), default=0),
+            "reconnects": sum(source["reconnects"] for source in sources),
+            "sequence_gaps": sum(source["sequence_gaps"] for source in sources),
+        })
 
     def _record_sequence(
         self,
         message: ParsedProtocolMessage,
         *,
         shard_id: int | None,
+        source_id: int,
     ) -> tuple[str, ...]:
         if shard_id is None or message.sequence_num is None:
             return ()
-        previous = self._last_sequence.get(shard_id)
+        source_key = (shard_id, source_id)
+        previous = self._last_sequence.get(source_key)
         if previous is not None and message.sequence_num <= previous:
             self.out_of_order_messages += 1
             return ()
         gaps = ()
         if previous is not None and message.sequence_num > previous + 1:
             self.sequence_gaps += 1
-            self.shards[shard_id]["sequence_gaps"] += 1
-            gaps = tuple(sorted(self._requested_products.get(shard_id, set())))
-        self._last_sequence[shard_id] = message.sequence_num
+            self._source_state(shard_id, source_id)["sequence_gaps"] += 1
+            self._refresh_shard_state(shard_id)
+            gaps = tuple(sorted(self._requested_products.get(source_key, set())))
+            self._confirmed_products.setdefault(source_key, set()).difference_update(gaps)
+        self._last_sequence[source_key] = message.sequence_num
         return gaps
 
     def snapshot(self, *, now: datetime | None = None) -> dict[str, Any]:
@@ -312,14 +385,28 @@ class StreamHealthTracker:
             }
         requested_products = set().union(*self._requested_products.values()) if self._requested_products else set()
         active_products = set().union(*self._confirmed_products.values()) if self._confirmed_products else set()
+        confirmation_counts = {
+            product_id: sum(product_id in confirmed for confirmed in self._confirmed_products.values())
+            for product_id in self.registered_products
+        }
+        redundant_products = {
+            product_id for product_id, count in confirmation_counts.items()
+            if count >= self.market_trade_sources
+        }
         intended_count = len(self.registered_products)
         requested_count = len(requested_products & self.registered_products)
         active_count = len(active_products & self.registered_products)
         request_coverage_pct = round((requested_count / intended_count) * 100, 6) if intended_count else None
         coverage_pct = round((active_count / intended_count) * 100, 6) if intended_count else None
+        redundant_count = len(redundant_products)
+        redundant_coverage_pct = round((redundant_count / intended_count) * 100, 6) if intended_count else None
         alerts = []
         if intended_count and active_count != intended_count:
             alerts.append("subscription_coverage_incomplete")
+        if self.market_trade_sources > 1 and intended_count and redundant_count != intended_count:
+            alerts.append("subscription_redundancy_incomplete")
+        if self._candle_builder.get("closed_dedup_capacity_evictions", 0) > 0:
+            alerts.append("stream_dedup_capacity_exhausted")
         if (
             self._shadow_evaluation.get("route_usage_pct", 0) >= 80
             or self._shadow_evaluation.get("pending_usage_pct", 0) >= 80
@@ -366,7 +453,11 @@ class StreamHealthTracker:
                 "active_products": active_count,
                 "request_coverage_pct": request_coverage_pct,
                 "coverage_pct": coverage_pct,
+                "market_trade_sources": self.market_trade_sources,
+                "redundant_active_products": redundant_count,
+                "redundant_coverage_pct": redundant_coverage_pct,
             },
+            "candle_builder": dict(self._candle_builder),
             "shadow_evaluation": dict(self._shadow_evaluation),
             "execution": dict(self._execution),
             "rest_budget": dict(self._rest_budget) if self._rest_budget is not None else None,
