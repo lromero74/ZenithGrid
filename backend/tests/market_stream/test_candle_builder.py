@@ -65,6 +65,68 @@ def test_duplicate_trade_is_suppressed_after_global_dedup_ring_eviction():
     assert builder.duplicate_count == 1
 
 
+def test_closed_bucket_duplicate_is_suppressed_after_ring_eviction_within_replay_retention():
+    builder = OneMinuteCandleBuilder(
+        allowed_lateness_seconds=2,
+        dedup_window_size=2,
+        closed_dedup_retention_seconds=600,
+    )
+    original = _trade("original", 1, "100")
+    builder.ingest_trade(original, received_at=BASE_TIME + timedelta(seconds=1))
+    builder.close_ready(now=BASE_TIME + timedelta(seconds=62))
+    builder.ingest_trade(_trade("new-one", 61, "101"), received_at=BASE_TIME + timedelta(seconds=61))
+    builder.ingest_trade(_trade("new-two", 62, "102"), received_at=BASE_TIME + timedelta(seconds=62))
+
+    replay = builder.ingest_trade(original, received_at=BASE_TIME + timedelta(seconds=120))
+
+    assert replay.duplicate is True
+    assert replay.late_after_close is False
+    assert builder.drain_repair_events() == ()
+
+
+def test_closed_bucket_duplicate_past_replay_retention_fails_closed_as_late():
+    builder = OneMinuteCandleBuilder(
+        allowed_lateness_seconds=2,
+        dedup_window_size=1,
+        closed_dedup_retention_seconds=60,
+    )
+    original = _trade("original", 1, "100")
+    builder.ingest_trade(original, received_at=BASE_TIME + timedelta(seconds=1))
+    builder.close_ready(now=BASE_TIME + timedelta(seconds=62))
+    builder.ingest_trade(_trade("evict", 61, "101"), received_at=BASE_TIME + timedelta(seconds=61))
+
+    replay = builder.ingest_trade(original, received_at=BASE_TIME + timedelta(seconds=123))
+
+    assert replay.duplicate is False
+    assert replay.late_after_close is True
+    assert builder.drain_repair_events()[0].reason == "late_after_close"
+
+
+def test_closed_bucket_dedup_capacity_evicts_oldest_bucket_and_fails_closed():
+    builder = OneMinuteCandleBuilder(
+        allowed_lateness_seconds=2,
+        dedup_window_size=1,
+        closed_dedup_retention_seconds=600,
+        max_closed_dedup_trade_ids=2,
+    )
+    original = _trade("original", 1, "100")
+    builder.ingest_trade(original, received_at=BASE_TIME + timedelta(seconds=1))
+    builder.ingest_trade(_trade("first-peer", 2, "101"), received_at=BASE_TIME + timedelta(seconds=2))
+    builder.close_ready(now=BASE_TIME + timedelta(seconds=62))
+    builder.ingest_trade(_trade("second-one", 61, "102"), received_at=BASE_TIME + timedelta(seconds=61))
+    builder.ingest_trade(_trade("second-two", 62, "103"), received_at=BASE_TIME + timedelta(seconds=62))
+    builder.close_ready(now=BASE_TIME + timedelta(seconds=122))
+
+    replay = builder.ingest_trade(original, received_at=BASE_TIME + timedelta(seconds=123))
+    telemetry = builder.dedup_telemetry()
+
+    assert replay.late_after_close is True
+    assert telemetry["closed_dedup_trade_ids"] == 2
+    assert telemetry["max_closed_dedup_trade_ids"] == 2
+    assert telemetry["closed_dedup_capacity_evictions"] == 1
+    assert builder.drain_repair_events()[0].reason == "late_after_close"
+
+
 def test_bucket_does_not_close_before_allowed_lateness_boundary():
     builder = OneMinuteCandleBuilder(allowed_lateness_seconds=2)
     builder.ingest_trade(_trade("one", 1, "100"), received_at=BASE_TIME + timedelta(seconds=1))

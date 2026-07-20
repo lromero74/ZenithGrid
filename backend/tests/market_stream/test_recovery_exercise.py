@@ -68,7 +68,8 @@ def test_safe_recovery_exercise_time_avoids_late_three_and_five_minute_boundarie
 
 def test_recovery_exercise_telemetry_preflight_is_fail_closed():
     health = {
-        "subscription": {"coverage_pct": 100.0},
+        "subscription": {"coverage_pct": 100.0, "redundant_coverage_pct": 100.0},
+        "candle_builder": {"closed_dedup_capacity_evictions": 0},
         "shards": {"0": {"connected": True}},
     }
     acceptance = {
@@ -88,6 +89,16 @@ def test_recovery_exercise_telemetry_preflight_is_fail_closed():
     health["subscription"]["coverage_pct"] = 99.0
     assert recovery_exercise_telemetry_rejection_reason(health, acceptance, 0) == "subscription_coverage_incomplete"
     health["subscription"]["coverage_pct"] = 100.0
+    health["subscription"]["redundant_coverage_pct"] = 99.0
+    assert recovery_exercise_telemetry_rejection_reason(
+        health, acceptance, 0,
+    ) == "subscription_redundancy_incomplete"
+    health["subscription"]["redundant_coverage_pct"] = 100.0
+    health["candle_builder"]["closed_dedup_capacity_evictions"] = 1
+    assert recovery_exercise_telemetry_rejection_reason(
+        health, acceptance, 0,
+    ) == "dedup_capacity_exhausted"
+    health["candle_builder"]["closed_dedup_capacity_evictions"] = 0
     health["shards"]["0"]["connected"] = False
     assert recovery_exercise_telemetry_rejection_reason(health, acceptance, 0) == "shard_not_connected"
 

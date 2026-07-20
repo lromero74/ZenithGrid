@@ -153,6 +153,11 @@ def recovery_exercise_telemetry_rejection_reason(
         return "repair_sla_breached"
     if health.get("subscription", {}).get("coverage_pct") != 100.0:
         return "subscription_coverage_incomplete"
+    if health.get("subscription", {}).get("redundant_coverage_pct") != 100.0:
+        return "subscription_redundancy_incomplete"
+    dedup_evictions = health.get("candle_builder", {}).get("closed_dedup_capacity_evictions")
+    if not isinstance(dedup_evictions, int) or isinstance(dedup_evictions, bool) or dedup_evictions != 0:
+        return "dedup_capacity_exhausted"
     shards = health.get("shards", {})
     shard = shards.get(str(shard_id), shards.get(shard_id, {})) if isinstance(shards, dict) else {}
     if not isinstance(shard, dict) or shard.get("connected") is not True:

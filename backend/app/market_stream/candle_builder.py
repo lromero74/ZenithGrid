@@ -1,5 +1,6 @@
 """Deterministic one-minute candles built from Coinbase trade events."""
 
+import heapq
 from collections import defaultdict, deque
 from collections.abc import Iterable
 from dataclasses import dataclass, field
@@ -65,16 +66,24 @@ class OneMinuteCandleBuilder:
         *,
         allowed_lateness_seconds: float,
         dedup_window_size: int = 10_000,
+        closed_dedup_retention_seconds: float = 600,
+        max_closed_dedup_trade_ids: int = 250_000,
         max_future_skew_seconds: float = 5,
     ) -> None:
         if allowed_lateness_seconds < 0:
             raise ValueError("allowed_lateness_seconds cannot be negative")
         if dedup_window_size <= 0:
             raise ValueError("dedup_window_size must be positive")
+        if closed_dedup_retention_seconds <= 0:
+            raise ValueError("closed_dedup_retention_seconds must be positive")
+        if max_closed_dedup_trade_ids <= 0:
+            raise ValueError("max_closed_dedup_trade_ids must be positive")
         if max_future_skew_seconds < 0:
             raise ValueError("max_future_skew_seconds cannot be negative")
         self.allowed_lateness_seconds = allowed_lateness_seconds
         self.dedup_window_size = dedup_window_size
+        self.closed_dedup_retention_seconds = closed_dedup_retention_seconds
+        self.max_closed_dedup_trade_ids = max_closed_dedup_trade_ids
         self.max_future_skew_seconds = max_future_skew_seconds
         self.duplicate_count = 0
         self.late_after_close_count = 0
@@ -82,6 +91,10 @@ class OneMinuteCandleBuilder:
         self._recent_ids: dict[str, set[str]] = defaultdict(set)
         self._recent_order: dict[str, deque[str]] = defaultdict(deque)
         self._last_closed_start: dict[str, int] = {}
+        self._closed_bucket_ids: dict[tuple[str, int], tuple[float, set[str]]] = {}
+        self._closed_bucket_expiry: list[tuple[float, tuple[str, int]]] = []
+        self._closed_dedup_trade_id_count = 0
+        self.closed_dedup_capacity_evictions = 0
         self._repair_events: deque[CandleRepairEvent] = deque(maxlen=dedup_window_size)
 
     def ingest_trade(self, trade: TradeEvent, *, received_at: datetime) -> TradeIngestResult:
@@ -90,8 +103,11 @@ class OneMinuteCandleBuilder:
         bucket_start = int(trade.event_time.timestamp() // ONE_MINUTE_SECONDS) * ONE_MINUTE_SECONDS
         key = (trade.product_id, bucket_start)
         bucket = self._buckets.get(key)
+        self._expire_closed_dedup(received_at.timestamp())
         if trade.trade_id in self._recent_ids[trade.product_id] or (
             bucket is not None and trade.trade_id in bucket.trades
+        ) or (
+            key in self._closed_bucket_ids and trade.trade_id in self._closed_bucket_ids[key][1]
         ):
             self.duplicate_count += 1
             return TradeIngestResult(False, True, False, False, bucket_start)
@@ -152,6 +168,15 @@ class OneMinuteCandleBuilder:
                 bucket.start,
                 self._last_closed_start.get(bucket.product_id, -1),
             )
+            expires_at = (
+                bucket.start + ONE_MINUTE_SECONDS + self.allowed_lateness_seconds
+                + self.closed_dedup_retention_seconds
+            )
+            trade_ids = set(bucket.trades)
+            self._closed_bucket_ids[key] = (expires_at, trade_ids)
+            self._closed_dedup_trade_id_count += len(trade_ids)
+            heapq.heappush(self._closed_bucket_expiry, (expires_at, key))
+            self._enforce_closed_dedup_capacity()
         return tuple(closed)
 
     def drain_repair_events(self) -> tuple[CandleRepairEvent, ...]:
@@ -179,6 +204,14 @@ class OneMinuteCandleBuilder:
         for key in tuple(self._buckets):
             if key[0] in products:
                 del self._buckets[key]
+        for key in tuple(self._closed_bucket_ids):
+            if key[0] in products:
+                _expires_at, trade_ids = self._closed_bucket_ids.pop(key)
+                self._closed_dedup_trade_id_count -= len(trade_ids)
+        self._closed_bucket_expiry = [
+            item for item in self._closed_bucket_expiry if item[1][0] not in products
+        ]
+        heapq.heapify(self._closed_bucket_expiry)
         for product_id in products:
             self._recent_ids.pop(product_id, None)
             self._recent_order.pop(product_id, None)
@@ -195,3 +228,30 @@ class OneMinuteCandleBuilder:
         recent_order.append(trade_id)
         while len(recent_order) > self.dedup_window_size:
             recent_ids.discard(recent_order.popleft())
+
+    def _expire_closed_dedup(self, received_at_epoch: float) -> None:
+        while self._closed_bucket_expiry and received_at_epoch > self._closed_bucket_expiry[0][0]:
+            expires_at, key = heapq.heappop(self._closed_bucket_expiry)
+            current = self._closed_bucket_ids.get(key)
+            if current is not None and current[0] == expires_at:
+                del self._closed_bucket_ids[key]
+                self._closed_dedup_trade_id_count -= len(current[1])
+
+    def _enforce_closed_dedup_capacity(self) -> None:
+        while self._closed_dedup_trade_id_count > self.max_closed_dedup_trade_ids:
+            expires_at, key = heapq.heappop(self._closed_bucket_expiry)
+            current = self._closed_bucket_ids.get(key)
+            if current is None or current[0] != expires_at:
+                continue
+            del self._closed_bucket_ids[key]
+            self._closed_dedup_trade_id_count -= len(current[1])
+            self.closed_dedup_capacity_evictions += 1
+
+    def dedup_telemetry(self) -> dict[str, int]:
+        return {
+            "duplicate_trades": self.duplicate_count,
+            "late_after_close": self.late_after_close_count,
+            "closed_dedup_trade_ids": self._closed_dedup_trade_id_count,
+            "max_closed_dedup_trade_ids": self.max_closed_dedup_trade_ids,
+            "closed_dedup_capacity_evictions": self.closed_dedup_capacity_evictions,
+        }

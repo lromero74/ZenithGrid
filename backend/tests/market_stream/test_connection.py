@@ -65,6 +65,29 @@ def test_incremental_subscription_plan_omits_duplicate_heartbeat():
     assert all(message["channel"] != "heartbeats" for message in messages)
 
 
+def test_market_trade_only_subscription_plan_omits_primary_only_channels():
+    messages = build_subscription_messages(
+        ["ETH-USD", "BTC-USD"],
+        chunk_size=50,
+        channels=("market_trades",),
+    )
+
+    assert messages == (
+        {"type": "subscribe", "channel": "heartbeats"},
+        {
+            "type": "subscribe",
+            "channel": "market_trades",
+            "product_ids": ["BTC-USD", "ETH-USD"],
+        },
+    )
+
+
+@pytest.mark.parametrize("channels", [(), ("candles",), ("market_trades", "market_trades")])
+def test_subscription_plan_rejects_invalid_channel_sets(channels):
+    with pytest.raises(ValueError, match="channels"):
+        build_subscription_messages(["BTC-USD"], chunk_size=50, channels=channels)
+
+
 def test_eligible_products_exclude_disabled_offline_and_malformed_records():
     products = [
         {"product_id": "BTC-USD", "status": "online", "trading_disabled": False},
