@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.39.2] - 2026-07-19
+
+### Fixed
+- **Public Coinbase retries now reserve their own shared pacing slot.** Legacy monitor candles, tickers, stream repair, parity, and service lookups retain the existing five-request-per-second breadth budget, while every 429 or transport retry joins the tail of the same loop-agnostic queue instead of colliding with an already scheduled request.
+
 ## [v3.39.1] - 2026-07-19
 
 ### Fixed
