@@ -7,7 +7,7 @@ from unittest.mock import ANY, AsyncMock, MagicMock, call, patch
 
 import pytest
 
-from app.market_stream.acceptance import StreamAcceptanceTracker
+from app.market_stream.acceptance import ACCEPTANCE_REDIS_KEY, StreamAcceptanceTracker
 from app.market_stream.config import StreamMarketDataConfig
 from app.market_stream.gap_repair import BoundedCandleBackfill, RequirementBackfillResult
 from app.market_stream.invalidation import STREAM_SUBSCRIPTION_INVALIDATION_CHANNEL
@@ -1283,6 +1283,54 @@ async def test_health_loop_preserves_restart_recovery_challenge_through_warming(
     assert ready["restart_recovery_pending"] is True
     assert ready["restart_capture_next_bucket"] is True
     assert parity.snapshot(now=ready_at)["evidence_started_at"] == ready_at.isoformat()
+
+
+@pytest.mark.asyncio
+async def test_health_loop_publishes_late_discovered_restart_recovery_gap():
+    late_key = ("BTC-USD", "ONE_MINUTE")
+    warming_key = ("BTC-USD", "ONE_HOUR")
+    requirements = {late_key: 1, warming_key: 2}
+    started_at = datetime(2026, 7, 17, 12, 0, tzinfo=timezone.utc)
+    original = StreamAcceptanceTracker(continuity_gap_seconds=120)
+    original.configure_series(requirements, started_at=started_at)
+    original.observe(degraded_series=set(), now=started_at + timedelta(seconds=10))
+    redis = AsyncMock()
+    redis.get.return_value = json.dumps(original.snapshot(now=started_at + timedelta(seconds=10)))
+    acceptance = StreamAcceptanceTracker(repair_sla_seconds=300, continuity_gap_seconds=120)
+    await acceptance.restore_snapshot(redis, requirements, now=started_at + timedelta(seconds=15))
+    pipeline = MagicMock()
+    pipeline.get_acceptance_state = AsyncMock(side_effect=[
+        (set(), {warming_key}, (set(), False)),
+        ({late_key}, {warming_key}, ({late_key}, False)),
+    ])
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True),
+        redis=redis,
+        candle_pipeline=pipeline,
+        acceptance_tracker=acceptance,
+        sleep=AsyncMock(side_effect=asyncio.CancelledError),
+    )
+
+    with patch("app.market_stream.supervisor.datetime") as supervisor_datetime:
+        supervisor_datetime.now.return_value = started_at + timedelta(seconds=16)
+        with pytest.raises(asyncio.CancelledError):
+            await supervisor._publish_health()
+    supervisor._acceptance_ticks = 4
+    with patch("app.market_stream.supervisor.datetime") as supervisor_datetime:
+        supervisor_datetime.now.return_value = started_at + timedelta(seconds=17)
+        with pytest.raises(asyncio.CancelledError):
+            await supervisor._publish_health()
+
+    snapshot = acceptance.snapshot(now=started_at + timedelta(seconds=318))
+    published = json.loads(next(
+        call.args[1]
+        for call in reversed(redis.set.await_args_list)
+        if call.args[0] == ACCEPTANCE_REDIS_KEY
+    ))
+    assert snapshot["restart_gap_capture_pending"] is False
+    assert snapshot["restart_recovery_gaps"] == ["BTC-USD|ONE_MINUTE"]
+    assert snapshot["repair_sla_breach_count"] == 0
+    assert published["restart_recovery_gaps"] == ["BTC-USD|ONE_MINUTE"]
 
 
 @pytest.mark.asyncio
