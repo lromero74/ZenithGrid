@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.39.8] - 2026-07-20
+
+### Fixed
+- **Live REST history repair can no longer outrun a draining WebSocket source.** One-minute backfill advances the candle builder's published fence only through the latest close-safe per-product source watermark, including pending startup/reconnect sources. Existing non-synthetic REST candles are reused at their source-safe close; provisional synthetic candles yield to real stream trades at both one-minute and rolled-up timeframes, and already-stored higher-timeframe REST candles are delivered exactly once when their source boundary drains. This preserves ingestion, deduplication, and every strategy close without adding Coinbase requests or weakening repair, account, or execution fences.
+
 ## [v3.39.7] - 2026-07-20
 
 ### Fixed

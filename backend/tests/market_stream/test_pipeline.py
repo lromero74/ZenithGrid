@@ -1,7 +1,7 @@
 import asyncio
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
@@ -956,6 +956,309 @@ async def test_reactivated_source_resets_old_close_watermark_until_new_envelope_
 
 
 @pytest.mark.asyncio
+async def test_live_backfill_cannot_publish_ahead_of_source_watermark():
+    pipeline = StreamCandlePipeline(
+        redis=AsyncMock(), checkpoint_store=AsyncMock(), allowed_lateness_seconds=2,
+    )
+    requirement = {("BTC-USD", "ONE_MINUTE"): 1}
+    pipeline.configure_requirements(requirement)
+    await pipeline.set_close_source_active((0, 0), active=True)
+    await pipeline.set_close_source_active((0, 1), active=True)
+    for source_id in (0, 1):
+        await pipeline.process_trades(
+            (),
+            received_at=BASE_TIME + timedelta(seconds=123),
+            source_published_at=BASE_TIME + timedelta(seconds=61),
+            source_key=(0, source_id),
+            product_ids=("BTC-USD",),
+        )
+
+    await pipeline.apply_backfill(
+        {("BTC-USD", "ONE_MINUTE"): (_checkpoint(),)},
+        recorded_at=BASE_TIME + timedelta(seconds=120),
+        repair_fences={("BTC-USD", "ONE_MINUTE"): None},
+    )
+    queued = await pipeline.process_trades(
+        (_trade("queued-after-backfill", 59),),
+        received_at=BASE_TIME + timedelta(seconds=123.1),
+        source_published_at=BASE_TIME + timedelta(seconds=61.5),
+        source_key=(0, 0),
+        product_ids=("BTC-USD",),
+    )
+    await pipeline.process_trades(
+        (),
+        received_at=BASE_TIME + timedelta(seconds=124),
+        source_published_at=BASE_TIME + timedelta(seconds=63),
+        source_key=(0, 1),
+        product_ids=("BTC-USD",),
+    )
+    published = await pipeline.process_trades(
+        (),
+        received_at=BASE_TIME + timedelta(seconds=124.1),
+        source_published_at=BASE_TIME + timedelta(seconds=63),
+        source_key=(0, 0),
+        product_ids=("BTC-USD",),
+    )
+
+    assert queued == ()
+    assert tuple(candle for candle in published if candle.timeframe == "ONE_MINUTE") == (_checkpoint(),)
+    assert pipeline.get_gap_requirements() == {}
+
+
+@pytest.mark.asyncio
+async def test_backfill_treats_product_as_pending_before_first_active_source_envelope():
+    pipeline = StreamCandlePipeline(
+        redis=AsyncMock(), checkpoint_store=AsyncMock(), allowed_lateness_seconds=2,
+    )
+    requirement = {("BTC-USD", "ONE_MINUTE"): 1}
+    pipeline.configure_requirements(requirement)
+    await pipeline.set_close_source_active((0, 0), active=True)
+    await pipeline.set_close_source_active((0, 1), active=True)
+    await pipeline.apply_backfill(
+        {("BTC-USD", "ONE_MINUTE"): (_checkpoint(),)},
+        recorded_at=BASE_TIME + timedelta(seconds=120),
+        repair_fences={("BTC-USD", "ONE_MINUTE"): None},
+    )
+
+    await pipeline.process_trades(
+        (_trade("first-queued-envelope", 59),),
+        received_at=BASE_TIME + timedelta(seconds=123),
+        source_published_at=BASE_TIME + timedelta(seconds=61),
+        source_key=(0, 0),
+        product_ids=("BTC-USD",),
+    )
+
+    assert pipeline.builder.late_after_close_count == 0
+    assert pipeline.repair_event_count == 0
+    assert pipeline.get_gap_requirements() == {}
+
+
+@pytest.mark.asyncio
+async def test_real_stream_candle_replaces_same_bucket_synthetic_backfill():
+    pipeline = StreamCandlePipeline(
+        redis=AsyncMock(), checkpoint_store=AsyncMock(), allowed_lateness_seconds=2,
+    )
+    pipeline.configure_requirements({("BTC-USD", "ONE_MINUTE"): 1})
+    await pipeline.set_close_source_active((0, 0), active=True)
+    await pipeline.process_trades(
+        (),
+        received_at=BASE_TIME + timedelta(seconds=61),
+        source_published_at=BASE_TIME + timedelta(seconds=61),
+        source_key=(0, 0),
+        product_ids=("BTC-USD",),
+    )
+    synthetic = ClosedCandle(
+        product_id="BTC-USD", timeframe="ONE_MINUTE", start=int(BASE_TIME.timestamp()),
+        open=Decimal("99"), high=Decimal("99"), low=Decimal("99"), close=Decimal("99"),
+        volume=Decimal("0"), trade_count=0, _synthetic=True,
+    )
+    await pipeline.apply_backfill(
+        {("BTC-USD", "ONE_MINUTE"): (synthetic,)},
+        recorded_at=BASE_TIME + timedelta(seconds=61),
+        repair_fences={("BTC-USD", "ONE_MINUTE"): None},
+    )
+    pipeline.store.mark_gap(
+        "BTC-USD", "ONE_MINUTE", bucket_start=int(BASE_TIME.timestamp()), require_change=True,
+    )
+
+    await pipeline.process_trades(
+        (_trade("real", 59),),
+        received_at=BASE_TIME + timedelta(seconds=61.5),
+        source_published_at=BASE_TIME + timedelta(seconds=61.5),
+        source_key=(0, 0),
+        product_ids=("BTC-USD",),
+    )
+    published = await pipeline.process_trades(
+        (),
+        received_at=BASE_TIME + timedelta(seconds=63),
+        source_published_at=BASE_TIME + timedelta(seconds=63),
+        source_key=(0, 0),
+        product_ids=("BTC-USD",),
+    )
+
+    one_minute = tuple(candle for candle in published if candle.timeframe == "ONE_MINUTE")
+    assert len(one_minute) == 1
+    assert one_minute[0]._synthetic is False
+    assert one_minute[0].trade_count == 1
+    assert pipeline.store.get_history("BTC-USD", "ONE_MINUTE") == one_minute
+    assert pipeline.get_gap_requirements() == {("BTC-USD", "ONE_MINUTE"): 1}
+
+
+@pytest.mark.asyncio
+async def test_existing_authoritative_rollup_is_published_when_source_reaches_close_boundary():
+    pipeline = StreamCandlePipeline(
+        redis=AsyncMock(), checkpoint_store=AsyncMock(), allowed_lateness_seconds=2,
+    )
+    pipeline.configure_requirements({("BTC-USD", "THREE_MINUTE"): 1})
+    await pipeline.set_close_source_active((0, 0), active=True)
+    await pipeline.process_trades(
+        (_trade("queued-zero", 59),),
+        received_at=BASE_TIME + timedelta(seconds=183),
+        source_published_at=BASE_TIME + timedelta(seconds=61),
+        source_key=(0, 0),
+        product_ids=("BTC-USD",),
+    )
+    base_start = int(BASE_TIME.timestamp())
+    one_minute = tuple(
+        ClosedCandle(
+            product_id="BTC-USD", timeframe="ONE_MINUTE", start=base_start + offset,
+            open=Decimal("99"), high=Decimal("99"), low=Decimal("99"), close=Decimal("99"),
+            volume=Decimal("1"), trade_count=0,
+        )
+        for offset in (0, 60, 120)
+    )
+    three_minute = ClosedCandle(
+        product_id="BTC-USD", timeframe="THREE_MINUTE", start=base_start,
+        open=Decimal("99"), high=Decimal("99"), low=Decimal("99"), close=Decimal("99"),
+        volume=Decimal("3"), trade_count=0,
+    )
+    await pipeline.apply_backfill(
+        {
+            ("BTC-USD", "ONE_MINUTE"): one_minute,
+            ("BTC-USD", "THREE_MINUTE"): (three_minute,),
+        },
+        recorded_at=BASE_TIME + timedelta(seconds=183),
+        repair_fences={
+            ("BTC-USD", "ONE_MINUTE"): None,
+            ("BTC-USD", "THREE_MINUTE"): None,
+        },
+    )
+
+    published = []
+    for trade_id, trade_second, close_second in (("one", 119, 123), ("two", 179, 183)):
+        published.extend(await pipeline.process_trades(
+            (_trade(trade_id, trade_second),),
+            received_at=BASE_TIME + timedelta(seconds=184),
+            source_published_at=BASE_TIME + timedelta(seconds=close_second - 2),
+            source_key=(0, 0),
+            product_ids=("BTC-USD",),
+        ))
+        published.extend(await pipeline.process_trades(
+            (),
+            received_at=BASE_TIME + timedelta(seconds=184.1),
+            source_published_at=BASE_TIME + timedelta(seconds=close_second),
+            source_key=(0, 0),
+            product_ids=("BTC-USD",),
+        ))
+    duplicate_heartbeat = await pipeline.process_trades(
+        (),
+        received_at=BASE_TIME + timedelta(seconds=185),
+        source_published_at=BASE_TIME + timedelta(seconds=183),
+        source_key=(0, 0),
+        product_ids=("BTC-USD",),
+    )
+
+    assert tuple(candle for candle in published if candle.timeframe == "THREE_MINUTE") == (three_minute,)
+    assert tuple(candle for candle in duplicate_heartbeat if candle.timeframe == "THREE_MINUTE") == ()
+
+
+@pytest.mark.asyncio
+async def test_real_rollup_replaces_same_bucket_synthetic_backfill():
+    pipeline = StreamCandlePipeline(
+        redis=AsyncMock(), checkpoint_store=AsyncMock(), allowed_lateness_seconds=2,
+    )
+    pipeline.configure_requirements({("BTC-USD", "THREE_MINUTE"): 1})
+    await pipeline.set_close_source_active((0, 0), active=True)
+    synthetic = ClosedCandle(
+        product_id="BTC-USD", timeframe="THREE_MINUTE", start=int(BASE_TIME.timestamp()),
+        open=Decimal("99"), high=Decimal("99"), low=Decimal("99"), close=Decimal("99"),
+        volume=Decimal("0"), trade_count=0, _synthetic=True,
+    )
+    await pipeline.apply_backfill(
+        {("BTC-USD", "THREE_MINUTE"): (synthetic,)},
+        recorded_at=BASE_TIME + timedelta(seconds=183),
+        repair_fences={("BTC-USD", "THREE_MINUTE"): None},
+    )
+    pipeline.store.mark_gap(
+        "BTC-USD", "THREE_MINUTE", bucket_start=int(BASE_TIME.timestamp()), require_change=True,
+    )
+
+    published = []
+    for trade_id, trade_second, close_second in (("zero", 59, 63), ("one", 119, 123), ("two", 179, 183)):
+        await pipeline.process_trades(
+            (_trade(trade_id, trade_second),),
+            received_at=BASE_TIME + timedelta(seconds=184),
+            source_published_at=BASE_TIME + timedelta(seconds=close_second - 2),
+            source_key=(0, 0),
+            product_ids=("BTC-USD",),
+        )
+        published.extend(await pipeline.process_trades(
+            (),
+            received_at=BASE_TIME + timedelta(seconds=184.1),
+            source_published_at=BASE_TIME + timedelta(seconds=close_second),
+            source_key=(0, 0),
+            product_ids=("BTC-USD",),
+        ))
+
+    rollups = tuple(candle for candle in published if candle.timeframe == "THREE_MINUTE")
+    assert len(rollups) == 1
+    assert rollups[0]._synthetic is False
+    assert rollups[0].volume == Decimal("3")
+    assert rollups[0].trade_count == 3
+    assert pipeline.store.get_history("BTC-USD", "THREE_MINUTE") == rollups
+    assert pipeline.get_gap_requirements() == {("BTC-USD", "THREE_MINUTE"): 1}
+
+
+@pytest.mark.asyncio
+async def test_backfill_advances_builder_only_through_source_safe_candle():
+    pipeline = StreamCandlePipeline(
+        redis=AsyncMock(), checkpoint_store=AsyncMock(), allowed_lateness_seconds=2,
+    )
+    pipeline.configure_requirements({("BTC-USD", "ONE_MINUTE"): 2})
+    await pipeline.set_close_source_active((0, 0), active=True)
+    await pipeline.process_trades(
+        (),
+        received_at=BASE_TIME + timedelta(seconds=63),
+        source_published_at=BASE_TIME + timedelta(seconds=63),
+        source_key=(0, 0),
+        product_ids=("BTC-USD",),
+    )
+    first = _checkpoint()
+    second = ClosedCandle(
+        product_id="BTC-USD", timeframe="ONE_MINUTE", start=first.start + 60,
+        open=Decimal("101"), high=Decimal("101"), low=Decimal("101"), close=Decimal("101"),
+        volume=Decimal("1"), trade_count=1,
+    )
+    restore_closed = MagicMock(wraps=pipeline.builder.restore_closed)
+    pipeline.builder.restore_closed = restore_closed
+
+    await pipeline.apply_backfill(
+        {("BTC-USD", "ONE_MINUTE"): (first, second)},
+        recorded_at=BASE_TIME + timedelta(seconds=123),
+        repair_fences={("BTC-USD", "ONE_MINUTE"): None},
+    )
+
+    restore_closed.assert_called_once_with(first)
+
+
+@pytest.mark.asyncio
+async def test_activating_pending_source_invalidates_product_backfill_watermark():
+    pipeline = StreamCandlePipeline(
+        redis=AsyncMock(), checkpoint_store=AsyncMock(), allowed_lateness_seconds=2,
+    )
+    pipeline.configure_requirements({("BTC-USD", "ONE_MINUTE"): 1})
+    await pipeline.set_close_source_active((0, 0), active=True)
+    await pipeline.process_trades(
+        (),
+        received_at=BASE_TIME + timedelta(seconds=63),
+        source_published_at=BASE_TIME + timedelta(seconds=63),
+        source_key=(0, 0),
+        product_ids=("BTC-USD",),
+    )
+    await pipeline.set_close_source_active((0, 1), active=True)
+    restore_closed = MagicMock(wraps=pipeline.builder.restore_closed)
+    pipeline.builder.restore_closed = restore_closed
+
+    await pipeline.apply_backfill(
+        {("BTC-USD", "ONE_MINUTE"): (_checkpoint(),)},
+        recorded_at=BASE_TIME + timedelta(seconds=123),
+        repair_fences={("BTC-USD", "ONE_MINUTE"): None},
+    )
+
+    restore_closed.assert_not_called()
+
+
+@pytest.mark.asyncio
 async def test_pending_source_on_another_shard_does_not_block_close_watermark():
     pipeline = StreamCandlePipeline(
         redis=AsyncMock(), checkpoint_store=AsyncMock(), allowed_lateness_seconds=2,
@@ -1051,6 +1354,15 @@ async def test_close_source_identity_must_be_valid_and_active():
 async def test_backfill_discards_series_removed_while_rest_request_was_in_flight():
     pipeline = StreamCandlePipeline(redis=AsyncMock(), checkpoint_store=AsyncMock())
     pipeline.configure_requirements({("BTC-USD", "ONE_MINUTE"): 1})
+    await pipeline.set_close_source_active((0, 0), active=True)
+    await pipeline.process_trades(
+        (),
+        received_at=BASE_TIME + timedelta(seconds=61),
+        source_published_at=BASE_TIME + timedelta(seconds=61),
+        source_key=(0, 0),
+        product_ids=("BTC-USD",),
+    )
+    assert "BTC-USD" in pipeline._product_close_watermarks
     stale = _checkpoint()
     await pipeline.replace_requirements({("ETH-USD", "ONE_MINUTE"): 1})
 
@@ -1061,6 +1373,7 @@ async def test_backfill_discards_series_removed_while_rest_request_was_in_flight
     )
 
     assert pipeline.store.get_history("BTC-USD", "ONE_MINUTE") == ()
+    assert "BTC-USD" not in pipeline._product_close_watermarks
     pipeline.checkpoints.save.assert_not_awaited()
 
 
