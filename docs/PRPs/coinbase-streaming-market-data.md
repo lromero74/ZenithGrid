@@ -2442,6 +2442,21 @@ malformed, empty, or still-unseeded data remains fail-closed. Learned keys survi
 process-local 5,000-series FIFO cap and contain no account data. Tagged production must prove convergence and zero
 throttling before any acceptance credit.
 
+**v3.39.13 tagged coarse-seed and final resource evidence (2026-07-20):** the canonical Lightsail backend deploy
+started exact tag `v3.39.13` at `02:10:43Z` in the combined role. It confirmed all 269 intended products on both
+physical market-trade sources, restored the same-cohort restart challenge, retained the unchanged effective
+15-request/minute cap, and reported zero current rate-limit events, cooldown, telemetry failures, service restarts,
+or alerts. From 77 to 1,084 seconds, degraded histories fell 538 -> 96, repaired gaps rose 0 -> 795, and active plus
+cumulative repair-SLA breaches remained zero. WARMING rose 1,207 -> 1,633 as repaired gaps advanced into full-lookback
+normalization; total not-ready histories fell 1,745 -> 1,729, so quantitative evidence correctly remains paused.
+Bounded diagnostics recorded three unique missing-prior series and eight unique empty-normalized series during that
+window; each appeared once and none repeated after its learned coarse retry, unlike the persistent v3.39.12 loop.
+A detached 900.003-second final-tag resource audit passed all 15 automated checks: 39.18% aggregate service CPU,
+580,112,384-byte peak service memory, 4,404,885-byte peak stream Redis usage, 61,027.46-byte/second WebSocket ingress,
+0.1154-second maximum API latency across 30 cadence-valid probes, and zero service restarts, OOMs, or trading-leader
+losses. This validates the v3.39.13 correction and final-tag resource budget only; restart completion, reconnect,
+history readiness, quantitative parity/decision evidence, and canary gates remain open.
+
 ---
 
 ## Rollout and Deployment
