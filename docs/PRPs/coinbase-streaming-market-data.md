@@ -2482,7 +2482,14 @@ cadence after an attempted unresolved repair, including contained batch failures
 cold-history warming retain exponential backoff. Fair tier selection, physical-page permit accounting, adaptive
 feedback, and the shared 15-request-per-rolling-minute ceiling remain unchanged. The failed v3.39.14 generation grants
 no Phase 3 credit; tagged v3.39.15 must prove live-gap convergence and zero Coinbase throttling before acceptance work
-continues.
+continues. The canonical v3.39.15 backend deployment started exact tag `v3.39.15` at `04:02:37Z` with the combined
+service healthy. At 360.885 seconds, exact restart-recovery gaps had fallen 536 -> 428 and repaired-gap count had
+risen 580 -> 688 while both active and cumulative live repair-SLA breaches remained zero. All 268 intended products
+were confirmed on both physical sources; 105 repair requests retained the effective 15-request-per-minute ceiling
+with zero current-generation Coinbase throttles or cooldown, and alerts, reconnects, sequence gaps, and parse failures
+remained zero. No natural live late-trade gap occurred in this short post-deploy window, so this proves tagged
+stability through the SLA boundary but does not by itself complete the bounded live-gap/reconnect production exercise
+or Phase 3 evidence gate.
 
 ---
 
