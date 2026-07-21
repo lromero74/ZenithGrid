@@ -2723,14 +2723,16 @@ async def test_periodic_repair_retains_unchanged_late_trade_gap_with_backoff():
         backfill=backfill,
         sleep=AsyncMock(side_effect=asyncio.CancelledError),
     )
+    supervisor._repair_failures[key] = 3
+    started_at = datetime.now(timezone.utc).timestamp()
 
     with pytest.raises(asyncio.CancelledError):
         await supervisor._repair_candles()
 
     fetch.assert_awaited_once_with("BTC-USD", 0, 120, "ONE_MINUTE")
     assert pipeline.get_gap_requirements() == {key: 1}
-    assert supervisor._repair_failures[key] == 1
-    assert supervisor._repair_not_before[key] > 0
+    assert supervisor._repair_failures[key] == 4
+    assert started_at + 59 <= supervisor._repair_not_before[key] <= started_at + 61
 
 
 @pytest.mark.asyncio
@@ -2874,6 +2876,26 @@ def test_settled_unchanged_repair_clears_backoff_for_new_gap_generation():
 
     assert key not in supervisor._repair_failures
     assert key not in supervisor._repair_not_before
+
+
+def test_live_gap_backoff_stays_at_repair_cadence_while_restart_gap_backs_off():
+    live = ("LIVE-USD", "ONE_MINUTE")
+    restart = ("RESTART-USD", "ONE_MINUTE")
+    checked_at = MagicMock()
+    checked_at.timestamp.return_value = 1_000
+    failures = {live: 3, restart: 3}
+    not_before = {}
+
+    update_repair_backoff(
+        {live, restart}, {live: 1, restart: 1},
+        failures=failures, not_before=not_before,
+        interval_seconds=60, checked_at=checked_at,
+        live_gap_keys={live},
+    )
+
+    assert failures == {live: 4, restart: 4}
+    assert not_before[live] == 1_060
+    assert not_before[restart] == 1_480
 
 
 @pytest.mark.asyncio
