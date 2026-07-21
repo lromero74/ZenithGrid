@@ -357,6 +357,7 @@ when work is partial or a decision changes.
   - [x] Start a fresh live repair-SLA clock when an old restart-only series gains an unplanned gap
   - [x] Require 100% redundant source confirmation in Phase 3 acceptance and recovery preflight
   - [x] Enforce same-generation quantified shadow/REST decision evidence in Phase 3 and canary admission
+  - [x] Retry causally unseeded thin-market history with one fully budgeted coarse context page
   - [ ] Armed production restart challenge completes after readiness and a new live candle
   - [ ] Tagged production bounded shard reconnect and gap-repair exercise completes
   - [ ] Evidence-sufficient production shadow-ingestion acceptance run
@@ -2415,6 +2416,31 @@ resource review. The completion audit then found that the documented 10,000 pair
 gate was not consumed by `assess_acceptance`; v3.39.12 adds exact-generation aggregate baselines and makes that
 gate mandatory before paper-canary admission. Raw comparison state remains exact-account scoped, while health and
 the assessor receive only tenant-free totals.
+
+**v3.39.12 decision-gate deployment evidence (2026-07-20):** exact tag `v3.39.12` started on Lightsail at
+`18:34:40Z`; the combined service and public health endpoint were healthy on that exact tag. The first tagged
+health publication retained 265/265 requested, active, and redundantly active products with zero current-generation
+Coinbase throttling. Decision evidence version 1 started at `2026-07-20T18:34:42.745793Z`, exactly matching the
+authoritative acceptance `window_started_at`, and exposed only tenant-free aggregate counters. The production
+acceptance checker failed closed with zero post-baseline decision comparisons: `decision_evaluation_available`,
+`decision_evidence_generation`, `decision_context_identical`, and `no_coinbase_throttling` passed, while
+`decision_sample_volume` and `decision_match_99_9` failed as required. This verifies deployment and admission
+semantics only; the warming, quantitative parity/decision, restart, reconnect, and canary gates remain open.
+
+**v3.39.12 sparse-history stall and v3.39.13 correction (2026-07-20):** after an uninterrupted production run,
+the intended universe expanded safely from 265 to 269 products with 100% logical and redundant coverage, but that
+membership change correctly invalidated the armed restart challenge. At `01:42:45Z`, 117 histories remained WARMING
+and 246 GAP series had crossed the repair SLA while the adaptive stream budget still reported zero current rate-limit
+events, zero cooldown, and an effective 15-request/minute ceiling. Logs showed the bounded fair rotation repeatedly
+reaching thin products but failing with `authoritative leading candle fill requires a prior close`; several sparse BTC
+pairs also returned valid empty fine-grained pages. This generation is quantitatively invalid and grants no Phase 3
+credit. v3.39.13 keeps the first fine-grained attempt unchanged, remembers only the bounded public series that proved
+unseeded, and plans one aligned hourly context page for sub-hour sources or daily context page for hour/day sources on
+the next retry. The coarse page ends before the retried fine window begins, so only a real causal close can seed quiet
+candles. Every fine and coarse page is selected, permitted, and charged before another series enters the fair slice;
+malformed, empty, or still-unseeded data remains fail-closed. Learned keys survive per-series backoff in a
+process-local 5,000-series FIFO cap and contain no account data. Tagged production must prove convergence and zero
+throttling before any acceptance credit.
 
 ---
 
