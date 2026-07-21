@@ -15,7 +15,9 @@ def update_repair_backoff(
     not_before: dict[tuple[str, str], float],
     interval_seconds: int,
     checked_at: datetime,
+    live_gap_keys: set[tuple[str, str]] | None = None,
 ) -> None:
+    live_gap_keys = live_gap_keys or set()
     for key in attempted:
         if key not in degraded:
             failures.pop(key, None)
@@ -23,7 +25,10 @@ def update_repair_backoff(
             continue
         failure_count = failures.get(key, 0) + 1
         failures[key] = failure_count
-        delay = min(interval_seconds * (2 ** min(failure_count - 1, 6)), 3600)
+        delay = interval_seconds if key in live_gap_keys else min(
+            interval_seconds * (2 ** min(failure_count - 1, 6)),
+            3600,
+        )
         not_before[key] = checked_at.timestamp() + delay
 
 

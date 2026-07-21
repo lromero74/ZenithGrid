@@ -354,11 +354,11 @@ class CoinbaseStreamSupervisor:
             iteration_started_at = self.monotonic()
             checked_at = datetime.now(timezone.utc)
             pending = {}
+            live_gap_keys: set[tuple[str, str]] = set()
             try:
                 pending = self.candle_pipeline.get_repair_requirements(now=checked_at)
                 pending = {
-                    key: lookback
-                    for key, lookback in pending.items()
+                    key: lookback for key, lookback in pending.items()
                     if self._repair_not_before.get(key, 0) <= checked_at.timestamp()
                 }
                 request_limit = None
@@ -375,9 +375,10 @@ class CoinbaseStreamSupervisor:
                     gap_windows = self.candle_pipeline.get_repair_gap_windows(pending)
                     gap_keys = set(self.candle_pipeline.get_gap_requirements()) & set(pending)
                     restart_gap_keys = set(self.candle_pipeline.get_gap_requirements(restart_only=True)) & gap_keys
+                    live_gap_keys = gap_keys - restart_gap_keys
                     result = await self.backfill.backfill_requirements(
                         pending, end=repair_end, gap_windows=gap_windows,
-                        priority_keys=gap_keys - restart_gap_keys, secondary_priority_keys=restart_gap_keys,
+                        priority_keys=live_gap_keys, secondary_priority_keys=restart_gap_keys,
                         request_limit=request_limit,
                     )
                     degraded_after_apply = await self.candle_pipeline.apply_backfill(
@@ -391,15 +392,15 @@ class CoinbaseStreamSupervisor:
                         set(result.completed) | set(result.errors), degraded_after_apply,
                         failures=self._repair_failures, not_before=self._repair_not_before,
                         interval_seconds=self.config.repair_interval_seconds,
-                        checked_at=checked_at,
+                        checked_at=checked_at, live_gap_keys=live_gap_keys,
                     )
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
                 update_repair_backoff(
-                    set(pending), pending,
-                    failures=self._repair_failures, not_before=self._repair_not_before,
+                    set(pending), pending, failures=self._repair_failures, not_before=self._repair_not_before,
                     interval_seconds=self.config.repair_interval_seconds, checked_at=checked_at,
+                    live_gap_keys=live_gap_keys,
                 )
                 logger.warning("Streaming candle repair iteration failed: %s", exc)
             elapsed = max(0.0, self.monotonic() - iteration_started_at)
