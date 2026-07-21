@@ -358,6 +358,7 @@ when work is partial or a decision changes.
   - [x] Require 100% redundant source confirmation in Phase 3 acceptance and recovery preflight
   - [x] Enforce same-generation quantified shadow/REST decision evidence in Phase 3 and canary admission
   - [x] Retry causally unseeded thin-market history with one fully budgeted coarse context page
+  - [x] Reuse only validated exact-window coarse context across independent fine-content confirmations
   - [x] Preserve authoritative reset cause across the first post-configuration readiness observation
   - [x] Keep unresolved live-gap retries on the repair cadence while restart/history work retains exponential backoff
   - [ ] Armed production restart challenge completes after readiness and a new live candle
@@ -2490,6 +2491,21 @@ with zero current-generation Coinbase throttles or cooldown, and alerts, reconne
 remained zero. No natural live late-trade gap occurred in this short post-deploy window, so this proves tagged
 stability through the SLA boundary but does not by itself complete the bounded live-gap/reconnect production exercise
 or Phase 3 evidence gate.
+
+**v3.39.15 natural reconnect finding and v3.39.16 correction (2026-07-20):** continued exact-tag observation
+reached zero restart GAP series at `04:24:27Z`, with 1,116 repaired gaps, zero repair-SLA breaches, 268/268 redundant
+coverage, and no Coinbase throttle after 330 requests. Five natural WebSocket reconnects then introduced a bounded
+mixed cohort. At `04:35:14Z`, seven gaps remained: five genuine live series were 239-249 seconds old and two BAND-USD
+series retained exact restart identity. The cohort cleared by `04:37:15Z`, but one live series crossed 300 seconds
+before its final confirmation, incrementing the cumulative breach count and invalidating the generation. The shared
+ceiling remained 15/minute with zero throttles. Repair-plan inspection showed that once a fine page learned it lacked
+causal leading context, every later unchanged-content confirmation downloaded the same coarse hourly/daily seed again
+alongside its fresh fine page. Under a reconnect cohort those duplicate immutable context pages consumed enough
+permits to defer one otherwise prioritized live series into a sixth tick. v3.39.16 retains only a validated, fully
+closed coarse candle under its exact public request-window identity in a separate 5,000-window FIFO. Subsequent
+confirmations reuse that causal close but still fetch and validate a fresh fine page independently; a different
+window fetches new context, and invalid/empty/misaligned seed data is never cached. Actual pages remain precharged and
+the adaptive 15-request/minute ceiling is unchanged. The v3.39.15 generation grants no Phase 3 credit.
 
 ---
 
