@@ -164,13 +164,37 @@ def test_cold_history_blocks_acceptance_clock_without_creating_repair_sla_breach
     tracker.observe(warming_series=set(), degraded_series=set(), now=BASE_TIME + timedelta(minutes=11))
     ready = tracker.snapshot(now=BASE_TIME + timedelta(minutes=12))
 
-    assert cold["window_age_seconds"] == 0.0
+    assert cold["window_age_seconds"] == 600.0
+    assert cold["window_reset_reason"] == "series_configured"
     assert cold["warming_series_count"] == 1
     assert cold["repair_sla_breach_count"] == 0
     assert cold["gates"]["history_ready_100"] is False
     assert ready["window_age_seconds"] == 60.0
     assert ready["warming_series_count"] == 0
     assert ready["gates"]["history_ready_100"] is True
+
+
+def test_first_warming_observation_preserves_requirement_change_reset_attribution():
+    key = ("BTC-USD", "ONE_MINUTE")
+    tracker = StreamAcceptanceTracker(continuity_gap_seconds=600)
+    tracker.configure_series(
+        {key: 20},
+        started_at=BASE_TIME,
+        reset_reason="requirements_changed",
+    )
+
+    tracker.observe(
+        warming_series={key},
+        degraded_series=set(),
+        now=BASE_TIME + timedelta(seconds=5),
+    )
+    snapshot = tracker.snapshot(now=BASE_TIME + timedelta(seconds=5))
+
+    assert snapshot["window_started_at"] == BASE_TIME.isoformat()
+    assert snapshot["window_reset_reason"] == "requirements_changed"
+    assert snapshot["window_reset_count"] == 1
+    assert snapshot["warming_series_count"] == 1
+    assert snapshot["gates"]["history_ready_100"] is False
 
 
 def test_partial_startup_bucket_is_excluded_and_late_close_fails_latency_gate():
