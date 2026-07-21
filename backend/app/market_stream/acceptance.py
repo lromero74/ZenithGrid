@@ -246,7 +246,7 @@ class StreamAcceptanceTracker:
             self._reset_window(checked_at, reason="continuity_gap")
             continuous = False
             reset_window = True
-        elif bool(warming) != was_warming:
+        elif self._readiness_observed and bool(warming) != was_warming:
             self._reset_window(
                 checked_at, preserve_recovery=True, reason="history_readiness_transition",
             )

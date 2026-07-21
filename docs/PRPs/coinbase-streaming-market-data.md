@@ -358,6 +358,7 @@ when work is partial or a decision changes.
   - [x] Require 100% redundant source confirmation in Phase 3 acceptance and recovery preflight
   - [x] Enforce same-generation quantified shadow/REST decision evidence in Phase 3 and canary admission
   - [x] Retry causally unseeded thin-market history with one fully budgeted coarse context page
+  - [x] Preserve authoritative reset cause across the first post-configuration readiness observation
   - [ ] Armed production restart challenge completes after readiness and a new live candle
   - [ ] Tagged production bounded shard reconnect and gap-repair exercise completes
   - [ ] Evidence-sufficient production shadow-ingestion acceptance run
@@ -2456,6 +2457,18 @@ A detached 900.003-second final-tag resource audit passed all 15 automated check
 0.1154-second maximum API latency across 30 cadence-valid probes, and zero service restarts, OOMs, or trading-leader
 losses. This validates the v3.39.13 correction and final-tag resource budget only; restart completion, reconnect,
 history readiness, quantitative parity/decision evidence, and canary gates remain open.
+
+**v3.39.13 reset-attribution finding and v3.39.14 correction (2026-07-20):** the v3.39.13 GAP cohort reached zero
+with zero active/cumulative repair-SLA breaches or Coinbase throttling, proving the coarse-seed correction cleared
+live continuity work. A later exact requirement-membership change correctly invalidated the armed restart challenge,
+but `configure_series` cleared the tracker's prior readiness state and the next nonempty WARMING observation started a
+second reset. The published reason therefore became `history_readiness_transition` instead of the causal
+`requirements_changed`; process-local reset count moved twice and the original cause was lost. v3.39.14 suppresses
+only that duplicate initial transition when readiness has not yet been observed. The first observation still records
+the exact WARMING set and keeps every history/readiness gate closed; a genuine later WARMING-to-READY or
+READY-to-WARMING transition still resets quantitative evidence, including restored restart generations whose
+readiness state is authoritative. No requirement, repair, Coinbase budget, account, strategy, or execution behavior
+changes.
 
 ---
 
