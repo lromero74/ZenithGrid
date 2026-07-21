@@ -359,6 +359,7 @@ when work is partial or a decision changes.
   - [x] Enforce same-generation quantified shadow/REST decision evidence in Phase 3 and canary admission
   - [x] Retry causally unseeded thin-market history with one fully budgeted coarse context page
   - [x] Preserve authoritative reset cause across the first post-configuration readiness observation
+  - [x] Keep unresolved live-gap retries on the repair cadence while restart/history work retains exponential backoff
   - [ ] Armed production restart challenge completes after readiness and a new live candle
   - [ ] Tagged production bounded shard reconnect and gap-repair exercise completes
   - [ ] Evidence-sufficient production shadow-ingestion acceptance run
@@ -2469,6 +2470,19 @@ the exact WARMING set and keeps every history/readiness gate closed; a genuine l
 READY-to-WARMING transition still resets quantitative evidence, including restored restart generations whose
 readiness state is authoritative. No requirement, repair, Coinbase budget, account, strategy, or execution behavior
 changes.
+
+**v3.39.14 live-gap retry finding and v3.39.15 correction (2026-07-20):** at `03:34:25Z`, the exact tagged
+production generation retained 268/268 logical and redundant subscription coverage, zero current Coinbase
+throttling/cooldown, and clean heartbeat/candle progress, but four genuine live one- and five-minute gaps had crossed
+the 300-second repair SLA while 92 other GAP series remained exact restart recovery. Code inspection confirmed that
+live-gap priority applied only after per-series exponential retry admission: an unresolved series was deferred for
+60, 120, 240, 480, and eventually 3,600 seconds. This is incompatible with late-trade gaps that deliberately require
+three exact unchanged-content confirmations. v3.39.15 keeps genuine live gaps at the configured 60-second repair
+cadence after an attempted unresolved repair, including contained batch failures, while restart recovery and
+cold-history warming retain exponential backoff. Fair tier selection, physical-page permit accounting, adaptive
+feedback, and the shared 15-request-per-rolling-minute ceiling remain unchanged. The failed v3.39.14 generation grants
+no Phase 3 credit; tagged v3.39.15 must prove live-gap convergence and zero Coinbase throttling before acceptance work
+continues.
 
 ---
 

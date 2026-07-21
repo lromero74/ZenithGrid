@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.39.15] - 2026-07-20
+
+### Fixed
+- **Live stream candle gaps now retry within their five-minute recovery SLA without increasing Coinbase traffic.** Genuine live gaps remain on the configured repair cadence when an authoritative repair is still unresolved, allowing late-trade unchanged-content confirmation to complete promptly. Restart recovery and sparse-history warming retain exponential backoff, while fair selection, adaptive throttling feedback, and the shared 15-request-per-minute ceiling are unchanged.
+
 ## [v3.39.14] - 2026-07-20
 
 ### Fixed
