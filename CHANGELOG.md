@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.39.14] - 2026-07-20
+
+### Fixed
+- **Stream acceptance now preserves the real cause of requirement-generation resets.** The first WARMING observation after series configuration records readiness state without immediately starting a duplicate evidence generation and overwriting `requirements_changed`. Genuine later WARMING/READY transitions still reset quantitative evidence, so dynamic multi-bot membership changes remain fail-closed and diagnosable.
+
 ## [v3.39.13] - 2026-07-20
 
 ### Fixed
