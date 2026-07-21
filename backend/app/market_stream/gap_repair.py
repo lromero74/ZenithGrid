@@ -93,6 +93,7 @@ class BoundedCandleBackfill:
         self._priority_selection_cursor = 0
         self._secondary_priority_selection_cursor = 0
         self._coarse_seed_required: dict[tuple[str, str], None] = {}
+        self._coarse_seed_cache: dict[tuple[str, int, int, str], ClosedCandle] = {}
 
     async def backfill(self, product_id: str, *, lookback: int, end: int) -> tuple[ClosedCandle, ...]:
         if not product_id or lookback <= 0:
@@ -440,6 +441,8 @@ class BoundedCandleBackfill:
         )
         if plan.seed_request_window is None:
             return source_windows
+        if plan.seed_request_window in self._coarse_seed_cache:
+            return source_windows
         return (*source_windows, plan.seed_request_window)
 
     async def _fetch_source_history(
@@ -449,6 +452,7 @@ class BoundedCandleBackfill:
         page_cache: dict[tuple[str, int, int, str], asyncio.Task[list[dict[str, Any]]]] | None = None,
     ) -> tuple[ClosedCandle, ...]:
         page_cache = page_cache if page_cache is not None else {}
+        cached_seed = self._coarse_seed_cache.get(plan.seed_request_window) if plan.seed_request_window else None
         request_windows = self._plan_request_windows(plan)
         interval = TIMEFRAME_MAP[plan.source_timeframe]
 
@@ -493,21 +497,28 @@ class BoundedCandleBackfill:
             raise BackfillError(f"REST candle response for {plan.product_id} has duplicate or misaligned starts")
         prior = next((candle for candle in reversed(source) if candle.start < plan.source_start), None)
         if prior is None and plan.seed_request_window is not None:
-            seed_page = converted_pages[request_windows.index(plan.seed_request_window)]
-            seed_interval = TIMEFRAME_MAP[plan.seed_request_window[3]]
-            seed_end = plan.seed_request_window[2]
-            seed_starts = [candle.start for candle in seed_page if candle.start < seed_end]
-            if len(seed_starts) != len(set(seed_starts)) or any(start % seed_interval for start in seed_starts):
-                raise BackfillError(
-                    f"REST candle response for {plan.product_id} has duplicate or misaligned seed starts"
+            prior = cached_seed
+            if prior is None:
+                seed_page = converted_pages[request_windows.index(plan.seed_request_window)]
+                seed_interval = TIMEFRAME_MAP[plan.seed_request_window[3]]
+                seed_end = plan.seed_request_window[2]
+                seed_starts = [candle.start for candle in seed_page if candle.start < seed_end]
+                if len(seed_starts) != len(set(seed_starts)) or any(start % seed_interval for start in seed_starts):
+                    raise BackfillError(
+                        f"REST candle response for {plan.product_id} has duplicate or misaligned seed starts"
+                    )
+                prior = next(
+                    (
+                        candle for candle in reversed(sorted(seed_page, key=lambda candle: candle.start))
+                        if candle.start + seed_interval <= seed_end
+                    ),
+                    None,
                 )
-            prior = next(
-                (
-                    candle for candle in reversed(sorted(seed_page, key=lambda candle: candle.start))
-                    if candle.start + seed_interval <= seed_end
-                ),
-                None,
-            )
+                if prior is not None:
+                    if plan.seed_request_window not in self._coarse_seed_cache:
+                        if len(self._coarse_seed_cache) >= MAX_LEARNED_COARSE_SEEDS:
+                            del self._coarse_seed_cache[next(iter(self._coarse_seed_cache))]
+                        self._coarse_seed_cache[plan.seed_request_window] = prior
         source = tuple(candle for candle in source if candle.start >= plan.source_start)
         try:
             return rollup_closed_candles(
