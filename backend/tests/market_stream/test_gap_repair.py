@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 from app.coinbase_api.public_market_data import PublicRateLimitError
-from app.market_stream.gap_repair import BackfillError, BoundedCandleBackfill
+from app.market_stream.gap_repair import MAX_LEARNED_COARSE_SEEDS, BackfillError, BoundedCandleBackfill
 from app.market_stream.candle_store import CandleStore
 from app.market_stream.models import ClosedCandle, ProductStreamState
 from app.market_stream.repair_coordination import log_repair_result
@@ -717,6 +717,166 @@ async def test_requirement_backfill_fails_closed_without_causal_leading_seed():
     assert result.completed == {}
     assert "prior close" in result.errors[("THIN-USD", "ONE_MINUTE")]
     assert result.coverage_windows == {("THIN-USD", "ONE_MINUTE"): (30_000, 30_300)}
+
+
+@pytest.mark.asyncio
+async def test_requirement_backfill_retries_missing_leading_seed_with_bounded_coarse_context():
+    permit = AsyncMock()
+
+    async def fetch(_product_id, start, end, granularity):
+        if granularity == "ONE_HOUR":
+            assert (start, end) == (0, 14_400)
+            return [_rest_candle(10_800)]
+        assert granularity == "ONE_MINUTE"
+        return [_rest_candle(30_060), _rest_candle(30_180)]
+
+    service = BoundedCandleBackfill(
+        fetch_candles=fetch,
+        max_requests_per_run=2,
+        request_permit=permit,
+    )
+    requirements = {("THIN-USD", "ONE_MINUTE"): 5}
+
+    first = await service.backfill_requirements(requirements, end=30_300)
+    second = await service.backfill_requirements(requirements, end=30_300)
+
+    assert first.completed == {}
+    assert "prior close" in first.errors[("THIN-USD", "ONE_MINUTE")]
+    assert second.errors == {}
+    candles = second.completed[("THIN-USD", "ONE_MINUTE")]
+    assert [candle.start for candle in candles] == [30_000, 30_060, 30_120, 30_180, 30_240]
+    assert candles[0].close == Decimal("100.5")
+    assert candles[0]._synthetic is True
+    assert second.request_count == 2
+    assert permit.await_count == 3
+
+
+@pytest.mark.asyncio
+async def test_coarse_seed_retry_is_charged_before_selecting_another_series():
+    async def fetch(_product_id, start, _end, granularity):
+        if granularity == "ONE_HOUR":
+            return [_rest_candle(start)]
+        return [_rest_candle(30_060), _rest_candle(30_180)]
+
+    service = BoundedCandleBackfill(fetch_candles=fetch, max_requests_per_run=2)
+    requirements = {
+        ("AAA-USD", "ONE_MINUTE"): 5,
+        ("BBB-USD", "ONE_MINUTE"): 5,
+    }
+
+    first = await service.backfill_requirements(requirements, end=30_300)
+    second = await service.backfill_requirements(requirements, end=30_300)
+
+    assert len(first.errors) == 2
+    assert len(second.completed) == 1
+    assert len(second.deferred) == 1
+    assert second.request_count == 2
+
+
+@pytest.mark.asyncio
+async def test_coarse_seed_learning_survives_calls_where_backed_off_series_is_absent():
+    async def fetch(product_id, start, end, granularity):
+        if granularity == "ONE_HOUR":
+            return [_rest_candle(end - 3_600)]
+        if product_id == "OTHER-USD":
+            return [_rest_candle(start), _rest_candle(30_180)]
+        return [_rest_candle(30_060), _rest_candle(30_180)]
+
+    service = BoundedCandleBackfill(fetch_candles=fetch, max_requests_per_run=2)
+    thin = {("THIN-USD", "ONE_MINUTE"): 5}
+
+    first = await service.backfill_requirements(thin, end=30_300)
+    unrelated = await service.backfill_requirements({("OTHER-USD", "ONE_MINUTE"): 5}, end=30_300)
+    retried = await service.backfill_requirements(thin, end=30_300)
+
+    assert first.completed == {}
+    assert unrelated.errors == {}
+    assert ("THIN-USD", "ONE_MINUTE") in retried.completed
+    assert retried.request_count == 2
+
+
+@pytest.mark.asyncio
+async def test_coarse_seed_learning_evicts_oldest_public_series_at_capacity():
+    service = BoundedCandleBackfill(
+        fetch_candles=AsyncMock(return_value=[_rest_candle(30_060)]),
+        max_requests_per_run=1,
+    )
+    oldest = ("P0-USD", "ONE_MINUTE")
+    service._coarse_seed_required = {
+        (f"P{index}-USD", "ONE_MINUTE"): None
+        for index in range(MAX_LEARNED_COARSE_SEEDS)
+    }
+
+    await service.backfill_requirements({("NEW-USD", "ONE_MINUTE"): 5}, end=30_300)
+
+    assert len(service._coarse_seed_required) == MAX_LEARNED_COARSE_SEEDS
+    assert oldest not in service._coarse_seed_required
+    assert ("NEW-USD", "ONE_MINUTE") in service._coarse_seed_required
+
+
+@pytest.mark.asyncio
+async def test_empty_fine_history_retry_uses_coarse_seed_for_fully_quiet_window():
+    async def fetch(_product_id, _start, end, granularity):
+        if granularity == "ONE_HOUR":
+            return [_rest_candle(end - 3_600)]
+        return []
+
+    service = BoundedCandleBackfill(fetch_candles=fetch, max_requests_per_run=2)
+    requirements = {("QUIET-USD", "ONE_MINUTE"): 5}
+
+    first = await service.backfill_requirements(requirements, end=30_300)
+    second = await service.backfill_requirements(requirements, end=30_300)
+
+    assert first.completed == {}
+    candles = second.completed[("QUIET-USD", "ONE_MINUTE")]
+    assert [candle.start for candle in candles] == [30_000, 30_060, 30_120, 30_180, 30_240]
+    assert all(candle.close == Decimal("100.5") for candle in candles)
+    assert all(candle._synthetic is True and candle.volume == 0 for candle in candles)
+    assert second.request_count == 2
+
+
+@pytest.mark.asyncio
+async def test_exact_gap_retry_can_use_coarse_seed_without_expanding_target_window():
+    async def fetch(_product_id, _start, end, granularity):
+        if granularity == "ONE_HOUR":
+            return [_rest_candle(end - 3_600)]
+        return [_rest_candle(30_120)]
+
+    service = BoundedCandleBackfill(fetch_candles=fetch, max_requests_per_run=2)
+    requirements = {("THIN-USD", "THREE_MINUTE"): 700}
+    gap_windows = {("THIN-USD", "THREE_MINUTE"): (30_060, 30_240)}
+
+    first = await service.backfill_requirements(requirements, end=60_000, gap_windows=gap_windows)
+    second = await service.backfill_requirements(requirements, end=60_000, gap_windows=gap_windows)
+
+    assert first.completed == {}
+    candles = second.completed[("THIN-USD", "THREE_MINUTE")]
+    assert [candle.start for candle in candles] == [30_060]
+    assert second.coverage_windows == gap_windows
+    assert second.request_count == 2
+
+
+@pytest.mark.asyncio
+async def test_coarse_seed_retry_rejects_misaligned_seed_candle():
+    calls = 0
+
+    async def fetch(_product_id, _start, end, granularity):
+        nonlocal calls
+        calls += 1
+        if granularity == "ONE_HOUR":
+            return [_rest_candle(end - 3_599)]
+        return [_rest_candle(30_060), _rest_candle(30_180)]
+
+    service = BoundedCandleBackfill(fetch_candles=fetch, max_requests_per_run=2)
+    requirements = {("THIN-USD", "ONE_MINUTE"): 5}
+
+    await service.backfill_requirements(requirements, end=30_300)
+    result = await service.backfill_requirements(requirements, end=30_300)
+
+    assert result.completed == {}
+    assert "misaligned seed" in result.errors[("THIN-USD", "ONE_MINUTE")]
+    assert result.coverage_windows == {}
+    assert calls == 3
 
 
 @pytest.mark.asyncio
