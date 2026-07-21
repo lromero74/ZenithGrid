@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.39.13] - 2026-07-20
+
+### Fixed
+- **Thin-market stream history now broadens causal seed lookup without increasing Coinbase throughput.** After an authoritative fine-grained repair page proves that a series lacks a usable pre-window close, its next bounded retry adds one aligned hourly or daily context page and charges every physical page before fair-slice admission. A valid strictly earlier close can seed exact zero-volume quiet candles; empty, malformed, misaligned, or still-unseeded responses remain fail-closed. The shared adaptive 15-request-per-minute ceiling, live-gap priority, account routing, strategy conditions, and execution ownership are unchanged.
+
 ## [v3.39.12] - 2026-07-20
 
 ### Fixed

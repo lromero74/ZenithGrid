@@ -14,6 +14,8 @@ from app.market_stream.candle_store import CandleStore
 from app.market_stream.rollups import rollup_closed_candles
 from app.utils.candle_utils import MAX_COINBASE_CANDLES_PER_REQUEST, SYNTHETIC_TIMEFRAMES, TIMEFRAME_MAP
 
+MAX_LEARNED_COARSE_SEEDS = 5_000
+
 
 class BackfillError(ValueError):
     """A REST candle response cannot be safely loaded into stream history."""
@@ -55,6 +57,7 @@ class _BackfillPlan:
     fetch_start: int
     aggregation_factor: int
     request_count: int
+    seed_request_window: tuple[str, int, int, str] | None = None
 
 
 class BoundedCandleBackfill:
@@ -89,6 +92,7 @@ class BoundedCandleBackfill:
         self._selection_cursor = 0
         self._priority_selection_cursor = 0
         self._secondary_priority_selection_cursor = 0
+        self._coarse_seed_required: dict[tuple[str, str], None] = {}
 
     async def backfill(self, product_id: str, *, lookback: int, end: int) -> tuple[ClosedCandle, ...]:
         if not product_id or lookback <= 0:
@@ -223,6 +227,15 @@ class BoundedCandleBackfill:
                 return key, (), str(exc), None
 
         results = await asyncio.gather(*(fetch_one(plan) for plan in selected))
+        for key, _candles, error, _window in results:
+            if error is None or not (
+                "prior close" in error or error.startswith("REST backfill returned no candles")
+            ):
+                continue
+            if key not in self._coarse_seed_required:
+                if len(self._coarse_seed_required) >= MAX_LEARNED_COARSE_SEEDS:
+                    del self._coarse_seed_required[next(iter(self._coarse_seed_required))]
+                self._coarse_seed_required[key] = None
         completed = {key: candles for key, candles, error, _window in results if error is None}
         errors.update({key: error for key, _candles, error, _window in results if error is not None})
         request_count = len(page_cache)
@@ -385,6 +398,26 @@ class BoundedCandleBackfill:
             else request_count * MAX_COINBASE_CANDLES_PER_REQUEST if needs_seed else source_count
         )
         source_start = aligned_end - (source_count * source_interval)
+        fetch_start = max(0, aligned_end - (fetch_count * source_interval))
+        seed_request_window = None
+        if (product_id, timeframe) in self._coarse_seed_required and fetch_start > 0:
+            seed_timeframe = "ONE_HOUR" if source_interval < TIMEFRAME_MAP["ONE_HOUR"] else "ONE_DAY"
+            seed_interval = TIMEFRAME_MAP[seed_timeframe]
+            seed_end = ((fetch_start + seed_interval - 1) // seed_interval) * seed_interval
+            if seed_end > source_start:
+                seed_end = (fetch_start // seed_interval) * seed_interval
+            if seed_end > 0:
+                fetch_start = seed_end
+                seed_request_window = (
+                    product_id,
+                    max(0, seed_end - (MAX_COINBASE_CANDLES_PER_REQUEST * seed_interval)),
+                    seed_end,
+                    seed_timeframe,
+                )
+        request_count = (
+            (aligned_end - fetch_start + (MAX_COINBASE_CANDLES_PER_REQUEST * source_interval) - 1)
+            // (MAX_COINBASE_CANDLES_PER_REQUEST * source_interval)
+        ) + (1 if seed_request_window is not None else 0)
         return _BackfillPlan(
             product_id=product_id,
             timeframe=timeframe,
@@ -392,18 +425,22 @@ class BoundedCandleBackfill:
             source_timeframe=source_timeframe,
             source_start=source_start,
             source_end=aligned_end,
-            fetch_start=max(0, aligned_end - (fetch_count * source_interval)),
+            fetch_start=fetch_start,
             aggregation_factor=factor,
             request_count=request_count,
+            seed_request_window=seed_request_window,
         )
 
     def _plan_request_windows(self, plan: _BackfillPlan) -> tuple[tuple[str, int, int, str], ...]:
         interval = TIMEFRAME_MAP[plan.source_timeframe]
         page_span = MAX_COINBASE_CANDLES_PER_REQUEST * interval
-        return tuple(
+        source_windows = tuple(
             (plan.product_id, start, min(start + page_span, plan.source_end), plan.source_timeframe)
             for start in range(plan.fetch_start, plan.source_end, page_span)
         )
+        if plan.seed_request_window is None:
+            return source_windows
+        return (*source_windows, plan.seed_request_window)
 
     async def _fetch_source_history(
         self,
@@ -424,24 +461,28 @@ class BoundedCandleBackfill:
             page_tasks.append(task)
 
         pages = await asyncio.gather(*page_tasks)
-        windows = tuple((start, end) for _product_id, start, end, _timeframe in request_windows)
         try:
             converted_pages = tuple(
-                tuple(self._convert_rest_candle(plan.product_id, candle, plan.source_timeframe) for candle in page)
-                for page in pages
+                tuple(self._convert_rest_candle(plan.product_id, candle, request_window[3]) for candle in page)
+                for request_window, page in zip(request_windows, pages)
             )
         except (InvalidOperation, KeyError, TypeError, ValueError) as exc:
             raise BackfillError(f"invalid REST candle response for {plan.product_id}: {exc}") from exc
         if any(
             candle.start < page_start or candle.start > page_end
-            for (page_start, page_end), page in zip(windows, converted_pages)
+            for (_product_id, page_start, page_end, _timeframe), page in zip(request_windows, converted_pages)
             for candle in page
         ):
             raise BackfillError(f"REST candle response for {plan.product_id} is outside the requested window")
+        source_pages = tuple(
+            (request_window, page)
+            for request_window, page in zip(request_windows, converted_pages)
+            if request_window != plan.seed_request_window
+        )
         source = tuple(sorted(
             (
                 candle
-                for (_page_start, page_end), page in zip(windows, converted_pages)
+                for (_product_id, _page_start, page_end, _timeframe), page in source_pages
                 for candle in page
                 if candle.start < page_end
             ),
@@ -451,6 +492,22 @@ class BoundedCandleBackfill:
         if len(starts) != len(set(starts)) or any(start % interval for start in starts):
             raise BackfillError(f"REST candle response for {plan.product_id} has duplicate or misaligned starts")
         prior = next((candle for candle in reversed(source) if candle.start < plan.source_start), None)
+        if prior is None and plan.seed_request_window is not None:
+            seed_page = converted_pages[request_windows.index(plan.seed_request_window)]
+            seed_interval = TIMEFRAME_MAP[plan.seed_request_window[3]]
+            seed_end = plan.seed_request_window[2]
+            seed_starts = [candle.start for candle in seed_page if candle.start < seed_end]
+            if len(seed_starts) != len(set(seed_starts)) or any(start % seed_interval for start in seed_starts):
+                raise BackfillError(
+                    f"REST candle response for {plan.product_id} has duplicate or misaligned seed starts"
+                )
+            prior = next(
+                (
+                    candle for candle in reversed(sorted(seed_page, key=lambda candle: candle.start))
+                    if candle.start + seed_interval <= seed_end
+                ),
+                None,
+            )
         source = tuple(candle for candle in source if candle.start >= plan.source_start)
         try:
             return rollup_closed_candles(
