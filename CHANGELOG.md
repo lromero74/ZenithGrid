@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.39.16] - 2026-07-20
+
+### Fixed
+- **Repeated live-gap confirmations now reuse validated causal context without weakening proof.** After one fully closed, aligned hourly or daily seed page is validated, later retries for that exact public request window fetch only fresh fine-grained candles. Malformed seeds and different windows remain fail-closed, the cache is FIFO-bounded to 5,000 public windows, all three authoritative unchanged-content confirmations remain independent, and the shared adaptive 15-request-per-minute ceiling is unchanged.
+
 ## [v3.39.15] - 2026-07-20
 
 ### Fixed

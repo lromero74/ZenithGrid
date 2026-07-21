@@ -739,6 +739,7 @@ async def test_requirement_backfill_retries_missing_leading_seed_with_bounded_co
 
     first = await service.backfill_requirements(requirements, end=30_300)
     second = await service.backfill_requirements(requirements, end=30_300)
+    third = await service.backfill_requirements(requirements, end=30_300)
 
     assert first.completed == {}
     assert "prior close" in first.errors[("THIN-USD", "ONE_MINUTE")]
@@ -748,7 +749,9 @@ async def test_requirement_backfill_retries_missing_leading_seed_with_bounded_co
     assert candles[0].close == Decimal("100.5")
     assert candles[0]._synthetic is True
     assert second.request_count == 2
-    assert permit.await_count == 3
+    assert third.completed == second.completed
+    assert third.request_count == 1
+    assert permit.await_count == 4
 
 
 @pytest.mark.asyncio
@@ -815,6 +818,36 @@ async def test_coarse_seed_learning_evicts_oldest_public_series_at_capacity():
 
 
 @pytest.mark.asyncio
+async def test_validated_coarse_seed_cache_is_exact_window_scoped_and_fifo_bounded():
+    async def fetch(_product_id, _start, end, granularity):
+        if granularity == "ONE_HOUR":
+            return [_rest_candle(end - 3_600)]
+        return [_rest_candle(end - 240), _rest_candle(end - 120)]
+
+    cached = ClosedCandle(
+        product_id="P0-USD", timeframe="ONE_HOUR", start=0,
+        open=Decimal("100"), high=Decimal("101"), low=Decimal("99"),
+        close=Decimal("100.5"), volume=Decimal("2.5"), trade_count=0,
+    )
+    service = BoundedCandleBackfill(fetch_candles=fetch, max_requests_per_run=2)
+    oldest = ("P0-USD", 0, 3_600, "ONE_HOUR")
+    service._coarse_seed_cache = {
+        (f"P{index}-USD", 0, 3_600, "ONE_HOUR"): cached
+        for index in range(MAX_LEARNED_COARSE_SEEDS)
+    }
+    service._coarse_seed_required[("NEW-USD", "ONE_MINUTE")] = None
+
+    first_window = await service.backfill_requirements({("NEW-USD", "ONE_MINUTE"): 5}, end=30_300)
+    shifted_window = await service.backfill_requirements({("NEW-USD", "ONE_MINUTE"): 5}, end=60_300)
+
+    assert first_window.request_count == shifted_window.request_count == 2
+    assert len(service._coarse_seed_cache) == MAX_LEARNED_COARSE_SEEDS
+    assert oldest not in service._coarse_seed_cache
+    assert ("NEW-USD", 0, 14_400, "ONE_HOUR") in service._coarse_seed_cache
+    assert ("NEW-USD", 0, 43_200, "ONE_HOUR") in service._coarse_seed_cache
+
+
+@pytest.mark.asyncio
 async def test_empty_fine_history_retry_uses_coarse_seed_for_fully_quiet_window():
     async def fetch(_product_id, _start, end, granularity):
         if granularity == "ONE_HOUR":
@@ -872,11 +905,15 @@ async def test_coarse_seed_retry_rejects_misaligned_seed_candle():
 
     await service.backfill_requirements(requirements, end=30_300)
     result = await service.backfill_requirements(requirements, end=30_300)
+    repeated = await service.backfill_requirements(requirements, end=30_300)
 
     assert result.completed == {}
     assert "misaligned seed" in result.errors[("THIN-USD", "ONE_MINUTE")]
     assert result.coverage_windows == {}
-    assert calls == 3
+    assert repeated.completed == {}
+    assert "misaligned seed" in repeated.errors[("THIN-USD", "ONE_MINUTE")]
+    assert service._coarse_seed_cache == {}
+    assert calls == 5
 
 
 @pytest.mark.asyncio
