@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.39.19] - 2026-07-24
+
+### Fixed
+- **Correlated Coinbase WebSocket reconnects now create smaller repair cohorts without increasing REST traffic.** Public market data now uses twelve logical shards, starts primary feeds before backup feeds, and serializes connection/subscription handshakes. A failed pair of sockets therefore affects roughly half as many products, while redundant sockets no longer begin with synchronized lifetimes and Coinbase subscription messages remain paced. The existing 15-request-per-minute candle repair ceiling, bot pair coverage, strategy rules, account scope, and shadow-only execution state are unchanged.
+
 ## [v3.39.18] - 2026-07-24
 
 ### Fixed
