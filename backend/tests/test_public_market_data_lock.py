@@ -82,6 +82,17 @@ class TestRateLockCrossLoop:
 
 
 class TestRateLimitFunctionality:
+    def setup_method(self):
+        from app.coinbase_api import public_market_data
+
+        public_market_data._last_request_time = 0.0
+        public_market_data._last_physical_request_time = 0.0
+        public_market_data._next_physical_ticket = 0
+        public_market_data._serving_physical_ticket = 0
+        public_market_data._cancelled_physical_tickets.clear()
+        public_market_data._public_rate_limit_cooldown_until = 0.0
+        public_market_data._priority_request_waiters = 0
+
     def test_rate_limit_slot_reserved_before_sleep(self):
         """
         _last_request_time must be advanced (slot reserved) BEFORE
@@ -93,6 +104,7 @@ class TestRateLimitFunctionality:
         # Reset state
         public_market_data._last_request_time = 0.0
         public_market_data._last_physical_request_time = 0.0
+        public_market_data._public_rate_limit_cooldown_until = 0.0
         public_market_data._priority_request_waiters = 0
 
         sleep_calls = []
@@ -215,6 +227,155 @@ class TestRateLimitFunctionality:
         assert abs(sleep_calls[0] - 0.15) < 1e-9
         mock_client_instance.get.assert_awaited_once()
 
+    def test_physical_requests_remain_serialized_until_the_prior_response_completes(self):
+        from app.coinbase_api import public_market_data
+
+        public_market_data._last_request_time = 0.0
+        public_market_data._last_physical_request_time = 0.0
+        public_market_data._priority_request_waiters = 0
+        first_started = asyncio.Event()
+        release_first = asyncio.Event()
+        active_requests = 0
+        peak_active_requests = 0
+
+        async def physical_get(_url, params=None):
+            nonlocal active_requests, peak_active_requests
+            active_requests += 1
+            peak_active_requests = max(peak_active_requests, active_requests)
+            if not first_started.is_set():
+                first_started.set()
+                await release_first.wait()
+            active_requests -= 1
+            response = mock.MagicMock(status_code=200)
+            response.json.return_value = {}
+            response.raise_for_status = mock.MagicMock()
+            return response
+
+        client = mock.AsyncMock()
+        client.__aenter__ = mock.AsyncMock(return_value=client)
+        client.__aexit__ = mock.AsyncMock(return_value=False)
+        client.get = mock.AsyncMock(side_effect=physical_get)
+
+        async def run_test():
+            with (
+                mock.patch(
+                    "app.coinbase_api.public_market_data.PUBLIC_REQUEST_MIN_INTERVAL_SECONDS",
+                    0.001,
+                ),
+                mock.patch("httpx.AsyncClient", return_value=client),
+            ):
+                first = asyncio.create_task(public_market_data._public_request("/first"))
+                await first_started.wait()
+                second = asyncio.create_task(public_market_data._public_request("/second"))
+                await asyncio.sleep(0.01)
+                assert client.get.await_count == 1
+                release_first.set()
+                await asyncio.gather(first, second)
+
+        asyncio.run(run_test())
+
+        assert peak_active_requests == 1
+        assert client.get.await_count == 2
+
+    def test_physical_429_cools_all_public_callers_before_another_endpoint_starts(self):
+        from app.coinbase_api import public_market_data
+
+        public_market_data._last_request_time = 0.0
+        public_market_data._last_physical_request_time = 0.0
+        public_market_data._priority_request_waiters = 0
+        clock = {"now": 100.0}
+        sleep_calls = []
+        rate_limited = mock.MagicMock(status_code=429)
+        success = mock.MagicMock(status_code=200)
+        success.json.return_value = {}
+        success.raise_for_status = mock.MagicMock()
+        client = mock.AsyncMock()
+        client.__aenter__ = mock.AsyncMock(return_value=client)
+        client.__aexit__ = mock.AsyncMock(return_value=False)
+        client.get = mock.AsyncMock(side_effect=[rate_limited, success])
+
+        async def mock_sleep(duration):
+            sleep_calls.append(duration)
+            clock["now"] += duration
+
+        async def run_test():
+            throttled = False
+            with (
+                mock.patch(
+                    "app.coinbase_api.public_market_data.time.monotonic",
+                    side_effect=lambda: clock["now"],
+                ),
+                mock.patch(
+                    "app.coinbase_api.public_market_data.asyncio.sleep",
+                    side_effect=mock_sleep,
+                ),
+                mock.patch("httpx.AsyncClient", return_value=client),
+            ):
+                try:
+                    await public_market_data._public_request(
+                        "/first",
+                        retry_on_failure=False,
+                        notify_rate_limit=False,
+                    )
+                except public_market_data.PublicRateLimitError:
+                    throttled = True
+                assert throttled
+                await public_market_data._public_request("/second")
+
+        asyncio.run(run_test())
+
+        assert abs(sum(sleep_calls) - public_market_data.PUBLIC_RATE_LIMIT_COOLDOWN_SECONDS) < 1e-9
+        assert client.get.await_count == 2
+
+    def test_cancelled_waiting_physical_ticket_does_not_block_the_next_caller(self):
+        from app.coinbase_api import public_market_data
+
+        first_started = asyncio.Event()
+        release_first = asyncio.Event()
+
+        async def physical_get(url, params=None):
+            if url.endswith("/first"):
+                first_started.set()
+                await release_first.wait()
+            response = mock.MagicMock(status_code=200)
+            response.json.return_value = {}
+            response.raise_for_status = mock.MagicMock()
+            return response
+
+        client = mock.AsyncMock()
+        client.__aenter__ = mock.AsyncMock(return_value=client)
+        client.__aexit__ = mock.AsyncMock(return_value=False)
+        client.get = mock.AsyncMock(side_effect=physical_get)
+
+        async def run_test():
+            with (
+                mock.patch(
+                    "app.coinbase_api.public_market_data.PUBLIC_REQUEST_MIN_INTERVAL_SECONDS",
+                    0.001,
+                ),
+                mock.patch("httpx.AsyncClient", return_value=client),
+            ):
+                first = asyncio.create_task(public_market_data._public_request("/first"))
+                await first_started.wait()
+                cancelled = asyncio.create_task(public_market_data._public_request("/cancelled"))
+                await asyncio.sleep(0.01)
+                cancelled.cancel()
+                try:
+                    await cancelled
+                except asyncio.CancelledError:
+                    pass
+                third = asyncio.create_task(public_market_data._public_request("/third"))
+                release_first.set()
+                await asyncio.wait_for(asyncio.gather(first, third), timeout=1.0)
+
+        asyncio.run(run_test())
+
+        started_urls = [call.args[0] for call in client.get.await_args_list]
+        assert started_urls == [
+            f"{public_market_data.BASE_URL}/first",
+            f"{public_market_data.BASE_URL}/third",
+        ]
+
     def test_priority_request_bypasses_legacy_future_reservation_tail(self):
         from app.coinbase_api import public_market_data
 
@@ -231,7 +392,10 @@ class TestRateLimitFunctionality:
 
         with (
             mock.patch("app.coinbase_api.public_market_data.time.monotonic", return_value=100.0),
-            mock.patch("app.coinbase_api.public_market_data.asyncio.sleep", new=mock.AsyncMock()) as sleep,
+            mock.patch(
+                "app.coinbase_api.public_market_data.asyncio.sleep",
+                new=mock.AsyncMock(side_effect=AssertionError("serving ticket must not yield")),
+            ) as sleep,
             mock.patch("httpx.AsyncClient", return_value=mock_client_instance),
         ):
             asyncio.run(public_market_data._public_request("/test", priority=True))
@@ -240,19 +404,12 @@ class TestRateLimitFunctionality:
         assert public_market_data._priority_request_waiters == 0
         mock_client_instance.get.assert_awaited_once()
 
-    def test_normal_request_yields_to_waiting_priority_request(self):
+    def test_serving_normal_ticket_does_not_deadlock_behind_later_priority_waiter(self):
         from app.coinbase_api import public_market_data
 
         public_market_data._last_request_time = 0.0
         public_market_data._last_physical_request_time = 0.0
         public_market_data._priority_request_waiters = 1
-        clock = {"now": 100.0}
-        sleep_calls = []
-
-        async def mock_sleep(duration):
-            sleep_calls.append(duration)
-            clock["now"] += duration
-            public_market_data._priority_request_waiters = 0
 
         mock_resp = mock.MagicMock(status_code=200)
         mock_resp.json.return_value = {}
@@ -265,14 +422,17 @@ class TestRateLimitFunctionality:
         with (
             mock.patch(
                 "app.coinbase_api.public_market_data.time.monotonic",
-                side_effect=lambda: clock["now"],
+                return_value=100.0,
             ),
-            mock.patch("app.coinbase_api.public_market_data.asyncio.sleep", side_effect=mock_sleep),
+            mock.patch(
+                "app.coinbase_api.public_market_data.asyncio.sleep",
+                new=mock.AsyncMock(side_effect=AssertionError("serving ticket must not yield")),
+            ) as sleep,
             mock.patch("httpx.AsyncClient", return_value=mock_client_instance),
         ):
             asyncio.run(public_market_data._public_request("/test"))
 
-        assert sleep_calls == [public_market_data.PUBLIC_REQUEST_MIN_INTERVAL_SECONDS]
+        sleep.assert_not_awaited()
         mock_client_instance.get.assert_awaited_once()
 
     def test_priority_overtakes_reserved_normal_tail_without_exceeding_physical_rate(self):
