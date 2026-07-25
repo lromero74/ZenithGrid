@@ -362,6 +362,7 @@ when work is partial or a decision changes.
   - [x] Preserve authoritative reset cause across the first post-configuration readiness observation
   - [x] Keep unresolved live-gap retries on the repair cadence while restart/history work retains exponential backoff
   - [x] Track restart recovery by exact bucket identity so delayed pre-start buckets can join without replay exemption
+  - [x] Preserve exact restart attribution across requirement resets without restoring challenge credit
   - [ ] Armed production restart challenge completes after readiness and a new live candle
   - [ ] Tagged production bounded shard reconnect and gap-repair exercise completes
   - [ ] Evidence-sufficient production shadow-ingestion acceptance run
@@ -2522,6 +2523,24 @@ pending; the same repaired bucket cannot regain exemption, and any interior, out
 new-product live gap is absent from the exact restart-only map and starts a fresh five-minute SLA clock. This changes
 no repair permit, ordering, shared REST ceiling, pair coverage, account scope, strategy condition, or execution path
 and grants no Phase 3 credit until the tagged correction proves the behavior in production.
+
+**v3.39.17 requirement-reset finding and v3.39.18 correction (2026-07-25):** exact tag `v3.39.17` started at
+`03:11:32Z` with 278/278 products confirmed on both physical sources, zero reconnect, sequence, parse, alert, or
+current-generation Coinbase throttle events, and the unchanged effective 15-request-per-minute ceiling. Its exact
+restart cohort initially contained 556 series with zero repair-SLA breaches. The first periodic subscription
+reconciliation changed requirement membership at `03:12:57Z`, correctly reset quantitative evidence, and correctly
+disqualified the exact-cohort restart challenge. However, acceptance also discarded active restart attribution while
+the pipeline still reported hundreds of the same exact pre-start bucket identities. Those buckets became apparent
+live gaps; at 318 seconds, 414 remaining series simultaneously recorded false live SLA breaches despite unchanged
+transport health and zero source-late trades. This invalidates the `v3.39.17` generation. v3.39.18 separates exact
+bucket attribution from challenge credit: `requirements_changed` retains active and seen bucket identities only for
+overlapping configured series while still clearing the restart challenge and every quantitative counter. The next
+atomic pipeline observation intersects retained attribution with the current exact restart-only map. Removed series
+are pruned, a repaired exact bucket cannot re-enter, a new pipeline-proven pre-start bucket can join, and any mixed or
+live expansion loses attribution and begins a fresh five-minute clock. The global REST ceiling, repair priority,
+subscription breadth, account scope, strategy conditions, and execution ownership remain unchanged. No Phase 3
+credit is granted until the tagged correction crosses the production SLA boundary and a fresh restart challenge
+later completes.
 
 ---
 
