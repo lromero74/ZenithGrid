@@ -451,7 +451,7 @@ async def test_acknowledgement_failure_keeps_route_replayable():
 
 
 @pytest.mark.asyncio
-async def test_redis_acknowledgement_timeout_keeps_committed_route_replayable():
+async def test_redis_acknowledgement_timeout_retries_without_replaying_committed_route():
     subscription = _subscription()
     index = StreamSubscriptionIndex((subscription,))
     pipeline = StreamCandlePipeline(redis=AsyncMock())
@@ -471,6 +471,39 @@ async def test_redis_acknowledgement_timeout_keeps_committed_route_replayable():
 
     await coordinator.capture_closes((_candle(),))
     await coordinator.scheduler.join()
+    recovered = await coordinator.telemetry()
+    await coordinator.stop()
+
+    assert handler.await_count == 1
+    assert journal.pending == {}
+    assert recovered["terminal_recovery_pending"] == 0
+    assert recovered["terminal_acknowledgement_retries"] == 1
+    assert recovered["terminal_acknowledgement_failures"] == 0
+    assert recovered["failures"] == 0
+
+
+@pytest.mark.asyncio
+async def test_exhausted_redis_acknowledgement_timeouts_keep_committed_route_replayable():
+    subscription = _subscription()
+    index = StreamSubscriptionIndex((subscription,))
+    pipeline = StreamCandlePipeline(redis=AsyncMock())
+    pipeline.configure_requirements(index.requirements)
+    pipeline.store.append(_candle(), recorded_at=NOW)
+    journal = HangOnceAcknowledgeJournal()
+    handler = AsyncMock(side_effect=_result)
+    coordinator = ShadowEvaluationCoordinator(
+        index,
+        pipeline,
+        journal,
+        FakeStateStore(),
+        handler,
+        redis_timeout_seconds=0.01,
+        max_attempts=1,
+    )
+    await coordinator.start()
+
+    await coordinator.capture_closes((_candle(),))
+    await coordinator.scheduler.join()
     recovering = await coordinator.telemetry()
     report = await coordinator.capture_closes(())
     await coordinator.scheduler.join()
@@ -482,6 +515,7 @@ async def test_redis_acknowledgement_timeout_keeps_committed_route_replayable():
     assert handler.await_count == 1
     assert journal.pending == {}
     assert recovered["terminal_recovery_pending"] == 0
+    assert recovered["terminal_acknowledgement_retries"] == 0
     assert recovered["terminal_acknowledgement_failures"] == 1
 
 

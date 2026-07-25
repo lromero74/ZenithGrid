@@ -822,6 +822,11 @@ def assess_acceptance(
             decision_evidence.get("enabled") is True
             and decision_evidence.get("available") is True
         ),
+        "no_shadow_evaluation_failures": (
+            isinstance(decision_evidence.get("failures"), int)
+            and not isinstance(decision_evidence.get("failures"), bool)
+            and decision_evidence["failures"] == 0
+        ),
         "decision_evidence_generation": _same_evidence_generation(acceptance, {
             "evidence_version": decision_evidence.get("decision_evidence_version"),
             "evidence_started_at": decision_evidence.get("decision_evidence_started_at"),
