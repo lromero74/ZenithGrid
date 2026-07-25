@@ -1,7 +1,7 @@
 {
   "project": "BTC-Bot",
-  "version": "v3.39.21",
-  "updated": "2026-07-24",
+  "version": "v3.39.22",
+  "updated": "2026-07-25",
   "description": "Big Truckin' Crypto Bot - Autonomous trading platform with multi-strategy support, AI-powered analysis, and real-time monitoring",
   "split_files": {
     "backend": "docs/architecture/backend.json",

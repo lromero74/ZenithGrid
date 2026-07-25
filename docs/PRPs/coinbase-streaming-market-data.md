@@ -337,6 +337,7 @@ when work is partial or a decision changes.
   - [x] Tagged same-cohort production restart arms the schema-v4 recovery challenge
   - [x] Operator-safe single-shard recovery exercise command and fail-closed production wrapper
   - [x] Physical REST retry accounting and 15-request/minute headroom after live Coinbase throttling
+  - [x] Serialize physical public responses and cool every endpoint after a confirmed Coinbase 429
   - [x] Gap-first fair repair selection within the unchanged physical REST ceiling
   - [x] Preserve validated sparse REST coverage when history normalization remains incomplete
   - [x] Plan closed exact-gap proof independently from full strategy-history warm-up
@@ -390,6 +391,7 @@ when work is partial or a decision changes.
   - [x] Restart-safe prior state and bounded shadow-result comparison
   - [x] Same-user second-account, shared-manager RBAC, and different-user routing isolation tests
   - [x] Retry transient terminal journal timeouts and require zero shadow failures for Phase 3 admission
+  - [x] Move stream-safe indicator computation off the trader event loop without moving account state
 - [ ] Phase 5 - Canary execution owner
   - [x] Authoritative operator-controlled engine configuration, execution kill switch, and exact-route allowlist
   - [x] REST new-entry fence preserving existing-position management
@@ -2640,6 +2642,36 @@ failures. Phase 3 assessment now requires a well-formed zero aggregate shadow fa
 unrecovered evaluator, comparison-observer, or terminal handoff failure can be omitted from admission. This changes
 no Coinbase request limit, pair breadth, strategy/category rule, account query or key scope, execution owner, or
 shadow-only deployment state, and grants no acceptance or canary credit until tagged production proof.
+
+**v3.39.21 production load finding and v3.39.22 correction (2026-07-25):** exact tag `v3.39.21` started at
+`07:00:19Z` in combined shadow mode. By `08:48Z`, all 286 intended products retained 100% logical and two-source
+redundant confirmation through five aggregate source reconnects. The candle builder had accepted/deduplicated
+129,015 alternate-source trades, classified all 930 late-after-close trades as source-late, and recorded zero dedupe
+capacity eviction. Twenty remaining degraded series were exact restart gaps, active and cumulative live repair-SLA
+breaches stayed zero, and every shadow queue and durable journal count returned to zero after 38,193 completed
+evaluations. This continues to validate live-gap priority and durable replay but does not complete readiness or the
+restart/reconnect acceptance gates.
+
+Three terminal acknowledgement timeouts were absorbed by the new bounded retry. A fourth exhausted both attempts at
+`08:31Z` and correctly latched one shadow failure, invalidating the generation despite zero failed or finally timed
+out evaluations. Redis commands around that event completed in 35-53 milliseconds, while one earlier strategy
+attempt also reached its 20-second deadline before succeeding on retry. This isolates combined-loop scheduling
+starvation rather than Redis execution latency. v3.39.22 keeps exact-account database sessions, filters, position
+state, durable claims, and result commits on the trader loop, but sends only stream-approved indicator computation
+to a worker thread. AI, fear/greed, and live-spread configurations remain suppressed before that boundary.
+
+At `08:37:59Z` an ordinary public ticker request received a Coinbase 429; one second later a public candle request
+also received 429. The shared stream feedback correctly reset evidence and lowered its effective budget from 15 to
+10 requests/minute, but the public transport fence had released each timestamp before awaiting `client.get`.
+Consequently, a stalled earlier coroutine could resume beside a later caller after both had passed the timestamp
+check, and the first 429 did not stop a different endpoint during recovery. v3.39.22 gives every physical attempt a
+process-wide cancellation-safe response ticket across the main and secondary loops. Only one response turn may be
+active; priority repair still overtakes ordinary callers that remain in their reservation delay, while an
+already-serving normal turn completes before later priority work. Any actual 429 starts a process-wide 60-second
+cooldown before candles, tickers, paper lookups, repair, parity, or retries may emit again. The clean-state 200 ms
+cadence, caches, fair multi-bot breadth, 15/minute stream ceiling, strategy conditions, account scope, and
+shadow-only execution state remain unchanged. The `v3.39.21` generation grants no Phase 3 or canary credit, and
+v3.39.22 must prove zero acknowledgement failures and zero current-generation Coinbase throttles in production.
 
 ---
 
