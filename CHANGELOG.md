@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.39.17] - 2026-07-24
+
+### Fixed
+- **Delayed pre-start candle gaps now retain restart attribution by exact bucket rather than by series.** A newly discovered pre-start bucket can join an ongoing restart recovery even when the same product/timeframe repaired an earlier startup bucket. Reappearance of the same repaired bucket and any mixed or post-start live gap still receive the normal five-minute repair SLA. Coinbase request limits, repair priority, pair coverage, strategy behavior, and execution ownership are unchanged.
+
 ## [v3.39.16] - 2026-07-20
 
 ### Fixed
