@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.39.23] - 2026-07-25
+
+### Fixed
+- **Restart-only candle gaps no longer wait exponentially between successful proof confirmations.** A completed exact-gap repair that still needs another unchanged-content confirmation retries on the normal one-minute repair cadence. Failed repairs and general history warm-up retain bounded exponential backoff, and all work remains inside the unchanged shared 15-request-per-minute Coinbase ceiling.
+
 ## [v3.39.22] - 2026-07-25
 
 ### Fixed
