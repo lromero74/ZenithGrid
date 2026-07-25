@@ -12,6 +12,8 @@ from app.utils.candle_utils import TIMEFRAME_MAP
 
 _PRODUCT_ID_PATTERN = re.compile(r"^[A-Z0-9]+(?:-[A-Z0-9]+)+$")
 
+RestartGapBuckets = dict[tuple[str, str], frozenset[int]]
+
 
 def is_valid_product_id(product_id: object) -> bool:
     return isinstance(product_id, str) and _PRODUCT_ID_PATTERN.fullmatch(product_id) is not None
