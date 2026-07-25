@@ -620,6 +620,91 @@ async def test_new_prestart_bucket_can_reenter_restart_cohort_after_same_series_
 
 
 @pytest.mark.asyncio
+async def test_requirement_change_preserves_active_restart_bucket_attribution():
+    key = ("BTC-USD", "ONE_MINUTE")
+    added_key = ("ETH-USD", "ONE_MINUTE")
+    original = StreamAcceptanceTracker(continuity_gap_seconds=600)
+    original.configure_series({key: 1}, started_at=BASE_TIME)
+    original.observe(degraded_series=set(), now=BASE_TIME + timedelta(seconds=10))
+    redis = AsyncMock()
+    redis.get.return_value = json.dumps(original.snapshot(now=BASE_TIME + timedelta(seconds=10)))
+    restored = StreamAcceptanceTracker(repair_sla_seconds=300, continuity_gap_seconds=600)
+    await restored.restore_snapshot(redis, {key: 1}, now=BASE_TIME + timedelta(seconds=15))
+    restored.observe(
+        degraded_series={key},
+        restart_recovery=({key: frozenset({BASE_START})}, True),
+        now=BASE_TIME + timedelta(seconds=16),
+    )
+
+    restored.configure_series(
+        {key: 1, added_key: 1},
+        started_at=BASE_TIME + timedelta(seconds=20),
+        reset_reason="requirements_changed",
+    )
+    restored.observe(
+        degraded_series={key},
+        restart_recovery=({key: frozenset({BASE_START})}, False),
+        now=BASE_TIME + timedelta(seconds=21),
+    )
+    attributed = restored.snapshot(now=BASE_TIME + timedelta(seconds=322))
+
+    assert attributed["window_reset_reason"] == "requirements_changed"
+    assert attributed["restart_recovery_pending"] is False
+    assert attributed["restart_recovery_gaps"] == ["BTC-USD|ONE_MINUTE"]
+    assert attributed["repair_sla_breach_count"] == 0
+
+    restored.observe(
+        degraded_series={key},
+        restart_recovery=({}, False),
+        now=BASE_TIME + timedelta(seconds=323),
+    )
+    live = restored.snapshot(now=BASE_TIME + timedelta(seconds=624))
+
+    assert live["restart_recovery_gaps"] == []
+    assert live["repair_sla_breach_count"] == 1
+    assert live["active_repair_sla_breaches"] == ["BTC-USD|ONE_MINUTE"]
+
+
+@pytest.mark.asyncio
+async def test_requirement_change_does_not_let_repaired_restart_bucket_reenter():
+    key = ("BTC-USD", "ONE_MINUTE")
+    added_key = ("ETH-USD", "ONE_MINUTE")
+    original = StreamAcceptanceTracker(continuity_gap_seconds=600)
+    original.configure_series({key: 1}, started_at=BASE_TIME)
+    original.observe(degraded_series=set(), now=BASE_TIME + timedelta(seconds=10))
+    redis = AsyncMock()
+    redis.get.return_value = json.dumps(original.snapshot(now=BASE_TIME + timedelta(seconds=10)))
+    restored = StreamAcceptanceTracker(repair_sla_seconds=300, continuity_gap_seconds=600)
+    await restored.restore_snapshot(redis, {key: 1}, now=BASE_TIME + timedelta(seconds=15))
+    restored.observe(
+        degraded_series={key},
+        restart_recovery=({key: frozenset({BASE_START})}, True),
+        now=BASE_TIME + timedelta(seconds=16),
+    )
+    restored.configure_series(
+        {key: 1, added_key: 1},
+        started_at=BASE_TIME + timedelta(seconds=20),
+        reset_reason="requirements_changed",
+    )
+    restored.observe(
+        degraded_series=set(),
+        restart_recovery=({}, False),
+        now=BASE_TIME + timedelta(seconds=21),
+    )
+
+    restored.observe(
+        degraded_series={key},
+        restart_recovery=({key: frozenset({BASE_START})}, False),
+        now=BASE_TIME + timedelta(seconds=22),
+    )
+    replayed = restored.snapshot(now=BASE_TIME + timedelta(seconds=323))
+
+    assert replayed["restart_recovery_gaps"] == []
+    assert replayed["repair_sla_breach_count"] == 1
+    assert replayed["active_repair_sla_breaches"] == ["BTC-USD|ONE_MINUTE"]
+
+
+@pytest.mark.asyncio
 async def test_captured_restart_series_loses_exemption_when_exact_window_expands():
     key = ("BTC-USD", "ONE_MINUTE")
     original = StreamAcceptanceTracker(continuity_gap_seconds=600)
