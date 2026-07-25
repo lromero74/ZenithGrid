@@ -366,8 +366,10 @@ when work is partial or a decision changes.
   - [x] Preserve authoritative reset cause across the first post-configuration readiness observation
   - [x] Keep unresolved live-gap retries on the repair cadence while restart/history work retains exponential backoff
   - [x] Bypass inherited restart/history backoff when a series acquires a new live gap
+  - [x] Keep successful exact-gap proof confirmations on cadence while failures and warming retain backoff
   - [x] Track restart recovery by exact bucket identity so delayed pre-start buckets can join without replay exemption
   - [x] Preserve exact restart attribution across requirement resets without restoring challenge credit
+  - [x] Isolate external content refresh from the split trader event loop with role-owned scheduler jobs
   - [ ] Armed production restart challenge completes after readiness and a new live candle
   - [ ] Tagged production bounded shard reconnect and gap-repair exercise completes
   - [ ] Evidence-sufficient production shadow-ingestion acceptance run
@@ -2672,6 +2674,79 @@ cooldown before candles, tickers, paper lookups, repair, parity, or retries may 
 cadence, caches, fair multi-bot breadth, 15/minute stream ceiling, strategy conditions, account scope, and
 shadow-only execution state remain unchanged. The `v3.39.21` generation grants no Phase 3 or canary credit, and
 v3.39.22 must prove zero acknowledgement failures and zero current-generation Coinbase throttles in production.
+
+**v3.39.22 final-tag resource and convergence checkpoint (2026-07-25):** exact tag `v3.39.22` started at
+`09:18:43Z` in combined shadow mode. Through `11:05Z`, all 293 intended products retained 100% logical and two-source
+confirmation with zero reconnects, sequence gaps, parse failures, dedupe-capacity evictions, current-generation
+Coinbase throttles, terminal acknowledgement failures, or stream execution. More than 30,000 shadow evaluations
+completed; three terminal acknowledgements used their bounded retry during early load, did not increase afterward,
+and every scheduler, durable journal, terminal, and recovery queue drained to zero.
+
+The uninterrupted final-tag 900.004-second resource audit passed all 15 gates: 55.542454% aggregate service CPU,
+919,597,056-byte peak service memory, 4,492,969-byte peak stream Redis usage, 45,302.779294 bytes/second WebSocket
+ingress, 0.370489-second maximum API latency, 30/30 healthy API probes with a 30.061825-second maximum cadence gap,
+and zero service restarts, leader-loss events, or OOM events. This completes final-tag resource validation for the
+transport/evaluator correction but does not waive the quantitative Phase 3 gates.
+
+An interim audit found 892 ordinary REST pair watchdogs between `09:22Z` and `10:39Z`. Baseline comparison prevented
+a false attribution to v3.39.22: v3.39.21 recorded 1,611 watchdogs in the preceding 138-minute interval, effectively
+the same rate. No speculative four-response transport relaxation was committed or deployed. The persistent watchdog
+rate is the known legacy REST-demand ceiling this PRP is intended to remove; timeout carry-forward preserves eventual
+REST coverage, while same-candle opportunity coverage remains unproven until stream ownership is admitted. At
+`11:05Z`, exact-account strategy history had converged from 1,637 to 1,232 warming series under the unchanged
+15-request/minute repair ceiling, with one restart-exempt degraded series and zero active or cumulative live repair-SLA
+breaches. History readiness, fresh evidence collection, parity/decision volume, restart completion, and bounded
+reconnect recovery remain open, so no Phase 3 or canary credit is claimed.
+
+**Open convergence watch:** the remaining degraded member is `GIGA-USD|THREE_MINUTE`. At `11:10Z`, its public
+one-minute checkpoint was current through `11:09Z`, but its three-minute checkpoint remained at `06:39Z`; this is a
+stalled restart-only rollup proof rather than missing live ingestion. The exact-gap unchanged-content path requires
+three authoritative confirmations. `update_repair_backoff` currently gives a still-degraded restart member
+exponential backoff even when the physical repair completed successfully, so confirmations can stretch to the
+one-hour maximum. Do not restart merely to change this while the broader final-tag history is converging. Observe
+whether the existing confirmations settle before readiness. If it remains the only blocker, the targeted TDD fix is
+to pass successfully completed exact-gap keys, not errors or general warming keys, through the fixed repair cadence
+when updating backoff; preserve the 15-request/minute ceiling and secondary priority. A new tagged generation must
+then repeat resource, throttle, and recovery proof.
+
+At `11:38:24Z`, the authoritative requirement membership changed from 293 to 270 eligible one-minute products.
+Subscription reconciliation exact-replaced the cohort with 270/270 logical and redundant confirmations and correctly
+started schema-v4 generation four with reset reason `requirements_changed`. At `11:50Z`, 714 series remained WARMING,
+the same one restart-exempt member remained degraded, and active/lifetime live repair-SLA breaches and
+current-generation Coinbase throttles remained zero. Do not combine pre-reset quantitative samples with this
+generation or infer whether the membership change came from Coinbase status or bot configuration without stronger
+evidence.
+
+**v3.39.23 held correction:** the targeted test seeds a restart-only exact gap with a sixth prior attempt, returns a
+successful physical repair that remains degraded for another unchanged-content confirmation, and proves the old code
+scheduled the next attempt at the one-hour cap. v3.39.23 intersects only the pre-attempt exact GAP cohort with
+`result.completed` and passes those keys through the existing fixed-cadence set. The test now proves a 60-second
+deadline. Errors, deferred keys, and general WARMING work retain exponential backoff; live gaps retain primary
+priority, restart gaps retain secondary priority, and every request still consumes the shared adaptive
+15-request/minute allowance. The correction changes no strategy, account, cache, category, pair, execution-owner, or
+public transport behavior. It is committed on `fix/restart-gap-confirmation-cadence` but must not be deployed merely
+to accelerate the current run; first determine whether the existing v3.39.22 confirmations settle before readiness.
+
+Continued `v3.39.22` observation disproved natural convergence. `GIGA-USD|THREE_MINUTE` remained degraded across the
+`12:21Z` and `13:21Z` hourly retry boundaries while broad WARMING history fell from 685 to 78 series. Two natural
+backup-source reconnects at `12:16Z` and `12:52Z` retained full logical/redundant subscription coverage and zero
+Coinbase throttles, but a later authoritative membership change from 270 to 269 products started generation five at
+`19:06:13Z`. At `22:11Z`, five one-day histories remained WARMING, 218 exact restart-attributed gaps were still
+degraded, and two non-exempt `ETHFI-USD` series had crossed the live repair SLA. The current generation therefore
+cannot receive quantitative, restart, reconnect, or canary credit and justifies shipping the fixed confirmation
+cadence before a fresh evidence run.
+
+The same long run exposed a separate combined-process isolation blocker. At the scheduled 30-minute content-refresh
+bursts, external feed requests, bot telemetry Redis writes, and shadow terminal journal acknowledgements timed out
+together. Generation-five health eventually reported four aggregate shadow failures, including one exhausted work
+timeout and three terminal acknowledgement failures, while durable recovery queues drained and stream execution
+remained disabled. In the existing split topology the web role returned before starting APScheduler, so every news
+and video fetch still ran on the trader event loop. v3.39.23 makes the scheduler role-aware: combined mode retains all
+jobs, split web owns only `content_refresh_news` and `content_refresh_videos`, and split trader retains every trading,
+account, safety, batch, and cleanup job except content refresh. This moves the observed external fan-out off the
+trading event loop without adding Coinbase requests or changing account scope, strategy behavior, or execution
+ownership. A fresh tagged split-process generation must prove zero shadow failures through multiple refresh
+boundaries before Phase 3 admission.
 
 ---
 

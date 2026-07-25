@@ -133,6 +133,35 @@ class TestSchedulerSetup:
             f"Duplicate job IDs found: {[jid for jid in job_ids if job_ids.count(jid) > 1]}"
         )
 
+    @pytest.mark.parametrize("job_id", ["content_refresh_news", "content_refresh_videos"])
+    def test_split_web_role_owns_only_content_refresh_jobs(self, job_id):
+        from app.monitor.scheduler import register_jobs
+
+        sched = AsyncIOScheduler()
+        register_jobs(utcnow(), scheduler=sched, process_role="web")
+
+        assert {job.id for job in sched.get_jobs()} == {
+            "content_refresh_news",
+            "content_refresh_videos",
+        }
+        assert sched.get_job(job_id) is not None
+
+    def test_split_trader_role_excludes_content_refresh_jobs(self):
+        from app.monitor.scheduler import register_jobs
+
+        sched = AsyncIOScheduler()
+        register_jobs(utcnow(), scheduler=sched, process_role="trader")
+
+        assert sched.get_job("auto_buy_monitor") is not None
+        assert sched.get_job("content_refresh_news") is None
+        assert sched.get_job("content_refresh_videos") is None
+
+    def test_register_jobs_rejects_unknown_process_role(self):
+        from app.monitor.scheduler import register_jobs
+
+        with pytest.raises(ValueError, match="scheduler process role"):
+            register_jobs(utcnow(), scheduler=AsyncIOScheduler(), process_role="unknown")
+
     def test_trading_pair_monitor_runs_shortly_after_startup(self):
         """Delisted configured pairs are pruned soon after app startup."""
         from app.monitor.scheduler import register_jobs

@@ -37,13 +37,24 @@ def _job_error_handler(event):
         )
 
 
-def register_jobs(startup_time: datetime, scheduler: AsyncIOScheduler = scheduler) -> None:
-    """Register all Tier 2 and Tier 3 jobs. Call once from startup_event()."""
+def register_jobs(
+    startup_time: datetime,
+    scheduler: AsyncIOScheduler = scheduler,
+    *,
+    process_role: str = "combined",
+) -> None:
+    """Register only the jobs owned by this process role."""
+    if process_role not in {"combined", "web", "trader"}:
+        raise ValueError("scheduler process role must be combined, web, or trader")
     scheduler.add_listener(_job_error_handler, EVENT_JOB_ERROR)
+    if process_role == "web":
+        _register_content_jobs(scheduler)
+        logger.info("APScheduler: registered %s web jobs", len(scheduler.get_jobs()))
+        return
     _register_tier2_jobs(startup_time, scheduler)
-    _register_tier3_jobs(startup_time, scheduler)
+    _register_tier3_jobs(startup_time, scheduler, include_content=process_role == "combined")
     _register_cleanup_jobs(startup_time, scheduler)
-    logger.info(f"APScheduler: registered {len(scheduler.get_jobs())} jobs")
+    logger.info("APScheduler: registered %s %s jobs", len(scheduler.get_jobs()), process_role)
 
 
 def _register_tier2_jobs(startup_time: datetime, scheduler: AsyncIOScheduler) -> None:
@@ -133,8 +144,8 @@ def _register_tier2_jobs(startup_time: datetime, scheduler: AsyncIOScheduler) ->
     )
 
 
-def _register_tier3_jobs(startup_time: datetime, scheduler: AsyncIOScheduler) -> None:
-    """Tier 3: batch jobs (hours-to-weeks cadence)."""
+def _register_content_jobs(scheduler: AsyncIOScheduler) -> None:
+    """Keep external content fan-out off the split trading event loop."""
     from app.services.content_refresh_service import content_refresh_service
     scheduler.add_job(
         content_refresh_service.refresh_news,
@@ -152,6 +163,17 @@ def _register_tier3_jobs(startup_time: datetime, scheduler: AsyncIOScheduler) ->
         coalesce=True,
         replace_existing=True,
     )
+
+
+def _register_tier3_jobs(
+    startup_time: datetime,
+    scheduler: AsyncIOScheduler,
+    *,
+    include_content: bool,
+) -> None:
+    """Tier 3: batch jobs (hours-to-weeks cadence)."""
+    if include_content:
+        _register_content_jobs(scheduler)
 
     from app.services.domain_blacklist_service import domain_blacklist_service
     scheduler.add_job(

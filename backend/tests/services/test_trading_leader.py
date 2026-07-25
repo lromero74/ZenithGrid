@@ -112,6 +112,8 @@ async def test_web_role_never_starts_trading_monitors():
     price_monitor = MagicMock()
     price_monitor.start_async = AsyncMock()
     stream_start = AsyncMock()
+    role_scheduler = MagicMock()
+    register_jobs = MagicMock()
     with (
         patch.object(settings, "process_role", "web"),
         patch.object(settings, "jwt_secret_key", "test-secret"),
@@ -127,11 +129,19 @@ async def test_web_role_never_starts_trading_monitors():
         patch("app.main.get_git_version_cached"),
         patch("app.main.get_latest_git_tag_cached"),
         patch("app.main._wire_event_bus_subscribers"),
+        patch("app.monitor.scheduler.scheduler", role_scheduler),
+        patch("app.monitor.scheduler.register_jobs", register_jobs),
     ):
         await startup_event()
 
     price_monitor.start_async.assert_not_awaited()
     stream_start.assert_not_awaited()
+    register_jobs.assert_called_once()
+    assert register_jobs.call_args.kwargs == {
+        "scheduler": role_scheduler,
+        "process_role": "web",
+    }
+    role_scheduler.start.assert_called_once_with()
     del app.state.redis_subscriber_task
 
 
@@ -141,6 +151,7 @@ async def test_web_role_installs_cross_process_stream_invalidation_when_feature_
     from app.main import app, startup_event
 
     publisher = MagicMock()
+    role_scheduler = MagicMock()
     with (
         patch.object(settings, "process_role", "web"),
         patch.object(settings, "stream_market_data_enabled", True),
@@ -156,6 +167,8 @@ async def test_web_role_installs_cross_process_stream_invalidation_when_feature_
         patch("app.main.get_git_version_cached"),
         patch("app.main.get_latest_git_tag_cached"),
         patch("app.main._wire_event_bus_subscribers"),
+        patch("app.monitor.scheduler.scheduler", role_scheduler),
+        patch("app.monitor.scheduler.register_jobs"),
         patch(
             "app.market_stream.invalidation.StreamSubscriptionInvalidationPublisher",
             return_value=publisher,
