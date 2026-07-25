@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.39.22] - 2026-07-25
+
+### Fixed
+- **Public Coinbase requests can no longer bunch together after an event-loop stall.** Candle, ticker, paper, and stream-repair calls now keep one physical response turn active at a time across both application event loops while retaining the normal five-request-per-second clean-state cadence and repair priority. A confirmed Coinbase 429 pauses all public callers for 60 seconds instead of allowing a different endpoint to retry during the same throttle window.
+- **Shadow indicator analysis no longer blocks market-data and journal scheduling.** Stream-safe, external-data-free strategy calculations run on a worker thread, while exact-account database loading, category/listing filters, strategy configuration, durable state, and order ownership remain on the trader event loop.
+
 ## [v3.39.21] - 2026-07-24
 
 ### Fixed

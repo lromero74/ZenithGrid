@@ -1,5 +1,6 @@
 """Authoritative, read-only strategy evaluation for immutable stream snapshots."""
 
+import asyncio
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -357,16 +358,20 @@ class ShadowStrategyEvaluator:
                     position_decision_context(position),
                 ),
             }
-        signal = await strategy.analyze_signal(
-            fastest_candles,
-            current_price,
-            candles_by_timeframe,
-            position=position_projection,
-            previous_indicators_cache=previous_indicators,
-            db=None,
-            user_id=bot.user_id,
-            product_id=work.snapshot.product_id,
-            spread_pct=None,
+        signal = await asyncio.to_thread(
+            lambda: asyncio.run(
+                strategy.analyze_signal(
+                    fastest_candles,
+                    current_price,
+                    candles_by_timeframe,
+                    position=position_projection,
+                    previous_indicators_cache=previous_indicators,
+                    db=None,
+                    user_id=bot.user_id,
+                    product_id=work.snapshot.product_id,
+                    spread_pct=None,
+                )
+            ),
         )
         if comparison_fingerprints is not None:
             comparison_fingerprints["decision"] = strategy_decision_fingerprint(signal)

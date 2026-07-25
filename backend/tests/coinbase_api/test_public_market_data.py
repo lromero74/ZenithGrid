@@ -46,6 +46,10 @@ def reset_rate_limiter():
     import app.coinbase_api.public_market_data as mod
     mod._last_request_time = 0.0
     mod._last_physical_request_time = 0.0
+    mod._next_physical_ticket = 0
+    mod._serving_physical_ticket = 0
+    mod._cancelled_physical_tickets.clear()
+    mod._public_rate_limit_cooldown_until = 0.0
     mod._priority_request_waiters = 0
 
 

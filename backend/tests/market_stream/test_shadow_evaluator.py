@@ -1,4 +1,5 @@
 import asyncio
+import threading
 from contextlib import asynccontextmanager
 from datetime import timedelta
 from decimal import Decimal
@@ -156,6 +157,28 @@ async def test_authoritative_shadow_evaluator_calls_strategy_with_snapshot_only_
     assert not db_session.new
     assert not db_session.dirty
     assert not db_session.deleted
+
+
+@pytest.mark.asyncio
+async def test_stream_safe_strategy_analysis_runs_off_the_database_event_loop_thread(db_session):
+    _owner, account, bot = await _entities(db_session)
+    database_thread_id = threading.get_ident()
+
+    class ThreadRecordingStrategy:
+        analysis_thread_id = None
+
+        async def analyze_signal(self, *_args, **_kwargs):
+            self.analysis_thread_id = threading.get_ident()
+            return {"base_order_signal": False}
+
+    strategy = ThreadRecordingStrategy()
+    handler = _handler(db_session, strategy)
+
+    result = await handler(_work(bot, account))
+
+    assert result.status == "evaluated"
+    assert strategy.analysis_thread_id is not None
+    assert strategy.analysis_thread_id != database_thread_id
 
 
 @pytest.mark.asyncio
