@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - **Restart-only candle gaps no longer wait exponentially between successful proof confirmations.** A completed exact-gap repair that still needs another unchanged-content confirmation retries on the normal one-minute repair cadence. Failed repairs and general history warm-up retain bounded exponential backoff, and all work remains inside the unchanged shared 15-request-per-minute Coinbase ceiling.
+- **Split-process trading no longer shares its event loop with external content refresh fan-out.** The web role owns the scheduled news and video refresh jobs, while the trader role retains trading monitors, account maintenance, safety jobs, and cleanup work. Combined deployments keep the existing all-in-one schedule.
 
 ## [v3.39.22] - 2026-07-25
 
