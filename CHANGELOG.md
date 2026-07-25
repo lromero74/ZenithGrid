@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.39.20] - 2026-07-24
+
+### Fixed
+- **New live candle gaps no longer inherit a delayed history retry.** A pair that becomes genuinely degraded now enters the live repair lane immediately and keeps repair capacity assigned even if an earlier WARMING or restart repair left a future retry deadline. Actual live repair failures still retry once per minute, and all repairs remain inside the existing 15-request-per-minute Coinbase ceiling.
+
 ## [v3.39.19] - 2026-07-24
 
 ### Fixed

@@ -150,6 +150,9 @@ def test_rest_budget_ignores_repairs_while_their_backoff_is_active():
     pipeline = MagicMock()
     pipeline.get_warming_requirements.return_value = {}
     pipeline.get_gap_requirements.return_value = {requirement: 100}
+    pipeline.get_gap_requirements.side_effect = lambda *, restart_only=False: (
+        {requirement: 100} if restart_only else {requirement: 100}
+    )
     pipeline.get_repair_requirements.return_value = {requirement: 100}
     budget = MagicMock(spec=StreamRestRequestBudget)
     budget.max_requests_per_minute = 15
@@ -166,6 +169,34 @@ def test_rest_budget_ignores_repairs_while_their_backoff_is_active():
 
     supervisor._rebalance_rest_budget(at=now + timedelta(seconds=31))
     budget.set_owner_limits.assert_called_with(repair=15, parity=0)
+
+
+def test_rest_budget_live_gap_bypasses_inherited_history_backoff():
+    now = datetime(2026, 7, 17, 12, 0, tzinfo=timezone.utc)
+    live = ("LIVE-USD", "ONE_MINUTE")
+    restart = ("RESTART-USD", "ONE_MINUTE")
+    pipeline = MagicMock()
+    pipeline.get_warming_requirements.return_value = {}
+    pipeline.get_gap_requirements.side_effect = lambda *, restart_only=False: (
+        {restart: 1} if restart_only else {live: 1, restart: 1}
+    )
+    pipeline.get_repair_requirements.return_value = {live: 1, restart: 1}
+    budget = MagicMock(spec=StreamRestRequestBudget)
+    budget.max_requests_per_minute = 15
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True),
+        redis=AsyncMock(),
+        candle_pipeline=pipeline,
+        rest_budget=budget,
+    )
+    supervisor._repair_not_before = {
+        live: now.timestamp() + 600,
+        restart: now.timestamp() + 600,
+    }
+
+    supervisor._rebalance_rest_budget(at=now)
+
+    budget.set_owner_limits.assert_called_once_with(repair=15, parity=0)
 
 
 @pytest.mark.asyncio
@@ -2495,6 +2526,45 @@ async def test_periodic_repair_prioritizes_live_gaps_before_restart_recovery():
 
     assert backfill.backfill_requirements.await_args.kwargs["priority_keys"] == {live}
     assert backfill.backfill_requirements.await_args.kwargs["secondary_priority_keys"] == {restart}
+
+
+@pytest.mark.asyncio
+async def test_new_live_gap_bypasses_inherited_warming_backoff():
+    live = ("LIVE-USD", "ONE_MINUTE")
+    restart = ("RESTART-USD", "ONE_MINUTE")
+    warming = ("WARM-USD", "ONE_HOUR")
+    pipeline = MagicMock()
+    pipeline.get_repair_requirements.return_value = {live: 1, restart: 1, warming: 2}
+    pipeline.get_gap_requirements.side_effect = lambda *, restart_only=False: (
+        {restart: 1} if restart_only else {live: 1, restart: 1}
+    )
+    pipeline.get_repair_fences.return_value = {live: None}
+    pipeline.get_repair_gap_windows.return_value = {live: (60, 120)}
+    pipeline.apply_backfill = AsyncMock(return_value={live: 1})
+    backfill = AsyncMock()
+    backfill.backfill_requirements.return_value = RequirementBackfillResult(
+        {}, (live,), {}, 0,
+    )
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True),
+        redis=AsyncMock(),
+        candle_pipeline=pipeline,
+        requirement_loader=AsyncMock(),
+        backfill=backfill,
+        sleep=AsyncMock(side_effect=asyncio.CancelledError),
+    )
+    supervisor._repair_not_before = {
+        live: 10**12,
+        restart: 10**12,
+        warming: 10**12,
+    }
+
+    with pytest.raises(asyncio.CancelledError):
+        await supervisor._repair_candles()
+
+    assert backfill.backfill_requirements.await_args.args == ({live: 1},)
+    assert backfill.backfill_requirements.await_args.kwargs["priority_keys"] == {live}
+    assert backfill.backfill_requirements.await_args.kwargs["secondary_priority_keys"] == set()
 
 
 @pytest.mark.asyncio
