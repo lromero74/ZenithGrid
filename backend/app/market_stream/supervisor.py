@@ -134,6 +134,7 @@ class CoinbaseStreamSupervisor:
             for source_id in range(config.market_trade_sources)
         }
         self._active_websockets: dict[tuple[int, int], Any] = {}
+        self._connection_start_lock = asyncio.Lock()
         self._source_locks = {key: asyncio.Lock() for key in self._socket_products}
         self._source_update_events = {key: asyncio.Event() for key in self._socket_products}
         self._transport_observed_products: set[str] = set()
@@ -275,11 +276,7 @@ class CoinbaseStreamSupervisor:
                 raise
         self._task = asyncio.create_task(self._run_guarded(), name="coinbase-market-stream")
         self._task.add_done_callback(self._observe_task)
-        logger.info(
-            "Coinbase shadow stream starting: products=%s shards=%s",
-            len(products),
-            len(shards),
-        )
+        logger.info("Coinbase shadow stream starting: products=%s shards=%s", len(products), len(shards))
         return True
 
     async def stop(self) -> None:
@@ -332,8 +329,8 @@ class CoinbaseStreamSupervisor:
         for source_key in self._source_locks:
             await self.candle_pipeline.set_close_source_active(source_key, active=True)
         async with asyncio.TaskGroup() as tasks:
-            for shard_id in range(self.config.connection_shards):
-                for source_id in range(self.config.market_trade_sources):
+            for source_id in range(self.config.market_trade_sources):
+                for shard_id in range(self.config.connection_shards):
                     tasks.create_task(self._run_shard(shard_id, source_id=source_id))
             tasks.create_task(self._publish_health())
             if self.backfill is not None:
@@ -346,8 +343,7 @@ class CoinbaseStreamSupervisor:
             if self.parity_service is not None:
                 tasks.create_task(self._run_parity())
                 tasks.create_task(publish_parity_forever(
-                    self.parity_service, self.redis, sleep=self.sleep, logger=logger,
-                ))
+                    self.parity_service, self.redis, sleep=self.sleep, logger=logger))
 
     async def _repair_candles(self) -> None:
         while True:
@@ -866,9 +862,7 @@ class CoinbaseStreamSupervisor:
             sleep=self.sleep,
         )
 
-    async def _run_shard(
-        self, shard_id: int, products: tuple[str, ...] | None = None, *, source_id: int = 0,
-    ) -> None:
+    async def _run_shard(self, shard_id: int, products: tuple[str, ...] | None = None, *, source_id: int = 0) -> None:
         source_key = (shard_id, source_id)
         channels = None if source_id == 0 else ("market_trades",)
         if products:
@@ -879,7 +873,10 @@ class CoinbaseStreamSupervisor:
             while not self._shard_products[shard_id]:
                 await self._source_update_events[source_key].wait()
                 self._source_update_events[source_key].clear()
+            handshake_locked = False
             try:
+                await self._connection_start_lock.acquire()
+                handshake_locked = True
                 async with self.connect(COINBASE_MARKET_DATA_URL) as websocket:
                     await self.candle_pipeline.set_close_source_active(source_key, active=True)
                     async with self._source_locks[source_key]:
@@ -908,6 +905,8 @@ class CoinbaseStreamSupervisor:
                         )
                         self._active_websockets[source_key] = websocket
                         self._socket_products[source_key] = set(connected_products)
+                    self._connection_start_lock.release()
+                    handshake_locked = False
                     async for raw_message in websocket:
                         raw_size = len(raw_message.encode()) if isinstance(raw_message, str) else len(raw_message)
                         self.health.record_raw_message(raw_size)
@@ -968,6 +967,8 @@ class CoinbaseStreamSupervisor:
             except Exception as exc:
                 logger.warning("Coinbase stream shard %s source %s disconnected: %s", shard_id, source_id, exc)
             finally:
+                if handshake_locked:
+                    self._connection_start_lock.release()
                 lost_products = self.health.record_disconnected(shard_id, source_id=source_id)
                 async with self._source_locks[source_key]:
                     self._active_websockets.pop(source_key, None)
@@ -992,9 +993,7 @@ class CoinbaseStreamSupervisor:
                     if isinstance(dropped, int) and dropped:
                         logger.warning(
                             "Coinbase stream shard %s source %s quarantined %s incomplete candle buckets",
-                            shard_id,
-                            source_id,
-                            dropped,
+                            shard_id, source_id, dropped,
                         )
                 except asyncio.CancelledError:
                     raise
