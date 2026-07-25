@@ -104,12 +104,23 @@ class StreamAcceptanceTracker:
             raise ValueError("acceptance requires at least one one-minute series")
         if len(series) > self.max_series:
             raise ValueError("acceptance series exceed bounded capacity")
+        configured = set(series)
+        preserve_restart_attribution = reset_reason == "requirements_changed"
+        restart_gap_series = self._restart_recovery_gap_series & configured
+        restart_seen_buckets = {
+            bucket_id
+            for bucket_id in self._restart_recovery_seen_buckets
+            if bucket_id[:2] in configured
+        }
         self._requirements = series
         self._one_minute_products = one_minute_products
         self._product_expected_closes = {product_id: 0 for product_id in one_minute_products}
         self._warming_series = set()
         self._readiness_observed = False
         self._reset_window(checked_at, reason=reset_reason)
+        if preserve_restart_attribution:
+            self._restart_recovery_gap_series = restart_gap_series
+            self._restart_recovery_seen_buckets = restart_seen_buckets
 
     def clear_series(self) -> None:
         self._requirements = ()
@@ -264,16 +275,16 @@ class StreamAcceptanceTracker:
             reset_window = True
 
         self._restart_recovery_gap_series &= restart_degraded
-        if self._restart_recovery_pending:
-            self._restart_recovery_gap_series.update(
-                key
-                for key, buckets in restart_buckets.items()
-                if any(
-                    (key[0], key[1], start) not in self._restart_recovery_seen_buckets
-                    for start in buckets
-                )
+        self._restart_recovery_gap_series.update(
+            key
+            for key, buckets in restart_buckets.items()
+            if any(
+                (key[0], key[1], start) not in self._restart_recovery_seen_buckets
+                for start in buckets
             )
-            self._restart_recovery_seen_buckets.update(restart_bucket_ids)
+        )
+        self._restart_recovery_seen_buckets.update(restart_bucket_ids)
+        if self._restart_recovery_pending:
             if self._restart_gap_capture_pending and not restart_quarantine_pending:
                 self._restart_gap_capture_pending = False
         newly_live_degraded = (

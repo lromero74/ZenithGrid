@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.39.18] - 2026-07-24
+
+### Fixed
+- **Exact restart-gap attribution now survives bot and product requirement reconciliation.** A requirement-generation reset still discards restart-challenge credit and all quantitative evidence, but overlapping pipeline-proven pre-start buckets retain their restart attribution instead of becoming false live five-minute SLA breaches. Removed series are pruned, repeated repaired buckets remain non-exempt, and mixed or post-start gaps still receive a fresh live SLA.
+
 ## [v3.39.17] - 2026-07-24
 
 ### Fixed
