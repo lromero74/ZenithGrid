@@ -364,6 +364,7 @@ when work is partial or a decision changes.
   - [x] Reuse only validated exact-window coarse context across independent fine-content confirmations
   - [x] Preserve authoritative reset cause across the first post-configuration readiness observation
   - [x] Keep unresolved live-gap retries on the repair cadence while restart/history work retains exponential backoff
+  - [x] Bypass inherited restart/history backoff when a series acquires a new live gap
   - [x] Track restart recovery by exact bucket identity so delayed pre-start buckets can join without replay exemption
   - [x] Preserve exact restart attribution across requirement resets without restoring challenge credit
   - [ ] Armed production restart challenge completes after readiness and a new live candle
@@ -2580,6 +2581,37 @@ connection rate and eight unauthenticated messages/second input limit without ad
 category and strategy rules, account scope, repair selection, and execution ownership are unchanged. The correction
 has no restart, reconnect, Phase 3, or canary credit until a tagged production run proves full 24-socket redundant
 coverage, resource headroom, and bounded natural or operator-exercised last-source recovery.
+
+**v3.39.19 tagged topology/resource proof and inherited-backoff finding (2026-07-25):** the canonical backend
+deployment started exact tag `v3.39.19` at `05:28:11Z` in combined shadow mode. All 287 intended products reached
+100% confirmation on both physical sources across twelve logical shards and 24 sockets, with the primary-source
+cohort visibly completing before backups. The initial exact restart cohort contained 287 one-minute gaps rather than
+v3.39.18's 1,078 multi-timeframe gaps. At 361 seconds, 229 degraded series remained, every one was exact
+restart-attributed, the oldest was 313 seconds, and active/cumulative live repair-SLA breaches remained zero after 90
+requests at the unchanged 15-request-per-minute ceiling. The exact 15-minute resource sample passed all 15 automated
+checks under maximum repair load: 46.443596% CPU, 510,566,400-byte peak service memory, 4,549,408-byte peak stream
+Redis usage, 51,065.957 bytes/second WebSocket ingress, 0.521259-second maximum API latency, and zero probe failures,
+service restarts, leader loss, or OOM events.
+
+Around minute 23, one alternate source delivered 1,705 pre-start source-late trades. Exact bucket attribution
+correctly placed 210 resulting gaps back into restart recovery without an immediate live breach. However,
+`HYPE-USD|ONE_MINUTE` acquired a genuine live late-trade gap while that series still had a future WARMING-history
+retry deadline. Periodic repair filtered by `_repair_not_before` before computing the live/restart partition, so the
+new live key never reached the priority selector. At age 416 seconds it recorded one active and cumulative live
+repair-SLA breach while 126 restart gaps remained. Transport stayed at 287/287 redundant coverage with zero
+reconnect, sequence, or parse failures; 445 repair requests retained the effective 15/minute ceiling with zero
+current-generation Coinbase throttle. This invalidates the v3.39.19 generation despite its successful topology and
+resource evidence.
+
+v3.39.20 computes the current exact live-gap set before retry eligibility. A live gap bypasses any inherited
+restart/WARMING deadline and enters the current priority slice immediately; a backed-off restart or WARMING key
+remains deferred. The shared owner allocator uses the same preemption rule, so a fully warmed process cannot assign
+zero repair permits merely because the live key inherited a future deadline. After an actual live attempt, unchanged
+or failed repair still receives the existing fixed one-minute retry cadence. Production-shape regressions start all
+three tiers with future deadlines and prove only the new live key reaches backfill as primary priority while the full
+repair allowance remains assigned. Request pacing, the 15/minute global ceiling, bot breadth, strategy/category
+rules, account scope, and execution ownership are unchanged. v3.39.20 receives no Phase 3 or canary credit until the
+tagged generation crosses the live SLA with replay/reconnect pressure.
 
 ---
 

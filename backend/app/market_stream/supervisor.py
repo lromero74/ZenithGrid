@@ -249,8 +249,7 @@ class CoinbaseStreamSupervisor:
         for shard_id, shard in enumerate(shards):
             self._shard_products[shard_id].update(shard)
         longest_plan = max(
-            len(build_subscription_messages(shard, self.config.subscribe_chunk_size))
-            for shard in shards if shard
+            len(build_subscription_messages(shard, self.config.subscribe_chunk_size)) for shard in shards if shard
         ) if shards else 1
         subscription_seconds = (longest_plan - 1) * self.config.subscribe_delay_seconds
         if subscription_seconds > 5:
@@ -353,10 +352,15 @@ class CoinbaseStreamSupervisor:
             live_gap_keys: set[tuple[str, str]] = set()
             try:
                 pending = self.candle_pipeline.get_repair_requirements(now=checked_at)
+                get_gaps = self.candle_pipeline.get_gap_requirements
+                gap_keys = set(get_gaps()) & set(pending) if pending else set()
+                restart_gap_keys = set(get_gaps(restart_only=True)) & gap_keys if gap_keys else set()
+                live_gap_keys = gap_keys - restart_gap_keys
                 pending = {
                     key: lookback for key, lookback in pending.items()
-                    if self._repair_not_before.get(key, 0) <= checked_at.timestamp()
+                    if key in live_gap_keys or self._repair_not_before.get(key, 0) <= checked_at.timestamp()
                 }
+                restart_gap_keys &= set(pending)
                 request_limit = None
                 if self.rest_budget is not None:
                     self._rebalance_rest_budget(at=checked_at)
@@ -369,9 +373,6 @@ class CoinbaseStreamSupervisor:
                     repair_end = int(checked_at.timestamp() // 60) * 60
                     repair_fences = self.candle_pipeline.get_repair_fences(pending)
                     gap_windows = self.candle_pipeline.get_repair_gap_windows(pending)
-                    gap_keys = set(self.candle_pipeline.get_gap_requirements()) & set(pending)
-                    restart_gap_keys = set(self.candle_pipeline.get_gap_requirements(restart_only=True)) & gap_keys
-                    live_gap_keys = gap_keys - restart_gap_keys
                     result = await self.backfill.backfill_requirements(
                         pending, end=repair_end, gap_windows=gap_windows,
                         priority_keys=live_gap_keys, secondary_priority_keys=restart_gap_keys,
@@ -407,10 +408,11 @@ class CoinbaseStreamSupervisor:
             return
         checked_at = at or datetime.now(timezone.utc)
         warming = bool(self.candle_pipeline.get_warming_requirements())
-        gaps = bool(self.candle_pipeline.get_gap_requirements())
+        gaps = set(self.candle_pipeline.get_gap_requirements())
+        live_gaps = gaps - set(self.candle_pipeline.get_gap_requirements(restart_only=True))
         pending = self.candle_pipeline.get_repair_requirements(now=checked_at)
         repair_pending = any(
-            self._repair_not_before.get(key, 0) <= checked_at.timestamp()
+            key in live_gaps or self._repair_not_before.get(key, 0) <= checked_at.timestamp()
             for key in pending
         )
         maximum = self.rest_budget.max_requests_per_minute
@@ -863,8 +865,7 @@ class CoinbaseStreamSupervisor:
         )
 
     async def _run_shard(self, shard_id: int, products: tuple[str, ...] | None = None, *, source_id: int = 0) -> None:
-        source_key = (shard_id, source_id)
-        channels = None if source_id == 0 else ("market_trades",)
+        source_key, channels = (shard_id, source_id), (None if source_id == 0 else ("market_trades",))
         if products:
             self._shard_products[shard_id].update(products)
         self.health.register_products(tuple(sorted(self._shard_products[shard_id])))
