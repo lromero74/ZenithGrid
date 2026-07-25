@@ -2696,6 +2696,17 @@ REST coverage, while same-candle opportunity coverage remains unproven until str
 breaches. History readiness, fresh evidence collection, parity/decision volume, restart completion, and bounded
 reconnect recovery remain open, so no Phase 3 or canary credit is claimed.
 
+**Open convergence watch:** the remaining degraded member is `GIGA-USD|THREE_MINUTE`. At `11:10Z`, its public
+one-minute checkpoint was current through `11:09Z`, but its three-minute checkpoint remained at `06:39Z`; this is a
+stalled restart-only rollup proof rather than missing live ingestion. The exact-gap unchanged-content path requires
+three authoritative confirmations. `update_repair_backoff` currently gives a still-degraded restart member
+exponential backoff even when the physical repair completed successfully, so confirmations can stretch to the
+one-hour maximum. Do not restart merely to change this while the broader final-tag history is converging. Observe
+whether the existing confirmations settle before readiness. If it remains the only blocker, the targeted TDD fix is
+to pass successfully completed exact-gap keys, not errors or general warming keys, through the fixed repair cadence
+when updating backoff; preserve the 15-request/minute ceiling and secondary priority. A new tagged generation must
+then repeat resource, throttle, and recovery proof.
+
 ---
 
 ## Rollout and Deployment
