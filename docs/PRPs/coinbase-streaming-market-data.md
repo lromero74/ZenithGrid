@@ -2673,6 +2673,29 @@ cadence, caches, fair multi-bot breadth, 15/minute stream ceiling, strategy cond
 shadow-only execution state remain unchanged. The `v3.39.21` generation grants no Phase 3 or canary credit, and
 v3.39.22 must prove zero acknowledgement failures and zero current-generation Coinbase throttles in production.
 
+**v3.39.22 final-tag resource and convergence checkpoint (2026-07-25):** exact tag `v3.39.22` started at
+`09:18:43Z` in combined shadow mode. Through `11:05Z`, all 293 intended products retained 100% logical and two-source
+confirmation with zero reconnects, sequence gaps, parse failures, dedupe-capacity evictions, current-generation
+Coinbase throttles, terminal acknowledgement failures, or stream execution. More than 30,000 shadow evaluations
+completed; three terminal acknowledgements used their bounded retry during early load, did not increase afterward,
+and every scheduler, durable journal, terminal, and recovery queue drained to zero.
+
+The uninterrupted final-tag 900.004-second resource audit passed all 15 gates: 55.542454% aggregate service CPU,
+919,597,056-byte peak service memory, 4,492,969-byte peak stream Redis usage, 45,302.779294 bytes/second WebSocket
+ingress, 0.370489-second maximum API latency, 30/30 healthy API probes with a 30.061825-second maximum cadence gap,
+and zero service restarts, leader-loss events, or OOM events. This completes final-tag resource validation for the
+transport/evaluator correction but does not waive the quantitative Phase 3 gates.
+
+An interim audit found 892 ordinary REST pair watchdogs between `09:22Z` and `10:39Z`. Baseline comparison prevented
+a false attribution to v3.39.22: v3.39.21 recorded 1,611 watchdogs in the preceding 138-minute interval, effectively
+the same rate. No speculative four-response transport relaxation was committed or deployed. The persistent watchdog
+rate is the known legacy REST-demand ceiling this PRP is intended to remove; timeout carry-forward preserves eventual
+REST coverage, while same-candle opportunity coverage remains unproven until stream ownership is admitted. At
+`11:05Z`, exact-account strategy history had converged from 1,637 to 1,232 warming series under the unchanged
+15-request/minute repair ceiling, with one restart-exempt degraded series and zero active or cumulative live repair-SLA
+breaches. History readiness, fresh evidence collection, parity/decision volume, restart completion, and bounded
+reconnect recovery remain open, so no Phase 3 or canary credit is claimed.
+
 ---
 
 ## Rollout and Deployment
