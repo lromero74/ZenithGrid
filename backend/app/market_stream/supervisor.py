@@ -389,7 +389,7 @@ class CoinbaseStreamSupervisor:
                         set(result.completed) | set(result.errors), degraded_after_apply,
                         failures=self._repair_failures, not_before=self._repair_not_before,
                         interval_seconds=self.config.repair_interval_seconds,
-                        checked_at=checked_at, live_gap_keys=live_gap_keys,
+                        checked_at=checked_at, live_gap_keys=live_gap_keys | (gap_keys & set(result.completed)),
                     )
             except asyncio.CancelledError:
                 raise
