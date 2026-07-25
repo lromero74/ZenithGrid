@@ -278,7 +278,7 @@ async def test_exact_boundary_startup_quarantines_until_first_full_minute():
     assert await pipeline.get_acceptance_state() == (
         set(),
         {("BTC-USD", "ONE_MINUTE")},
-        (set(), True),
+        ({}, True),
     )
 
     await pipeline.process_trades(
@@ -292,7 +292,9 @@ async def test_exact_boundary_startup_quarantines_until_first_full_minute():
     assert await pipeline.get_acceptance_state() == (
         {("BTC-USD", "ONE_MINUTE")},
         set(),
-        ({("BTC-USD", "ONE_MINUTE")}, False),
+        ({
+            ("BTC-USD", "ONE_MINUTE"): frozenset({int(BASE_TIME.timestamp())}),
+        }, False),
     )
     assert pipeline.store.get_health("BTC-USD", "ONE_MINUTE") is ProductStreamState.GAP
 
@@ -304,7 +306,7 @@ async def test_exact_boundary_startup_quarantines_until_first_full_minute():
     assert await pipeline.get_acceptance_state() == (
         {("BTC-USD", "ONE_MINUTE")},
         set(),
-        (set(), False),
+        ({}, False),
     )
 
 
@@ -329,7 +331,14 @@ async def test_planned_subscription_boundary_extends_exact_restart_gap_window():
     assert pipeline.get_repair_gap_windows({key: 1}) == {
         key: (int(BASE_TIME.timestamp()), int(BASE_TIME.timestamp()) + 120),
     }
-    assert await pipeline.get_acceptance_state() == ({key}, set(), ({key}, False))
+    assert await pipeline.get_acceptance_state() == ({
+        key
+    }, set(), ({
+        key: frozenset({
+            int(BASE_TIME.timestamp()),
+            int(BASE_TIME.timestamp()) + 60,
+        }),
+    }, False))
 
 
 @pytest.mark.asyncio
@@ -349,13 +358,20 @@ async def test_planned_subscription_retry_does_not_exempt_interior_live_gap():
     )
 
     key = ("BTC-USD", "ONE_MINUTE")
-    assert await pipeline.get_acceptance_state() == ({key}, set(), ({key}, False))
+    assert await pipeline.get_acceptance_state() == ({
+        key
+    }, set(), ({
+        key: frozenset({
+            int(BASE_TIME.timestamp()),
+            int(BASE_TIME.timestamp()) + 120,
+        }),
+    }, False))
 
     pipeline.store.mark_gap(
         "BTC-USD", "ONE_MINUTE", bucket_start=int(BASE_TIME.timestamp()) + 60,
     )
 
-    assert await pipeline.get_acceptance_state() == ({key}, set(), (set(), False))
+    assert await pipeline.get_acceptance_state() == ({key}, set(), ({}, False))
 
 
 @pytest.mark.asyncio
@@ -380,7 +396,13 @@ async def test_partially_repaired_planned_subscription_gaps_remain_exact_restart
         (int(BASE_TIME.timestamp()), int(BASE_TIME.timestamp()) + 60),
     )
 
-    assert await pipeline.get_acceptance_state() == ({key}, set(), ({key}, False))
+    assert await pipeline.get_acceptance_state() == ({
+        key
+    }, set(), ({
+        key: frozenset({
+            int(BASE_TIME.timestamp()) + 120,
+        }),
+    }, False))
 
 
 @pytest.mark.asyncio
@@ -402,7 +424,9 @@ async def test_planned_subscription_does_not_create_restart_state_for_later_prod
     assert await pipeline.get_acceptance_state() == (
         set(),
         set(),
-        ({("BTC-USD", "ONE_MINUTE")}, False),
+        ({
+            ("BTC-USD", "ONE_MINUTE"): frozenset({int(BASE_TIME.timestamp())}),
+        }, False),
     )
 
 
@@ -433,7 +457,7 @@ async def test_reconnect_quarantine_is_not_reported_as_restart_quarantine():
         observed_at=BASE_TIME + timedelta(seconds=10),
     )
 
-    assert await pipeline.get_acceptance_state() == (set(), set(), (set(), False))
+    assert await pipeline.get_acceptance_state() == (set(), set(), ({}, False))
 
 
 @pytest.mark.asyncio
@@ -761,7 +785,11 @@ async def test_pre_restart_late_update_is_tracked_as_restart_recovery_gap():
         product_ids=("BTC-USD",),
     )
 
-    assert await pipeline.get_acceptance_state() == ({key}, set(), ({key}, True))
+    assert await pipeline.get_acceptance_state() == ({
+        key
+    }, set(), ({
+        key: frozenset({int(BASE_TIME.timestamp())}),
+    }, True))
 
 
 @pytest.mark.asyncio
@@ -782,7 +810,11 @@ async def test_restart_boundary_deadline_is_tracked_as_restart_recovery_gap():
         product_ids=("BTC-USD",),
     )
 
-    assert await pipeline.get_acceptance_state() == ({key}, set(), ({key}, True))
+    assert await pipeline.get_acceptance_state() == ({
+        key
+    }, set(), ({
+        key: frozenset({int(BASE_TIME.timestamp())}),
+    }, True))
 
 
 @pytest.mark.asyncio
@@ -806,7 +838,7 @@ async def test_prestart_late_update_discovered_after_quarantine_capture_remains_
         repair_fences=pipeline.get_repair_fences({key: 1}),
         repair_windows={key: (restart_bucket.start, restart_bucket.start + 60)},
     )
-    assert await pipeline.get_acceptance_state() == (set(), set(), (set(), False))
+    assert await pipeline.get_acceptance_state() == (set(), set(), ({}, False))
 
     await pipeline.process_trades(
         (_trade("late-discovery", 30),),
@@ -815,7 +847,11 @@ async def test_prestart_late_update_discovered_after_quarantine_capture_remains_
         product_ids=("BTC-USD",),
     )
 
-    assert await pipeline.get_acceptance_state() == ({key}, set(), ({key}, False))
+    assert await pipeline.get_acceptance_state() == ({
+        key
+    }, set(), ({
+        key: frozenset({int(BASE_TIME.timestamp())}),
+    }, False))
 
 
 @pytest.mark.asyncio
@@ -840,7 +876,7 @@ async def test_post_restart_bucket_late_update_remains_live_repair_gap():
         product_ids=("BTC-USD",),
     )
 
-    assert await pipeline.get_acceptance_state() == ({key}, set(), (set(), False))
+    assert await pipeline.get_acceptance_state() == ({key}, set(), ({}, False))
 
 
 @pytest.mark.asyncio
@@ -863,7 +899,7 @@ async def test_product_added_after_restart_does_not_inherit_restart_cutoff():
     degraded, warming, restart_recovery = await pipeline.get_acceptance_state()
     assert degraded == {key}
     assert warming == set()
-    assert restart_recovery == (set(), False)
+    assert restart_recovery == ({}, False)
 
 
 @pytest.mark.asyncio

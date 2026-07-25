@@ -387,7 +387,7 @@ async def test_restored_gap_cohort_blocks_boundary_probe_without_live_repair_sla
 
     restored.observe(
         degraded_series=set(),
-        restart_recovery=(set(), True),
+        restart_recovery=({}, True),
         now=BASE_TIME + timedelta(seconds=16),
     )
     capturing = restored.snapshot(now=BASE_TIME + timedelta(seconds=16))
@@ -396,7 +396,7 @@ async def test_restored_gap_cohort_blocks_boundary_probe_without_live_repair_sla
 
     restored.observe(
         degraded_series={key},
-        restart_recovery=({key}, False),
+        restart_recovery=({key: frozenset({BASE_START})}, False),
         now=BASE_TIME + timedelta(seconds=17),
     )
     blocked = restored.snapshot(now=BASE_TIME + timedelta(seconds=317))
@@ -441,13 +441,13 @@ async def test_repaired_restart_gap_does_not_breach_while_warming_still_blocks_r
     restored.observe(
         degraded_series={gap_key},
         warming_series={warming_key},
-        restart_recovery=({gap_key}, False),
+        restart_recovery=({gap_key: frozenset({BASE_START})}, False),
         now=BASE_TIME + timedelta(seconds=16),
     )
     restored.observe(
         degraded_series=set(),
         warming_series={warming_key},
-        restart_recovery=(set(), False),
+        restart_recovery=({}, False),
         now=BASE_TIME + timedelta(seconds=318),
     )
     snapshot = restored.snapshot(now=BASE_TIME + timedelta(seconds=318))
@@ -473,20 +473,20 @@ async def test_late_discovered_prestart_series_joins_pending_restart_recovery():
     restored.observe(
         degraded_series=set(),
         warming_series={warming_key},
-        restart_recovery=(set(), True),
+        restart_recovery=({}, True),
         now=BASE_TIME + timedelta(seconds=16),
     )
     restored.observe(
         degraded_series=set(),
         warming_series={warming_key},
-        restart_recovery=(set(), False),
+        restart_recovery=({}, False),
         now=BASE_TIME + timedelta(seconds=17),
     )
 
     restored.observe(
         degraded_series={late_key},
         warming_series={warming_key},
-        restart_recovery=({late_key}, False),
+        restart_recovery=({late_key: frozenset({BASE_START})}, False),
         now=BASE_TIME + timedelta(seconds=18),
     )
     snapshot = restored.snapshot(now=BASE_TIME + timedelta(seconds=319))
@@ -511,17 +511,17 @@ async def test_new_gap_outside_restored_cohort_retains_live_repair_sla():
 
     restored.observe(
         degraded_series={restart_gap},
-        restart_recovery=({restart_gap}, True),
+        restart_recovery=({restart_gap: frozenset({BASE_START})}, True),
         now=BASE_TIME + timedelta(seconds=16),
     )
     restored.observe(
         degraded_series={restart_gap, live_gap},
-        restart_recovery=({restart_gap}, True),
+        restart_recovery=({restart_gap: frozenset({BASE_START})}, True),
         now=BASE_TIME + timedelta(seconds=20),
     )
     restored.observe(
         degraded_series={restart_gap, live_gap},
-        restart_recovery=({restart_gap}, False),
+        restart_recovery=({restart_gap: frozenset({BASE_START})}, False),
         now=BASE_TIME + timedelta(seconds=21),
     )
     snapshot = restored.snapshot(now=BASE_TIME + timedelta(seconds=322))
@@ -547,22 +547,28 @@ async def test_repaired_restart_gap_cannot_reenter_exempt_cohort_while_capture_r
 
     restored.observe(
         degraded_series={key},
-        restart_recovery=({key}, True),
+        restart_recovery=({key: frozenset({BASE_START})}, True),
         now=BASE_TIME + timedelta(seconds=16),
     )
     restored.observe(
         degraded_series=set(),
-        restart_recovery=(set(), True),
+        restart_recovery=({}, True),
         now=BASE_TIME + timedelta(seconds=20),
     )
     restored.observe(
         degraded_series={key, pending_key},
-        restart_recovery=({key, pending_key}, True),
+        restart_recovery=({
+            key: frozenset({BASE_START}),
+            pending_key: frozenset({BASE_START}),
+        }, True),
         now=BASE_TIME + timedelta(seconds=21),
     )
     restored.observe(
         degraded_series={key, pending_key},
-        restart_recovery=({key, pending_key}, False),
+        restart_recovery=({
+            key: frozenset({BASE_START}),
+            pending_key: frozenset({BASE_START}),
+        }, False),
         now=BASE_TIME + timedelta(seconds=22),
     )
     snapshot = restored.snapshot(now=BASE_TIME + timedelta(seconds=322))
@@ -571,6 +577,46 @@ async def test_repaired_restart_gap_cannot_reenter_exempt_cohort_while_capture_r
     assert snapshot["restart_capture_next_bucket"] is False
     assert snapshot["repair_sla_breach_count"] == 1
     assert snapshot["active_repair_sla_breaches"] == ["BTC-USD|ONE_MINUTE"]
+
+
+@pytest.mark.asyncio
+async def test_new_prestart_bucket_can_reenter_restart_cohort_after_same_series_repairs():
+    key = ("BTC-USD", "ONE_MINUTE")
+    requirements = {key: 1}
+    original = StreamAcceptanceTracker(continuity_gap_seconds=600)
+    original.configure_series(requirements, started_at=BASE_TIME)
+    original.observe(degraded_series=set(), now=BASE_TIME + timedelta(seconds=10))
+    redis = AsyncMock()
+    redis.get.return_value = json.dumps(original.snapshot(now=BASE_TIME + timedelta(seconds=10)))
+    restored = StreamAcceptanceTracker(repair_sla_seconds=300, continuity_gap_seconds=600)
+    await restored.restore_snapshot(redis, requirements, now=BASE_TIME + timedelta(seconds=15))
+
+    restored.observe(
+        degraded_series={key},
+        restart_recovery=({key: frozenset({BASE_START})}, True),
+        now=BASE_TIME + timedelta(seconds=16),
+    )
+    restored.observe(
+        degraded_series=set(),
+        restart_recovery=({}, True),
+        now=BASE_TIME + timedelta(seconds=20),
+    )
+    restored.observe(
+        degraded_series={key},
+        restart_recovery=({key: frozenset({BASE_START + 60})}, True),
+        now=BASE_TIME + timedelta(seconds=21),
+    )
+    restored.observe(
+        degraded_series={key},
+        restart_recovery=({key: frozenset({BASE_START + 60})}, False),
+        now=BASE_TIME + timedelta(seconds=22),
+    )
+    snapshot = restored.snapshot(now=BASE_TIME + timedelta(seconds=322))
+
+    assert snapshot["restart_recovery_gaps"] == ["BTC-USD|ONE_MINUTE"]
+    assert snapshot["restart_capture_next_bucket"] is False
+    assert snapshot["repair_sla_breach_count"] == 0
+    assert snapshot["active_repair_sla_breaches"] == []
 
 
 @pytest.mark.asyncio
@@ -586,12 +632,12 @@ async def test_captured_restart_series_loses_exemption_when_exact_window_expands
 
     restored.observe(
         degraded_series={key},
-        restart_recovery=({key}, True),
+        restart_recovery=({key: frozenset({BASE_START})}, True),
         now=BASE_TIME + timedelta(seconds=16),
     )
     restored.observe(
         degraded_series={key},
-        restart_recovery=(set(), True),
+        restart_recovery=({}, True),
         now=BASE_TIME + timedelta(seconds=20),
     )
     snapshot = restored.snapshot(now=BASE_TIME + timedelta(seconds=321))
@@ -617,7 +663,7 @@ async def test_live_gap_expanding_old_restart_gap_starts_fresh_repair_sla_clock(
     restored.observe(
         degraded_series={key},
         warming_series={warming_key},
-        restart_recovery=({key}, False),
+        restart_recovery=({key: frozenset({BASE_START})}, False),
         now=BASE_TIME + timedelta(seconds=16),
     )
     exempt = restored.snapshot(now=BASE_TIME + timedelta(seconds=317))
@@ -626,7 +672,7 @@ async def test_live_gap_expanding_old_restart_gap_starts_fresh_repair_sla_clock(
     restored.observe(
         degraded_series={key},
         warming_series={warming_key},
-        restart_recovery=(set(), False),
+        restart_recovery=({}, False),
         now=BASE_TIME + timedelta(seconds=318),
     )
     live = restored.snapshot(now=BASE_TIME + timedelta(seconds=318))
