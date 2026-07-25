@@ -32,6 +32,7 @@ logger = logging.getLogger(__name__)
 
 BASE_URL = "https://api.coinbase.com"
 PUBLIC_REQUEST_MIN_INTERVAL_SECONDS = 0.2
+PUBLIC_RATE_LIMIT_COOLDOWN_SECONDS = 60.0
 
 # Module-level pacing shared by every public Coinbase caller.
 # threading.Lock (not asyncio.Lock) so this is safe from both the main event
@@ -39,6 +40,10 @@ PUBLIC_REQUEST_MIN_INTERVAL_SECONDS = 0.2
 _rate_lock = threading.Lock()
 _last_request_time: float = 0.0
 _last_physical_request_time: float = 0.0
+_next_physical_ticket = 0
+_serving_physical_ticket = 0
+_cancelled_physical_tickets: set[int] = set()
+_public_rate_limit_cooldown_until = 0.0
 _priority_request_waiters = 0
 _rate_limit_observer_lock = threading.Lock()
 _rate_limit_observers: dict[object, Callable[[], None]] = {}
@@ -96,6 +101,8 @@ async def _public_request(
     callers disable retries so every physical request consumes a fresh permit.
     """
     global _last_request_time, _last_physical_request_time, _priority_request_waiters
+    global _next_physical_ticket, _serving_physical_ticket
+    global _public_rate_limit_cooldown_until
 
     url = f"{BASE_URL}{endpoint}"
 
@@ -120,35 +127,61 @@ async def _public_request(
 
             try:
                 async with httpx.AsyncClient(timeout=10.0) as client:
-                    # Event-loop stalls can wake multiple reserved slots together.
-                    # Fence actual I/O and let bounded repair traffic take the
-                    # next slot instead of waiting behind every future reservation.
-                    while True:
-                        with _rate_lock:
-                            now = time.monotonic()
-                            if not priority and _priority_request_waiters > 0:
-                                emission_wait = PUBLIC_REQUEST_MIN_INTERVAL_SECONDS
-                            else:
+                    with _rate_lock:
+                        physical_ticket = _next_physical_ticket
+                        _next_physical_ticket += 1
+                    try:
+                        # Keep one physical response turn active at a time. Merely
+                        # timestamping before client.get allows stalled coroutines
+                        # to resume out of order and burst together.
+                        while True:
+                            with _rate_lock:
+                                now = time.monotonic()
+                                if physical_ticket != _serving_physical_ticket:
+                                    emission_wait = PUBLIC_REQUEST_MIN_INTERVAL_SECONDS
+                                else:
+                                    emission_wait = max(
+                                        0.0,
+                                        PUBLIC_REQUEST_MIN_INTERVAL_SECONDS - (now - _last_physical_request_time),
+                                    )
                                 emission_wait = max(
-                                    0.0,
-                                    PUBLIC_REQUEST_MIN_INTERVAL_SECONDS - (now - _last_physical_request_time),
+                                    emission_wait,
+                                    _public_rate_limit_cooldown_until - now,
                                 )
-                            if emission_wait == 0.0:
-                                _last_physical_request_time = now
-                                if priority_registered:
-                                    _priority_request_waiters -= 1
-                                    priority_registered = False
-                                break
-                        await asyncio.sleep(emission_wait)
-                    resp = await client.get(url, params=params)
+                                if emission_wait == 0.0:
+                                    _last_physical_request_time = now
+                                    if priority_registered:
+                                        _priority_request_waiters -= 1
+                                        priority_registered = False
+                                    break
+                            await asyncio.sleep(emission_wait)
+                        resp = await client.get(url, params=params)
+                    finally:
+                        with _rate_lock:
+                            if physical_ticket == _serving_physical_ticket:
+                                _serving_physical_ticket += 1
+                                while _serving_physical_ticket in _cancelled_physical_tickets:
+                                    _cancelled_physical_tickets.remove(_serving_physical_ticket)
+                                    _serving_physical_ticket += 1
+                            else:
+                                _cancelled_physical_tickets.add(physical_ticket)
 
                 if resp.status_code == 429:
                     logger.warning("Public API rate-limited (429) for %s", endpoint)
+                    with _rate_lock:
+                        cooldown_deadline = time.monotonic() + PUBLIC_RATE_LIMIT_COOLDOWN_SECONDS
+                        _public_rate_limit_cooldown_until = max(
+                            _public_rate_limit_cooldown_until,
+                            cooldown_deadline,
+                        )
                     if notify_rate_limit:
                         _notify_public_rate_limit()
                     if not retry_on_failure:
                         raise PublicRateLimitError(f"Public API rate-limited (429) for {endpoint}")
-                    await asyncio.sleep(1.0)
+                    await asyncio.sleep(PUBLIC_RATE_LIMIT_COOLDOWN_SECONDS)
+                    with _rate_lock:
+                        if _public_rate_limit_cooldown_until <= cooldown_deadline:
+                            _public_rate_limit_cooldown_until = 0.0
                     continue
 
                 resp.raise_for_status()
