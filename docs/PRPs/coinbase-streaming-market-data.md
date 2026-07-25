@@ -234,7 +234,7 @@ Suggested configuration (environment/settings, with safe defaults):
 STREAM_MARKET_DATA_ENABLED=false
 STREAM_SHADOW_MODE=true
 STREAM_SHADOW_EVALUATION_ENABLED=false
-STREAM_CONNECTION_SHARDS=6
+STREAM_CONNECTION_SHARDS=12
 STREAM_MARKET_TRADE_SOURCES=2
 STREAM_SUBSCRIBE_CHUNK_SIZE=50
 STREAM_SUBSCRIBE_DELAY_SECONDS=0.25
@@ -297,6 +297,9 @@ when work is partial or a decision changes.
   - [x] Preserve logical coverage on one-source EOF/sequence loss; quarantine only on last-source loss
   - [x] Send subscription deltas to both sources while ticker/status remain primary-only
   - [x] Recovery exercise closes both sources for one logical shard
+  - [x] Serialize initial/reconnect subscription handshakes within Coinbase's public message budget
+  - [x] Start primary sources before backups so redundant connection lifetimes are staggered
+  - [x] Bound the current product universe into twelve smaller reconnect-repair cohorts
   - [ ] Tagged production proves redundant coverage and one-source EOF continuity within resource limits
 - [x] Phase 2 - Canonical 1m candle builder and rollups
   - [x] Trade deduplication, UTC buckets, allowed lateness, closed-candle publication
@@ -2554,6 +2557,29 @@ delayed pre-start source replay occurred during this window, so the exact reset 
 production-shape regressions while this tagged run proves ordinary crossed-boundary attribution and unchanged
 throttle headroom. Restart recovery is still pending with 1,039 histories WARMING; this checkpoint grants no
 same-cohort restart-completion, bounded reconnect-exercise, quantitative Phase 3, or canary credit.
+
+**v3.39.18 correlated reconnect finding and pending correction (2026-07-25):** the same exact-tag process completed
+its 1,550-series startup-gap cohort at `04:09:45Z` with zero repair-SLA breaches and no Coinbase throttle. At
+`04:35:13Z`, both physical sources for logical shard 5 disconnected within the same second; both sources for shard 4
+then disconnected within four seconds. A later isolated shard-3 source loss retained alternate coverage. Last-source
+loss correctly failed closed and quarantined only the affected logical cohorts, but two 46-product shards produced
+approximately 111 required one-minute/enclosing-timeframe repair series. The unchanged safe ceiling can issue at most
+75 physical repair requests in 300 seconds, so 111 series breached the live repair SLA despite full redundant
+reconnection, zero Coinbase REST throttles, and no sequence or parse failure. The generation is invalid and the
+earlier checkpoint grants no Phase 3 credit.
+
+The pending correction keeps two independent sources and the 15-request-per-minute REST ceiling, but changes the
+default from six to twelve logical shards. For the observed 278-product universe, the two largest cohorts contain at
+most 48 products rather than 92 before timeframe fan-out. A process-local handshake lock serializes socket creation
+and initial subscription sends; all primary source tasks enter that fair lock before backup tasks, staggering
+redundant connection lifetimes. Sources join the candle-close watermark only after their subscription handshake
+succeeds on reconnect; startup still pre-registers every configured source before task launch so a fast primary
+cannot close a candle ahead of a delayed backup snapshot. The same lock serializes reconnect handshakes, while
+existing per-source reconciliation remains sequentially paced. This stays below Coinbase's documented public
+connection rate and eight unauthenticated messages/second input limit without adding candle REST calls. Bot breadth,
+category and strategy rules, account scope, repair selection, and execution ownership are unchanged. The correction
+has no restart, reconnect, Phase 3, or canary credit until a tagged production run proves full 24-socket redundant
+coverage, resource headroom, and bounded natural or operator-exercised last-source recovery.
 
 ---
 

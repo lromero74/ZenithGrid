@@ -346,7 +346,7 @@ async def test_start_and_stop_load_once_and_close_socket_cleanly():
         {"product_id": "BTC-USD", "status": "online", "trading_disabled": False},
     ])
     supervisor = CoinbaseStreamSupervisor(
-        StreamMarketDataConfig(enabled=True, subscribe_delay_seconds=0.125),
+        StreamMarketDataConfig(enabled=True, market_trade_sources=1, subscribe_delay_seconds=0.125),
         redis=AsyncMock(),
         product_loader=product_loader,
         connect=lambda _endpoint: SocketContext(socket),
@@ -2981,6 +2981,91 @@ async def test_start_rejects_subscription_plan_over_five_seconds():
 
     with pytest.raises(RuntimeError, match="five-second"):
         await supervisor.start()
+
+
+@pytest.mark.asyncio
+async def test_connection_handshakes_are_serialized_before_message_consumption():
+    first_send_started = asyncio.Event()
+    release_first_send = asyncio.Event()
+    connect_calls = []
+
+    class GatedSocket(BlockingSocket):
+        async def send(self, payload):
+            first_send_started.set()
+            await release_first_send.wait()
+            await super().send(payload)
+
+    sockets = (
+        GatedSocket([(FIXTURE_DIR / "subscriptions.json").read_text()]),
+        BlockingSocket([(FIXTURE_DIR / "subscriptions.json").read_text()]),
+    )
+
+    def connect(_endpoint):
+        socket = sockets[len(connect_calls)]
+        connect_calls.append(socket)
+        return SocketContext(socket)
+
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(
+            enabled=True,
+            connection_shards=1,
+            market_trade_sources=2,
+            subscribe_delay_seconds=0.125,
+        ),
+        redis=AsyncMock(),
+        connect=connect,
+        candle_pipeline=AsyncMock(),
+    )
+    first = asyncio.create_task(supervisor._run_shard(0, ("BTC-USD",), source_id=0))
+    await first_send_started.wait()
+    second = asyncio.create_task(supervisor._run_shard(0, ("BTC-USD",), source_id=1))
+    await asyncio.sleep(0)
+
+    assert connect_calls == [sockets[0]]
+    assert supervisor.candle_pipeline.set_close_source_active.await_args_list == [
+        call((0, 0), active=True),
+    ]
+
+    release_first_send.set()
+    for _ in range(100):
+        if len(connect_calls) == 2:
+            break
+        await asyncio.sleep(0.01)
+
+    assert connect_calls == list(sockets)
+    first.cancel()
+    second.cancel()
+    for task in (first, second):
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+
+@pytest.mark.asyncio
+async def test_run_launches_all_primary_sources_before_redundant_sources():
+    started = []
+    all_started = asyncio.Event()
+
+    async def record_shard_start(shard_id, products=None, *, source_id=0):
+        started.append((shard_id, source_id))
+        if len(started) == 6:
+            all_started.set()
+        await asyncio.Event().wait()
+
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True, connection_shards=3, market_trade_sources=2),
+        redis=AsyncMock(),
+    )
+    supervisor._run_shard = record_shard_start
+    supervisor._publish_health = AsyncMock(side_effect=asyncio.CancelledError)
+    supervisor._reconcile_pending_product_statuses = AsyncMock(side_effect=asyncio.CancelledError)
+    task = asyncio.create_task(supervisor._run())
+    await all_started.wait()
+
+    assert started == [(0, 0), (1, 0), (2, 0), (0, 1), (1, 1), (2, 1)]
+
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
 
 
 @pytest.mark.asyncio
