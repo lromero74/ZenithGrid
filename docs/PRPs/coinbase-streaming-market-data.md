@@ -369,6 +369,7 @@ when work is partial or a decision changes.
   - [x] Keep successful exact-gap proof confirmations on cadence while failures and warming retain backoff
   - [x] Track restart recovery by exact bucket identity so delayed pre-start buckets can join without replay exemption
   - [x] Preserve exact restart attribution across requirement resets without restoring challenge credit
+  - [x] Isolate external content refresh from the split trader event loop with role-owned scheduler jobs
   - [ ] Armed production restart challenge completes after readiness and a new live candle
   - [ ] Tagged production bounded shard reconnect and gap-repair exercise completes
   - [ ] Evidence-sufficient production shadow-ingestion acceptance run
@@ -2725,6 +2726,27 @@ priority, restart gaps retain secondary priority, and every request still consum
 15-request/minute allowance. The correction changes no strategy, account, cache, category, pair, execution-owner, or
 public transport behavior. It is committed on `fix/restart-gap-confirmation-cadence` but must not be deployed merely
 to accelerate the current run; first determine whether the existing v3.39.22 confirmations settle before readiness.
+
+Continued `v3.39.22` observation disproved natural convergence. `GIGA-USD|THREE_MINUTE` remained degraded across the
+`12:21Z` and `13:21Z` hourly retry boundaries while broad WARMING history fell from 685 to 78 series. Two natural
+backup-source reconnects at `12:16Z` and `12:52Z` retained full logical/redundant subscription coverage and zero
+Coinbase throttles, but a later authoritative membership change from 270 to 269 products started generation five at
+`19:06:13Z`. At `22:11Z`, five one-day histories remained WARMING, 218 exact restart-attributed gaps were still
+degraded, and two non-exempt `ETHFI-USD` series had crossed the live repair SLA. The current generation therefore
+cannot receive quantitative, restart, reconnect, or canary credit and justifies shipping the fixed confirmation
+cadence before a fresh evidence run.
+
+The same long run exposed a separate combined-process isolation blocker. At the scheduled 30-minute content-refresh
+bursts, external feed requests, bot telemetry Redis writes, and shadow terminal journal acknowledgements timed out
+together. Generation-five health eventually reported four aggregate shadow failures, including one exhausted work
+timeout and three terminal acknowledgement failures, while durable recovery queues drained and stream execution
+remained disabled. In the existing split topology the web role returned before starting APScheduler, so every news
+and video fetch still ran on the trader event loop. v3.39.23 makes the scheduler role-aware: combined mode retains all
+jobs, split web owns only `content_refresh_news` and `content_refresh_videos`, and split trader retains every trading,
+account, safety, batch, and cleanup job except content refresh. This moves the observed external fan-out off the
+trading event loop without adding Coinbase requests or changing account scope, strategy behavior, or execution
+ownership. A fresh tagged split-process generation must prove zero shadow failures through multiple refresh
+boundaries before Phase 3 admission.
 
 ---
 

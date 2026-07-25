@@ -2607,6 +2607,7 @@
     "functions": [
       "_job_error_handler",
       "_register_cleanup_jobs",
+      "_register_content_jobs",
       "_register_tier2_jobs",
       "_register_tier3_jobs",
       "register_jobs"

@@ -416,6 +416,7 @@ async def startup_event():
     logger.info("Database initialized successfully")
 
     app.state.trading_started = False
+    app.state.scheduler_started = False
     app.state.trading_leader_lease = None
     app.state.market_stream_supervisor = None
     previous_invalidation_publisher = getattr(app.state, "stream_subscription_invalidation_publisher", None)
@@ -431,13 +432,17 @@ async def startup_event():
         app.state.stream_subscription_invalidation_publisher = invalidation_publisher
 
     if settings.process_role == "web":
-        logger.info("PROCESS_ROLE=web — trading monitors and scheduler are disabled")
+        logger.info("PROCESS_ROLE=web — trading monitors and trading scheduler jobs are disabled")
         logger.info("Building changelog cache...")
         build_changelog_cache()
         get_git_version_cached()
         get_latest_git_tag_cached()
+        from app.monitor.scheduler import scheduler, register_jobs
+        register_jobs(utcnow(), scheduler=scheduler, process_role=settings.process_role)
+        scheduler.start()
+        app.state.scheduler_started = True
         _wire_event_bus_subscribers()
-        logger.info("Web-only startup complete")
+        logger.info("Web-only startup complete — content scheduler active")
         return
 
     trading_redis = await _get_redis()
@@ -507,8 +512,9 @@ async def startup_event():
     # ── APScheduler: Tier 2 & 3 background jobs ───────────────────────────────
     from app.monitor.scheduler import scheduler, register_jobs
     startup_time = utcnow()
-    register_jobs(startup_time)
+    register_jobs(startup_time, process_role=settings.process_role)
     scheduler.start()
+    app.state.scheduler_started = True
     logger.info(f"APScheduler started — {len(scheduler.get_jobs())} jobs registered")
 
     logger.info("TTS thread pool ready (max_workers=2)")
@@ -559,10 +565,11 @@ async def shutdown_event():
             logger.warning(f"⚠️ {shutdown_result['message']}")
 
     # ── Stop APScheduler (Tier 2/3 jobs) ─────────────────────────────────────
-    if trading_started:
+    if getattr(app.state, "scheduler_started", False):
         logger.info("🛑 Stopping APScheduler...")
         from app.monitor.scheduler import scheduler
         scheduler.shutdown(wait=False)
+        app.state.scheduler_started = False
         logger.info("🛑 APScheduler stopped")
 
     # ── Stop main loop monitors ───────────────────────────────────────────────
