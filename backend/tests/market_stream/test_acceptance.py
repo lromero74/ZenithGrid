@@ -1285,6 +1285,7 @@ def test_acceptance_assessment_requires_all_automated_gates_and_explicit_resourc
         "shadow_evaluation": {
             "enabled": True,
             "available": True,
+            "failures": 0,
             "decision_evidence_version": 1,
             "decision_evidence_started_at": BASE_TIME.isoformat(),
             "decision_evidence_comparisons": 10_000,
@@ -1355,6 +1356,38 @@ def test_acceptance_assessment_requires_all_automated_gates_and_explicit_resourc
     assert approved["ready_for_phase_4"] is True
     assert approved["parity_match_pct"] == 100.0
     assert approved["decision_match_pct"] == 99.99
+
+    health["shadow_evaluation"]["failures"] = 1
+    shadow_failed = assess_acceptance(
+        health,
+        acceptance,
+        parity,
+        now=checked_at,
+        resource_budget_approved=True,
+    )
+    assert shadow_failed["checks"]["no_shadow_evaluation_failures"] is False
+    assert shadow_failed["ready_for_phase_4"] is False
+
+    health["shadow_evaluation"].pop("failures")
+    shadow_failure_missing = assess_acceptance(
+        health,
+        acceptance,
+        parity,
+        now=checked_at,
+        resource_budget_approved=True,
+    )
+    assert shadow_failure_missing["checks"]["no_shadow_evaluation_failures"] is False
+
+    health["shadow_evaluation"]["failures"] = False
+    shadow_failure_malformed = assess_acceptance(
+        health,
+        acceptance,
+        parity,
+        now=checked_at,
+        resource_budget_approved=True,
+    )
+    assert shadow_failure_malformed["checks"]["no_shadow_evaluation_failures"] is False
+    health["shadow_evaluation"]["failures"] = 0
 
     health["shadow_evaluation"]["decision_evidence_matches"] = 9_989
     health["shadow_evaluation"]["decision_evidence_divergences"] = 11

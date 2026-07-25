@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.39.21] - 2026-07-24
+
+### Fixed
+- **Transient shadow journal timeouts no longer permanently invalidate an otherwise recovered evaluation run.** Terminal acknowledgements now retry once within the existing bounded scheduler policy before using durable replay recovery. Phase 3 admission also explicitly requires zero shadow evaluation failures, and aggregate health reports absorbed acknowledgement retries for production verification.
+
 ## [v3.39.20] - 2026-07-24
 
 ### Fixed

@@ -104,6 +104,7 @@ class ShadowEvaluationCoordinator:
         self._decision_evidence_started_at: datetime | None = None
         self._decision_evidence_baseline: dict[str, int] | None = None
         self.stale_journal_work = 0
+        self.terminal_acknowledgement_retries = 0
         self.scheduler = ShadowEvaluationScheduler(
             subscription_index,
             state_store,
@@ -180,6 +181,7 @@ class ShadowEvaluationCoordinator:
             "overflowed": self.scheduler.overflowed_work,
             "stale": self.scheduler.stale_work + self.stale_journal_work,
             "commit_observer_failures": self.scheduler.commit_observer_failures,
+            "terminal_acknowledgement_retries": self.terminal_acknowledgement_retries,
             "terminal_acknowledgement_failures": self.scheduler.terminal_acknowledgement_failures,
             "failures": (
                 self.scheduler.failed_work
@@ -355,18 +357,27 @@ class ShadowEvaluationCoordinator:
     async def _acknowledge_terminal(self, work: ShadowEvaluationWork, outcome: str) -> None:
         pending = self._pending_for_work(work)
         try:
-            async with self._coordination_lock:
-                if outcome == "failed":
-                    self._deferred[work.work_key] = pending
-                    self._replaying_routes.discard(work.route_key)
-                else:
-                    await asyncio.wait_for(
-                        self.journal.acknowledge(pending),
-                        timeout=self.scheduler.redis_timeout_seconds,
-                    )
-                    self._deferred.pop(work.work_key, None)
-                    self._replaying_routes.discard(work.route_key)
-                    await self._admit_deferred()
+            for attempt in range(self.scheduler.max_attempts):
+                try:
+                    async with self._coordination_lock:
+                        if outcome == "failed":
+                            self._deferred[work.work_key] = pending
+                            self._replaying_routes.discard(work.route_key)
+                        else:
+                            await asyncio.wait_for(
+                                self.journal.acknowledge(pending),
+                                timeout=self.scheduler.redis_timeout_seconds,
+                            )
+                            self._deferred.pop(work.work_key, None)
+                            self._replaying_routes.discard(work.route_key)
+                            await self._admit_deferred()
+                    break
+                except asyncio.TimeoutError:
+                    if attempt + 1 >= self.scheduler.max_attempts:
+                        raise
+                    self.terminal_acknowledgement_retries += 1
+                    if self.scheduler.retry_delay_seconds:
+                        await asyncio.sleep(self.scheduler.retry_delay_seconds)
             if self.bot_telemetry is not None:
                 await self.bot_telemetry.record_terminal(work, outcome)
         except BaseException:

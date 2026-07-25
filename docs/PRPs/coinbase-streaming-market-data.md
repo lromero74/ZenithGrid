@@ -389,6 +389,7 @@ when work is partial or a decision changes.
   - [x] Closed multi-timeframe prior-indicator state and REST decision comparison
   - [x] Restart-safe prior state and bounded shadow-result comparison
   - [x] Same-user second-account, shared-manager RBAC, and different-user routing isolation tests
+  - [x] Retry transient terminal journal timeouts and require zero shadow failures for Phase 3 admission
 - [ ] Phase 5 - Canary execution owner
   - [x] Authoritative operator-controlled engine configuration, execution kill switch, and exact-route allowlist
   - [x] REST new-entry fence preserving existing-position management
@@ -2612,6 +2613,33 @@ three tiers with future deadlines and prove only the new live key reaches backfi
 repair allowance remains assigned. Request pacing, the 15/minute global ceiling, bot breadth, strategy/category
 rules, account scope, and execution ownership are unchanged. v3.39.20 receives no Phase 3 or canary credit until the
 tagged generation crosses the live SLA with replay/reconnect pressure.
+
+**v3.39.20 replay-load finding and v3.39.21 correction (2026-07-25):** the canonical backend deployment started
+exact tag `v3.39.20` at `06:22:52Z` in combined shadow mode. It restored 287/287 intended products across twelve
+logical shards and both physical sources, while delayed alternate-source replay grew the exact restart cohort to 608
+series. At 679 seconds every degraded series remained restart-attributed, active and cumulative live repair-SLA
+breaches remained zero, and 175 repair requests retained the unchanged effective 15-request-per-minute ceiling with
+zero current-generation Coinbase throttle, reconnect, sequence, or parse events. This validates the inherited
+live-gap backoff correction under replay pressure but does not complete restart recovery or Phase 3.
+
+During the replay burst, two terminal journal acknowledgements exceeded their two-second Redis-operation deadline.
+Both exact-account records remained in the durable journal, the recovery queue replayed them without a second
+strategy invocation, and by `06:40Z` scheduler, terminal-recovery, and durable pending counts all returned to zero.
+Two strategy attempts also reached the 20-second analysis deadline and succeeded on their existing second attempt.
+Redis reported no blocked/rejected clients and recent slow commands remained below 73 milliseconds, isolating a
+transient combined-process scheduling/load delay rather than Redis or Coinbase saturation. No further evaluation or
+acknowledgement warning occurred after `06:29Z`. Nevertheless, v3.39.20 permanently latched two terminal failures in
+health, and the Phase 3 checker did not explicitly require the aggregate failure count to be zero, so the generation
+cannot authorize a canary.
+
+v3.39.21 retries only timed-out terminal acknowledgement/admission critical sections within the scheduler's existing
+two-attempt, bounded-delay policy. The journal acknowledgement is idempotent, so an ambiguous first Redis completion
+can safely return absent on retry; non-timeout errors and exhausted timeouts retain the existing durable recovery
+path and exact-account capacity reservation. Tenant-free telemetry counts absorbed retries separately from terminal
+failures. Phase 3 assessment now requires a well-formed zero aggregate shadow failure count, ensuring no recovered or
+unrecovered evaluator, comparison-observer, or terminal handoff failure can be omitted from admission. This changes
+no Coinbase request limit, pair breadth, strategy/category rule, account query or key scope, execution owner, or
+shadow-only deployment state, and grants no acceptance or canary credit until tagged production proof.
 
 ---
 

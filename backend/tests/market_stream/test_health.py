@@ -103,6 +103,7 @@ def test_health_snapshot_includes_bounded_shadow_evaluation_usage_and_alerts():
         "comparison_results": 1_000,
         "comparison_capacity": 2_000,
         "commit_observer_failures": 1,
+        "terminal_acknowledgement_retries": 4,
         "terminal_acknowledgement_failures": 2,
         "terminal_recovery_pending": 2,
     })
@@ -117,6 +118,7 @@ def test_health_snapshot_includes_bounded_shadow_evaluation_usage_and_alerts():
     assert snapshot["shadow_evaluation"]["decision_evidence_matches"] == 9
     assert snapshot["shadow_evaluation"]["decision_evidence_started_at"] == BASE_TIME.isoformat()
     assert snapshot["shadow_evaluation"]["rest_comparison_overflowed"] == 2
+    assert snapshot["shadow_evaluation"]["terminal_acknowledgement_retries"] == 4
     assert snapshot["shadow_evaluation"]["terminal_acknowledgement_failures"] == 2
     assert snapshot["shadow_evaluation"]["terminal_recovery_pending"] == 2
     assert snapshot["shadow_evaluation"]["comparison_usage_pct"] == 55.0
