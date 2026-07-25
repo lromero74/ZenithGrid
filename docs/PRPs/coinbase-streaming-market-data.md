@@ -2542,6 +2542,19 @@ subscription breadth, account scope, strategy conditions, and execution ownershi
 credit is granted until the tagged correction crosses the production SLA boundary and a fresh restart challenge
 later completes.
 
+**v3.39.18 production crossed-boundary checkpoint (2026-07-25):** the canonical backend deployment started exact
+tag `v3.39.18` at `03:29:51Z` in combined shadow mode. Across an 11-minute observation, the exact restart cohort
+drained from 1,078 to 778 series while repaired-gap count advanced from 472 to 772. At the final sample the oldest
+degraded series was 681.240 seconds old, every one of the 778 degraded series remained in the exact restart-attributed
+set, and both active and cumulative live repair-SLA breach counts remained zero. All 278 intended products stayed
+confirmed on both physical sources, the shared adaptive ceiling remained 15 requests/minute through 180 repair
+requests, and current-generation Coinbase rate limits, cooldown, reconnects, sequence gaps, parse failures, alerts,
+late-after-close trades, and dedupe capacity evictions remained zero. No natural requirement-membership change or
+delayed pre-start source replay occurred during this window, so the exact reset transition remains proven by the
+production-shape regressions while this tagged run proves ordinary crossed-boundary attribution and unchanged
+throttle headroom. Restart recovery is still pending with 1,039 histories WARMING; this checkpoint grants no
+same-cohort restart-completion, bounded reconnect-exercise, quantitative Phase 3, or canary credit.
+
 ---
 
 ## Rollout and Deployment
