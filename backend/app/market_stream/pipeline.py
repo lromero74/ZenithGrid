@@ -14,6 +14,7 @@ from app.market_stream.models import (
     AsOfCandleSnapshot,
     ClosedCandle,
     ProductStreamState,
+    RestartGapBuckets,
     TradeEvent,
     is_valid_product_id,
 )
@@ -260,13 +261,18 @@ class StreamCandlePipeline:
     async def get_acceptance_state(self) -> tuple[
         set[tuple[str, str]],
         set[tuple[str, str]],
-        tuple[set[tuple[str, str]], bool],
+        tuple[RestartGapBuckets, bool],
     ]:
         async with self._mutation_lock:
             current_gaps = set(self.get_gap_requirements())
             warming = set(self.get_warming_requirements())
-            exact_restart_gaps = set(self.get_gap_requirements(restart_only=True))
-            restart_recovery = exact_restart_gaps, bool(self._restart_quarantined_buckets)
+            exact_restart_gaps = self.get_gap_requirements(restart_only=True)
+            restart_buckets = {
+                key: gap_buckets
+                for key in exact_restart_gaps
+                if (gap_buckets := self.store.get_gap_bucket_starts(*key)) is not None
+            }
+            restart_recovery = restart_buckets, bool(self._restart_quarantined_buckets)
             return current_gaps, warming, restart_recovery
 
     async def snapshot_as_of(

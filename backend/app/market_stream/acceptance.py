@@ -6,7 +6,7 @@ from collections.abc import Iterable
 from datetime import datetime, timezone
 from typing import Any
 
-from app.market_stream.models import ClosedCandle, TradeEvent
+from app.market_stream.models import ClosedCandle, RestartGapBuckets, TradeEvent
 
 
 ACCEPTANCE_REDIS_KEY = "zenith:market-stream:acceptance"
@@ -77,7 +77,7 @@ class StreamAcceptanceTracker:
         self._last_coinbase_rate_limit_at: datetime | None = None
         self._restart_recovery_pending = False
         self._restart_recovery_gap_series: set[tuple[str, str]] = set()
-        self._restart_recovery_seen_series: set[tuple[str, str]] = set()
+        self._restart_recovery_seen_buckets: set[tuple[str, str, int]] = set()
         self._restart_gap_capture_pending = False
         self._restart_boundary_buckets: set[tuple[str, int]] = set()
         self._restart_capture_next_bucket = False
@@ -140,7 +140,7 @@ class StreamAcceptanceTracker:
         self._last_coinbase_rate_limit_at = None
         self._restart_recovery_pending = False
         self._restart_recovery_gap_series.clear()
-        self._restart_recovery_seen_series.clear()
+        self._restart_recovery_seen_buckets.clear()
         self._restart_gap_capture_pending = False
         self._restart_boundary_buckets.clear()
         self._restart_capture_next_bucket = False
@@ -181,7 +181,7 @@ class StreamAcceptanceTracker:
             self._restart_recovery_count += 1
             self._restart_recovery_pending = False
             self._restart_recovery_gap_series.clear()
-            self._restart_recovery_seen_series.clear()
+            self._restart_recovery_seen_buckets.clear()
             self._restart_gap_capture_pending = False
         return added
 
@@ -219,7 +219,7 @@ class StreamAcceptanceTracker:
         *,
         degraded_series: set[tuple[str, str]],
         warming_series: set[tuple[str, str]] | None = None,
-        restart_recovery: tuple[set[tuple[str, str]], bool] | None = None,
+        restart_recovery: tuple[RestartGapBuckets, bool] | None = None,
         now: datetime | None = None,
     ) -> bool:
         checked_at = _require_aware(now or datetime.now(timezone.utc), "acceptance observation time")
@@ -228,8 +228,18 @@ class StreamAcceptanceTracker:
         configured = set(self._requirements)
         warming = (warming_series or set()) & configured
         degraded = degraded_series & configured
-        restart_degraded, restart_quarantine_pending = restart_recovery or (set(), False)
-        restart_degraded = restart_degraded & degraded
+        restart_buckets, restart_quarantine_pending = restart_recovery or ({}, False)
+        restart_buckets = {
+            key: buckets
+            for key, buckets in restart_buckets.items()
+            if key in degraded and buckets
+        }
+        restart_degraded = set(restart_buckets)
+        restart_bucket_ids = {
+            (key[0], key[1], start)
+            for key, buckets in restart_buckets.items()
+            for start in buckets
+        }
         was_warming = bool(self._warming_series)
         restart_exempt_before = set(self._restart_recovery_gap_series)
         restart_was_blocked = self._restart_recovery_pending and bool(
@@ -256,9 +266,14 @@ class StreamAcceptanceTracker:
         self._restart_recovery_gap_series &= restart_degraded
         if self._restart_recovery_pending:
             self._restart_recovery_gap_series.update(
-                restart_degraded - self._restart_recovery_seen_series
+                key
+                for key, buckets in restart_buckets.items()
+                if any(
+                    (key[0], key[1], start) not in self._restart_recovery_seen_buckets
+                    for start in buckets
+                )
             )
-            self._restart_recovery_seen_series.update(restart_degraded)
+            self._restart_recovery_seen_buckets.update(restart_bucket_ids)
             if self._restart_gap_capture_pending and not restart_quarantine_pending:
                 self._restart_gap_capture_pending = False
         newly_live_degraded = (
@@ -454,7 +469,7 @@ class StreamAcceptanceTracker:
             self._reconnect_recovery_count,
             self._restart_recovery_pending,
             set(self._restart_recovery_gap_series),
-            set(self._restart_recovery_seen_series),
+            set(self._restart_recovery_seen_buckets),
             self._restart_gap_capture_pending,
         )
         self._window_started_at = started_at
@@ -480,7 +495,7 @@ class StreamAcceptanceTracker:
         self._reconnect_recovery_count = 0
         self._restart_recovery_pending = False
         self._restart_recovery_gap_series.clear()
-        self._restart_recovery_seen_series.clear()
+        self._restart_recovery_seen_buckets.clear()
         self._restart_gap_capture_pending = False
         self._restart_boundary_buckets.clear()
         self._restart_capture_next_bucket = False
@@ -491,7 +506,7 @@ class StreamAcceptanceTracker:
                 self._reconnect_recovery_count,
                 self._restart_recovery_pending,
                 self._restart_recovery_gap_series,
-                self._restart_recovery_seen_series,
+                self._restart_recovery_seen_buckets,
                 self._restart_gap_capture_pending,
             ) = recovery
 

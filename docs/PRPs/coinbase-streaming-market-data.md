@@ -361,6 +361,7 @@ when work is partial or a decision changes.
   - [x] Reuse only validated exact-window coarse context across independent fine-content confirmations
   - [x] Preserve authoritative reset cause across the first post-configuration readiness observation
   - [x] Keep unresolved live-gap retries on the repair cadence while restart/history work retains exponential backoff
+  - [x] Track restart recovery by exact bucket identity so delayed pre-start buckets can join without replay exemption
   - [ ] Armed production restart challenge completes after readiness and a new live candle
   - [ ] Tagged production bounded shard reconnect and gap-repair exercise completes
   - [ ] Evidence-sufficient production shadow-ingestion acceptance run
@@ -2506,6 +2507,21 @@ closed coarse candle under its exact public request-window identity in a separat
 confirmations reuse that causal close but still fetch and validate a fresh fine page independently; a different
 window fetches new context, and invalid/empty/misaligned seed data is never cached. Actual pages remain precharged and
 the adaptive 15-request/minute ceiling is unchanged. The v3.39.15 generation grants no Phase 3 credit.
+
+**v3.39.16 delayed pre-start bucket finding and v3.39.17 correction (2026-07-21):** exact tag `v3.39.16`
+started at `04:54:33Z` with full redundant subscription coverage and the unchanged 15-request-per-minute ceiling.
+At `05:03:50Z`, one redundant source delivered 1,681 source-late trades whose affected candle deadlines preceded
+process startup. The pipeline correctly classified their exact bucket starts as restart-only, but acceptance had
+already repaired and permanently marked several of the same product/timeframe series as seen. Its series-level fence
+therefore refused the newly discovered pre-start bucket identities, started live clocks for them, and recorded 26
+cumulative / 25 active repair-SLA breaches despite zero Coinbase throttles, reconnects, sequence gaps, parse failures,
+or health alerts. This invalidates the `v3.39.16` evidence generation. v3.39.17 carries the pipeline's exact current
+restart bucket sets through the atomic acceptance snapshot and remembers seen `(product, timeframe, bucket_start)`
+identities instead of whole series. A different pipeline-proven pre-start bucket may join while recovery remains
+pending; the same repaired bucket cannot regain exemption, and any interior, outside, mixed, post-start, or
+new-product live gap is absent from the exact restart-only map and starts a fresh five-minute SLA clock. This changes
+no repair permit, ordering, shared REST ceiling, pair coverage, account scope, strategy condition, or execution path
+and grants no Phase 3 credit until the tagged correction proves the behavior in production.
 
 ---
 
