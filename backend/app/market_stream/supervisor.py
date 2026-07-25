@@ -385,11 +385,13 @@ class CoinbaseStreamSupervisor:
                         repair_windows=result.coverage_windows,
                     )
                     log_repair_result(result, logger=logger)
+                    completed_gap_keys = gap_keys & set(result.completed)
                     update_repair_backoff(
                         set(result.completed) | set(result.errors), degraded_after_apply,
                         failures=self._repair_failures, not_before=self._repair_not_before,
                         interval_seconds=self.config.repair_interval_seconds,
-                        checked_at=checked_at, live_gap_keys=live_gap_keys,
+                        checked_at=checked_at,
+                        live_gap_keys=live_gap_keys | completed_gap_keys,
                     )
             except asyncio.CancelledError:
                 raise
