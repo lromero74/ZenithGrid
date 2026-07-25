@@ -2708,6 +2708,14 @@ to pass successfully completed exact-gap keys, not errors or general warming key
 when updating backoff; preserve the 15-request/minute ceiling and secondary priority. A new tagged generation must
 then repeat resource, throttle, and recovery proof.
 
+At `11:38:24Z`, the authoritative requirement membership changed from 293 to 270 eligible one-minute products.
+Subscription reconciliation exact-replaced the cohort with 270/270 logical and redundant confirmations and correctly
+started schema-v4 generation four with reset reason `requirements_changed`. At `11:50Z`, 714 series remained WARMING,
+the same one restart-exempt member remained degraded, and active/lifetime live repair-SLA breaches and
+current-generation Coinbase throttles remained zero. Do not combine pre-reset quantitative samples with this
+generation or infer whether the membership change came from Coinbase status or bot configuration without stronger
+evidence.
+
 **v3.39.23 held correction:** the targeted test seeds a restart-only exact gap with a sixth prior attempt, returns a
 successful physical repair that remains degraded for another unchanged-content confirmation, and proves the old code
 scheduled the next attempt at the one-hour cap. v3.39.23 intersects only the pre-attempt exact GAP cohort with
