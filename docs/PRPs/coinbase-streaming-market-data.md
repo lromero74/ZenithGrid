@@ -366,6 +366,7 @@ when work is partial or a decision changes.
   - [x] Preserve authoritative reset cause across the first post-configuration readiness observation
   - [x] Keep unresolved live-gap retries on the repair cadence while restart/history work retains exponential backoff
   - [x] Bypass inherited restart/history backoff when a series acquires a new live gap
+  - [x] Keep successful exact-gap proof confirmations on cadence while failures and warming retain backoff
   - [x] Track restart recovery by exact bucket identity so delayed pre-start buckets can join without replay exemption
   - [x] Preserve exact restart attribution across requirement resets without restoring challenge credit
   - [ ] Armed production restart challenge completes after readiness and a new live candle
@@ -2706,6 +2707,16 @@ whether the existing confirmations settle before readiness. If it remains the on
 to pass successfully completed exact-gap keys, not errors or general warming keys, through the fixed repair cadence
 when updating backoff; preserve the 15-request/minute ceiling and secondary priority. A new tagged generation must
 then repeat resource, throttle, and recovery proof.
+
+**v3.39.23 held correction:** the targeted test seeds a restart-only exact gap with a sixth prior attempt, returns a
+successful physical repair that remains degraded for another unchanged-content confirmation, and proves the old code
+scheduled the next attempt at the one-hour cap. v3.39.23 intersects only the pre-attempt exact GAP cohort with
+`result.completed` and passes those keys through the existing fixed-cadence set. The test now proves a 60-second
+deadline. Errors, deferred keys, and general WARMING work retain exponential backoff; live gaps retain primary
+priority, restart gaps retain secondary priority, and every request still consumes the shared adaptive
+15-request/minute allowance. The correction changes no strategy, account, cache, category, pair, execution-owner, or
+public transport behavior. It is committed on `fix/restart-gap-confirmation-cadence` but must not be deployed merely
+to accelerate the current run; first determine whether the existing v3.39.22 confirmations settle before readiness.
 
 ---
 
