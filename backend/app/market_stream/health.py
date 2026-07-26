@@ -65,6 +65,7 @@ class StreamHealthTracker:
         }
         self._rest_budget: dict[str, Any] | None = None
         self._candle_builder: dict[str, int] = {}
+        self._repair: dict[str, Any] | None = None
 
     def record_candle_builder(self, telemetry: dict[str, int]) -> None:
         required = {
@@ -117,6 +118,76 @@ class StreamHealthTracker:
             **telemetry,
             "owner_limits": dict(telemetry["owner_limits"]),
             "requests_by_owner": dict(telemetry["requests_by_owner"]),
+        }
+
+    def record_repair_telemetry(self, telemetry: dict[str, Any]) -> None:
+        counters = {
+            "live_gap_attempts", "live_gap_completed", "live_gap_repaired",
+            "live_gap_still_degraded", "live_gap_errors", "live_gap_deferred",
+            "iteration_failures", "telemetry_failures", "active_live_gap_count",
+        }
+        if not isinstance(telemetry, dict) or set(telemetry) != counters | {"active_live_gaps"}:
+            raise ValueError("stream repair telemetry is invalid")
+        if any(
+            not isinstance(telemetry[field], int) or isinstance(telemetry[field], bool) or telemetry[field] < 0
+            for field in counters
+        ):
+            raise ValueError("stream repair telemetry counters are invalid")
+        active = telemetry["active_live_gaps"]
+        valid_outcomes = {"completed_degraded", "deferred", "error", "iteration_failed"}
+        if (
+            not isinstance(active, dict)
+            or len(active) > 100
+            or len(active) != min(telemetry["active_live_gap_count"], 100)
+            or telemetry["live_gap_attempts"]
+            != telemetry["live_gap_completed"] + telemetry["live_gap_errors"]
+            or telemetry["live_gap_completed"]
+            != telemetry["live_gap_repaired"] + telemetry["live_gap_still_degraded"]
+        ):
+            raise ValueError("stream repair telemetry active series are invalid")
+        for key, state in active.items():
+            try:
+                attempted_at = datetime.fromisoformat(
+                    state.get("last_attempt_at", "") if isinstance(state, dict) else ""
+                )
+            except (TypeError, ValueError):
+                attempted_at = None
+            scope = key.split("|") if isinstance(key, str) else []
+            if (
+                len(scope) != 2
+                or not all(scope)
+                or not isinstance(state, dict)
+                or set(state) != {"attempts", "last_outcome", "last_attempt_at", "gap_window"}
+                or not isinstance(state["attempts"], int)
+                or isinstance(state["attempts"], bool)
+                or state["attempts"] < 0
+                or state["last_outcome"] not in valid_outcomes
+                or attempted_at is None
+                or attempted_at.tzinfo is None
+                or attempted_at.utcoffset() is None
+                or (
+                    state["gap_window"] is not None
+                    and (
+                        not isinstance(state["gap_window"], list)
+                        or len(state["gap_window"]) != 2
+                        or any(
+                            not isinstance(value, int) or isinstance(value, bool) or value < 0
+                            for value in state["gap_window"]
+                        )
+                        or state["gap_window"][0] >= state["gap_window"][1]
+                    )
+                )
+            ):
+                raise ValueError("stream repair telemetry active series are invalid")
+        self._repair = {
+            **telemetry,
+            "active_live_gaps": {
+                key: {
+                    **state,
+                    "gap_window": list(state["gap_window"]) if state["gap_window"] is not None else None,
+                }
+                for key, state in active.items()
+            },
         }
 
     def record_execution(self, telemetry: dict[str, Any]) -> None:
@@ -502,6 +573,7 @@ class StreamHealthTracker:
             "shadow_evaluation": dict(self._shadow_evaluation),
             "execution": dict(self._execution),
             "rest_budget": dict(self._rest_budget) if self._rest_budget is not None else None,
+            "repair": dict(self._repair) if self._repair is not None else None,
             "alerts": alerts,
         }
 

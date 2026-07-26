@@ -72,6 +72,78 @@ def test_health_rejects_malformed_rest_budget_telemetry():
         tracker.record_rest_budget({"rate_limit_events": -1})
 
 
+def test_repair_telemetry_is_validated_and_published():
+    tracker = StreamHealthTracker(stale_after_seconds=30, shadow_mode=True)
+    telemetry = {
+        "live_gap_attempts": 3,
+        "live_gap_completed": 2,
+        "live_gap_repaired": 1,
+        "live_gap_still_degraded": 1,
+        "live_gap_errors": 1,
+        "live_gap_deferred": 1,
+        "iteration_failures": 0,
+        "telemetry_failures": 0,
+        "active_live_gap_count": 1,
+        "active_live_gaps": {
+            "DIA-USD|ONE_MINUTE": {
+                "attempts": 3,
+                "last_outcome": "completed_degraded",
+                "last_attempt_at": "2026-07-26T03:00:00+00:00",
+                "gap_window": [1785033900, 1785033960],
+            },
+        },
+    }
+
+    tracker.record_repair_telemetry(telemetry)
+
+    assert tracker.snapshot()["repair"] == telemetry
+
+
+@pytest.mark.parametrize(
+    "mutate",
+    [
+        lambda payload: payload.pop("iteration_failures"),
+        lambda payload: payload.update(live_gap_attempts=-1),
+        lambda payload: payload.update(live_gap_attempts=2),
+        lambda payload: payload.update(live_gap_completed=2),
+        lambda payload: payload.update(active_live_gap_count=0),
+        lambda payload: payload.update(active_live_gap_count=2),
+        lambda payload: payload["active_live_gaps"].update({
+            "|ONE_MINUTE": payload["active_live_gaps"].pop("DIA-USD|ONE_MINUTE"),
+        }),
+        lambda payload: payload["active_live_gaps"].update({"DIA-USD|ONE_MINUTE": []}),
+        lambda payload: payload["active_live_gaps"]["DIA-USD|ONE_MINUTE"].update(last_outcome="unknown"),
+        lambda payload: payload["active_live_gaps"]["DIA-USD|ONE_MINUTE"].update(last_attempt_at="not-a-timestamp"),
+        lambda payload: payload["active_live_gaps"]["DIA-USD|ONE_MINUTE"].update(gap_window=[60]),
+    ],
+)
+def test_repair_telemetry_rejects_malformed_payload(mutate):
+    tracker = StreamHealthTracker(stale_after_seconds=30, shadow_mode=True)
+    telemetry = {
+        "live_gap_attempts": 1,
+        "live_gap_completed": 1,
+        "live_gap_repaired": 0,
+        "live_gap_still_degraded": 1,
+        "live_gap_errors": 0,
+        "live_gap_deferred": 0,
+        "iteration_failures": 0,
+        "telemetry_failures": 0,
+        "active_live_gap_count": 1,
+        "active_live_gaps": {
+            "DIA-USD|ONE_MINUTE": {
+                "attempts": 1,
+                "last_outcome": "completed_degraded",
+                "last_attempt_at": "2026-07-26T03:00:00+00:00",
+                "gap_window": [1785033900, 1785033960],
+            },
+        },
+    }
+    mutate(telemetry)
+
+    with pytest.raises(ValueError, match="repair telemetry"):
+        tracker.record_repair_telemetry(telemetry)
+
+
 def test_health_snapshot_includes_bounded_shadow_evaluation_usage_and_alerts():
     tracker = StreamHealthTracker(stale_after_seconds=10, shadow_mode=True, shadow_evaluation_enabled=True)
     tracker.record_shadow_evaluation({

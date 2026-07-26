@@ -3,8 +3,164 @@
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any
+
+
+class LiveRepairTelemetry:
+    """Bounded process-local accounting that cannot affect repair scheduling."""
+
+    def __init__(self, *, logger: logging.Logger) -> None:
+        self.logger = logger
+        self.counters = {
+            "live_gap_attempts": 0,
+            "live_gap_completed": 0,
+            "live_gap_repaired": 0,
+            "live_gap_still_degraded": 0,
+            "live_gap_errors": 0,
+            "live_gap_deferred": 0,
+            "iteration_failures": 0,
+            "telemetry_failures": 0,
+        }
+        self.active: dict[tuple[str, str], dict[str, Any]] = {}
+
+    def retain(self, live_gap_keys: set[tuple[str, str]]) -> None:
+        self.active = {key: state for key, state in self.active.items() if key in live_gap_keys}
+
+    def record_result(
+        self,
+        *,
+        live_gap_keys: set[tuple[str, str]],
+        gap_windows: dict[tuple[str, str], tuple[int, int]],
+        completed: set[tuple[str, str]],
+        deferred: set[tuple[str, str]],
+        errors: set[tuple[str, str]],
+        degraded: set[tuple[str, str]],
+        checked_at: datetime,
+    ) -> None:
+        try:
+            self._record_result(
+                live_gap_keys=live_gap_keys, gap_windows=gap_windows, completed=completed,
+                deferred=deferred, errors=errors, degraded=degraded, checked_at=checked_at,
+            )
+        except Exception as exc:
+            self.counters["telemetry_failures"] += 1
+            self.logger.warning("Streaming candle repair telemetry failed: %s", exc)
+
+    def _record_result(
+        self,
+        *,
+        live_gap_keys: set[tuple[str, str]],
+        gap_windows: dict[tuple[str, str], tuple[int, int]],
+        completed: set[tuple[str, str]],
+        deferred: set[tuple[str, str]],
+        errors: set[tuple[str, str]],
+        degraded: set[tuple[str, str]],
+        checked_at: datetime,
+    ) -> None:
+        attempted = live_gap_keys & (completed | errors)
+        completed_live = live_gap_keys & completed
+        repaired = completed_live - degraded
+        still_degraded = completed_live & degraded
+        for name, count in (
+            ("live_gap_attempts", len(attempted)),
+            ("live_gap_completed", len(completed_live)),
+            ("live_gap_repaired", len(repaired)),
+            ("live_gap_still_degraded", len(still_degraded)),
+            ("live_gap_errors", len(live_gap_keys & errors)),
+            ("live_gap_deferred", len(live_gap_keys & deferred)),
+        ):
+            self.counters[name] += count
+        for key in live_gap_keys & degraded:
+            previous = self.active.get(key, {})
+            outcome = "completed_degraded" if key in completed else "error" if key in errors else "deferred"
+            self.active[key] = {
+                "attempts": previous.get("attempts", 0) + (1 if key in attempted else 0),
+                "last_outcome": outcome,
+                "last_attempt_at": checked_at.isoformat(),
+                "gap_window": list(gap_windows[key]) if key in gap_windows else None,
+            }
+        for key in repaired:
+            self.active.pop(key, None)
+
+    def record_iteration_failure(
+        self,
+        *,
+        live_gap_keys: set[tuple[str, str]],
+        attempted_live_keys: set[tuple[str, str]],
+        gap_windows: dict[tuple[str, str], tuple[int, int]],
+        checked_at: datetime,
+    ) -> None:
+        try:
+            self._record_iteration_failure(
+                live_gap_keys=live_gap_keys, attempted_live_keys=attempted_live_keys,
+                gap_windows=gap_windows, checked_at=checked_at,
+            )
+        except Exception as exc:
+            self.counters["telemetry_failures"] += 1
+            self.logger.warning("Streaming candle repair telemetry failed: %s", exc)
+
+    def _record_iteration_failure(
+        self,
+        *,
+        live_gap_keys: set[tuple[str, str]],
+        attempted_live_keys: set[tuple[str, str]],
+        gap_windows: dict[tuple[str, str], tuple[int, int]],
+        checked_at: datetime,
+    ) -> None:
+        self.counters["iteration_failures"] += 1
+        self.counters["live_gap_attempts"] += len(attempted_live_keys)
+        self.counters["live_gap_errors"] += len(attempted_live_keys)
+        for key in live_gap_keys:
+            previous = self.active.get(key, {})
+            self.active[key] = {
+                "attempts": previous.get("attempts", 0) + (1 if key in attempted_live_keys else 0),
+                "last_outcome": "iteration_failed",
+                "last_attempt_at": checked_at.isoformat(),
+                "gap_window": list(gap_windows[key]) if key in gap_windows else None,
+            }
+
+    def __call__(self) -> dict[str, Any]:
+        sampled = dict(sorted(self.active.items())[:100])
+        return {
+            **self.counters,
+            "active_live_gap_count": len(self.active),
+            "active_live_gaps": {
+                f"{product_id}|{timeframe}": {
+                    **state,
+                    "gap_window": list(state["gap_window"]) if state["gap_window"] is not None else None,
+                }
+                for (product_id, timeframe), state in sampled.items()
+            },
+        }
+
+
+def rebalance_rest_budget(
+    rest_budget: Any,
+    candle_pipeline: Any,
+    repair_not_before: dict[tuple[str, str], float],
+    *,
+    at: datetime | None = None,
+) -> None:
+    if rest_budget is None:
+        return
+    checked_at = at or datetime.now(timezone.utc)
+    warming = bool(candle_pipeline.get_warming_requirements())
+    gaps = set(candle_pipeline.get_gap_requirements())
+    live_gaps = gaps - set(candle_pipeline.get_gap_requirements(restart_only=True))
+    pending = candle_pipeline.get_repair_requirements(now=checked_at)
+    repair_pending = any(
+        key in live_gaps or repair_not_before.get(key, 0) <= checked_at.timestamp()
+        for key in pending
+    )
+    maximum = rest_budget.max_requests_per_minute
+    if warming or (gaps and repair_pending):
+        rest_budget.set_owner_limits(repair=maximum, parity=0)
+    elif repair_pending:
+        repair = (maximum + 1) // 2
+        rest_budget.set_owner_limits(repair=repair, parity=maximum - repair)
+    else:
+        rest_budget.set_owner_limits(repair=0, parity=maximum)
 
 
 def update_repair_backoff(

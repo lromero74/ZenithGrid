@@ -29,7 +29,8 @@ from app.market_stream.models import ProductStatusEvent
 from app.market_stream.gap_repair import BoundedCandleBackfill
 from app.market_stream.parity import CandleParityService
 from app.market_stream.pipeline import StreamCandlePipeline
-from app.market_stream.repair_coordination import log_repair_result, publish_parity_forever, update_repair_backoff
+from app.market_stream.repair_coordination import LiveRepairTelemetry, log_repair_result, publish_parity_forever
+from app.market_stream.repair_coordination import rebalance_rest_budget, update_repair_backoff
 from app.market_stream.recovery_exercise import (
     RECOVERY_EXERCISE_COMMAND_MAX_AGE_SECONDS,
     RECOVERY_EXERCISE_COOLDOWN_SECONDS,
@@ -112,6 +113,9 @@ class CoinbaseStreamSupervisor:
         self._requirements: dict[tuple[str, str], int] = {}
         self._repair_failures: dict[tuple[str, str], int] = {}
         self._repair_not_before: dict[tuple[str, str], float] = {}
+        self.repair_telemetry = LiveRepairTelemetry(logger=logger)
+        self._rebalance_rest_budget = lambda *, at=None: rebalance_rest_budget(
+            self.rest_budget, self.candle_pipeline, self._repair_not_before, at=at)
         self._parity_ticks = 0
         self._acceptance_ticks = 0
         self.shadow_evaluation_failures = 0
@@ -348,14 +352,16 @@ class CoinbaseStreamSupervisor:
         while True:
             iteration_started_at = self.monotonic()
             checked_at = datetime.now(timezone.utc)
-            pending = {}
-            live_gap_keys: set[tuple[str, str]] = set()
+            pending, gap_windows = {}, {}
+            live_gap_keys = attempted_live_keys = set()
+            backfill_started = backfill_returned = False
             try:
                 pending = self.candle_pipeline.get_repair_requirements(now=checked_at)
                 get_gaps = self.candle_pipeline.get_gap_requirements
                 gap_keys = set(get_gaps()) & set(pending) if pending else set()
                 restart_gap_keys = set(get_gaps(restart_only=True)) & gap_keys if gap_keys else set()
                 live_gap_keys = gap_keys - restart_gap_keys
+                self.repair_telemetry.retain(live_gap_keys)
                 pending = {
                     key: lookback for key, lookback in pending.items()
                     if key in live_gap_keys or self._repair_not_before.get(key, 0) <= checked_at.timestamp()
@@ -373,11 +379,14 @@ class CoinbaseStreamSupervisor:
                     repair_end = int(checked_at.timestamp() // 60) * 60
                     repair_fences = self.candle_pipeline.get_repair_fences(pending)
                     gap_windows = self.candle_pipeline.get_repair_gap_windows(pending)
+                    backfill_started = True
                     result = await self.backfill.backfill_requirements(
                         pending, end=repair_end, gap_windows=gap_windows,
                         priority_keys=live_gap_keys, secondary_priority_keys=restart_gap_keys,
                         request_limit=request_limit,
                     )
+                    backfill_returned = True
+                    attempted_live_keys = live_gap_keys & (set(result.completed) | set(result.errors))
                     degraded_after_apply = await self.candle_pipeline.apply_backfill(
                         result.completed,
                         recorded_at=datetime.fromtimestamp(repair_end, tz=timezone.utc),
@@ -391,6 +400,11 @@ class CoinbaseStreamSupervisor:
                         interval_seconds=self.config.repair_interval_seconds,
                         checked_at=checked_at, live_gap_keys=live_gap_keys | (gap_keys & set(result.completed)),
                     )
+                    self.repair_telemetry.record_result(
+                        live_gap_keys=live_gap_keys, gap_windows=gap_windows,
+                        completed=set(result.completed), deferred=set(result.deferred), errors=set(result.errors),
+                        degraded=set(degraded_after_apply), checked_at=checked_at,
+                    )
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
@@ -399,30 +413,15 @@ class CoinbaseStreamSupervisor:
                     interval_seconds=self.config.repair_interval_seconds, checked_at=checked_at,
                     live_gap_keys=live_gap_keys,
                 )
+                if backfill_started and not backfill_returned:
+                    attempted_live_keys = set(live_gap_keys)
+                self.repair_telemetry.record_iteration_failure(
+                    live_gap_keys=live_gap_keys, attempted_live_keys=attempted_live_keys, gap_windows=gap_windows,
+                    checked_at=checked_at,
+                )
                 logger.warning("Streaming candle repair iteration failed: %s", exc)
             elapsed = max(0.0, self.monotonic() - iteration_started_at)
             await self.sleep(max(0.0, self.config.repair_interval_seconds - elapsed))
-
-    def _rebalance_rest_budget(self, *, at: datetime | None = None) -> None:
-        if self.rest_budget is None:
-            return
-        checked_at = at or datetime.now(timezone.utc)
-        warming = bool(self.candle_pipeline.get_warming_requirements())
-        gaps = set(self.candle_pipeline.get_gap_requirements())
-        live_gaps = gaps - set(self.candle_pipeline.get_gap_requirements(restart_only=True))
-        pending = self.candle_pipeline.get_repair_requirements(now=checked_at)
-        repair_pending = any(
-            key in live_gaps or self._repair_not_before.get(key, 0) <= checked_at.timestamp()
-            for key in pending
-        )
-        maximum = self.rest_budget.max_requests_per_minute
-        if warming or (gaps and repair_pending):
-            self.rest_budget.set_owner_limits(repair=maximum, parity=0)
-        elif repair_pending:
-            repair = (maximum + 1) // 2
-            self.rest_budget.set_owner_limits(repair=repair, parity=maximum - repair)
-        else:
-            self.rest_budget.set_owner_limits(repair=0, parity=maximum)
 
     async def _run_parity(self) -> None:
         while True:
@@ -1065,6 +1064,7 @@ class CoinbaseStreamSupervisor:
                         logger.warning("Coinbase stream execution telemetry failed: %s", exc)
                 if self.rest_budget is not None:
                     self.health.record_rest_budget(self.rest_budget.snapshot())
+                self.health.record_repair_telemetry(self.repair_telemetry())
                 if isinstance(self.candle_pipeline.builder, OneMinuteCandleBuilder):
                     self.health.record_candle_builder(self.candle_pipeline.builder.dedup_telemetry())
                 await self.health.publish(self.redis, ttl_seconds=max(15, self.config.stale_after_seconds * 3))
