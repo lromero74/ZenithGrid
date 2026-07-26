@@ -405,6 +405,68 @@ async def test_real_redis_keeps_accounts_independent_and_rejects_parallel_pendin
 
 
 @pytest.mark.asyncio
+async def test_real_redis_bulk_expiry_cleanup_is_bounded_and_account_scoped(real_redis):
+    state_key = "zenith:market-stream:shadow:{account:10}:state"
+    expiry_key = "zenith:market-stream:shadow:{account:10}:expiry"
+    other_state_key = "zenith:market-stream:shadow:{account:20}:state"
+    other_expiry_key = "zenith:market-stream:shadow:{account:20}:expiry"
+    different_user_state_key = "zenith:market-stream:shadow:{account:30}:state"
+    different_user_expiry_key = "zenith:market-stream:shadow:{account:30}:expiry"
+    expired = {f"expired:{index}": "{}" for index in range(1_001)}
+    same_account_live_route = _route(account_id=10, bot_id=8)
+    same_user_other_account_route = _route(account_id=20)
+    await real_redis.hset(state_key, mapping=expired)
+    await real_redis.zadd(expiry_key, {field: 1 for field in expired})
+    await real_redis.hset(state_key, same_account_live_route.route_field, "{}")
+    await real_redis.zadd(expiry_key, {same_account_live_route.route_field: 4_102_444_800_000})
+    await real_redis.hset(other_state_key, same_user_other_account_route.route_field, "{}")
+    await real_redis.zadd(
+        other_expiry_key,
+        {same_user_other_account_route.route_field: 4_102_444_800_000},
+    )
+    different_user_route = _route(account_id=30, category_user_id=200)
+    await real_redis.hset(different_user_state_key, different_user_route.route_field, "{}")
+    await real_redis.zadd(
+        different_user_expiry_key,
+        {different_user_route.route_field: 4_102_444_800_000},
+    )
+    await real_redis.config_resetstat()
+
+    claimed_route = _route(account_id=10)
+    claim = await ShadowStateStore(real_redis, max_routes=3).claim_route(claimed_route, START)
+
+    assert claim is not None
+    remaining_fields = set(await real_redis.hkeys(state_key))
+    assert claimed_route.route_field in remaining_fields
+    assert same_account_live_route.route_field in remaining_fields
+    assert len(remaining_fields & set(expired)) == 1
+    assert await real_redis.hlen(state_key) == 3
+    assert await real_redis.zcard(expiry_key) == 3
+    assert await real_redis.zscore(
+        expiry_key,
+        same_account_live_route.route_field,
+    ) == 4_102_444_800_000
+    assert await real_redis.hlen(other_state_key) == 1
+    assert await real_redis.zcard(other_expiry_key) == 1
+    assert await real_redis.hget(
+        other_state_key,
+        same_user_other_account_route.route_field,
+    ) == "{}"
+    assert await real_redis.zscore(
+        other_expiry_key,
+        same_user_other_account_route.route_field,
+    ) == 4_102_444_800_000
+    assert await real_redis.hget(different_user_state_key, different_user_route.route_field) == "{}"
+    assert await real_redis.zscore(
+        different_user_expiry_key,
+        different_user_route.route_field,
+    ) == 4_102_444_800_000
+    command_stats = await real_redis.info("commandstats")
+    assert command_stats["cmdstat_hdel"]["calls"] == 1
+    assert command_stats["cmdstat_zrem"]["calls"] == 1
+
+
+@pytest.mark.asyncio
 async def test_real_redis_resumes_same_token_and_distinguishes_other_pending_claim(real_redis):
     store = ShadowStateStore(real_redis, pending_lease_seconds=2)
     route = _route()
