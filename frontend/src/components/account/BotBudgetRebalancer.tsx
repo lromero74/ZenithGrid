@@ -22,6 +22,7 @@ import { redistributeSlots } from './rebalancerMath'
 
 interface BotBudgetRebalancerProps {
   accountId: number
+  botsRevision?: string
 }
 
 interface BotSlotState {
@@ -60,7 +61,7 @@ function totalEnabled(slots: BotSlotState[]): number {
   return slots.filter((s) => s.enabled).reduce((sum, s) => sum + s.target_pct, 0)
 }
 
-export function BotBudgetRebalancer({ accountId }: BotBudgetRebalancerProps) {
+export function BotBudgetRebalancer({ accountId, botsRevision }: BotBudgetRebalancerProps) {
   const { addToast } = useNotifications()
   const [groups, setGroups] = useState<GroupState[]>([])
   const [loading, setLoading] = useState(false)
@@ -95,7 +96,7 @@ export function BotBudgetRebalancer({ accountId }: BotBudgetRebalancerProps) {
 
   useEffect(() => {
     fetchState()
-  }, [fetchState])
+  }, [botsRevision, fetchState])
 
   function toggleExpand(idx: number) {
     setGroups((prev) =>
@@ -347,9 +348,17 @@ export function BotBudgetRebalancer({ accountId }: BotBudgetRebalancerProps) {
               className="bg-slate-800 rounded-lg border border-slate-700 overflow-hidden"
             >
               {/* Group header */}
-              <button
+              <div
+                role="button"
+                tabIndex={0}
                 className="w-full flex items-center justify-between px-4 py-3 hover:bg-slate-700/50 transition-colors"
                 onClick={() => toggleExpand(groupIdx)}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter' || event.key === ' ') {
+                    event.preventDefault()
+                    toggleExpand(groupIdx)
+                  }
+                }}
               >
                 <div className="flex items-center gap-3">
                   <span className="font-medium text-white">
@@ -428,7 +437,7 @@ export function BotBudgetRebalancer({ accountId }: BotBudgetRebalancerProps) {
                     <ChevronDown className="w-4 h-4 text-slate-400" />
                   )}
                 </div>
-              </button>
+              </div>
 
               {group.expanded && (
                 <div className="px-4 pb-4 border-t border-slate-700 pt-4 space-y-4">

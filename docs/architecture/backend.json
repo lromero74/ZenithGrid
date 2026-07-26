@@ -228,7 +228,7 @@
     "bot_routers": [
       {
         "file": "bot_routers/bot_crud_router.py",
-        "purpose": "Bot creation, reading, updating, and deletion. v2.165.0 adds _apply_risk_preset_defaults() which is called on create/update to merge preset defaults (from indicators.risk_presets) into the bot's strategy_config whenever a risk_preset is selected \u2014 notably auto-populating the speculative_mode, target_multiple, target_horizon_hours, and speculative_max_hold_hours fields for the 'speculative' preset. v3.14.11 adds build_account_budget_aggregates(db, bots, default_aggregates) which builds a per-account budget aggregate map used by the bot listing endpoint, fixing cross-account budget contamination where bots on different accounts were sharing the same aggregate totals."
+        "purpose": "Bot creation, reading, updating, and deletion. v2.165.0 adds _apply_risk_preset_defaults() which is called on create/update to merge preset defaults (from indicators.risk_presets) into the bot's strategy_config whenever a risk_preset is selected \u2014 notably auto-populating the speculative_mode, target_multiple, target_horizon_hours, and speculative_max_hold_hours fields for the 'speculative' preset. v3.14.11 adds build_account_budget_aggregates(db, bots), which builds a per-account budget aggregate map used by the bot listing endpoint and never substitutes another account's values. v3.39.26 explicitly filters position counts and price inputs by the returned bots' exact account IDs, releases DB read transactions before exchange balance/price I/O, and resets only the edited bot's rebalancer slot when its validated quote currency changes, preventing an old group allocation from silently migrating to the new group."
       },
       {
         "file": "bot_routers/_shared.py",
@@ -1688,7 +1688,7 @@
     },
     {
       "file": "services/rebalance/rebalance_service.py",
-      "purpose": "Pure business logic for computing portfolio allocation percentages, reserve values, and deployable pools; uses bulk list_products() pricing (cached 1hr) instead of per-asset ticker calls; extracted from accounts_router.py",
+      "purpose": "Pure business logic for computing portfolio allocation percentages, reserve values, and deployable pools; uses bulk list_products() pricing (cached 1hr) instead of per-asset ticker calls; extracted from accounts_router.py. v3.39.26 loads exact-account positions and commits the read transaction before live exchange/public-market I/O so status requests do not retain web-pool connections while waiting on Coinbase.",
       "type": "trading"
     },
     {
