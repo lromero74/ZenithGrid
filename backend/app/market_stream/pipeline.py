@@ -26,6 +26,7 @@ logger = logging.getLogger(__name__)
 
 MAX_SHADOW_SNAPSHOT_CANDLES = 2_000
 MAX_STREAM_CANDLE_SERIES = 5_000
+MAX_SETTLED_RESTART_GAP_BUCKETS = 50_000
 
 
 class SnapshotCapacityError(RuntimeError):
@@ -59,6 +60,8 @@ class StreamCandlePipeline:
         self._quarantined_buckets: set[tuple[str, int]] = set()
         self._restart_quarantined_buckets: set[tuple[str, int]] = set()
         self._restart_gap_buckets: dict[tuple[str, str], set[int]] = {}
+        self._settled_restart_gap_buckets: set[tuple[str, str, int]] = set()
+        self._restart_gap_capacity_exhausted = False
         self._restart_observed_at: dict[str, float] = {}
         self._required_timeframes: dict[str, set[str]] = {}
         self._requirements: dict[tuple[str, str], int] = {}
@@ -142,6 +145,10 @@ class StreamCandlePipeline:
         self._restart_gap_buckets = {
             key: buckets for key, buckets in self._restart_gap_buckets.items()
             if key in self._requirements
+        }
+        self._settled_restart_gap_buckets = {
+            bucket for bucket in self._settled_restart_gap_buckets
+            if bucket[:2] in self._requirements
         }
         self._last_published_rollup_start = {
             key: start for key, start in self._last_published_rollup_start.items()
@@ -236,6 +243,8 @@ class StreamCandlePipeline:
 
     def get_gap_requirements(self, *, restart_only: bool = False) -> dict[tuple[str, str], int]:
         if restart_only:
+            if self._restart_gap_capacity_exhausted:
+                return {}
             return {
                 key: self._requirements.get(key, 1)
                 for key, restart_buckets in self._restart_gap_buckets.items()
@@ -383,6 +392,7 @@ class StreamCandlePipeline:
                 if key in completed or key not in self._requirements:
                     continue
                 self.store.record_repair_window(*key, repaired_window)
+            self._settle_repaired_restart_gaps(set(completed) | set(repair_windows))
             degraded_after_apply = self.get_repair_requirements(now=recorded_at)
         await asyncio.gather(*(self._save_checkpoint(candle) for candle in checkpoint_candles))
         return degraded_after_apply
@@ -483,8 +493,10 @@ class StreamCandlePipeline:
                     )
                     restart_observed_at = self._restart_observed_at.get(event.product_id)
                     if restart_observed_at is not None and publication_deadline <= restart_observed_at:
-                        key = (event.product_id, timeframe)
-                        self._restart_gap_buckets.setdefault(key, set()).add(affected_start)
+                        self._record_restart_gap_bucket(
+                            (event.product_id, timeframe),
+                            affected_start,
+                        )
             close_observed_at = min(received_at, source_published_at) if source_published_at else received_at
             if source_key is not None:
                 previous_watermark = self._close_source_watermarks[source_key]
@@ -663,6 +675,8 @@ class StreamCandlePipeline:
             if restart:
                 self._restart_quarantined_buckets.clear()
                 self._restart_gap_buckets.clear()
+                self._settled_restart_gap_buckets.clear()
+                self._restart_gap_capacity_exhausted = False
                 self._restart_observed_at.clear()
                 self._restart_quarantined_buckets.update(buckets)
                 self._restart_observed_at.update({product_id: observed_at.timestamp() for product_id in products})
@@ -697,13 +711,60 @@ class StreamCandlePipeline:
                     affected_start = (bucket_start // interval) * interval
                     self.store.mark_gap(product_id, timeframe, bucket_start=affected_start)
                     if restart_bucket:
-                        key = (product_id, timeframe)
-                        self._restart_gap_buckets.setdefault(key, set()).add(affected_start)
+                        self._record_restart_gap_bucket(
+                            (product_id, timeframe),
+                            affected_start,
+                        )
         self._quarantined_buckets = {
             key for key in self._quarantined_buckets
             if key[0] not in permitted or key[1] + deadline_offset > now.timestamp()
         }
         self._restart_quarantined_buckets &= self._quarantined_buckets
+
+    def _record_restart_gap_bucket(
+        self,
+        key: tuple[str, str],
+        bucket_start: int,
+    ) -> None:
+        if self._restart_gap_capacity_exhausted:
+            return
+        bucket_id = (*key, bucket_start)
+        if bucket_id not in self._settled_restart_gap_buckets:
+            self._restart_gap_buckets.setdefault(key, set()).add(bucket_start)
+
+    def _settle_repaired_restart_gaps(
+        self,
+        keys: set[tuple[str, str]],
+    ) -> None:
+        for key in keys:
+            attributed = self._restart_gap_buckets.get(key)
+            if not attributed:
+                continue
+            unresolved = set(self.store.get_gap_bucket_starts(*key) or ())
+            settled = attributed - unresolved
+            new_settled = {
+                (*key, bucket_start) for bucket_start in settled
+            } - self._settled_restart_gap_buckets
+            if (
+                len(self._settled_restart_gap_buckets) + len(new_settled)
+                > MAX_SETTLED_RESTART_GAP_BUCKETS
+            ):
+                self._restart_gap_capacity_exhausted = True
+                self._restart_gap_buckets.clear()
+                self._settled_restart_gap_buckets.clear()
+                logger.warning(
+                    "Restart gap identity capacity exhausted; treating all gaps as live "
+                    "until the next process generation"
+                )
+                return
+            self._settled_restart_gap_buckets.update(
+                new_settled
+            )
+            remaining = attributed & unresolved
+            if remaining:
+                self._restart_gap_buckets[key] = remaining
+            else:
+                self._restart_gap_buckets.pop(key, None)
 
     async def _save_checkpoint(self, candle: ClosedCandle) -> None:
         try:
