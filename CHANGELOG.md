@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.39.26] - 2026-07-25
+
+### Fixed
+- **Bot rebalancer state now follows quote-currency changes.** Moving a bot from USD to USDC, or any other quote-currency group, opts it out of the old allocation instead of silently carrying that target into the new group. The Bots page immediately reloads the currency groups, while edits that stay within the same quote currency preserve the configured allocation.
+- **Bots-page portfolio requests no longer exhaust the web database pool while waiting on exchange data.** Bot budget and portfolio-rebalance status reads release their account-scoped database transactions before slow Coinbase balance and price calls, preventing unrelated rebalancer-state requests from failing during refresh bursts. Position counts and price prefetches are restricted to the exact returned account set, including for users with multiple or shared accounts.
+
 ## [v3.39.25] - 2026-07-25
 
 ### Fixed

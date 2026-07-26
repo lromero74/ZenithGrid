@@ -97,6 +97,7 @@ async def _compute_paper_balances(
 
     # Build coin → quote-currency map from open positions
     open_positions = await _get_open_positions(db, account.id)
+    await db.commit()
     coin_quote: dict = {}
     for pos in open_positions:
         parts = (pos.product_id or "").split("-")
@@ -159,6 +160,11 @@ async def _compute_live_balances(
         except Exception:
             return fallback
 
+    # Load positions first, then release account/position read transactions
+    # before waiting on exchange and public-market APIs.
+    open_positions = await _get_open_positions(db, account.id)
+    await db.commit()
+
     # Fetch all balances in parallel and all prices via single bulk API call
     # (bulk list_products is cached 1hr; avoids N sequential rate-limited ticker calls)
     from app.coinbase_api import public_market_data as pmd
@@ -190,8 +196,6 @@ async def _compute_live_balances(
     prices = {"BTC-USD": btc_price, "ETH-USD": eth_price, "USDC-USD": usdc_price, "USDT-USD": usdt_price}
 
     # Add open position market values to their quote-currency bucket
-    open_positions = await _get_open_positions(db, account.id)
-
     for pos in open_positions:
         pid = pos.product_id or ""
         parts = pid.split("-") if pid else []
@@ -314,6 +318,9 @@ async def compute_rebalance_status(
     if account.is_paper_trading:
         if get_prices_fn is None:
             get_prices_fn = get_public_prices
+        # The router's account lookup already opened a read transaction.
+        # Release it before waiting on public market data.
+        await db.commit()
         prices = await get_prices_fn()
         balances = await _compute_paper_balances(account, db, prices)
         alloc = compute_allocation(balances, prices)

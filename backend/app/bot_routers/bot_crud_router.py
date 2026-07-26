@@ -20,7 +20,12 @@ from app.database import get_db
 from app.exceptions import ExchangeUnavailableError
 from app.models import Account, Bot, BotProduct, Position, User
 from app.auth.dependencies import get_current_user, require_permission, Perm
-from app.services.rebalance.rebalancer_gates import is_rebalancer_gated, is_rebalancer_bot_overweight
+from app.services.rebalance.rebalancer_gates import (
+    clear_gated,
+    clear_overweight,
+    is_rebalancer_bot_overweight,
+    is_rebalancer_gated,
+)
 from app.services.account.account_access import accessible_account_ids, manager_accounts_filter
 from app.services.exchange_service import get_exchange_client_for_account
 from app.services.bot_stats_service import fetch_aggregate_values
@@ -224,7 +229,6 @@ async def create_bot(
 async def build_account_budget_aggregates(
     db,
     bots,
-    default_aggregates: Tuple[Optional[float], Optional[float]],
 ) -> Dict[int, Tuple[Optional[float], Optional[float]]]:
     """Map each bot's ``account_id`` to that account's own (BTC, USD) budget
     aggregates.
@@ -232,16 +236,26 @@ async def build_account_budget_aggregates(
     Budget utilization must reflect each bot's OWN account balance, never the
     default account's — a user owns multiple accounts (CLAUDE.md rule 12). One
     exchange client is built per distinct account. When an account's client
-    can't be built (no creds / unavailable), that account falls back to
-    ``default_aggregates`` so the row still renders rather than erroring.
+    can't be built (no creds / unavailable), its aggregate is explicitly
+    unavailable so another account's balance can never bleed into the row.
     """
     aggregates: Dict[int, Tuple[Optional[float], Optional[float]]] = {}
+    clients = {}
     for account_id in {b.account_id for b in bots if b.account_id is not None}:
         try:
             client = await get_exchange_client_for_account(db, account_id)
         except ExchangeUnavailableError:
             client = None
-        if client:
+        clients[account_id] = client
+
+    # Client construction may query account credentials. End that read
+    # transaction before waiting on exchange APIs so slow I/O cannot exhaust
+    # the web process's SQLAlchemy pool.
+    if db is not None:
+        await db.commit()
+
+    for account_id, client in clients.items():
+        if client is not None:
             aggregates[account_id] = await fetch_aggregate_values(client)
         else:
             # Do NOT fall back to another account's balances (cross-account leak).
@@ -262,7 +276,6 @@ async def list_bots(
         calculate_bot_pnl,
         calculate_budget_utilization,
         fetch_position_prices,
-        get_open_position_products,
     )
 
     # Include bots owned by the user AND bots on accounts they have shared access to
@@ -292,6 +305,7 @@ async def list_bots(
 
     result = await db.execute(query)
     bots = result.scalars().all()
+    bot_account_ids = {b.account_id for b in bots if b.account_id is not None}
 
     # Initialize exchange client for budget calculations (from database)
     try:
@@ -312,7 +326,10 @@ async def list_bots(
             Position.bot_id,
             func.count(Position.id).label("total"),
             func.count(case((Position.status == "open", Position.id))).label("open_count"),
-        ).where(Position.bot_id.in_(bot_ids)).group_by(Position.bot_id)
+        ).where(
+            Position.bot_id.in_(bot_ids),
+            Position.account_id.in_(bot_account_ids) if bot_account_ids else Position.id < 0,
+        ).group_by(Position.bot_id)
         counts_result = await db.execute(counts_q)
         counts_map = {row.bot_id: (row.open_count, row.total) for row in counts_result}
 
@@ -326,21 +343,32 @@ async def list_bots(
             bot_responses.append(response)
         return bot_responses
 
-    # Position prices are market-wide (account-agnostic) so one client is fine.
-    # Budget aggregates, however, are per-account balances — build a map so each
-    # bot's budget uses ITS OWN account, not the default account (rule 12).
-    default_aggregates = await fetch_aggregate_values(coinbase)
-    aggregates_by_account = await build_account_budget_aggregates(db, bots, default_aggregates)
-    _, unique_products = await get_open_position_products(db, current_user.id)
-    position_prices = await fetch_position_prices(coinbase, unique_products)
-
     # Batch-load all positions for user's bots in a single query
     from collections import defaultdict
     bot_ids = [b.id for b in bots]
-    all_pos_query = select(Position).where(Position.bot_id.in_(bot_ids))
+    all_pos_query = select(Position).where(
+        Position.bot_id.in_(bot_ids),
+        Position.account_id.in_(bot_account_ids) if bot_account_ids else Position.id < 0,
+    )
     all_pos_result = await db.execute(all_pos_query)
+    all_positions = all_pos_result.scalars().all()
+    unique_products = list({
+        p.product_id for p in all_positions
+        if p.status == "open" and p.product_id
+    })
+
+    # Release the request's read transaction before balance and price calls.
+    # expire_on_commit=False keeps the already-loaded ORM data usable.
+    await db.commit()
+
+    # Position prices are market-wide (account-agnostic) so one client is fine.
+    # Budget aggregates, however, are per-account balances — build a map so each
+    # bot's budget uses ITS OWN account, not the default account (rule 12).
+    aggregates_by_account = await build_account_budget_aggregates(db, bots)
+    position_prices = await fetch_position_prices(coinbase, unique_products)
+
     positions_by_bot = defaultdict(list)
-    for p in all_pos_result.scalars().all():
+    for p in all_positions:
         positions_by_bot[p.bot_id].append(p)
 
     # Build responses for each bot
@@ -438,6 +466,8 @@ async def update_bot(
     if not bot:
         raise HTTPException(status_code=404, detail="Bot not found")
 
+    original_quote_currency = bot.get_quote_currency()
+
     # Allow updates while bot is active
     # Changes will apply to new signals/positions, not existing open positions
 
@@ -518,6 +548,13 @@ async def update_bot(
         bot.strategy_config, quote_currency,
     )
 
+    quote_currency_changed = quote_currency != original_quote_currency
+    if quote_currency_changed:
+        # Rebalancer slots belong to a quote-currency group. Moving a bot must
+        # not silently carry its old allocation into a different currency.
+        bot.bot_rebalancer_enabled = False
+        bot.bot_rebalancer_target_pct = 0.0
+
     auto_correct_market_focus(
         bot.strategy_type, bot.strategy_config, quote_currency, entity_name=bot.name,
     )
@@ -546,6 +583,9 @@ async def update_bot(
         logger.info(f"Bidirectional disabled for bot '{bot.name}' - reservations released")
 
     await db.commit()
+    if quote_currency_changed:
+        clear_gated(bot.id)
+        clear_overweight(bot.id)
     await db.refresh(bot)
 
     bot_response = BotResponse.model_validate(bot)
