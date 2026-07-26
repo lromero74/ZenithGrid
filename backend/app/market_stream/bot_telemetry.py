@@ -21,6 +21,7 @@ BOT_STREAM_TELEMETRY_TTL_SECONDS = 86_400
 DEFAULT_ROLLING_PASSES = 60
 MAX_TELEMETRY_BYTES = 32_768
 PUBLISH_TIMEOUT_SECONDS = 1.0
+PUBLISH_DEBOUNCE_SECONDS = 5.0
 ALLOWED_DEGRADED_REASONS = {
     "warming", "disconnected", "stale_timeframe", "gap_repair", "product_offline",
     "category_excluded", "capacity_gated", "evaluation_failed", "policy_suppressed",
@@ -244,6 +245,7 @@ class StreamBotTelemetryTracker:
         subscription_index: StreamSubscriptionIndex,
         *,
         rolling_passes: int = DEFAULT_ROLLING_PASSES,
+        publish_debounce_seconds: float = PUBLISH_DEBOUNCE_SECONDS,
     ) -> None:
         if not isinstance(store, StreamBotTelemetryStore):
             raise ValueError("stream bot telemetry tracker requires a store")
@@ -255,15 +257,25 @@ class StreamBotTelemetryTracker:
             or not 1 <= rolling_passes <= DEFAULT_ROLLING_PASSES
         ):
             raise ValueError("stream bot telemetry rolling pass count must be within its bound")
+        if (
+            not isinstance(publish_debounce_seconds, (int, float))
+            or isinstance(publish_debounce_seconds, bool)
+            or not math.isfinite(publish_debounce_seconds)
+            or publish_debounce_seconds < 0
+        ):
+            raise ValueError("stream bot telemetry publish debounce must be non-negative")
         self.store = store
         self.subscription_index = subscription_index
         self.rolling_passes = rolling_passes
+        self.publish_debounce_seconds = float(publish_debounce_seconds)
         self._passes: dict[tuple[int, int, int], deque[_PassState]] = {}
         self._dirty: set[tuple[int, int, int]] = set()
         self._publish_event = asyncio.Event()
+        self._flush_event = asyncio.Event()
         self._idle_event = asyncio.Event()
         self._idle_event.set()
         self._publisher_task: asyncio.Task | None = None
+        self.publish_failures = 0
 
     async def start(self) -> bool:
         if self._publisher_task is not None and not self._publisher_task.done():
@@ -275,16 +287,29 @@ class StreamBotTelemetryTracker:
 
     async def stop(self) -> None:
         task = self._publisher_task
-        self._publisher_task = None
         if task is None:
             return
-        task.cancel()
-        await asyncio.gather(task, return_exceptions=True)
+        if task.done():
+            self._publisher_task = None
+        if self._dirty or not self._idle_event.is_set():
+            failures_before_flush = self.publish_failures
+            try:
+                await self.flush()
+            except asyncio.TimeoutError:
+                if self.publish_failures == failures_before_flush:
+                    self.publish_failures += 1
+                logger.warning("Timed out flushing stream bot telemetry during shutdown")
+        task = self._publisher_task
+        self._publisher_task = None
+        if task is not None:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
 
     async def flush(self) -> None:
         if self._publisher_task is None or self._publisher_task.done():
             await self.start()
         if self._dirty:
+            self._flush_event.set()
             self._publish_event.set()
         await asyncio.wait_for(self._idle_event.wait(), timeout=PUBLISH_TIMEOUT_SECONDS * 2)
 
@@ -383,8 +408,17 @@ class StreamBotTelemetryTracker:
         while True:
             await self._publish_event.wait()
             self._publish_event.clear()
-            while self._dirty:
-                scope = min(self._dirty)
+            if self.publish_debounce_seconds and not self._flush_event.is_set():
+                try:
+                    await asyncio.wait_for(
+                        self._flush_event.wait(),
+                        timeout=self.publish_debounce_seconds,
+                    )
+                except asyncio.TimeoutError:
+                    pass
+            self._flush_event.clear()
+            scopes = tuple(sorted(self._dirty))
+            for scope in scopes:
                 self._dirty.discard(scope)
                 payload = self.snapshot_for_bot(*scope)
                 if payload is None:
@@ -397,13 +431,17 @@ class StreamBotTelemetryTracker:
                 except asyncio.CancelledError:
                     raise
                 except Exception:
+                    self.publish_failures += 1
                     logger.warning(
                         "Stream bot telemetry publish failed for account=%s bot=%s",
                         scope[0],
                         scope[1],
                         exc_info=True,
                     )
-            self._idle_event.set()
+            if self._dirty:
+                self._publish_event.set()
+            else:
+                self._idle_event.set()
 
     @staticmethod
     def _eligible_pairs(subscription: Any, candle_close: int) -> int:

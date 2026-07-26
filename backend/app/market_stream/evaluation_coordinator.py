@@ -155,6 +155,11 @@ class ShadowEvaluationCoordinator:
             self._journal_usage_refreshed_at = now
         journal_usage = self._journal_usage
         terminal_recovery_pending = self._terminal_recovery.qsize()
+        bot_telemetry_publish_failures = (
+            self.bot_telemetry.publish_failures
+            if self.bot_telemetry is not None
+            else 0
+        )
         telemetry = {
             "enabled": True,
             "routes": self.subscription_index.route_count,
@@ -183,10 +188,12 @@ class ShadowEvaluationCoordinator:
             "commit_observer_failures": self.scheduler.commit_observer_failures,
             "terminal_acknowledgement_retries": self.terminal_acknowledgement_retries,
             "terminal_acknowledgement_failures": self.scheduler.terminal_acknowledgement_failures,
+            "bot_telemetry_publish_failures": bot_telemetry_publish_failures,
             "failures": (
                 self.scheduler.failed_work
                 + self.scheduler.commit_observer_failures
                 + self.scheduler.terminal_acknowledgement_failures
+                + bot_telemetry_publish_failures
             ),
         }
         if self.comparison_store is not None:

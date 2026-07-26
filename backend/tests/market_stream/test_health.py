@@ -105,6 +105,7 @@ def test_health_snapshot_includes_bounded_shadow_evaluation_usage_and_alerts():
         "commit_observer_failures": 1,
         "terminal_acknowledgement_retries": 4,
         "terminal_acknowledgement_failures": 2,
+        "bot_telemetry_publish_failures": 5,
         "terminal_recovery_pending": 2,
     })
 
@@ -120,6 +121,7 @@ def test_health_snapshot_includes_bounded_shadow_evaluation_usage_and_alerts():
     assert snapshot["shadow_evaluation"]["rest_comparison_overflowed"] == 2
     assert snapshot["shadow_evaluation"]["terminal_acknowledgement_retries"] == 4
     assert snapshot["shadow_evaluation"]["terminal_acknowledgement_failures"] == 2
+    assert snapshot["shadow_evaluation"]["bot_telemetry_publish_failures"] == 5
     assert snapshot["shadow_evaluation"]["terminal_recovery_pending"] == 2
     assert snapshot["shadow_evaluation"]["comparison_usage_pct"] == 55.0
     assert "shadow_evaluation_capacity_high" in snapshot["alerts"]
