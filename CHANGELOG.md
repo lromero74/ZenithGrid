@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.39.30] - 2026-07-26
+
+### Fixed
+- **Replayed startup candle gaps can no longer retain restart-only repair priority forever.** Once an exact pre-restart bucket has been authoritatively repaired, a later replay of that same bucket is treated as a live gap with primary repair priority, a fresh SLA clock, and live repair telemetry. Distinct delayed pre-restart buckets remain eligible for bounded restart recovery. Exact settled identities are memory-bounded and fail closed to live-gap handling if capacity is exhausted, and the Coinbase REST ceiling is unchanged.
+
+### Documentation
+- **Recorded the completed production proof for redundant Coinbase stream coverage.** Tagged Lightsail evidence now documents three natural single-source reconnects that preserved full dual-source coverage without candle gaps or throttling, together with an exact-tag 15-minute resource audit that passed every budget and topology gate.
+
 ## [v3.39.29] - 2026-07-25
 
 ### Changed
