@@ -7,7 +7,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { act, render, screen, fireEvent, waitFor } from '@testing-library/react'
 import '@testing-library/jest-dom'
 import React from 'react'
 
@@ -34,6 +34,7 @@ const mockUpdateRebalanceSettings = vi.fn()
 const mockGetRebalanceStatus = vi.fn()
 const mockGetDustSettings = vi.fn()
 const mockBotsApiGetAll = vi.fn()
+const mockGetAccountBots = vi.fn()
 
 vi.mock('../../services/api', () => ({
   autoBuyApi: {
@@ -58,11 +59,15 @@ vi.mock('../../services/api', () => ({
     getBots: (...args: unknown[]) => mockBotsApiGetAll(...args),
     getAll: (...args: unknown[]) => mockBotsApiGetAll(...args),
   },
+  accountApi: {
+    getBots: (...args: unknown[]) => mockGetAccountBots(...args),
+  },
 }))
 
 // ─── Import component (after mocks) ──────────────────────────────────────────
 
 import { PortfolioManagement } from './PortfolioManagement'
+import { loadCache } from './PortfolioManagement.helpers'
 
 // ─── Test helpers ─────────────────────────────────────────────────────────────
 
@@ -129,10 +134,13 @@ function readCache() {
 
 function writeCache(rebalanceEnabled: boolean, autoBuyEnabled: boolean) {
   const cache = {
+    version: 3,
+    userId: 1,
+    accountIds: [ACCOUNT_ID],
     autoBuy: { [ACCOUNT_ID]: makeAutoBuySettings(autoBuyEnabled) },
     rebalance: { [ACCOUNT_ID]: makeRebalanceSettings(rebalanceEnabled) },
     dust: { [ACCOUNT_ID]: makeDustSettings() },
-    bots: [],
+    stablecoinBotAccountIds: [],
     timestamp: Date.now(),
   }
   sessionStorage.setItem(CACHE_KEY, JSON.stringify(cache))
@@ -150,11 +158,185 @@ describe('PortfolioManagement — cache writeback on mode toggle', () => {
     mockGetRebalanceStatus.mockResolvedValue(makeRebalanceStatus(false))
     mockGetDustSettings.mockResolvedValue(makeDustSettings())
     mockBotsApiGetAll.mockResolvedValue([])
+    mockGetAccountBots.mockResolvedValue({ account_id: ACCOUNT_ID, bots: [] })
   })
 
   afterEach(() => {
     sessionStorage.clear()
     vi.clearAllMocks()
+  })
+
+  it('does not block portfolio settings on the full bot portfolio request', async () => {
+    mockBotsApiGetAll.mockReturnValue(new Promise(() => {}))
+
+    render(<PortfolioManagement accounts={[testAccount]} userId={1} />)
+
+    await waitFor(() => {
+      expect(screen.queryByText('Loading portfolio settings...')).not.toBeInTheDocument()
+    })
+    expect(screen.getByText('Test CEX')).toBeInTheDocument()
+    expect(mockGetAccountBots).toHaveBeenCalledWith(ACCOUNT_ID)
+    expect(mockBotsApiGetAll).not.toHaveBeenCalled()
+  })
+
+  it('does not block portfolio settings when bot summaries are still pending', async () => {
+    mockGetAccountBots.mockReturnValue(new Promise(() => {}))
+
+    render(<PortfolioManagement accounts={[testAccount]} userId={1} />)
+
+    expect(await screen.findByText('Test CEX')).toBeInTheDocument()
+    expect(screen.queryByText('Loading portfolio settings...')).not.toBeInTheDocument()
+  })
+
+  it('clears the settings spinner when optional bot summaries fail', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    mockUpdateAutoBuySettings.mockResolvedValue(makeAutoBuySettings(true))
+    mockGetAccountBots.mockRejectedValue(new Error('summary unavailable'))
+
+    render(<PortfolioManagement accounts={[testAccount]} userId={1} />)
+
+    expect(await screen.findByText('Test CEX')).toBeInTheDocument()
+    expect(screen.queryByText('Loading portfolio settings...')).not.toBeInTheDocument()
+    expect(mockGetAccountBots).toHaveBeenCalledWith(ACCOUNT_ID)
+    fireEvent.click(screen.getByRole('button', { name: 'Auto-Buy BTC' }))
+    expect(await screen.findByText('Warning:')).toBeInTheDocument()
+    consoleError.mockRestore()
+  })
+
+  it('fails the stablecoin warning closed when the backend bot query degraded', async () => {
+    mockUpdateAutoBuySettings.mockResolvedValue(makeAutoBuySettings(true))
+    mockGetAccountBots.mockResolvedValue({
+      account_id: ACCOUNT_ID,
+      account_name: 'Test CEX',
+      bot_count: 0,
+      bots_available: false,
+      bots: [],
+    })
+
+    render(<PortfolioManagement accounts={[testAccount]} userId={1} />)
+
+    await screen.findByText('Test CEX')
+    fireEvent.click(screen.getByRole('button', { name: 'Auto-Buy BTC' }))
+    expect(await screen.findByText('Warning:')).toBeInTheDocument()
+  })
+
+  it('detects stablecoin pairs from lightweight multi-pair bot summaries', async () => {
+    mockUpdateAutoBuySettings.mockResolvedValue(makeAutoBuySettings(true))
+    mockGetAccountBots.mockResolvedValue({
+      account_id: ACCOUNT_ID,
+      account_name: 'Test CEX',
+      bot_count: 1,
+      bots: [{
+        id: 11,
+        name: 'Multi Pair',
+        strategy_type: 'rsi',
+        is_active: true,
+        product_ids: ['BTC-EUR', 'ETH-USD'],
+      }],
+    })
+
+    render(<PortfolioManagement accounts={[testAccount]} userId={1} />)
+
+    await screen.findByText('Test CEX')
+    fireEvent.click(screen.getByRole('button', { name: 'Auto-Buy BTC' }))
+    expect(await screen.findByText('Warning:')).toBeInTheDocument()
+  })
+
+  it('rejects the old full-bot cache schema', () => {
+    sessionStorage.setItem(CACHE_KEY, JSON.stringify({
+      autoBuy: {},
+      rebalance: {},
+      dust: {},
+      bots: [],
+      timestamp: Date.now(),
+    }))
+
+    expect(loadCache()).toBeNull()
+  })
+
+  it('rejects a fresh cache when the mounted account set changes', async () => {
+    writeCache(true, false)
+    const first = render(<PortfolioManagement accounts={[testAccount]} userId={1} />)
+    expect(await screen.findByText('Test CEX')).toBeInTheDocument()
+    first.unmount()
+    vi.clearAllMocks()
+    mockGetAutoBuySettings.mockResolvedValue(makeAutoBuySettings(false))
+    mockGetRebalanceSettings.mockResolvedValue(makeRebalanceSettings(false))
+    mockGetDustSettings.mockResolvedValue(makeDustSettings())
+    mockGetAccountBots.mockResolvedValue({ account_id: 2, bots: [] })
+    const otherAccount = { id: 2, name: 'Other CEX', type: 'cex' }
+
+    render(<PortfolioManagement accounts={[otherAccount]} userId={2} />)
+
+    expect(screen.getByText('Loading portfolio settings...')).toBeInTheDocument()
+    expect(await screen.findByText('Other CEX')).toBeInTheDocument()
+    expect(mockGetAutoBuySettings).toHaveBeenCalledWith(2)
+    expect(mockGetRebalanceSettings).toHaveBeenCalledWith(2)
+    expect(mockGetAccountBots).toHaveBeenCalledWith(2)
+  })
+
+  it('does not repopulate the session cache after an in-flight load is unmounted', async () => {
+    let resolveAutoBuy!: (value: ReturnType<typeof makeAutoBuySettings>) => void
+    mockGetAutoBuySettings.mockReturnValue(new Promise(resolve => { resolveAutoBuy = resolve }))
+
+    const view = render(<PortfolioManagement accounts={[testAccount]} userId={1} />)
+    view.unmount()
+    sessionStorage.clear()
+    await act(async () => {
+      resolveAutoBuy(makeAutoBuySettings(false))
+      await Promise.resolve()
+    })
+
+    expect(sessionStorage.getItem(CACHE_KEY)).toBeNull()
+  })
+
+  it('ignores an old account load after a same-count identity replacement', async () => {
+    let resolveOldAutoBuy!: (value: ReturnType<typeof makeAutoBuySettings>) => void
+    mockGetAutoBuySettings.mockImplementation((accountId: number) => (
+      accountId === ACCOUNT_ID
+        ? new Promise(resolve => { resolveOldAutoBuy = resolve })
+        : Promise.resolve(makeAutoBuySettings(false))
+    ))
+    mockGetAccountBots.mockImplementation((accountId: number) => Promise.resolve({
+      account_id: accountId,
+      account_name: accountId === ACCOUNT_ID ? 'Test CEX' : 'Other CEX',
+      bot_count: 0,
+      bots_available: true,
+      bots: [],
+    }))
+    const otherAccount = { id: 2, name: 'Other CEX', type: 'cex' }
+
+    const view = render(<PortfolioManagement accounts={[testAccount]} userId={1} />)
+    view.rerender(<PortfolioManagement accounts={[otherAccount]} userId={2} />)
+    expect(await screen.findByText('Other CEX')).toBeInTheDocument()
+    await act(async () => {
+      resolveOldAutoBuy(makeAutoBuySettings(true))
+      await Promise.resolve()
+    })
+
+    const cache = readCache()
+    expect(cache.userId).toBe(2)
+    expect(cache.accountIds).toEqual([2])
+    expect(cache.autoBuy[ACCOUNT_ID]).toBeUndefined()
+  })
+
+  it('does not repopulate the session cache after an in-flight save is unmounted', async () => {
+    writeCache(true, false)
+    let resolveRebalance!: (value: ReturnType<typeof makeRebalanceSettings>) => void
+    mockUpdateAutoBuySettings.mockResolvedValue(makeAutoBuySettings(false))
+    mockUpdateRebalanceSettings.mockReturnValue(new Promise(resolve => { resolveRebalance = resolve }))
+
+    const view = render(<PortfolioManagement accounts={[testAccount]} userId={1} />)
+    fireEvent.click(await screen.findByRole('button', { name: /^off$/i }))
+    await waitFor(() => expect(mockUpdateRebalanceSettings).toHaveBeenCalled())
+    view.unmount()
+    sessionStorage.clear()
+    await act(async () => {
+      resolveRebalance(makeRebalanceSettings(false))
+      await Promise.resolve()
+    })
+
+    expect(sessionStorage.getItem(CACHE_KEY)).toBeNull()
   })
 
   it('writes enabled=false to cache when toggling rebalancing off', async () => {
@@ -164,12 +346,14 @@ describe('PortfolioManagement — cache writeback on mode toggle', () => {
     mockUpdateAutoBuySettings.mockResolvedValue(makeAutoBuySettings(false))
     mockUpdateRebalanceSettings.mockResolvedValue(makeRebalanceSettings(false))
 
-    render(<PortfolioManagement accounts={[testAccount]} />)
+    render(<PortfolioManagement accounts={[testAccount]} userId={1} />)
 
     // Wait for component to render with cached data
     await waitFor(() => {
-      expect(screen.getByText(/rebalancing/i)).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: /rebalancing/i })).toBeInTheDocument()
     })
+
+    const fetchedAt = readCache()?.timestamp
 
     // Toggle to off
     const offButton = screen.getByRole('button', { name: /^off$/i })
@@ -189,6 +373,7 @@ describe('PortfolioManagement — cache writeback on mode toggle', () => {
     expect(cache).not.toBeNull()
     expect(cache.rebalance[ACCOUNT_ID].enabled).toBe(false)
     expect(cache.autoBuy[ACCOUNT_ID].enabled).toBe(false)
+    expect(cache.timestamp).toBe(fetchedAt)
   })
 
   it('writes enabled=true to cache when toggling rebalancing on', async () => {
@@ -197,10 +382,10 @@ describe('PortfolioManagement — cache writeback on mode toggle', () => {
     mockUpdateRebalanceSettings.mockResolvedValue(makeRebalanceSettings(true))
     mockGetRebalanceStatus.mockResolvedValue(makeRebalanceStatus(true))
 
-    render(<PortfolioManagement accounts={[testAccount]} />)
+    render(<PortfolioManagement accounts={[testAccount]} userId={1} />)
 
     await waitFor(() => {
-      expect(screen.getByText(/rebalancing/i)).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: /rebalancing/i })).toBeInTheDocument()
     })
 
     // Click the "Rebalancing" option in the mode selector
@@ -227,7 +412,7 @@ describe('PortfolioManagement — cache writeback on mode toggle', () => {
     mockUpdateAutoBuySettings.mockResolvedValue(makeAutoBuySettings(false))
     mockUpdateRebalanceSettings.mockResolvedValue(makeRebalanceSettings(false))
 
-    render(<PortfolioManagement accounts={[testAccount]} />)
+    render(<PortfolioManagement accounts={[testAccount]} userId={1} />)
 
     await waitFor(() => expect(screen.getByRole('button', { name: /^off$/i })).toBeInTheDocument())
 

@@ -408,18 +408,21 @@ async def get_account_bots(
 
         # Get bots
         bots = []
+        bots_available = True
         try:
             bot_query = select(Bot).where(Bot.account_id == account_id)
             bot_result = await db.execute(bot_query)
             bots = bot_result.scalars().all()
         except Exception as e:
             logger.warning(f"Bot query failed for account {account_id}: {e}")
+            bots_available = False
             bots = []
 
         return {
             "account_id": account_id,
             "account_name": account.name,
             "bot_count": len(bots),
+            "bots_available": bots_available,
             "bots": [
                 {
                     "id": bot.id,

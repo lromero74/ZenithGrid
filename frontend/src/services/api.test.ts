@@ -817,6 +817,22 @@ describe('accountApi', () => {
     expect(api.get).toHaveBeenCalledWith('/account/balances', { params: {} })
   })
 
+  test('getBots calls the account-scoped lightweight endpoint', async () => {
+    const payload = {
+      account_id: 7,
+      account_name: 'Primary',
+      bot_count: 0,
+      bots_available: true,
+      bots: [],
+    }
+    vi.mocked(api.get).mockResolvedValue({ data: payload })
+
+    const result = await accountApi.getBots(7)
+
+    expect(api.get).toHaveBeenCalledWith('/accounts/7/bots')
+    expect(result).toEqual(payload)
+  })
+
   test('getBalances with accountId', async () => {
     vi.mocked(api.get).mockResolvedValue({ data: { btc: 1.0 } })
 

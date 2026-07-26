@@ -497,6 +497,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // Clear any pending MFA session
     sessionStorage.removeItem(SESSION_KEYS.MFA_TOKEN)
     sessionStorage.removeItem(SESSION_KEYS.MFA_METHODS)
+    sessionStorage.removeItem('portfolioMgmtCache')
 
     // Clear session policy
     localStorage.removeItem('auth_session_policy')

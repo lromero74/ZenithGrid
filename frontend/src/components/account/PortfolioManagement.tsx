@@ -6,19 +6,18 @@
  * A 3-way mode selector lets users pick: Off, Auto-Buy BTC, or Rebalancing.
  */
 
-import { useState, useEffect, useCallback, useRef } from 'react'
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import {
   Clock, Save, RefreshCw, AlertTriangle, Loader2,
   DollarSign, TrendingUp, PieChart as PieChartIcon, BarChart3, Briefcase, Trash2,
 } from 'lucide-react'
 import { PieChart, Pie, Cell, Tooltip, ResponsiveContainer } from 'recharts'
 import {
-  autoBuyApi, rebalanceApi, dustApi, botsApi,
+  accountApi, autoBuyApi, rebalanceApi, dustApi,
   type AutoBuySettings, type RebalanceSettings, type RebalanceStatus,
   type DustSweepSettings,
 } from '../../services/api'
 import { usePermission } from '../../hooks/usePermission'
-import type { Bot } from '../../types'
 import {
   CURRENCIES, CURRENCY_HEX, MIN_BALANCE_CONFIG, INTERVAL_OPTIONS, MODE_OPTIONS,
   CACHE_STALE_MS, loadCache, saveCache,
@@ -35,51 +34,126 @@ interface Account {
 
 interface PortfolioManagementProps {
   accounts: Account[]
+  userId: number
 }
-
-let _portfolioCache: PortfolioCache | null = loadCache()
 
 // ─── Component ───────────────────────────────────────────────────────────────
 
-export function PortfolioManagement({ accounts }: PortfolioManagementProps) {
+export function PortfolioManagement({ accounts, userId }: PortfolioManagementProps) {
   const canWrite = usePermission('accounts', 'write')
+  const cexAccounts = useMemo(() => accounts.filter(a => a.type === 'cex'), [accounts])
+  const accountIds = useMemo(
+    () => cexAccounts.map(account => account.id).sort((a, b) => a - b),
+    [cexAccounts],
+  )
+  const accountSignature = accountIds.join(',')
+  const [initialCache] = useState(() => {
+    const cached = loadCache()
+    if (
+      cached?.userId !== userId
+      || cached.accountIds.join(',') !== accountSignature
+    ) return null
+    return cached
+  })
+  const cacheRef = useRef<PortfolioCache | null>(initialCache)
   const [autoBuySettings, setAutoBuySettings] = useState<Record<number, AutoBuySettings>>(
-    _portfolioCache?.autoBuy ?? {}
+    cacheRef.current?.autoBuy ?? {}
   )
   const [rebalanceSettings, setRebalanceSettings] = useState<Record<number, RebalanceSettings>>(
-    _portfolioCache?.rebalance ?? {}
+    cacheRef.current?.rebalance ?? {}
   )
   const [statuses, setStatuses] = useState<Record<number, RebalanceStatus>>({})
-  const [bots, setBots] = useState<Bot[]>(_portfolioCache?.bots ?? [])
+  const [stablecoinBotAccountIds, setStablecoinBotAccountIds] = useState<number[]>(
+    cacheRef.current?.stablecoinBotAccountIds ?? []
+  )
   const [saving, setSaving] = useState<number | null>(null)
   const [loadingStatus, setLoadingStatus] = useState<number | null>(null)
   const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null)
   const [chartView, setChartView] = useState<'pie' | 'bar'>('bar')
   const [reservesOpen, setReservesOpen] = useState<Record<number, boolean>>({})
   const [dustSettings, setDustSettings] = useState<Record<number, DustSweepSettings>>(
-    _portfolioCache?.dust ?? {}
+    cacheRef.current?.dust ?? {}
   )
   const [sweeping, setSweeping] = useState<number | null>(null)
   const [dustOpen, setDustOpen] = useState<Record<number, boolean>>({})
-  const [loading, setLoading] = useState(!_portfolioCache)
-  const fetchingRef = useRef(false)
-
-  const cexAccounts = accounts.filter(a => a.type === 'cex')
+  const [loading, setLoading] = useState(!cacheRef.current)
+  const fetchingIdentityRef = useRef<string | null>(null)
+  const requestIdentityRef = useRef('')
+  const stablecoinAccountIdsRef = useRef(stablecoinBotAccountIds)
 
   // Load all settings on mount (from cache instantly, fetch if stale or missing)
   useEffect(() => {
-    if (cexAccounts.length === 0) return
-    if (fetchingRef.current) return
-    // Skip fetch if cache is fresh
-    if (_portfolioCache && Date.now() - _portfolioCache.timestamp < CACHE_STALE_MS) {
+    let active = true
+    const requestIdentity = `${userId}:${accountSignature}`
+    requestIdentityRef.current = requestIdentity
+    const cleanup = () => {
+      active = false
+      if (requestIdentityRef.current === requestIdentity) requestIdentityRef.current = ''
+      if (fetchingIdentityRef.current === requestIdentity) fetchingIdentityRef.current = null
+    }
+    const cached = cacheRef.current
+    const cacheMatches = cached?.userId === userId
+      && cached.accountIds.join(',') === accountSignature
+    const stablecoinFallback = cacheMatches
+      ? cached.stablecoinBotAccountIds
+      : accountIds
+
+    if (!cacheMatches) {
+      cacheRef.current = null
+      setAutoBuySettings({})
+      setRebalanceSettings({})
+      setDustSettings({})
+      setStatuses({})
+      setMessage(null)
+      setSaving(null)
+      setLoadingStatus(null)
+      setSweeping(null)
+    }
+    stablecoinAccountIdsRef.current = stablecoinFallback
+    setStablecoinBotAccountIds(stablecoinFallback)
+
+    if (cexAccounts.length === 0) {
       setLoading(false)
-      return
+      return cleanup
     }
 
-    fetchingRef.current = true
-    const isBackgroundRefresh = !!_portfolioCache
+    // Bot summaries only drive the stablecoin conflict warning. They refresh on
+    // every mount, but never hold the settings controls behind their request.
+    Promise.all(cexAccounts.map(async (account) => {
+      try {
+        const data = await accountApi.getBots(account.id)
+        return { accountId: account.id, data }
+      } catch (err) {
+        console.error(`Failed to load bot summaries for account ${account.id}:`, err)
+        return { accountId: account.id, data: null }
+      }
+    })).then((botResults) => {
+      if (!active || requestIdentityRef.current !== requestIdentity) return
+      const stablecoinAccounts = botResults
+        .filter(({ data }) => (
+          data === null || data.bots_available === false || data.bots.some(bot => bot.product_ids.some(productId => {
+            const quoteCurrency = productId.split('-')[1]
+            return quoteCurrency && ['USD', 'USDC', 'USDT'].includes(quoteCurrency)
+          }))
+        ))
+        .map(({ accountId }) => accountId)
+      stablecoinAccountIdsRef.current = stablecoinAccounts
+      setStablecoinBotAccountIds(stablecoinAccounts)
+      if (cacheRef.current) {
+        const nextCache = { ...cacheRef.current, stablecoinBotAccountIds: stablecoinAccounts }
+        cacheRef.current = nextCache
+        saveCache(nextCache)
+      }
+    })
 
-    if (!isBackgroundRefresh) setLoading(true)
+    if (cacheMatches && Date.now() - cached.timestamp < CACHE_STALE_MS) {
+      setLoading(false)
+      return cleanup
+    }
+    if (fetchingIdentityRef.current === requestIdentity) return cleanup
+
+    fetchingIdentityRef.current = requestIdentity
+    if (!cacheMatches) setLoading(true)
 
     Promise.all([
       Promise.all(cexAccounts.map(async (account) => {
@@ -109,8 +183,8 @@ export function PortfolioManagement({ accounts }: PortfolioManagementProps) {
           return { accountId: account.id, data: null }
         }
       })),
-      botsApi.getAll(),
-    ]).then(([abResults, rbResults, dustResults, botsData]) => {
+    ]).then(([abResults, rbResults, dustResults]) => {
+      if (!active || requestIdentityRef.current !== requestIdentity) return
       const abMap: Record<number, AutoBuySettings> = {}
       abResults.forEach(({ accountId, data }) => { if (data) abMap[accountId] = data })
       setAutoBuySettings(abMap)
@@ -123,19 +197,25 @@ export function PortfolioManagement({ accounts }: PortfolioManagementProps) {
       dustResults.forEach(({ accountId, data }) => { if (data) dustMap[accountId] = data })
       setDustSettings(dustMap)
 
-      setBots(botsData)
-
-      _portfolioCache = { autoBuy: abMap, rebalance: rbMap, dust: dustMap, bots: botsData, timestamp: Date.now() }
-      saveCache(_portfolioCache)
-      setLoading(false)
+      const nextCache: PortfolioCache = {
+        version: 3,
+        userId,
+        accountIds,
+        autoBuy: abMap,
+        rebalance: rbMap,
+        dust: dustMap,
+        stablecoinBotAccountIds: stablecoinAccountIdsRef.current,
+        timestamp: Date.now(),
+      }
+      cacheRef.current = nextCache
+      saveCache(nextCache)
     }).finally(() => {
-      fetchingRef.current = false
+      if (!active || requestIdentityRef.current !== requestIdentity) return
+      setLoading(false)
+      fetchingIdentityRef.current = null
     })
-    // Intentionally keyed on the cex-account *count*: re-fetch when accounts are
-    // added/removed, not on every render (cexAccounts is a fresh filter() result
-    // each render, so depending on the array would re-fetch continuously).
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cexAccounts.length])
+    return cleanup
+  }, [accountIds, accountSignature, cexAccounts, userId])
 
   // Initialize reserves open/closed state from localStorage + settings
   const hasAnyReserve = useCallback((rb: RebalanceSettings) => {
@@ -192,6 +272,7 @@ export function PortfolioManagement({ accounts }: PortfolioManagementProps) {
 
   // Mode change handler
   const handleModeChange = async (accountId: number, newMode: PortfolioMode) => {
+    const actionIdentity = requestIdentityRef.current
     const accountName = cexAccounts.find(a => a.id === accountId)?.name || 'Account'
 
     // Optimistic local update
@@ -209,15 +290,17 @@ export function PortfolioManagement({ accounts }: PortfolioManagementProps) {
     // Write both settings to state AND the session cache so a page refresh
     // within the 5-minute cache window reflects the new mode correctly.
     const applyUpdates = (ab: AutoBuySettings, rb: RebalanceSettings) => {
+      if (!actionIdentity || requestIdentityRef.current !== actionIdentity) return
       setAutoBuySettings(prev => ({ ...prev, [accountId]: ab }))
       setRebalanceSettings(prev => ({ ...prev, [accountId]: rb }))
-      if (_portfolioCache) {
-        _portfolioCache = {
-          ..._portfolioCache,
-          autoBuy: { ..._portfolioCache.autoBuy, [accountId]: ab },
-          rebalance: { ..._portfolioCache.rebalance, [accountId]: rb },
+      if (cacheRef.current) {
+        const nextCache: PortfolioCache = {
+          ...cacheRef.current,
+          autoBuy: { ...cacheRef.current.autoBuy, [accountId]: ab },
+          rebalance: { ...cacheRef.current.rebalance, [accountId]: rb },
         }
-        saveCache(_portfolioCache)
+        cacheRef.current = nextCache
+        saveCache(nextCache)
       }
     }
 
@@ -235,6 +318,7 @@ export function PortfolioManagement({ accounts }: PortfolioManagementProps) {
           ...autoBuySettings[accountId],
           enabled: true,
         })
+        if (!actionIdentity || requestIdentityRef.current !== actionIdentity) return
         // Refresh rebalance to reflect disabled state
         const updatedRb = await rebalanceApi.getSettings(accountId)
         applyUpdates(updatedAb, updatedRb)
@@ -244,22 +328,29 @@ export function PortfolioManagement({ accounts }: PortfolioManagementProps) {
           ...rebalanceSettings[accountId],
           enabled: true,
         })
+        if (!actionIdentity || requestIdentityRef.current !== actionIdentity) return
         // Refresh auto-buy to reflect disabled state
         const updatedAb = await autoBuyApi.getSettings(accountId)
         applyUpdates(updatedAb, updatedRb)
       }
+      if (!actionIdentity || requestIdentityRef.current !== actionIdentity) return
       const modeLabel = MODE_OPTIONS.find(m => m.value === newMode)?.label || newMode
       setMessage({ type: 'success', text: `${modeLabel} ${newMode === 'off' ? 'disabled' : 'enabled'} for ${accountName}` })
-      setTimeout(() => setMessage(null), 3000)
+      setTimeout(() => {
+        if (requestIdentityRef.current === actionIdentity) setMessage(null)
+      }, 3000)
     } catch (err) {
+      if (!actionIdentity || requestIdentityRef.current !== actionIdentity) return
       // Revert — reload both
       try {
         const [ab, rb] = await Promise.all([
           autoBuyApi.getSettings(accountId),
           rebalanceApi.getSettings(accountId),
         ])
+        if (requestIdentityRef.current !== actionIdentity) return
         applyUpdates(ab, rb)
       } catch { /* ignore reload error */ }
+      if (requestIdentityRef.current !== actionIdentity) return
       setMessage({ type: 'error', text: err instanceof Error ? err.message : 'Failed to change mode' })
     }
   }
@@ -274,30 +365,38 @@ export function PortfolioManagement({ accounts }: PortfolioManagementProps) {
   }
 
   const handleSaveAutoBuy = async (accountId: number) => {
+    const actionIdentity = requestIdentityRef.current
     setSaving(accountId)
     setMessage(null)
     try {
       const updated = await autoBuyApi.updateSettings(accountId, autoBuySettings[accountId])
+      if (!actionIdentity || requestIdentityRef.current !== actionIdentity) return
       setAutoBuySettings(prev => {
         const next = { ...prev, [accountId]: updated }
-        if (_portfolioCache) { _portfolioCache = { ..._portfolioCache, autoBuy: next, timestamp: Date.now() }; saveCache(_portfolioCache) }
+        if (cacheRef.current) {
+          const nextCache: PortfolioCache = {
+            ...cacheRef.current,
+            autoBuy: next,
+          }
+          cacheRef.current = nextCache
+          saveCache(nextCache)
+        }
         return next
       })
       setMessage({ type: 'success', text: `Auto-buy settings saved for ${cexAccounts.find(a => a.id === accountId)?.name}` })
-      setTimeout(() => setMessage(null), 3000)
+      setTimeout(() => {
+        if (requestIdentityRef.current === actionIdentity) setMessage(null)
+      }, 3000)
     } catch (err) {
+      if (!actionIdentity || requestIdentityRef.current !== actionIdentity) return
       setMessage({ type: 'error', text: err instanceof Error ? err.message : 'Failed to save' })
     } finally {
-      setSaving(null)
+      if (actionIdentity && requestIdentityRef.current === actionIdentity) setSaving(null)
     }
   }
 
   const hasStablecoinBots = (accountId: number): boolean => {
-    return bots.some(bot => {
-      if (bot.account_id !== accountId) return false
-      const quoteCurrency = bot.product_id?.split('-')[1]
-      return quoteCurrency && ['USD', 'USDC', 'USDT'].includes(quoteCurrency)
-    })
+    return stablecoinBotAccountIds.includes(accountId)
   }
 
   // ─── Rebalance handlers ─────────────────────────────────────────────────────
@@ -350,60 +449,89 @@ export function PortfolioManagement({ accounts }: PortfolioManagementProps) {
   }
 
   const handleSaveRebalance = async (accountId: number) => {
+    const actionIdentity = requestIdentityRef.current
     setSaving(accountId)
     setMessage(null)
     try {
       const updated = await rebalanceApi.updateSettings(accountId, rebalanceSettings[accountId])
+      if (!actionIdentity || requestIdentityRef.current !== actionIdentity) return
       setRebalanceSettings(prev => {
         const next = { ...prev, [accountId]: updated }
-        if (_portfolioCache) { _portfolioCache = { ..._portfolioCache, rebalance: next, timestamp: Date.now() }; saveCache(_portfolioCache) }
+        if (cacheRef.current) {
+          const nextCache: PortfolioCache = {
+            ...cacheRef.current,
+            rebalance: next,
+          }
+          cacheRef.current = nextCache
+          saveCache(nextCache)
+        }
         return next
       })
       setMessage({ type: 'success', text: `Rebalance settings saved for ${cexAccounts.find(a => a.id === accountId)?.name}` })
-      setTimeout(() => setMessage(null), 3000)
+      setTimeout(() => {
+        if (requestIdentityRef.current === actionIdentity) setMessage(null)
+      }, 3000)
       // Refresh status so Current Allocation reflects the new reserve settings immediately
       fetchStatus(accountId)
     } catch (err) {
+      if (!actionIdentity || requestIdentityRef.current !== actionIdentity) return
       setMessage({ type: 'error', text: err instanceof Error ? err.message : 'Failed to save' })
     } finally {
-      setSaving(null)
+      if (actionIdentity && requestIdentityRef.current === actionIdentity) setSaving(null)
     }
   }
 
   const fetchStatus = useCallback(async (accountId: number) => {
+    const actionIdentity = requestIdentityRef.current
     setLoadingStatus(accountId)
     try {
       const status = await rebalanceApi.getStatus(accountId)
+      if (!actionIdentity || requestIdentityRef.current !== actionIdentity) return
       setStatuses(prev => ({ ...prev, [accountId]: status }))
     } catch (err) {
+      if (!actionIdentity || requestIdentityRef.current !== actionIdentity) return
       console.error(`Failed to load rebalance status:`, err)
     } finally {
-      setLoadingStatus(null)
+      if (actionIdentity && requestIdentityRef.current === actionIdentity) setLoadingStatus(null)
     }
   }, [])
 
   // ─── Dust sweep handlers ────────────────────────────────────────────────────
 
   const handleDustSettingsSave = async (accountId: number, updates: { enabled?: boolean; threshold_usd?: number }) => {
+    const actionIdentity = requestIdentityRef.current
     try {
       const result = await dustApi.updateSettings(accountId, updates)
+      if (!actionIdentity || requestIdentityRef.current !== actionIdentity) return
       setDustSettings(prev => {
         const next = { ...prev, [accountId]: { ...prev[accountId], ...result } }
-        if (_portfolioCache) { _portfolioCache = { ..._portfolioCache, dust: next, timestamp: Date.now() }; saveCache(_portfolioCache) }
+        if (cacheRef.current) {
+          const nextCache: PortfolioCache = {
+            ...cacheRef.current,
+            dust: next,
+          }
+          cacheRef.current = nextCache
+          saveCache(nextCache)
+        }
         return next
       })
       setMessage({ type: 'success', text: 'Dust sweep settings saved' })
-      setTimeout(() => setMessage(null), 3000)
+      setTimeout(() => {
+        if (requestIdentityRef.current === actionIdentity) setMessage(null)
+      }, 3000)
     } catch (err) {
+      if (!actionIdentity || requestIdentityRef.current !== actionIdentity) return
       setMessage({ type: 'error', text: err instanceof Error ? err.message : 'Failed to save dust settings' })
     }
   }
 
   const handleSweepNow = async (accountId: number) => {
+    const actionIdentity = requestIdentityRef.current
     setSweeping(accountId)
     setMessage(null)
     try {
       const result = await dustApi.sweep(accountId)
+      if (!actionIdentity || requestIdentityRef.current !== actionIdentity) return
       if (result.swept > 0 && result.failed === 0) {
         const coins = result.details.map(d => `${d.coin} → ${d.target_currency}`).join(', ')
         setMessage({ type: 'success', text: `Swept ${result.swept} coin(s): ${coins}` })
@@ -419,16 +547,27 @@ export function PortfolioManagement({ accounts }: PortfolioManagementProps) {
       }
       // Refresh dust settings to get updated positions and last_sweep_at
       const refreshed = await dustApi.getSettings(accountId)
+      if (requestIdentityRef.current !== actionIdentity) return
       setDustSettings(prev => {
         const next = { ...prev, [accountId]: refreshed }
-        if (_portfolioCache) { _portfolioCache = { ..._portfolioCache, dust: next, timestamp: Date.now() }; saveCache(_portfolioCache) }
+        if (cacheRef.current) {
+          const nextCache: PortfolioCache = {
+            ...cacheRef.current,
+            dust: next,
+          }
+          cacheRef.current = nextCache
+          saveCache(nextCache)
+        }
         return next
       })
-      setTimeout(() => setMessage(null), 5000)
+      setTimeout(() => {
+        if (requestIdentityRef.current === actionIdentity) setMessage(null)
+      }, 5000)
     } catch (err) {
+      if (!actionIdentity || requestIdentityRef.current !== actionIdentity) return
       setMessage({ type: 'error', text: err instanceof Error ? err.message : 'Sweep failed' })
     } finally {
-      setSweeping(null)
+      if (actionIdentity && requestIdentityRef.current === actionIdentity) setSweeping(null)
     }
   }
 

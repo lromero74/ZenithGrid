@@ -703,12 +703,16 @@ class TestGetAccountBots:
         self, db_session, test_user, test_account, test_bot,
     ):
         """Happy path: returns bots for the account."""
+        test_bot.product_ids = ["BTC-EUR", "ETH-USD"]
+        await db_session.flush()
         from app.accounts_routers.accounts_query_router import get_account_bots
         result = await get_account_bots(
             account_id=test_account.id, db=db_session, current_user=test_user,
         )
         assert result["bot_count"] == 1
+        assert result["bots_available"] is True
         assert result["bots"][0]["name"] == "Test Bot"
+        assert result["bots"][0]["product_ids"] == ["BTC-EUR", "ETH-USD"]
 
     @pytest.mark.asyncio
     async def test_get_account_bots_empty(
@@ -720,6 +724,7 @@ class TestGetAccountBots:
             account_id=test_account.id, db=db_session, current_user=test_user,
         )
         assert result["bot_count"] == 0
+        assert result["bots_available"] is True
         assert result["bots"] == []
 
     @pytest.mark.asyncio
@@ -2181,6 +2186,7 @@ class TestBotCountCorruptionResilience:
         assert result["account_id"] == test_account.id
         assert result["bots"] == []
         assert result["bot_count"] == 0
+        assert result["bots_available"] is False
 
     @pytest.mark.asyncio
     @patch("app.accounts_routers.accounts_mutation_router.clear_exchange_client_cache")

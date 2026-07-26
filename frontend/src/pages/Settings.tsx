@@ -1023,7 +1023,7 @@ export default function Settings() {
       <PaperTradingManager />
 
       {/* Portfolio Management (Auto-Buy BTC + Rebalancing) */}
-      <PortfolioManagement accounts={accounts} />
+      {user && <PortfolioManagement accounts={accounts} userId={user.id} />}
 
       {/* Speculative Allocation per CEX account — hard cap on the
           high-risk-doubling preset's bucket. See PRP high-risk-doubling-preset. */}

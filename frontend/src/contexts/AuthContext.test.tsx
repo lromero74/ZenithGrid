@@ -224,6 +224,8 @@ describe('AuthContext', () => {
       expect(screen.getByTestId('authenticated').textContent).toBe('true')
     })
 
+    sessionStorage.setItem('portfolioMgmtCache', '{"version":3}')
+
     // Click logout
     act(() => {
       screen.getByTestId('logout-btn').click()
@@ -236,6 +238,7 @@ describe('AuthContext', () => {
     // Storage should be cleared
     expect(localStorage.getItem('auth_access_token')).toBeNull()
     expect(localStorage.getItem('auth_user')).toBeNull()
+    expect(sessionStorage.getItem('portfolioMgmtCache')).toBeNull()
   })
 
   test('MFA pending state restored from sessionStorage', async () => {
