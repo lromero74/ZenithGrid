@@ -2890,6 +2890,21 @@ publication loss rather than resetting the counter for convenience. A later SAND
 within the scheduler's existing bounded retry policy, so terminal work, durable work, and timeout counters returned
 to zero. No execution route was enabled.
 
+**v3.39.30 tagged deployment and restart baseline (2026-07-26 UTC):** the canonical Lightsail backend deployment
+completed at `23:30Z` after a PostgreSQL backup and a no-op migration pass. Both split services started on the exact
+tag with zero systemd restarts, the combined unit remained inactive, one trading-leader lease existed, and stream
+execution remained disabled and available for REST ownership. All 24 physical sockets confirmed 261/261 intended
+products from both independent sources. Health reported no alerts, reconnects, sequence gaps, parse failures, live
+gaps, repair errors, shadow-evaluation failures/timeouts, bot-telemetry publication failures, or current-process
+Coinbase rate-limit events; the shared repair ceiling remained 15 requests/minute.
+
+The restart armed an exact 1,659-series `restart_restored` generation at `23:30:06Z`. At 301.658 seconds, delayed
+startup replay had expanded bounded restart recovery to 494 series while 72 gaps had already repaired and 1,143
+series were still warming. There were zero active or cumulative repair-SLA breaches and no live-gap telemetry,
+including no recurrence of the prior `KITE-USD` mismatch. This is a clean deployment/convergence baseline only:
+restart recovery remained pending, quantitative evidence had not started, and no reconnect, Phase 3, canary, or
+rollback credit is granted.
+
 ---
 
 ## Rollout and Deployment
