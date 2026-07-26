@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.39.24] - 2026-07-25
+
+### Fixed
+- **Minute-close shadow evaluation no longer performs thousands of Redis operations while pruning expired route state.** Each account's bounded 1,000-route cleanup now removes expired hash and expiry-index entries with one bulk operation per key instead of two operations per route. Account isolation, retention limits, decision fencing, strategy behavior, and the shared Coinbase request ceiling are unchanged.
+
 ## [v3.39.23] - 2026-07-25
 
 ### Fixed

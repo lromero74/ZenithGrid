@@ -2748,6 +2748,28 @@ trading event loop without adding Coinbase requests or changing account scope, s
 ownership. A fresh tagged split-process generation must prove zero shadow failures through multiple refresh
 boundaries before Phase 3 admission.
 
+**v3.39.23 split-process proof and Redis cleanup finding (2026-07-25):** Lightsail cut over to separate web and trader
+units at `22:30Z`, with the legacy combined unit inactive, one unchanged trading-leader lease, and stream execution
+disabled. Requirement membership stabilized at 291 products for generation six by `23:33:45Z`. Logical and redundant
+subscription coverage remained 291/291 with zero reconnects, sequence gaps, parse failures, Coinbase rate-limit
+events, service restarts, or health alerts. The fixed restart-confirmation cadence visibly drained exact
+restart-attributed gaps from 12 to 8 while repaired-gap count rose to 17 and active/lifetime live repair-SLA breaches
+remained zero. A scheduled content burst after `00:01Z` produced 15 web-unit content events and zero trader-unit
+content events, directly proving scheduler ownership isolation.
+
+That same observation cannot receive Phase 3 credit. History still had 1,835 WARMING series, restart recovery and
+parity evidence were incomplete, and the trader logged legacy pair watchdogs plus one per-bot stream telemetry Redis
+publication timeout. Redis reported no rejected connections, evictions, or latency events, but its slowlog attributed
+23 commands above the configured threshold during the four-minute burst to account-scoped shadow-state activity.
+The slowest claim scripts reached 144.484 ms. Code inspection found that every claim pruned up to 1,000 expired route
+fields with an `HDEL` and `ZREM` loop, issuing up to 2,000 Redis calls inside one atomic Lua script. The v3.39.24
+regression seeds the full bounded batch and proves the old script reports 1,000 calls of each command. The correction
+uses one variadic `HDEL` and one variadic `ZREM` for the exact same at-most-1,000 fields, retains the atomic
+account-hash-tag boundary, and proves a second account for the same user plus a different user's account are
+unchanged. Strategy decisions, route capacity, retention, Coinbase REST breadth/ceiling, and execution ownership do
+not change. A fresh tagged generation must prove the Redis/telemetry correction before history, recovery, parity, or
+canary gates can close.
+
 ---
 
 ## Rollout and Deployment
