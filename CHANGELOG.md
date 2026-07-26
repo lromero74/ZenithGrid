@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.39.29] - 2026-07-25
+
+### Changed
+- **Indicator Evaluation Logs now leave substantially more room for condition PASS/FAIL rows.** The modal uses the available viewport height, keeps its REST and streaming coverage summaries visible in denser desktop rows, and gives the condition history a correctly bounded scroll region. Headers, filters, individual evaluation cards, and the footer are also more compact without removing any telemetry.
+
 ## [v3.39.28] - 2026-07-25
 
 ### Added

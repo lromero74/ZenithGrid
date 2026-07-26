@@ -422,6 +422,7 @@ when work is partial or a decision changes.
   - [x] Aggregate exact-route activation, renewal, loss, and handback health alerts without tenant identifiers
   - [x] Per-bot authoritative entry-engine UI with REST-owned DCA/exit disclosure
   - [x] Streaming evaluated-pair coverage, rolling latency, and actionable degraded-reason UI
+  - [x] Dense viewport-bounded Indicator Logs layout preserves telemetry while expanding condition history
 - [ ] Phase 7 - REST monitor reduction
   - [x] Remove stream-owned new-entry pairs from normal REST slices
   - [x] Preserve open-position DCA/exits and unsupported/live-spread/external-indicator REST fallback
@@ -2830,6 +2831,17 @@ has a separate non-propagating failure boundary, so it cannot reapply backoff or
 Coinbase attempt. It does not add a Coinbase request, Redis operation inside the repair loop, retry, strategy evaluation,
 account lookup, or execution path. A fresh tagged generation must use this evidence to explain any live gap before acceptance can
 close; canary and reconnect exercises remain prohibited.
+
+v3.39.29 compacts the Indicator Evaluation Log without removing REST-pass, stream-coverage, ownership, latency, degraded-reason,
+filter, or footer data. The dialog now occupies a bounded viewport height, presents the eight REST counters in one desktop row,
+uses shorter stream summary cards, and gives the condition-history list an explicit shrinking flex boundary and the remaining
+scrollable height. Short viewports bound and independently scroll the still-visible summaries so they cannot collapse the
+history region, and the close control retains a 44-pixel target. A layout regression renders both summary panels and asserts
+the accessible dialog, summary fallback, and log-scroller contracts. This release is
+frontend-only in application behavior and changes no trader workload. During validation, an authoritative bot/configuration
+change independently reset the v3.39.28 generation with `requirements_changed` and canceled its armed restart challenge.
+The tagged deployment may therefore use the canonical backend restart path to arm a fresh exact-cohort challenge without
+discarding any creditable quantitative evidence.
 
 ---
 
