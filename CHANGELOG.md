@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Documentation
+- **Recorded the completed production proof for redundant Coinbase stream coverage.** Tagged Lightsail evidence now documents three natural single-source reconnects that preserved full dual-source coverage without candle gaps or throttling, together with an exact-tag 15-minute resource audit that passed every budget and topology gate.
+
 ## [v3.39.29] - 2026-07-25
 
 ### Changed
