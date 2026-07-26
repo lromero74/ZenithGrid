@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.39.27] - 2026-07-25
+
+### Fixed
+- **Stream bot coverage telemetry no longer hammers Redis during minute-close evaluation bursts.** Repeated updates for the same exact-account bot are coalesced into a bounded five-second publication window, while explicit and graceful-shutdown flushes persist the newest snapshot immediately. Any remaining publication failure is now counted in aggregate shadow health and blocks acceptance instead of appearing only in logs.
+
 ## [v3.39.26] - 2026-07-25
 
 ### Fixed

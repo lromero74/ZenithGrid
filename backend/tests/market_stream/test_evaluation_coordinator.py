@@ -231,7 +231,6 @@ async def test_committed_close_publishes_exact_account_bot_coverage_and_keeps_ob
 
     await coordinator.capture_closes((_candle(),))
     await coordinator.scheduler.join()
-    await coordinator.bot_telemetry.flush()
     await coordinator.stop()
 
     snapshot = await store.read_bot_stream_telemetry(10, 1, 100)
@@ -242,7 +241,8 @@ async def test_committed_close_publishes_exact_account_bot_coverage_and_keeps_ob
 
 
 @pytest.mark.asyncio
-async def test_hanging_telemetry_does_not_delay_capture_commit_or_existing_observer():
+async def test_hanging_telemetry_does_not_delay_capture_commit_or_existing_observer(monkeypatch):
+    monkeypatch.setattr("app.market_stream.bot_telemetry.PUBLISH_TIMEOUT_SECONDS", 0.01)
     subscription = _subscription()
     index = StreamSubscriptionIndex((subscription,))
     pipeline = StreamCandlePipeline(redis=AsyncMock())
@@ -264,7 +264,8 @@ async def test_hanging_telemetry_does_not_delay_capture_commit_or_existing_obser
     await asyncio.wait_for(coordinator.scheduler.join(), timeout=0.1)
     assert coordinator.scheduler.completed_work == 1
     observer.assert_awaited_once()
-    await coordinator.stop()
+    await asyncio.wait_for(coordinator.stop(), timeout=0.1)
+    assert coordinator.bot_telemetry.publish_failures == 1
 
 
 @pytest.mark.asyncio
@@ -867,6 +868,7 @@ async def test_telemetry_reports_bounded_global_usage_without_account_scope_deta
     }
     recorder = SimpleNamespace(accepted=5, completed=4, failed=1, overflowed=2, not_comparable=4, rejected=3)
     observer = SimpleNamespace(recorded=3, not_comparable=2)
+    bot_telemetry_store = StreamBotTelemetryStore(AsyncMock())
     coordinator = ShadowEvaluationCoordinator(
         index,
         pipeline,
@@ -880,7 +882,9 @@ async def test_telemetry_reports_bounded_global_usage_without_account_scope_deta
         comparison_store=comparison_store,
         rest_recorder=recorder,
         comparison_observer=observer,
+        bot_telemetry_store=bot_telemetry_store,
     )
+    coordinator.bot_telemetry.publish_failures = 2
 
     telemetry = await coordinator.telemetry()
     cached = await coordinator.telemetry()
@@ -906,6 +910,8 @@ async def test_telemetry_reports_bounded_global_usage_without_account_scope_deta
     assert telemetry["commit_observer_failures"] == 0
     assert telemetry["stream_comparison_recorded"] == 3
     assert telemetry["stream_comparison_not_comparable"] == 2
+    assert telemetry["bot_telemetry_publish_failures"] == 2
+    assert telemetry["failures"] == 2
     assert "account_ids" not in telemetry
     assert _pending.route.account_id == 10
 
