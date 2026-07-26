@@ -370,6 +370,7 @@ when work is partial or a decision changes.
   - [x] Track restart recovery by exact bucket identity so delayed pre-start buckets can join without replay exemption
   - [x] Preserve exact restart attribution across requirement resets without restoring challenge credit
   - [x] Isolate external content refresh from the split trader event loop with role-owned scheduler jobs
+  - [x] Coalesce per-bot coverage publication and count any loss in fail-closed aggregate health
   - [ ] Armed production restart challenge completes after readiness and a new live candle
   - [ ] Tagged production bounded shard reconnect and gap-repair exercise completes
   - [ ] Evidence-sufficient production shadow-ingestion acceptance run
@@ -2791,6 +2792,24 @@ reloads the new server-authoritative grouping. Cross-account aggregate fallback 
 pacing and the 15-request repair ceiling are unchanged, and no stream execution/canary flag is enabled. Because the
 same generation already recorded a telemetry publication failure and history/restart recovery remained incomplete,
 this finding grants no Phase 3, restart, reconnect, or canary credit.
+
+**v3.39.26 exhausted-burst telemetry finding (2026-07-26 UTC):** the exact split deployment retained 291/291
+logical and redundant public subscriptions and completed 8,667 shadow evaluations with a bounded 1,660-work
+peak and no scheduler failure. It nevertheless produced eight per-bot coverage-publication timeouts while aggregate
+shadow health incorrectly reported zero failures. Redis held only about 7.6 MB, with zero rejected connections or
+evictions, but Lightsail reported effectively zero burst credit after at least 24 hours at the instance's 20% CPU
+baseline; host steal time reached roughly 42-46%, and otherwise small atomic shadow-state commands took 60-158 ms.
+The same generation remained in restart/history warm-up and receives no Phase 3, restart, reconnect, or canary credit.
+
+The v3.39.27 correction keeps capture and every strategy evaluation unchanged, but coalesces repeated dirty updates
+for an exact-account bot into one product-free publication per bounded five-second window. Explicit and
+graceful-shutdown flushes bypass the debounce and still persist the newest snapshot within the existing bounded
+write deadline. A publication failure increments a process-generation counter that contributes to aggregate shadow
+failures, so the acceptance gate cannot silently accept another lossy run.
+The Redis key remains qualified by exact `account_id` and `bot_id`; no tenant details enter aggregate health.
+Coinbase pacing, the shared 15-request/minute repair ceiling, multi-bot coverage, strategy conditions, and
+shadow-only execution ownership are unchanged. A fresh tagged generation must prove zero counted failures before
+history, recovery, parity, or canary gates can close.
 
 ---
 
