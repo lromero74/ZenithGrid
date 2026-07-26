@@ -2905,6 +2905,14 @@ including no recurrence of the prior `KITE-USD` mismatch. This is a clean deploy
 restart recovery remained pending, quantitative evidence had not started, and no reconnect, Phase 3, canary, or
 rollback credit is granted.
 
+At 829.022 seconds the same untouched generation retained full 261/261 dual-source coverage, one leader, zero service
+restarts, and zero alerts, stream failures/timeouts, live gaps, repair-SLA breaches, or current-process rate-limit
+events. Bounded repair had completed 205 startup gaps with 361 still pending, while 6,777 shadow evaluations completed
+and all scheduler, terminal, durable, and deferred queues drained to zero. Eight independent 120-second pair-task
+watchdog events appeared in the legacy REST monitor logs; these are handled by its existing timeout carry-forward and
+are not stream-scheduler failures or evidence for stream admission. Because 1,263 series remained WARMING and restart
+recovery was still pending, the controlled both-source reconnect exercise remained correctly blocked.
+
 ---
 
 ## Rollout and Deployment
