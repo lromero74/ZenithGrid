@@ -667,6 +667,8 @@ async def test_health_loop_publishes_shadow_evaluation_capacity_and_contains_sam
     assert payloads[0]["shadow_evaluation"]["durable_memory_bytes"] == 1_024
     assert payloads[0]["shadow_evaluation"]["capture_failures"] == 2
     assert payloads[0]["shadow_evaluation"]["failures"] == 2
+    assert payloads[0]["repair"]["active_live_gap_count"] == 0
+    assert payloads[0]["repair"]["live_gap_attempts"] == 0
     assert "shadow_evaluation_telemetry_unavailable" in payloads[1]["alerts"]
 
 
@@ -2496,6 +2498,110 @@ async def test_periodic_repair_failure_is_contained_until_next_tick():
     }
     assert backfill.backfill_requirements.await_args.kwargs["secondary_priority_keys"] == set()
     assert sleep.await_args.args[0] == pytest.approx(supervisor.config.repair_interval_seconds, abs=0.1)
+    telemetry = supervisor.repair_telemetry()
+    assert telemetry["live_gap_attempts"] == 1
+    assert telemetry["live_gap_errors"] == 1
+    assert telemetry["iteration_failures"] == 1
+    assert telemetry["active_live_gaps"]["BTC-USD|ONE_MINUTE"]["last_outcome"] == "iteration_failed"
+
+
+@pytest.mark.asyncio
+async def test_pre_request_repair_failure_is_not_counted_as_a_live_gap_attempt():
+    key = ("BTC-USD", "ONE_MINUTE")
+    pipeline = MagicMock()
+    pipeline.get_repair_requirements.return_value = {key: 2}
+    pipeline.get_gap_requirements.side_effect = lambda *, restart_only=False: {} if restart_only else {key: 2}
+    pipeline.get_repair_fences.side_effect = RuntimeError("fence snapshot unavailable")
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True),
+        redis=AsyncMock(),
+        candle_pipeline=pipeline,
+        requirement_loader=AsyncMock(),
+        backfill=AsyncMock(),
+        sleep=AsyncMock(side_effect=asyncio.CancelledError),
+    )
+
+    with pytest.raises(asyncio.CancelledError):
+        await supervisor._repair_candles()
+
+    telemetry = supervisor.repair_telemetry()
+    supervisor.backfill.backfill_requirements.assert_not_awaited()
+    assert telemetry["iteration_failures"] == 1
+    assert telemetry["live_gap_attempts"] == 0
+    assert telemetry["live_gap_errors"] == 0
+    assert telemetry["active_live_gaps"]["BTC-USD|ONE_MINUTE"]["attempts"] == 0
+
+
+@pytest.mark.asyncio
+async def test_repair_telemetry_failure_cannot_reapply_backoff_or_change_result():
+    key = ("BTC-USD", "ONE_MINUTE")
+    pipeline = MagicMock()
+    pipeline.get_repair_requirements.return_value = {key: 1}
+    pipeline.get_gap_requirements.side_effect = lambda *, restart_only=False: {} if restart_only else {key: 1}
+    pipeline.get_repair_fences.return_value = {key: None}
+    pipeline.get_repair_gap_windows.return_value = {key: (60, 120)}
+    pipeline.apply_backfill = AsyncMock(return_value={})
+    backfill = AsyncMock()
+    backfill.backfill_requirements.return_value = RequirementBackfillResult(
+        completed={key: ()},
+        deferred=(),
+        errors={},
+        request_count=1,
+        coverage_windows={key: (60, 120)},
+    )
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True),
+        redis=AsyncMock(),
+        candle_pipeline=pipeline,
+        requirement_loader=AsyncMock(),
+        backfill=backfill,
+        sleep=AsyncMock(side_effect=asyncio.CancelledError),
+    )
+
+    with (
+        patch("app.market_stream.supervisor.update_repair_backoff") as update_backoff,
+        patch.object(supervisor.repair_telemetry, "_record_result", side_effect=RuntimeError("telemetry bug")),
+        pytest.raises(asyncio.CancelledError),
+    ):
+        await supervisor._repair_candles()
+
+    backfill.backfill_requirements.assert_awaited_once()
+    pipeline.apply_backfill.assert_awaited_once()
+    update_backoff.assert_called_once()
+    telemetry = supervisor.repair_telemetry()
+    assert telemetry["iteration_failures"] == 0
+    assert telemetry["telemetry_failures"] == 1
+
+
+@pytest.mark.asyncio
+async def test_failure_path_telemetry_bug_cannot_terminate_repair_cadence():
+    key = ("BTC-USD", "ONE_MINUTE")
+    pipeline = MagicMock()
+    pipeline.get_repair_requirements.return_value = {key: 1}
+    pipeline.get_gap_requirements.side_effect = lambda *, restart_only=False: {} if restart_only else {key: 1}
+    pipeline.get_repair_fences.side_effect = RuntimeError("fence snapshot unavailable")
+    sleep = AsyncMock(side_effect=asyncio.CancelledError)
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True),
+        redis=AsyncMock(),
+        candle_pipeline=pipeline,
+        requirement_loader=AsyncMock(),
+        backfill=AsyncMock(),
+        sleep=sleep,
+    )
+
+    with (
+        patch.object(
+            supervisor.repair_telemetry,
+            "_record_iteration_failure",
+            side_effect=RuntimeError("telemetry bug"),
+        ),
+        pytest.raises(asyncio.CancelledError),
+    ):
+        await supervisor._repair_candles()
+
+    sleep.assert_awaited_once()
+    assert supervisor.repair_telemetry()["telemetry_failures"] == 1
 
 
 @pytest.mark.asyncio
@@ -2600,6 +2706,93 @@ async def test_successful_restart_gap_confirmation_keeps_repair_cadence():
 
     assert supervisor._repair_failures[restart] == 7
     assert started_at + 59 <= supervisor._repair_not_before[restart] <= started_at + 61
+
+
+@pytest.mark.asyncio
+async def test_live_repair_telemetry_distinguishes_completed_degraded_from_repaired_and_deferred():
+    degraded = ("DIA-USD", "ONE_MINUTE")
+    repaired = ("BTC-USD", "ONE_MINUTE")
+    deferred = ("ETH-USD", "ONE_MINUTE")
+    errored = ("SOL-USD", "ONE_MINUTE")
+    pipeline = MagicMock()
+    pipeline.get_repair_requirements.return_value = {
+        degraded: 1, repaired: 1, deferred: 1, errored: 1,
+    }
+    pipeline.get_gap_requirements.side_effect = lambda *, restart_only=False: (
+        {} if restart_only else {degraded: 1, repaired: 1, deferred: 1, errored: 1}
+    )
+    pipeline.get_repair_fences.return_value = {
+        degraded: None, repaired: None, deferred: None, errored: None,
+    }
+    pipeline.get_repair_gap_windows.return_value = {
+        degraded: (60, 120),
+        repaired: (120, 180),
+        deferred: (180, 240),
+        errored: (240, 300),
+    }
+    pipeline.apply_backfill = AsyncMock(return_value={degraded: 1, deferred: 1, errored: 1})
+    backfill = AsyncMock()
+    backfill.backfill_requirements.return_value = RequirementBackfillResult(
+        completed={degraded: (), repaired: ()},
+        deferred=(deferred,),
+        errors={errored: "Coinbase request failed"},
+        request_count=3,
+        coverage_windows={
+            degraded: (60, 120), repaired: (120, 180), errored: (240, 300),
+        },
+    )
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True),
+        redis=AsyncMock(),
+        candle_pipeline=pipeline,
+        requirement_loader=AsyncMock(),
+        backfill=backfill,
+        sleep=AsyncMock(side_effect=asyncio.CancelledError),
+    )
+
+    with pytest.raises(asyncio.CancelledError):
+        await supervisor._repair_candles()
+
+    telemetry = supervisor.repair_telemetry()
+    live_state = telemetry["active_live_gaps"]["DIA-USD|ONE_MINUTE"]
+    assert telemetry["live_gap_attempts"] == 3
+    assert telemetry["live_gap_completed"] == 2
+    assert telemetry["live_gap_repaired"] == 1
+    assert telemetry["live_gap_still_degraded"] == 1
+    assert telemetry["live_gap_errors"] == 1
+    assert telemetry["live_gap_deferred"] == 1
+    assert telemetry["active_live_gap_count"] == 3
+    assert live_state == {
+        "attempts": 1,
+        "last_outcome": "completed_degraded",
+        "last_attempt_at": live_state["last_attempt_at"],
+        "gap_window": [60, 120],
+    }
+    assert telemetry["active_live_gaps"]["ETH-USD|ONE_MINUTE"]["last_outcome"] == "deferred"
+    assert telemetry["active_live_gaps"]["SOL-USD|ONE_MINUTE"]["last_outcome"] == "error"
+
+
+def test_repair_telemetry_bounds_and_sorts_active_live_gap_samples():
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True),
+        redis=AsyncMock(),
+    )
+    supervisor.repair_telemetry.active = {
+        (f"PAIR-{index:03d}-USD", "ONE_MINUTE"): {
+            "attempts": 1,
+            "last_outcome": "error",
+            "last_attempt_at": "2026-07-26T03:00:00+00:00",
+            "gap_window": [60, 120],
+        }
+        for index in reversed(range(101))
+    }
+
+    telemetry = supervisor.repair_telemetry()
+
+    assert telemetry["active_live_gap_count"] == 101
+    assert len(telemetry["active_live_gaps"]) == 100
+    assert list(telemetry["active_live_gaps"])[0] == "PAIR-000-USD|ONE_MINUTE"
+    assert list(telemetry["active_live_gaps"])[-1] == "PAIR-099-USD|ONE_MINUTE"
 
 
 @pytest.mark.asyncio

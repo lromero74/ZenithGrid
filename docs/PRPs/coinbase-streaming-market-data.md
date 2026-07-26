@@ -367,6 +367,7 @@ when work is partial or a decision changes.
   - [x] Keep unresolved live-gap retries on the repair cadence while restart/history work retains exponential backoff
   - [x] Bypass inherited restart/history backoff when a series acquires a new live gap
   - [x] Keep successful exact-gap proof confirmations on cadence while failures and warming retain backoff
+  - [x] Publish bounded per-live-gap repair outcomes without adding Coinbase requests
   - [x] Track restart recovery by exact bucket identity so delayed pre-start buckets can join without replay exemption
   - [x] Preserve exact restart attribution across requirement resets without restoring challenge credit
   - [x] Isolate external content refresh from the split trader event loop with role-owned scheduler jobs
@@ -2810,6 +2811,25 @@ The Redis key remains qualified by exact `account_id` and `bot_id`; no tenant de
 Coinbase pacing, the shared 15-request/minute repair ceiling, multi-bot coverage, strategy conditions, and
 shadow-only execution ownership are unchanged. A fresh tagged generation must prove zero counted failures before
 history, recovery, parity, or canary gates can close.
+
+**v3.39.27 resource proof and live-gap diagnostic finding (2026-07-26 UTC):** the exact split deployment retained
+291/291 logical and redundant subscriptions, one trading leader, shadow-only ownership, and zero Coinbase rate-limit
+events. A 900.03-second resource audit passed all 15 gates with 48.42% service CPU, 590.8 MB peak service memory,
+4.85 MB peak stream Redis usage, 58.5 KB/s WebSocket ingress, 0.571-second maximum API latency, cadence-valid probes,
+and zero restarts, OOMs, or leader loss. The coalesced bot telemetry counter remained zero while thousands of
+evaluations completed. The acceptance run nevertheless found one non-restart `DIA-USD|ONE_MINUTE` gap that crossed
+the 300-second live repair SLA while the shared repair owner continuously consumed the bounded 15 requests/minute
+with no throttle. Aggregate repair logs could prove neither that pair's selection nor whether its successful result
+remained degraded, so the generation is invalid and no Phase 3/restart/reconnect/canary credit is granted.
+
+v3.39.28 adds bounded process-generation repair outcome evidence to the existing tenant-free stream health snapshot:
+attempts, successful completions, repaired versus still-degraded results, deferrals, errors, contained iteration
+and telemetry failures, total active live gaps, and at most 100 sorted active product/timeframe samples with their exact repair
+window. Resolved or no-longer-live state is pruned. The accounting runs only after the existing in-memory result and
+has a separate non-propagating failure boundary, so it cannot reapply backoff or label pre-request preparation as a
+Coinbase attempt. It does not add a Coinbase request, Redis operation inside the repair loop, retry, strategy evaluation,
+account lookup, or execution path. A fresh tagged generation must use this evidence to explain any live gap before acceptance can
+close; canary and reconnect exercises remain prohibited.
 
 ---
 
