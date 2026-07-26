@@ -38,7 +38,7 @@
     {
       "file": "pages/Settings.tsx",
       "route": "/settings",
-      "purpose": "User settings, password, accounts, AI credentials, blacklist config. v2.165.0 renders SpeculativeAllocationSection for the per-account speculative bucket cap (0-50%) and adds a mount-time effect that detects ?dismiss_token=&account_id= on the URL (deep link from the calibration alert email) and POSTs to speculativeBucketApi.dismissCalibrationAlert to stamp the 30-day cooldown. v2.166.0 extends the same mount-time effect to also recognize ?apply_token=&account_id=&proposal_id= URLs (the one-click apply link from the calibration alert email) and POSTs to speculativeBucketApi.applyWeightsProposal, and renders <SpeculativeWeightsHistory accountId={a.id}/> inside the Speculative Bucket card below each account's allocation section. v3.17.0 renders <RiskAlertsManager/> for user-configured risk-alert rules."
+      "purpose": "User settings, password, accounts, AI credentials, blacklist config. v2.165.0 renders SpeculativeAllocationSection for the per-account speculative bucket cap (0-50%) and adds a mount-time effect that detects ?dismiss_token=&account_id= on the URL (deep link from the calibration alert email) and POSTs to speculativeBucketApi.dismissCalibrationAlert to stamp the 30-day cooldown. v2.166.0 extends the same mount-time effect to also recognize ?apply_token=&account_id=&proposal_id= URLs (the one-click apply link from the calibration alert email) and POSTs to speculativeBucketApi.applyWeightsProposal, and renders <SpeculativeWeightsHistory accountId={a.id}/> inside the Speculative Bucket card below each account's allocation section. v3.17.0 renders <RiskAlertsManager/> for user-configured risk-alert rules. v3.39.25 PortfolioManagement loads its configuration independently from expensive full bot portfolio statistics."
     },
     {
       "file": "pages/Login.tsx",
@@ -534,8 +534,12 @@
         "purpose": "Shared utilities for settings components: parseDevice(ua) returns browser+OS from a user-agent string; timeAgo(dateStr) returns a relative-time label. Extracted from Settings.tsx in Phase 5."
       },
       {
+        "file": "components/account/PortfolioManagement.tsx",
+        "purpose": "Combined per-CEX-account Auto-Buy BTC, rebalancing, reserves, and dust-sweep settings. v3.39.25 renders configuration after its account-scoped settings requests finish while refreshing access-checked lightweight /accounts/{id}/bots summaries independently, derives stablecoin-operation warnings from every multi-pair product ID, treats unavailable bot queries conservatively, fences stale async completions across unmount or identity changes, and owns a user-and-account-set-scoped session cache per component mount."
+      },
+      {
         "file": "components/account/PortfolioManagement.helpers.ts",
-        "purpose": "Shared types and cache helpers for PortfolioManagement: CurrencySlider type, PortfolioCache types, mode constants, sessionStorage cache read/write helpers. Extracted from PortfolioManagement.tsx in Phase 5 (1228 to 1161 LOC)."
+        "purpose": "Shared types and cache helpers for PortfolioManagement: CurrencySlider type, mode constants, and versioned sessionStorage cache read/write helpers. v3.39.25 schema v3 stores the authenticated user ID, canonical account IDs, settings, and stablecoin-warning account IDs rather than full bot responses; malformed and older payloads are rejected."
       },
       {
         "file": "components/trading/DCABudgetConfigForm.helpers.ts",
@@ -680,7 +684,7 @@
         "AuthProvider",
         "RequireAuth"
       ],
-      "purpose": "Provider component and RequireAuth guard for AuthContext; extracted from AuthContext.tsx in v3.14.10 lint-debt refactor"
+      "purpose": "Provider component and RequireAuth guard for AuthContext; extracted from AuthContext.tsx in v3.14.10 lint-debt refactor. v3.39.25 logout also removes the account-scoped Portfolio Management session cache."
     },
     {
       "file": "contexts/AccountContext.tsx",
@@ -963,7 +967,7 @@
       },
       {
         "name": "accountApi",
-        "purpose": "Balances, aggregate value, portfolio conversion. v2.167.9: getAggregateValue(accountId?) accepts an optional account id and forwards it as the account_id query param so callers can scope the aggregate/market-budget response to a specific account. v3.26.0 adds getFeeSummary(accountId) -> FeeSummary (GET /accounts/{id}/fee-summary), returning {available, volume_30d, fees_30d, tier, maker_rate, taker_rate} for the Coinbase exchange-fees badge; FeeSummary type is exported from api.ts."
+        "purpose": "Balances, aggregate value, portfolio conversion. v2.167.9: getAggregateValue(accountId?) accepts an optional account id and forwards it as the account_id query param so callers can scope the aggregate/market-budget response to a specific account. v3.26.0 adds getFeeSummary(accountId) -> FeeSummary (GET /accounts/{id}/fee-summary), returning {available, volume_30d, fees_30d, tier, maker_rate, taker_rate} for the Coinbase exchange-fees badge; FeeSummary type is exported from api.ts. v3.39.25 adds getBots(accountId), returning the existing access-checked lightweight account bot summaries for Portfolio Management warnings without P&L, price, balance, or budget aggregation."
       },
       {
         "name": "statusApi",

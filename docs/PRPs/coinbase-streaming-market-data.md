@@ -2770,6 +2770,16 @@ unchanged. Strategy decisions, route capacity, retention, Coinbase REST breadth/
 not change. A fresh tagged generation must prove the Redis/telemetry correction before history, recovery, parity, or
 canary gates can close.
 
+**v3.39.24 early production evidence (2026-07-26 UTC):** the split web/trader deployment retained one trading leader,
+disabled stream execution, and exact 291/291 logical plus redundant product coverage. Delayed replay initially raised
+exact restart-attributed gaps to 606, then the fixed confirmation cadence drained them monotonically to 332 within
+the first ten observed minutes while repaired count rose from 20 to 294. Active and lifetime live repair-SLA breaches,
+Coinbase throttles, shadow evaluator failures/timeouts, terminal failures, and service restarts all remained zero.
+The optimized account-shadow claim script's worst observed slowlog duration fell to 86.8 ms from the prior 144.484 ms.
+History was still warming and restart recovery was incomplete, so this interval receives no Phase 3, restart,
+reconnect, or canary credit. The next operational step remains passive convergence to zero WARMING/degraded series
+before the bounded restart and reconnect exercises.
+
 ---
 
 ## Rollout and Deployment
