@@ -300,7 +300,7 @@ when work is partial or a decision changes.
   - [x] Serialize initial/reconnect subscription handshakes within Coinbase's public message budget
   - [x] Start primary sources before backups so redundant connection lifetimes are staggered
   - [x] Bound the current product universe into twelve smaller reconnect-repair cohorts
-  - [ ] Tagged production proves redundant coverage and one-source EOF continuity within resource limits
+  - [x] Tagged production proves redundant coverage and one-source EOF continuity within resource limits
 - [x] Phase 2 - Canonical 1m candle builder and rollups
   - [x] Trade deduplication, UTC buckets, allowed lateness, closed-candle publication
   - [x] Existing aggregation helper parity for all supported timeframes
@@ -2842,6 +2842,53 @@ frontend-only in application behavior and changes no trader workload. During val
 change independently reset the v3.39.28 generation with `requirements_changed` and canceled its armed restart challenge.
 The tagged deployment may therefore use the canonical backend restart path to arm a fresh exact-cohort challenge without
 discarding any creditable quantitative evidence.
+
+**v3.39.29 redundant-source and resource proof (2026-07-26 UTC):** the tagged split deployment naturally lost and
+reconnected shard 11 source 1 at `05:11:27Z`, shard 7 source 0 at `05:11:34Z`, and shard 8 source 0 at `05:11:48Z`.
+The alternate physical source preserved logical candle ingestion throughout each event. Health subsequently retained
+267/267 logical and 267/267 redundant product confirmation across all 24 physical sockets, with zero sequence gaps,
+parse failures, active live repair gaps, current-generation Coinbase rate-limit events, shadow-evaluation failures,
+or health alerts. The restart challenge remained exact and continued bounded recovery independently; the
+single-source events neither manufactured a repair cohort nor consumed Coinbase REST headroom.
+
+An uninterrupted exact-tag 900.031-second Lightsail resource audit then passed all 15 automated gates in the split
+topology: 38.3189% aggregate service CPU, 827,670,528-byte peak service memory, 4,646,145-byte peak stream Redis usage,
+50,055.59 bytes/second WebSocket ingress, 0.071-second maximum API latency, 30/30 successful API probes with a
+30.029-second maximum cadence gap, and zero service restarts, OOM events, or trading-leader loss. This closes the
+remaining Phase 1 production proof for redundant coverage, natural one-source continuity, and resource headroom.
+It does not grant restart-completion, both-source reconnect exercise, quantitative Phase 3, or canary credit.
+
+**v3.39.29 long-run restart-replay finding and v3.39.30 correction (2026-07-26 UTC):** the controlled tagged restart
+at `06:19:51Z` restored and armed an exact 1,964-series challenge for the then-current 291-product cohort. Its initial
+613 exact restart gaps repaired without a live-SLA breach or Coinbase throttle, and another natural single-source
+reconnect preserved full redundant coverage. Later bot/configuration changes correctly reset the evidence window and
+eventually produced a 261-product cohort at `20:20:18Z`; no restart or quantitative credit survives those resets.
+
+The new generation exposed two `KITE-USD` gaps whose exact buckets had already been repaired and then replayed.
+Acceptance correctly prevented the consumed bucket identities from re-entering the restart-exempt cohort, started
+fresh live clocks, and recorded both one- and three-minute SLA breaches. The repair scheduler independently retained
+those identities in the pipeline's restart map, however, so it continued treating them as secondary restart work and
+pruned them from live repair telemetry. This explains the otherwise contradictory snapshot with two active
+acceptance breaches and zero active live-gap telemetry.
+
+The v3.39.30 correction gives the pipeline the same single-use exact-bucket semantics as acceptance. Authoritatively
+repaired restart identities are consumed; replay of the same identity becomes ordinary live work with primary
+priority and telemetry, while a distinct delayed pre-start bucket may still join restart recovery. A new process
+restart clears the consumed set for the new generation, requirement replacement prunes removed series, and neither
+path changes the shared 15-request/minute Coinbase ceiling. Focused pipeline, acceptance, and supervisor coverage
+includes the production replay shape, partial repair, and the distinct delayed-bucket control. The settled set is
+hard-capped at 50,000 exact identities; exhaustion clears restart exemptions and treats all subsequent gaps as live
+until the next process generation rather than evicting an identity that could regain exemption. The final complete
+backend suite passed 9,407 tests with zero failures or warnings, and all 1,070 market-stream tests passed after the
+bounded-capacity follow-up. This implementation evidence does not grant restart, quantitative Phase 3, paper-canary,
+real-canary, or rollback-rehearsal credit; those gates require fresh tagged production evidence.
+
+The same long process also recorded one coalesced per-bot telemetry publication loss at `18:51:46Z` when a Redis
+connection attempt exceeded its bounded one-second publish timeout. The failure remained visible and correctly
+invalidated shadow admission even though subsequent work drained; a fresh tagged generation must prove zero
+publication loss rather than resetting the counter for convenience. A later SAND route timed out once and recovered
+within the scheduler's existing bounded retry policy, so terminal work, durable work, and timeout counters returned
+to zero. No execution route was enabled.
 
 ---
 
