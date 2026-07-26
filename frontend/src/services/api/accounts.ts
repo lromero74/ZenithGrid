@@ -22,7 +22,25 @@ export interface FeeSummary {
   taker_rate?: number
 }
 
+export interface AccountBotSummary {
+  id: number
+  name: string
+  strategy_type: string
+  is_active: boolean
+  product_ids: string[]
+}
+
+export interface AccountBotsResponse {
+  account_id: number
+  account_name: string
+  bot_count: number
+  bots_available?: boolean
+  bots: AccountBotSummary[]
+}
+
 export const accountApi = {
+  getBots: (accountId: number) =>
+    api.get<AccountBotsResponse>(`/accounts/${accountId}/bots`).then((res) => res.data),
   getFeeSummary: (accountId: number) =>
     api.get<FeeSummary>(`/accounts/${accountId}/fee-summary`).then((res) => res.data),
   getBalances: (accountId?: number) => {

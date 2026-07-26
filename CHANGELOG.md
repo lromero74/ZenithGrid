@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.39.25] - 2026-07-25
+
+### Fixed
+- **Portfolio Management settings no longer wait for bot portfolio data.** Settings now render after their account-scoped configuration requests finish while lightweight bot summaries refresh the stablecoin-operation warning independently. Multi-pair bots are recognized, degraded warning queries fail closed, and the spinner clears even if summaries remain pending. The versioned cache is scoped to the authenticated user and exact account set, is cleared on logout, rejects stale async completions, and settings saves no longer extend stale bot-warning data.
+
 ## [v3.39.24] - 2026-07-25
 
 ### Fixed
