@@ -300,7 +300,7 @@ when work is partial or a decision changes.
   - [x] Serialize initial/reconnect subscription handshakes within Coinbase's public message budget
   - [x] Start primary sources before backups so redundant connection lifetimes are staggered
   - [x] Bound the current product universe into twelve smaller reconnect-repair cohorts
-  - [ ] Tagged production proves redundant coverage and one-source EOF continuity within resource limits
+  - [x] Tagged production proves redundant coverage and one-source EOF continuity within resource limits
 - [x] Phase 2 - Canonical 1m candle builder and rollups
   - [x] Trade deduplication, UTC buckets, allowed lateness, closed-candle publication
   - [x] Existing aggregation helper parity for all supported timeframes
@@ -2842,6 +2842,21 @@ frontend-only in application behavior and changes no trader workload. During val
 change independently reset the v3.39.28 generation with `requirements_changed` and canceled its armed restart challenge.
 The tagged deployment may therefore use the canonical backend restart path to arm a fresh exact-cohort challenge without
 discarding any creditable quantitative evidence.
+
+**v3.39.29 redundant-source and resource proof (2026-07-26 UTC):** the tagged split deployment naturally lost and
+reconnected shard 11 source 1 at `05:11:27Z`, shard 7 source 0 at `05:11:34Z`, and shard 8 source 0 at `05:11:48Z`.
+The alternate physical source preserved logical candle ingestion throughout each event. Health subsequently retained
+267/267 logical and 267/267 redundant product confirmation across all 24 physical sockets, with zero sequence gaps,
+parse failures, active live repair gaps, current-generation Coinbase rate-limit events, shadow-evaluation failures,
+or health alerts. The restart challenge remained exact and continued bounded recovery independently; the
+single-source events neither manufactured a repair cohort nor consumed Coinbase REST headroom.
+
+An uninterrupted exact-tag 900.031-second Lightsail resource audit then passed all 15 automated gates in the split
+topology: 38.3189% aggregate service CPU, 827,670,528-byte peak service memory, 4,646,145-byte peak stream Redis usage,
+50,055.59 bytes/second WebSocket ingress, 0.071-second maximum API latency, 30/30 successful API probes with a
+30.029-second maximum cadence gap, and zero service restarts, OOM events, or trading-leader loss. This closes the
+remaining Phase 1 production proof for redundant coverage, natural one-source continuity, and resource headroom.
+It does not grant restart-completion, both-source reconnect exercise, quantitative Phase 3, or canary credit.
 
 ---
 
