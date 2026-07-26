@@ -8,7 +8,7 @@
     {
       "file": "pages/Bots.tsx",
       "route": "/bots",
-      "purpose": "Create, edit, delete, and manage trading bots with strategy configuration"
+      "purpose": "Create, edit, delete, and manage trading bots with strategy configuration. v3.39.26 derives a stable bot-id/quote-currency revision for BotBudgetRebalancer so a saved USD-to-USDC pair change immediately reloads the account's server-authoritative currency groups without adding a duplicate polling loop."
     },
     {
       "file": "pages/Positions.tsx",

@@ -2780,6 +2780,18 @@ History was still warming and restart recovery was incomplete, so this interval 
 reconnect, or canary credit. The next operational step remains passive convergence to zero WARMING/degraded series
 before the bounded restart and reconnect exercises.
 
+**v3.39.25 web-pool isolation finding (2026-07-26 UTC):** the fresh split generation retained exact 291/291 public
+product coverage and stream execution remained disabled, but the two-vCPU host experienced severe steal-time pressure.
+During a Bots-page refresh burst, 11-14 web sessions remained `idle in transaction` while account-scoped handlers
+waited on exchange balance/price I/O; the 17-connection web pool then rejected unrelated bot-rebalancer, portfolio,
+product, position, and WebSocket-auth requests. The planned `v3.39.26` correction loads all bot/position/account inputs
+first and releases each read transaction before external I/O in the bot-budget and portfolio-rebalance status paths.
+It also makes bot quote-currency transitions explicit: the edited bot leaves its prior rebalancer slot and the UI
+reloads the new server-authoritative grouping. Cross-account aggregate fallback remains forbidden, Coinbase request
+pacing and the 15-request repair ceiling are unchanged, and no stream execution/canary flag is enabled. Because the
+same generation already recorded a telemetry publication failure and history/restart recovery remained incomplete,
+this finding grants no Phase 3, restart, reconnect, or canary credit.
+
 ---
 
 ## Rollout and Deployment

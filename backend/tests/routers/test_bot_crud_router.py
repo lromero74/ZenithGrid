@@ -410,6 +410,56 @@ class TestListBots:
         assert len(result) == 0
 
     @pytest.mark.asyncio
+    @patch("app.bot_routers.bot_crud_router.get_coinbase_from_db", new_callable=AsyncMock, return_value=None)
+    async def test_list_bots_position_counts_require_exact_returned_account(
+        self, mock_coinbase, db_session
+    ):
+        """Position batches reject same-user and other-user account decoys."""
+        from app.bot_routers.bot_crud_router import list_bots
+
+        user = _make_user(db_session, email="position_scope@example.com")
+        other_user = _make_user(db_session, email="position_scope_other@example.com")
+        db_session.add_all([user, other_user])
+        await db_session.flush()
+        account = Account(user_id=user.id, name="Selected", type="cex", is_active=True)
+        same_user_other = Account(user_id=user.id, name="Other", type="cex", is_active=True)
+        different_user = Account(user_id=other_user.id, name="Foreign", type="cex", is_active=True)
+        db_session.add_all([account, same_user_other, different_user])
+        await db_session.flush()
+        bot = await _make_bot(db_session, user, name="Selected Bot")
+        bot.account_id = account.id
+        foreign_bot = await _make_bot(db_session, other_user, name="Foreign Bot")
+        foreign_bot.account_id = different_user.id
+        await db_session.flush()
+
+        def _position(bot_id, owner, account_id, product_id):
+            return Position(
+                bot_id=bot_id,
+                user_id=owner.id,
+                account_id=account_id,
+                product_id=product_id,
+                status="closed",
+                initial_quote_balance=1.0,
+                max_quote_allowed=1.0,
+            )
+
+        db_session.add_all([
+            _position(bot.id, user, account.id, "ETH-USD"),
+            _position(bot.id, user, same_user_other.id, "BTC-USD"),
+            _position(foreign_bot.id, other_user, different_user.id, "SOL-USD"),
+        ])
+        await db_session.flush()
+
+        result = await list_bots(
+            account_id=account.id,
+            db=db_session,
+            current_user=user,
+        )
+
+        assert len(result) == 1
+        assert result[0].total_positions_count == 1
+
+    @pytest.mark.asyncio
     async def test_list_bots_paper_only_user_gets_stats(self, db_session):
         """Happy path: paper-only user (no real CEX) gets PnL/win rate stats."""
         from app.bot_routers.bot_crud_router import list_bots
@@ -637,6 +687,140 @@ class TestUpdateBot:
 
         assert result.quote_currency == "USD"
         assert result.strategy_config["quote_currency"] == "USD"
+
+    @pytest.mark.asyncio
+    @patch("app.strategies.StrategyRegistry.get_strategy")
+    async def test_update_bot_quote_change_resets_only_edited_bot_rebalancer_state(
+        self, mock_get_strategy, db_session
+    ):
+        """A group change must not carry a USD allocation into the USDC group."""
+        from app.bot_routers.bot_crud_router import update_bot
+        from app.bot_routers.schemas import BotUpdate
+        from app.services.rebalance import rebalancer_gates
+
+        user = _make_user(db_session, email="quote_group_reset@example.com")
+        db_session.add(user)
+        await db_session.flush()
+        bot = await _make_bot(
+            db_session,
+            user,
+            name="Changing Quote Bot",
+            product_id="ETH-USD",
+            strategy_type="indicator_based",
+            strategy_config={"quote_currency": "USD", "max_concurrent_deals": 10},
+        )
+        untouched = await _make_bot(
+            db_session,
+            user,
+            name="Untouched Bot",
+            product_id="BTC-USD",
+            strategy_type="indicator_based",
+            strategy_config={"quote_currency": "USD", "max_concurrent_deals": 10},
+        )
+        bot.bot_rebalancer_enabled = True
+        bot.bot_rebalancer_target_pct = 30.0
+        untouched.bot_rebalancer_enabled = True
+        untouched.bot_rebalancer_target_pct = 20.0
+        rebalancer_gates.mark_gated(bot.id)
+        rebalancer_gates.mark_overweight(bot.id)
+        rebalancer_gates.mark_gated(untouched.id)
+        await db_session.flush()
+
+        result = await update_bot(
+            bot_id=bot.id,
+            bot_update=BotUpdate(product_ids=["ETH-USDC"]),
+            db=db_session,
+            current_user=user,
+        )
+
+        assert result.quote_currency == "USDC"
+        assert result.bot_rebalancer_enabled is False
+        assert result.bot_rebalancer_target_pct == 0.0
+        assert result.budget_percentage == 5.0
+        assert rebalancer_gates.is_rebalancer_gated(bot.id) is False
+        assert rebalancer_gates.is_rebalancer_bot_overweight(bot.id) is False
+        assert untouched.bot_rebalancer_enabled is True
+        assert untouched.bot_rebalancer_target_pct == 20.0
+        assert rebalancer_gates.is_rebalancer_gated(untouched.id) is True
+        rebalancer_gates.clear_gated(untouched.id)
+
+    @pytest.mark.asyncio
+    @patch("app.strategies.StrategyRegistry.get_strategy")
+    async def test_update_bot_same_quote_preserves_rebalancer_state(
+        self, mock_get_strategy, db_session
+    ):
+        """Changing products inside one quote group preserves its configured slot."""
+        from app.bot_routers.bot_crud_router import update_bot
+        from app.bot_routers.schemas import BotUpdate
+
+        user = _make_user(db_session, email="same_quote_group@example.com")
+        db_session.add(user)
+        await db_session.flush()
+        bot = await _make_bot(
+            db_session,
+            user,
+            name="Same Quote Bot",
+            product_id="ETH-USD",
+            strategy_type="indicator_based",
+            strategy_config={"quote_currency": "USD", "max_concurrent_deals": 10},
+        )
+        bot.bot_rebalancer_enabled = True
+        bot.bot_rebalancer_target_pct = 30.0
+        await db_session.flush()
+
+        result = await update_bot(
+            bot_id=bot.id,
+            bot_update=BotUpdate(product_ids=["BTC-USD"]),
+            db=db_session,
+            current_user=user,
+        )
+
+        assert result.quote_currency == "USD"
+        assert result.bot_rebalancer_enabled is True
+        assert result.bot_rebalancer_target_pct == 30.0
+
+    @pytest.mark.asyncio
+    @patch("app.strategies.StrategyRegistry.get_strategy")
+    async def test_update_bot_quote_change_does_not_clear_gates_when_commit_fails(
+        self, mock_get_strategy, db_session
+    ):
+        """In-memory safety state must not change unless the DB update commits."""
+        from app.bot_routers.bot_crud_router import update_bot
+        from app.bot_routers.schemas import BotUpdate
+        from app.services.rebalance import rebalancer_gates
+
+        user = _make_user(db_session, email="quote_group_commit_failure@example.com")
+        db_session.add(user)
+        await db_session.flush()
+        bot = await _make_bot(
+            db_session,
+            user,
+            name="Failed Quote Change Bot",
+            product_id="ETH-USD",
+            strategy_type="indicator_based",
+            strategy_config={"quote_currency": "USD", "max_concurrent_deals": 10},
+        )
+        bot.bot_rebalancer_enabled = True
+        bot.bot_rebalancer_target_pct = 30.0
+        rebalancer_gates.mark_gated(bot.id)
+        rebalancer_gates.mark_overweight(bot.id)
+        await db_session.flush()
+        db_session.commit = AsyncMock(side_effect=RuntimeError("commit failed"))
+
+        try:
+            with pytest.raises(RuntimeError, match="commit failed"):
+                await update_bot(
+                    bot_id=bot.id,
+                    bot_update=BotUpdate(product_ids=["ETH-USDC"]),
+                    db=db_session,
+                    current_user=user,
+                )
+
+            assert rebalancer_gates.is_rebalancer_gated(bot.id) is True
+            assert rebalancer_gates.is_rebalancer_bot_overweight(bot.id) is True
+        finally:
+            rebalancer_gates.clear_gated(bot.id)
+            rebalancer_gates.clear_overweight(bot.id)
 
     @pytest.mark.asyncio
     @patch("app.strategies.StrategyRegistry.get_strategy")
@@ -1043,11 +1227,44 @@ class TestBuildAccountBudgetAggregates:
              patch("app.bot_routers.bot_crud_router.fetch_aggregate_values",
                    new=AsyncMock(side_effect=_agg)):
             result = await build_account_budget_aggregates(
-                db=None, bots=[bot_a, bot_b], default_aggregates=(9.0, 9.0)
+                db=None, bots=[bot_a, bot_b]
             )
 
         assert result[1] == (1.0, 100000.0)
         assert result[2] == (0.1, 10000.0)
+
+    @pytest.mark.asyncio
+    async def test_releases_db_transaction_before_exchange_balance_calls(self):
+        """Slow exchange I/O must not retain a web-pool connection."""
+        from types import SimpleNamespace
+        from app.bot_routers.bot_crud_router import build_account_budget_aggregates
+
+        events = []
+        db = SimpleNamespace(commit=AsyncMock(side_effect=lambda: events.append("commit")))
+        client = object()
+
+        async def _factory(_db, _account_id):
+            events.append("client")
+            return client
+
+        async def _aggregates(_client):
+            events.append("exchange")
+            return (1.0, 100.0)
+
+        with patch(
+            "app.bot_routers.bot_crud_router.get_exchange_client_for_account",
+            new=AsyncMock(side_effect=_factory),
+        ), patch(
+            "app.bot_routers.bot_crud_router.fetch_aggregate_values",
+            new=AsyncMock(side_effect=_aggregates),
+        ):
+            result = await build_account_budget_aggregates(
+                db=db,
+                bots=[SimpleNamespace(account_id=1)],
+            )
+
+        assert result == {1: (1.0, 100.0)}
+        assert events == ["client", "commit", "exchange"]
 
     @pytest.mark.asyncio
     async def test_marks_account_unavailable_when_client_unavailable(self):
@@ -1065,7 +1282,7 @@ class TestBuildAccountBudgetAggregates:
              patch("app.bot_routers.bot_crud_router.fetch_aggregate_values",
                    new=AsyncMock(return_value=(2.0, 2.0))):
             result = await build_account_budget_aggregates(
-                db=None, bots=[bot_a], default_aggregates=(9.0, 9.0)
+                db=None, bots=[bot_a]
             )
 
         assert result[1] == (None, None)
@@ -1081,7 +1298,7 @@ class TestBuildAccountBudgetAggregates:
              patch("app.bot_routers.bot_crud_router.fetch_aggregate_values",
                    new=AsyncMock()):
             result = await build_account_budget_aggregates(
-                db=None, bots=[bot], default_aggregates=(9.0, 9.0)
+                db=None, bots=[bot]
             )
 
         assert result == {}
