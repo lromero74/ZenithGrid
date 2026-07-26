@@ -1953,6 +1953,7 @@
         "record_parse_failure",
         "record_raw_message",
         "record_reconnect",
+        "record_repair_telemetry",
         "record_rest_budget",
         "record_shadow_evaluation",
         "record_shadow_evaluation_failure",
@@ -2116,10 +2117,21 @@
     ]
   },
   "backend/app/market_stream/repair_coordination.py": {
-    "classes": {},
+    "classes": {
+      "LiveRepairTelemetry": [
+        "__call__",
+        "__init__",
+        "_record_iteration_failure",
+        "_record_result",
+        "record_iteration_failure",
+        "record_result",
+        "retain"
+      ]
+    },
     "functions": [
       "log_repair_result",
       "publish_parity_forever",
+      "rebalance_rest_budget",
       "update_repair_backoff"
     ]
   },
@@ -2370,7 +2382,6 @@
         "_publish_health",
         "_publish_pending_recovery_exercise_completion",
         "_publish_recovery_exercise_result",
-        "_rebalance_rest_budget",
         "_reconcile_pending_product_statuses",
         "_reconcile_product_universe",
         "_reconcile_subscriptions",
