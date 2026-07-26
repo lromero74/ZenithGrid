@@ -1,7 +1,6 @@
 import type {
   AutoBuySettings, RebalanceSettings, DustSweepSettings,
 } from '../../services/api'
-import type { Bot } from '../../types'
 
 export interface CurrencySlider {
   key: 'target_usd_pct' | 'target_btc_pct' | 'target_eth_pct' | 'target_usdc_pct' | 'target_usdt_pct'
@@ -49,10 +48,13 @@ export const MODE_OPTIONS: { value: PortfolioMode; label: string; description: s
 // Cache (survives unmount/remount AND page reloads via sessionStorage)
 
 export interface PortfolioCache {
+  version: 3
+  userId: number
+  accountIds: number[]
   autoBuy: Record<number, AutoBuySettings>
   rebalance: Record<number, RebalanceSettings>
   dust: Record<number, DustSweepSettings>
-  bots: Bot[]
+  stablecoinBotAccountIds: number[]
   timestamp: number
 }
 
@@ -63,7 +65,21 @@ export function loadCache(): PortfolioCache | null {
   try {
     const raw = sessionStorage.getItem(CACHE_KEY)
     if (!raw) return null
-    return JSON.parse(raw) as PortfolioCache
+    const parsed = JSON.parse(raw) as Partial<PortfolioCache>
+    if (
+      parsed.version !== 3
+      || typeof parsed.userId !== 'number'
+      || !Array.isArray(parsed.accountIds)
+      || !Array.isArray(parsed.stablecoinBotAccountIds)
+      || parsed.autoBuy === null
+      || typeof parsed.autoBuy !== 'object'
+      || parsed.rebalance === null
+      || typeof parsed.rebalance !== 'object'
+      || parsed.dust === null
+      || typeof parsed.dust !== 'object'
+      || typeof parsed.timestamp !== 'number'
+    ) return null
+    return parsed as PortfolioCache
   } catch { return null }
 }
 
