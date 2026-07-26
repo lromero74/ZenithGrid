@@ -2315,7 +2315,7 @@
     },
     {
       "file": "market_stream/shadow_state.py",
-      "purpose": "Phase 4 bounded account-scoped Redis route state using one hash plus expiry index per account. Token-fenced Lua claim/commit/release uses Redis time, enforces monotonic aligned watermarks, and atomically retains bounded prior indicators plus the latest 48-hour result with canonical comparison fingerprints. load_committed_result validates exact route, watermark, TTL, payload, and scope so post-commit observer failures replay across process restart without rerunning strategy. Crossing state has long-timeframe retention; malformed or foreign scope fails closed."
+      "purpose": "Phase 4 bounded account-scoped Redis route state using one hash plus expiry index per account. Token-fenced Lua claim/commit/release uses Redis time, enforces monotonic aligned watermarks, and atomically retains bounded prior indicators plus the latest 48-hour result with canonical comparison fingerprints. Claim pruning reads at most 1,000 expired route fields and deletes that bounded batch with one variadic hash operation plus one variadic expiry-index operation inside the same account-scoped script, avoiding per-route Redis loops during minute-close bursts. load_committed_result validates exact route, watermark, TTL, payload, and scope so post-commit observer failures replay across process restart without rerunning strategy. Crossing state has long-timeframe retention; malformed or foreign scope fails closed."
     },
     {
       "file": "market_stream/source_subscriptions.py",
