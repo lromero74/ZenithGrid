@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.39.28] - 2026-07-25
+
+### Added
+- **Live candle-gap repair outcomes are now visible in stream health.** Bounded tenant-free telemetry separates completed repairs, still-degraded confirmations, deferrals, errors, iteration failures, and contained telemetry failures, with exact gap windows for up to 100 active live series. This adds no Coinbase requests and cannot change repair backoff, bot coverage, strategy evaluation, or execution ownership.
+
 ## [v3.39.27] - 2026-07-25
 
 ### Fixed
