@@ -3494,6 +3494,22 @@ and the shared physical ceiling while reusing one immutable TLS context. Local w
 0.00194 seconds. The failed v3.39.43 resource window grants no acceptance credit; a fresh tagged generation must
 repeat the complete resource and Phase 3 evidence.
 
+**v3.39.44 deployed resource proof (2026-07-27 18:06 UTC):** the canonical exact-tag deployment completed after a
+PostgreSQL backup and no-op migration pass. Both split roles and the immutable frontend report `v3.39.44`, web and
+trader have zero systemd restarts, the combined service remains inactive and disabled, the leader lease renews, and
+stream execution remains disabled. All 473 intended products have primary and redundant confirmation across 12
+shards under the unchanged 15-request/minute physical repair ceiling.
+
+The uninterrupted 900.031-second saturated-repair audit passed all 15 checks: 28.028274% aggregate service CPU,
+486,178,816-byte peak service memory, 5,448,518-byte peak stream Redis usage, 67,990.154594 bytes/second WebSocket
+ingress, 30/30 healthy paired API probes, 0.320162-second maximum paired API latency, and zero restarts, leader-loss
+events, or OOM events. A separate 120-sample five-second trace across ten minute boundaries returned HTTP 200 for
+both roles throughout; trader latency peaked at 0.638603 seconds, compared with 3.283607 seconds in the pre-fix
+trace. At the post-audit checkpoint, the fresh generation had completed 8,819 shadow evaluations with zero
+evaluation, timeout, overflow, terminal-acknowledgement, checkpoint, dedupe-capacity, sequence, parse, throttle, or
+health-alert failures. History remained fail closed at 2,391 warming and 586 degraded series, so recovery, parity,
+decision-volume, and canary gates remain open.
+
 ---
 
 ## Rollout and Deployment
