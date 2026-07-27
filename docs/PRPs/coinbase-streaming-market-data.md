@@ -3166,6 +3166,22 @@ no-throttle, decision-generation, context-identity, and repair-SLA gates, but co
 was pending, and evidence/parity/reconnect/resource gates were not complete. This baseline grants no restart,
 reconnect, resource, quantitative Phase 3, or canary credit.
 
+The uninterrupted exact-tag 900.030-second resource audit then passed all 15 automated gates: aggregate service CPU
+was 35.392501%, peak service memory was 524,242,944 bytes, peak stream Redis usage was 4,640,976 bytes, and WebSocket
+ingress averaged 53,571.705 bytes/second. All 30 API probes succeeded with 75.571 ms maximum latency and 30.029-second
+maximum cadence; topology, service counters, and wall clock remained stable with zero restart, OOM, or trading-leader
+loss. At 1,362.662 seconds, the same process had completed 12,239 shadow evaluations, reached a peak scheduler depth
+of 822/5,000, and drained all work queues with zero shadow failure/timeout, telemetry retry/loss, terminal or observer
+failure, repair-SLA breach, health alert, or current-generation Coinbase rate-limit event. The authoritative checker
+therefore passes `resource_budget_reviewed`.
+
+This does not waive later gates. The history cohort still contained 1,631 WARMING series, restart recovery remained
+pending despite zero remaining restart gaps, only 147/266 eligible one-minute products had samples, and the
+quantitative parity, decision-volume, and reconnect exercises had not started. The trader also emitted one
+non-checked-in SQLAlchemy connection warning at `05:40:40Z`; it was not accompanied by stream queue, Redis, or
+resource failure, but remains a separate lifecycle defect to trace. Resource credit is granted to v3.39.35; restart,
+reconnect, quantitative Phase 3, and canary credit remain open.
+
 ---
 
 ## Rollout and Deployment
