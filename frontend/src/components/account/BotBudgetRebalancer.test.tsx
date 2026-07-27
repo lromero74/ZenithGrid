@@ -142,6 +142,38 @@ describe('BotBudgetRebalancer quote revisions', () => {
     expect(screen.queryByText('USD Bots')).not.toBeInTheDocument()
   })
 
+  test('keeps the current load pending when an older account request rejects', async () => {
+    let rejectPreviousAccount: (reason?: unknown) => void = () => undefined
+    let resolveCurrentAccount: (value: ReturnType<typeof group>) => void = () => undefined
+    mockGetRebalancerState
+      .mockImplementationOnce(() => new Promise((_resolve, reject) => {
+        rejectPreviousAccount = reject
+      }))
+      .mockImplementationOnce(() => new Promise((resolve) => {
+        resolveCurrentAccount = resolve
+      }))
+
+    const { rerender } = render(
+      <BotBudgetRebalancer accountId={1} botsRevision="39:USD" />
+    )
+    await waitFor(() => expect(mockGetRebalancerState).toHaveBeenCalledWith(1))
+
+    rerender(<BotBudgetRebalancer accountId={2} botsRevision="81:USDC" />)
+    await waitFor(() => expect(mockGetRebalancerState).toHaveBeenCalledWith(2))
+
+    await act(async () => {
+      rejectPreviousAccount(new Error('old account failed'))
+    })
+
+    expect(screen.getByText('Loading Bot Budget Rebalancer…')).toBeInTheDocument()
+    expect(screen.queryByText('Failed to load rebalancer state.')).not.toBeInTheDocument()
+
+    await act(async () => {
+      resolveCurrentAccount(group('USDC'))
+    })
+    expect(await screen.findByText('USDC Bots')).toBeInTheDocument()
+  })
+
   test('ignores a save that completes after switching accounts', async () => {
     let resolvePreviousSave: (value: ReturnType<typeof group>) => void = () => undefined
     mockGetRebalancerState
@@ -210,5 +242,50 @@ describe('BotBudgetRebalancer quote revisions', () => {
     }))
     expect(screen.getByText('USDC Bots')).toBeInTheDocument()
     expect(screen.queryByText('USD Bots')).not.toBeInTheDocument()
+  })
+
+  test('stale rejected save cannot clear a current save or show an error', async () => {
+    let rejectUsdSave: (reason?: unknown) => void = () => undefined
+    let resolveUsdcSave: (value: ReturnType<typeof group>) => void = () => undefined
+    mockGetRebalancerState
+      .mockResolvedValueOnce(group('USD', 39, 'USD Bot'))
+      .mockResolvedValueOnce(group('USDC', 39, 'USDC Bot'))
+      .mockResolvedValueOnce(group('USDC', 39, 'USDC Bot'))
+    mockSaveRebalancerGroup
+      .mockImplementationOnce(() => new Promise((_resolve, reject) => {
+        rejectUsdSave = reject
+      }))
+      .mockImplementationOnce(() => new Promise((resolve) => {
+        resolveUsdcSave = resolve
+      }))
+
+    const { rerender } = render(
+      <BotBudgetRebalancer accountId={1} botsRevision="39:USD:BTC-USD" />
+    )
+    fireEvent.click(await screen.findByText('USD Bots'))
+    fireEvent.click(await screen.findByRole('button', { name: 'Save USD Group' }))
+    await waitFor(() => expect(mockSaveRebalancerGroup).toHaveBeenCalledTimes(1))
+
+    rerender(
+      <BotBudgetRebalancer accountId={1} botsRevision="39:USDC:BTC-USDC" />
+    )
+    fireEvent.click(await screen.findByText('USDC Bots'))
+    fireEvent.click(await screen.findByRole('button', { name: 'Save USDC Group' }))
+    await waitFor(() => expect(mockSaveRebalancerGroup).toHaveBeenCalledTimes(2))
+
+    await act(async () => {
+      rejectUsdSave(new Error('old USD save failed'))
+    })
+
+    expect(screen.getByRole('button', { name: 'Saving…' })).toBeDisabled()
+    expect(mockAddToast).not.toHaveBeenCalledWith(expect.objectContaining({
+      title: 'Save Failed',
+    }))
+    expect(mockGetRebalancerState).toHaveBeenCalledTimes(2)
+
+    await act(async () => {
+      resolveUsdcSave([])
+    })
+    await waitFor(() => expect(mockGetRebalancerState).toHaveBeenCalledTimes(3))
   })
 })
