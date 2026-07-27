@@ -181,6 +181,19 @@ class TestSchedulerSetup:
             f"trading_pair_monitor next_run_time {nrt} not in expected range"
         )
 
+    def test_delist_risk_job_bootstraps_missing_durable_cadence(self):
+        """The first release with durable cadence must not reclassify after restart."""
+        from app.monitor.scheduler import register_jobs
+
+        sched = AsyncIOScheduler()
+        register_jobs(utcnow(), scheduler=sched)
+
+        job = sched.get_job("delist_risk_classifier")
+        assert job is not None
+        assert job.kwargs == {"initialize_missing_cadence": True}
+        assert isinstance(job.trigger, IntervalTrigger)
+        assert job.trigger.interval == timedelta(hours=1)
+
 
 class TestErrorListener:
     """Tests for the error listener behavior."""
