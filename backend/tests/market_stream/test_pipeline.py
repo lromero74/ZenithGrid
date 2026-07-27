@@ -512,7 +512,7 @@ async def test_checkpoint_writes_use_one_store_batch_for_same_close_pass():
 
 
 @pytest.mark.asyncio
-async def test_checkpoint_batches_are_serialized_across_concurrent_close_passes():
+async def test_checkpoint_batches_use_bounded_concurrency_across_close_passes():
     active = 0
     peak = 0
 
@@ -528,16 +528,14 @@ async def test_checkpoint_batches_are_serialized_across_concurrent_close_passes(
     checkpoints.save_checkpoints.side_effect = save
     pipeline = StreamCandlePipeline(redis=AsyncMock(), checkpoint_store=checkpoints)
 
-    await asyncio.gather(
-        pipeline._save_checkpoints((_checkpoint(),)),
-        pipeline._save_checkpoints((_checkpoint("ETH-USD"),)),
-    )
+    batches = tuple((_checkpoint(f"ASSET-{index}-USD"),) for index in range(8))
+    await asyncio.gather(*(pipeline._save_checkpoints(batch) for batch in batches))
 
-    assert peak == 1
+    assert peak == 4
 
 
 @pytest.mark.asyncio
-async def test_checkpoint_lock_waiters_share_one_deadline_without_failure_convoy():
+async def test_checkpoint_slot_waiters_share_one_deadline_without_failure_convoy():
     calls = 0
 
     async def timeout(candles, *, timeout_seconds):
@@ -553,21 +551,21 @@ async def test_checkpoint_lock_waiters_share_one_deadline_without_failure_convoy
         checkpoint_store=checkpoints,
         checkpoint_timeout_seconds=0.05,
     )
-    batches = tuple((_checkpoint(f"ASSET-{index}-USD"),) for index in range(4))
+    batches = tuple((_checkpoint(f"ASSET-{index}-USD"),) for index in range(8))
     started_at = asyncio.get_running_loop().time()
 
     await asyncio.gather(*(pipeline._save_checkpoints(batch) for batch in batches))
 
     elapsed = asyncio.get_running_loop().time() - started_at
     assert elapsed < 0.12
-    assert calls == 1
-    assert pipeline.checkpoint_failures == 4
+    assert calls == 4
+    assert pipeline.checkpoint_failures == 8
 
     checkpoints.save_checkpoints.side_effect = None
     await pipeline._save_checkpoints((_checkpoint("RECOVERED-USD"),))
 
-    assert checkpoints.save_checkpoints.await_count == 2
-    assert pipeline.checkpoint_failures == 4
+    assert checkpoints.save_checkpoints.await_count == 5
+    assert pipeline.checkpoint_failures == 8
 
 
 @pytest.mark.asyncio
