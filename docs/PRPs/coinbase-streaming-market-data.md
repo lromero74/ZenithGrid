@@ -3310,6 +3310,12 @@ usage, 49,909.865521 bytes/second WebSocket ingress, 1.801658-second maximum API
 with 30.044534-second maximum cadence, and zero service restarts, OOM events, or trading-leader loss. This grants the
 fresh generation's resource-budget proof.
 
+Immediately after the resource window, two more independent close bursts exercised the same recovery: 26 candles at
+`10:37:03Z` and 98 at `10:38:03Z`. By `10:38:45Z`, all four retained waves had drained, checkpoint retries were
+exactly four, pending and terminal failures remained zero, and 8,947 shadow evaluations had completed without
+failure, timeout, overflow, capture loss, or bot-telemetry loss. Repeated stalls therefore remain bounded and do not
+form an endless replay queue.
+
 The authoritative Phase 3 checker with explicit resource review remains correctly fail-closed. It passes fresh
 schema/health/heartbeat/candle progress, all shards connected, full redundant subscription coverage, checkpoint
 delivery, dedupe capacity, gap recovery, zero repair-SLA breach, zero throttling, available/failure-free shadow
