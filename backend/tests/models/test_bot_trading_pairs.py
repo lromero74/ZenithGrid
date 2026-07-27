@@ -27,6 +27,34 @@ def test_get_trading_pairs_prefers_junction_products_when_present():
     assert bot.get_quote_currency() == "USD"
 
 
+def test_get_trading_pairs_excludes_stale_cross_quote_junction_products():
+    bot = Bot(
+        name="Converted USDC bot",
+        product_id="BTC-USDC",
+        product_ids=["BTC-USDC", "ETH-USDC"],
+    )
+    bot.products = [
+        BotProduct(product_id="BTC-USD"),
+        BotProduct(product_id="BTC-USDC"),
+        BotProduct(product_id="ETH-USDC"),
+    ]
+
+    assert bot.get_trading_pairs() == ["BTC-USDC", "ETH-USDC"]
+    assert bot.get_quote_currency() == "USDC"
+
+
+def test_get_trading_pairs_uses_legacy_product_id_to_reject_stale_junction_quote():
+    bot = Bot(
+        name="Converted legacy USDC bot",
+        product_id="BTC-USDC",
+        product_ids=[],
+    )
+    bot.products = [BotProduct(product_id="BTC-USD")]
+
+    assert bot.get_trading_pairs() == ["BTC-USDC"]
+    assert bot.get_quote_currency() == "USDC"
+
+
 def test_get_trading_pairs_empty_when_unconfigured():
     """Never invent ETH-BTC when pairs were wiped (e.g. full delist)."""
     bot = Bot(
