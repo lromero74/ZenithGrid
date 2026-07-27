@@ -1760,11 +1760,20 @@
     "functions": []
   },
   "backend/app/market_stream/connection.py": {
-    "classes": {},
+    "classes": {
+      "ProductSubscriptionPlan": [
+        "expand_message",
+        "logical_products_for",
+        "transport_products"
+      ]
+    },
     "functions": [
+      "assign_logical_products_to_shards",
+      "build_product_subscription_plan",
       "build_subscription_messages",
       "eligible_product_ids",
       "send_subscription_messages",
+      "shard_logical_products",
       "shard_products"
     ]
   },
@@ -1965,6 +1974,7 @@
         "_record_sequence",
         "_refresh_shard_state",
         "_source_state",
+        "confirmed_products",
         "products_without_confirmation",
         "publish",
         "record_candle_builder",
@@ -1981,9 +1991,11 @@
         "record_shadow_evaluation",
         "record_shadow_evaluation_failure",
         "record_subscription_added",
+        "record_subscription_confirmed",
         "record_subscription_removed",
         "record_subscription_requested",
         "register_products",
+        "requested_products",
         "retain_products",
         "snapshot"
       ]
@@ -2127,6 +2139,19 @@
         "restore",
         "set_close_source_active",
         "snapshot_as_of"
+      ]
+    },
+    "functions": []
+  },
+  "backend/app/market_stream/product_universe.py": {
+    "classes": {
+      "ProductUniverseCoordinatorMixin": [
+        "_apply_product_statuses",
+        "_reconcile_pending_product_statuses",
+        "_reconcile_product_universe",
+        "queue_product_statuses",
+        "reconcile_product_statuses",
+        "refresh_product_universe"
       ]
     },
     "functions": []
@@ -2402,15 +2427,13 @@
     "classes": {
       "CoinbaseStreamSupervisor": [
         "__init__",
-        "_apply_product_statuses",
+        "_ensure_product_plan",
         "_handle_recovery_exercise_message",
         "_listen_for_subscription_invalidations",
         "_observe_task",
         "_publish_health",
         "_publish_pending_recovery_exercise_completion",
         "_publish_recovery_exercise_result",
-        "_reconcile_pending_product_statuses",
-        "_reconcile_product_universe",
         "_reconcile_subscriptions",
         "_record_recovered_reconnects",
         "_recovery_exercise_rejection_reason",
@@ -2423,10 +2446,7 @@
         "_run_subscription_invalidation_listener",
         "_stop_execution_components",
         "_subscribe_missing_products",
-        "queue_product_statuses",
-        "reconcile_product_statuses",
         "reconcile_subscriptions",
-        "refresh_product_universe",
         "request_subscription_reconciliation",
         "start",
         "stop"
