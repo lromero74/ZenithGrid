@@ -3012,6 +3012,12 @@ bot-telemetry retry, bot-telemetry loss, or checkpoint-batch failure. There were
 rate-limit events, cooldown, reconnects, sequence gaps, parse failures, or active live gaps. The only alert remained
 the pre-existing 4,251/5,000 route-capacity warning.
 
+That alert is the intended 80% early warning, not a Phase 3 or paper-canary admission gate. The current cohort retains
+749 fail-closed route slots, while the tagged process's scheduler peak was 866/5,000 (17.32%), durable shadow memory
+was under 1 KiB at inspection, and comparison usage was below 6%. The 5,000-route cap remains unchanged: increasing a
+structural memory/CPU bound without a higher-route load proof would trade a visible warning for unmeasured risk rather
+than create real capacity.
+
 The fresh schema-v4 `restart_restored` challenge is exact but incomplete. At 283.93 seconds, readiness observation
 was active with 571 exact restart gaps, 1,449 warming series, zero active or cumulative repair-SLA breaches, and no
 current-generation throttle gate failure. Quantitative evidence and parity had not started. The bounded reconnect
