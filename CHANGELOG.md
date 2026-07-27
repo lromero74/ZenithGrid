@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.39.32] - 2026-07-26
+
+### Fixed
+- **Large stream-repair checkpoint passes no longer block every shard's minute-close checkpoints.** Checkpoint batches now use four bounded Redis write slots instead of one global lock, while every close pass retains the same one-second queue-and-write deadline. This prevents recurring best-effort checkpoint drops without returning to the old 20-per-candle Redis fan-out or changing market coverage and execution ownership.
+
 ## [v3.39.31] - 2026-07-26
 
 ### Fixed

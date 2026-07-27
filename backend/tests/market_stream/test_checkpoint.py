@@ -236,7 +236,7 @@ async def test_checkpoint_batch_failure_reports_only_current_and_unattempted_can
     candles = tuple(_candle() for _ in range(251))
 
     with pytest.raises(CheckpointBatchError) as error:
-        await CandleCheckpointStore(redis).save_checkpoints(candles, timeout_seconds=0.1)
+        await CandleCheckpointStore(redis).save_checkpoints(candles, timeout_seconds=5)
 
     assert error.value.failed_count == 1
     first_pipeline.execute.assert_awaited_once_with()

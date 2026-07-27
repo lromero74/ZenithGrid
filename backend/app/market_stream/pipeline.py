@@ -27,6 +27,7 @@ logger = logging.getLogger(__name__)
 MAX_SHADOW_SNAPSHOT_CANDLES = 2_000
 MAX_STREAM_CANDLE_SERIES = 5_000
 MAX_SETTLED_RESTART_GAP_BUCKETS = 50_000
+MAX_CONCURRENT_CHECKPOINT_BATCHES = 4
 
 
 class SnapshotCapacityError(RuntimeError):
@@ -55,7 +56,7 @@ class StreamCandlePipeline:
         self.repair_event_count = 0
         self._mutation_lock = asyncio.Lock()
         self._restore_semaphore = asyncio.Semaphore(restore_concurrency)
-        self._checkpoint_write_lock = asyncio.Lock()
+        self._checkpoint_write_semaphore = asyncio.Semaphore(MAX_CONCURRENT_CHECKPOINT_BATCHES)
         self._quarantined_buckets: set[tuple[str, int]] = set()
         self._restart_quarantined_buckets: set[tuple[str, int]] = set()
         self._restart_gap_buckets: dict[tuple[str, str], set[int]] = {}
@@ -773,13 +774,13 @@ class StreamCandlePipeline:
         deadline = loop.time() + self.checkpoint_timeout_seconds
         try:
             await asyncio.wait_for(
-                self._checkpoint_write_lock.acquire(),
+                self._checkpoint_write_semaphore.acquire(),
                 timeout=self.checkpoint_timeout_seconds,
             )
         except TimeoutError:
             self.checkpoint_failures += len(batch)
             logger.warning(
-                "Streaming candle checkpoint batch dropped %d candles while waiting for the write lock",
+                "Streaming candle checkpoint batch dropped %d candles while waiting for a write slot",
                 len(batch),
             )
             return
@@ -808,4 +809,4 @@ class StreamCandlePipeline:
                 self.checkpoint_failures += len(batch)
                 logger.warning("Streaming candle checkpoint batch write failed for %d candles: %s", len(batch), exc)
         finally:
-            self._checkpoint_write_lock.release()
+            self._checkpoint_write_semaphore.release()
