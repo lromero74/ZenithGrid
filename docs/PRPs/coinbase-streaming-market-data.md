@@ -2913,6 +2913,21 @@ watchdog events appeared in the legacy REST monitor logs; these are handled by i
 are not stream-scheduler failures or evidence for stream admission. Because 1,263 series remained WARMING and restart
 recovery was still pending, the controlled both-source reconnect exercise remained correctly blocked.
 
+The exact-tag busy-window resource audit then rejected the generation. Fourteen of 15 resource checks passed over
+900.039 seconds: aggregate service CPU was 71.85386%, peak service memory 881,537,024 bytes, peak stream Redis usage
+4,655,195 bytes, WebSocket ingress 67,477.29 bytes/second, and there were zero service restarts, OOM events, leader
+losses, API failures, or probe-cadence gaps. One API health probe took 4.5706 seconds and exceeded the two-second gate.
+
+More importantly, the `00:01Z` minute-close burst produced four terminal shadow-evaluation timeouts, 13 bot-telemetry
+publication failures, and dozens of bounded candle-checkpoint write failures. The failures shared the local Redis
+connection/read path while the server had no rejected connections and slowlog command durations remained below about
+54 milliseconds. This is consistent with excessive concurrent client operations during close fan-out, not Coinbase
+traffic or one long Redis command. Full dual-source coverage, the 15-request/minute Coinbase ceiling, zero
+current-process rate-limit events, and zero live gaps remained intact, but the failure latch and API-latency breach
+invalidate the generation. Do not restart merely to clear the counters; first replace per-candle checkpoint fan-out
+with bounded bulk persistence, verify shadow/telemetry priority under the close burst, and collect a fresh tagged
+resource and restart generation.
+
 ---
 
 ## Rollout and Deployment
