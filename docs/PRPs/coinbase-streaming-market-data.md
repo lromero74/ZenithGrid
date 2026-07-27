@@ -3510,6 +3510,24 @@ evaluation, timeout, overflow, terminal-acknowledgement, checkpoint, dedupe-capa
 health-alert failures. History remained fail closed at 2,391 warming and 586 degraded series, so recovery, parity,
 decision-volume, and canary gates remain open.
 
+**v3.39.44 in-flight generation finding (2026-07-27 18:55 UTC):** a live subscription-index replacement occurred
+while old-generation evaluation work remained in flight. The coordinator's first fingerprint optimization had
+atomically discarded the old index cache, so terminal acknowledgement reconstructed old work with the replacement
+fingerprint. The exact-account journal correctly rejected the mismatch rather than deleting a different generation's
+record. By the diagnostic snapshot, 637 terminal acknowledgements had failed, 2,806 capture routes had been counted
+failed, and 444 durable records remained pending; stream execution stayed disabled and REST remained the sole entry
+owner. A coincident natural source reconnect reset quantitative evidence. This invalidates the complete `v3.39.44`
+generation for Phase 3 even though its earlier resource-only performance window passed.
+
+v3.39.45 stores the precomputed fingerprint on each frozen `BotStreamSubscription` object rather than in a
+replace-on-generation coordinator map. An old `ShadowEvaluationWork` therefore retains the exact old subscription
+and fingerprint through terminal acknowledgement, while replacement work receives a distinct frozen object. The
+fingerprint payload still includes `account_id`, `bot_id`, and `category_user_id`; there is no shared global cache or
+unbounded old-generation map. A deterministic regression blocks an old handler, replaces the same bot's index,
+releases the handler, and proves the original journal entry clears with zero terminal or scheduler failures. A
+different-account regression proves JSON/SHA serialization occurs once per exact subscription object and produces
+different fingerprints. A fresh tagged generation must repeat resource, recovery, and complete Phase 3 evidence.
+
 ---
 
 ## Rollout and Deployment
