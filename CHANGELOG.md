@@ -5,6 +5,11 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.39.39] - 2026-07-27
+
+### Fixed
+- **Transient Redis stalls at minute close no longer discard streaming candle restart checkpoints.** The coalescing checkpoint writer now retains the newest pending candle per public product and timeframe and retries it outside the candle-publication path until Redis recovers. Graceful shutdown remains bounded and counts only checkpoints that truly cannot be drained, while stream health and Phase 3 admission expose pending, retry, and terminal-failure state. This adds no Coinbase requests and does not change pair coverage, strategy conditions, account scope, or execution ownership.
+
 ## [v3.39.38] - 2026-07-27
 
 ### Fixed

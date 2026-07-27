@@ -503,12 +503,16 @@ def test_candle_builder_dedup_capacity_telemetry_is_published_and_validated():
         "closed_dedup_trade_ids": 100,
         "max_closed_dedup_trade_ids": 250_000,
         "closed_dedup_capacity_evictions": 1,
+        "checkpoint_pending": 2,
+        "checkpoint_retries": 3,
+        "checkpoint_failures": 1,
     }
 
     tracker.record_candle_builder(telemetry)
 
     assert tracker.snapshot(now=BASE_TIME)["candle_builder"] == telemetry
     assert "stream_dedup_capacity_exhausted" in tracker.snapshot(now=BASE_TIME)["alerts"]
+    assert "stream_checkpoint_failures" in tracker.snapshot(now=BASE_TIME)["alerts"]
     with pytest.raises(ValueError, match="candle builder"):
         tracker.record_candle_builder({**telemetry, "closed_dedup_trade_ids": -1})
     with pytest.raises(ValueError, match="candle builder"):

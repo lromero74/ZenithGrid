@@ -437,7 +437,7 @@ async def test_supervisor_restores_and_forwards_messages_to_single_candle_pipeli
     await supervisor.stop()
 
     pipeline.restore.assert_awaited_once()
-    pipeline.flush_checkpoints.assert_awaited_once()
+    pipeline.stop_checkpoint_writer.assert_awaited_once()
     assert pipeline.restore.await_args.args == (("BTC-USD",),)
     pipeline.begin_observation.assert_awaited_once_with(
         ("BTC-USD",), observed_at=ANY, planned_restart=True,
@@ -726,6 +726,7 @@ async def test_health_loop_publishes_causal_late_after_close_telemetry():
     builder.late_published_source_timely_count = 4
     builder.late_published_source_late_count = 1
     builder.late_deadline_count = 1
+    supervisor.candle_pipeline.checkpoint_retries = 2
 
     with pytest.raises(asyncio.CancelledError):
         await supervisor._publish_health()
@@ -735,6 +736,9 @@ async def test_health_loop_publishes_causal_late_after_close_telemetry():
     assert payload["candle_builder"]["late_published_source_timely"] == 4
     assert payload["candle_builder"]["late_published_source_late"] == 1
     assert payload["candle_builder"]["late_deadline"] == 1
+    assert payload["candle_builder"]["checkpoint_pending"] == 0
+    assert payload["candle_builder"]["checkpoint_retries"] == 2
+    assert payload["candle_builder"]["checkpoint_failures"] == 0
 
 
 @pytest.mark.asyncio
@@ -4111,3 +4115,65 @@ async def test_stop_preserves_shared_checkpoint_writer_after_repair_cancellation
     assert persisted[key] == live
     assert pipeline._checkpoint_flush_task is None
     assert pipeline.checkpoint_failures == 0
+
+
+@pytest.mark.asyncio
+async def test_stop_publishes_pending_and_terminal_checkpoint_delivery_state():
+    checkpoints = AsyncMock()
+    checkpoints.save_checkpoints.side_effect = ConnectionError("redis unavailable")
+    redis = AsyncMock()
+    pipeline = StreamCandlePipeline(
+        redis=redis,
+        checkpoint_store=checkpoints,
+        checkpoint_timeout_seconds=0.01,
+        checkpoint_retry_delay_seconds=0.005,
+        checkpoint_shutdown_timeout_seconds=0.03,
+    )
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True),
+        redis=redis,
+        candle_pipeline=pipeline,
+    )
+    pipeline._queue_checkpoints((ClosedCandle(
+        product_id="BTC-USD",
+        timeframe="ONE_MINUTE",
+        start=60,
+        open=Decimal("100"),
+        high=Decimal("101"),
+        low=Decimal("99"),
+        close=Decimal("100"),
+        volume=Decimal("1"),
+        trade_count=1,
+    ),))
+    await asyncio.sleep(0)
+
+    await supervisor.stop()
+
+    payloads = [json.loads(call.args[1]) for call in redis.set.await_args_list]
+    assert any(payload["candle_builder"]["checkpoint_pending"] == 1 for payload in payloads)
+    assert payloads[-1]["candle_builder"]["checkpoint_pending"] == 0
+    assert payloads[-1]["candle_builder"]["checkpoint_failures"] == 1
+    assert "stream_checkpoint_failures" in payloads[-1]["alerts"]
+
+
+@pytest.mark.asyncio
+async def test_stop_bounds_unavailable_checkpoint_health_publication(monkeypatch):
+    async def never_returns(*_args, **_kwargs):
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(
+        "app.market_stream.supervisor.SHUTDOWN_HEALTH_TIMEOUT_SECONDS",
+        0.01,
+    )
+    redis = AsyncMock()
+    redis.set.side_effect = never_returns
+    pipeline = StreamCandlePipeline(redis=redis)
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True),
+        redis=redis,
+        candle_pipeline=pipeline,
+    )
+
+    await asyncio.wait_for(supervisor.stop(), timeout=0.1)
+
+    assert redis.set.await_count == 2

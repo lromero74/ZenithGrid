@@ -310,6 +310,7 @@ when work is partial or a decision changes.
   - [x] Supervisor checkpoint restore and runtime candle/checkpoint publication wiring
   - [x] Bound minute-close checkpoint persistence into non-transactional Redis pipeline batches
   - [x] Coalesce live-close checkpoint bursts off the candle-evaluation critical path
+  - [x] Retain coalesced checkpoint waves across transient Redis failures and gate terminal loss
   - [x] Maximum shared-lookback reconciliation and supervisor startup REST repair
   - [x] One-hour/count-bounded closed-bucket trade-ID retention suppresses delayed alternate-source replay
   - [x] Publish dedupe occupancy/evictions and fail acceptance/recovery preflight on any capacity eviction
@@ -3247,6 +3248,45 @@ markets, generation-pinned remap handling, and fail-closed missing alias targets
 validation, diff checks, and independent architecture/regression/test audits are clean. A fresh tagged production
 generation is required because prior
 v3.39.37 evidence omitted the active USDC bot cohort and therefore grants no Phase 3 acceptance credit.
+
+**v3.39.38 tagged production resource proof and checkpoint-retention finding (2026-07-27 UTC):** the canonical
+Lightsail backend deployment started split web/trader roles at `09:39:25Z`. The current bot cohort expanded to 449
+logical products, including 172 USDC products, with 100% primary and redundant confirmation across 24 physical source
+sockets. Transport health retained zero reconnects, sequence gaps, parse failures, and Coinbase rate-limit events
+under the unchanged shared 15-request/minute REST ceiling.
+
+An uninterrupted exact-tag resource audit from `09:41:43Z` through `09:56:43Z` passed all 15 gates over 900.031
+seconds: 53.872223% aggregate service CPU, 527,036,416-byte peak service memory, 5,032,414-byte peak stream Redis
+usage, 49,649.420471 bytes/second WebSocket ingress, 1.057018-second maximum API latency, 30/30 healthy API probes
+with 30.045806-second maximum cadence, and zero service restarts, OOM events, or trading-leader loss. This grants
+resource-budget proof only.
+
+The same generation exposed a distinct durability defect. Redis checkpoint pipelines exhausted their one-second
+attempt for 85 candles at `09:45:07Z`, 84 at `09:55:03Z`, four at `09:56:03Z`, and another 130 at `09:57:03Z`.
+Closed candles remained available in process, but the coalescing writer cleared each failed wave before writing and
+did not retry it. The missing restart checkpoints would force avoidable REST repair after a process restart, so
+v3.39.38 grants no restart, reconnect, quantitative Phase 3, or canary credit despite the independent resource pass.
+
+**v3.39.39 planned checkpoint-retention correction (2026-07-27 UTC):** the single coalescing checkpoint writer now
+retains every failed write wave and retries it after the existing bounded attempt. A newer candle for the same public
+product/timeframe supersedes an older retained retry, keeping memory bounded by configured series cardinality and
+preserving latest-writer order. Candle publication and repair/backfill progress never wait for the retry delay, so a
+persistent Redis failure cannot hang startup restoration or monopolize the repair loop. Graceful shutdown gets a
+bounded ten-second drain; only unique latest checkpoints still unpersisted at that deadline become terminal failures.
+
+Health publishes retained checkpoint count, retry attempts, and terminal failures. Phase 3 acceptance fails closed
+while retained work is nonzero or any terminal loss exists, while recovered transient retries remain admissible.
+Shutdown publishes retained state before draining and recovered or terminal state afterward so loss cannot disappear
+between health-loop cancellation and the next generation. Both shutdown health writes are best-effort and bounded to
+two seconds so the Redis failure being reported cannot itself defeat bounded checkpoint drain or execution teardown.
+Targeted coverage proves transient recovery, partial-batch identity, newer-wave coalescing, bounded persistent-failure
+shutdown, health validation/alerts, supervisor publication/shutdown, and fail-closed acceptance. The correction adds
+no Coinbase requests, account data, cache keys, or pair-selection changes and leaves the global REST ceiling,
+strategy conditions, shadow-only ownership, and multi-bot routing unchanged. A fresh tagged production generation
+must repeat resource, recovery, and quantitative evidence; v3.39.38 resource evidence cannot waive those gates. The
+final tree passes all 1,122 market-stream tests and the complete backend suite with warnings treated as errors:
+9,470 passed and 60 intentionally skipped. Full Python lint, TypeScript type-checking, version/JSON/diff validation,
+symbol-registry verification, and independent architecture/regression/test audits are clean.
 
 ---
 

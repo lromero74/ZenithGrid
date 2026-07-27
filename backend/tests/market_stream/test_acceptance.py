@@ -1276,6 +1276,9 @@ def test_acceptance_assessment_requires_all_automated_gates_and_explicit_resourc
             "closed_dedup_trade_ids": 100,
             "max_closed_dedup_trade_ids": 250_000,
             "closed_dedup_capacity_evictions": 0,
+            "checkpoint_pending": 0,
+            "checkpoint_retries": 1,
+            "checkpoint_failures": 0,
         },
         "shards": {"0": {"connected": True}},
         "rest_budget": {
@@ -1439,6 +1442,41 @@ def test_acceptance_assessment_requires_all_automated_gates_and_explicit_resourc
     assert dedup_exhausted["checks"]["dedup_capacity_available"] is False
     assert dedup_exhausted["ready_for_phase_4"] is False
     health["candle_builder"]["closed_dedup_capacity_evictions"] = 0
+
+    health["candle_builder"]["checkpoint_pending"] = 1
+    checkpoint_pending = assess_acceptance(
+        health,
+        acceptance,
+        parity,
+        now=checked_at,
+        resource_budget_approved=True,
+    )
+    assert checkpoint_pending["checks"]["checkpoint_delivery_clean"] is False
+    assert checkpoint_pending["ready_for_phase_4"] is False
+    health["candle_builder"]["checkpoint_pending"] = 0
+
+    health["candle_builder"]["checkpoint_failures"] = 1
+    checkpoint_failed = assess_acceptance(
+        health,
+        acceptance,
+        parity,
+        now=checked_at,
+        resource_budget_approved=True,
+    )
+    assert checkpoint_failed["checks"]["checkpoint_delivery_clean"] is False
+    assert checkpoint_failed["ready_for_phase_4"] is False
+    health["candle_builder"]["checkpoint_failures"] = 0
+
+    health["candle_builder"]["checkpoint_retries"] = False
+    checkpoint_retry_malformed = assess_acceptance(
+        health,
+        acceptance,
+        parity,
+        now=checked_at,
+        resource_budget_approved=True,
+    )
+    assert checkpoint_retry_malformed["checks"]["checkpoint_delivery_clean"] is False
+    health["candle_builder"]["checkpoint_retries"] = 1
 
     health["rest_budget"]["rate_limit_events"] = 1
     health["rest_budget"]["cooldown_remaining_seconds"] = 10
