@@ -406,6 +406,7 @@ when work is partial or a decision changes.
   - [x] Isolate terminal journal retry depth from strategy retry depth across boundary stalls
   - [x] Move stream-safe indicator computation off the trader event loop without moving account state
   - [x] Retain published closes off the socket loop until exact-account journal capture succeeds
+  - [x] Reuse immutable account-scoped fingerprints and TLS context outside minute-close fan-out
 - [ ] Phase 5 - Canary execution owner
   - [x] Authoritative operator-controlled engine configuration, execution kill switch, and exact-route allowlist
   - [x] REST new-entry fence preserving existing-position management
@@ -3475,6 +3476,23 @@ checkpoint failures, sequence gaps, reconnects, parse failures, Coinbase rate-li
 builder publishes the 1,000,000-ID ceiling and the shared REST repair ceiling remains 15 requests/minute. Automated
 acceptance correctly remains false while history, parity, decision volume, elapsed evidence, and recovery exercises
 warm from the new generation; do not credit the invalidated `v3.39.42` generation toward those gates.
+
+**v3.39.43 resource finding (2026-07-27 17:21 UTC):** an uninterrupted 900.029-second exact-tag saturated-repair
+audit passed 13 of 15 checks but failed API health and latency: one of 30 paired web/trader probes failed and maximum
+combined probe latency reached 7.080 seconds against the two-second budget. The same window remained within CPU,
+memory, Redis, WebSocket-ingress, cadence, leader, restart, and OOM budgets. A separate five-second endpoint trace
+isolated the delay to trader while web remained responsive, repeatedly reproducing 1.5-3.3-second trader pauses at
+minute close.
+
+A 100 Hz production sampling profile attributed 2.3 seconds of the boundary window to serializing and hashing the
+same immutable, large bot subscription for every captured pair close. It also caught 1.6 seconds of synchronous TLS
+trust-store construction by a normal public Coinbase request. v3.39.44 computes each subscription fingerprint once
+per immutable index generation, keys it by exact `(account_id, bot_id, category_user_id)`, and atomically replaces the
+cache with the index. Public requests retain a new async client, response-ticket ordering, retry/cooldown behavior,
+and the shared physical ceiling while reusing one immutable TLS context. Local worst-cohort microbenchmarks reduced
+3,752 fingerprint accesses from 0.990 seconds to 0.000153 seconds and 20 client initializations from 0.130 seconds to
+0.00194 seconds. The failed v3.39.43 resource window grants no acceptance credit; a fresh tagged generation must
+repeat the complete resource and Phase 3 evidence.
 
 ---
 

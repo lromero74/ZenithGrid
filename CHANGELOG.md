@@ -5,6 +5,11 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.39.44] - 2026-07-27
+
+### Fixed
+- **Streaming minute-close fan-out no longer stalls the trader health loop by repeatedly hashing identical bot subscriptions.** Immutable subscription fingerprints are now computed once per exact account-scoped index generation, and public Coinbase requests reuse a prebuilt TLS trust context instead of synchronously rebuilding it for every client. Request serialization, the 15-request-per-minute repair ceiling, strategy conditions, account isolation, and REST execution ownership remain unchanged.
+
 ## [v3.39.43] - 2026-07-27
 
 ### Fixed
