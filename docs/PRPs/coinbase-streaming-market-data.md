@@ -3399,6 +3399,19 @@ expected closes with zero repair-SLA breaches. Parity had zero validated series/
 evidence had not started. Keep the armed-restart, reconnect exercise, quantitative acceptance, paper canary, real
 canary, and rollback-rehearsal checklist items open until their existing data gates pass.
 
+**v3.39.41 resource and warm-up evidence (2026-07-27 13:24 UTC):** an uninterrupted exact-tag 900.068-second
+resource audit under saturated repair load passed all 15 automated checks. Aggregate service CPU was 75.682311%,
+peak service memory was 570,044,416 bytes, peak stream Redis usage was 5,357,860 bytes, WebSocket ingress was
+65,571.524424 bytes/second, and maximum API latency was 1.088087 seconds across 30 cadence-valid probes. There were
+zero probe failures, service restarts, OOM events, trading-leader losses, topology changes, or counter regressions.
+
+During the same window, degraded histories fell from 295 to zero while the unchanged 15-request/minute physical
+ceiling processed 359 repair requests without a Coinbase rate-limit event. At `13:24:46Z`, all remaining incomplete
+history was fail-closed as 2,931 warming series; 270/473 one-minute products had been sampled, 635 gaps had repaired,
+and there were still zero current or historical repair-SLA breaches. The scheduler had completed 12,732 shadow
+evaluations with no pending work, failures, capture failures, or overflow. This qualifies the current exact-tag
+resource review, but does not grant readiness, restart, parity, decision, reconnect, or canary credit.
+
 ---
 
 ## Rollout and Deployment
