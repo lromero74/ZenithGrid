@@ -3149,6 +3149,23 @@ All 1,092 market-stream tests pass with warnings treated as errors, and the comp
 with 60 intentional skips. It requires a fresh tagged production generation and grants no acceptance credit before
 deployment.
 
+**v3.39.35 tagged deployment baseline (2026-07-27 UTC):** the canonical Lightsail deployment backed up PostgreSQL
+to `backups/postgres.bak.update_20260727_053806.dump`, applied zero new migrations, and started both exact-tag split
+roles at `05:38:28Z`. The split release remained stream-shadow-only for base entries, with the existing REST
+execution owner and unchanged shared 15-request/minute Coinbase ceiling. Both roles reported v3.39.35, raw trader
+warnings were empty, and all 24 physical shard/source connections covered the 267 required products with zero
+reconnects, sequence gaps, parse failures, or health alerts.
+
+Through the first natural minute/five-minute close boundary, shadow evaluation completed 1,434 routes and reached a
+peak scheduler depth of 758/5,000 before every scheduler, terminal, durable, terminal-recovery, and deferred queue
+drained to zero. Bot-telemetry retries and permanent losses, aggregate shadow failures/timeouts, acknowledgement and
+observer failures, checkpoint warnings, active repair-SLA breaches, and current-generation Coinbase rate-limit events
+all remained zero. The authoritative checker passed coverage, redundancy, connectivity, no-shadow-failure,
+no-throttle, decision-generation, context-identity, and repair-SLA gates, but correctly remained fail-closed. At
+216.251 seconds, 1,203 histories were still WARMING, 480 restart-attributed series remained degraded, restart recovery
+was pending, and evidence/parity/reconnect/resource gates were not complete. This baseline grants no restart,
+reconnect, resource, quantitative Phase 3, or canary credit.
+
 ---
 
 ## Rollout and Deployment
