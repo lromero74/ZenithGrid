@@ -2082,7 +2082,9 @@
       "StreamCandlePipeline": [
         "__init__",
         "_expire_quarantined_buckets",
+        "_flush_checkpoint_queue",
         "_load_checkpoint",
+        "_queue_checkpoints",
         "_record_restart_gap_bucket",
         "_rollup_ready_candles",
         "_save_checkpoints",
@@ -2091,6 +2093,7 @@
         "apply_parity_quarantine",
         "begin_observation",
         "configure_requirements",
+        "flush_checkpoints",
         "get_acceptance_state",
         "get_gap_requirements",
         "get_repair_fences",

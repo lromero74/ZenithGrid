@@ -421,6 +421,7 @@ async def test_supervisor_restores_and_forwards_messages_to_single_candle_pipeli
     await supervisor.stop()
 
     pipeline.restore.assert_awaited_once()
+    pipeline.flush_checkpoints.assert_awaited_once()
     assert pipeline.restore.await_args.args == (("BTC-USD",),)
     pipeline.begin_observation.assert_awaited_once_with(
         ("BTC-USD",), observed_at=ANY, planned_restart=True,
@@ -3744,3 +3745,67 @@ async def test_stop_contains_unexpected_supervisor_task_failure():
     await supervisor.stop()
 
     assert supervisor._task is None
+
+
+@pytest.mark.asyncio
+async def test_stop_preserves_shared_checkpoint_writer_after_repair_cancellation():
+    write_started = asyncio.Event()
+    release_write = asyncio.Event()
+    persisted = {}
+
+    async def save(candles, *, timeout_seconds):
+        if not write_started.is_set():
+            write_started.set()
+            await asyncio.wait_for(release_write.wait(), timeout=timeout_seconds)
+        for candle in candles:
+            persisted[(candle.product_id, candle.timeframe)] = candle
+
+    checkpoints = AsyncMock()
+    checkpoints.save_checkpoints.side_effect = save
+    pipeline = StreamCandlePipeline(
+        redis=AsyncMock(),
+        checkpoint_store=checkpoints,
+        checkpoint_timeout_seconds=0.2,
+    )
+    key = ("BTC-USD", "ONE_MINUTE")
+    pipeline.configure_requirements({key: 1})
+    repair = ClosedCandle(
+        product_id=key[0],
+        timeframe=key[1],
+        start=60,
+        open=Decimal("100"),
+        high=Decimal("101"),
+        low=Decimal("99"),
+        close=Decimal("100"),
+        volume=Decimal("1"),
+        trade_count=1,
+    )
+    live = ClosedCandle(**{
+        **repair.__dict__,
+        "start": repair.start + 60,
+    })
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True),
+        redis=AsyncMock(),
+        candle_pipeline=pipeline,
+    )
+    supervisor._task = asyncio.create_task(pipeline.apply_backfill(
+        {key: (repair,)},
+        recorded_at=datetime.fromtimestamp(repair.start + 60, tz=timezone.utc),
+        repair_fences={},
+    ))
+    await asyncio.wait_for(write_started.wait(), timeout=0.05)
+    pipeline._queue_checkpoints((live,))
+
+    stop_task = asyncio.create_task(supervisor.stop())
+    await asyncio.sleep(0)
+
+    assert not stop_task.done()
+    assert pipeline._checkpoint_flush_task is not None
+    assert not pipeline._checkpoint_flush_task.cancelled()
+    release_write.set()
+    await asyncio.wait_for(stop_task, timeout=0.1)
+
+    assert persisted[key] == live
+    assert pipeline._checkpoint_flush_task is None
+    assert pipeline.checkpoint_failures == 0

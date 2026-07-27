@@ -292,6 +292,7 @@ class CoinbaseStreamSupervisor:
             except Exception:
                 logger.exception("Coinbase shadow stream task failed during shutdown")
             self._task = None
+        await self.candle_pipeline.flush_checkpoints()
         await self._stop_execution_components()
         logger.info("Coinbase shadow stream stopped")
 
@@ -712,7 +713,6 @@ class CoinbaseStreamSupervisor:
         reason = self._recovery_exercise_rejection_reason(command, checked_at, acceptance, health)
         if reason is not None:
             return await self._reject_recovery_exercise(command, reason, checked_at)
-
         cooldown_claimed = await self.redis.set(
             STREAM_RECOVERY_EXERCISE_COOLDOWN_KEY,
             command.token,
