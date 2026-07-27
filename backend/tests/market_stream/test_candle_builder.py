@@ -146,6 +146,12 @@ def test_closed_bucket_dedup_capacity_evicts_oldest_bucket_and_fails_closed():
     assert builder.drain_repair_events()[0].reason == "late_after_close"
 
 
+def test_default_closed_bucket_dedup_capacity_covers_alias_heavy_live_peak():
+    builder = OneMinuteCandleBuilder(allowed_lateness_seconds=2)
+
+    assert builder.dedup_telemetry()["max_closed_dedup_trade_ids"] == 1_000_000
+
+
 def test_bucket_does_not_close_before_allowed_lateness_boundary():
     builder = OneMinuteCandleBuilder(allowed_lateness_seconds=2)
     builder.ingest_trade(_trade("one", 1, "100"), received_at=BASE_TIME + timedelta(seconds=1))

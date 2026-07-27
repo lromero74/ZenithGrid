@@ -5,6 +5,11 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.39.42] - 2026-07-27
+
+### Fixed
+- **High-volume streaming markets no longer exhaust one-hour duplicate-replay protection.** The bounded closed-trade ID capacity now has fourfold headroom over the observed 473-product USD/USDC production cohort. One-hour expiry, fail-closed capacity telemetry, the shared 15-request-per-minute Coinbase ceiling, strategy behavior, and REST execution ownership remain unchanged.
+
 ## [v3.39.41] - 2026-07-27
 
 ### Fixed
