@@ -1,5 +1,8 @@
+from unittest.mock import patch
+
 import pytest
 
+import app.market_stream.subscriptions as subscriptions
 from app.market_stream.subscriptions import (
     BotStreamSubscription,
     StreamSubscriptionIndex,
@@ -150,6 +153,19 @@ def test_subscription_fingerprint_is_order_independent_and_scope_sensitive():
     assert subscription_fingerprint(original) == subscription_fingerprint(reordered)
     assert len(subscription_fingerprint(original)) == 64
     assert subscription_fingerprint(original) != subscription_fingerprint(moved_account)
+
+
+def test_subscription_fingerprint_serializes_once_per_exact_account_scoped_object():
+    with patch.object(subscriptions.json, "dumps", wraps=subscriptions.json.dumps) as dumps:
+        first = _subscription(1, 10)
+        first_fingerprint = subscription_fingerprint(first)
+        for _ in range(100):
+            assert subscription_fingerprint(first) == first_fingerprint
+
+        second_account = _subscription(1, 20)
+        assert subscription_fingerprint(second_account) != first_fingerprint
+
+    assert dumps.call_count == 2
 
 
 def test_subscription_fingerprint_changes_with_phase_applicable_route_requirements():

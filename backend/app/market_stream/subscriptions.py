@@ -2,7 +2,7 @@
 
 import hashlib
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Iterable
 
 from app.services.candle_requirements import merge_candle_requirements
@@ -15,6 +15,8 @@ DEFAULT_MAX_SHADOW_ROUTES = 5_000
 def subscription_fingerprint(subscription: "BotStreamSubscription") -> str:
     if not isinstance(subscription, BotStreamSubscription):
         raise ValueError("stream subscription fingerprint requires a subscription")
+    if subscription._fingerprint:
+        return subscription._fingerprint
     payload = {
         "account_id": subscription.account_id,
         "bot_id": subscription.bot_id,
@@ -27,7 +29,9 @@ def subscription_fingerprint(subscription: "BotStreamSubscription") -> str:
         "new_entry_supported": subscription.new_entry_supported,
     }
     encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False)
-    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+    fingerprint = hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+    object.__setattr__(subscription, "_fingerprint", fingerprint)
+    return fingerprint
 
 
 @dataclass(frozen=True)
@@ -41,6 +45,7 @@ class BotStreamSubscription:
     evaluation_requirements: tuple[tuple[str, str, int], ...] | None = None
     evaluation_enabled: bool = True
     new_entry_supported: bool = False
+    _fingerprint: str = field(init=False, default="", repr=False, compare=False)
 
     def __post_init__(self) -> None:
         identities = (self.bot_id, self.category_user_id, self.account_id)
@@ -94,6 +99,7 @@ class BotStreamSubscription:
             raise ValueError("stream subscription open-position products must be unique")
         if set(self.open_position_product_ids) - products:
             raise ValueError("stream subscription open-position product lacks candle requirements")
+        subscription_fingerprint(self)
 
 
 class StreamSubscriptionIndex:
