@@ -10,6 +10,7 @@ import pytest
 from app.market_stream.acceptance import ACCEPTANCE_REDIS_KEY, StreamAcceptanceTracker
 from app.market_stream.close_capture import ShadowCloseCaptureWriter, queue_shadow_closes
 from app.market_stream.config import StreamMarketDataConfig
+from app.market_stream.connection import build_product_subscription_plan
 from app.market_stream.gap_repair import BoundedCandleBackfill, RequirementBackfillResult
 from app.market_stream.invalidation import STREAM_SUBSCRIPTION_INVALIDATION_CHANNEL
 from app.market_stream.models import ClosedCandle, ProductStatusEvent
@@ -2070,6 +2071,131 @@ async def test_failed_product_refresh_preserves_last_known_universe():
 
 
 @pytest.mark.asyncio
+async def test_product_refresh_reconciliation_failure_arms_deterministic_retry():
+    initial = _subscription_index("BTC-USD")
+    expanded = _subscription_index("BTC-USD", "BTC-USDC")
+    requirement_loader = AsyncMock()
+    requirement_loader.load_subscription_index.side_effect = [
+        ConnectionError("requirement read failed"),
+        expanded,
+    ]
+    pipeline = AsyncMock()
+    pipeline.replace_requirements.return_value = expanded.requirements
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True, connection_shards=1),
+        redis=AsyncMock(),
+        product_loader=AsyncMock(return_value=[
+            {"product_id": "BTC-USD", "status": "online", "trading_disabled": False},
+            {
+                "product_id": "BTC-USDC",
+                "status": "online",
+                "trading_disabled": False,
+                "alias": "BTC-USD",
+            },
+        ]),
+        candle_pipeline=pipeline,
+        requirement_loader=requirement_loader,
+        backfill=AsyncMock(),
+    )
+    supervisor._product_plan = build_product_subscription_plan([
+        {"product_id": "BTC-USD", "status": "online", "trading_disabled": False},
+    ])
+    supervisor._product_universe = ("BTC-USD",)
+    supervisor._eligible_products = ("BTC-USD",)
+    supervisor._desired_eligible_products = ("BTC-USD",)
+    supervisor.subscription_index = initial
+    supervisor._requirements = initial.requirements
+    supervisor._shard_products[0].add("BTC-USD")
+
+    with pytest.raises(ConnectionError, match="requirement read"):
+        await supervisor.refresh_product_universe()
+
+    assert supervisor._subscription_invalidated.is_set()
+    assert supervisor._product_plan.transport_products(("BTC-USD", "BTC-USDC")) == ("BTC-USD",)
+
+    assert await supervisor.reconcile_subscriptions() is True
+    assert supervisor._shard_products[0] == {"BTC-USD", "BTC-USDC"}
+    assert supervisor._product_plan.transport_products(supervisor._shard_products[0]) == ("BTC-USD",)
+
+
+@pytest.mark.asyncio
+async def test_product_refresh_pins_existing_alias_transport_until_restart():
+    index = _subscription_index("BTC-USDC")
+    requirement_loader = AsyncMock()
+    requirement_loader.load_subscription_index.return_value = index
+    websocket = AsyncMock()
+    pipeline = AsyncMock()
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True, connection_shards=1),
+        redis=AsyncMock(),
+        product_loader=AsyncMock(return_value=[
+            {"product_id": "BTC-USD", "status": "online", "trading_disabled": False},
+            {"product_id": "BTC-USDT", "status": "online", "trading_disabled": False},
+            {
+                "product_id": "BTC-USDC",
+                "status": "online",
+                "trading_disabled": False,
+                "alias": "BTC-USDT",
+            },
+        ]),
+        candle_pipeline=pipeline,
+        requirement_loader=requirement_loader,
+        backfill=AsyncMock(),
+    )
+    supervisor._product_plan = build_product_subscription_plan([
+        {"product_id": "BTC-USD", "status": "online", "trading_disabled": False},
+        {"product_id": "BTC-USDT", "status": "online", "trading_disabled": False},
+        {
+            "product_id": "BTC-USDC",
+            "status": "online",
+            "trading_disabled": False,
+            "alias": "BTC-USD",
+        },
+    ])
+    supervisor._pinned_product_transports = dict(supervisor._product_plan.logical_to_transport)
+    supervisor._product_universe = supervisor._product_plan.logical_products
+    supervisor._eligible_products = supervisor._product_plan.logical_products
+    supervisor._desired_eligible_products = supervisor._product_plan.logical_products
+    supervisor.subscription_index = index
+    supervisor._requirements = index.requirements
+    supervisor._shard_products[0].add("BTC-USDC")
+    supervisor._socket_products[(0, 0)].add("BTC-USD")
+    supervisor._source_logical_products[(0, 0)].add("BTC-USDC")
+    supervisor._active_websockets[(0, 0)] = websocket
+    supervisor.health.register_products(("BTC-USDC",))
+    supervisor.health.record_connected(0, 1)
+    supervisor.health.record_subscription_requested(0, ("BTC-USDC",))
+    supervisor.health.record_subscription_confirmed(0, ("BTC-USDC",))
+
+    assert await supervisor.refresh_product_universe() is False
+
+    assert supervisor._product_plan.transport_products(("BTC-USDC",)) == ("BTC-USD",)
+    assert supervisor._socket_products[(0, 0)] == {"BTC-USD"}
+    assert supervisor.health.snapshot()["subscription"]["coverage_pct"] == 100.0
+    websocket.send.assert_not_awaited()
+
+    supervisor.product_loader.return_value = [
+        {"product_id": "BTC-USD", "status": "offline", "trading_disabled": False},
+        {"product_id": "BTC-USDT", "status": "online", "trading_disabled": False},
+        {
+            "product_id": "BTC-USDC",
+            "status": "online",
+            "trading_disabled": False,
+            "alias": "BTC-USDT",
+        },
+    ]
+    requirement_loader.load_subscription_index.return_value = StreamSubscriptionIndex(())
+    pipeline.replace_requirements.return_value = {}
+
+    assert await supervisor.refresh_product_universe() is True
+
+    assert "BTC-USDC" not in supervisor._product_plan.logical_products
+    assert supervisor._socket_products[(0, 0)] == set()
+    assert supervisor.health.requested_products(0) == ()
+    assert supervisor.health.confirmed_products(0) == ()
+
+
+@pytest.mark.asyncio
 async def test_product_refresh_failure_is_contained_until_hourly_fallback_tick():
     sleep = AsyncMock(side_effect=[None, asyncio.CancelledError])
     supervisor = CoinbaseStreamSupervisor(
@@ -3361,6 +3487,101 @@ async def test_start_rejects_subscription_plan_over_five_seconds():
 
     with pytest.raises(RuntimeError, match="five-second"):
         await supervisor.start()
+
+
+@pytest.mark.asyncio
+async def test_alias_pairs_share_one_transport_subscription_and_keep_logical_health():
+    pipeline = AsyncMock()
+    pipeline.process_trades.return_value = ()
+    snapshot = (FIXTURE_DIR / "market_trades_snapshot.json").read_text()
+    socket = BlockingSocket([snapshot])
+
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True, market_trade_sources=1, subscribe_delay_seconds=0.125),
+        redis=AsyncMock(),
+        connect=lambda _endpoint: SocketContext(socket),
+        candle_pipeline=pipeline,
+    )
+    supervisor._product_plan = build_product_subscription_plan([
+        {"product_id": "BTC-USD", "status": "online", "trading_disabled": False},
+        {
+            "product_id": "BTC-USDC",
+            "status": "online",
+            "trading_disabled": False,
+            "alias": "BTC-USD",
+        },
+    ])
+    supervisor._desired_eligible_products = ("BTC-USD", "BTC-USDC")
+
+    task = asyncio.create_task(supervisor._run_shard(0, ("BTC-USD", "BTC-USDC"), source_id=0))
+    for _ in range(100):
+        if pipeline.process_trades.await_count:
+            break
+        await asyncio.sleep(0.01)
+
+    sent = [json.loads(payload) for payload in socket.sent]
+    product_messages = [message for message in sent if "product_ids" in message]
+    assert [message["channel"] for message in product_messages] == [
+        "market_trades", "ticker", "status",
+    ]
+    assert all(message["product_ids"] == ["BTC-USD"] for message in product_messages)
+    assert all("BTC-USDC" not in message.get("product_ids", ()) for message in sent)
+    processed = pipeline.process_trades.await_args
+    assert [trade.product_id for trade in processed.args[0]] == ["BTC-USD", "BTC-USDC"]
+    assert processed.kwargs["product_ids"] == ("BTC-USD", "BTC-USDC")
+    assert supervisor.health.snapshot()["subscription"]["coverage_pct"] == 100.0
+
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+
+@pytest.mark.asyncio
+async def test_alias_reconciliation_changes_logical_coverage_without_transport_churn():
+    websocket = AsyncMock()
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True, connection_shards=1),
+        redis=AsyncMock(),
+    )
+    supervisor._product_plan = build_product_subscription_plan([
+        {"product_id": "BTC-USD", "status": "online", "trading_disabled": False},
+        {
+            "product_id": "BTC-USDC",
+            "status": "online",
+            "trading_disabled": False,
+            "alias": "BTC-USD",
+        },
+    ])
+    supervisor._requirements = {("BTC-USD", "ONE_MINUTE"): 100}
+    supervisor._shard_products[0].add("BTC-USD")
+    supervisor._socket_products[(0, 0)].add("BTC-USD")
+    supervisor._source_logical_products[(0, 0)].add("BTC-USD")
+    supervisor._active_websockets[(0, 0)] = websocket
+    supervisor.health.register_products(("BTC-USD",))
+    supervisor.health.record_connected(0, 1)
+    supervisor.health.record_subscription_requested(0, ("BTC-USD",))
+    supervisor.health.record_message(
+        parse_coinbase_message((FIXTURE_DIR / "market_trades_snapshot.json").read_text()),
+        received_at=datetime.now(timezone.utc),
+        shard_id=0,
+    )
+
+    supervisor._requirements[("BTC-USDC", "ONE_MINUTE")] = 100
+    await supervisor._subscribe_missing_products()
+
+    assert supervisor._socket_products[(0, 0)] == {"BTC-USD"}
+    assert supervisor._source_logical_products[(0, 0)] == {"BTC-USD", "BTC-USDC"}
+    assert supervisor.health.requested_products(0) == ("BTC-USD", "BTC-USDC")
+    assert supervisor.health.snapshot()["subscription"]["coverage_pct"] == 100.0
+    websocket.send.assert_not_awaited()
+
+    supervisor._requirements = {("BTC-USDC", "ONE_MINUTE"): 100}
+    await supervisor._subscribe_missing_products()
+
+    assert supervisor._socket_products[(0, 0)] == {"BTC-USD"}
+    assert supervisor._source_logical_products[(0, 0)] == {"BTC-USDC"}
+    assert supervisor.health.requested_products(0) == ("BTC-USDC",)
+    websocket.send.assert_not_awaited()
 
 
 @pytest.mark.asyncio
