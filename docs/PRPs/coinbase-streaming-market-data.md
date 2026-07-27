@@ -337,6 +337,7 @@ when work is partial or a decision changes.
   - [x] Evidence-volume, product-breadth, exact-cohort, and recovery acceptance gates
   - [x] Adaptive shared repair/parity REST allocation without increasing the global cap
   - [x] Share canonical REST repair/parity pages across logical USD/USDC aliases
+  - [x] Capture tagged production proof that alias-heavy warm-up saturates repair without Coinbase throttling
   - [x] Restart recovery proof survives same-cohort warm-up without reusing quantitative evidence
   - [x] Restart restore window accommodates fenced production startup without weakening live continuity
   - [x] Tagged same-cohort production restart arms the schema-v4 recovery challenge
@@ -3347,6 +3348,22 @@ market-stream suite passes all 1,141 tests with warnings treated as errors; the 
 tests with 60 intentional skips. A tagged production generation must still prove the armed restart challenge,
 quantitative parity/decision evidence, bounded reconnect recovery, paper canary, real canary, and rollback rehearsal
 before their existing checklist items can be marked complete.
+
+**v3.39.39 alias-heavy warm-up saturation evidence (2026-07-27 UTC):** after the live account's configured cohort
+expanded to four USDC bots, one USD bot, and one BTC bot, the canonical tagged split deployment remained transport
+healthy. At `12:05:04Z`, all 473 logical products had primary and redundant confirmation across the twelve logical
+shards, with zero sequence gaps, zero Coinbase rate-limit events, and no health alerts. The unchanged shared REST
+budget was fully occupied at 15 requests/minute, all 1,577 process-generation requests belonged to repair, and parity
+correctly retained a zero-request owner allowance rather than competing with incomplete history.
+
+The corresponding acceptance snapshot had 2,389 warming series, 4,986 expected closes, 4,323 emitted closes,
+324/473 sampled one-minute products (68.498943% breadth), and 83 repaired gaps. Quantitative availability/on-time,
+parity, restart, and reconnect gates remained fail-closed. The product and strategy requirement changes reset the
+acceptance window three times, and parity had begun a fresh evidence generation at `12:04:29Z` with zero comparisons.
+This evidence demonstrates that the blocker is duplicated logical-alias REST history work under the safe ceiling, not
+subscription loss or inadequate Coinbase request pressure. Do not raise the 15-request/minute cap, run the reconnect
+exercise, or activate a canary. Deploy the canonical alias REST-sharing implementation in a fresh tagged generation,
+then collect new restart, quantitative, reconnect, and canary evidence.
 
 ---
 
