@@ -3437,6 +3437,16 @@ All 473 intended products have primary and redundant confirmation under the unch
 This starts a fresh fail-closed generation; cross the one-hour boundary and the complete acceptance window before
 crediting the capacity correction.
 
+**v3.39.42 one-hour capacity proof (2026-07-27 15:28 UTC):** the exact-tag generation crossed 67.6 minutes and
+1,159,880 accepted messages without a capacity eviction. Retained closed-trade IDs peaked at 334,710 and then fell
+to 326,666 as the one-hour expiry boundary advanced, proving occupancy is time-bounded rather than growing toward the
+new ceiling. Five natural primary-source keepalive reconnects preserved 100% redundant product confirmation with
+zero sequence gaps or requirement-generation resets. The same window retained zero health alerts, Coinbase
+rate-limit events, checkpoint failures, shadow failures, service restarts, or leader losses while processing 994
+physical repair requests at the unchanged 15-request/minute ceiling. This validates the capacity correction; it does
+not grant the still-pending history-readiness, restart-boundary, parity, decision, bounded both-source reconnect, or
+canary evidence.
+
 ---
 
 ## Rollout and Deployment
