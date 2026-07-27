@@ -5,6 +5,11 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.39.41] - 2026-07-27
+
+### Fixed
+- **USD and USDC streaming history now share each canonical Coinbase REST candle page.** Repair and parity preserve every bot's logical quote-currency pair while selecting, permitting, fetching, and charging identical physical pages once. The current production cohort reduces aligned full-pass REST work by 37.2% without increasing the shared 15-request-per-minute ceiling, subscription count, strategy scope, or execution ownership.
+
 ## [v3.39.40] - 2026-07-27
 
 ### Fixed
