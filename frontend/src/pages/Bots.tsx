@@ -211,7 +211,9 @@ function Bots() {
   const hasStoppedBots = useMemo(() => bots.some(b => !b.is_active), [bots])
   const visibleBots = useMemo(() => bots.filter(b => showStoppedBots || b.is_active), [bots, showStoppedBots])
   const rebalancerBotsRevision = useMemo(
-    () => bots.map((bot) => `${bot.id}:${bot.quote_currency ?? ''}`).sort().join('|'),
+    () => bots.map((bot) => (
+      `${bot.id}:${bot.quote_currency ?? ''}:${bot.product_id ?? ''}:${bot.product_ids?.[0] ?? ''}`
+    )).sort().join('|'),
     [bots]
   )
 

@@ -5,6 +5,11 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.39.40] - 2026-07-27
+
+### Fixed
+- **Rapid USD-to-USDC bot conversions no longer leave stale bots in the USD budget-rebalancer group.** Rebalancer refreshes now follow the bot's configured primary pair as well as its derived quote currency, and a slower response from an earlier conversion or previously selected account can no longer overwrite the newest account-scoped grouping.
+
 ## [v3.39.39] - 2026-07-27
 
 ### Fixed
