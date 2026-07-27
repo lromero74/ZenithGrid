@@ -112,4 +112,16 @@ function botUsesNonAIIndicators(bot: Bot): boolean {
   return false
 }
 
-export { conditionUsesAI, botUsesAIIndicators, botUsesBullFlagIndicator, botUsesNonAIIndicators }
+function buildRebalancerBotsRevision(bots: Bot[]): string {
+  return bots.map((bot) => (
+    `${bot.id}:${bot.quote_currency ?? ''}:${bot.product_id ?? ''}:${bot.product_ids?.[0] ?? ''}`
+  )).sort().join('|')
+}
+
+export {
+  conditionUsesAI,
+  botUsesAIIndicators,
+  botUsesBullFlagIndicator,
+  botUsesNonAIIndicators,
+  buildRebalancerBotsRevision,
+}

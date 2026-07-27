@@ -133,7 +133,7 @@
       },
       {
         "file": "pages/bots/helpers.ts",
-        "purpose": "Bot page helper functions"
+        "purpose": "Bot page helper functions, including the stable account-visible rebalancer revision derived from bot ID, backend quote, legacy primary product, and current multi-pair primary product. v3.39.40 tests each quote-change source directly so a stale derived quote cannot suppress a required rebalancer refresh."
       }
     ],
     "position_management": [
