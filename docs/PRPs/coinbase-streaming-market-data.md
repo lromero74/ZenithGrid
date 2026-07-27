@@ -336,6 +336,7 @@ when work is partial or a decision changes.
   - [x] Independent parity-comparison and candle-progress freshness gates
   - [x] Evidence-volume, product-breadth, exact-cohort, and recovery acceptance gates
   - [x] Adaptive shared repair/parity REST allocation without increasing the global cap
+  - [x] Share canonical REST repair/parity pages across logical USD/USDC aliases
   - [x] Restart recovery proof survives same-cohort warm-up without reusing quantitative evidence
   - [x] Restart restore window accommodates fenced production startup without weakening live continuity
   - [x] Tagged same-cohort production restart arms the schema-v4 recovery challenge
@@ -3325,6 +3326,27 @@ and parity/decision comparisons had not begun. History readiness, evidence durat
 availability/on-time rates, restart completion, bounded reconnect recovery, parity volume/coverage/match, and
 decision volume/match remain open. Do not run the reconnect exercise, paper canary, or real execution route until
 those existing gates pass.
+
+**Canonical alias REST sharing implementation (2026-07-27):** repair and parity now use the process-generation-pinned
+logical-to-transport plan for Coinbase REST requests as well as WebSocket subscriptions. Identical physical pages
+needed by logical USD/USDC aliases are selected, permitted, fetched, and charged once, then converted back into each
+logical product identity before history restoration or parity comparison. Direct repairs also use the pinned
+transport while retaining their requested logical identity.
+
+Default parity sampling batches candidates by exact candle close so the bounded backfill page cache can share alias
+requests. A different physical page that does not fit the one-request parity batch is requeued for the existing fair
+rotation rather than recorded as missing or divergent; a shared transport failure fans out to every affected logical
+series without duplicate Coinbase attempts. Product refreshes retain the generation-pinned mapping, and newly
+discovered logical products update repair and parity routing together. Product-plan mutation and authoritative
+requirement/subscription reconciliation share one lock boundary, so repeated failures or queued older shard work
+cannot drop or resurrect an alias transport between generations.
+
+This implementation does not increase the shared 15-request/minute ceiling, concurrency, subscriptions, or strategy
+scope. It changes no account, balance, position, budget, execution, category, or bot-selection state. The local
+market-stream suite passes all 1,141 tests with warnings treated as errors; the complete backend suite passes 9,489
+tests with 60 intentional skips. A tagged production generation must still prove the armed restart challenge,
+quantitative parity/decision evidence, bounded reconnect recovery, paper canary, real canary, and rollback rehearsal
+before their existing checklist items can be marked complete.
 
 ---
 

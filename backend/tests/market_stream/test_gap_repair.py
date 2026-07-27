@@ -111,6 +111,151 @@ async def test_backfill_does_not_report_non_rate_limit_failures_as_throttling():
 
 
 @pytest.mark.asyncio
+async def test_alias_requirements_share_one_physical_page_and_keep_logical_candles():
+    fetch = AsyncMock(return_value=[
+        _rest_candle(0),
+        _rest_candle(60),
+        _rest_candle(120),
+        _rest_candle(180),
+    ])
+    service = BoundedCandleBackfill(fetch_candles=fetch, max_requests_per_run=1)
+    service.configure_product_transports({
+        "BTC-USD": "BTC-USD",
+        "BTC-USDC": "BTC-USD",
+    })
+
+    result = await service.backfill_requirements(
+        {
+            ("BTC-USD", "ONE_MINUTE"): 2,
+            ("BTC-USDC", "ONE_MINUTE"): 2,
+        },
+        end=180,
+        request_limit=1,
+    )
+
+    assert result.request_count == 1
+    assert result.deferred == ()
+    assert result.errors == {}
+    assert set(result.completed) == {
+        ("BTC-USD", "ONE_MINUTE"),
+        ("BTC-USDC", "ONE_MINUTE"),
+    }
+    assert {
+        candle.product_id
+        for candle in result.completed[("BTC-USD", "ONE_MINUTE")]
+    } == {"BTC-USD"}
+    assert {
+        candle.product_id
+        for candle in result.completed[("BTC-USDC", "ONE_MINUTE")]
+    } == {"BTC-USDC"}
+    fetch.assert_awaited_once_with("BTC-USD", 0, 180, "ONE_MINUTE")
+
+
+@pytest.mark.asyncio
+async def test_direct_alias_backfill_fetches_transport_and_returns_logical_identity():
+    fetch = AsyncMock(return_value=[_rest_candle(60)])
+    service = BoundedCandleBackfill(fetch_candles=fetch, max_requests_per_run=1)
+    service.configure_product_transports({"BTC-USDC": "BTC-USD"})
+
+    candles = await service.backfill("BTC-USDC", lookback=1, end=120)
+
+    assert [candle.product_id for candle in candles] == ["BTC-USDC"]
+    fetch.assert_awaited_once_with("BTC-USD", 60, 120, "ONE_MINUTE")
+
+
+@pytest.mark.asyncio
+async def test_alias_gap_repair_replaces_logical_store_history_from_transport():
+    fetch = AsyncMock(return_value=[_rest_candle(60)])
+    service = BoundedCandleBackfill(fetch_candles=fetch, max_requests_per_run=1)
+    service.configure_product_transports({"BTC-USDC": "BTC-USD"})
+    store = CandleStore()
+    store.set_requirement("BTC-USDC", "ONE_MINUTE", 1)
+
+    candles = await service.repair_gap(store, "BTC-USDC", lookback=1, end=120)
+
+    assert [candle.product_id for candle in candles] == ["BTC-USDC"]
+    assert store.get_history("BTC-USDC", "ONE_MINUTE") == candles
+    assert store.get_history("BTC-USD", "ONE_MINUTE") == ()
+    fetch.assert_awaited_once_with("BTC-USD", 60, 120, "ONE_MINUTE")
+
+
+@pytest.mark.asyncio
+async def test_alias_requirements_charge_distinct_physical_windows_separately():
+    async def fetch(product_id, _start, end, timeframe):
+        assert product_id == "BTC-USD"
+        assert timeframe == "ONE_MINUTE"
+        return [_rest_candle(end - 120)]
+
+    service = BoundedCandleBackfill(fetch_candles=fetch, max_requests_per_run=2)
+    service.configure_product_transports({
+        "BTC-USD": "BTC-USD",
+        "BTC-USDC": "BTC-USD",
+    })
+
+    result = await service.backfill_requirements(
+        {
+            ("BTC-USD", "ONE_MINUTE"): 10,
+            ("BTC-USDC", "ONE_MINUTE"): 10,
+        },
+        end=600,
+        gap_windows={
+            ("BTC-USD", "ONE_MINUTE"): (120, 180),
+            ("BTC-USDC", "ONE_MINUTE"): (180, 240),
+        },
+        request_limit=2,
+    )
+
+    assert result.request_count == 2
+    assert result.errors == {}
+    assert set(result.completed) == {
+        ("BTC-USD", "ONE_MINUTE"),
+        ("BTC-USDC", "ONE_MINUTE"),
+    }
+
+
+@pytest.mark.asyncio
+async def test_alias_requirements_share_one_physical_failure_without_retry_fanout():
+    fetch = AsyncMock(side_effect=RuntimeError("transport unavailable"))
+    service = BoundedCandleBackfill(fetch_candles=fetch, max_requests_per_run=1)
+    service.configure_product_transports({
+        "BTC-USD": "BTC-USD",
+        "BTC-USDC": "BTC-USD",
+    })
+
+    result = await service.backfill_requirements(
+        {
+            ("BTC-USD", "ONE_MINUTE"): 2,
+            ("BTC-USDC", "ONE_MINUTE"): 2,
+        },
+        end=180,
+        request_limit=1,
+    )
+
+    assert result.request_count == 1
+    assert set(result.errors) == {
+        ("BTC-USD", "ONE_MINUTE"),
+        ("BTC-USDC", "ONE_MINUTE"),
+    }
+    assert all("transport unavailable" in error for error in result.errors.values())
+    fetch.assert_awaited_once_with("BTC-USD", 0, 180, "ONE_MINUTE")
+
+
+@pytest.mark.parametrize(
+    "mapping",
+    [
+        {"btc-usd": "BTC-USD"},
+        {"BTC-USDC": "btc-usd"},
+        {"BTC-USDC": "BTC-USD", "BTC-USD": "ETH-USD"},
+    ],
+)
+def test_product_transport_mapping_rejects_invalid_or_non_final_targets(mapping):
+    service = BoundedCandleBackfill(fetch_candles=AsyncMock(), max_requests_per_run=1)
+
+    with pytest.raises(ValueError, match="transport"):
+        service.configure_product_transports(mapping)
+
+
+@pytest.mark.asyncio
 async def test_backfill_many_enforces_request_budget_and_concurrency():
     active = 0
     peak = 0

@@ -1,7 +1,7 @@
 """Coordinator-bounded public REST backfill for streaming candle repair."""
 
 import asyncio
-from collections.abc import Awaitable, Callable, Iterable
+from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
@@ -9,7 +9,7 @@ from functools import partial
 from typing import Any
 
 from app.coinbase_api.public_market_data import PublicRateLimitError, get_candles_strict
-from app.market_stream.models import ClosedCandle
+from app.market_stream.models import ClosedCandle, is_valid_product_id
 from app.market_stream.candle_store import CandleStore
 from app.market_stream.rollups import rollup_closed_candles
 from app.utils.candle_utils import MAX_COINBASE_CANDLES_PER_REQUEST, SYNTHETIC_TIMEFRAMES, TIMEFRAME_MAP
@@ -49,6 +49,7 @@ class RequirementBackfillResult:
 @dataclass(frozen=True)
 class _BackfillPlan:
     product_id: str
+    transport_product_id: str
     timeframe: str
     lookback: int
     source_timeframe: str
@@ -94,6 +95,25 @@ class BoundedCandleBackfill:
         self._secondary_priority_selection_cursor = 0
         self._coarse_seed_required: dict[tuple[str, str], None] = {}
         self._coarse_seed_cache: dict[tuple[str, int, int, str], ClosedCandle] = {}
+        self._product_transports: dict[str, str] = {}
+
+    def configure_product_transports(self, mapping: Mapping[str, str]) -> None:
+        """Replace logical-to-final Coinbase REST transport mappings."""
+        if not isinstance(mapping, Mapping):
+            raise ValueError("product transport mapping must be a mapping")
+        normalized = dict(mapping)
+        if any(
+            not is_valid_product_id(logical_product)
+            or not is_valid_product_id(transport_product)
+            for logical_product, transport_product in normalized.items()
+        ):
+            raise ValueError("product transport mapping contains an invalid product")
+        if any(
+            normalized.get(transport_product, transport_product) != transport_product
+            for transport_product in normalized.values()
+        ):
+            raise ValueError("product transport mapping targets must be final")
+        self._product_transports = normalized
 
     async def backfill(self, product_id: str, *, lookback: int, end: int) -> tuple[ClosedCandle, ...]:
         if not product_id or lookback <= 0:
@@ -103,7 +123,10 @@ class BoundedCandleBackfill:
         if end <= 0 or end % 60 != 0:
             raise ValueError("backfill end must be a positive one-minute boundary")
         start = end - (lookback * 60)
-        raw_candles = await self._fetch_with_permit(product_id, start, end, "ONE_MINUTE")
+        transport_product_id = self._product_transports.get(product_id, product_id)
+        raw_candles = await self._fetch_with_permit(
+            transport_product_id, start, end, "ONE_MINUTE",
+        )
         try:
             candles = tuple(sorted(
                 (self._convert_rest_candle(product_id, candle) for candle in raw_candles),
@@ -350,6 +373,7 @@ class BoundedCandleBackfill:
     ) -> _BackfillPlan:
         if not product_id or timeframe not in TIMEFRAME_MAP or lookback <= 0 or end <= 0:
             raise ValueError("backfill plan requires a product, supported timeframe, lookback, and end")
+        transport_product_id = self._product_transports.get(product_id, product_id)
         source_timeframe, factor = SYNTHETIC_TIMEFRAMES.get(timeframe, (timeframe, 1))
         target_interval = TIMEFRAME_MAP[timeframe]
         source_interval = TIMEFRAME_MAP[source_timeframe]
@@ -410,7 +434,7 @@ class BoundedCandleBackfill:
             if seed_end > 0:
                 fetch_start = seed_end
                 seed_request_window = (
-                    product_id,
+                    transport_product_id,
                     max(0, seed_end - (MAX_COINBASE_CANDLES_PER_REQUEST * seed_interval)),
                     seed_end,
                     seed_timeframe,
@@ -421,6 +445,7 @@ class BoundedCandleBackfill:
         ) + (1 if seed_request_window is not None else 0)
         return _BackfillPlan(
             product_id=product_id,
+            transport_product_id=transport_product_id,
             timeframe=timeframe,
             lookback=lookback,
             source_timeframe=source_timeframe,
@@ -436,7 +461,12 @@ class BoundedCandleBackfill:
         interval = TIMEFRAME_MAP[plan.source_timeframe]
         page_span = MAX_COINBASE_CANDLES_PER_REQUEST * interval
         source_windows = tuple(
-            (plan.product_id, start, min(start + page_span, plan.source_end), plan.source_timeframe)
+            (
+                plan.transport_product_id,
+                start,
+                min(start + page_span, plan.source_end),
+                plan.source_timeframe,
+            )
             for start in range(plan.fetch_start, plan.source_end, page_span)
         )
         if plan.seed_request_window is None:
