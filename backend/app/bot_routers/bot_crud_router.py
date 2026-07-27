@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 from typing import Dict, List, Optional, Tuple
 
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import case, desc, func, select
+from sqlalchemy import case, delete, desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.bot_routers.schemas import BotCreate, BotResponse, BotStats, BotUpdate
@@ -467,6 +467,25 @@ async def update_bot(
         raise HTTPException(status_code=404, detail="Bot not found")
 
     original_quote_currency = bot.get_quote_currency()
+    if (
+        bot_update.product_id is not None
+        and bot_update.product_ids is None
+        and not bot.product_ids
+        and len(bot.products) > 1
+    ):
+        new_quote_currency = (
+            bot_update.product_id.rsplit("-", 1)[1].upper()
+            if "-" in bot_update.product_id
+            else ""
+        )
+        if new_quote_currency != original_quote_currency:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    "Quote-currency changes for a multi-pair bot require the "
+                    "complete product_ids list"
+                ),
+            )
 
     # Allow updates while bot is active
     # Changes will apply to new signals/positions, not existing open positions
@@ -516,11 +535,18 @@ async def update_bot(
     if bot_update.product_ids is not None:
         bot.product_ids = bot_update.product_ids
         # Sync bot_products junction table: delete old, insert new
-        from sqlalchemy import delete
         await db.execute(delete(BotProduct).where(BotProduct.bot_id == bot.id))
         for pid in bot_update.product_ids:
             if pid:
                 db.add(BotProduct(bot_id=bot.id, product_id=pid))
+    elif (
+        bot_update.product_id is not None
+        and not bot.product_ids
+        and len(bot.products) <= 1
+    ):
+        # Legacy single-pair bots still carry one normalized junction row.
+        await db.execute(delete(BotProduct).where(BotProduct.bot_id == bot.id))
+        db.add(BotProduct(bot_id=bot.id, product_id=bot_update.product_id))
 
     if bot_update.split_budget_across_pairs is not None:
         bot.split_budget_across_pairs = bot_update.split_budget_across_pairs

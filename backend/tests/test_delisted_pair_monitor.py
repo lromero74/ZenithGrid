@@ -40,6 +40,7 @@ def _make_bot(
     bot.name = name
     bot.product_id = product_id
     bot.product_ids = product_ids
+    bot.get_trading_pairs.return_value = list(product_ids or ([product_id] if product_id else []))
     bot.is_active = is_active
     bot.strategy_config = strategy_config or {}
     bot.user_id = user_id
@@ -168,7 +169,7 @@ class TestProductIdDelisting:
     async def test_multi_pair_delist_cancels_and_deactivates_when_empty(self):
         """Removing all multi-pair products cancels pending and deactivates the bot."""
         bot = _make_bot(
-            product_id=None,
+            product_id="GONE-USD",
             product_ids=["GONE-USD", "ALSO-GONE-USD"],
             is_active=True,
         )
@@ -194,6 +195,7 @@ class TestProductIdDelisting:
 
         assert results["pairs_removed"] == 2
         assert bot.product_ids == []
+        assert bot.product_id is None
         assert bot.is_active is False
         mock_cancel.assert_awaited()
         affected = [b for b in results["affected_bots"] if b["bot_id"] == bot.id]
@@ -203,8 +205,8 @@ class TestProductIdDelisting:
     async def test_multi_pair_partial_delist_cancels_but_keeps_active(self):
         """Removing some (not all) pairs cancels pending; bot stays active."""
         bot = _make_bot(
-            product_id=None,
-            product_ids=["ETH-USD", "GONE-USD"],
+            product_id="GONE-USD",
+            product_ids=["GONE-USD", "ETH-USD"],
             is_active=True,
         )
         bot.products = []
@@ -229,6 +231,7 @@ class TestProductIdDelisting:
 
         assert results["pairs_removed"] == 1
         assert bot.product_ids == ["ETH-USD"]
+        assert bot.product_id == "ETH-USD"
         assert bot.is_active is True
         mock_cancel.assert_awaited()
 

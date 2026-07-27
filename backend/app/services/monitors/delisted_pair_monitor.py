@@ -3,7 +3,7 @@ Trading Pair Monitor
 
 Daily background job that:
 1. Removes delisted trading pairs from bots
-2. Adds newly listed pairs that match bot's quote currency (BTC/USD)
+2. Adds newly listed pairs that match each bot's quote currency
 """
 
 import asyncio
@@ -51,6 +51,7 @@ _STABLECOIN_TICKERS = frozenset({
     "USD", "USDC", "USDT", "DAI", "GUSD", "PAX", "BUSD",
     "USDP", "PYUSD", "EURC", "EURT", "USDS", "USD1",
 })
+_SUPPORTED_QUOTE_CURRENCIES = frozenset({"BTC", "ETH", "USD", "USDC", "USDT"})
 
 _AUTO_ADD_MIN_DAILY_CANDLES = 30
 _AUTO_ADD_DAILY_LOOKBACK_DAYS = 100
@@ -98,6 +99,7 @@ class TradingPairMonitor(SessionMakerMixin):
         self._usd_pairs: Set[str] = set()
         self._exchange_client = None
         self._raw_products: List[Dict] = []
+        self._entry_history_eligibility: Dict[str, bool] = {}
 
     async def get_available_products(self, db: AsyncSession) -> Set[str]:
         """
@@ -179,14 +181,15 @@ class TradingPairMonitor(SessionMakerMixin):
 
     def _get_quote_currency(self, pairs: List[str]) -> str:
         """Determine quote currency from a list of pairs."""
-        if not pairs:
+        quotes = {
+            pair.rsplit("-", 1)[1].upper()
+            for pair in pairs
+            if "-" in pair
+        }
+        if len(quotes) != 1:
             return None
-        first_pair = pairs[0]
-        if "-BTC" in first_pair:
-            return "BTC"
-        elif "-USD" in first_pair:
-            return "USD"
-        return None
+        quote = next(iter(quotes))
+        return quote if quote in _SUPPORTED_QUOTE_CURRENCIES else None
 
     async def _filter_auto_add_pairs_by_entry_history(self, pairs: Set[str], bot: Bot) -> Set[str]:
         """Skip auto-add candidates that cannot satisfy the bot's entry history requirements."""
@@ -211,6 +214,10 @@ class TradingPairMonitor(SessionMakerMixin):
         eligible: Set[str] = set()
 
         for product_id in sorted(pairs):
+            if product_id in self._entry_history_eligibility:
+                if self._entry_history_eligibility[product_id]:
+                    eligible.add(product_id)
+                continue
             try:
                 candles = await self._exchange_client.get_candles(
                     product_id=product_id,
@@ -224,10 +231,12 @@ class TradingPairMonitor(SessionMakerMixin):
                     "ONE_DAY history check failed: %s",
                     bot.name, bot.id, product_id, exc,
                 )
+                self._entry_history_eligibility[product_id] = False
                 continue
 
             candle_count = len(candles or [])
             if candle_count < _AUTO_ADD_MIN_DAILY_CANDLES:
+                self._entry_history_eligibility[product_id] = False
                 logger.info(
                     "Bot '%s' (id=%s): skipping auto-add candidate %s; "
                     "not enough ONE_DAY candles: %d/%d",
@@ -235,6 +244,7 @@ class TradingPairMonitor(SessionMakerMixin):
                 )
                 continue
 
+            self._entry_history_eligibility[product_id] = True
             eligible.add(product_id)
 
         return eligible
@@ -461,6 +471,7 @@ class TradingPairMonitor(SessionMakerMixin):
             "unresolvable_paper_coins": [],
             "errors": []
         }
+        self._entry_history_eligibility = {}
 
         try:
             async with self._get_sm()() as db:
@@ -573,7 +584,7 @@ class TradingPairMonitor(SessionMakerMixin):
             bp.product_id for bp in junction_products if bp.product_id
         }
         json_pairs = list(bot.product_ids or [])
-        configured_pairs = list(junction_pairs or json_pairs)
+        configured_pairs = bot.get_trading_pairs()
 
         if not configured_pairs:
             return
@@ -582,13 +593,13 @@ class TradingPairMonitor(SessionMakerMixin):
         current_pairs = set(configured_pairs)
         quote_currency = self._get_quote_currency(configured_pairs)
 
-        # Determine which pairs to check against
-        if quote_currency == "BTC":
-            valid_pairs = self._btc_pairs
-        elif quote_currency == "USD":
-            valid_pairs = self._usd_pairs
-        else:
-            return  # Unknown quote currency
+        if not quote_currency:
+            return
+        valid_pairs = {
+            product_id
+            for product_id in available_products
+            if product_id.rsplit("-", 1)[-1].upper() == quote_currency
+        }
 
         # Find delisted pairs (in bot config but not available)
         delisted_pairs = current_pairs - available_products
@@ -615,7 +626,8 @@ class TradingPairMonitor(SessionMakerMixin):
         # Add new pairs (only if auto_add_new_pairs is enabled)
         if new_pairs:
             if junction_pairs:
-                for product_id in sorted(new_pairs):
+                normalized_pairs = (current_pairs - delisted_pairs) | new_pairs
+                for product_id in sorted(normalized_pairs - junction_pairs):
                     db.add(BotProduct(bot_id=bot.id, product_id=product_id))
             else:
                 updated_pairs = list(bot.product_ids or []) + list(new_pairs)
@@ -705,6 +717,8 @@ class TradingPairMonitor(SessionMakerMixin):
             )
 
         remaining_pairs = current_pairs - delisted_pairs
+        if bot.product_id in delisted_pairs:
+            bot.product_id = sorted(remaining_pairs)[0] if remaining_pairs else None
         if not remaining_pairs:
             was_active = bool(bot.is_active)
             try:

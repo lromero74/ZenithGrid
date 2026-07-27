@@ -30,6 +30,7 @@ class TestTradingPairMonitorInit:
         assert monitor._available_products == set()
         assert monitor._btc_pairs == set()
         assert monitor._usd_pairs == set()
+        assert monitor._entry_history_eligibility == {}
 
 
 # ---------------------------------------------------------------------------
@@ -50,6 +51,12 @@ class TestGetQuoteCurrency:
         monitor = TradingPairMonitor()
         result = monitor._get_quote_currency(["ETH-USD", "SOL-USD"])
         assert result == "USD"
+
+    def test_usdc_pairs(self):
+        """USDC is a distinct supported quote currency."""
+        monitor = TradingPairMonitor()
+        result = monitor._get_quote_currency(["ETH-USDC", "SOL-USDC"])
+        assert result == "USDC"
 
     def test_empty_list_returns_none(self):
         """Edge case: empty list returns None."""
@@ -239,6 +246,7 @@ class TestCheckAndSyncPairs:
         mock_bot.id = 1
         mock_bot.name = "TestBot"
         mock_bot.product_ids = ["ETH-BTC", "DELISTED-BTC", "SOL-BTC"]
+        mock_bot.get_trading_pairs.return_value = list(mock_bot.product_ids)
         mock_bot.strategy_config = {"auto_add_new_pairs": False}
         bot_result = MagicMock()
         bot_result.scalars.return_value.all.return_value = [mock_bot]
@@ -278,6 +286,7 @@ class TestCheckAndSyncPairs:
         mock_bot.product_id = None
         mock_bot.product_ids = []
         mock_bot.products = [active_bp, delisted_bp]
+        mock_bot.get_trading_pairs.return_value = ["ETH-USD", "MEDIA-USD"]
         mock_bot.strategy_config = {"auto_add_new_pairs": False}
         bot_result = MagicMock()
         bot_result.scalars.return_value.all.return_value = [mock_bot]
@@ -308,6 +317,7 @@ class TestCheckAndSyncPairs:
         mock_bot.id = 1
         mock_bot.name = "TestBot"
         mock_bot.product_ids = ["ETH-BTC"]
+        mock_bot.get_trading_pairs.return_value = list(mock_bot.product_ids)
         mock_bot.strategy_config = {"auto_add_new_pairs": True}
         bot_result = MagicMock()
         bot_result.scalars.return_value.all.return_value = [mock_bot]
@@ -327,6 +337,52 @@ class TestCheckAndSyncPairs:
         mock_db.commit.assert_awaited_once()
 
     @pytest.mark.asyncio
+    async def test_sync_uses_canonical_usdc_pairs_instead_of_stale_usd_junction(self):
+        """Stale USD rows must not steer auto-add maintenance for a USDC bot."""
+        stale_product = MagicMock(product_id="BTC-USD")
+        bot = MagicMock()
+        bot.id = 1
+        bot.name = "Converted USDC Bot"
+        bot.product_id = "GONE-USDC"
+        bot.product_ids = ["GONE-USDC", "ETH-USDC"]
+        bot.products = [stale_product]
+        bot.get_trading_pairs.return_value = ["GONE-USDC", "ETH-USDC"]
+        bot.strategy_config = {"auto_add_new_pairs": True}
+        db = MagicMock()
+        db.delete = AsyncMock()
+        monitor = TradingPairMonitor()
+        results = {
+            "pairs_removed": 0,
+            "pairs_added": 0,
+            "affected_bots": [],
+        }
+
+        with patch(
+            "app.services.pending_order_cancel.cancel_pending_for_bots",
+            new_callable=AsyncMock,
+        ):
+            await monitor._sync_multi_pair_bot(
+                db,
+                bot,
+                {"BTC-USD", "ETH-USDC", "SOL-USDC"},
+                results,
+                set(),
+            )
+
+        bot.get_trading_pairs.assert_called_once_with()
+        assert bot.product_id == "ETH-USDC"
+        assert bot.product_ids == ["ETH-USDC"]
+        assert results["pairs_added"] == 1
+        added_products = {
+            (call.args[0].bot_id, call.args[0].product_id)
+            for call in db.add.call_args_list
+        }
+        assert added_products == {
+            (bot.id, "ETH-USDC"),
+            (bot.id, "SOL-USDC"),
+        }
+
+    @pytest.mark.asyncio
     @patch('app.database.async_session_maker')
     async def test_auto_add_skips_pairs_without_required_daily_history(self, mock_session_maker):
         """Auto-add should not add products before ONE_DAY entry indicators are computable."""
@@ -340,6 +396,7 @@ class TestCheckAndSyncPairs:
         mock_bot.product_id = None
         mock_bot.product_ids = ["ETH-USD"]
         mock_bot.products = []
+        mock_bot.get_trading_pairs.return_value = list(mock_bot.product_ids)
         mock_bot.strategy_config = {
             "auto_add_new_pairs": True,
             "base_order_conditions": [
@@ -372,6 +429,38 @@ class TestCheckAndSyncPairs:
         assert "EIGEN-USD" in mock_bot.product_ids
         assert "O-USD" not in mock_bot.product_ids
         mock_db.commit.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    async def test_entry_history_check_reuses_public_product_result_across_bots(self):
+        """One maintenance pass must not repeat Coinbase candle calls per bot."""
+        monitor = TradingPairMonitor()
+        monitor._exchange_client = AsyncMock()
+        monitor._exchange_client.get_candles.return_value = [{}] * 30
+        first_bot = MagicMock(
+            id=1,
+            name="First USDC Bot",
+            strategy_config={
+                "base_order_conditions": [{"timeframe": "ONE_DAY"}],
+            },
+        )
+        second_bot = MagicMock(
+            id=2,
+            name="Second USDC Bot",
+            strategy_config={
+                "base_order_conditions": [{"timeframe": "ONE_DAY"}],
+            },
+        )
+
+        first = await monitor._filter_auto_add_pairs_by_entry_history(
+            {"SOL-USDC"}, first_bot,
+        )
+        second = await monitor._filter_auto_add_pairs_by_entry_history(
+            {"SOL-USDC"}, second_bot,
+        )
+
+        assert first == {"SOL-USDC"}
+        assert second == {"SOL-USDC"}
+        monitor._exchange_client.get_candles.assert_awaited_once()
 
     @pytest.mark.asyncio
     @patch('app.database.async_session_maker')

@@ -781,6 +781,199 @@ class TestUpdateBot:
 
     @pytest.mark.asyncio
     @patch("app.strategies.StrategyRegistry.get_strategy")
+    async def test_update_bot_replaces_loaded_junction_products_on_quote_change(
+        self, mock_get_strategy, db_session
+    ):
+        """Changing quote currency must not retain old junction rows."""
+        from sqlalchemy import select
+
+        from app.bot_routers.bot_crud_router import update_bot
+        from app.bot_routers.schemas import BotUpdate
+        from app.models import BotProduct
+
+        user = _make_user(db_session, email="junction_quote_change@example.com")
+        db_session.add(user)
+        await db_session.flush()
+        bot = await _make_bot(
+            db_session,
+            user,
+            name="Junction Quote Change Bot",
+            product_id="BTC-USD",
+            strategy_type="indicator_based",
+            strategy_config={"quote_currency": "USD", "max_concurrent_deals": 10},
+        )
+        bot.product_ids = ["BTC-USD", "ETH-USD"]
+        db_session.add_all([
+            BotProduct(bot_id=bot.id, product_id="BTC-USD"),
+            BotProduct(bot_id=bot.id, product_id="ETH-USD"),
+        ])
+        await db_session.commit()
+        db_session.expire(bot, ["products"])
+
+        result = await update_bot(
+            bot_id=bot.id,
+            bot_update=BotUpdate(
+                product_id="BTC-USDC",
+                product_ids=["BTC-USDC", "ETH-USDC"],
+            ),
+            db=db_session,
+            current_user=user,
+        )
+        junction_products = set(
+            (
+                await db_session.execute(
+                    select(BotProduct.product_id).where(BotProduct.bot_id == bot.id)
+                )
+            ).scalars()
+        )
+
+        assert junction_products == {"BTC-USDC", "ETH-USDC"}
+        assert result.quote_currency == "USDC"
+
+    @pytest.mark.asyncio
+    @patch("app.strategies.StrategyRegistry.get_strategy")
+    async def test_update_legacy_single_product_replaces_junction_on_quote_change(
+        self, mock_get_strategy, db_session
+    ):
+        """A product_id-only conversion must replace the legacy junction row."""
+        from sqlalchemy import select
+
+        from app.bot_routers.bot_crud_router import update_bot
+        from app.bot_routers.schemas import BotUpdate
+        from app.models import BotProduct
+
+        user = _make_user(db_session, email="legacy_junction_quote_change@example.com")
+        db_session.add(user)
+        await db_session.flush()
+        bot = await _make_bot(
+            db_session,
+            user,
+            name="Legacy Junction Quote Change Bot",
+            product_id="BTC-USD",
+            strategy_type="indicator_based",
+            strategy_config={"quote_currency": "USD", "max_concurrent_deals": 10},
+        )
+        bot.product_ids = []
+        db_session.add(BotProduct(bot_id=bot.id, product_id="BTC-USD"))
+        await db_session.commit()
+        db_session.expire(bot, ["products"])
+
+        result = await update_bot(
+            bot_id=bot.id,
+            bot_update=BotUpdate(product_id="BTC-USDC"),
+            db=db_session,
+            current_user=user,
+        )
+        junction_products = set(
+            (
+                await db_session.execute(
+                    select(BotProduct.product_id).where(BotProduct.bot_id == bot.id)
+                )
+            ).scalars()
+        )
+
+        assert junction_products == {"BTC-USDC"}
+        assert result.quote_currency == "USDC"
+
+    @pytest.mark.asyncio
+    @patch("app.strategies.StrategyRegistry.get_strategy")
+    async def test_product_only_update_preserves_junction_only_multi_pair_bot(
+        self, mock_get_strategy, db_session
+    ):
+        """A legacy primary-field edit must not collapse normalized multi-pair state."""
+        from sqlalchemy import select
+
+        from app.bot_routers.bot_crud_router import update_bot
+        from app.bot_routers.schemas import BotUpdate
+        from app.models import BotProduct
+
+        user = _make_user(db_session, email="junction_only_multi@example.com")
+        db_session.add(user)
+        await db_session.flush()
+        bot = await _make_bot(
+            db_session,
+            user,
+            name="Junction Only Multi Bot",
+            product_id="BTC-USD",
+            strategy_type="indicator_based",
+            strategy_config={"quote_currency": "USD", "max_concurrent_deals": 10},
+        )
+        bot.product_ids = []
+        db_session.add_all([
+            BotProduct(bot_id=bot.id, product_id="BTC-USD"),
+            BotProduct(bot_id=bot.id, product_id="ETH-USD"),
+        ])
+        await db_session.commit()
+        db_session.expire(bot, ["products"])
+
+        await update_bot(
+            bot_id=bot.id,
+            bot_update=BotUpdate(product_id="ETH-USD"),
+            db=db_session,
+            current_user=user,
+        )
+        junction_products = set(
+            (
+                await db_session.execute(
+                    select(BotProduct.product_id).where(BotProduct.bot_id == bot.id)
+                )
+            ).scalars()
+        )
+
+        assert junction_products == {"BTC-USD", "ETH-USD"}
+
+    @pytest.mark.asyncio
+    @patch("app.strategies.StrategyRegistry.get_strategy")
+    async def test_product_only_cross_quote_update_rejects_junction_only_multi_pair_bot(
+        self, mock_get_strategy, db_session
+    ):
+        """An ambiguous quote conversion must include the complete pair list."""
+        from fastapi import HTTPException
+        from sqlalchemy import select
+
+        from app.bot_routers.bot_crud_router import update_bot
+        from app.bot_routers.schemas import BotUpdate
+        from app.models import BotProduct
+
+        user = _make_user(db_session, email="junction_only_cross_quote@example.com")
+        db_session.add(user)
+        await db_session.flush()
+        bot = await _make_bot(
+            db_session,
+            user,
+            name="Junction Only Cross Quote Bot",
+            product_id="BTC-USD",
+            strategy_type="indicator_based",
+            strategy_config={"quote_currency": "USD", "max_concurrent_deals": 10},
+        )
+        bot.product_ids = []
+        db_session.add_all([
+            BotProduct(bot_id=bot.id, product_id="BTC-USD"),
+            BotProduct(bot_id=bot.id, product_id="ETH-USD"),
+        ])
+        await db_session.commit()
+        db_session.expire(bot, ["products"])
+
+        with pytest.raises(HTTPException, match="complete product_ids"):
+            await update_bot(
+                bot_id=bot.id,
+                bot_update=BotUpdate(product_id="BTC-USDC"),
+                db=db_session,
+                current_user=user,
+            )
+        junction_products = set(
+            (
+                await db_session.execute(
+                    select(BotProduct.product_id).where(BotProduct.bot_id == bot.id)
+                )
+            ).scalars()
+        )
+
+        assert bot.product_id == "BTC-USD"
+        assert junction_products == {"BTC-USD", "ETH-USD"}
+
+    @pytest.mark.asyncio
+    @patch("app.strategies.StrategyRegistry.get_strategy")
     async def test_update_bot_quote_change_does_not_clear_gates_when_commit_fails(
         self, mock_get_strategy, db_session
     ):
