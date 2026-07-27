@@ -3134,6 +3134,21 @@ failures and invalidates the v3.39.34 generation. Later uptime from this process
 quantitative Phase 3, or canary credit. The next tagged generation must retain coalesced exact-account telemetry
 through a transient multi-timeout Redis stall rather than discarding the newest snapshot after two attempts.
 
+**v3.39.35 planned telemetry-retention correction (2026-07-27 UTC):** the runtime publisher now distinguishes a
+transient bounded-attempt timeout from a graceful-shutdown flush failure. An active exact-account scope that times out
+twice remains dirty and is retried with the newest coalesced snapshot on a later debounce wave; a removed bot scope is
+discarded, while shutdown retains its existing finite deadline and counts any scope still unpublished at that
+deadline. Retry telemetry counts every later-wave attempt, and terminal publication failures remain available for
+deterministic payload or shutdown loss. Regression coverage reproduces two consecutive timed-out writes followed by
+recovery and proves the newest exact-account snapshot is published with zero permanent failures. It also forces only
+one account to time out while a second account for the same user and a third account for another user publish
+normally, proving retry state and Redis keys do not bleed across accounts or users. Active-flush, stale-signal,
+scope-removal, non-timeout failure, coalescing, and bounded-shutdown regressions remain green. The change adds no
+Coinbase calls and does not alter subscriptions, strategy evaluation, durable shadow replay, or execution ownership.
+All 1,092 market-stream tests pass with warnings treated as errors, and the complete backend suite passes 9,429 tests
+with 60 intentional skips. It requires a fresh tagged production generation and grants no acceptance credit before
+deployment.
+
 ---
 
 ## Rollout and Deployment
