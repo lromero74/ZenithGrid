@@ -133,9 +133,23 @@ async def test_process_trades_closes_stores_and_checkpoints_ready_candle():
 
 @pytest.mark.asyncio
 async def test_checkpoint_write_failure_keeps_closed_candle_available():
+    persisted = []
+    attempts = 0
     checkpoints = AsyncMock()
-    checkpoints.save_checkpoints.side_effect = ConnectionError("redis unavailable")
-    pipeline = StreamCandlePipeline(redis=AsyncMock(), checkpoint_store=checkpoints)
+    pipeline = StreamCandlePipeline(
+        redis=AsyncMock(),
+        checkpoint_store=checkpoints,
+        checkpoint_retry_delay_seconds=0,
+    )
+
+    async def save(candles, *, timeout_seconds):
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise ConnectionError("redis unavailable")
+        persisted.extend(candles)
+
+    checkpoints.save_checkpoints.side_effect = save
 
     await pipeline.process_trades(
         (_trade("btc", 1), _trade("eth", 1, "ETH-USD")),
@@ -151,7 +165,12 @@ async def test_checkpoint_write_failure_keeps_closed_candle_available():
 
     assert pipeline.store.get_history("BTC-USD", "ONE_MINUTE") == (closed[0],)
     assert pipeline.store.get_history("ETH-USD", "ONE_MINUTE") == (closed[1],)
-    assert pipeline.checkpoint_failures == 2
+    assert persisted == list(closed)
+    assert pipeline.checkpoint_telemetry() == {
+        "checkpoint_pending": 0,
+        "checkpoint_retries": 1,
+        "checkpoint_failures": 0,
+    }
 
 
 @pytest.mark.asyncio
@@ -163,9 +182,9 @@ async def test_partial_checkpoint_batch_failure_counts_only_unpersisted_remainde
     )
     pipeline = StreamCandlePipeline(redis=AsyncMock(), checkpoint_store=checkpoints)
 
-    await pipeline._save_checkpoints((_checkpoint(), _checkpoint("ETH-USD")))
+    failed = await pipeline._save_checkpoints((_checkpoint(), _checkpoint("ETH-USD")))
 
-    assert pipeline.checkpoint_failures == 1
+    assert failed == (_checkpoint("ETH-USD"),)
     checkpoints.save_checkpoints.assert_awaited_once()
     assert checkpoints.save_checkpoints.await_args.args == (
         (_checkpoint(), _checkpoint("ETH-USD")),
@@ -208,6 +227,8 @@ async def test_hung_checkpoint_write_times_out_without_losing_candle():
     pipeline = StreamCandlePipeline(
         redis=redis,
         checkpoint_timeout_seconds=0.01,
+        checkpoint_retry_delay_seconds=0,
+        checkpoint_shutdown_timeout_seconds=0.03,
     )
     await pipeline.process_trades(
         (_trade("one", 1),), received_at=BASE_TIME + timedelta(seconds=1), product_ids=("BTC-USD",),
@@ -216,7 +237,7 @@ async def test_hung_checkpoint_write_times_out_without_losing_candle():
     closed = await pipeline.process_trades(
         (), received_at=BASE_TIME + timedelta(seconds=62), product_ids=("BTC-USD",),
     )
-    await pipeline.flush_checkpoints()
+    await pipeline.stop_checkpoint_writer()
 
     assert pipeline.store.get_history("BTC-USD", "ONE_MINUTE") == closed
     assert pipeline.checkpoint_failures == 1
@@ -667,7 +688,7 @@ async def test_repair_and_live_checkpoints_preserve_latest_writer_order(start_of
 
 
 @pytest.mark.asyncio
-async def test_cancelled_repair_wait_does_not_cancel_shared_checkpoint_writer():
+async def test_repair_returns_without_waiting_for_shared_checkpoint_writer():
     write_started = asyncio.Event()
     release_write = asyncio.Event()
     persisted = []
@@ -693,10 +714,7 @@ async def test_cancelled_repair_wait_does_not_cancel_shared_checkpoint_writer():
         repair_fences={},
     ))
     await asyncio.wait_for(write_started.wait(), timeout=0.05)
-
-    repair_task.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await repair_task
+    await asyncio.wait_for(repair_task, timeout=0.05)
 
     assert pipeline._checkpoint_flush_task is not None
     assert not pipeline._checkpoint_flush_task.cancelled()
@@ -727,6 +745,7 @@ async def test_failed_checkpoint_wave_does_not_drop_newer_pending_wave():
         redis=AsyncMock(),
         checkpoint_store=checkpoints,
         checkpoint_timeout_seconds=0.2,
+        checkpoint_retry_delay_seconds=0,
     )
     first = _checkpoint()
     second = ClosedCandle(**{
@@ -742,7 +761,34 @@ async def test_failed_checkpoint_wave_does_not_drop_newer_pending_wave():
 
     assert persisted == [second]
     assert checkpoints.save_checkpoints.await_count == 2
-    assert pipeline.checkpoint_failures == 1
+    assert pipeline.checkpoint_telemetry() == {
+        "checkpoint_pending": 0,
+        "checkpoint_retries": 1,
+        "checkpoint_failures": 0,
+    }
+
+
+@pytest.mark.asyncio
+async def test_checkpoint_shutdown_bounds_persistent_failure_and_counts_terminal_loss_once():
+    checkpoints = AsyncMock()
+    checkpoints.save_checkpoints.side_effect = ConnectionError("redis unavailable")
+    pipeline = StreamCandlePipeline(
+        redis=AsyncMock(),
+        checkpoint_store=checkpoints,
+        checkpoint_timeout_seconds=0.01,
+        checkpoint_retry_delay_seconds=0.005,
+        checkpoint_shutdown_timeout_seconds=0.03,
+    )
+
+    pipeline._queue_checkpoints((_checkpoint(),))
+    await asyncio.sleep(0)
+    await pipeline.stop_checkpoint_writer()
+
+    telemetry = pipeline.checkpoint_telemetry()
+    assert telemetry["checkpoint_pending"] == 0
+    assert telemetry["checkpoint_retries"] >= 1
+    assert telemetry["checkpoint_failures"] == 1
+    assert pipeline._checkpoint_flush_task is None
 
 
 @pytest.mark.asyncio
@@ -765,18 +811,19 @@ async def test_checkpoint_slot_waiters_share_one_deadline_without_failure_convoy
     batches = tuple((_checkpoint(f"ASSET-{index}-USD"),) for index in range(8))
     started_at = asyncio.get_running_loop().time()
 
-    await asyncio.gather(*(pipeline._save_checkpoints(batch) for batch in batches))
+    failed = await asyncio.gather(*(pipeline._save_checkpoints(batch) for batch in batches))
 
     elapsed = asyncio.get_running_loop().time() - started_at
     assert elapsed < 0.12
     assert calls == 4
-    assert pipeline.checkpoint_failures == 8
+    assert sum(len(batch) for batch in failed) == 8
+    assert pipeline.checkpoint_failures == 0
 
     checkpoints.save_checkpoints.side_effect = None
     await pipeline._save_checkpoints((_checkpoint("RECOVERED-USD"),))
 
     assert checkpoints.save_checkpoints.await_count == 5
-    assert pipeline.checkpoint_failures == 8
+    assert pipeline.checkpoint_failures == 0
 
 
 @pytest.mark.asyncio
@@ -2167,6 +2214,7 @@ async def test_sparse_normalization_failure_clears_gap_but_keeps_evaluation_fail
         repair_fences=pipeline.get_repair_fences(requirement),
         repair_windows=result.coverage_windows,
     )
+    await pipeline.flush_checkpoints()
     snapshot = await pipeline.snapshot_as_of(
         "THIN-USD",
         {"ONE_MINUTE": 5},
@@ -2223,6 +2271,7 @@ async def test_exact_gap_candle_preserves_history_and_restores_healthy_snapshot(
         repair_fences=pipeline.get_repair_fences(requirement),
         repair_windows=result.coverage_windows,
     )
+    await pipeline.flush_checkpoints()
     snapshot = await pipeline.snapshot_as_of(
         "THIN-USD",
         {"ONE_MINUTE": 2},

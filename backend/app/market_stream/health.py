@@ -72,6 +72,7 @@ class StreamHealthTracker:
             "duplicate_trades", "late_after_close", "closed_dedup_trade_ids",
             "max_closed_dedup_trade_ids", "closed_dedup_capacity_evictions",
             "late_published_source_timely", "late_published_source_late", "late_deadline",
+            "checkpoint_pending", "checkpoint_retries", "checkpoint_failures",
         }
         if (
             not isinstance(telemetry, dict)
@@ -552,6 +553,8 @@ class StreamHealthTracker:
             alerts.append("subscription_redundancy_incomplete")
         if self._candle_builder.get("closed_dedup_capacity_evictions", 0) > 0:
             alerts.append("stream_dedup_capacity_exhausted")
+        if self._candle_builder.get("checkpoint_failures", 0) > 0:
+            alerts.append("stream_checkpoint_failures")
         if (
             self._shadow_evaluation.get("route_usage_pct", 0) >= 80
             or self._shadow_evaluation.get("pending_usage_pct", 0) >= 80

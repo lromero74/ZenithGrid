@@ -2123,6 +2123,7 @@
         "apply_backfill",
         "apply_parity_quarantine",
         "begin_observation",
+        "checkpoint_telemetry",
         "configure_requirements",
         "flush_checkpoints",
         "get_acceptance_state",
@@ -2138,7 +2139,8 @@
         "replace_requirements",
         "restore",
         "set_close_source_active",
-        "snapshot_as_of"
+        "snapshot_as_of",
+        "stop_checkpoint_writer"
       ]
     },
     "functions": []
@@ -2435,6 +2437,7 @@
         "_publish_pending_recovery_exercise_completion",
         "_publish_recovery_exercise_result",
         "_reconcile_subscriptions",
+        "_record_candle_health",
         "_record_recovered_reconnects",
         "_recovery_exercise_rejection_reason",
         "_reject_recovery_exercise",
