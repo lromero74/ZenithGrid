@@ -2,11 +2,10 @@ import asyncio
 from datetime import datetime, timezone
 from decimal import Decimal
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-import app.market_stream.evaluation_coordinator as evaluation_coordinator
 from app.market_stream.close_capture import ShadowCloseCaptureWriter
 from app.market_stream.evaluation_coordinator import ShadowCaptureReport, ShadowEvaluationCoordinator
 from app.market_stream.bot_telemetry import StreamBotTelemetryStore
@@ -147,6 +146,14 @@ class FakeJournal:
         )
 
 
+class FingerprintCheckingJournal(FakeJournal):
+    async def acknowledge(self, work):
+        stored = self.pending.get(work.route.account_id, {}).get(work.work_field)
+        if stored is not None and stored != work:
+            raise ValueError("stored shadow work conflicts with the acknowledgement scope")
+        return await super().acknowledge(work)
+
+
 class FailOnceAcknowledgeJournal(FakeJournal):
     def __init__(self, pending=()):
         super().__init__(pending)
@@ -282,40 +289,51 @@ async def test_capture_writer_retries_partial_exact_account_reservation_end_to_e
 
 
 @pytest.mark.asyncio
-async def test_capture_reuses_subscription_fingerprint_for_immutable_index_generation():
+async def test_inflight_work_retains_original_subscription_fingerprint_across_index_replacement():
     subscription = _subscription()
     index = StreamSubscriptionIndex((subscription,))
     pipeline = StreamCandlePipeline(redis=AsyncMock())
     pipeline.configure_requirements(index.requirements)
     pipeline.store.append(_candle(), recorded_at=NOW)
-    pipeline.store.append(_candle(120), recorded_at=NOW)
+    started = asyncio.Event()
+    release = asyncio.Event()
 
-    with patch(
-        "app.market_stream.evaluation_coordinator.subscription_fingerprint",
-        wraps=evaluation_coordinator.subscription_fingerprint,
-    ) as fingerprint:
-        coordinator = ShadowEvaluationCoordinator(
-            index,
-            pipeline,
-            FakeJournal(),
-            FakeStateStore(),
-            AsyncMock(side_effect=_result),
-        )
-        assert fingerprint.call_count == 1
-        assert set(coordinator._subscription_fingerprints) == {(10, 1, 100)}
+    async def delayed_handler(work):
+        started.set()
+        await release.wait()
+        return _result(work)
 
-        await coordinator.capture_closes((_candle(),))
-        await coordinator.capture_closes((_candle(120),))
+    journal = FingerprintCheckingJournal()
+    coordinator = ShadowEvaluationCoordinator(
+        index,
+        pipeline,
+        journal,
+        FakeStateStore(),
+        delayed_handler,
+    )
+    await coordinator.start()
+    await coordinator.capture_closes((_candle(),))
+    await started.wait()
 
-        assert fingerprint.call_count == 1
+    replacement = BotStreamSubscription(
+        bot_id=1,
+        account_id=10,
+        category_user_id=100,
+        strategy_type="indicator_based",
+        requirements=(
+            ("BTC-USD", "ONE_MINUTE", 1),
+            ("BTC-USD", "FIVE_MINUTE", 1),
+        ),
+        open_position_product_ids=(),
+    )
+    await coordinator.replace_subscription_index(StreamSubscriptionIndex((replacement,)))
+    release.set()
+    await coordinator.scheduler.join()
 
-        replacement = StreamSubscriptionIndex((
-            _subscription(bot_id=2, account_id=20, category_user_id=200),
-        ))
-        await coordinator.replace_subscription_index(replacement)
-
-        assert fingerprint.call_count == 2
-        assert set(coordinator._subscription_fingerprints) == {(20, 2, 200)}
+    assert coordinator.scheduler.terminal_acknowledgement_failures == 0
+    assert coordinator.scheduler.failed_work == 0
+    assert journal.pending == {}
+    await coordinator.stop()
 
 
 @pytest.mark.asyncio
