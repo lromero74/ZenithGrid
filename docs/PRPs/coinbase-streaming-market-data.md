@@ -3032,6 +3032,18 @@ reconnects, sequence gaps, parse failures, and service restarts. Exact restart g
 active or cumulative repair-SLA breach. This proves the tagged correction remains lossless through the prior failure
 window and actual close pressure, but restart/history convergence and every later gate remain open.
 
+At `03:23:02Z`, the same untouched generation dropped three checkpoint batches containing 7, 7, and 8 candles after
+their shared one-second deadlines expired. At `03:24:06Z`, three more checkpoint pipelines failed with 6, 8, and 6
+candles remaining, coincident with one shadow evaluation timeout for account 9/bot 56 on `PUMP-USD` one-minute data.
+Redis showed zero blocked clients, rejected connections, or evictions; the trader remained leader with roughly 55%
+CPU and 427 MB RSS, and current-generation Coinbase throttling remained zero. Slowlog samples instead showed
+concurrent shadow Lua work reaching roughly 234 ms while restart repair and minute-close persistence competed through
+the same four checkpoint slots. Bot-telemetry retries and losses remained zero, so the v3.39.33 publisher correction
+is behaving as designed, but checkpoint and shadow loss invalidate the entire generation for restart, resource,
+reconnect, quantitative Phase 3, and canary credit. Do not restart merely to clear these process-lifetime counters.
+The follow-up must reserve bounded checkpoint progress for live closes while preventing repair persistence from
+occupying every slot, without increasing total Redis concurrency or Coinbase traffic.
+
 ---
 
 ## Rollout and Deployment
