@@ -3003,6 +3003,21 @@ with warnings treated as errors, and the complete backend suite passes 9,417 tes
 implementation evidence requires a fresh tagged production generation and grants no restart, reconnect, quantitative
 Phase 3, or canary credit.
 
+**v3.39.33 tagged deployment baseline (2026-07-27 UTC):** the canonical Lightsail backend deployment completed after
+a PostgreSQL backup and no-op migration pass. Both split roles started at `02:52:33Z` on the exact tag with zero
+systemd restarts, the combined unit inactive, one trading-leader lease, and stream execution disabled. All 300
+intended products confirmed on both physical market-trade sources. Through the first minute and five-minute close
+boundaries, shadow evaluation completed 1,039 routes with zero pending, failed, timed-out, terminal, overflow,
+bot-telemetry retry, bot-telemetry loss, or checkpoint-batch failure. There were no current-generation Coinbase
+rate-limit events, cooldown, reconnects, sequence gaps, parse failures, or active live gaps. The only alert remained
+the pre-existing 4,251/5,000 route-capacity warning.
+
+The fresh schema-v4 `restart_restored` challenge is exact but incomplete. At 283.93 seconds, readiness observation
+was active with 571 exact restart gaps, 1,449 warming series, zero active or cumulative repair-SLA breaches, and no
+current-generation throttle gate failure. Quantitative evidence and parity had not started. The bounded reconnect
+exercise therefore remains correctly blocked until restart/history recovery completes; this baseline grants no
+restart, reconnect, quantitative Phase 3, or canary credit.
+
 ---
 
 ## Rollout and Deployment
