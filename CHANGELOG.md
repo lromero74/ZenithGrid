@@ -5,6 +5,11 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.39.45] - 2026-07-27
+
+### Fixed
+- **Bot configuration changes no longer make in-flight streaming evaluations conflict with their durable journal records.** Each immutable, exact-account subscription now retains its own precomputed fingerprint, so work captured before a subscription-index replacement finishes against its original generation while new work uses the replacement. Minute-close performance reuse, account isolation, fail-closed replay, strategy behavior, and REST execution ownership are preserved.
+
 ## [v3.39.44] - 2026-07-27
 
 ### Fixed
