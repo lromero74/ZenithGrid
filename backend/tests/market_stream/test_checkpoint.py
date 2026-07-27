@@ -1,10 +1,10 @@
 import json
 from decimal import Decimal
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from app.market_stream.checkpoint import CandleCheckpointStore, CheckpointError
+from app.market_stream.checkpoint import CandleCheckpointStore, CheckpointBatchError, CheckpointError
 from app.market_stream.models import ClosedCandle
 
 
@@ -39,13 +39,17 @@ def _synthetic_candle() -> ClosedCandle:
 
 @pytest.mark.asyncio
 async def test_checkpoint_round_trips_compact_decimal_candle():
-    redis = AsyncMock()
+    redis = MagicMock()
+    redis.get = AsyncMock()
+    redis_pipeline = MagicMock()
+    redis_pipeline.execute = AsyncMock()
+    redis.pipeline.return_value = redis_pipeline
     store = CandleCheckpointStore(redis, ttl_seconds=3600)
     redis.get.return_value = None
 
     await store.save_checkpoint(_candle())
 
-    key, raw = redis.set.await_args.args
+    key, raw = redis_pipeline.set.call_args.args
     payload = json.loads(raw)
     assert key == "zenith:market-stream:candle:BTC-USD:ONE_MINUTE"
     assert payload == {
@@ -62,7 +66,8 @@ async def test_checkpoint_round_trips_compact_decimal_candle():
         "xt": 0,
     }
     assert "trades" not in payload
-    assert redis.set.await_args.kwargs == {"ex": 3600}
+    assert redis_pipeline.set.call_args.kwargs == {"ex": 3600}
+    redis_pipeline.execute.assert_awaited_once_with()
 
     redis.get.return_value = raw
     loaded = await store.load_checkpoint("BTC-USD", "ONE_MINUTE")
@@ -71,11 +76,15 @@ async def test_checkpoint_round_trips_compact_decimal_candle():
 
 @pytest.mark.asyncio
 async def test_checkpoint_round_trips_synthetic_provenance():
-    redis = AsyncMock()
+    redis = MagicMock()
+    redis.get = AsyncMock()
+    redis_pipeline = MagicMock()
+    redis_pipeline.execute = AsyncMock()
+    redis.pipeline.return_value = redis_pipeline
     store = CandleCheckpointStore(redis)
 
     await store.save_checkpoint(_synthetic_candle())
-    redis.get.return_value = redis.set.await_args.args[1]
+    redis.get.return_value = redis_pipeline.set.call_args.args[1]
 
     assert await store.load_checkpoint("BTC-USD", "ONE_MINUTE") == _synthetic_candle()
 
@@ -141,7 +150,10 @@ async def test_malformed_numeric_or_unaligned_checkpoint_fails_closed(payload):
 
 @pytest.mark.asyncio
 async def test_checkpoint_ttl_exceeds_long_timeframe_interval():
-    redis = AsyncMock()
+    redis = MagicMock()
+    redis_pipeline = MagicMock()
+    redis_pipeline.execute = AsyncMock()
+    redis.pipeline.return_value = redis_pipeline
     candle = ClosedCandle(
         product_id="BTC-PERP-INTX",
         timeframe="ONE_DAY",
@@ -156,8 +168,8 @@ async def test_checkpoint_ttl_exceeds_long_timeframe_interval():
 
     await CandleCheckpointStore(redis).save_checkpoint(candle)
 
-    assert redis.set.await_args.kwargs["ex"] > 86_400
-    assert redis.set.await_args.args[0].endswith("BTC-PERP-INTX:ONE_DAY")
+    assert redis_pipeline.set.call_args.kwargs["ex"] > 86_400
+    assert redis_pipeline.set.call_args.args[0].endswith("BTC-PERP-INTX:ONE_DAY")
 
 
 def test_checkpoint_rejects_unknown_timeframe_and_unsafe_product_id():
@@ -171,11 +183,61 @@ def test_checkpoint_rejects_unknown_timeframe_and_unsafe_product_id():
 
 @pytest.mark.asyncio
 async def test_checkpoint_rejects_misaligned_candle_before_redis_write():
-    redis = AsyncMock()
+    redis = MagicMock()
     candle = _candle()
     object.__setattr__(candle, "start", candle.start + 1)
 
     with pytest.raises(ValueError, match="aligned"):
         await CandleCheckpointStore(redis).save_checkpoint(candle)
 
-    redis.set.assert_not_awaited()
+    redis.pipeline.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_checkpoint_batch_uses_bounded_nontransactional_redis_pipelines():
+    redis = MagicMock()
+    first_pipeline = MagicMock()
+    first_pipeline.execute = AsyncMock()
+    second_pipeline = MagicMock()
+    second_pipeline.execute = AsyncMock()
+    redis.pipeline.side_effect = (first_pipeline, second_pipeline)
+    candles = tuple(_candle() for _ in range(251))
+
+    await CandleCheckpointStore(redis).save_checkpoints(candles)
+
+    assert redis.pipeline.call_count == 2
+    redis.pipeline.assert_called_with(transaction=False)
+    assert first_pipeline.set.call_count == 250
+    assert second_pipeline.set.call_count == 1
+    first_pipeline.execute.assert_awaited_once_with()
+    second_pipeline.execute.assert_awaited_once_with()
+
+
+@pytest.mark.asyncio
+async def test_checkpoint_batch_validates_every_candle_before_redis_write():
+    redis = MagicMock()
+    invalid = _candle()
+    object.__setattr__(invalid, "start", invalid.start + 1)
+
+    with pytest.raises(ValueError, match="aligned"):
+        await CandleCheckpointStore(redis).save_checkpoints((_candle(), invalid))
+
+    redis.pipeline.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_checkpoint_batch_failure_reports_only_current_and_unattempted_candles():
+    redis = MagicMock()
+    first_pipeline = MagicMock()
+    first_pipeline.execute = AsyncMock()
+    second_pipeline = MagicMock()
+    second_pipeline.execute = AsyncMock(side_effect=ConnectionError("redis unavailable"))
+    redis.pipeline.side_effect = (first_pipeline, second_pipeline)
+    candles = tuple(_candle() for _ in range(251))
+
+    with pytest.raises(CheckpointBatchError) as error:
+        await CandleCheckpointStore(redis).save_checkpoints(candles, timeout_seconds=0.1)
+
+    assert error.value.failed_count == 1
+    first_pipeline.execute.assert_awaited_once_with()
+    second_pipeline.execute.assert_awaited_once_with()
