@@ -3569,6 +3569,67 @@ checkpoint dirty for a follow-up write. The payload contains no user, account, b
 budget data. A fresh tagged production generation must prove the cohort remains exact across the status-refresh
 boundary before restart, reconnect, quantitative acceptance, or canary credit is granted.
 
+**v3.39.46 tagged production continuation (2026-07-27 21:48 UTC):** the canonical Lightsail backend deployment
+completed from annotated tag `v3.39.46` at merge commit `8687c8e21f4907c4f4a0dfe180dbb740e60c5b52` after backup
+`backups/postgres.bak.update_20260727_214807.dump` and a no-op migration pass. Both split roles reported the exact
+tag with zero systemd restarts, the trader retained the sole leader lease, stream execution remained disabled, and
+REST remained the sole entry owner. The restored evidence cohort initially remained exact at 430 intended products
+and 2,697 product/timeframe series with `window_reset_reason=restart_restored`; both physical sources confirmed all
+430 products and health retained no alerts.
+
+The new `zenith:market-stream:product-status` checkpoint appeared immediately with schema version 1, a two-hour TTL,
+430 bounded public product entries, and only `disabled` plus `event_time` fields. It contained no user, account, bot,
+strategy, position, balance, budget, or execution data. During the first 20 minutes, the initial 477 exact restart
+gaps repaired to zero under the unchanged 15-request-per-minute global Coinbase REST ceiling. Additional delayed
+pre-start timeframe buckets subsequently joined the exact restart challenge, so restart completion remained open.
+No active or cumulative repair-SLA breach, rate-limit event, checkpoint loss/retry, capture loss/retry, terminal
+acknowledgement failure/retry, scheduler failure/timeout/overflow, or health alert occurred. Two natural
+primary-source keepalive reconnects were absorbed by redundant sources before history readiness; they receive no
+controlled reconnect credit.
+
+An uninterrupted exact-tag resource audit under maximum repair load passed all 15 automated gates over 900.031
+seconds: 32.912884% aggregate service CPU, 575,528,960-byte peak service memory, 5,463,889-byte peak stream Redis
+usage, 63,120.391474 bytes/second WebSocket ingress, 30/30 cadence-valid API probes, 0.542205-second maximum API
+latency, and zero service restarts, leader-loss events, OOM events, topology changes, or probe failures. This grants
+fresh v3.39.46 resource-budget evidence only.
+
+**v3.39.46 recurring-cohort root cause (2026-07-27 22:45 UTC):** the exact cohort reset again at the same
+approximately 57-minute post-start boundary, from 430 products and 2,697 series to 448 products and 2,825 series.
+The product-status checkpoint was present, current, bounded, and healthy. A simultaneous cached-versus-fresh
+Coinbase product comparison was also exact: both responses contained 937 raw products and produced the same
+929-product logical transport plan. The v3.39.46 product-status hypothesis was therefore disproved.
+
+The actual changing input was the global delist-risk classifier. APScheduler launched it 30 minutes after every
+process start, regardless of when its previous daily pass completed. Its metrics and AI pass took approximately
+27 minutes, then restored category rows and legitimately changed bot category-filtered requirements. Because its
+last completion existed only in process scheduling state, every deployment or trader restart repeated the global
+classification and reset the acceptance cohort around startup plus 57 minutes. Production retained REST execution
+ownership throughout, so this invalidated evidence without exposing order execution to the unstable generation.
+
+v3.39.47 makes the classifier cadence durable in the global `system.settings` table. A successful classifier pass
+records its UTC completion in the same transaction as category mutations; failed passes do not advance the marker.
+An hourly due check skips completions from the preceding 23 hours, preventing restart-triggered duplication without
+letting a restart just before the threshold postpone classification for another day. The first scheduled invocation
+after this release initializes a missing marker without reclassifying, avoiding one final transition reset on
+deployments upgraded from v3.39.46. The marker is global because the classified category catalog is global and
+contains no account, user, bot, position, balance, budget, credential, or execution state. Direct classifier
+invocations retain their existing behavior.
+
+**v3.39.47 continuation checklist:**
+
+- [ ] Deploy the exact annotated tag with split-role health and REST-only execution ownership.
+- [ ] Confirm the first scheduled classifier invocation initializes the missing durable marker without category changes.
+- [ ] Retain one exact requirement cohort beyond the previous 57-minute reset boundary.
+- [ ] Settle every exact restart bucket without a repair-SLA breach or Coinbase throttle.
+- [ ] Reach zero WARMING series without a requirement/status-cohort reset.
+- [ ] Credit the armed restart challenge from the first post-ready live trade-bearing candle.
+- [ ] Complete the bounded both-source shard reconnect and exact-gap repair exercise.
+- [ ] Complete the six-hour/100,000-close breadth, availability, and latency window.
+- [ ] Complete 10,000 REST candle comparisons and 10,000 context-identical decision comparisons.
+- [ ] Activate, quantify, replay-test, restart-test, disconnect-test, and hand back the exact paper canary.
+- [ ] Rehearse the global rollback/kill switch and return all routes to REST.
+- [ ] Obtain explicit approval and conservative limits before any real-account canary.
+
 ---
 
 ## Rollout and Deployment

@@ -3924,6 +3924,8 @@
   "backend/app/services/delist_risk/classifier.py": {
     "classes": {},
     "functions": [
+      "_get_last_delist_risk_run_timestamp",
+      "_record_delist_risk_run_timestamp",
       "build_delist_reason",
       "category_of",
       "parse_prior_category",

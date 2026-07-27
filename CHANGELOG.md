@@ -5,6 +5,11 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.39.47] - 2026-07-27
+
+### Fixed
+- **Trader restarts no longer repeat the global delist-risk classification and reset streaming acceptance coverage.** Successful classifications now store a tenant-free durable completion timestamp, recent runs are skipped, and an hourly due check prevents restart timing from postponing the next daily pass. The first upgraded scheduled run initializes the cadence without changing categories; failed runs remain eligible for retry. Bot category filters, account isolation, Coinbase request ceilings, and REST execution ownership remain unchanged.
+
 ## [v3.39.46] - 2026-07-27
 
 ### Fixed

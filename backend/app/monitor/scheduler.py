@@ -114,12 +114,13 @@ def _register_tier2_jobs(startup_time: datetime, scheduler: AsyncIOScheduler) ->
     from app.services.delist_risk.classifier import run_delist_risk_classifier_once
     scheduler.add_job(
         run_delist_risk_classifier_once,
-        IntervalTrigger(hours=24),
+        IntervalTrigger(hours=1),
         id="delist_risk_classifier",
         max_instances=1,
         coalesce=True,
         replace_existing=True,
         next_run_time=startup_time + timedelta(minutes=30),
+        kwargs={"initialize_missing_cadence": True},
     )
 
     from app.services.monitors.ban_monitor import run_ban_monitor_once
