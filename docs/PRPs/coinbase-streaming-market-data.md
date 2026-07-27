@@ -3024,6 +3024,14 @@ current-generation throttle gate failure. Quantitative evidence and parity had n
 exercise therefore remains correctly blocked until restart/history recovery completes; this baseline grants no
 restart, reconnect, quantitative Phase 3, or canary credit.
 
+At 1,487.267 seconds, beyond the age at which v3.39.32 lost bot telemetry, v3.39.33 had completed 13,313 shadow
+evaluations. A close burst temporarily raised scheduler/terminal work, then every scheduler, durable, terminal, and
+deferred queue drained to zero. Bot-telemetry retry attempts and permanent losses both remained zero, as did
+checkpoint-batch failures, shadow failures/timeouts, overflows, current-generation Coinbase throttles, live gaps,
+reconnects, sequence gaps, parse failures, and service restarts. Exact restart gaps fell from 571 to 98 without an
+active or cumulative repair-SLA breach. This proves the tagged correction remains lossless through the prior failure
+window and actual close pressure, but restart/history convergence and every later gate remain open.
+
 ---
 
 ## Rollout and Deployment
