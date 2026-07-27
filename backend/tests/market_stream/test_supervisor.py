@@ -8,6 +8,7 @@ from unittest.mock import ANY, AsyncMock, MagicMock, call, patch
 import pytest
 
 from app.market_stream.acceptance import ACCEPTANCE_REDIS_KEY, StreamAcceptanceTracker
+from app.market_stream.close_capture import ShadowCloseCaptureWriter, queue_shadow_closes
 from app.market_stream.config import StreamMarketDataConfig
 from app.market_stream.gap_repair import BoundedCandleBackfill, RequirementBackfillResult
 from app.market_stream.invalidation import STREAM_SUBSCRIPTION_INVALIDATION_CHANNEL
@@ -23,6 +24,20 @@ from app.market_stream.subscriptions import BotStreamSubscription, StreamSubscri
 
 
 FIXTURE_DIR = Path(__file__).parent / "fixtures"
+
+
+def _closed_candle(start=60, product_id="BTC-USD"):
+    return ClosedCandle(
+        product_id=product_id,
+        timeframe="ONE_MINUTE",
+        start=start,
+        open=Decimal("100"),
+        high=Decimal("100"),
+        low=Decimal("100"),
+        close=Decimal("100"),
+        volume=Decimal("1"),
+        trade_count=1,
+    )
 
 
 class BlockingSocket:
@@ -545,13 +560,15 @@ async def test_supervisor_durably_captures_published_closes_for_shadow_evaluatio
     pipeline.get_repair_requirements = MagicMock(return_value={})
     pipeline.get_gap_requirements = MagicMock(return_value={})
     pipeline.get_warming_requirements = MagicMock(return_value={})
-    published = (MagicMock(),)
+    published = (_closed_candle(),)
     pipeline.process_trades.return_value = published
     coordinator = MagicMock()
     coordinator.replace_subscription_index = AsyncMock()
     coordinator.start = AsyncMock(return_value=True)
     coordinator.stop = AsyncMock(return_value=())
     coordinator.capture_closes = AsyncMock()
+    coordinator.subscription_index = _subscription_index("BTC-USD")
+    coordinator.max_pending = 5_000
     factory = MagicMock(return_value=coordinator)
     supervisor = CoinbaseStreamSupervisor(
         StreamMarketDataConfig(
@@ -577,25 +594,38 @@ async def test_supervisor_durably_captures_published_closes_for_shadow_evaluatio
 
     factory.assert_called_once_with(supervisor.subscription_index, pipeline)
     coordinator.start.assert_awaited_once_with()
-    coordinator.capture_closes.assert_awaited_once_with(published)
+    coordinator.capture_closes.assert_awaited_once_with(
+        published,
+        subscription_index=coordinator.subscription_index,
+    )
     coordinator.stop.assert_awaited_once_with()
 
 
 @pytest.mark.asyncio
-async def test_shadow_evaluation_failure_is_contained_without_reconnecting_ingestion():
+async def test_shadow_capture_failure_is_retained_for_retry_without_reconnecting_ingestion():
     supervisor = CoinbaseStreamSupervisor(
         StreamMarketDataConfig(enabled=True),
         redis=AsyncMock(),
     )
     coordinator = MagicMock()
-    coordinator.capture_closes = AsyncMock(side_effect=RuntimeError("journal unavailable"))
+    coordinator.capture_closes = AsyncMock(side_effect=[TimeoutError("journal unavailable"), None])
+    coordinator.subscription_index = _subscription_index("BTC-USD")
+    coordinator.max_pending = 5_000
     supervisor.shadow_evaluation_coordinator = coordinator
-    published = (MagicMock(),)
+    supervisor.shadow_close_capture_writer = ShadowCloseCaptureWriter(coordinator, retry_delay_seconds=0)
+    await supervisor.shadow_close_capture_writer.start()
+    published = (_closed_candle(),)
 
-    await supervisor._capture_shadow_closes(published)
+    queue_shadow_closes(supervisor.shadow_close_capture_writer, published)
+    await supervisor.shadow_close_capture_writer.flush()
+    await supervisor.shadow_close_capture_writer.stop()
 
-    coordinator.capture_closes.assert_awaited_once_with(published)
-    assert supervisor.shadow_evaluation_failures == 1
+    assert coordinator.capture_closes.await_args_list == [
+        call(published, subscription_index=coordinator.subscription_index),
+        call(published, subscription_index=coordinator.subscription_index),
+    ]
+    assert supervisor.shadow_close_capture_writer.capture_retries == 1
+    assert supervisor.shadow_close_capture_writer.capture_failures == 0
 
 
 @pytest.mark.asyncio
@@ -657,7 +687,14 @@ async def test_health_loop_publishes_shadow_evaluation_capacity_and_contains_sam
         sleep=sleep,
     )
     supervisor.shadow_evaluation_coordinator = coordinator
-    supervisor.shadow_evaluation_failures = 2
+    supervisor.shadow_close_capture_writer = MagicMock()
+    supervisor.shadow_close_capture_writer.telemetry.return_value = {
+        "capture_pending": 3,
+        "capture_pending_capacity": 5_000,
+        "capture_peak_pending": 7,
+        "capture_retries": 4,
+        "capture_failures": 2,
+    }
 
     with pytest.raises(asyncio.CancelledError):
         await supervisor._publish_health()
@@ -666,6 +703,8 @@ async def test_health_loop_publishes_shadow_evaluation_capacity_and_contains_sam
     assert supervisor.shadow_evaluation_telemetry_failures == 1
     payloads = [json.loads(call.args[1]) for call in redis.set.await_args_list]
     assert payloads[0]["shadow_evaluation"]["durable_memory_bytes"] == 1_024
+    assert payloads[0]["shadow_evaluation"]["capture_pending"] == 3
+    assert payloads[0]["shadow_evaluation"]["capture_retries"] == 4
     assert payloads[0]["shadow_evaluation"]["capture_failures"] == 2
     assert payloads[0]["shadow_evaluation"]["failures"] == 2
     assert payloads[0]["repair"]["active_live_gap_count"] == 0
@@ -1686,6 +1725,7 @@ def _ready_recovery_exercise_supervisor(*, redis=None, now=None):
     supervisor.health.snapshot = MagicMock(return_value={
         "subscription": {"coverage_pct": 100.0, "redundant_coverage_pct": 100.0},
         "candle_builder": {"closed_dedup_capacity_evictions": 0},
+        "shadow_evaluation": {"capture_pending": 0},
         "shards": {0: {"connected": True}},
     })
     return supervisor, websocket, checked_at
@@ -1787,6 +1827,28 @@ async def test_recovery_exercise_rejects_second_command_during_cooldown():
 
 
 @pytest.mark.asyncio
+async def test_recovery_exercise_rejects_live_capture_backlog_newer_than_health_snapshot():
+    redis = AsyncMock()
+    supervisor, websocket, checked_at = _ready_recovery_exercise_supervisor(redis=redis)
+    supervisor.shadow_close_capture_writer = MagicMock()
+    supervisor.shadow_close_capture_writer.pending_count = 1
+    command = json.dumps({
+        "version": 1,
+        "action": "reconnect_shard",
+        "token": "8" * 32,
+        "shard_id": 0,
+        "requested_at": checked_at.isoformat(),
+    })
+
+    accepted = await supervisor._handle_recovery_exercise_message(command, received_at=checked_at)
+
+    assert accepted is False
+    websocket.close.assert_not_awaited()
+    result = json.loads(redis.set.await_args.args[1])
+    assert result["reason"] == "shadow_capture_pending"
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("mutate", "reason"),
     [
@@ -1859,6 +1921,25 @@ async def test_recovery_exercise_rejects_higher_timeframe_boundary_and_stale_com
     second = json.loads(redis.set.await_args.args[1])
     assert second["reason"] == "stale_command"
     websocket.close.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_execution_component_shutdown_stops_coordinator_after_capture_writer_failure():
+    supervisor = CoinbaseStreamSupervisor(StreamMarketDataConfig(enabled=True), redis=AsyncMock())
+    supervisor._evaluation_components_active = True
+    supervisor.shadow_close_capture_writer = MagicMock()
+    supervisor.shadow_close_capture_writer.stop = AsyncMock(side_effect=RuntimeError("capture shutdown failed"))
+    supervisor.shadow_evaluation_coordinator = MagicMock()
+    coordinator = supervisor.shadow_evaluation_coordinator
+    coordinator.stop = AsyncMock()
+    supervisor.route_ownership_controller = MagicMock()
+    supervisor.route_ownership_controller.stop = AsyncMock()
+
+    with pytest.raises(RuntimeError, match="capture shutdown failed"):
+        await supervisor._stop_execution_components()
+
+    coordinator.stop.assert_awaited_once_with()
+    supervisor.route_ownership_controller.stop.assert_awaited_once_with()
 
 
 @pytest.mark.asyncio

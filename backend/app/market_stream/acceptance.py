@@ -827,6 +827,11 @@ def assess_acceptance(
             and not isinstance(decision_evidence.get("failures"), bool)
             and decision_evidence["failures"] == 0
         ),
+        "shadow_capture_drained": (
+            isinstance(decision_evidence.get("capture_pending"), int)
+            and not isinstance(decision_evidence.get("capture_pending"), bool)
+            and decision_evidence["capture_pending"] == 0
+        ),
         "decision_evidence_generation": _same_evidence_generation(acceptance, {
             "evidence_version": decision_evidence.get("decision_evidence_version"),
             "evidence_started_at": decision_evidence.get("decision_evidence_started_at"),

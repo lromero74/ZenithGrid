@@ -70,6 +70,7 @@ def test_recovery_exercise_telemetry_preflight_is_fail_closed():
     health = {
         "subscription": {"coverage_pct": 100.0, "redundant_coverage_pct": 100.0},
         "candle_builder": {"closed_dedup_capacity_evictions": 0},
+        "shadow_evaluation": {"capture_pending": 0},
         "shards": {"0": {"connected": True}},
     }
     acceptance = {
@@ -86,6 +87,9 @@ def test_recovery_exercise_telemetry_preflight_is_fail_closed():
     acceptance["restart_recovery_pending"] = True
     assert recovery_exercise_telemetry_rejection_reason(health, acceptance, 0) == "restart_recovery_pending"
     acceptance["restart_recovery_pending"] = False
+    health["shadow_evaluation"]["capture_pending"] = 1
+    assert recovery_exercise_telemetry_rejection_reason(health, acceptance, 0) == "shadow_capture_pending"
+    health["shadow_evaluation"]["capture_pending"] = 0
     health["subscription"]["coverage_pct"] = 99.0
     assert recovery_exercise_telemetry_rejection_reason(health, acceptance, 0) == "subscription_coverage_incomplete"
     health["subscription"]["coverage_pct"] = 100.0

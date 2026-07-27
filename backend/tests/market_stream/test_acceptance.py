@@ -1286,6 +1286,7 @@ def test_acceptance_assessment_requires_all_automated_gates_and_explicit_resourc
             "enabled": True,
             "available": True,
             "failures": 0,
+            "capture_pending": 0,
             "decision_evidence_version": 1,
             "decision_evidence_started_at": BASE_TIME.isoformat(),
             "decision_evidence_comparisons": 10_000,
@@ -1356,6 +1357,18 @@ def test_acceptance_assessment_requires_all_automated_gates_and_explicit_resourc
     assert approved["ready_for_phase_4"] is True
     assert approved["parity_match_pct"] == 100.0
     assert approved["decision_match_pct"] == 99.99
+
+    health["shadow_evaluation"]["capture_pending"] = 1
+    capture_pending = assess_acceptance(
+        health,
+        acceptance,
+        parity,
+        now=checked_at,
+        resource_budget_approved=True,
+    )
+    assert capture_pending["checks"]["shadow_capture_drained"] is False
+    assert capture_pending["ready_for_phase_4"] is False
+    health["shadow_evaluation"]["capture_pending"] = 0
 
     health["shadow_evaluation"]["failures"] = 1
     shadow_failed = assess_acceptance(

@@ -225,7 +225,9 @@ class StreamHealthTracker:
         allowed = required | {
             "scheduler_pending", "terminal_pending", "deferred_pending", "peak_scheduler_pending",
             "completed", "deduplicated",
-            "failed", "timed_out", "overflowed", "stale", "capture_failures",
+            "failed", "timed_out", "overflowed", "stale",
+            "capture_pending", "capture_pending_closes", "capture_pending_capacity", "capture_peak_pending",
+            "capture_retries", "capture_failures",
             "commit_observer_failures", "terminal_acknowledgement_retries",
             "terminal_acknowledgement_failures", "bot_telemetry_publish_retries",
             "bot_telemetry_publish_failures",
@@ -282,10 +284,14 @@ class StreamHealthTracker:
             raise ValueError("shadow decision evidence telemetry is incomplete or inconsistent")
         if telemetry["route_capacity"] <= 0 or telemetry["pending_capacity"] <= 0:
             raise ValueError("shadow evaluation telemetry capacities must be positive")
+        if telemetry.get("capture_pending_capacity", 1) <= 0:
+            raise ValueError("shadow close capture telemetry capacity must be positive")
         if (
             telemetry["routes"] > telemetry["route_capacity"]
             or telemetry["pending"] > telemetry["pending_capacity"]
             or telemetry.get("peak_scheduler_pending", 0) > telemetry["pending_capacity"]
+            or telemetry.get("capture_pending", 0) > telemetry.get("capture_pending_capacity", 1)
+            or telemetry.get("capture_peak_pending", 0) > telemetry.get("capture_pending_capacity", 1)
         ):
             raise ValueError("shadow evaluation telemetry exceeds configured capacity")
         recorded = {field: telemetry[field] for field in allowed if field in telemetry}
@@ -293,6 +299,12 @@ class StreamHealthTracker:
         recorded["telemetry_failures"] = self._shadow_evaluation.get("telemetry_failures", 0)
         recorded["route_usage_pct"] = round((telemetry["routes"] / telemetry["route_capacity"]) * 100, 6)
         recorded["pending_usage_pct"] = round((telemetry["pending"] / telemetry["pending_capacity"]) * 100, 6)
+        capture_capacity = telemetry.get("capture_pending_capacity")
+        if capture_capacity is not None:
+            recorded["capture_pending_usage_pct"] = round(
+                (telemetry.get("capture_pending", 0) / capture_capacity) * 100,
+                6,
+            )
         if "peak_scheduler_pending" in telemetry:
             recorded["peak_scheduler_usage_pct"] = round(
                 (telemetry["peak_scheduler_pending"] / telemetry["pending_capacity"]) * 100,
@@ -523,6 +535,7 @@ class StreamHealthTracker:
         if (
             self._shadow_evaluation.get("route_usage_pct", 0) >= 80
             or self._shadow_evaluation.get("pending_usage_pct", 0) >= 80
+            or self._shadow_evaluation.get("capture_pending_usage_pct", 0) >= 80
         ):
             alerts.append("shadow_evaluation_capacity_high")
         if self._shadow_evaluation.get("failures", 0) > 0:

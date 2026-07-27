@@ -157,6 +157,11 @@ def test_health_snapshot_includes_bounded_shadow_evaluation_usage_and_alerts():
         "durable_pending": 4_100,
         "durable_accounts": 2,
         "durable_memory_bytes": 10_000,
+        "capture_pending": 4_500,
+        "capture_pending_capacity": 5_000,
+        "capture_peak_pending": 4_700,
+        "capture_retries": 2,
+        "capture_failures": 1,
         "failures": 3,
         "decision_comparisons": 10,
         "decision_matches": 9,
@@ -186,6 +191,8 @@ def test_health_snapshot_includes_bounded_shadow_evaluation_usage_and_alerts():
 
     assert snapshot["shadow_evaluation"]["route_usage_pct"] == 90.0
     assert snapshot["shadow_evaluation"]["pending_usage_pct"] == 82.0
+    assert snapshot["shadow_evaluation"]["capture_pending_usage_pct"] == 90.0
+    assert snapshot["shadow_evaluation"]["capture_retries"] == 2
     assert snapshot["shadow_evaluation"]["terminal_pending"] == 2
     assert snapshot["shadow_evaluation"]["peak_scheduler_usage_pct"] == 86.0
     assert snapshot["shadow_evaluation"]["decision_matches"] == 9
