@@ -3428,6 +3428,15 @@ ownership. An isolated worst-case allocation of 1,000,020 realistic retained tra
 of RSS, keeping the measured production peak plus full additional capacity well below the 2.5 GB service budget. A
 fresh tagged generation must still prove zero capacity evictions across the full evidence window.
 
+**v3.39.42 deployed baseline (2026-07-27 14:22 UTC):** the canonical tagged deployment completed after a fresh
+PostgreSQL backup and no-op migration pass. Both split roles and the immutable frontend report `v3.39.42`, the
+combined service remains disabled, the trader has zero systemd restarts and continues renewing the leader lease, and
+stream execution remains disabled. The new live builder publishes the 1,000,000-ID bound with zero capacity
+evictions, alerts, checkpoint failures, sequence gaps, parse failures, reconnects, or Coinbase rate-limit events.
+All 473 intended products have primary and redundant confirmation under the unchanged 15-request/minute ceiling.
+This starts a fresh fail-closed generation; cross the one-hour boundary and the complete acceptance window before
+crediting the capacity correction.
+
 ---
 
 ## Rollout and Deployment
