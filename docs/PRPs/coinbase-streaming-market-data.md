@@ -403,6 +403,7 @@ when work is partial or a decision changes.
   - [x] Restart-safe prior state and bounded shadow-result comparison
   - [x] Same-user second-account, shared-manager RBAC, and different-user routing isolation tests
   - [x] Retry transient terminal journal timeouts and require zero shadow failures for Phase 3 admission
+  - [x] Isolate terminal journal retry depth from strategy retry depth across boundary stalls
   - [x] Move stream-safe indicator computation off the trader event loop without moving account state
   - [x] Retain published closes off the socket loop until exact-account journal capture succeeds
 - [ ] Phase 5 - Canary execution owner
@@ -3446,6 +3447,22 @@ rate-limit events, checkpoint failures, shadow failures, service restarts, or le
 physical repair requests at the unchanged 15-request/minute ceiling. This validates the capacity correction; it does
 not grant the still-pending history-readiness, restart-boundary, parity, decision, bounded both-source reconnect, or
 canary evidence.
+
+**v3.39.42 terminal-acknowledgement finding (2026-07-27 16:27 UTC):** after more than 89,000 completed shadow
+evaluations, the exact-account terminal journal acknowledgement for account 7/bot 49/`FLR-USD` exceeded both
+two-second attempts during a minute-boundary burst. The committed result and journal record remained durable; the
+next close replayed the committed route, removed the journal entry without a second strategy invocation, and drained
+terminal recovery to zero. Health correctly retained one cumulative shadow failure and invalidated the generation.
+Redis had zero blocked/rejected clients or evictions, and contemporaneous slow commands were at most about 140
+milliseconds, isolating trader-loop response starvation rather than Redis execution or Coinbase pressure.
+
+Terminal acknowledgement now has an independent five-attempt budget with one-second spacing. The idempotent
+compare-before-delete journal operation retains exact-account and global capacity throughout retry, while exhausted
+timeouts still enter the existing durable recovery queue and fail admission. Strategy work retains its separate
+two-attempt/20-second policy, non-timeout conflicts remain immediate failures, and stream execution stays disabled.
+Regression coverage hangs the first three acknowledgements, proves the fourth clears the journal with one strategy
+invocation and zero failure, and separately proves an exhausted terminal budget remains replayable and visible. A
+fresh tagged generation must prove zero terminal acknowledgement failures under the current 3,752-route cohort.
 
 ---
 
