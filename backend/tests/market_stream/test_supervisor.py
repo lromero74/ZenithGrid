@@ -141,6 +141,69 @@ def test_rest_budget_rebalances_for_warming_repairs_and_ready_parity():
     budget.set_owner_limits.assert_called_with(repair=0, parity=20)
 
 
+def test_supervisor_configures_repair_and_parity_with_pinned_product_transports():
+    repair = BoundedCandleBackfill(fetch_candles=AsyncMock(), max_requests_per_run=1)
+    parity_backfill = BoundedCandleBackfill(
+        fetch_candles=AsyncMock(),
+        max_requests_per_run=1,
+        request_owner="parity",
+    )
+    parity = CandleParityService(reference_backfill=parity_backfill)
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True),
+        redis=AsyncMock(),
+        backfill=repair,
+        parity_service=parity,
+        requirement_loader=AsyncMock(),
+    )
+    supervisor._product_plan = build_product_subscription_plan([
+        {"product_id": "BTC-USD", "status": "online", "trading_disabled": False},
+        {
+            "product_id": "BTC-USDC",
+            "status": "online",
+            "trading_disabled": False,
+            "alias": "BTC-USD",
+        },
+    ])
+
+    supervisor._configure_product_transports()
+
+    assert repair._product_transports == {
+        "BTC-USD": "BTC-USD",
+        "BTC-USDC": "BTC-USD",
+    }
+    assert parity_backfill._product_transports == repair._product_transports
+
+
+def test_ensure_product_plan_recovers_known_alias_from_generation_pinned_transport():
+    repair = BoundedCandleBackfill(fetch_candles=AsyncMock(), max_requests_per_run=1)
+    parity_backfill = BoundedCandleBackfill(
+        fetch_candles=AsyncMock(),
+        max_requests_per_run=1,
+        request_owner="parity",
+    )
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True),
+        redis=AsyncMock(),
+        backfill=repair,
+        parity_service=CandleParityService(reference_backfill=parity_backfill),
+        requirement_loader=AsyncMock(),
+    )
+    supervisor._product_plan = build_product_subscription_plan([
+        {"product_id": "BTC-USD", "status": "online", "trading_disabled": False},
+    ])
+    supervisor._pinned_product_transports = {
+        "BTC-USD": "BTC-USD",
+        "BTC-USDC": "BTC-USD",
+    }
+
+    supervisor._ensure_product_plan(("BTC-USDC",))
+
+    assert supervisor._product_plan.transport_products(("BTC-USDC",)) == ("BTC-USD",)
+    assert repair._product_transports["BTC-USDC"] == "BTC-USD"
+    assert parity_backfill._product_transports["BTC-USDC"] == "BTC-USD"
+
+
 def test_rest_budget_prioritizes_explicit_gap_repair_without_raising_cap():
     pipeline = MagicMock()
     pipeline.get_warming_requirements.return_value = {}
@@ -2123,12 +2186,153 @@ async def test_product_refresh_reconciliation_failure_arms_deterministic_retry()
 
 
 @pytest.mark.asyncio
+async def test_failed_product_removal_retains_alias_rest_transport_until_requirements_reconcile():
+    initial = _subscription_index("BTC-USDC")
+    requirement_loader = AsyncMock()
+    requirement_loader.load_subscription_index.side_effect = [
+        ConnectionError("requirement read failed"),
+        ConnectionError("requirement read failed again"),
+    ]
+    repair = BoundedCandleBackfill(fetch_candles=AsyncMock(), max_requests_per_run=1)
+    parity_backfill = BoundedCandleBackfill(
+        fetch_candles=AsyncMock(),
+        max_requests_per_run=1,
+        request_owner="parity",
+    )
+    pipeline = AsyncMock()
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True, connection_shards=1),
+        redis=AsyncMock(),
+        product_loader=AsyncMock(return_value=[
+            {"product_id": "BTC-USD", "status": "online", "trading_disabled": False},
+        ]),
+        candle_pipeline=pipeline,
+        requirement_loader=requirement_loader,
+        backfill=repair,
+        parity_service=CandleParityService(reference_backfill=parity_backfill),
+    )
+    supervisor._product_plan = build_product_subscription_plan([
+        {"product_id": "BTC-USD", "status": "online", "trading_disabled": False},
+        {
+            "product_id": "BTC-USDC",
+            "status": "online",
+            "trading_disabled": False,
+            "alias": "BTC-USD",
+        },
+    ])
+    supervisor._pinned_product_transports = dict(supervisor._product_plan.logical_to_transport)
+    supervisor._product_universe = supervisor._product_plan.logical_products
+    supervisor._eligible_products = supervisor._product_plan.logical_products
+    supervisor._desired_eligible_products = supervisor._product_plan.logical_products
+    supervisor.subscription_index = initial
+    supervisor._requirements = initial.requirements
+    supervisor._shard_products[0].add("BTC-USDC")
+    supervisor._configure_product_transports()
+
+    for _ in range(2):
+        with pytest.raises(ConnectionError, match="requirement read"):
+            await supervisor.refresh_product_universe()
+        assert repair._product_transports["BTC-USDC"] == "BTC-USD"
+        assert parity_backfill._product_transports["BTC-USDC"] == "BTC-USD"
+
+    requirement_loader.load_subscription_index.side_effect = None
+    requirement_loader.load_subscription_index.return_value = StreamSubscriptionIndex(())
+    pipeline.replace_requirements.return_value = {}
+    assert await supervisor.reconcile_subscriptions() is True
+    assert "BTC-USDC" not in repair._product_transports
+    assert "BTC-USDC" not in parity_backfill._product_transports
+
+
+@pytest.mark.asyncio
+async def test_successful_refresh_prunes_alias_after_older_reconciliation_finishes():
+    initial = _subscription_index("BTC-USDC")
+    loader_started = asyncio.Event()
+    release_loader = asyncio.Event()
+    loader_calls = 0
+
+    async def load_index(_products):
+        nonlocal loader_calls
+        loader_calls += 1
+        if loader_calls == 1:
+            loader_started.set()
+            await release_loader.wait()
+            return initial
+        return StreamSubscriptionIndex(())
+
+    requirement_loader = AsyncMock()
+    requirement_loader.load_subscription_index.side_effect = load_index
+    repair = BoundedCandleBackfill(fetch_candles=AsyncMock(), max_requests_per_run=1)
+    parity_backfill = BoundedCandleBackfill(
+        fetch_candles=AsyncMock(),
+        max_requests_per_run=1,
+        request_owner="parity",
+    )
+    pipeline = AsyncMock()
+    pipeline.replace_requirements.return_value = {}
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True, connection_shards=1),
+        redis=AsyncMock(),
+        product_loader=AsyncMock(return_value=[
+            {"product_id": "BTC-USD", "status": "online", "trading_disabled": False},
+        ]),
+        candle_pipeline=pipeline,
+        requirement_loader=requirement_loader,
+        backfill=repair,
+        parity_service=CandleParityService(reference_backfill=parity_backfill),
+    )
+    supervisor._product_plan = build_product_subscription_plan([
+        {"product_id": "BTC-USD", "status": "online", "trading_disabled": False},
+        {
+            "product_id": "BTC-USDC",
+            "status": "online",
+            "trading_disabled": False,
+            "alias": "BTC-USD",
+        },
+    ])
+    supervisor._pinned_product_transports = dict(supervisor._product_plan.logical_to_transport)
+    supervisor._product_universe = supervisor._product_plan.logical_products
+    supervisor._eligible_products = supervisor._product_plan.logical_products
+    supervisor._desired_eligible_products = supervisor._product_plan.logical_products
+    supervisor.subscription_index = initial
+    supervisor._requirements = initial.requirements
+    supervisor._shard_products[0].add("BTC-USDC")
+    supervisor._configure_product_transports()
+
+    older = asyncio.create_task(
+        supervisor.reconcile_subscriptions(eligible_products=supervisor._desired_eligible_products),
+    )
+    await loader_started.wait()
+    refresh = asyncio.create_task(supervisor.refresh_product_universe())
+    await asyncio.sleep(0)
+
+    async def reconcile_queued_shard_plan():
+        async with supervisor._reconcile_lock:
+            supervisor._ensure_product_plan(supervisor._shard_products[0])
+
+    queued_shard = asyncio.create_task(reconcile_queued_shard_plan())
+    release_loader.set()
+
+    assert await older is False
+    assert await refresh is True
+    await queued_shard
+    assert "BTC-USDC" not in supervisor._product_plan.logical_products
+    assert "BTC-USDC" not in repair._product_transports
+    assert "BTC-USDC" not in parity_backfill._product_transports
+
+
+@pytest.mark.asyncio
 async def test_product_refresh_pins_existing_alias_transport_until_restart():
     index = _subscription_index("BTC-USDC")
     requirement_loader = AsyncMock()
     requirement_loader.load_subscription_index.return_value = index
     websocket = AsyncMock()
     pipeline = AsyncMock()
+    repair = BoundedCandleBackfill(fetch_candles=AsyncMock(), max_requests_per_run=1)
+    parity_backfill = BoundedCandleBackfill(
+        fetch_candles=AsyncMock(),
+        max_requests_per_run=1,
+        request_owner="parity",
+    )
     supervisor = CoinbaseStreamSupervisor(
         StreamMarketDataConfig(enabled=True, connection_shards=1),
         redis=AsyncMock(),
@@ -2144,7 +2348,8 @@ async def test_product_refresh_pins_existing_alias_transport_until_restart():
         ]),
         candle_pipeline=pipeline,
         requirement_loader=requirement_loader,
-        backfill=AsyncMock(),
+        backfill=repair,
+        parity_service=CandleParityService(reference_backfill=parity_backfill),
     )
     supervisor._product_plan = build_product_subscription_plan([
         {"product_id": "BTC-USD", "status": "online", "trading_disabled": False},
@@ -2174,6 +2379,8 @@ async def test_product_refresh_pins_existing_alias_transport_until_restart():
     assert await supervisor.refresh_product_universe() is False
 
     assert supervisor._product_plan.transport_products(("BTC-USDC",)) == ("BTC-USD",)
+    assert repair._product_transports["BTC-USDC"] == "BTC-USD"
+    assert parity_backfill._product_transports["BTC-USDC"] == "BTC-USD"
     assert supervisor._socket_products[(0, 0)] == {"BTC-USD"}
     assert supervisor.health.snapshot()["subscription"]["coverage_pct"] == 100.0
     websocket.send.assert_not_awaited()
@@ -2194,6 +2401,8 @@ async def test_product_refresh_pins_existing_alias_transport_until_restart():
     assert await supervisor.refresh_product_universe() is True
 
     assert "BTC-USDC" not in supervisor._product_plan.logical_products
+    assert "BTC-USDC" not in repair._product_transports
+    assert "BTC-USDC" not in parity_backfill._product_transports
     assert supervisor._socket_products[(0, 0)] == set()
     assert supervisor.health.requested_products(0) == ()
     assert supervisor.health.confirmed_products(0) == ()
@@ -3476,6 +3685,47 @@ async def test_start_waits_for_future_bot_requirements_when_index_is_initially_e
     pipeline.restore.assert_awaited_once_with((), started_at=ANY)
     supervisor.backfill.backfill_requirements.assert_not_awaited()
     acceptance.clear_series.assert_called_once_with()
+
+
+@pytest.mark.asyncio
+async def test_start_configures_repair_from_the_pinned_alias_plan():
+    empty = StreamSubscriptionIndex(())
+    requirement_loader = AsyncMock()
+    requirement_loader.load_subscription_index.return_value = empty
+    pipeline = AsyncMock()
+    pipeline.configure_requirements = MagicMock(return_value={})
+    repair = BoundedCandleBackfill(fetch_candles=AsyncMock(), max_requests_per_run=1)
+    parity_backfill = BoundedCandleBackfill(
+        fetch_candles=AsyncMock(),
+        max_requests_per_run=1,
+        request_owner="parity",
+    )
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True, connection_shards=1),
+        redis=AsyncMock(),
+        product_loader=AsyncMock(return_value=[
+            {"product_id": "BTC-USD", "status": "online", "trading_disabled": False},
+            {
+                "product_id": "BTC-USDC",
+                "status": "online",
+                "trading_disabled": False,
+                "alias": "BTC-USD",
+            },
+        ]),
+        candle_pipeline=pipeline,
+        requirement_loader=requirement_loader,
+        backfill=repair,
+        parity_service=CandleParityService(reference_backfill=parity_backfill),
+    )
+
+    assert await supervisor.start() is True
+    await supervisor.stop()
+
+    assert repair._product_transports == {
+        "BTC-USD": "BTC-USD",
+        "BTC-USDC": "BTC-USD",
+    }
+    assert parity_backfill._product_transports == repair._product_transports
 
 
 @pytest.mark.asyncio

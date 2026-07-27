@@ -2,7 +2,7 @@
 
 import json
 from collections import defaultdict, deque
-from collections.abc import Awaitable, Callable, Iterable
+from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from decimal import Decimal
@@ -132,6 +132,7 @@ class CandleParityService:
             max_concurrency=1,
             max_requests_per_run=1,
         )
+        self._uses_default_reference_loader = reference_loader is None
         self.reference_loader = reference_loader or self._load_reference
         self.max_requests_per_minute = max_requests_per_minute
         self.initial_sample_delay_seconds = initial_sample_delay_seconds
@@ -174,6 +175,9 @@ class CandleParityService:
     def pending_count(self) -> int:
         return len(self._pending_by_series)
 
+    def configure_product_transports(self, mapping: Mapping[str, str]) -> None:
+        self._backfill.configure_product_transports(mapping)
+
     def enqueue_candles(self, candles: Iterable[ClosedCandle]) -> int:
         added = 0
         for candle in candles:
@@ -211,27 +215,58 @@ class CandleParityService:
         for _ in range(len(self._pending_order)):
             series_key = self._pending_order.popleft()
             candidate = self._pending_by_series[series_key]
-            if len(selected) < available and candidate.ready_at <= checked_at.timestamp():
+            within_budget = available > 0 if self._uses_default_reference_loader else len(selected) < available
+            if within_budget and candidate.ready_at <= checked_at.timestamp():
                 self._pending_by_series.pop(series_key, None)
                 selected.append(candidate)
             else:
                 self._pending_order.append(series_key)
+        references = {}
+        reference_errors = {}
+        deferred = set()
+        if self._uses_default_reference_loader:
+            references, reference_errors, deferred, request_count = await self._load_reference_batch(
+                tuple(selected),
+                request_limit=available,
+            )
+            self._window_requests += request_count
+        else:
+            self._window_requests += len(selected)
         results = []
         for candidate in selected:
-            self._window_requests += 1
             stream = candidate.candle
-            try:
-                reference = await self.reference_loader(stream)
-            except Exception as exc:
+            key = (stream.product_id, stream.timeframe)
+            if key in deferred:
+                self._requeue(stream, checked_at.timestamp() + 60)
+                continue
+            if key in reference_errors:
                 result = ParityResult(
                     stream.product_id,
                     stream.timeframe,
                     stream.start,
                     ParityStatus.ERROR,
-                    error=str(exc),
+                    error=reference_errors[key],
                 )
                 self._requeue(stream, checked_at.timestamp() + 60)
             else:
+                try:
+                    reference = (
+                        references.get(key)
+                        if self._uses_default_reference_loader
+                        else await self.reference_loader(stream)
+                    )
+                except Exception as exc:
+                    result = ParityResult(
+                        stream.product_id,
+                        stream.timeframe,
+                        stream.start,
+                        ParityStatus.ERROR,
+                        error=str(exc),
+                    )
+                    self._requeue(stream, checked_at.timestamp() + 60)
+                    self._record_result(result)
+                    results.append(result)
+                    continue
                 if reference is None:
                     deadline = stream.start + TIMEFRAME_MAP[stream.timeframe] + self.publication_lag_seconds
                     if checked_at.timestamp() <= deadline:
@@ -467,6 +502,53 @@ class CandleParityService:
             raise RuntimeError(result.errors[key])
         candles = result.completed.get(key, ())
         return candles[0] if candles else None
+
+    async def _load_reference_batch(
+        self,
+        candidates: tuple[_ParityCandidate, ...],
+        *,
+        request_limit: int,
+    ) -> tuple[
+        dict[tuple[str, str], ClosedCandle | None],
+        dict[tuple[str, str], str],
+        set[tuple[str, str]],
+        int,
+    ]:
+        grouped = defaultdict(list)
+        for candidate in candidates:
+            candle = candidate.candle
+            grouped[candle.start + TIMEFRAME_MAP[candle.timeframe]].append(candle)
+        references = {}
+        errors = {}
+        deferred = set()
+        request_count = 0
+        for end, candles in grouped.items():
+            requirements = {(candle.product_id, candle.timeframe): 1 for candle in candles}
+            while requirements and request_count < request_limit:
+                remaining = request_limit - request_count
+                try:
+                    result = await self._backfill.backfill_requirements(
+                        requirements,
+                        end=end,
+                        request_limit=min(remaining, self._backfill.max_requests_per_run),
+                    )
+                except Exception as exc:
+                    errors.update({key: str(exc) for key in requirements})
+                    request_count += 1
+                    requirements = {}
+                    break
+                request_count += result.request_count
+                errors.update(result.errors)
+                for key, completed in result.completed.items():
+                    references[key] = completed[0] if completed else None
+                requirements = {
+                    key: requirements[key]
+                    for key in result.deferred
+                }
+                if result.request_count == 0:
+                    break
+            deferred.update(requirements)
+        return references, errors, deferred, request_count
 
     def _record_result(self, result: ParityResult) -> bool:
         key = (result.product_id, result.timeframe)
