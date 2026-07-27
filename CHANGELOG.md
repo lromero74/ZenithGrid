@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.39.34] - 2026-07-26
+
+### Fixed
+- **Live minute-close checkpoints no longer compete as one Redis write per stream shard or delay indicator evaluation.** Closed candles are immediately available to evaluation while a single background writer coalesces each public product/timeframe to its newest restart checkpoint and flushes any update that arrives during an in-flight write. Repair checkpoints use the same ordered writer before the production repair loop advances its backoff state, and caller cancellation cannot cancel the shared writer before shutdown flushes it. The existing one-second write deadline remains unchanged. This adds no Coinbase requests and does not change pair coverage, strategy conditions, account scope, or execution ownership.
+
 ## [v3.39.33] - 2026-07-26
 
 ### Fixed

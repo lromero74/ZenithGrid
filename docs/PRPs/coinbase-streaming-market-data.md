@@ -308,6 +308,7 @@ when work is partial or a decision changes.
   - [x] Compact, versioned, timeframe-aware Redis candle checkpoints
   - [x] Supervisor checkpoint restore and runtime candle/checkpoint publication wiring
   - [x] Bound minute-close checkpoint persistence into non-transactional Redis pipeline batches
+  - [x] Coalesce live-close checkpoint bursts off the candle-evaluation critical path
   - [x] Maximum shared-lookback reconciliation and supervisor startup REST repair
   - [x] One-hour/count-bounded closed-bucket trade-ID retention suppresses delayed alternate-source replay
   - [x] Publish dedupe occupancy/evictions and fail acceptance/recovery preflight on any capacity eviction
@@ -3041,8 +3042,38 @@ concurrent shadow Lua work reaching roughly 234 ms while restart repair and minu
 the same four checkpoint slots. Bot-telemetry retries and losses remained zero, so the v3.39.33 publisher correction
 is behaving as designed, but checkpoint and shadow loss invalidate the entire generation for restart, resource,
 reconnect, quantitative Phase 3, and canary credit. Do not restart merely to clear these process-lifetime counters.
-The follow-up must reserve bounded checkpoint progress for live closes while preventing repair persistence from
-occupying every slot, without increasing total Redis concurrency or Coinbase traffic.
+The follow-up must remove per-shard live checkpoint fan-out from the evaluation path and order repair/live writes
+without increasing total Redis concurrency or Coinbase traffic.
+
+**v3.39.34 live-checkpoint coalescing correction (2026-07-27 UTC):** production already has one serialized periodic
+repair loop, so a separate repair semaphore would not have changed the observed topology and was rejected during
+test audit. Instead, source-close and rollup publications now merge into one latest-candle-per-public-series queue.
+One background writer drains that queue through the unchanged bounded checkpoint batch path while the shard handler
+returns the immutable closed candles to shadow evaluation immediately. Simultaneous shard closes therefore produce
+one coalesced Redis batch rather than one competing write per shard; a newer candle arriving during an in-flight
+write is retained for a second wave, and an older candle cannot replace a newer queued checkpoint. Repair/apply
+persistence enters the same keyed writer, and the production supervisor's single periodic repair loop awaits the
+flush before advancing repair backoff state. This orders live and repair writes for the same Redis key, preventing a
+stalled older repair from overwriting a newer live checkpoint and preserving later same-start authoritative
+replacements. The production topology has one checkpoint writer, below the existing four-slot hard ceiling, and
+every physical write retains the same one-second queue-and-write deadline. Supervisor shutdown cancels shard
+producers first and then explicitly flushes the bounded queue before stopping evaluation components. Awaiters shield
+the pipeline-owned writer from caller cancellation, so canceling the periodic repair loop cannot cancel an in-flight
+shared batch before the supervisor's final flush.
+
+The close-burst regression drives eight concurrent public `process_trades` close passes through a stalled checkpoint
+store, proves all eight candle batches return for evaluation before Redis is released, and proves the store receives
+one eight-series checkpoint batch. Second-wave coverage proves the newest same-series update is flushed after an
+in-flight write. Cross-source ordering coverage stalls a repair checkpoint, queues both newer-start and same-start
+authoritative live replacements, and proves the final persisted checkpoint cannot move backward after release. The
+existing four-slot fallback, timeout/failure convoy, partial-batch accounting, repair ordering, and rollup persistence
+tests remain green. Direct and supervisor-level cancellation tests stall repair persistence, cancel its waiter, queue
+a newer live checkpoint, and prove the shared writer survives through the final flush with no uncounted loss. All
+1,087 market-stream tests pass with warnings treated as errors, and the complete backend suite passes 9,424 tests
+with 60 intentional skips. The change makes no Coinbase request, pair-selection, strategy, execution-ownership, or
+account-scoped data change. It requires a fresh tagged production generation and grants no
+restart, resource, reconnect, quantitative Phase 3, or canary credit until that generation proves zero checkpoint,
+shadow, and telemetry loss through recovery and close pressure.
 
 ---
 
