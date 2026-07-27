@@ -1,19 +1,104 @@
 """Product metadata and live status reconciliation for the stream supervisor."""
 
 import asyncio
+from datetime import datetime, timezone
+import json
 import logging
 from collections.abc import Iterable
 
 from app.market_stream.connection import ProductSubscriptionPlan, build_product_subscription_plan
 from app.market_stream.gap_repair import BoundedCandleBackfill
-from app.market_stream.models import ProductStatusEvent
+from app.market_stream.models import ProductStatusEvent, is_valid_product_id
 from app.market_stream.parity import CandleParityService
 
 
 logger = logging.getLogger(__name__)
+PRODUCT_STATUS_CHECKPOINT_KEY = "zenith:market-stream:product-status"
+PRODUCT_STATUS_CHECKPOINT_TTL_SECONDS = 7200
+MAX_PRODUCT_STATUS_CHECKPOINTS = 5000
+PRODUCT_STATUS_FUTURE_TOLERANCE_SECONDS = 60
 
 
 class ProductUniverseCoordinatorMixin:
+    _product_status_checkpoint_generation = 0
+    _product_status_checkpoint_dirty = False
+
+    async def _restore_product_status_checkpoint(self) -> int:
+        raw = await self.redis.get(PRODUCT_STATUS_CHECKPOINT_KEY)
+        if raw is None:
+            return 0
+        try:
+            if isinstance(raw, bytes):
+                raw = raw.decode()
+            if not isinstance(raw, str):
+                raise ValueError("checkpoint must be encoded text")
+            payload = json.loads(raw)
+            if not isinstance(payload, dict):
+                raise ValueError("checkpoint must be an object")
+            statuses = payload.get("statuses")
+            if (
+                type(payload.get("version")) is not int
+                or payload["version"] != 1
+                or not isinstance(statuses, dict)
+                or len(statuses) > MAX_PRODUCT_STATUS_CHECKPOINTS
+            ):
+                raise ValueError("checkpoint has an unsupported schema or size")
+            checked_at = datetime.now(timezone.utc)
+            restored_times = {}
+            restored_disabled = set()
+            for product_id, state in statuses.items():
+                if (
+                    not is_valid_product_id(product_id)
+                    or not isinstance(state, dict)
+                    or not isinstance(state.get("disabled"), bool)
+                ):
+                    raise ValueError("checkpoint contains an invalid product status")
+                if product_id not in self._product_universe:
+                    continue
+                event_time = datetime.fromisoformat(state.get("event_time"))
+                if event_time.tzinfo is None or event_time.utcoffset() is None:
+                    raise ValueError("checkpoint status time must be timezone-aware")
+                age_seconds = (checked_at - event_time).total_seconds()
+                if (
+                    age_seconds < -PRODUCT_STATUS_FUTURE_TOLERANCE_SECONDS
+                    or age_seconds > PRODUCT_STATUS_CHECKPOINT_TTL_SECONDS
+                ):
+                    continue
+                restored_times[product_id] = event_time
+                if state["disabled"]:
+                    restored_disabled.add(product_id)
+        except (TypeError, ValueError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+            if self.config.execution_enabled:
+                raise RuntimeError("stream execution product-status checkpoint is invalid") from exc
+            logger.warning("Ignoring invalid streaming product-status checkpoint: %s", exc)
+            return 0
+        self._status_event_times.update(restored_times)
+        self._disabled_products.update(restored_disabled)
+        self._disabled_products.intersection_update(self._product_universe)
+        return len(restored_times)
+
+    async def _persist_product_status_checkpoint(self) -> int:
+        generation = self._product_status_checkpoint_generation
+        statuses = {
+            product_id: {
+                "disabled": product_id in self._disabled_products,
+                "event_time": event_time.isoformat(),
+            }
+            for product_id, event_time in sorted(self._status_event_times.items())
+            if product_id in self._product_universe
+        }
+        if len(statuses) > MAX_PRODUCT_STATUS_CHECKPOINTS:
+            raise RuntimeError("streaming product-status checkpoint exceeds bounded capacity")
+        payload = json.dumps({"version": 1, "statuses": statuses}, separators=(",", ":"))
+        await self.redis.set(
+            PRODUCT_STATUS_CHECKPOINT_KEY,
+            payload,
+            ex=PRODUCT_STATUS_CHECKPOINT_TTL_SECONDS,
+        )
+        if generation == self._product_status_checkpoint_generation:
+            self._product_status_checkpoint_dirty = False
+        return len(statuses)
+
     def _configure_product_transports(
         self,
         *,
@@ -90,22 +175,30 @@ class ProductUniverseCoordinatorMixin:
             changed = self._apply_product_statuses(statuses)
             if changed:
                 await self.reconcile_subscriptions(eligible_products=self._desired_eligible_products)
+            if self._product_status_checkpoint_dirty:
+                await self._persist_product_status_checkpoint()
             return changed
 
     def queue_product_statuses(self, statuses: Iterable[ProductStatusEvent]) -> None:
-        if self._apply_product_statuses(statuses):
+        changed = self._apply_product_statuses(statuses)
+        if changed or self._product_status_checkpoint_dirty:
             self._product_status_invalidated.set()
 
     def _apply_product_statuses(self, statuses: Iterable[ProductStatusEvent]) -> bool:
+        observed_newer_status = False
         for status in statuses:
             previous = self._status_event_times.get(status.product_id)
             if previous is not None and status.event_time <= previous:
                 continue
+            observed_newer_status = True
             self._status_event_times[status.product_id] = status.event_time
             if status.status.lower() == "online" and not status.trading_disabled:
                 self._disabled_products.discard(status.product_id)
             else:
                 self._disabled_products.add(status.product_id)
+        if observed_newer_status:
+            self._product_status_checkpoint_generation += 1
+            self._product_status_checkpoint_dirty = True
         desired = tuple(
             product_id
             for product_id in self._product_universe
@@ -121,6 +214,8 @@ class ProductUniverseCoordinatorMixin:
             self._product_status_invalidated.clear()
             try:
                 await self.reconcile_subscriptions(eligible_products=self._desired_eligible_products)
+                if self._product_status_checkpoint_dirty:
+                    await self._persist_product_status_checkpoint()
             except asyncio.CancelledError:
                 raise
             except Exception as exc:

@@ -2153,8 +2153,10 @@
       "ProductUniverseCoordinatorMixin": [
         "_apply_product_statuses",
         "_configure_product_transports",
+        "_persist_product_status_checkpoint",
         "_reconcile_pending_product_statuses",
         "_reconcile_product_universe",
+        "_restore_product_status_checkpoint",
         "queue_product_statuses",
         "reconcile_product_statuses",
         "refresh_product_universe"
