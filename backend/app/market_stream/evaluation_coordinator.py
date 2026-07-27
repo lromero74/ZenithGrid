@@ -43,6 +43,10 @@ class ShadowCaptureReport:
     deferred: int
 
 
+class ShadowCaptureCapacityError(RuntimeError):
+    """Captured close fan-out cannot fit the bounded durable work allocation."""
+
+
 class ShadowEvaluationCoordinator:
     def __init__(
         self,
@@ -269,11 +273,19 @@ class ShadowEvaluationCoordinator:
             for account_id in await self.journal.pending_account_ids():
                 pending.extend(await self.journal.load_account(account_id))
                 if len(pending) > self.max_pending:
-                    raise RuntimeError("shadow evaluator global durable work capacity exceeded")
+                    raise ShadowCaptureCapacityError("shadow evaluator global durable work capacity exceeded")
             self._deferred = {pending_work_key(item): item for item in pending}
             return await self._admit_deferred()
 
-    async def capture_closes(self, candles: Iterable[ClosedCandle]) -> ShadowCaptureReport:
+    async def capture_closes(
+        self,
+        candles: Iterable[ClosedCandle],
+        *,
+        subscription_index: StreamSubscriptionIndex | None = None,
+    ) -> ShadowCaptureReport:
+        capture_index = subscription_index or self.subscription_index
+        if not isinstance(capture_index, StreamSubscriptionIndex):
+            raise ValueError("shadow close capture subscription index is invalid")
         async with self._coordination_lock:
             while not self._terminal_recovery.empty():
                 pending = self._terminal_recovery.get_nowait()
@@ -286,10 +298,15 @@ class ShadowEvaluationCoordinator:
             by_account: dict[int, list[tuple[ShadowEvaluationWork, ShadowPendingWork]]] = {}
             ordered = sorted(candles, key=lambda item: (item.start, TIMEFRAME_MAP[item.timeframe], item.product_id))
             for candle in ordered:
-                subscriptions = self.subscription_index.subscriptions_for_close(candle.product_id, candle.timeframe)
+                subscriptions = capture_index.subscriptions_for_close(candle.product_id, candle.timeframe)
+                subscriptions = tuple(
+                    subscription
+                    for subscription in subscriptions
+                    if self.subscription_index.subscription_for_bot(subscription.bot_id) == subscription
+                )
                 if not subscriptions:
                     continue
-                requirements = self.subscription_index.requirements_for_close(candle.product_id, candle.timeframe)
+                requirements = capture_index.requirements_for_close(candle.product_id, candle.timeframe)
                 snapshot = await self.candle_pipeline.snapshot_as_of(
                     candle.product_id,
                     requirements,
@@ -308,7 +325,7 @@ class ShadowEvaluationCoordinator:
                 + captured_count
                 > self.max_pending
             ):
-                raise RuntimeError("shadow evaluator global durable work capacity exceeded")
+                raise ShadowCaptureCapacityError("shadow evaluator global durable work capacity exceeded")
             for account_work in by_account.values():
                 reserved += await self.journal.reserve_many(tuple(pending for _work, pending in account_work))
                 for work, pending in account_work:

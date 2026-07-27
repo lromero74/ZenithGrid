@@ -15,6 +15,7 @@ def _health(*, reconnects, shard_reconnects=None):
         "reconnects": reconnects,
         "subscription": {"coverage_pct": 100.0, "redundant_coverage_pct": 100.0},
         "candle_builder": {"closed_dedup_capacity_evictions": 0},
+        "shadow_evaluation": {"capture_pending": 0},
         "shards": {
             "0": {"connected": True, "reconnects": reconnects if shard_reconnects is None else shard_reconnects},
         },

@@ -399,6 +399,7 @@ when work is partial or a decision changes.
   - [x] Same-user second-account, shared-manager RBAC, and different-user routing isolation tests
   - [x] Retry transient terminal journal timeouts and require zero shadow failures for Phase 3 admission
   - [x] Move stream-safe indicator computation off the trader event loop without moving account state
+  - [x] Retain published closes off the socket loop until exact-account journal capture succeeds
 - [ ] Phase 5 - Canary execution owner
   - [x] Authoritative operator-controlled engine configuration, execution kill switch, and exact-route allowlist
   - [x] REST new-entry fence preserving existing-position management
@@ -3148,6 +3149,75 @@ Coinbase calls and does not alter subscriptions, strategy evaluation, durable sh
 All 1,092 market-stream tests pass with warnings treated as errors, and the complete backend suite passes 9,429 tests
 with 60 intentional skips. It requires a fresh tagged production generation and grants no acceptance credit before
 deployment.
+
+**v3.39.35 tagged deployment baseline (2026-07-27 UTC):** the canonical Lightsail deployment backed up PostgreSQL
+to `backups/postgres.bak.update_20260727_053806.dump`, applied zero new migrations, and started both exact-tag split
+roles at `05:38:28Z`. The split release remained stream-shadow-only for base entries, with the existing REST
+execution owner and unchanged shared 15-request/minute Coinbase ceiling. Both roles reported v3.39.35, raw trader
+warnings were empty, and all 24 physical shard/source connections covered the 267 required products with zero
+reconnects, sequence gaps, parse failures, or health alerts.
+
+Through the first natural minute/five-minute close boundary, shadow evaluation completed 1,434 routes and reached a
+peak scheduler depth of 758/5,000 before every scheduler, terminal, durable, terminal-recovery, and deferred queue
+drained to zero. Bot-telemetry retries and permanent losses, aggregate shadow failures/timeouts, acknowledgement and
+observer failures, checkpoint warnings, active repair-SLA breaches, and current-generation Coinbase rate-limit events
+all remained zero. The authoritative checker passed coverage, redundancy, connectivity, no-shadow-failure,
+no-throttle, decision-generation, context-identity, and repair-SLA gates, but correctly remained fail-closed. At
+216.251 seconds, 1,203 histories were still WARMING, 480 restart-attributed series remained degraded, restart recovery
+was pending, and evidence/parity/reconnect/resource gates were not complete. This baseline grants no restart,
+reconnect, resource, quantitative Phase 3, or canary credit.
+
+The uninterrupted exact-tag 900.030-second resource audit then passed all 15 automated gates: aggregate service CPU
+was 35.392501%, peak service memory was 524,242,944 bytes, peak stream Redis usage was 4,640,976 bytes, and WebSocket
+ingress averaged 53,571.705 bytes/second. All 30 API probes succeeded with 75.571 ms maximum latency and 30.029-second
+maximum cadence; topology, service counters, and wall clock remained stable with zero restart, OOM, or trading-leader
+loss. At 1,362.662 seconds, the same process had completed 12,239 shadow evaluations, reached a peak scheduler depth
+of 822/5,000, and drained all work queues with zero shadow failure/timeout, telemetry retry/loss, terminal or observer
+failure, repair-SLA breach, health alert, or current-generation Coinbase rate-limit event. The authoritative checker
+therefore passes `resource_budget_reviewed`.
+
+This does not waive later gates. The history cohort still contained 1,631 WARMING series, restart recovery remained
+pending despite zero remaining restart gaps, only 147/266 eligible one-minute products had samples, and the
+quantitative parity, decision-volume, and reconnect exercises had not started. The trader also emitted one
+non-checked-in SQLAlchemy connection warning at `05:40:40Z`; it was not accompanied by stream queue, Redis, or
+resource failure, but remains a separate lifecycle defect to trace. Resource credit is granted to v3.39.35; restart,
+reconnect, quantitative Phase 3, and canary credit remain open.
+
+At `06:09:21Z`, v3.39.35 then lost one published-close capture when the exact-account shadow work journal hit
+`Timeout reading from localhost:6379`. The supervisor contained the exception to keep WebSocket ingestion alive, but
+discarded the only in-memory reference to that close and incremented permanent `capture_failures=1`. The same interval
+included multiple legacy REST pair watchdogs, one recovered shadow evaluation timeout, and primary-source WebSocket
+keepalive timeouts; Redis reported no journal-capacity overflow, and every scheduler queue later drained. The journal's
+per-account reservation is atomic and idempotent, but the supervisor has no retained retry above that boundary, so an
+ambiguous or pre-write Redis timeout can strand eligible route evaluations. This invalidates the v3.39.35 generation
+for restart, reconnect, quantitative Phase 3, and canary credit; later uptime from this process cannot restore those
+gates. The already completed bounded resource audit remains useful resource-only evidence. The next tagged generation
+must retain published closes until journal capture succeeds, safely replay a partially completed multi-account
+capture, expose pending/retry/permanent-loss telemetry, and avoid blocking WebSocket ingestion on Redis availability.
+
+**v3.39.36 capture-retention correction (2026-07-27 UTC):** published close identities now enter a bounded,
+process-local background writer synchronously from the WebSocket path. The writer retains the immutable
+publication-time subscription generation and retries transient Redis, journal-capacity, coordinator-capacity, socket,
+and timeout failures until the exact-account work is durably captured. It batches no more expanded route work than
+the coordinator can reserve, while partial multi-account retries remain exact-once at the existing durable
+handler/idempotency boundary. Newly added accounts cannot inherit an older queued close, removed routes cannot
+execute stale work, and same-user and different-user accounts remain isolated.
+
+The supervisor exposes pending route work, pending closes, bounded capacity, peak depth, retries, and permanent
+failures. Phase 3 acceptance, reconnect recovery, and live recovery remain fail-closed while retained capture work is
+nonzero or any permanent loss is recorded. WebSocket ingestion never awaits Redis capture; graceful shutdown has a
+ten-second flush bound and counts any work that cannot be retained beyond process exit. The bounded process-local
+pre-journal window is explicit: abrupt process death before journal success can still lose those closes, so a fresh
+tagged generation must prove zero permanent loss before receiving acceptance credit.
+
+Validation passes all 1,106 market-stream tests and the complete backend suite with warnings promoted to errors:
+9,443 passed and 60 intentionally skipped. Transient retry, delayed nonblocking capture, duplicate coalescing,
+capacity exhaustion, bounded shutdown, in-flight arrival preservation, deterministic poison-work handling,
+replacement-worker cleanup, partial same-user/different-user multi-account replay, publication-generation isolation,
+and exact-account route-capacity splitting are covered directly. Python lint, TypeScript type-checking, symbol
+registry verification, architecture validation, and independent regression/test audits are clean. The change adds no
+Coinbase requests and does not alter pair selection, strategy conditions, REST execution ownership, or the shared
+request ceiling. This development evidence grants no production acceptance credit before deployment.
 
 ---
 
