@@ -3464,6 +3464,18 @@ Regression coverage hangs the first three acknowledgements, proves the fourth cl
 invocation and zero failure, and separately proves an exhausted terminal budget remains replayable and visible. A
 fresh tagged generation must prove zero terminal acknowledgement failures under the current 3,752-route cohort.
 
+**v3.39.43 deployed baseline (2026-07-27 16:43 UTC):** the canonical Lightsail deployment completed from the exact
+annotated tag after a PostgreSQL backup and no-op migration pass. The immutable frontend and both split-process
+health endpoints report `v3.39.43`; web and trader are active with zero systemd restarts, the combined service remains
+inactive and disabled, and the trader continues renewing the leader lease. Stream execution remains disabled.
+
+The fresh fail-closed generation confirmed all 473 intended products on both public sources across 12 shards. It
+started with zero terminal acknowledgement retries or failures, shadow failures, dedupe-capacity evictions,
+checkpoint failures, sequence gaps, reconnects, parse failures, Coinbase rate-limit events, or health alerts. The
+builder publishes the 1,000,000-ID ceiling and the shared REST repair ceiling remains 15 requests/minute. Automated
+acceptance correctly remains false while history, parity, decision volume, elapsed evidence, and recovery exercises
+warm from the new generation; do not credit the invalidated `v3.39.42` generation toward those gates.
+
 ---
 
 ## Rollout and Deployment
