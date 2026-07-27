@@ -307,6 +307,7 @@ when work is partial or a decision changes.
   - [x] Bounded REST backfill, atomic gap repair, and stale/gap health states
   - [x] Compact, versioned, timeframe-aware Redis candle checkpoints
   - [x] Supervisor checkpoint restore and runtime candle/checkpoint publication wiring
+  - [x] Bound minute-close checkpoint persistence into non-transactional Redis pipeline batches
   - [x] Maximum shared-lookback reconciliation and supervisor startup REST repair
   - [x] One-hour/count-bounded closed-bucket trade-ID retention suppresses delayed alternate-source replay
   - [x] Publish dedupe occupancy/evictions and fail acceptance/recovery preflight on any capacity eviction
@@ -2927,6 +2928,24 @@ current-process rate-limit events, and zero live gaps remained intact, but the f
 invalidate the generation. Do not restart merely to clear the counters; first replace per-candle checkpoint fan-out
 with bounded bulk persistence, verify shadow/telemetry priority under the close burst, and collect a fresh tagged
 resource and restart generation.
+
+**Bounded checkpoint-burst correction (2026-07-26):** checkpoint serialization now validates the complete close
+batch before mutation, then persists at most 250 latest-candle keys per non-transactional Redis pipeline execution.
+The stream pipeline submits one bounded store batch per close/apply pass instead of launching up to 20 simultaneous
+Redis writes. A shared lock also serializes checkpoint persistence across concurrent shard close handlers. Each
+close pass receives one one-second deadline beginning before lock acquisition; each physical 250-key pipeline uses
+only the remaining budget. Queued passes therefore drop best-effort checkpoint work together instead of forming a
+many-second timeout convoy that could delay Coinbase ingestion. A structured partial-batch failure excludes prior
+successful chunks while conservatively counting the current and unattempted remainder. Per-timeframe TTLs and
+best-effort in-memory candle availability are unchanged. This removes connection/read fan-out without increasing
+Coinbase REST traffic, changing public pair coverage, moving account state into public checkpoint keys, or altering
+strategy/execution ownership. Tests cover a 251-candle two-pipeline boundary, validation before any write, partial
+second-batch failure accounting, single-batch close fan-out, cross-shard serialization, bounded failure-convoy
+handling and recovery, timeout containment, repair/checkpoint ordering, and rollup persistence. Focused tests and
+Python lint are clean; all 1,076 market-stream tests and the complete 9,413-test backend suite pass with zero failures
+or warnings, and a real redis-py smoke test persisted all 251 keys across the chunk boundary. Implementation evidence
+grants no restart, resource, Phase 3, or canary credit until a fresh tagged production generation proves the close
+burst, resource budget, readiness convergence, and zero shadow/telemetry/checkpoint loss.
 
 ---
 

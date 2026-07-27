@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.39.31] - 2026-07-26
+
+### Fixed
+- **Streaming candle checkpoints no longer fan out hundreds of simultaneous Redis writes at minute close.** Fully validated close batches now use bounded non-transactional Redis pipelines while preserving each timeframe's restart TTL and per-candle failure visibility. This protects shadow evaluation and bot telemetry from local Redis client bursts without increasing Coinbase requests, reducing pair coverage, or changing REST execution ownership.
+
 ## [v3.39.30] - 2026-07-26
 
 ### Fixed

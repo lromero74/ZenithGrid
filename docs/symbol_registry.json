@@ -1709,7 +1709,11 @@
         "__init__",
         "checkpoint_key",
         "load_checkpoint",
-        "save_checkpoint"
+        "save_checkpoint",
+        "save_checkpoints"
+      ],
+      "CheckpointBatchError": [
+        "__init__"
       ]
     },
     "functions": []
@@ -2081,7 +2085,7 @@
         "_load_checkpoint",
         "_record_restart_gap_bucket",
         "_rollup_ready_candles",
-        "_save_checkpoint",
+        "_save_checkpoints",
         "_settle_repaired_restart_gaps",
         "apply_backfill",
         "apply_parity_quarantine",
