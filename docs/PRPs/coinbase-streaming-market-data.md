@@ -3195,6 +3195,30 @@ gates. The already completed bounded resource audit remains useful resource-only
 must retain published closes until journal capture succeeds, safely replay a partially completed multi-account
 capture, expose pending/retry/permanent-loss telemetry, and avoid blocking WebSocket ingestion on Redis availability.
 
+**v3.39.36 capture-retention correction (2026-07-27 UTC):** published close identities now enter a bounded,
+process-local background writer synchronously from the WebSocket path. The writer retains the immutable
+publication-time subscription generation and retries transient Redis, journal-capacity, coordinator-capacity, socket,
+and timeout failures until the exact-account work is durably captured. It batches no more expanded route work than
+the coordinator can reserve, while partial multi-account retries remain exact-once at the existing durable
+handler/idempotency boundary. Newly added accounts cannot inherit an older queued close, removed routes cannot
+execute stale work, and same-user and different-user accounts remain isolated.
+
+The supervisor exposes pending route work, pending closes, bounded capacity, peak depth, retries, and permanent
+failures. Phase 3 acceptance, reconnect recovery, and live recovery remain fail-closed while retained capture work is
+nonzero or any permanent loss is recorded. WebSocket ingestion never awaits Redis capture; graceful shutdown has a
+ten-second flush bound and counts any work that cannot be retained beyond process exit. The bounded process-local
+pre-journal window is explicit: abrupt process death before journal success can still lose those closes, so a fresh
+tagged generation must prove zero permanent loss before receiving acceptance credit.
+
+Validation passes all 1,106 market-stream tests and the complete backend suite with warnings promoted to errors:
+9,443 passed and 60 intentionally skipped. Transient retry, delayed nonblocking capture, duplicate coalescing,
+capacity exhaustion, bounded shutdown, in-flight arrival preservation, deterministic poison-work handling,
+replacement-worker cleanup, partial same-user/different-user multi-account replay, publication-generation isolation,
+and exact-account route-capacity splitting are covered directly. Python lint, TypeScript type-checking, symbol
+registry verification, architecture validation, and independent regression/test audits are clean. The change adds no
+Coinbase requests and does not alter pair selection, strategy conditions, REST execution ownership, or the shared
+request ceiling. This development evidence grants no production acceptance credit before deployment.
+
 ---
 
 ## Rollout and Deployment

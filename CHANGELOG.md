@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.39.36] - 2026-07-26
+
 ### Fixed
 - **Transient Redis stalls no longer discard published streaming closes before bot evaluation.** Closed candle identities now enter a bounded background writer immediately, leaving WebSocket ingestion free to continue while exact-account journal capture retries until it succeeds. Partial multi-account retries remain idempotent, shutdown is time-bounded and reports any true loss, and Phase 3/reconnect admission stays fail-closed until the retained queue drains. This adds no Coinbase requests and does not change strategy conditions, pair coverage, account scope, or execution ownership.
 
