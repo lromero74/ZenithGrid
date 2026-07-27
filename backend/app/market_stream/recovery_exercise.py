@@ -151,6 +151,9 @@ def recovery_exercise_telemetry_rejection_reason(
         return "existing_gap"
     if acceptance.get("repair_sla_breach_count") != 0:
         return "repair_sla_breached"
+    capture_pending = health.get("shadow_evaluation", {}).get("capture_pending")
+    if not isinstance(capture_pending, int) or isinstance(capture_pending, bool) or capture_pending != 0:
+        return "shadow_capture_pending"
     if health.get("subscription", {}).get("coverage_pct") != 100.0:
         return "subscription_coverage_incomplete"
     if health.get("subscription", {}).get("redundant_coverage_pct") != 100.0:

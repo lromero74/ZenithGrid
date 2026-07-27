@@ -1718,6 +1718,25 @@
     },
     "functions": []
   },
+  "backend/app/market_stream/close_capture.py": {
+    "classes": {
+      "ShadowCloseCaptureWriter": [
+        "__init__",
+        "_next_batch",
+        "_run_capture_writer",
+        "flush",
+        "pending_count",
+        "queue_closes",
+        "start",
+        "stop",
+        "telemetry"
+      ]
+    },
+    "functions": [
+      "merge_capture_telemetry",
+      "queue_shadow_closes"
+    ]
+  },
   "backend/app/market_stream/coinbase_protocol.py": {
     "classes": {},
     "functions": [
@@ -2384,7 +2403,6 @@
       "CoinbaseStreamSupervisor": [
         "__init__",
         "_apply_product_statuses",
-        "_capture_shadow_closes",
         "_handle_recovery_exercise_message",
         "_listen_for_subscription_invalidations",
         "_observe_task",
