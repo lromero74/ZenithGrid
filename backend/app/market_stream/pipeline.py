@@ -57,6 +57,8 @@ class StreamCandlePipeline:
         self._mutation_lock = asyncio.Lock()
         self._restore_semaphore = asyncio.Semaphore(restore_concurrency)
         self._checkpoint_write_semaphore = asyncio.Semaphore(MAX_CONCURRENT_CHECKPOINT_BATCHES)
+        self._pending_live_checkpoints: dict[tuple[str, str], ClosedCandle] = {}
+        self._checkpoint_flush_task: asyncio.Task | None = None
         self._quarantined_buckets: set[tuple[str, int]] = set()
         self._restart_quarantined_buckets: set[tuple[str, int]] = set()
         self._restart_gap_buckets: dict[tuple[str, str], set[int]] = {}
@@ -394,7 +396,8 @@ class StreamCandlePipeline:
                 self.store.record_repair_window(*key, repaired_window)
             self._settle_repaired_restart_gaps(set(completed) | set(repair_windows))
             degraded_after_apply = self.get_repair_requirements(now=recorded_at)
-        await self._save_checkpoints(checkpoint_candles)
+        self._queue_checkpoints(checkpoint_candles)
+        await self.flush_checkpoints()
         return degraded_after_apply
 
     async def restore(self, product_ids: Iterable[str], *, started_at: datetime) -> int:
@@ -553,7 +556,9 @@ class StreamCandlePipeline:
             )
             self._expire_quarantined_buckets(products, received_at)
         published = closed + rollups
-        await self._save_checkpoints(published)
+        self._queue_checkpoints(published)
+        if published:
+            await asyncio.sleep(0)
         return published
 
     def _rollup_ready_candles(
@@ -765,6 +770,35 @@ class StreamCandlePipeline:
                 self._restart_gap_buckets[key] = remaining
             else:
                 self._restart_gap_buckets.pop(key, None)
+
+    def _queue_checkpoints(self, candles: Iterable[ClosedCandle]) -> None:
+        for candle in candles:
+            key = (candle.product_id, candle.timeframe)
+            pending = self._pending_live_checkpoints.get(key)
+            if pending is None or candle.start >= pending.start:
+                self._pending_live_checkpoints[key] = candle
+        if self._pending_live_checkpoints and (
+            self._checkpoint_flush_task is None or self._checkpoint_flush_task.done()
+        ):
+            self._checkpoint_flush_task = asyncio.create_task(
+                self._flush_checkpoint_queue(),
+                name="stream-live-checkpoint-writer",
+            )
+
+    async def _flush_checkpoint_queue(self) -> None:
+        await asyncio.sleep(0)
+        while True:
+            if not self._pending_live_checkpoints:
+                self._checkpoint_flush_task = None
+                return
+            batch = tuple(self._pending_live_checkpoints.values())
+            self._pending_live_checkpoints.clear()
+            await self._save_checkpoints(batch)
+            await asyncio.sleep(0)
+
+    async def flush_checkpoints(self) -> None:
+        while self._checkpoint_flush_task is not None:
+            await asyncio.shield(self._checkpoint_flush_task)
 
     async def _save_checkpoints(self, candles: Iterable[ClosedCandle]) -> None:
         batch = tuple(candles)

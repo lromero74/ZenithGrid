@@ -308,6 +308,7 @@ when work is partial or a decision changes.
   - [x] Compact, versioned, timeframe-aware Redis candle checkpoints
   - [x] Supervisor checkpoint restore and runtime candle/checkpoint publication wiring
   - [x] Bound minute-close checkpoint persistence into non-transactional Redis pipeline batches
+  - [x] Coalesce live-close checkpoint bursts off the candle-evaluation critical path
   - [x] Maximum shared-lookback reconciliation and supervisor startup REST repair
   - [x] One-hour/count-bounded closed-bucket trade-ID retention suppresses delayed alternate-source replay
   - [x] Publish dedupe occupancy/evictions and fail acceptance/recovery preflight on any capacity eviction
@@ -3002,6 +3003,77 @@ closed deterministically so Python 3.14 warning-as-error validation is reliable.
 with warnings treated as errors, and the complete backend suite passes 9,417 tests with 60 intentional skips. This
 implementation evidence requires a fresh tagged production generation and grants no restart, reconnect, quantitative
 Phase 3, or canary credit.
+
+**v3.39.33 tagged deployment baseline (2026-07-27 UTC):** the canonical Lightsail backend deployment completed after
+a PostgreSQL backup and no-op migration pass. Both split roles started at `02:52:33Z` on the exact tag with zero
+systemd restarts, the combined unit inactive, one trading-leader lease, and stream execution disabled. All 300
+intended products confirmed on both physical market-trade sources. Through the first minute and five-minute close
+boundaries, shadow evaluation completed 1,039 routes with zero pending, failed, timed-out, terminal, overflow,
+bot-telemetry retry, bot-telemetry loss, or checkpoint-batch failure. There were no current-generation Coinbase
+rate-limit events, cooldown, reconnects, sequence gaps, parse failures, or active live gaps. The only alert remained
+the pre-existing 4,251/5,000 route-capacity warning.
+
+That alert is the intended 80% early warning, not a Phase 3 or paper-canary admission gate. The current cohort retains
+749 fail-closed route slots, while the tagged process's scheduler peak was 866/5,000 (17.32%), durable shadow memory
+was under 1 KiB at inspection, and comparison usage was below 6%. The 5,000-route cap remains unchanged: increasing a
+structural memory/CPU bound without a higher-route load proof would trade a visible warning for unmeasured risk rather
+than create real capacity.
+
+The fresh schema-v4 `restart_restored` challenge is exact but incomplete. At 283.93 seconds, readiness observation
+was active with 571 exact restart gaps, 1,449 warming series, zero active or cumulative repair-SLA breaches, and no
+current-generation throttle gate failure. Quantitative evidence and parity had not started. The bounded reconnect
+exercise therefore remains correctly blocked until restart/history recovery completes; this baseline grants no
+restart, reconnect, quantitative Phase 3, or canary credit.
+
+At 1,487.267 seconds, beyond the age at which v3.39.32 lost bot telemetry, v3.39.33 had completed 13,313 shadow
+evaluations. A close burst temporarily raised scheduler/terminal work, then every scheduler, durable, terminal, and
+deferred queue drained to zero. Bot-telemetry retry attempts and permanent losses both remained zero, as did
+checkpoint-batch failures, shadow failures/timeouts, overflows, current-generation Coinbase throttles, live gaps,
+reconnects, sequence gaps, parse failures, and service restarts. Exact restart gaps fell from 571 to 98 without an
+active or cumulative repair-SLA breach. This proves the tagged correction remains lossless through the prior failure
+window and actual close pressure, but restart/history convergence and every later gate remain open.
+
+At `03:23:02Z`, the same untouched generation dropped three checkpoint batches containing 7, 7, and 8 candles after
+their shared one-second deadlines expired. At `03:24:06Z`, three more checkpoint pipelines failed with 6, 8, and 6
+candles remaining, coincident with one shadow evaluation timeout for account 9/bot 56 on `PUMP-USD` one-minute data.
+Redis showed zero blocked clients, rejected connections, or evictions; the trader remained leader with roughly 55%
+CPU and 427 MB RSS, and current-generation Coinbase throttling remained zero. Slowlog samples instead showed
+concurrent shadow Lua work reaching roughly 234 ms while restart repair and minute-close persistence competed through
+the same four checkpoint slots. Bot-telemetry retries and losses remained zero, so the v3.39.33 publisher correction
+is behaving as designed, but checkpoint and shadow loss invalidate the entire generation for restart, resource,
+reconnect, quantitative Phase 3, and canary credit. Do not restart merely to clear these process-lifetime counters.
+The follow-up must remove per-shard live checkpoint fan-out from the evaluation path and order repair/live writes
+without increasing total Redis concurrency or Coinbase traffic.
+
+**v3.39.34 live-checkpoint coalescing correction (2026-07-27 UTC):** production already has one serialized periodic
+repair loop, so a separate repair semaphore would not have changed the observed topology and was rejected during
+test audit. Instead, source-close and rollup publications now merge into one latest-candle-per-public-series queue.
+One background writer drains that queue through the unchanged bounded checkpoint batch path while the shard handler
+returns the immutable closed candles to shadow evaluation immediately. Simultaneous shard closes therefore produce
+one coalesced Redis batch rather than one competing write per shard; a newer candle arriving during an in-flight
+write is retained for a second wave, and an older candle cannot replace a newer queued checkpoint. Repair/apply
+persistence enters the same keyed writer, and the production supervisor's single periodic repair loop awaits the
+flush before advancing repair backoff state. This orders live and repair writes for the same Redis key, preventing a
+stalled older repair from overwriting a newer live checkpoint and preserving later same-start authoritative
+replacements. The production topology has one checkpoint writer, below the existing four-slot hard ceiling, and
+every physical write retains the same one-second queue-and-write deadline. Supervisor shutdown cancels shard
+producers first and then explicitly flushes the bounded queue before stopping evaluation components. Awaiters shield
+the pipeline-owned writer from caller cancellation, so canceling the periodic repair loop cannot cancel an in-flight
+shared batch before the supervisor's final flush.
+
+The close-burst regression drives eight concurrent public `process_trades` close passes through a stalled checkpoint
+store, proves all eight candle batches return for evaluation before Redis is released, and proves the store receives
+one eight-series checkpoint batch. Second-wave coverage proves the newest same-series update is flushed after an
+in-flight write. Cross-source ordering coverage stalls a repair checkpoint, queues both newer-start and same-start
+authoritative live replacements, and proves the final persisted checkpoint cannot move backward after release. The
+existing four-slot fallback, timeout/failure convoy, partial-batch accounting, repair ordering, and rollup persistence
+tests remain green. Direct and supervisor-level cancellation tests stall repair persistence, cancel its waiter, queue
+a newer live checkpoint, and prove the shared writer survives through the final flush with no uncounted loss. All
+1,087 market-stream tests pass with warnings treated as errors, and the complete backend suite passes 9,424 tests
+with 60 intentional skips. The change makes no Coinbase request, pair-selection, strategy, execution-ownership, or
+account-scoped data change. It requires a fresh tagged production generation and grants no
+restart, resource, reconnect, quantitative Phase 3, or canary credit until that generation proves zero checkpoint,
+shadow, and telemetry loss through recovery and close pressure.
 
 ---
 
