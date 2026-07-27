@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.39.33] - 2026-07-26
+
+### Fixed
+- **A single delayed Redis response no longer loses a bot's streaming coverage snapshot.** The per-bot publisher retries once within a strict two-attempt bound, refreshes the coalesced exact-account snapshot before retrying, and reports retry attempts separately from permanent publication failures. Graceful flush remains capped below the service shutdown budget and counts any exact-account scopes still unpublished at that cap. This adds no Coinbase traffic and does not change pair coverage, strategy evaluation, or execution ownership.
+
 ## [v3.39.32] - 2026-07-26
 
 ### Fixed
