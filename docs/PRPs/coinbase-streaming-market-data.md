@@ -3360,6 +3360,10 @@ The corresponding acceptance snapshot had 2,389 warming series, 4,986 expected c
 324/473 sampled one-minute products (68.498943% breadth), and 83 repaired gaps. Quantitative availability/on-time,
 parity, restart, and reconnect gates remained fail-closed. The product and strategy requirement changes reset the
 acceptance window three times, and parity had begun a fresh evidence generation at `12:04:29Z` with zero comparisons.
+An exact join of this snapshot's 3,015 logical product/timeframe series against the same cached Coinbase product plan
+found no missing mappings and only 1,893 unique physical series. The 1,122 shared USD/USDC physical series therefore
+remove 37.214% of aligned full-pass REST work, with at most two logical aliases per physical request.
+
 This evidence demonstrates that the blocker is duplicated logical-alias REST history work under the safe ceiling, not
 subscription loss or inadequate Coinbase request pressure. Do not raise the 15-request/minute cap, run the reconnect
 exercise, or activate a canary. Deploy the canonical alias REST-sharing implementation in a fresh tagged generation,
