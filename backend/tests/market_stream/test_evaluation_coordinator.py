@@ -170,6 +170,18 @@ class HangOnceAcknowledgeJournal(FakeJournal):
         return await super().acknowledge(work)
 
 
+class HangManyAcknowledgeJournal(FakeJournal):
+    def __init__(self, hang_count, pending=()):
+        super().__init__(pending)
+        self.hang_count = hang_count
+
+    async def acknowledge(self, work):
+        if self.hang_count:
+            self.hang_count -= 1
+            await asyncio.Event().wait()
+        return await super().acknowledge(work)
+
+
 class FailSecondAccountReservationOnceJournal(FakeJournal):
     def __init__(self):
         super().__init__()
@@ -649,6 +661,41 @@ async def test_redis_acknowledgement_timeout_retries_without_replaying_committed
 
 
 @pytest.mark.asyncio
+async def test_terminal_acknowledgement_has_separate_boundary_stall_retry_budget():
+    subscription = _subscription()
+    index = StreamSubscriptionIndex((subscription,))
+    pipeline = StreamCandlePipeline(redis=AsyncMock())
+    pipeline.configure_requirements(index.requirements)
+    pipeline.store.append(_candle(), recorded_at=NOW)
+    journal = HangManyAcknowledgeJournal(3)
+    handler = AsyncMock(side_effect=_result)
+    coordinator = ShadowEvaluationCoordinator(
+        index,
+        pipeline,
+        journal,
+        FakeStateStore(),
+        handler,
+        redis_timeout_seconds=0.01,
+        max_attempts=1,
+        retry_delay_seconds=0,
+        terminal_acknowledgement_retry_delay_seconds=0,
+    )
+    await coordinator.start()
+
+    await coordinator.capture_closes((_candle(),))
+    await coordinator.scheduler.join()
+    recovered = await coordinator.telemetry()
+    await coordinator.stop()
+
+    assert handler.await_count == 1
+    assert journal.pending == {}
+    assert recovered["terminal_recovery_pending"] == 0
+    assert recovered["terminal_acknowledgement_retries"] == 3
+    assert recovered["terminal_acknowledgement_failures"] == 0
+    assert recovered["failures"] == 0
+
+
+@pytest.mark.asyncio
 async def test_exhausted_redis_acknowledgement_timeouts_keep_committed_route_replayable():
     subscription = _subscription()
     index = StreamSubscriptionIndex((subscription,))
@@ -665,6 +712,7 @@ async def test_exhausted_redis_acknowledgement_timeouts_keep_committed_route_rep
         handler,
         redis_timeout_seconds=0.01,
         max_attempts=1,
+        terminal_acknowledgement_attempts=1,
     )
     await coordinator.start()
 

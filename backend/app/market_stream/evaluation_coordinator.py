@@ -1,6 +1,7 @@
 """Durable close capture and replay for shadow strategy evaluation."""
 
 import asyncio
+import math
 from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass
 from datetime import datetime
@@ -24,6 +25,8 @@ from app.utils.candle_utils import TIMEFRAME_MAP
 
 
 SHADOW_USAGE_REFRESH_SECONDS = 60.0
+DEFAULT_TERMINAL_ACKNOWLEDGEMENT_ATTEMPTS = 5
+DEFAULT_TERMINAL_ACKNOWLEDGEMENT_RETRY_DELAY_SECONDS = 1.0
 _DECISION_EVIDENCE_FIELDS = (
     "decision_comparisons",
     "decision_matches",
@@ -61,6 +64,10 @@ class ShadowEvaluationCoordinator:
         rest_recorder=None,
         comparison_observer=None,
         bot_telemetry_store: StreamBotTelemetryStore | None = None,
+        terminal_acknowledgement_attempts: int = DEFAULT_TERMINAL_ACKNOWLEDGEMENT_ATTEMPTS,
+        terminal_acknowledgement_retry_delay_seconds: float = (
+            DEFAULT_TERMINAL_ACKNOWLEDGEMENT_RETRY_DELAY_SECONDS
+        ),
         **scheduler_options,
     ) -> None:
         if (
@@ -73,10 +80,24 @@ class ShadowEvaluationCoordinator:
             raise ValueError("shadow coordinator requires an index, pipeline, and durable journal")
         if not isinstance(max_pending, int) or isinstance(max_pending, bool) or max_pending <= 0:
             raise ValueError("shadow coordinator pending limit must be a positive integer")
+        if (
+            not isinstance(terminal_acknowledgement_attempts, int)
+            or isinstance(terminal_acknowledgement_attempts, bool)
+            or terminal_acknowledgement_attempts <= 0
+            or not isinstance(terminal_acknowledgement_retry_delay_seconds, (int, float))
+            or isinstance(terminal_acknowledgement_retry_delay_seconds, bool)
+            or not math.isfinite(terminal_acknowledgement_retry_delay_seconds)
+            or terminal_acknowledgement_retry_delay_seconds < 0
+        ):
+            raise ValueError("terminal acknowledgement retry limits are invalid")
         self.subscription_index = subscription_index
         self.candle_pipeline = candle_pipeline
         self.journal = journal
         self.max_pending = max_pending
+        self.terminal_acknowledgement_attempts = terminal_acknowledgement_attempts
+        self.terminal_acknowledgement_retry_delay_seconds = float(
+            terminal_acknowledgement_retry_delay_seconds
+        )
         if comparison_store is not None and any(
             not callable(getattr(comparison_store, method, None))
             for method in ("comparison_telemetry", "configure_route_capacities")
@@ -387,7 +408,7 @@ class ShadowEvaluationCoordinator:
     async def _acknowledge_terminal(self, work: ShadowEvaluationWork, outcome: str) -> None:
         pending = self._pending_for_work(work)
         try:
-            for attempt in range(self.scheduler.max_attempts):
+            for attempt in range(self.terminal_acknowledgement_attempts):
                 try:
                     async with self._coordination_lock:
                         if outcome == "failed":
@@ -403,11 +424,11 @@ class ShadowEvaluationCoordinator:
                             await self._admit_deferred()
                     break
                 except asyncio.TimeoutError:
-                    if attempt + 1 >= self.scheduler.max_attempts:
+                    if attempt + 1 >= self.terminal_acknowledgement_attempts:
                         raise
                     self.terminal_acknowledgement_retries += 1
-                    if self.scheduler.retry_delay_seconds:
-                        await asyncio.sleep(self.scheduler.retry_delay_seconds)
+                    if self.terminal_acknowledgement_retry_delay_seconds:
+                        await asyncio.sleep(self.terminal_acknowledgement_retry_delay_seconds)
             if self.bot_telemetry is not None:
                 await self.bot_telemetry.record_terminal(work, outcome)
         except BaseException:
