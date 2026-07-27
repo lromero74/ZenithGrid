@@ -5,6 +5,11 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.39.38] - 2026-07-27
+
+### Fixed
+- **USD and USDC bots now share complete streaming candle coverage without duplicate Coinbase subscriptions.** Coinbase aliases markets such as `BTC-USDC` onto the canonical `BTC-USD` public feed. ZenithGrid now preserves each bot's logical quote-currency pair through health, candle repair, parity, and evaluation while subscribing only once to the canonical transport product. Missing or offline alias targets fail closed, alias pairs stay on the same shard, and quote changes reconcile without extra subscribe/unsubscribe traffic or any increase to the shared REST ceiling. A live Coinbase alias-target change is pinned until the next guarded restart so coverage cannot remain falsely confirmed during a transport swap.
+
 ## [v3.39.37] - 2026-07-27
 
 ### Fixed
