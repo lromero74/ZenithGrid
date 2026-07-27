@@ -5,6 +5,11 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.39.46] - 2026-07-27
+
+### Fixed
+- **Routine Coinbase status refreshes no longer invalidate streaming evidence after every trader restart.** The latest tenant-free online/offline product statuses are now stored in a bounded two-hour Redis checkpoint and restored before active bot candle requirements are built. Newer live status events still remove or restore products immediately, stale records expire, WebSocket ingestion remains nonblocking, and account scope, strategy/category rules, the 15-request-per-minute repair ceiling, and REST execution ownership remain unchanged.
+
 ## [v3.39.45] - 2026-07-27
 
 ### Fixed
