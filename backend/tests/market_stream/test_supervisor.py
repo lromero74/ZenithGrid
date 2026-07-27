@@ -3008,7 +3008,7 @@ async def test_periodic_repair_retains_unchanged_late_trade_gap_with_backoff():
         volume=Decimal("2.5"),
         trade_count=1,
     )
-    pipeline = StreamCandlePipeline(redis=AsyncMock())
+    pipeline = StreamCandlePipeline(redis=AsyncMock(), checkpoint_store=AsyncMock())
     pipeline.configure_requirements({key: 1})
     pipeline.store.append(candle)
     pipeline.store.mark_gap(*key, bucket_start=60, require_change=True)
@@ -3070,11 +3070,11 @@ async def test_settled_repair_does_not_backoff_gap_created_during_checkpoint_sav
     checkpoint_started = asyncio.Event()
     checkpoint_release = asyncio.Event()
 
-    async def blocking_checkpoint(_candle):
+    async def blocking_checkpoints(_candles):
         checkpoint_started.set()
         await checkpoint_release.wait()
 
-    pipeline._save_checkpoint = blocking_checkpoint
+    pipeline._save_checkpoints = blocking_checkpoints
     fetch = AsyncMock(return_value=[{
         "start": "60",
         "open": "100",
@@ -3120,7 +3120,7 @@ async def test_periodic_span_repair_does_not_replace_late_trade_baseline_with_sy
         volume=Decimal("2.5"),
         trade_count=1,
     )
-    pipeline = StreamCandlePipeline(redis=AsyncMock())
+    pipeline = StreamCandlePipeline(redis=AsyncMock(), checkpoint_store=AsyncMock())
     pipeline.configure_requirements({key: 2})
     pipeline.store.append(baseline)
     pipeline.store.mark_gap(*key, bucket_start=60, require_change=True)
