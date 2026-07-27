@@ -33,6 +33,7 @@ logger = logging.getLogger(__name__)
 BASE_URL = "https://api.coinbase.com"
 PUBLIC_REQUEST_MIN_INTERVAL_SECONDS = 0.2
 PUBLIC_RATE_LIMIT_COOLDOWN_SECONDS = 60.0
+_PUBLIC_SSL_CONTEXT = httpx.create_ssl_context()
 
 # Module-level pacing shared by every public Coinbase caller.
 # threading.Lock (not asyncio.Lock) so this is safe from both the main event
@@ -126,7 +127,7 @@ async def _public_request(
                     await asyncio.sleep(wait)
 
             try:
-                async with httpx.AsyncClient(timeout=10.0) as client:
+                async with httpx.AsyncClient(timeout=10.0, verify=_PUBLIC_SSL_CONTEXT) as client:
                     with _rate_lock:
                         physical_ticket = _next_physical_ticket
                         _next_physical_ticket += 1

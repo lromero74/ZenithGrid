@@ -80,6 +80,29 @@ class TestPublicRequest:
         assert result == {"products": []}
 
     @pytest.mark.asyncio
+    async def test_request_reuses_prebuilt_tls_context(self):
+        import app.coinbase_api.public_market_data as public_market_data
+
+        mock_response = MagicMock(status_code=200)
+        mock_response.json.return_value = {}
+        mock_response.raise_for_status = MagicMock()
+        mock_client = AsyncMock()
+        mock_client.get.return_value = mock_response
+        mock_client.__aenter__ = AsyncMock(return_value=mock_client)
+        mock_client.__aexit__ = AsyncMock(return_value=False)
+
+        with patch(
+            "app.coinbase_api.public_market_data.httpx.AsyncClient",
+            return_value=mock_client,
+        ) as client:
+            await _public_request("/test")
+
+        client.assert_called_once_with(
+            timeout=10.0,
+            verify=public_market_data._PUBLIC_SSL_CONTEXT,
+        )
+
+    @pytest.mark.asyncio
     async def test_retries_on_429(self):
         """Edge case: retries once after 429 rate limit response."""
         # First response: 429
