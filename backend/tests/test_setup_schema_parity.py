@@ -28,13 +28,16 @@ def test_create_all_on_sqlite_creates_every_model_table():
     """The exact thing setup.py does for a fresh SQLite install: create_all with the
     6 domain schemas flattened to None must produce every table the models define."""
     engine = create_engine("sqlite://", execution_options={"schema_translate_map": SCHEMA_MAP})
-    Base.metadata.create_all(engine)
-    created = set(inspect(engine).get_table_names())
-    model_tables = {t.name for t in Base.metadata.sorted_tables}
+    try:
+        Base.metadata.create_all(engine)
+        created = set(inspect(engine).get_table_names())
+        model_tables = {t.name for t in Base.metadata.sorted_tables}
 
-    missing = model_tables - created
-    assert not missing, f"create_all did not create model tables: {sorted(missing)}"
-    assert len(created) >= 60, f"expected the full schema, only {len(created)} tables created"
+        missing = model_tables - created
+        assert not missing, f"create_all did not create model tables: {sorted(missing)}"
+        assert len(created) >= 60, f"expected the full schema, only {len(created)} tables created"
+    finally:
+        engine.dispose()
 
 
 def test_setup_uses_create_all_not_raw_ddl():

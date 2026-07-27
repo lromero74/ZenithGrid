@@ -18,6 +18,12 @@ from app.monitor.multi_bot_monitor import (
 )
 
 
+@pytest.fixture(autouse=True)
+def mock_bot_scan_telemetry():
+    with patch("app.monitor.bot_runner.update_bot_scan_telemetry", new_callable=AsyncMock):
+        yield
+
+
 # ---------------------------------------------------------------------------
 # Helpers — factory functions for mock objects
 # ---------------------------------------------------------------------------

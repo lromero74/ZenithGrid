@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from app.market_stream.close_capture import ShadowCloseCaptureWriter
 from app.market_stream.evaluation_coordinator import ShadowCaptureReport, ShadowEvaluationCoordinator
 from app.market_stream.bot_telemetry import StreamBotTelemetryStore
 from app.market_stream.evaluation_scheduler import SchedulerCapacityError
@@ -169,6 +170,20 @@ class HangOnceAcknowledgeJournal(FakeJournal):
         return await super().acknowledge(work)
 
 
+class FailSecondAccountReservationOnceJournal(FakeJournal):
+    def __init__(self):
+        super().__init__()
+        self.reserve_attempts = 0
+        self.failed = False
+
+    async def reserve_many(self, works):
+        self.reserve_attempts += 1
+        if self.reserve_attempts == 2 and not self.failed:
+            self.failed = True
+            raise TimeoutError("redis response delayed")
+        return await super().reserve_many(works)
+
+
 def _result(work):
     return ShadowEvaluationResult(
         route=work.shadow_route,
@@ -178,6 +193,156 @@ def _result(work):
         reason="conditions_not_met",
         evaluated_at=NOW,
     )
+
+
+@pytest.mark.asyncio
+async def test_retry_after_partial_multi_account_capture_evaluates_each_exact_account_once():
+    subscriptions = (
+        _subscription(bot_id=1, account_id=10, category_user_id=100),
+        _subscription(bot_id=2, account_id=11, category_user_id=100),
+        _subscription(bot_id=3, account_id=20, category_user_id=200),
+    )
+    index = StreamSubscriptionIndex(subscriptions)
+    pipeline = StreamCandlePipeline(redis=AsyncMock())
+    pipeline.configure_requirements(index.requirements)
+    pipeline.store.append(_candle(), recorded_at=NOW)
+    journal = FailSecondAccountReservationOnceJournal()
+    state = FakeStateStore()
+    handler = AsyncMock(side_effect=_result)
+    coordinator = ShadowEvaluationCoordinator(index, pipeline, journal, state, handler)
+    await coordinator.start()
+
+    with pytest.raises(TimeoutError, match="redis response delayed"):
+        await coordinator.capture_closes((_candle(),))
+    await coordinator.scheduler.join()
+    await coordinator.capture_closes((_candle(),))
+    await coordinator.scheduler.join()
+    await coordinator.stop()
+
+    evaluated_scopes = [
+        (item.args[0].subscription.account_id, item.args[0].subscription.category_user_id)
+        for item in handler.await_args_list
+    ]
+    assert sorted(evaluated_scopes) == [(10, 100), (11, 100), (20, 200)]
+    assert coordinator.scheduler.deduplicated_work == 1
+    assert journal.pending == {}
+
+
+@pytest.mark.asyncio
+async def test_capture_writer_retries_partial_exact_account_reservation_end_to_end():
+    subscriptions = (
+        _subscription(bot_id=1, account_id=10, category_user_id=100),
+        _subscription(bot_id=2, account_id=11, category_user_id=100),
+        _subscription(bot_id=3, account_id=20, category_user_id=200),
+    )
+    index = StreamSubscriptionIndex(subscriptions)
+    pipeline = StreamCandlePipeline(redis=AsyncMock())
+    pipeline.configure_requirements(index.requirements)
+    pipeline.store.append(_candle(), recorded_at=NOW)
+    journal = FailSecondAccountReservationOnceJournal()
+    handler = AsyncMock(side_effect=_result)
+    coordinator = ShadowEvaluationCoordinator(
+        index,
+        pipeline,
+        journal,
+        FakeStateStore(),
+        handler,
+    )
+    await coordinator.start()
+    writer = ShadowCloseCaptureWriter(coordinator, retry_delay_seconds=0)
+    await writer.start()
+
+    writer.queue_closes((_candle(),))
+    await writer.flush()
+    await coordinator.scheduler.join()
+    await writer.stop()
+    await coordinator.stop()
+
+    evaluated_scopes = sorted(
+        (item.args[0].subscription.account_id, item.args[0].subscription.category_user_id)
+        for item in handler.await_args_list
+    )
+    assert evaluated_scopes == [(10, 100), (11, 100), (20, 200)]
+    assert writer.capture_retries == 1
+    assert writer.capture_failures == 0
+    assert journal.pending == {}
+
+
+@pytest.mark.asyncio
+async def test_capture_writer_splits_multiple_close_waves_by_expanded_route_capacity():
+    subscriptions = (
+        _subscription(bot_id=1, account_id=10, category_user_id=100),
+        _subscription(bot_id=2, account_id=11, category_user_id=100),
+    )
+    index = StreamSubscriptionIndex(subscriptions)
+    pipeline = StreamCandlePipeline(redis=AsyncMock())
+    pipeline.configure_requirements(index.requirements)
+    pipeline.store.append(_candle(), recorded_at=NOW)
+    pipeline.store.append(_candle(120), recorded_at=NOW)
+    journal = FakeJournal()
+    handler = AsyncMock(side_effect=_result)
+    coordinator = ShadowEvaluationCoordinator(
+        index,
+        pipeline,
+        journal,
+        FakeStateStore(),
+        handler,
+        max_pending=3,
+    )
+    await coordinator.start()
+    writer = ShadowCloseCaptureWriter(coordinator, retry_delay_seconds=0)
+    await writer.start()
+
+    writer.queue_closes((_candle(), _candle(120)))
+    await asyncio.wait_for(writer.flush(), timeout=0.1)
+    await coordinator.scheduler.join()
+    await writer.stop()
+    await coordinator.stop()
+
+    evaluated = sorted(
+        (item.args[0].subscription.account_id, item.args[0].trigger_start)
+        for item in handler.await_args_list
+    )
+    assert evaluated == [(10, 60), (10, 120), (11, 60), (11, 120)]
+    assert writer.pending_count == 0
+    assert writer.capture_failures == 0
+    assert journal.pending == {}
+
+
+@pytest.mark.asyncio
+async def test_queued_close_does_not_apply_to_accounts_added_after_publication():
+    original = _subscription(bot_id=1, account_id=10, category_user_id=100)
+    initial_index = StreamSubscriptionIndex((original,))
+    pipeline = StreamCandlePipeline(redis=AsyncMock())
+    pipeline.configure_requirements(initial_index.requirements)
+    pipeline.store.append(_candle(), recorded_at=NOW)
+    handler = AsyncMock(side_effect=_result)
+    coordinator = ShadowEvaluationCoordinator(
+        initial_index,
+        pipeline,
+        FakeJournal(),
+        FakeStateStore(),
+        handler,
+    )
+    await coordinator.start()
+    writer = ShadowCloseCaptureWriter(coordinator, retry_delay_seconds=0)
+    writer.queue_closes((_candle(),))
+    added_same_user = _subscription(bot_id=2, account_id=11, category_user_id=100)
+    added_other_user = _subscription(bot_id=3, account_id=20, category_user_id=200)
+    await coordinator.replace_subscription_index(StreamSubscriptionIndex((
+        original,
+        added_same_user,
+        added_other_user,
+    )))
+
+    await writer.start()
+    await writer.flush()
+    await coordinator.scheduler.join()
+    await writer.stop()
+    await coordinator.stop()
+
+    assert [(item.args[0].subscription.account_id, item.args[0].subscription.category_user_id)
+            for item in handler.await_args_list] == [(10, 100)]
 
 
 @pytest.mark.asyncio

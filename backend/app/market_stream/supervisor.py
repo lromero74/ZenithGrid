@@ -15,6 +15,7 @@ import websockets
 from app.coinbase_api.public_market_data import list_products
 from app.market_stream.acceptance import ACCEPTANCE_TTL_SECONDS, StreamAcceptanceTracker
 from app.market_stream.candle_builder import OneMinuteCandleBuilder
+from app.market_stream.close_capture import ShadowCloseCaptureWriter, merge_capture_telemetry, queue_shadow_closes
 from app.market_stream.coinbase_protocol import ProtocolParseError, parse_coinbase_message
 from app.market_stream.config import StreamMarketDataConfig
 from app.market_stream.connection import (
@@ -109,6 +110,7 @@ class CoinbaseStreamSupervisor:
         self.route_ownership_controller = route_ownership_controller
         self.recovery_exercise_authorizer = recovery_exercise_authorizer
         self.shadow_evaluation_coordinator = None
+        self.shadow_close_capture_writer: ShadowCloseCaptureWriter | None = None
         self._evaluation_components_active = False
         self._requirements: dict[tuple[str, str], int] = {}
         self._repair_failures: dict[tuple[str, str], int] = {}
@@ -118,7 +120,6 @@ class CoinbaseStreamSupervisor:
             self.rest_budget, self.candle_pipeline, self._repair_not_before, at=at)
         self._parity_ticks = 0
         self._acceptance_ticks = 0
-        self.shadow_evaluation_failures = 0
         self.shadow_evaluation_telemetry_failures = 0
         self._pending_reconnect_recoveries: set[int] = set()
         self._active_recovery_exercise: dict[str, Any] | None = None
@@ -217,9 +218,7 @@ class CoinbaseStreamSupervisor:
                     (product_id, timeframe, True)
                     for product_id, timeframe in self._requirements
                 )
-            await self.candle_pipeline.apply_parity_quarantine(
-                transitions,
-            )
+            await self.candle_pipeline.apply_parity_quarantine(transitions)
         self.health.register_products(products)
         started_at = datetime.now(timezone.utc)
         await self.candle_pipeline.restore(products, started_at=started_at)
@@ -269,8 +268,13 @@ class CoinbaseStreamSupervisor:
                     self.candle_pipeline,
                 )
                 await self.shadow_evaluation_coordinator.start()
+                self.shadow_close_capture_writer = ShadowCloseCaptureWriter(self.shadow_evaluation_coordinator)
+                await self.shadow_close_capture_writer.start()
                 self._evaluation_components_active = True
             except BaseException:
+                if self.shadow_close_capture_writer is not None:
+                    await self.shadow_close_capture_writer.stop()
+                    self.shadow_close_capture_writer = None
                 if self.shadow_evaluation_coordinator is not None:
                     await self.shadow_evaluation_coordinator.stop()
                     self.shadow_evaluation_coordinator = None
@@ -321,10 +325,16 @@ class CoinbaseStreamSupervisor:
             return
         self._evaluation_components_active = False
         coordinator = self.shadow_evaluation_coordinator
+        capture_writer = self.shadow_close_capture_writer
         self.shadow_evaluation_coordinator = None
+        self.shadow_close_capture_writer = None
         try:
-            if coordinator is not None:
-                await coordinator.stop()
+            try:
+                if capture_writer is not None:
+                    await capture_writer.stop()
+            finally:
+                if coordinator is not None:
+                    await coordinator.stop()
         finally:
             if self.route_ownership_controller is not None:
                 await self.route_ownership_controller.stop()
@@ -448,17 +458,6 @@ class CoinbaseStreamSupervisor:
                 logger.warning("Streaming candle parity iteration failed: %s", exc)
             self._parity_ticks += 1
             await self.sleep(5)
-
-    async def _capture_shadow_closes(self, published: tuple) -> None:
-        if self.shadow_evaluation_coordinator is None or not published:
-            return
-        try:
-            await self.shadow_evaluation_coordinator.capture_closes(published)
-        except asyncio.CancelledError:
-            raise
-        except Exception as exc:
-            self.shadow_evaluation_failures += 1
-            logger.error("Streaming shadow close capture failed without interrupting ingestion: %s", exc)
 
     def request_subscription_reconciliation(self) -> None:
         self._subscription_invalidated.set()
@@ -659,6 +658,8 @@ class CoinbaseStreamSupervisor:
             return "stale_command"
         if not self.config.shadow_mode or self.config.execution_enabled:
             return "shadow_only"
+        if self.shadow_close_capture_writer is not None and self.shadow_close_capture_writer.pending_count:
+            return "shadow_capture_pending"
         telemetry_reason = recovery_exercise_telemetry_rejection_reason(
             health,
             acceptance,
@@ -950,7 +951,7 @@ class CoinbaseStreamSupervisor:
                             self.acceptance_tracker.record_trades(message.trades)
                         if self.parity_service is not None and published:
                             self.parity_service.enqueue_candles(published)
-                        await self._capture_shadow_closes(published)
+                        queue_shadow_closes(self.shadow_close_capture_writer, published)
                         if self.acceptance_tracker is not None and acceptance_active and published:
                             self.acceptance_tracker.record_candles(published, published_at=received_at)
                         if not message.unknown:
@@ -1046,9 +1047,7 @@ class CoinbaseStreamSupervisor:
                             self.shadow_evaluation_coordinator.telemetry(evidence_started_at),
                             timeout=SHADOW_TELEMETRY_TIMEOUT_SECONDS,
                         )
-                        telemetry = dict(telemetry)
-                        telemetry["capture_failures"] = self.shadow_evaluation_failures
-                        telemetry["failures"] += self.shadow_evaluation_failures
+                        telemetry = merge_capture_telemetry(self.shadow_close_capture_writer, telemetry)
                         self.health.record_shadow_evaluation(telemetry)
                     except asyncio.CancelledError:
                         raise

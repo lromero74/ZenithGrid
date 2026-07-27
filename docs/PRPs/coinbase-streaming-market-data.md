@@ -399,6 +399,7 @@ when work is partial or a decision changes.
   - [x] Same-user second-account, shared-manager RBAC, and different-user routing isolation tests
   - [x] Retry transient terminal journal timeouts and require zero shadow failures for Phase 3 admission
   - [x] Move stream-safe indicator computation off the trader event loop without moving account state
+  - [x] Retain published closes off the socket loop until exact-account journal capture succeeds
 - [ ] Phase 5 - Canary execution owner
   - [x] Authoritative operator-controlled engine configuration, execution kill switch, and exact-route allowlist
   - [x] REST new-entry fence preserving existing-position management
