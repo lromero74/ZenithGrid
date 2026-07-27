@@ -58,6 +58,7 @@ logger = logging.getLogger(__name__)
 
 COINBASE_MARKET_DATA_URL = "wss://advanced-trade-ws.coinbase.com"
 SHADOW_TELEMETRY_TIMEOUT_SECONDS = 2.0
+SHUTDOWN_HEALTH_TIMEOUT_SECONDS = 2.0
 
 
 class CoinbaseStreamSupervisor(ProductUniverseCoordinatorMixin):
@@ -314,9 +315,32 @@ class CoinbaseStreamSupervisor(ProductUniverseCoordinatorMixin):
             except Exception:
                 logger.exception("Coinbase shadow stream task failed during shutdown")
             self._task = None
-        await self.candle_pipeline.flush_checkpoints()
+        self._record_candle_health()
+        try:
+            await self.wait_for(
+                self.health.publish(self.redis, ttl_seconds=max(15, self.config.stale_after_seconds * 3)),
+                timeout=SHUTDOWN_HEALTH_TIMEOUT_SECONDS,
+            )
+        except Exception as exc:
+            logger.warning("Coinbase stream pre-shutdown health publish failed: %s", exc)
+        await self.candle_pipeline.stop_checkpoint_writer()
+        self._record_candle_health()
+        try:
+            await self.wait_for(
+                self.health.publish(self.redis, ttl_seconds=max(15, self.config.stale_after_seconds * 3)),
+                timeout=SHUTDOWN_HEALTH_TIMEOUT_SECONDS,
+            )
+        except Exception as exc:
+            logger.warning("Coinbase stream final health publish failed: %s", exc)
         await self._stop_execution_components()
         logger.info("Coinbase shadow stream stopped")
+
+    def _record_candle_health(self) -> None:
+        if isinstance(self.candle_pipeline.builder, OneMinuteCandleBuilder):
+            self.health.record_candle_builder({
+                **self.candle_pipeline.builder.dedup_telemetry(),
+                **self.candle_pipeline.checkpoint_telemetry(),
+            })
 
     @staticmethod
     def _observe_task(task: asyncio.Task) -> None:
@@ -1031,8 +1055,7 @@ class CoinbaseStreamSupervisor(ProductUniverseCoordinatorMixin):
                 if self.rest_budget is not None:
                     self.health.record_rest_budget(self.rest_budget.snapshot())
                 self.health.record_repair_telemetry(self.repair_telemetry())
-                if isinstance(self.candle_pipeline.builder, OneMinuteCandleBuilder):
-                    self.health.record_candle_builder(self.candle_pipeline.builder.dedup_telemetry())
+                self._record_candle_health()
                 await self.health.publish(self.redis, ttl_seconds=max(15, self.config.stale_after_seconds * 3))
             except asyncio.CancelledError:
                 raise
