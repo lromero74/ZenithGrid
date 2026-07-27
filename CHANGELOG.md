@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.39.35] - 2026-07-26
+
+### Fixed
+- **Transient Redis stalls no longer permanently discard a bot's newest streaming coverage snapshot.** After the bounded immediate attempts time out, the exact-account publisher retains the coalesced scope and retries it on a later debounce wave until Redis recovers. Graceful shutdown remains time-bounded and reports any scope that truly cannot be flushed. This adds no Coinbase requests and does not change pair coverage, strategy conditions, account scope, or execution ownership.
+
 ## [v3.39.34] - 2026-07-26
 
 ### Fixed
