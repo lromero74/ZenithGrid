@@ -761,6 +761,17 @@ def assess_acceptance(
             and not isinstance(candle_builder.get("max_closed_dedup_trade_ids"), bool)
             and 0 <= candle_builder["closed_dedup_trade_ids"] <= candle_builder["max_closed_dedup_trade_ids"]
         ),
+        "checkpoint_delivery_clean": (
+            isinstance(candle_builder.get("checkpoint_pending"), int)
+            and not isinstance(candle_builder.get("checkpoint_pending"), bool)
+            and candle_builder["checkpoint_pending"] == 0
+            and isinstance(candle_builder.get("checkpoint_failures"), int)
+            and not isinstance(candle_builder.get("checkpoint_failures"), bool)
+            and candle_builder["checkpoint_failures"] == 0
+            and isinstance(candle_builder.get("checkpoint_retries"), int)
+            and not isinstance(candle_builder.get("checkpoint_retries"), bool)
+            and candle_builder["checkpoint_retries"] >= 0
+        ),
         "all_shards_connected": bool(shards) and all(
             isinstance(state, dict) and state.get("connected") is True
             for state in shards.values()
