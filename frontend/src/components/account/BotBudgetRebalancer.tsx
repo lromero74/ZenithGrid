@@ -9,7 +9,7 @@
  * bots absorb the redistribution when another slider is moved.
  */
 
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import { ChevronDown, ChevronUp, AlertTriangle, Save, RefreshCw, Lock, LockOpen, Link, Link2 } from 'lucide-react'
 import {
   getRebalancerState,
@@ -66,12 +66,22 @@ export function BotBudgetRebalancer({ accountId, botsRevision }: BotBudgetRebala
   const [groups, setGroups] = useState<GroupState[]>([])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const fetchGeneration = useRef(0)
+  const currentScope = `${accountId}:${botsRevision ?? ''}`
+  const currentScopeRef = useRef(currentScope)
+  currentScopeRef.current = currentScope
 
   const fetchState = useCallback(async () => {
+    const requestScope = currentScope
+    const generation = ++fetchGeneration.current
     setLoading(true)
     setError(null)
     try {
       const res = await getRebalancerState(accountId)
+      if (
+        generation !== fetchGeneration.current ||
+        currentScopeRef.current !== requestScope
+      ) return
       setGroups(
         res.map((g) => ({
           base_currency: g.base_currency,
@@ -87,12 +97,21 @@ export function BotBudgetRebalancer({ accountId, botsRevision }: BotBudgetRebala
         }))
       )
     } catch (err) {
+      if (
+        generation !== fetchGeneration.current ||
+        currentScopeRef.current !== requestScope
+      ) return
       setError('Failed to load rebalancer state.')
       console.error(err)
     } finally {
-      setLoading(false)
+      if (
+        generation === fetchGeneration.current &&
+        currentScopeRef.current === requestScope
+      ) {
+        setLoading(false)
+      }
     }
-  }, [accountId])
+  }, [accountId, currentScope])
 
   useEffect(() => {
     fetchState()
@@ -238,6 +257,7 @@ export function BotBudgetRebalancer({ accountId, botsRevision }: BotBudgetRebala
 
   async function saveGroup(groupIdx: number) {
     const g = groups[groupIdx]
+    const saveScope = currentScope
     const total = totalEnabled(g.slots)
     if (total > g.max_total_pct + 0.01) {
       addToast({
@@ -265,6 +285,7 @@ export function BotBudgetRebalancer({ accountId, botsRevision }: BotBudgetRebala
           target_pct: Math.round(s.target_pct * 2) / 2,
         })),
       })
+      if (currentScopeRef.current !== saveScope) return
       addToast({
         type: 'success',
         title: 'Rebalancer Saved',
@@ -272,14 +293,17 @@ export function BotBudgetRebalancer({ accountId, botsRevision }: BotBudgetRebala
       })
       await fetchState()
     } catch (err: unknown) {
+      if (currentScopeRef.current !== saveScope) return
       const msg =
         (err as { detail?: string })?.detail ??
         'Save failed.'
       addToast({ type: 'error', title: 'Save Failed', message: msg })
     } finally {
-      setGroups((prev) =>
-        prev.map((grp, i) => (i === groupIdx ? { ...grp, saving: false } : grp))
-      )
+      if (currentScopeRef.current === saveScope) {
+        setGroups((prev) =>
+          prev.map((grp, i) => (i === groupIdx ? { ...grp, saving: false } : grp))
+        )
+      }
     }
   }
 
