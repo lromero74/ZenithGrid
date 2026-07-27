@@ -5,7 +5,10 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [v3.39.37] - 2026-07-27
+
+### Fixed
+- **Bots converted from USD to USDC no longer remain in the USD budget-rebalancer group.** Pair reads now constrain stale normalized rows to the configured quote for both multi-pair and legacy single-pair bots. Product-only edits safely replace legacy single-pair rows without collapsing normalized multi-pair bots, and ambiguous partial multi-pair quote changes are rejected. Daily pair maintenance uses the canonical quote, repairs incomplete normalized sets, clears delisted primary pointers, and reuses public history checks across bots, preventing stale USD products from returning to rebalancer and scan inputs without multiplying Coinbase candle requests.
 
 ## [v3.39.36] - 2026-07-26
 

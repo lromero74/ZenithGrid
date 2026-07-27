@@ -239,7 +239,24 @@ class Bot(Base):
         pair (e.g. ETH-BTC) at read time; defaults belong only at bot create time.
         """
         if self.products:
-            return [bp.product_id for bp in self.products if bp.product_id]
+            junction_pairs = [bp.product_id for bp in self.products if bp.product_id]
+            configured_pairs = [pid for pid in (self.product_ids or []) if pid]
+            if not configured_pairs and self.product_id:
+                configured_pairs = [self.product_id]
+            json_quotes = {
+                pid.rsplit("-", 1)[1].upper()
+                for pid in configured_pairs
+                if "-" in pid
+            }
+            if len(json_quotes) == 1:
+                configured_quote = next(iter(json_quotes))
+                matching_pairs = [
+                    pid
+                    for pid in junction_pairs
+                    if "-" in pid and pid.rsplit("-", 1)[1].upper() == configured_quote
+                ]
+                return matching_pairs or configured_pairs
+            return junction_pairs
         if self.product_ids:
             return [pid for pid in self.product_ids if pid]
         if self.product_id:

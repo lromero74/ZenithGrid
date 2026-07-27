@@ -11,7 +11,7 @@ from app.market_stream.invalidation import (
     STREAM_SUBSCRIPTION_INVALIDATION_CHANNEL,
     StreamSubscriptionInvalidationPublisher,
 )
-from app.models import Account, AccountMembership, Bot, Position, User
+from app.models import Account, AccountMembership, Bot, BotProduct, Position, User
 from app.services.candle_requirements import build_bot_candle_requirements
 from app.utils.timeutil import utcnow
 
@@ -235,6 +235,72 @@ async def test_loader_merges_active_coinbase_bots_across_accounts_and_users(db_s
     assert {
         index.subscription_for_bot(bot.id).account_id for bot in bots[:3]
     } == {accounts[0].id, accounts[1].id, accounts[2].id}
+
+
+@pytest.mark.asyncio
+async def test_loader_excludes_stale_cross_quote_junction_products(db_session):
+    user = User(
+        email="stream-converted-usdc@example.com",
+        hashed_password="x",
+        is_active=True,
+        created_at=utcnow(),
+    )
+    db_session.add(user)
+    await db_session.flush()
+    account = Account(
+        user_id=user.id,
+        name="Converted Coinbase",
+        type="cex",
+        exchange="coinbase",
+        is_active=True,
+    )
+    db_session.add(account)
+    await db_session.flush()
+    bot = Bot(
+        user_id=user.id,
+        account_id=account.id,
+        name="Converted USDC",
+        strategy_type="indicator_based",
+        strategy_config={"allowed_categories": ["CORE"]},
+        product_id="BTC-USDC",
+        product_ids=["BTC-USDC", "ETH-USDC"],
+        is_active=True,
+    )
+    db_session.add(bot)
+    await db_session.flush()
+    db_session.add_all([
+        BotProduct(bot_id=bot.id, product_id="BTC-USD"),
+        BotProduct(bot_id=bot.id, product_id="BTC-USDC"),
+        BotProduct(bot_id=bot.id, product_id="ETH-USDC"),
+    ])
+    await db_session.flush()
+    db_session.expire(bot, ["products"])
+
+    @asynccontextmanager
+    async def session_factory():
+        yield db_session
+
+    requirement_builder = MagicMock(
+        side_effect=lambda loaded_bot, pairs: {
+            (pair, "ONE_MINUTE"): loaded_bot.id for pair in pairs
+        },
+    )
+    loader = StreamRequirementLoader(
+        session_factory=session_factory,
+        category_filter=AsyncMock(side_effect=lambda _db, pairs, _allowed, user_id: pairs),
+        requirement_builder=requirement_builder,
+        stable_pair_predicate=lambda _pair: False,
+    )
+
+    index = await loader.load_subscription_index({"BTC-USD", "BTC-USDC", "ETH-USDC"})
+    subscription = index.subscription_for_bot(bot.id)
+
+    assert subscription.account_id == account.id
+    assert subscription.requirements == (
+        ("BTC-USDC", "ONE_MINUTE", bot.id),
+        ("ETH-USDC", "ONE_MINUTE", bot.id),
+    )
+    requirement_builder.assert_called_once_with(bot, ["BTC-USDC", "ETH-USDC"])
 
 
 @pytest.mark.asyncio
