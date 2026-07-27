@@ -3182,6 +3182,18 @@ non-checked-in SQLAlchemy connection warning at `05:40:40Z`; it was not accompan
 resource failure, but remains a separate lifecycle defect to trace. Resource credit is granted to v3.39.35; restart,
 reconnect, quantitative Phase 3, and canary credit remain open.
 
+At `06:09:21Z`, v3.39.35 then lost one published-close capture when the exact-account shadow work journal hit
+`Timeout reading from localhost:6379`. The supervisor contained the exception to keep WebSocket ingestion alive, but
+discarded the only in-memory reference to that close and incremented permanent `capture_failures=1`. The same interval
+included multiple legacy REST pair watchdogs, one recovered shadow evaluation timeout, and primary-source WebSocket
+keepalive timeouts; Redis reported no journal-capacity overflow, and every scheduler queue later drained. The journal's
+per-account reservation is atomic and idempotent, but the supervisor has no retained retry above that boundary, so an
+ambiguous or pre-write Redis timeout can strand eligible route evaluations. This invalidates the v3.39.35 generation
+for restart, reconnect, quantitative Phase 3, and canary credit; later uptime from this process cannot restore those
+gates. The already completed bounded resource audit remains useful resource-only evidence. The next tagged generation
+must retain published closes until journal capture succeeds, safely replay a partially completed multi-account
+capture, expose pending/retry/permanent-loss telemetry, and avoid blocking WebSocket ingestion on Redis availability.
+
 ---
 
 ## Rollout and Deployment
