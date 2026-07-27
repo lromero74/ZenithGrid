@@ -3376,6 +3376,29 @@ subscription loss or inadequate Coinbase request pressure. Do not raise the 15-r
 exercise, or activate a canary. Deploy the canonical alias REST-sharing implementation in a fresh tagged generation,
 then collect new restart, quantitative, reconnect, and canary evidence.
 
+**v3.39.41 tagged production baseline (2026-07-27 13:05 UTC):** the canonical Lightsail deployment completed from
+the exact annotated tag after a PostgreSQL backup and a no-op migration pass. The immutable `v3.39.41` frontend
+artifact is active, the `web` and `trader` split units are active and enabled with zero systemd restarts, the combined
+unit remains inactive and disabled, and the trader continues to renew the existing leader lease. Both role-specific
+health endpoints report `v3.39.41`.
+
+The account-scoped production read for account 1 derives the current rebalancer groups as one BTC bot, one USD bot,
+and four USDC bots. Each converted bot's authoritative current pair set resolves to USDC, so the backend source of
+truth and the newly activated race-fenced frontend now agree; no other account was queried or included.
+
+The fresh schema-v4 stream generation started at `13:00:13Z` with 3,015 logical product/timeframe series. At
+`13:05:09Z`, all 473 intended products had primary and redundant subscription confirmation across twelve logical
+shards. The process had accepted 47,457 messages with zero reconnects, sequence gaps, parse failures, health alerts,
+dedupe-capacity evictions, checkpoint failures, or shadow-evaluation failures. Repair had consumed 75 physical REST
+requests while the unchanged process-wide ceiling remained saturated at 15 requests/minute; Coinbase rate-limit
+events and cooldown remained zero.
+
+This is deployment and immediate-regression evidence, not Phase 3 acceptance credit. At `13:05:03Z`, 2,578 series
+were still warming, 399 were degraded, restart recovery remained pending, and the new window had emitted 450 of 552
+expected closes with zero repair-SLA breaches. Parity had zero validated series/comparisons and decision comparison
+evidence had not started. Keep the armed-restart, reconnect exercise, quantitative acceptance, paper canary, real
+canary, and rollback-rehearsal checklist items open until their existing data gates pass.
+
 ---
 
 ## Rollout and Deployment
