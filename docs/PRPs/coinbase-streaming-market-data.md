@@ -300,6 +300,7 @@ when work is partial or a decision changes.
   - [x] Serialize initial/reconnect subscription handshakes within Coinbase's public message budget
   - [x] Start primary sources before backups so redundant connection lifetimes are staggered
   - [x] Bound the current product universe into twelve smaller reconnect-repair cohorts
+  - [x] Fan canonical Coinbase transports into logical USD/USDC aliases without duplicate subscriptions
   - [x] Tagged production proves redundant coverage and one-source EOF continuity within resource limits
 - [x] Phase 2 - Canonical 1m candle builder and rollups
   - [x] Trade deduplication, UTC buckets, allowed lateness, closed-candle publication
@@ -3218,6 +3219,34 @@ and exact-account route-capacity splitting are covered directly. Python lint, Ty
 registry verification, architecture validation, and independent regression/test audits are clean. The change adds no
 Coinbase requests and does not alter pair selection, strategy conditions, REST execution ownership, or the shared
 request ceiling. This development evidence grants no production acceptance credit before deployment.
+
+**v3.39.38 planned logical-alias correction (2026-07-27 UTC):** production inspection after bots were converted from
+USD to USDC found that the public stream covered 253 USD products and two standalone USDC markets but none of the
+aliased USDC bot pairs. Coinbase accepts requests such as `BTC-USDC` but acknowledges and publishes the canonical
+`BTC-USD` transport identity, so removing the old USDC exclusion alone would have produced false logical coverage.
+
+The connection plan now derives each online product's canonical transport from Coinbase's public `alias` metadata.
+Logical aliases sharing one transport remain on the same shard and generate one paced subscription per physical
+source. Each parsed trade, ticker, status, and acknowledgement is expanded only to the logical products currently
+required on that source before health, candle construction, repair, parity, or evaluation sees it. Dynamic quote
+changes add or remove logical health coverage without resubscribing when the physical transport is already present.
+Quiet-market aliases inherit the already-confirmed canonical source, direct logical status records override conflicting
+canonical fan-out from the same envelope, split aliases are re-coalesced, and failed product reconciliation arms an
+immediate retry rather than waiting for the discovery interval. An absent, cyclic, or offline canonical alias target
+is excluded fail-closed. Existing alias targets are process-generation-pinned so Coinbase metadata cannot move a
+still-confirmed logical product onto an unconfirmed socket mid-run; a changed target is adopted through guarded
+restart recovery. This changes no bot/account routing, strategy
+conditions, execution ownership, or shared 15-request-per-minute REST ceiling, and it adds no Coinbase WebSocket
+subscriptions for alias pairs.
+
+Unit and supervisor integration coverage proves canonical subscription deduplication, logical USD/USDC trade fan-out,
+truthful logical health confirmation, same-shard alias placement, no-churn logical reconciliation, standalone USDC
+markets, generation-pinned remap handling, and fail-closed missing alias targets. The final release tree passes all
+1,129 market-stream/architecture guard tests and the complete backend suite with warnings treated as errors:
+9,467 passed and 60 intentionally skipped. Python lint, TypeScript type-checking, symbol-registry verification, JSON
+validation, diff checks, and independent architecture/regression/test audits are clean. A fresh tagged production
+generation is required because prior
+v3.39.37 evidence omitted the active USDC bot cohort and therefore grants no Phase 3 acceptance credit.
 
 ---
 

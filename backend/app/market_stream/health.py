@@ -454,6 +454,26 @@ class StreamHealthTracker:
         confirmed = set().union(*self._confirmed_products.values()) if self._confirmed_products else set()
         return tuple(sorted(set(product_ids) - confirmed))
 
+    def requested_products(self, shard_id: int, *, source_id: int = 0) -> tuple[str, ...]:
+        return tuple(sorted(self._requested_products.get((shard_id, source_id), ())))
+
+    def confirmed_products(self, shard_id: int, *, source_id: int = 0) -> tuple[str, ...]:
+        return tuple(sorted(self._confirmed_products.get((shard_id, source_id), ())))
+
+    def record_subscription_confirmed(
+        self,
+        shard_id: int,
+        product_ids: tuple[str, ...],
+        *,
+        source_id: int = 0,
+    ) -> None:
+        source_key = (shard_id, source_id)
+        products = set(product_ids)
+        requested = self._requested_products.get(source_key, set())
+        if not products or products - requested:
+            raise ValueError("confirmed stream subscription products must be requested")
+        self._confirmed_products.setdefault(source_key, set()).update(products)
+
     def _source_state(self, shard_id: int, source_id: int) -> dict[str, Any]:
         shard = self.shards.setdefault(shard_id, {"sources": {}})
         return shard["sources"].setdefault(
