@@ -279,6 +279,7 @@ class StreamBotTelemetryTracker:
         self._idle_event.set()
         self._publisher_task: asyncio.Task | None = None
         self._publishing_scope: tuple[int, int, int] | None = None
+        self._retrying: set[tuple[int, int, int]] = set()
         self.publish_retries = 0
         self.publish_failures = 0
 
@@ -305,6 +306,7 @@ class StreamBotTelemetryTracker:
                 if self._publishing_scope is not None:
                     unpublished_scopes.add(self._publishing_scope)
                 self._dirty.clear()
+                self._retrying.difference_update(unpublished_scopes)
                 if unpublished_scopes:
                     self.publish_failures += len(unpublished_scopes)
                 elif self.publish_failures == failures_before_flush:
@@ -324,7 +326,7 @@ class StreamBotTelemetryTracker:
     async def flush(self) -> None:
         if self._publisher_task is None or self._publisher_task.done():
             await self.start()
-        if self._dirty:
+        if self._dirty or not self._idle_event.is_set():
             self._flush_event.set()
             self._publish_event.set()
         scope_count = max(1, len(self.subscription_index.subscriptions))
@@ -349,6 +351,7 @@ class StreamBotTelemetryTracker:
         }
         self._passes = {scope: states for scope, states in self._passes.items() if scope in active}
         self._dirty.intersection_update(active)
+        self._retrying.intersection_update(active)
 
     async def record_capture(self, work: ShadowEvaluationWork) -> None:
         await self.record_captures((work,))
@@ -442,6 +445,7 @@ class StreamBotTelemetryTracker:
                     )
                 except asyncio.TimeoutError:
                     pass
+            flush_requested = self._flush_event.is_set()
             self._flush_event.clear()
             scopes = tuple(sorted(self._dirty))
             for scope in scopes:
@@ -453,8 +457,9 @@ class StreamBotTelemetryTracker:
                             self._dirty.discard(scope)
                         payload = self.snapshot_for_bot(*scope)
                         if payload is None:
+                            self._retrying.discard(scope)
                             break
-                        if attempt:
+                        if attempt or scope in self._retrying:
                             self.publish_retries += 1
                         try:
                             await asyncio.wait_for(
@@ -463,7 +468,7 @@ class StreamBotTelemetryTracker:
                             )
                         except asyncio.CancelledError:
                             raise
-                        except Exception:
+                        except Exception as exc:
                             if attempt + 1 < PUBLISH_MAX_ATTEMPTS:
                                 logger.warning(
                                     "Stream bot telemetry publish delayed for account=%s bot=%s; "
@@ -473,19 +478,43 @@ class StreamBotTelemetryTracker:
                                     exc_info=True,
                                 )
                                 continue
+                            active_subscription = self.subscription_index.subscription_for_bot(scope[1])
+                            active_scope = (
+                                active_subscription.account_id,
+                                active_subscription.bot_id,
+                                active_subscription.category_user_id,
+                            ) if active_subscription is not None else None
+                            if active_scope != scope:
+                                self._dirty.discard(scope)
+                                self._retrying.discard(scope)
+                                break
+                            if isinstance(exc, TimeoutError) and not flush_requested and active_scope == scope:
+                                self._dirty.add(scope)
+                                self._retrying.add(scope)
+                                logger.warning(
+                                    "Stream bot telemetry publish still delayed for account=%s bot=%s; "
+                                    "retaining the newest snapshot for a later retry wave",
+                                    scope[0],
+                                    scope[1],
+                                )
+                                break
                             self.publish_failures += 1
+                            self._retrying.discard(scope)
                             logger.warning(
                                 "Stream bot telemetry publish failed for account=%s bot=%s",
                                 scope[0],
                                 scope[1],
                                 exc_info=True,
                             )
+                        else:
+                            self._retrying.discard(scope)
                         break
                 finally:
                     self._publishing_scope = None
             if self._dirty:
                 self._publish_event.set()
             else:
+                self._flush_event.clear()
                 self._idle_event.set()
 
     @staticmethod

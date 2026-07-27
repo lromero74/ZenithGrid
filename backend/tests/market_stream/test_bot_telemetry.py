@@ -52,6 +52,12 @@ class FailingWriteRedis(FakeRedis):
         raise TimeoutError("Redis write timed out")
 
 
+class RejectedWriteRedis(FailingWriteRedis):
+    async def set(self, key, value, ex=None):
+        self.calls += 1
+        raise RuntimeError("Redis rejected write")
+
+
 class CountingWriteRedis(FakeRedis):
     def __init__(self):
         super().__init__()
@@ -76,6 +82,34 @@ class HangOnceWriteRedis(CountingWriteRedis):
             await asyncio.Event().wait()
         await FakeRedis.set(self, key, value, ex=ex)
         self.write_event.set()
+
+
+class HangTwiceWriteRedis(CountingWriteRedis):
+    def __init__(self):
+        super().__init__()
+        self.call_events = tuple(asyncio.Event() for _ in range(3))
+
+    async def set(self, key, value, ex=None):
+        self.calls += 1
+        self.call_events[self.calls - 1].set()
+        if self.calls <= 2:
+            await asyncio.Event().wait()
+        await FakeRedis.set(self, key, value, ex=ex)
+        self.write_event.set()
+
+
+class SelectiveHangTwiceWriteRedis(FakeRedis):
+    def __init__(self):
+        super().__init__()
+        self.calls = {}
+        self.published = {}
+
+    async def set(self, key, value, ex=None):
+        self.calls[key] = self.calls.get(key, 0) + 1
+        if ":account:10:" in key and self.calls[key] <= 2:
+            await asyncio.Event().wait()
+        await super().set(key, value, ex=ex)
+        self.published.setdefault(key, asyncio.Event()).set()
 
 
 class HangingWriteRedis(FakeRedis):
@@ -447,6 +481,103 @@ async def test_timed_out_write_retries_newest_exact_account_snapshot(monkeypatch
 
 
 @pytest.mark.asyncio
+async def test_runtime_publisher_retains_scope_after_bounded_transient_timeouts(monkeypatch):
+    monkeypatch.setattr("app.market_stream.bot_telemetry.PUBLISH_TIMEOUT_SECONDS", 0.01)
+    redis = HangTwiceWriteRedis()
+    store = StreamBotTelemetryStore(redis)
+    subscription = _subscription()
+    tracker = StreamBotTelemetryTracker(
+        store,
+        StreamSubscriptionIndex((subscription,)),
+        publish_debounce_seconds=0.01,
+    )
+    work = _work(subscription, "BTC-USD")
+    await tracker.start()
+
+    await tracker.record_capture(work)
+    await asyncio.wait_for(redis.write_event.wait(), timeout=0.1)
+
+    snapshot = await store.read_bot_stream_telemetry(10, 20, 30)
+    assert snapshot is not None
+    assert snapshot["latest"]["captured_pairs"] == 1
+    assert tracker.publish_retries == 2
+    assert tracker.publish_failures == 0
+    assert redis.calls == 3
+    await tracker.stop()
+
+
+@pytest.mark.asyncio
+async def test_eventual_retry_remains_isolated_across_same_and_different_users(monkeypatch):
+    monkeypatch.setattr("app.market_stream.bot_telemetry.PUBLISH_TIMEOUT_SECONDS", 0.01)
+    redis = SelectiveHangTwiceWriteRedis()
+    store = StreamBotTelemetryStore(redis)
+    subscriptions = (
+        _subscription(account_id=10, bot_id=20, user_id=30),
+        _subscription(account_id=11, bot_id=21, user_id=30),
+        _subscription(account_id=12, bot_id=22, user_id=31),
+    )
+    tracker = StreamBotTelemetryTracker(
+        store,
+        StreamSubscriptionIndex(subscriptions),
+        publish_debounce_seconds=0.01,
+    )
+    await tracker.start()
+
+    for subscription in subscriptions:
+        await tracker.record_capture(_work(subscription, "BTC-USD"))
+    expected_keys = {
+        StreamBotTelemetryStore._key(subscription.account_id, subscription.bot_id)
+        for subscription in subscriptions
+    }
+    await asyncio.wait_for(
+        asyncio.gather(*(redis.published.setdefault(key, asyncio.Event()).wait() for key in expected_keys)),
+        timeout=0.2,
+    )
+
+    assert set(redis.values) == expected_keys
+    assert redis.calls[StreamBotTelemetryStore._key(10, 20)] == 3
+    assert redis.calls[StreamBotTelemetryStore._key(11, 21)] == 1
+    assert redis.calls[StreamBotTelemetryStore._key(12, 22)] == 1
+    assert await store.read_bot_stream_telemetry(10, 20, 30) is not None
+    assert await store.read_bot_stream_telemetry(11, 21, 30) is not None
+    assert await store.read_bot_stream_telemetry(12, 22, 31) is not None
+    assert await store.read_bot_stream_telemetry(10, 20, 31) is None
+    assert tracker.publish_failures == 0
+    await tracker.stop()
+
+
+@pytest.mark.asyncio
+async def test_flush_during_active_timeout_skips_debounce_and_publishes_newest_snapshot(monkeypatch):
+    monkeypatch.setattr("app.market_stream.bot_telemetry.PUBLISH_TIMEOUT_SECONDS", 0.01)
+    redis = HangTwiceWriteRedis()
+    store = StreamBotTelemetryStore(redis)
+    subscription = _subscription()
+    tracker = StreamBotTelemetryTracker(
+        store,
+        StreamSubscriptionIndex((subscription,)),
+        publish_debounce_seconds=0.25,
+    )
+    first = _work(subscription, "BTC-USD")
+    final = _work(subscription, "BTC-USD", start=120)
+    await tracker.start()
+
+    await tracker.record_capture(first)
+    await redis.call_events[0].wait()
+    flushing = asyncio.create_task(tracker.flush())
+    await redis.call_events[1].wait()
+    await tracker.record_capture(final)
+    await tracker.record_result(final, _result(final, second=2))
+    await flushing
+
+    snapshot = await store.read_bot_stream_telemetry(10, 20, 30)
+    assert snapshot["latest"]["candle_close"] == "1970-01-01T00:03:00+00:00"
+    assert redis.calls == 3
+    assert tracker.publish_failures == 0
+    assert tracker._flush_event.is_set() is False
+    await tracker.stop()
+
+
+@pytest.mark.asyncio
 async def test_removed_exact_account_scope_does_not_report_unattempted_retry(monkeypatch):
     monkeypatch.setattr("app.market_stream.bot_telemetry.PUBLISH_TIMEOUT_SECONDS", 0.01)
     redis = HangOnceWriteRedis()
@@ -466,6 +597,51 @@ async def test_removed_exact_account_scope_does_not_report_unattempted_retry(mon
     assert redis.calls == 1
     assert tracker.publish_retries == 0
     assert tracker.publish_failures == 0
+    await tracker.stop()
+
+
+@pytest.mark.asyncio
+async def test_removed_scope_during_final_attempt_is_not_counted_as_publish_loss(monkeypatch):
+    monkeypatch.setattr("app.market_stream.bot_telemetry.PUBLISH_TIMEOUT_SECONDS", 0.01)
+    redis = HangingWriteRedis()
+    subscription = _subscription()
+    tracker = StreamBotTelemetryTracker(
+        StreamBotTelemetryStore(redis),
+        StreamSubscriptionIndex((subscription,)),
+        publish_debounce_seconds=0,
+    )
+    await tracker.start()
+
+    await tracker.record_capture(_work(subscription, "BTC-USD"))
+    await redis.call_events[1].wait()
+    tracker.replace_subscription_index(StreamSubscriptionIndex(()))
+    await asyncio.sleep(0.03)
+
+    assert redis.calls == 2
+    assert tracker.publish_retries == 1
+    assert tracker.publish_failures == 0
+    assert tracker._dirty == set()
+    await tracker.stop()
+
+
+@pytest.mark.asyncio
+async def test_non_timeout_runtime_failure_is_terminal_and_does_not_redirty():
+    redis = RejectedWriteRedis()
+    subscription = _subscription()
+    tracker = StreamBotTelemetryTracker(
+        StreamBotTelemetryStore(redis),
+        StreamSubscriptionIndex((subscription,)),
+        publish_debounce_seconds=0,
+    )
+    await tracker.start()
+
+    await tracker.record_capture(_work(subscription, "BTC-USD"))
+    await asyncio.wait_for(tracker._idle_event.wait(), timeout=0.1)
+
+    assert redis.calls == 2
+    assert tracker.publish_retries == 1
+    assert tracker.publish_failures == 1
+    assert tracker._dirty == set()
     await tracker.stop()
 
 
@@ -515,8 +691,8 @@ async def test_stop_flushes_one_final_dirty_wave_recorded_during_active_retry(mo
     await tracker.stop()
 
     assert redis.calls == 4
-    assert tracker.publish_retries == 2
-    assert tracker.publish_failures == 2
+    assert tracker.publish_retries == 3
+    assert tracker.publish_failures == 1
     assert tracker._dirty == set()
     assert tracker._idle_event.is_set()
 
@@ -548,8 +724,8 @@ async def test_stop_caps_flush_and_counts_the_remaining_exact_scope(monkeypatch)
 
     assert asyncio.get_running_loop().time() - started < 0.25
     assert redis.calls == 3
-    assert tracker.publish_retries == 1
-    assert tracker.publish_failures == 2
+    assert tracker.publish_retries == 2
+    assert tracker.publish_failures == 1
     assert tracker._dirty == set()
     assert tracker._idle_event.is_set()
 
