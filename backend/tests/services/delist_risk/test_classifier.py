@@ -1,11 +1,12 @@
 """Tests for the delist-risk classifier — pure helpers + the orchestrator's
 precedence, flagging, restore, and cost-gating behavior."""
+from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, patch
 
 import pytest
 from sqlalchemy import select
 
-from app.models import BlacklistedCoin
+from app.models import BlacklistedCoin, Settings
 from app.services.delist_risk import classifier as cl
 from app.services.delist_risk.metrics import CoinMetrics
 
@@ -124,3 +125,150 @@ async def test_skips_null_reason_blacklist(db_session):
     )).scalars().first()
     assert row.reason is None  # untouched
     ai.assert_not_awaited()  # never reached AI
+
+
+@pytest.mark.asyncio
+async def test_completed_run_durably_suppresses_restart_rerun_within_daily_window(db_session):
+    completed_at = datetime(2026, 7, 27, 12, 0, tzinfo=timezone.utc)
+    db_session.add(BlacklistedCoin(symbol="ETH", user_id=None, reason="[APPROVED] #2 crypto"))
+    await db_session.flush()
+    metrics = AsyncMock(return_value=_high())
+    with patch.object(cl, "get_tracked_coins", AsyncMock(return_value=["ETH"])), \
+         patch.object(cl, "compute_coin_metrics", metrics), \
+         patch.object(cl, "ai_review_delist_candidates", AsyncMock()) as ai:
+        first = await cl.run_delist_risk_classifier_once(
+            session_maker=_sm(db_session),
+            clock=lambda: completed_at,
+        )
+        second = await cl.run_delist_risk_classifier_once(
+            session_maker=_sm(db_session),
+            clock=lambda: completed_at + timedelta(hours=1),
+        )
+
+    setting = (await db_session.execute(
+        select(Settings).where(Settings.key == cl.DELIST_RISK_LAST_COMPLETED_KEY)
+    )).scalars().one()
+    assert setting.value == completed_at.isoformat()
+    assert first == {"flagged": 0, "restored": 0, "candidates": 0}
+    assert second == {"flagged": 0, "restored": 0, "candidates": 0}
+    metrics.assert_awaited_once()
+    ai.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_scheduled_run_bootstraps_missing_marker_without_reclassifying(db_session):
+    started_at = datetime(2026, 7, 27, 12, 0, tzinfo=timezone.utc)
+    metrics = AsyncMock(return_value=_high())
+    tracked = AsyncMock(return_value=["ETH"])
+
+    with patch.object(cl, "get_tracked_coins", tracked), \
+         patch.object(cl, "compute_coin_metrics", metrics), \
+         patch.object(cl, "ai_review_delist_candidates", AsyncMock()) as ai:
+        stats = await cl.run_delist_risk_classifier_once(
+            session_maker=_sm(db_session),
+            clock=lambda: started_at,
+            initialize_missing_cadence=True,
+        )
+
+    setting = (await db_session.execute(
+        select(Settings).where(Settings.key == cl.DELIST_RISK_LAST_COMPLETED_KEY)
+    )).scalars().one()
+    assert setting.value == started_at.isoformat()
+    assert stats == {"flagged": 0, "restored": 0, "candidates": 0}
+    tracked.assert_not_awaited()
+    metrics.assert_not_awaited()
+    ai.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_due_run_advances_durable_completion_timestamp(db_session):
+    due_at = datetime(2026, 7, 27, 12, 0, tzinfo=timezone.utc)
+    prior_at = due_at - timedelta(hours=24)
+    db_session.add_all([
+        Settings(
+            key=cl.DELIST_RISK_LAST_COMPLETED_KEY,
+            value=prior_at.isoformat(),
+            value_type="datetime",
+        ),
+        BlacklistedCoin(symbol="ETH", user_id=None, reason="[APPROVED] #2 crypto"),
+    ])
+    await db_session.flush()
+    with patch.object(cl, "get_tracked_coins", AsyncMock(return_value=["ETH"])), \
+         patch.object(cl, "compute_coin_metrics", AsyncMock(return_value=_high())) as metrics, \
+         patch.object(cl, "ai_review_delist_candidates", AsyncMock()):
+        await cl.run_delist_risk_classifier_once(
+            session_maker=_sm(db_session),
+            clock=lambda: due_at,
+        )
+
+    setting = (await db_session.execute(
+        select(Settings).where(Settings.key == cl.DELIST_RISK_LAST_COMPLETED_KEY)
+    )).scalars().one()
+    assert setting.value == due_at.isoformat()
+    metrics.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_hourly_due_check_runs_promptly_after_pre_threshold_skip(db_session):
+    completed_at = datetime(2026, 7, 26, 12, 0, tzinfo=timezone.utc)
+    db_session.add_all([
+        Settings(
+            key=cl.DELIST_RISK_LAST_COMPLETED_KEY,
+            value=completed_at.isoformat(),
+            value_type="datetime",
+        ),
+        BlacklistedCoin(symbol="ETH", user_id=None, reason="[APPROVED] #2 crypto"),
+    ])
+    await db_session.flush()
+    metrics = AsyncMock(return_value=_high())
+
+    with patch.object(cl, "get_tracked_coins", AsyncMock(return_value=["ETH"])), \
+         patch.object(cl, "compute_coin_metrics", metrics), \
+         patch.object(cl, "ai_review_delist_candidates", AsyncMock()):
+        skipped = await cl.run_delist_risk_classifier_once(
+            session_maker=_sm(db_session),
+            clock=lambda: completed_at + timedelta(hours=22, minutes=30),
+        )
+        completed = await cl.run_delist_risk_classifier_once(
+            session_maker=_sm(db_session),
+            clock=lambda: completed_at + timedelta(hours=23, minutes=30),
+        )
+
+    setting = (await db_session.execute(
+        select(Settings).where(Settings.key == cl.DELIST_RISK_LAST_COMPLETED_KEY)
+    )).scalars().one()
+    assert setting.value == (completed_at + timedelta(hours=23, minutes=30)).isoformat()
+    assert skipped == {"flagged": 0, "restored": 0, "candidates": 0}
+    assert completed == {"flagged": 0, "restored": 0, "candidates": 0}
+    metrics.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_failed_ai_pass_does_not_advance_durable_completion_timestamp(db_session):
+    attempted_at = datetime(2026, 7, 27, 12, 0, tzinfo=timezone.utc)
+    prior_at = attempted_at - timedelta(hours=24)
+    db_session.add_all([
+        Settings(
+            key=cl.DELIST_RISK_LAST_COMPLETED_KEY,
+            value=prior_at.isoformat(),
+            value_type="datetime",
+        ),
+        BlacklistedCoin(symbol="OMNI", user_id=None, reason="[APPROVED] interoperability L2"),
+    ])
+    await db_session.flush()
+    with patch.object(cl, "get_tracked_coins", AsyncMock(return_value=["OMNI"])), \
+         patch.object(cl, "compute_coin_metrics", AsyncMock(return_value=_low())), \
+         patch.object(
+             cl,
+             "ai_review_delist_candidates",
+             AsyncMock(side_effect=ConnectionError("AI unavailable")),
+         ):
+        await cl.run_delist_risk_classifier_once(
+            session_maker=_sm(db_session),
+            clock=lambda: attempted_at,
+        )
+
+    setting = (await db_session.execute(
+        select(Settings).where(Settings.key == cl.DELIST_RISK_LAST_COMPLETED_KEY)
+    )).scalars().one()
+    assert setting.value == prior_at.isoformat()

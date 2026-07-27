@@ -10,20 +10,23 @@ Precedence rules (critical — live trading + human overrides):
 - Idempotent; graceful on shutdown (CancelledError).
 """
 import asyncio
+from datetime import datetime, timezone
 import logging
 import re
-from typing import Dict, List, Optional
+from typing import Callable, Dict, List, Optional
 
 from sqlalchemy import select
 
 from app.constants import DELIST_RISK_CATEGORY, VALID_CATEGORIES
-from app.models import BlacklistedCoin
+from app.models import BlacklistedCoin, Settings
 from app.services.coin_review_service import ai_review_delist_candidates, get_tracked_coins
 from app.services.delist_risk.metrics import compute_coin_metrics, is_metric_candidate
 
 logger = logging.getLogger(__name__)
 
 _WAS_RE = re.compile(r"\(was ([A-Z_]+)\)")
+DELIST_RISK_LAST_COMPLETED_KEY = "delist_risk_classifier_last_completed_at"
+DELIST_RISK_MIN_INTERVAL_SECONDS = 23 * 60 * 60
 
 
 def category_of(reason: Optional[str]) -> Optional[str]:
@@ -51,13 +54,69 @@ def build_delist_reason(metric_reasons: List[str], ai_reason: str, prior: Option
     return f"[{DELIST_RISK_CATEGORY}] {metrics}{ai} (was {prior or 'NONE'})"[:500]
 
 
-async def run_delist_risk_classifier_once(session_maker=None) -> Dict[str, int]:
+async def _get_last_delist_risk_run_timestamp(db) -> Optional[datetime]:
+    result = await db.execute(select(Settings).where(Settings.key == DELIST_RISK_LAST_COMPLETED_KEY))
+    setting = result.scalars().first()
+    if setting is None or not setting.value:
+        return None
+    try:
+        completed_at = datetime.fromisoformat(setting.value)
+    except (TypeError, ValueError):
+        logger.warning("Ignoring malformed durable delist-risk completion timestamp")
+        return None
+    if completed_at.tzinfo is None or completed_at.utcoffset() is None:
+        completed_at = completed_at.replace(tzinfo=timezone.utc)
+    return completed_at.astimezone(timezone.utc)
+
+
+async def _record_delist_risk_run_timestamp(db, completed_at: datetime) -> None:
+    result = await db.execute(select(Settings).where(Settings.key == DELIST_RISK_LAST_COMPLETED_KEY))
+    setting = result.scalars().first()
+    value = completed_at.astimezone(timezone.utc).isoformat()
+    if setting is None:
+        db.add(Settings(
+            key=DELIST_RISK_LAST_COMPLETED_KEY,
+            value=value,
+            value_type="datetime",
+            description="Durable completion time for the global daily delist-risk classifier",
+        ))
+    else:
+        setting.value = value
+        setting.value_type = "datetime"
+
+
+async def run_delist_risk_classifier_once(
+    session_maker=None,
+    *,
+    clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
+    initialize_missing_cadence: bool = False,
+) -> Dict[str, int]:
     """Score the coin universe, tag confirmed delist-risk coins, and restore any
     that have recovered. Returns {flagged, restored, candidates}."""
     from app.database import async_session_maker as _default_sm
     sm = session_maker or _default_sm
     stats = {"flagged": 0, "restored": 0, "candidates": 0}
     try:
+        started_at = clock()
+        if started_at.tzinfo is None or started_at.utcoffset() is None:
+            raise ValueError("delist-risk classifier clock must be timezone-aware")
+        started_at = started_at.astimezone(timezone.utc)
+        async with sm() as db:
+            last_completed_at = await _get_last_delist_risk_run_timestamp(db)
+            if last_completed_at is None and initialize_missing_cadence:
+                await _record_delist_risk_run_timestamp(db, started_at)
+                await db.commit()
+                logger.info("Delist-risk classifier: initialized durable cadence without a startup rerun")
+                return stats
+        if last_completed_at is not None:
+            age_seconds = (started_at - last_completed_at).total_seconds()
+            if 0 <= age_seconds < DELIST_RISK_MIN_INTERVAL_SECONDS:
+                logger.info(
+                    "Delist-risk classifier: last completed %.1fh ago, skipping restart-triggered run",
+                    age_seconds / 3600,
+                )
+                return stats
+
         # 1. Universe: tracked coins ∪ currently-categorized global coins.
         try:
             tracked = {s.upper() for s in await get_tracked_coins(session_maker=sm)}
@@ -136,6 +195,7 @@ async def run_delist_risk_classifier_once(session_maker=None) -> Dict[str, int]:
                         cur.reason = f"[{prior}] (restored from delist-risk watch)"
                     stats["restored"] += 1
 
+            await _record_delist_risk_run_timestamp(db, clock())
             await db.commit()
 
         logger.info(f"Delist-risk classifier: {stats}")
