@@ -2947,6 +2947,27 @@ or warnings, and a real redis-py smoke test persisted all 251 keys across the ch
 grants no restart, resource, Phase 3, or canary credit until a fresh tagged production generation proves the close
 burst, resource budget, readiness convergence, and zero shadow/telemetry/checkpoint loss.
 
+**v3.39.31 production checkpoint-concurrency finding (2026-07-27 UTC):** the canonical tagged deployment started
+both split roles at `01:20:07Z` with one trading leader, stream execution disabled, 300/300 logical and redundant
+product coverage across all 24 sockets, zero reconnects, sequence gaps, parse failures, live gaps, current-process
+Coinbase rate limits, shadow failures/timeouts, or bot-telemetry publication failures. The first busy close dropped
+two bounded checkpoint batches totaling 16 candles. Later quiet closes recovered, but the exact-tag resource audit
+then observed 18 more dropped shard batches totaling 134 candles at `01:30Z` and `01:31Z`; the audit was terminated
+once the repeated pattern was conclusive. Evaluation and telemetry remained healthy, proving that bulk persistence
+removed the correlated Redis-client failure, but recurring restart-checkpoint loss still invalidates resource and
+Phase 3 credit.
+
+The remaining cause is the single global checkpoint lock: one larger repair/apply pass can consume the full
+one-second deadline while every independent shard close waits behind it. The follow-up replaces that lock with four
+bounded batch slots. At most four non-transactional Redis pipelines may execute at once, one fifth of the former
+20-per-candle fan-out, while every caller still shares one deadline across slot acquisition and all physical chunks.
+Failure-convoy coverage starts eight simultaneous hung batches, proves only four reach Redis, completes all eight
+near one deadline, counts every failed candle, and verifies a later healthy batch recovers. This follow-up requires
+a new tag and untouched production generation. All 1,076 market-stream tests and the complete 9,413-test backend
+suite pass with zero failures or warnings; the focused partial-batch accounting test also passes 20 repeated runs
+after replacing an unrealistic `0.1s` test-only deadline with a five-second harness margin. `v3.39.31` grants no
+restart, resource, reconnect, Phase 3, or canary credit.
+
 ---
 
 ## Rollout and Deployment
