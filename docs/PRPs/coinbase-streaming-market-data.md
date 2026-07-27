@@ -314,6 +314,7 @@ when work is partial or a decision changes.
   - [x] Maximum shared-lookback reconciliation and supervisor startup REST repair
   - [x] One-hour/count-bounded closed-bucket trade-ID retention suppresses delayed alternate-source replay
   - [x] Publish dedupe occupancy/evictions and fail acceptance/recovery preflight on any capacity eviction
+  - [x] Size closed-bucket replay capacity for the alias-heavy 473-product production cohort
   - [x] Close on a per-shard minimum source-publication watermark after every redundant envelope is ingested
   - [x] Fence live REST history restoration to the per-product source-close watermark
   - [x] Reconcile preloaded REST candles at source-safe 1m and higher-timeframe close boundaries
@@ -3411,6 +3412,21 @@ history was fail-closed as 2,931 warming series; 270/473 one-minute products had
 and there were still zero current or historical repair-SLA breaches. The scheduler had completed 12,732 shadow
 evaluations with no pending work, failures, capture failures, or overflow. This qualifies the current exact-tag
 resource review, but does not grant readiness, restart, parity, decision, reconnect, or canary credit.
+
+**v3.39.41 dedupe-capacity finding (2026-07-27 14:03 UTC):** the fresh generation crossed the one-hour retention
+boundary with 250,343 logical closed-trade IDs, exceeding the fixed 250,000 cap inherited from the earlier
+284-product cohort. Health correctly reported 343 oldest-bucket capacity evictions and
+`stream_dedup_capacity_exhausted`, invalidating the generation before any recovery or canary exercise. This was not a
+Coinbase throttle or process failure: the same snapshot retained 473/473 redundant subscriptions, zero sequence
+gaps, zero parse failures, zero checkpoint failures, and zero rate-limit events.
+
+The bounded default is raised to 1,000,000 IDs, four times the measured alias-heavy hourly peak. The exact-tag
+resource audit above leaves more than 2 GB of service-memory headroom, while the change preserves one-hour
+time-based expiry, oldest-bucket fail-closed eviction, occupancy/eviction telemetry, and acceptance rejection on any
+capacity loss. It changes no Coinbase request rate, account state, bot scope, strategy condition, or execution
+ownership. An isolated worst-case allocation of 1,000,020 realistic retained trade-ID strings added 95,813,632 bytes
+of RSS, keeping the measured production peak plus full additional capacity well below the 2.5 GB service budget. A
+fresh tagged generation must still prove zero capacity evictions across the full evidence window.
 
 ---
 

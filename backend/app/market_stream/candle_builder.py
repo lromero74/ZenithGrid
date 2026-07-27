@@ -67,7 +67,7 @@ class OneMinuteCandleBuilder:
         allowed_lateness_seconds: float,
         dedup_window_size: int = 10_000,
         closed_dedup_retention_seconds: float = 3600,
-        max_closed_dedup_trade_ids: int = 250_000,
+        max_closed_dedup_trade_ids: int = 1_000_000,
         max_future_skew_seconds: float = 5,
     ) -> None:
         if allowed_lateness_seconds < 0:
