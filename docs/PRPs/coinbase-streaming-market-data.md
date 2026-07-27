@@ -380,6 +380,7 @@ when work is partial or a decision changes.
   - [x] Isolate external content refresh from the split trader event loop with role-owned scheduler jobs
   - [x] Coalesce per-bot coverage publication and count any loss in fail-closed aggregate health
   - [x] Retry one transient exact-account bot coverage publication before latching permanent loss
+  - [x] Restore bounded live product-status state before restart requirement generation
   - [ ] Armed production restart challenge completes after readiness and a new live candle
   - [ ] Tagged production bounded shard reconnect and gap-repair exercise completes
   - [ ] Evidence-sufficient production shadow-ingestion acceptance run
@@ -3527,6 +3528,46 @@ unbounded old-generation map. A deterministic regression blocks an old handler, 
 releases the handler, and proves the original journal entry clears with zero terminal or scheduler failures. A
 different-account regression proves JSON/SHA serialization occurs once per exact subscription object and produces
 different fingerprints. A fresh tagged generation must repeat resource, recovery, and complete Phase 3 evidence.
+
+**v3.39.45 deployed resource proof (2026-07-27 19:28 UTC):** the canonical Lightsail deployment completed from
+annotated tag `v3.39.45` at commit `e4604235723de7327f1990ce0d14b8a0cc05de89` after a PostgreSQL backup and no-op
+migration pass. Both split roles report the exact tag with zero systemd restarts, the trader renews the sole leader
+lease, and stream execution remains disabled. All 444 intended products had primary and redundant source
+confirmation across the 12 logical shards.
+
+The uninterrupted 900.024-second exact-tag resource audit passed all 15 automated checks: 27.052424% aggregate
+service CPU, 526,467,072-byte peak service memory, 5,478,484-byte peak stream Redis usage, 69,696.83912 bytes/second
+WebSocket ingress, 30/30 healthy cadence-valid API probes, 0.431052-second maximum paired API latency, and zero
+service restarts, leader-loss events, or OOM events. At the post-audit checkpoint, the generation had accepted
+183,373 messages and completed 9,344 shadow evaluations with zero capture, evaluation,
+terminal-acknowledgement, durable-recovery, sequence-gap, throttle, or health-alert failures. This validates the
+v3.39.45 resource correction and the in-flight subscription acknowledgement fix under repeated live reconciliation
+and close bursts, but does not grant Phase 3 acceptance credit.
+
+**v3.39.45 restart-cohort finding (2026-07-27 21:16 UTC):** the initial tagged generation started with 444 products
+and 2,802 product/timeframe series, then reset after 57 minutes to 464 products and 2,938 series with
+`requirements_changed`. The reset correctly discarded restart credit, and 13 previously restart-attributed gaps
+later became live repair-SLA breaches. A fenced exact-tag trader restart at `20:18:48Z` re-armed the stable
+464-product cohort with zero historical breaches. It cleared all 907 delayed restart gaps, warmed for another
+57 minutes, and then reset again to 430 products and 2,697 series. The second reset again occurred before restart
+credit and invalidated the generation.
+
+This was not Coinbase list instability, account activity, or request throttling. One bounded comparison found both
+the cached and fresh public endpoint responses contained the same 937 raw products and produced the same
+929-product logical transport plan. No position opened or closed around the reset, both generations retained full
+primary and redundant subscription coverage, and Coinbase rate-limit counters remained zero. The repeating
+post-restart timing isolated process-local live `status` state: startup built bot requirements from REST product
+metadata, but a later status snapshot removed products that Coinbase currently marked disabled. Restart discarded
+that newer status state, so the same membership correction and evidence reset recurred.
+
+v3.39.46 persists the latest public product status and event time in one tenant-free Redis checkpoint, bounded to
+5,000 products with a two-hour TTL. Startup restores current entries before loading any bot requirements, while
+removed products and entries older than the TTL are pruned. Newer online events are retained as well as disabled
+events, preventing stale offline replay from suppressing a restored product. Status persistence runs in the existing
+background reconciliation worker rather than the WebSocket receive loop, and a concurrent newer event keeps the
+checkpoint dirty for a follow-up write. The payload contains no user, account, bot, strategy, position, balance, or
+budget data. A fresh tagged production generation must prove the cohort remains exact across the status-refresh
+boundary before restart, reconnect, quantitative acceptance, or canary credit is granted.
 
 ---
 

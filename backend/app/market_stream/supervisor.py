@@ -177,9 +177,11 @@ class CoinbaseStreamSupervisor(ProductUniverseCoordinatorMixin):
         products = self._product_plan.logical_products
         if not products:
             raise RuntimeError("Coinbase stream has no eligible public products")
+        self._product_universe = products
+        await self._restore_product_status_checkpoint()
+        products = tuple(product_id for product_id in products if product_id not in self._disabled_products)
         self._eligible_products = products
         self._desired_eligible_products = products
-        self._product_universe = products
         if self.requirement_loader is not None:
             self.subscription_index = await self.requirement_loader.load_subscription_index(products)
             if self.subscription_index.route_count > DEFAULT_MAX_SHADOW_ROUTES:
