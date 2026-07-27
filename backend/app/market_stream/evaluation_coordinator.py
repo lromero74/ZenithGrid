@@ -160,6 +160,11 @@ class ShadowEvaluationCoordinator:
             if self.bot_telemetry is not None
             else 0
         )
+        bot_telemetry_publish_retries = (
+            self.bot_telemetry.publish_retries
+            if self.bot_telemetry is not None
+            else 0
+        )
         telemetry = {
             "enabled": True,
             "routes": self.subscription_index.route_count,
@@ -188,6 +193,7 @@ class ShadowEvaluationCoordinator:
             "commit_observer_failures": self.scheduler.commit_observer_failures,
             "terminal_acknowledgement_retries": self.terminal_acknowledgement_retries,
             "terminal_acknowledgement_failures": self.scheduler.terminal_acknowledgement_failures,
+            "bot_telemetry_publish_retries": bot_telemetry_publish_retries,
             "bot_telemetry_publish_failures": bot_telemetry_publish_failures,
             "failures": (
                 self.scheduler.failed_work

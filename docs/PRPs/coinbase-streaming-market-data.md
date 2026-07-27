@@ -373,6 +373,7 @@ when work is partial or a decision changes.
   - [x] Preserve exact restart attribution across requirement resets without restoring challenge credit
   - [x] Isolate external content refresh from the split trader event loop with role-owned scheduler jobs
   - [x] Coalesce per-bot coverage publication and count any loss in fail-closed aggregate health
+  - [x] Retry one transient exact-account bot coverage publication before latching permanent loss
   - [ ] Armed production restart challenge completes after readiness and a new live candle
   - [ ] Tagged production bounded shard reconnect and gap-repair exercise completes
   - [ ] Evidence-sufficient production shadow-ingestion acceptance run
@@ -2967,6 +2968,40 @@ a new tag and untouched production generation. All 1,076 market-stream tests and
 suite pass with zero failures or warnings; the focused partial-batch accounting test also passes 20 repeated runs
 after replacing an unrealistic `0.1s` test-only deadline with a five-second harness margin. `v3.39.31` grants no
 restart, resource, reconnect, Phase 3, or canary credit.
+
+**v3.39.32 production resource proof and telemetry finding (2026-07-27 UTC):** the canonical tagged deployment
+started at `01:54:59Z` with 300/300 logical and redundant product coverage, one trading leader, stream execution
+disabled, and the combined service inactive. Across multiple minute boundaries and a five-minute rollup boundary,
+no checkpoint batch was dropped. An uninterrupted 900.031-second split-topology resource audit passed all 15 gates:
+48.190426% aggregate service CPU, 527,355,904-byte peak service memory, 4,916,566-byte peak stream Redis usage,
+67,121.43 bytes/second WebSocket ingress, 0.489-second maximum API latency, 30/30 successful API probes with a
+30.052-second maximum cadence gap, and zero service restarts, OOM events, leader loss, Coinbase rate-limit events,
+sequence gaps, or reconnects. Shadow evaluation completed more than 11,000 route evaluations without scheduler or
+terminal failure during the audit, proving the four-slot checkpoint correction stays within the measured host budget.
+
+Immediately after the audit window, the next busy close produced one bot-telemetry Redis response timeout for exact
+route account 9/bot 57. Redis had zero rejected connections and evictions, and the publisher subsequently drained,
+but the process-lifetime failure latch correctly invalidated the generation. The publisher had removed that scope
+from its dirty set before writing and treated its first one-second timeout as permanent; recovery depended on a later
+evaluation dirtying the same bot again. This does not revoke the measured resource-budget proof, but it grants no
+restart, reconnect, quantitative Phase 3, or canary credit.
+
+The `v3.39.33` follow-up keeps one serialized publisher and the existing one-second per-write deadline, but permits
+exactly two attempts. After a first timeout or Redis error it refreshes the newest coalesced payload for the same
+exact account/bot/category-owner scope and retries once; only a second failure increments the fail-closed publication
+loss counter. First-failure retry attempts are separately visible in aggregate health, so resilience does not hide
+close-burst pressure. Updates that arrive during the first stalled write are included in the retry without a
+redundant third write. Explicit and shutdown flushes scale their deadline to the bounded active subscription count
+and two waves, ensuring every sequential exact-account scope can exhaust both attempts plus one final update recorded
+while the current wave is in flight. A hard 30-second flush cap reserves 45 seconds of the trader unit's 75-second
+systemd stop budget for the rest of graceful shutdown; if that cap is reached, the publisher counts each distinct
+dirty or currently publishing exact-account scope as lost before cancelling its task instead of risking SIGKILL or
+silently undercounting loss. The existing same-user second-account and different-user isolation test remains green, and
+permanent failure coverage proves the loop stops after two attempts per scope. Test Redis subprocess pipes are also
+closed deterministically so Python 3.14 warning-as-error validation is reliable. All 1,080 market-stream tests pass
+with warnings treated as errors, and the complete backend suite passes 9,417 tests with 60 intentional skips. This
+implementation evidence requires a fresh tagged production generation and grants no restart, reconnect, quantitative
+Phase 3, or canary credit.
 
 ---
 
