@@ -5,6 +5,11 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.39.43] - 2026-07-27
+
+### Fixed
+- **Transient minute-boundary Redis stalls no longer exhaust shadow terminal acknowledgements after two rapid attempts.** Idempotent terminal journal acknowledgements now use a separate five-attempt, one-second-spaced retry budget while retaining exact-account capacity and durable replay. Strategy evaluation retries, Coinbase request pressure, fail-closed admission, account scope, and REST execution ownership remain unchanged.
+
 ## [v3.39.42] - 2026-07-27
 
 ### Fixed
