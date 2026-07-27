@@ -27,6 +27,7 @@ import { usePermission } from '../hooks/usePermission'
 import { useAuth } from '../contexts/AuthContext'
 import { BotBudgetRebalancer } from '../components/account/BotBudgetRebalancer'
 import { markStartupMilestone } from '../utils/startupPerformance'
+import { buildRebalancerBotsRevision } from './bots/helpers'
 
 // Shape of a bot-config JSON blob pasted/uploaded via the import modal. All
 // fields are optional — the source is untrusted user JSON, validated before use.
@@ -211,7 +212,7 @@ function Bots() {
   const hasStoppedBots = useMemo(() => bots.some(b => !b.is_active), [bots])
   const visibleBots = useMemo(() => bots.filter(b => showStoppedBots || b.is_active), [bots, showStoppedBots])
   const rebalancerBotsRevision = useMemo(
-    () => bots.map((bot) => `${bot.id}:${bot.quote_currency ?? ''}`).sort().join('|'),
+    () => buildRebalancerBotsRevision(bots),
     [bots]
   )
 

@@ -8,7 +8,7 @@
     {
       "file": "pages/Bots.tsx",
       "route": "/bots",
-      "purpose": "Create, edit, delete, and manage trading bots with strategy configuration. v3.39.26 derives a stable bot-id/quote-currency revision for BotBudgetRebalancer so a saved USD-to-USDC pair change immediately reloads the account's server-authoritative currency groups without adding a duplicate polling loop."
+      "purpose": "Create, edit, delete, and manage trading bots with strategy configuration. v3.39.40 derives the BotBudgetRebalancer revision from each bot's ID, derived quote currency, legacy product_id, and primary product_ids entry, so a saved USD-to-USDC pair conversion refreshes server-authoritative currency groups even when an earlier response still exposes the old derived quote. The revision remains stable across unrelated bot edits and adds no duplicate polling loop."
     },
     {
       "file": "pages/Positions.tsx",
@@ -133,7 +133,7 @@
       },
       {
         "file": "pages/bots/helpers.ts",
-        "purpose": "Bot page helper functions"
+        "purpose": "Bot page helper functions, including the stable account-visible rebalancer revision derived from bot ID, backend quote, legacy primary product, and current multi-pair primary product. v3.39.40 tests each quote-change source directly so a stale derived quote cannot suppress a required rebalancer refresh."
       }
     ],
     "position_management": [
@@ -536,6 +536,10 @@
       {
         "file": "components/account/PortfolioManagement.tsx",
         "purpose": "Combined per-CEX-account Auto-Buy BTC, rebalancing, reserves, and dust-sweep settings. v3.39.25 renders configuration after its account-scoped settings requests finish while refreshing access-checked lightweight /accounts/{id}/bots summaries independently, derives stablecoin-operation warnings from every multi-pair product ID, treats unavailable bot queries conservatively, fences stale async completions across unmount or identity changes, and owns a user-and-account-set-scoped session cache per component mount."
+      },
+      {
+        "file": "components/account/BotBudgetRebalancer.tsx",
+        "purpose": "Account-scoped bot budget rebalancer UI for server-authoritative base-currency groups, allocation targets, locks, and linked sliders. v3.39.40 reloads when the bot revision changes and assigns every account/revision fetch a monotonic component-local generation; only the newest generation may replace groups, error, or loading state, so a slower response from an earlier USD-to-USDC conversion or previously selected account cannot overwrite current grouping. Saves also capture the exact account/revision scope and revalidate it before showing success or error toasts, reloading groups, or clearing the saving flag, preventing a delayed save completion from mutating the newly selected account or revision."
       },
       {
         "file": "components/account/PortfolioManagement.helpers.ts",
