@@ -3288,6 +3288,38 @@ final tree passes all 1,122 market-stream tests and the complete backend suite w
 9,470 passed and 60 intentionally skipped. Full Python lint, TypeScript type-checking, version/JSON/diff validation,
 symbol-registry verification, and independent architecture/regression/test audits are clean.
 
+**v3.39.39 tagged production checkpoint-recovery and resource proof (2026-07-27 UTC):** the canonical Lightsail
+backend deployment backed up PostgreSQL to `backups/postgres.bak.update_20260727_101741.dump`, applied zero pending
+migrations, and started split web/trader roles at `10:18:54Z`. Both roles reported exact tag v3.39.39 with zero
+systemd restarts. The stream confirmed all 449 logical products on both independent sources, including the 172 USDC
+products introduced by the alias release, with zero reconnects, sequence gaps, parse failures, health alerts, or
+Coinbase rate-limit events.
+
+The production workload exercised the retained checkpoint path twice during observation. At `10:22:03Z`, a
+one-second checkpoint attempt failed for 56 candles; at `10:31:03Z`, another failed for 15 candles. Both exact waves
+were retained, retried, and drained. Health advanced `checkpoint_retries` from zero to two while
+`checkpoint_pending` returned to zero and `checkpoint_failures` remained zero after each wave. Later close bursts
+did not replay either wave. At `10:36:37Z`, 7,941 shadow evaluations had completed with zero scheduler failures,
+timeouts, overflow, capture loss/retry, terminal acknowledgement loss/retry, or bot-telemetry loss/retry. This is
+direct live proof that the v3.39.38 drop condition now recovers without adding REST requests, blocking repair
+progress, starving evaluation, or creating endless replay.
+
+An uninterrupted exact-tag resource audit from `10:22:00Z` through `10:37:00Z` passed all 15 gates over 900.008
+seconds: 47.829867% aggregate service CPU, 541,949,952-byte peak service memory, 5,230,942-byte peak stream Redis
+usage, 49,909.865521 bytes/second WebSocket ingress, 1.801658-second maximum API latency, 30/30 healthy API probes
+with 30.044534-second maximum cadence, and zero service restarts, OOM events, or trading-leader loss. This grants the
+fresh generation's resource-budget proof.
+
+The authoritative Phase 3 checker with explicit resource review remains correctly fail-closed. It passes fresh
+schema/health/heartbeat/candle progress, all shards connected, full redundant subscription coverage, checkpoint
+delivery, dedupe capacity, gap recovery, zero repair-SLA breach, zero throttling, available/failure-free shadow
+evaluation, drained capture, exact decision context/generation, and resource review. At `10:37:11Z`, 2,386 strategy
+histories were still WARMING, 408 exact restart gaps remained, 228/449 eligible one-minute products had samples,
+and parity/decision comparisons had not begun. History readiness, evidence duration/volume/breadth, 99.9%
+availability/on-time rates, restart completion, bounded reconnect recovery, parity volume/coverage/match, and
+decision volume/match remain open. Do not run the reconnect exercise, paper canary, or real execution route until
+those existing gates pass.
+
 ---
 
 ## Rollout and Deployment
