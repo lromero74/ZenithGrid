@@ -1478,7 +1478,7 @@
     },
     {
       "file": "services/delist_risk/classifier.py",
-      "purpose": "v3.30.0: run_delist_risk_classifier_once(session_maker=None) \u2014 scheduled job (metrics screen \u2192 AI fundamentals pass via coin_review_service.ai_review_delist_candidates) that tags confirmed coins '[DELIST_RISK]' on GLOBAL (user_id IS NULL) blacklisted_coins rows only. Precedence: never overrides a human '[BLACKLISTED]' row; stores the coin's prior category in the reason as '(was X)' so a later recovery pass can restore it (or delete the row if the classifier created it from nothing); idempotent (re-running does not re-flag an already-flagged coin); asyncio.CancelledError-safe for graceful shutdown. Pure helpers: category_of(reason) (extracts the '[CATEGORY]' prefix), parse_prior_category(reason) (extracts the '(was X)' marker), build_delist_reason(metric_reasons, ai_reason, prior) (composes the stored reason string, truncated to 500 chars).",
+      "purpose": "v3.30.0: run_delist_risk_classifier_once(session_maker=None) \u2014 scheduled job (metrics screen \u2192 AI fundamentals pass via coin_review_service.ai_review_delist_candidates) that tags confirmed coins '[DELIST_RISK]' on GLOBAL (user_id IS NULL) blacklisted_coins rows only. Precedence: never overrides a human '[BLACKLISTED]' row; stores the coin's prior category in the reason as '(was X)' so a later recovery pass can restore it (or delete the row if the classifier created it from nothing); idempotent (re-running does not re-flag an already-flagged coin); asyncio.CancelledError-safe for graceful shutdown. Pure helpers: category_of(reason) (extracts the '[CATEGORY]' prefix), parse_prior_category(reason) (extracts the '(was X)' marker), build_delist_reason(metric_reasons, ai_reason, prior) (composes the stored reason string, truncated to 500 chars). v3.39.47 records a successful global pass in the tenant-free Settings key delist_risk_classifier_last_completed_at and skips another pass until at least 23 hours have elapsed, preventing trader restarts from multiplying Coinbase metrics and AI review work. The completion timestamp advances only in the classifier's successful category-update transaction; failures retain the prior timestamp for retry. initialize_missing_cadence=true creates a missing or malformed bootstrap marker without classification so the first durable-cadence deployment does not immediately repeat the previous process-local daily run.",
       "type": "analysis"
     },
     {
@@ -1917,7 +1917,7 @@
       },
       {
         "file": "monitor/scheduler.py",
-        "purpose": "APScheduler AsyncIOScheduler managing all non-realtime background jobs (replaced hand-rolled loops at v2.126.0). v3.17.0 adds job id 'alert_rules_evaluator' (10-minute IntervalTrigger) calling alert_rules_service.evaluate_alert_rules. v3.30.0 adds job id 'delist_risk_classifier' (24-hour IntervalTrigger) calling services.delist_risk.classifier.run_delist_risk_classifier_once. v3.39.23 makes registration process-role-aware: combined retains every job, split web owns only external news/video refresh, and split trader owns every trading, account, safety, batch, and cleanup job except content refresh. This keeps 30-minute external feed fan-out off the trading event loop without duplicating scheduled work. Moved from app/ root into monitor/ during the package-reorganization refactor."
+      "purpose": "APScheduler AsyncIOScheduler managing all non-realtime background jobs (replaced hand-rolled loops at v2.126.0). v3.17.0 adds job id 'alert_rules_evaluator' (10-minute IntervalTrigger) calling alert_rules_service.evaluate_alert_rules. v3.30.0 adds job id 'delist_risk_classifier' calling services.delist_risk.classifier.run_delist_risk_classifier_once. v3.39.23 makes registration process-role-aware: combined retains every job, split web owns only external news/video refresh, and split trader owns every trading, account, safety, batch, and cleanup job except content refresh. This keeps 30-minute external feed fan-out off the trading event loop without duplicating scheduled work. v3.39.47 starts the trader-owned delist-risk job 30 minutes after process startup, checks it hourly with initialize_missing_cadence=true, and lets the classifier's durable 23-hour completion fence rather than process uptime decide whether the daily classification is due. The hourly check prevents a restart just before the threshold from postponing classification by another day. Moved from app/ root into monitor/ during the package-reorganization refactor."
       },
       {
         "file": "monitor/batch_analyzer.py",
@@ -2921,6 +2921,12 @@
       "interval": "10 minutes (APScheduler, job id 'alert_rules_evaluator')",
       "scheduler_tier": "Tier 3 \u2014 APScheduler batch",
       "purpose": "Evaluate all enabled user AlertRule rows against live DB state; fires a 'risk_alert' WebSocket message to the rule owner on threshold breach. Per-rule cooldown_minutes prevents re-firing. Rule types: bot_inactivity_hours, account_drawdown_pct, position_safety_orders_remaining."
+    },
+    {
+      "name": "DelistRiskClassifier",
+      "interval": "Hourly due check (first check 30 minutes after startup; durable classifier gate permits work after 23 hours; APScheduler job id 'delist_risk_classifier')",
+      "scheduler_tier": "Tier 3 \u2014 APScheduler batch",
+      "purpose": "Run the global Coinbase-liquidity and AI delist-risk classification only when the tenant-free durable completion timestamp is at least 23 hours old. A missing cadence marker is initialized without classification on the first scheduled check, and only a successfully committed pass advances the timestamp."
     }
   ],
   "migrations": {
