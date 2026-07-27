@@ -91,6 +91,14 @@ class ShadowEvaluationCoordinator:
         ):
             raise ValueError("terminal acknowledgement retry limits are invalid")
         self.subscription_index = subscription_index
+        self._subscription_fingerprints = {
+            (
+                subscription.account_id,
+                subscription.bot_id,
+                subscription.category_user_id,
+            ): subscription_fingerprint(subscription)
+            for subscription in subscription_index.subscriptions
+        }
         self.candle_pipeline = candle_pipeline
         self.journal = journal
         self.max_pending = max_pending
@@ -277,9 +285,18 @@ class ShadowEvaluationCoordinator:
         return telemetry
 
     async def replace_subscription_index(self, subscription_index: StreamSubscriptionIndex) -> None:
+        subscription_fingerprints = {
+            (
+                subscription.account_id,
+                subscription.bot_id,
+                subscription.category_user_id,
+            ): subscription_fingerprint(subscription)
+            for subscription in subscription_index.subscriptions
+        }
         async with self._coordination_lock:
             self.scheduler.replace_subscription_index(subscription_index)
             self.subscription_index = subscription_index
+            self._subscription_fingerprints = subscription_fingerprints
             if self.bot_telemetry is not None:
                 self.bot_telemetry.replace_subscription_index(subscription_index)
             self._comparison_usage = None
@@ -445,12 +462,18 @@ class ShadowEvaluationCoordinator:
         if self.committed_handler is not None:
             await self.committed_handler(work, result)
 
-    @staticmethod
-    def _pending_for_work(work: ShadowEvaluationWork) -> ShadowPendingWork:
+    def _pending_for_work(self, work: ShadowEvaluationWork) -> ShadowPendingWork:
+        fingerprint = self._subscription_fingerprints.get((
+            work.subscription.account_id,
+            work.subscription.bot_id,
+            work.subscription.category_user_id,
+        ))
+        if fingerprint is None:
+            raise RuntimeError("shadow work subscription fingerprint is unavailable")
         return ShadowPendingWork(
             route=work.shadow_route,
             candle_start=work.trigger_start,
-            subscription_fingerprint=subscription_fingerprint(work.subscription),
+            subscription_fingerprint=fingerprint,
         )
 
     @staticmethod

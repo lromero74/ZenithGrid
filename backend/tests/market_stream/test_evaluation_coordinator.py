@@ -2,10 +2,11 @@ import asyncio
 from datetime import datetime, timezone
 from decimal import Decimal
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+import app.market_stream.evaluation_coordinator as evaluation_coordinator
 from app.market_stream.close_capture import ShadowCloseCaptureWriter
 from app.market_stream.evaluation_coordinator import ShadowCaptureReport, ShadowEvaluationCoordinator
 from app.market_stream.bot_telemetry import StreamBotTelemetryStore
@@ -278,6 +279,43 @@ async def test_capture_writer_retries_partial_exact_account_reservation_end_to_e
     assert writer.capture_retries == 1
     assert writer.capture_failures == 0
     assert journal.pending == {}
+
+
+@pytest.mark.asyncio
+async def test_capture_reuses_subscription_fingerprint_for_immutable_index_generation():
+    subscription = _subscription()
+    index = StreamSubscriptionIndex((subscription,))
+    pipeline = StreamCandlePipeline(redis=AsyncMock())
+    pipeline.configure_requirements(index.requirements)
+    pipeline.store.append(_candle(), recorded_at=NOW)
+    pipeline.store.append(_candle(120), recorded_at=NOW)
+
+    with patch(
+        "app.market_stream.evaluation_coordinator.subscription_fingerprint",
+        wraps=evaluation_coordinator.subscription_fingerprint,
+    ) as fingerprint:
+        coordinator = ShadowEvaluationCoordinator(
+            index,
+            pipeline,
+            FakeJournal(),
+            FakeStateStore(),
+            AsyncMock(side_effect=_result),
+        )
+        assert fingerprint.call_count == 1
+        assert set(coordinator._subscription_fingerprints) == {(10, 1, 100)}
+
+        await coordinator.capture_closes((_candle(),))
+        await coordinator.capture_closes((_candle(120),))
+
+        assert fingerprint.call_count == 1
+
+        replacement = StreamSubscriptionIndex((
+            _subscription(bot_id=2, account_id=20, category_user_id=200),
+        ))
+        await coordinator.replace_subscription_index(replacement)
+
+        assert fingerprint.call_count == 2
+        assert set(coordinator._subscription_fingerprints) == {(20, 2, 200)}
 
 
 @pytest.mark.asyncio
