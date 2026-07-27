@@ -3075,6 +3075,65 @@ account-scoped data change. It requires a fresh tagged production generation and
 restart, resource, reconnect, quantitative Phase 3, or canary credit until that generation proves zero checkpoint,
 shadow, and telemetry loss through recovery and close pressure.
 
+**v3.39.34 tagged deployment baseline (2026-07-27 UTC):** the canonical Lightsail deployment backed up PostgreSQL
+to `backups/postgres.bak.update_20260727_041055.dump`, applied zero new migrations, and started both exact-tag split
+roles at `04:11:56Z` with zero systemd restarts, the combined service inactive, one trading leader, and stream
+execution disabled. All 267 currently required products confirmed on both physical Coinbase sources with zero
+reconnects, sequence gaps, parse failures, current-generation rate-limit events, or health alerts. No
+`Streaming candle checkpoint` warning appeared through the natural `04:15Z` five-minute close/rollup boundary.
+Shadow evaluation completed 2,039 routes, reached a peak scheduler depth of 514/5,000, then drained every scheduler,
+terminal, durable, and deferred queue to zero with no failure, timeout, overflow, acknowledgement failure, telemetry
+retry, or telemetry loss. Startup repair logged only expected causal-prior-close and empty-market deferrals, with no
+repair-SLA breach.
+
+At 318.533 seconds, restart/history recovery remained correctly open with 1,464 warming series and 223 exact restart
+gaps. This early boundary proof shows the coalesced writer survives the pressure that immediately invalidated prior
+checkpoint generations, but the untouched generation must continue through recovery and later close bursts. It
+grants no restart, resource, reconnect, quantitative Phase 3, or canary credit.
+
+The uninterrupted exact-tag 900.047-second resource audit then passed all 15 gates: 45.366144% aggregate service CPU,
+538,603,520-byte peak service memory, 4,663,312-byte peak stream Redis usage, 61,925.120307 bytes/second WebSocket
+ingress, 0.691788-second maximum API latency, and 30/30 successful API probes with a 30.047312-second maximum cadence
+gap. Split topology, wall clock, monotonic counters, and service set stayed stable with zero service restarts, OOM
+events, trading-leader loss, or API failures. The window crossed natural five-, ten-, and fifteen-minute rollup
+boundaries; shadow evaluation reached a bounded peak scheduler depth of 701/5,000 and completed 11,768 routes before
+all scheduler, terminal, durable, and deferred queues drained to zero. Checkpoint warnings, shadow failures/timeouts,
+telemetry retries/losses, health alerts, Coinbase rate-limit events, reconnects, sequence gaps, and parse failures all
+remained zero.
+
+This grants the fresh generation's resource-budget proof. It does not grant later gates: at 1,347.884 seconds, exact
+restart gaps had fallen to zero without a repair-SLA breach, but restart observation remained pending and 1,626
+series were still warming. The reconnect exercise, quantitative Phase 3 window, and canary therefore remain blocked.
+
+At 1,731.658 seconds, beyond the age and 13,313-evaluation window after which v3.39.33 failed, v3.39.34 had completed
+15,247 shadow evaluations across another natural five-minute rollup boundary. The scheduler peak remained 701/5,000;
+every scheduler, terminal, durable, and deferred queue again drained to zero. Raw trader logs still contained zero
+checkpoint, shadow-evaluation, or bot-telemetry error/timeout entries, while aggregate checkpoint-correlated health,
+telemetry retry/loss, transport, and current-generation Coinbase rate-limit counters remained zero. Exact restart
+gaps and degraded series were both zero without a repair-SLA breach. Restart observation remained pending because
+1,559 broad-history series were still warming, so reconnect, quantitative Phase 3, and canary gates remain open.
+
+The authoritative Phase 3 checker remained fail-closed after resource review: health/schema freshness, full logical
+and redundant coverage, candle progress, dedupe/parity capacity, shadow evaluation availability, decision-generation
+identity, context identity, gap-recovery observation, no shadow failures, no repair-SLA breach, and no Coinbase
+throttling passed. History readiness, restart/reconnect proof, evidence duration/volume/coverage, quantitative
+parity/decision matching, and parity quarantine clearance remained open. At the next observation, 1,536 WARMING
+series were distributed across all configured timeframes: 257 three-minute, 228 one-minute, 220 one-hour, 218
+five-minute, 212 fifteen-minute, 204 one-day, and 197 four-hour. The repair owner had completed 465 requests through
+the unchanged shared 15-request/minute ceiling with zero rate-limit events. This is broad cold-history convergence,
+not one stalled key or a transport failure; do not raise the Coinbase ceiling or run the reconnect exercise until
+`history_ready_100` and the recovery preflight pass.
+
+At `04:47:14Z`, after the clean checkpoints above, v3.39.34 encountered a shared Redis response stall during close
+pressure. The exact-account bot-telemetry writer timed out twice for account 1 / bot 47 and dropped that dirty
+snapshot; the next account 7 / bot 48 attempt also timed out once before recovering. The same interval logged a
+shadow claim-release failure and one shadow evaluation timeout, confirming that this was not an isolated UI-write
+failure. Redis reported no rejected connections, blocked clients, evictions, or Coinbase rate-limit events, and the
+evaluation queues subsequently drained. Nevertheless, the permanent telemetry loss increments aggregate shadow
+failures and invalidates the v3.39.34 generation. Later uptime from this process grants no restart, reconnect,
+quantitative Phase 3, or canary credit. The next tagged generation must retain coalesced exact-account telemetry
+through a transient multi-timeout Redis stall rather than discarding the newest snapshot after two attempts.
+
 ---
 
 ## Rollout and Deployment
