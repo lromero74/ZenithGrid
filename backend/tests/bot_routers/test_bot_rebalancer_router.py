@@ -146,6 +146,67 @@ class TestGetRebalancerState:
         _ = bot1.id, bot2.id, bot3.id  # ensure variables are used
 
     @pytest.mark.asyncio
+    async def test_get_rebalancer_state_ignores_stale_cross_quote_junction_rows(
+        self, db_session
+    ):
+        """A converted USDC bot must not remain in the USD group."""
+        user = await _create_user(db_session, email="converted@example.com")
+        account = await _create_account(db_session, user)
+        bot = await _create_bot(
+            db_session,
+            user,
+            account,
+            name="Converted USDC Bot",
+            product_ids=["BTC-USDC", "ETH-USDC"],
+        )
+        db_session.add(BotProduct(bot_id=bot.id, product_id="BTC-USD"))
+        await db_session.commit()
+
+        app = _build_app(db_session, user)
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            response = await client.get(
+                f"/api/bots/rebalancer?account_id={account.id}"
+            )
+
+        assert response.status_code == 200
+        data = response.json()
+        assert [group["base_currency"] for group in data] == ["USDC"]
+        assert data[0]["bots"][0]["quote_currency"] == "USDC"
+
+    @pytest.mark.asyncio
+    async def test_get_rebalancer_state_uses_converted_legacy_product_quote(
+        self, db_session
+    ):
+        """A product_id-only USDC bot must not use its stale USD junction quote."""
+        user = await _create_user(db_session, email="legacy-converted@example.com")
+        account = await _create_account(db_session, user)
+        bot = await _create_bot(
+            db_session,
+            user,
+            account,
+            name="Legacy Converted USDC Bot",
+            product_ids=["BTC-USD"],
+        )
+        bot.product_id = "BTC-USDC"
+        bot.product_ids = []
+        await db_session.commit()
+
+        app = _build_app(db_session, user)
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            response = await client.get(
+                f"/api/bots/rebalancer?account_id={account.id}"
+            )
+
+        assert response.status_code == 200
+        data = response.json()
+        assert [group["base_currency"] for group in data] == ["USDC"]
+        assert data[0]["bots"][0]["quote_currency"] == "USDC"
+
+    @pytest.mark.asyncio
     async def test_get_rebalancer_state_unknown_account_returns_404(self, db_session):
         """GET with non-existent or unowned account returns 404."""
         user = await _create_user(db_session)
