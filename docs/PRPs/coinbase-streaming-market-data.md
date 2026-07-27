@@ -3364,11 +3364,12 @@ An exact join of this snapshot's 3,015 logical product/timeframe series against 
 found no missing mappings and only 1,893 unique physical series. The 1,122 shared USD/USDC physical series therefore
 remove 37.214% of aligned full-pass REST work, with at most two logical aliases per physical request.
 
-The pending rebalancer hotfix and alias-sharing branch also merge cleanly in an isolated worktree. Their combined tree
-passes 236 affected market-stream tests with warnings treated as errors, all six frontend rebalancer race tests, the
-TypeScript compiler, full Python lint, symbol-registry verification, architecture JSON parsing, and diff checks. The
-branches remain intentionally separate: ship the already-versioned rebalancer correction first, then rebase and
-version this backend release. No merge, tag, or deployment is authorized by this audit alone.
+The rebalancer hotfix and alias-sharing branch also merge cleanly in an isolated worktree. Their combined tree passes
+236 affected market-stream tests with warnings treated as errors, 28 focused frontend rebalancer/helper tests, the
+TypeScript compiler, full Python lint, symbol-registry verification, architecture JSON parsing, and diff checks.
+`v3.39.40` was merged and tagged first; the backend branch was then rebased and versioned independently as
+`v3.39.41` under explicit ship authorization. Its fresh production generation must still supply every unchecked
+operational gate below.
 
 This evidence demonstrates that the blocker is duplicated logical-alias REST history work under the safe ceiling, not
 subscription loss or inadequate Coinbase request pressure. Do not raise the 15-request/minute cap, run the reconnect
