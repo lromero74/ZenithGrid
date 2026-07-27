@@ -173,6 +173,7 @@ class CoinbaseStreamSupervisor(ProductUniverseCoordinatorMixin):
             return True
         self._product_plan = build_product_subscription_plan(await self.product_loader())
         self._pinned_product_transports = dict(self._product_plan.logical_to_transport)
+        self._configure_product_transports()
         products = self._product_plan.logical_products
         if not products:
             raise RuntimeError("Coinbase stream has no eligible public products")
@@ -509,105 +510,112 @@ class CoinbaseStreamSupervisor(ProductUniverseCoordinatorMixin):
         if not missing:
             return
         mappings = set(self._product_plan.logical_to_transport)
-        mappings.update((product_id, product_id) for product_id in missing)
+        mappings.update(
+            (product_id, self._pinned_product_transports.get(product_id, product_id))
+            for product_id in missing
+        )
         logical_to_transport = tuple(sorted(mappings))
         self._product_plan = ProductSubscriptionPlan(
             tuple(product_id for product_id, _transport in logical_to_transport),
             logical_to_transport,
         )
+        self._configure_product_transports()
 
     async def reconcile_subscriptions(
         self,
         *,
         eligible_products: tuple[str, ...] | None = None,
     ) -> bool:
+        async with self._reconcile_lock:
+            products = (
+                self._desired_eligible_products if self._product_universe else self._eligible_products
+            ) if eligible_products is None else eligible_products
+            return await self._reconcile_subscriptions_locked(products)
+
+    async def _reconcile_subscriptions_locked(self, products: tuple[str, ...]) -> bool:
         if self.requirement_loader is None:
             return False
-        if eligible_products is None:
-            products = self._desired_eligible_products if self._product_universe else self._eligible_products
-        else:
-            products = eligible_products
         if not products and not self._product_universe:
             return False
         self._ensure_product_plan(products)
-        async with self._reconcile_lock:
-            updated = await self.requirement_loader.load_subscription_index(products)
-            if updated.route_count > DEFAULT_MAX_SHADOW_ROUTES:
-                raise RuntimeError("Coinbase stream subscription routes exceed bounded capacity")
-            changed = updated.subscriptions != self.subscription_index.subscriptions
-            if changed:
-                required_products = {product_id for product_id, _timeframe in updated.requirements}
-                status_watch_products = self._disabled_products & set(self._product_universe)
-                transport_products = required_products | status_watch_products
-                planned_shards = assign_logical_products_to_shards(
-                    self._product_plan,
-                    transport_products,
-                    self._shard_products,
+        updated = await self.requirement_loader.load_subscription_index(products)
+        if updated.route_count > DEFAULT_MAX_SHADOW_ROUTES:
+            raise RuntimeError("Coinbase stream subscription routes exceed bounded capacity")
+        changed = updated.subscriptions != self.subscription_index.subscriptions
+        if changed:
+            required_products = {product_id for product_id, _timeframe in updated.requirements}
+            status_watch_products = self._disabled_products & set(self._product_universe)
+            transport_products = required_products | status_watch_products
+            planned_shards = assign_logical_products_to_shards(
+                self._product_plan,
+                transport_products,
+                self._shard_products,
+            )
+            longest_plan = max(
+                len(build_subscription_messages(
+                    self._product_plan.transport_products(shard),
+                    self.config.subscribe_chunk_size,
+                ))
+                for shard in planned_shards.values() if shard
+            ) if any(planned_shards.values()) else 1
+            subscription_seconds = (longest_plan - 1) * self.config.subscribe_delay_seconds
+            if subscription_seconds > 5:
+                raise RuntimeError("Coinbase stream subscription plan exceeds the five-second reconnect window")
+            requirements_changed = updated.requirements != self.subscription_index.requirements
+            if requirements_changed:
+                previous_products = {product_id for product_id, _timeframe in self._requirements}
+                requirements = await self.candle_pipeline.replace_requirements(updated.requirements)
+                series_changed = set(requirements) != set(self._requirements)
+                generation_started_at = datetime.now(timezone.utc) if series_changed else None
+                required_products = {product_id for product_id, _timeframe in requirements}
+                added_products = tuple(sorted(required_products - previous_products))
+                added_series = tuple(
+                    (product_id, timeframe, True)
+                    for product_id, timeframe in requirements
+                    if (product_id, timeframe) not in self._requirements
                 )
-                longest_plan = max(
-                    len(build_subscription_messages(
-                        self._product_plan.transport_products(shard),
-                        self.config.subscribe_chunk_size,
-                    ))
-                    for shard in planned_shards.values() if shard
-                ) if any(planned_shards.values()) else 1
-                subscription_seconds = (longest_plan - 1) * self.config.subscribe_delay_seconds
-                if subscription_seconds > 5:
-                    raise RuntimeError("Coinbase stream subscription plan exceeds the five-second reconnect window")
-                requirements_changed = updated.requirements != self.subscription_index.requirements
-                if requirements_changed:
-                    previous_products = {product_id for product_id, _timeframe in self._requirements}
-                    requirements = await self.candle_pipeline.replace_requirements(updated.requirements)
-                    series_changed = set(requirements) != set(self._requirements)
-                    generation_started_at = datetime.now(timezone.utc) if series_changed else None
-                    required_products = {product_id for product_id, _timeframe in requirements}
-                    added_products = tuple(sorted(required_products - previous_products))
-                    added_series = tuple(
-                        (product_id, timeframe, True)
-                        for product_id, timeframe in requirements
-                        if (product_id, timeframe) not in self._requirements
+                if self.parity_service is not None:
+                    if series_changed:
+                        self.parity_service.retain_series(
+                            requirements,
+                            evidence_started_at=generation_started_at,
+                        )
+                    else:
+                        self.parity_service.retain_series(requirements)
+                    if added_series:
+                        await self.candle_pipeline.apply_parity_quarantine(added_series)
+                if added_products:
+                    await self.candle_pipeline.begin_observation(
+                        added_products,
+                        observed_at=datetime.now(timezone.utc),
                     )
-                    if self.parity_service is not None:
-                        if series_changed:
-                            self.parity_service.retain_series(
-                                requirements,
-                                evidence_started_at=generation_started_at,
+                if series_changed:
+                    self._pending_reconnect_recoveries.clear()
+                    self._live_shard_generations.clear()
+                    if self.acceptance_tracker is not None:
+                        if requirements:
+                            self.acceptance_tracker.configure_series(
+                                requirements, started_at=generation_started_at,
+                                reset_reason="requirements_changed",
                             )
                         else:
-                            self.parity_service.retain_series(requirements)
-                        if added_series:
-                            await self.candle_pipeline.apply_parity_quarantine(added_series)
-                    if added_products:
-                        await self.candle_pipeline.begin_observation(
-                            added_products,
-                            observed_at=datetime.now(timezone.utc),
-                        )
-                    if series_changed:
-                        self._pending_reconnect_recoveries.clear()
-                        self._live_shard_generations.clear()
-                        if self.acceptance_tracker is not None:
-                            if requirements:
-                                self.acceptance_tracker.configure_series(
-                                    requirements, started_at=generation_started_at,
-                                    reset_reason="requirements_changed",
-                                )
-                            else:
-                                self.acceptance_tracker.clear_series()
-                    self._requirements = requirements
-                    self._repair_failures = {
-                        key: value for key, value in self._repair_failures.items() if key in requirements
-                    }
-                    self._repair_not_before = {
-                        key: value for key, value in self._repair_not_before.items() if key in requirements
-                    }
-                if self.route_ownership_controller is not None:
-                    await self.route_ownership_controller.replace_subscription_index(updated)
-                if self.shadow_evaluation_coordinator is not None:
-                    await self.shadow_evaluation_coordinator.replace_subscription_index(updated)
-                self.subscription_index = updated
-            self._eligible_products = products
-            await self._subscribe_missing_products()
-            return changed
+                            self.acceptance_tracker.clear_series()
+                self._requirements = requirements
+                self._repair_failures = {
+                    key: value for key, value in self._repair_failures.items() if key in requirements
+                }
+                self._repair_not_before = {
+                    key: value for key, value in self._repair_not_before.items() if key in requirements
+                }
+            if self.route_ownership_controller is not None:
+                await self.route_ownership_controller.replace_subscription_index(updated)
+            if self.shadow_evaluation_coordinator is not None:
+                await self.shadow_evaluation_coordinator.replace_subscription_index(updated)
+            self.subscription_index = updated
+        self._eligible_products = products
+        await self._subscribe_missing_products()
+        self._configure_product_transports()
+        return changed
 
     async def _reconcile_subscriptions(self) -> None:
         while True:
@@ -849,9 +857,10 @@ class CoinbaseStreamSupervisor(ProductUniverseCoordinatorMixin):
 
     async def _run_shard(self, shard_id: int, products: tuple[str, ...] | None = None, *, source_id: int = 0) -> None:
         source_key, channels = (shard_id, source_id), (None if source_id == 0 else ("market_trades",))
-        if products:
-            self._shard_products[shard_id].update(products)
-        self._ensure_product_plan(self._shard_products[shard_id])
+        async with self._reconcile_lock:
+            if products:
+                self._shard_products[shard_id].update(products)
+            self._ensure_product_plan(self._shard_products[shard_id])
         self.health.register_products(tuple(sorted(self._shard_products[shard_id])))
         reconnect_attempt = 0
         while True:

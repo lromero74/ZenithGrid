@@ -1962,6 +1962,7 @@
         "backfill",
         "backfill_many",
         "backfill_requirements",
+        "configure_product_transports",
         "repair_gap"
       ]
     },
@@ -2085,10 +2086,12 @@
         "_candle_key",
         "_ensure_series",
         "_load_reference",
+        "_load_reference_batch",
         "_mark_completed",
         "_record_result",
         "_requeue",
         "capacity_exhausted",
+        "configure_product_transports",
         "drain_quarantine_transitions",
         "enqueue_candles",
         "is_quarantined",
@@ -2149,6 +2152,7 @@
     "classes": {
       "ProductUniverseCoordinatorMixin": [
         "_apply_product_statuses",
+        "_configure_product_transports",
         "_reconcile_pending_product_statuses",
         "_reconcile_product_universe",
         "queue_product_statuses",
@@ -2437,6 +2441,7 @@
         "_publish_pending_recovery_exercise_completion",
         "_publish_recovery_exercise_result",
         "_reconcile_subscriptions",
+        "_reconcile_subscriptions_locked",
         "_record_candle_health",
         "_record_recovered_reconnects",
         "_recovery_exercise_rejection_reason",

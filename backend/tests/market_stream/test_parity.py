@@ -1,10 +1,11 @@
 import json
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from app.coinbase_api.public_market_data import PublicRateLimitError
 from app.market_stream.gap_repair import BoundedCandleBackfill
 from app.market_stream.models import ClosedCandle
 from app.market_stream.parity import CandleParityService, ParityStatus, compare_candles
@@ -55,6 +56,16 @@ def test_compare_candles_rejects_wrong_bucket_even_when_values_match():
     assert result.differing_fields == ("start",)
 
 
+def test_parity_configures_reference_backfill_product_transports():
+    backfill = MagicMock()
+    service = CandleParityService(reference_backfill=backfill)
+    mapping = {"BTC-USD": "BTC-USD", "BTC-USDC": "BTC-USD"}
+
+    service.configure_product_transports(mapping)
+
+    backfill.configure_product_transports.assert_called_once_with(mapping)
+
+
 @pytest.mark.asyncio
 async def test_default_reference_loader_fetches_the_exact_closed_rest_bucket():
     fetch = AsyncMock(return_value=[
@@ -82,6 +93,7 @@ async def test_default_reference_loader_fetches_the_exact_closed_rest_bucket():
             max_requests_per_run=1,
             request_owner="parity",
         ),
+        max_requests_per_minute=1,
         recovery_threshold=1,
     )
     service.enqueue_candles((_candle(60),))
@@ -90,6 +102,177 @@ async def test_default_reference_loader_fetches_the_exact_closed_rest_bucket():
 
     assert results[0].status is ParityStatus.MATCH
     fetch.assert_awaited_once_with("BTC-USD", 60, 120, "ONE_MINUTE")
+
+
+@pytest.mark.asyncio
+async def test_default_reference_loader_shares_one_physical_page_across_logical_aliases():
+    fetch = AsyncMock(return_value=[{
+        "start": "60",
+        "open": "100",
+        "high": "100",
+        "low": "100",
+        "close": "100",
+        "volume": "10",
+    }])
+    backfill = BoundedCandleBackfill(
+        fetch_candles=fetch,
+        max_concurrency=1,
+        max_requests_per_run=1,
+        request_owner="parity",
+    )
+    service = CandleParityService(
+        reference_backfill=backfill,
+        max_requests_per_minute=1,
+        recovery_threshold=1,
+    )
+    service.configure_product_transports({"BTC-USD": "BTC-USD", "BTC-USDC": "BTC-USD"})
+    service.enqueue_candles((
+        _candle(60, product_id="BTC-USD"),
+        _candle(60, product_id="BTC-USDC"),
+    ))
+
+    results = await service.run_ready(now=datetime.fromtimestamp(125, tz=timezone.utc))
+
+    assert {(result.product_id, result.status) for result in results} == {
+        ("BTC-USD", ParityStatus.MATCH),
+        ("BTC-USDC", ParityStatus.MATCH),
+    }
+    fetch.assert_awaited_once_with("BTC-USD", 60, 120, "ONE_MINUTE")
+    assert service.pending_count == 0
+    assert service.snapshot()["requests_this_minute"] == 1
+
+
+@pytest.mark.asyncio
+async def test_default_reference_loader_requeues_distinct_physical_page_deferred_by_batch_budget():
+    fetch = AsyncMock(return_value=[{
+        "start": "60",
+        "open": "100",
+        "high": "100",
+        "low": "100",
+        "close": "100",
+        "volume": "10",
+    }])
+    service = CandleParityService(
+        reference_backfill=BoundedCandleBackfill(
+            fetch_candles=fetch,
+            max_concurrency=1,
+            max_requests_per_run=1,
+            request_owner="parity",
+        ),
+        max_requests_per_minute=1,
+        recovery_threshold=1,
+    )
+    service.enqueue_candles((
+        _candle(60, product_id="BTC-USD"),
+        _candle(60, product_id="ETH-USD"),
+    ))
+
+    first = await service.run_ready(now=datetime.fromtimestamp(125, tz=timezone.utc))
+    assert service.snapshot()["requests_this_minute"] == 1
+    second = await service.run_ready(now=datetime.fromtimestamp(185, tz=timezone.utc))
+
+    assert len(first) == 1
+    assert len(second) == 1
+    assert {first[0].product_id, second[0].product_id} == {"BTC-USD", "ETH-USD"}
+    assert first[0].status is ParityStatus.MATCH
+    assert second[0].status is ParityStatus.MATCH
+    assert fetch.await_count == 2
+    assert service.pending_count == 0
+
+
+@pytest.mark.asyncio
+async def test_default_reference_loader_uses_alias_savings_for_unrelated_page_in_same_minute():
+    fetch = AsyncMock(return_value=[{
+        "start": "60",
+        "open": "100",
+        "high": "100",
+        "low": "100",
+        "close": "100",
+        "volume": "10",
+    }])
+    backfill = BoundedCandleBackfill(
+        fetch_candles=fetch,
+        max_concurrency=1,
+        max_requests_per_run=1,
+        request_owner="parity",
+    )
+    service = CandleParityService(
+        reference_backfill=backfill,
+        max_requests_per_minute=2,
+        recovery_threshold=1,
+    )
+    service.configure_product_transports({"BTC-USD": "BTC-USD", "BTC-USDC": "BTC-USD"})
+    service.enqueue_candles((
+        _candle(60, product_id="BTC-USD"),
+        _candle(60, product_id="BTC-USDC"),
+        _candle(60, product_id="ETH-USD"),
+    ))
+
+    results = await service.run_ready(now=datetime.fromtimestamp(125, tz=timezone.utc))
+
+    assert {result.product_id for result in results} == {"BTC-USD", "BTC-USDC", "ETH-USD"}
+    assert all(result.status is ParityStatus.MATCH for result in results)
+    assert fetch.await_count == 2
+    assert service.snapshot()["requests_this_minute"] == 2
+    assert service.pending_count == 0
+
+
+@pytest.mark.asyncio
+async def test_default_reference_loader_fans_shared_transport_failure_to_logical_aliases():
+    fetch = AsyncMock(side_effect=RuntimeError("REST unavailable"))
+    backfill = BoundedCandleBackfill(
+        fetch_candles=fetch,
+        max_concurrency=1,
+        max_requests_per_run=1,
+        request_owner="parity",
+    )
+    service = CandleParityService(reference_backfill=backfill)
+    service.configure_product_transports({"BTC-USD": "BTC-USD", "BTC-USDC": "BTC-USD"})
+    service.enqueue_candles((
+        _candle(60, product_id="BTC-USD"),
+        _candle(60, product_id="BTC-USDC"),
+    ))
+
+    results = await service.run_ready(now=datetime.fromtimestamp(125, tz=timezone.utc))
+
+    assert {(result.product_id, result.status, result.error) for result in results} == {
+        ("BTC-USD", ParityStatus.ERROR, "REST unavailable"),
+        ("BTC-USDC", ParityStatus.ERROR, "REST unavailable"),
+    }
+    assert fetch.await_count == 1
+    assert service.pending_count == 2
+
+
+@pytest.mark.asyncio
+async def test_default_reference_loader_charges_shared_alias_rate_limit_once():
+    permit = AsyncMock()
+    observe_rate_limit = MagicMock()
+    fetch = AsyncMock(side_effect=PublicRateLimitError("throttled"))
+    backfill = BoundedCandleBackfill(
+        fetch_candles=fetch,
+        max_concurrency=1,
+        max_requests_per_run=1,
+        request_permit=permit,
+        request_owner="parity",
+        rate_limit_observer=observe_rate_limit,
+    )
+    service = CandleParityService(reference_backfill=backfill, max_requests_per_minute=1)
+    service.configure_product_transports({"BTC-USD": "BTC-USD", "BTC-USDC": "BTC-USD"})
+    service.enqueue_candles((
+        _candle(60, product_id="BTC-USD"),
+        _candle(60, product_id="BTC-USDC"),
+    ))
+
+    results = await service.run_ready(now=datetime.fromtimestamp(125, tz=timezone.utc))
+
+    assert {(result.product_id, result.status) for result in results} == {
+        ("BTC-USD", ParityStatus.ERROR),
+        ("BTC-USDC", ParityStatus.ERROR),
+    }
+    permit.assert_awaited_once_with("parity")
+    observe_rate_limit.assert_called_once_with()
+    assert fetch.await_count == 1
+    assert service.snapshot()["requests_this_minute"] == 1
 
 
 @pytest.mark.asyncio
