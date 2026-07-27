@@ -884,6 +884,7 @@ async def test_telemetry_reports_bounded_global_usage_without_account_scope_deta
         comparison_observer=observer,
         bot_telemetry_store=bot_telemetry_store,
     )
+    coordinator.bot_telemetry.publish_retries = 3
     coordinator.bot_telemetry.publish_failures = 2
 
     telemetry = await coordinator.telemetry()
@@ -910,6 +911,7 @@ async def test_telemetry_reports_bounded_global_usage_without_account_scope_deta
     assert telemetry["commit_observer_failures"] == 0
     assert telemetry["stream_comparison_recorded"] == 3
     assert telemetry["stream_comparison_not_comparable"] == 2
+    assert telemetry["bot_telemetry_publish_retries"] == 3
     assert telemetry["bot_telemetry_publish_failures"] == 2
     assert telemetry["failures"] == 2
     assert "account_ids" not in telemetry

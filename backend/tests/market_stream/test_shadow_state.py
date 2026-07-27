@@ -385,6 +385,8 @@ async def real_redis():
         if process.poll() is None:
             process.terminate()
             process.wait(timeout=5)
+        if process.stdout is not None:
+            process.stdout.close()
         socket_path.unlink(missing_ok=True)
 
 
