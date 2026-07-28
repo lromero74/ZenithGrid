@@ -9,9 +9,12 @@ import { useState, useEffect } from 'react'
 import { FlaskConical, TrendingUp, Lock } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 import { useAccount } from '../../contexts/AccountContext'
+import { useAuth } from '../../contexts/AuthContext'
+import { isLiveAccountAccessRestricted } from './liveAccountAccess'
 
 export function PaperTradingToggle() {
   const { accounts, selectedAccount, selectAccount } = useAccount()
+  const { user } = useAuth()
   const [isPaperMode, setIsPaperMode] = useState(false)
   const [showTooltip, setShowTooltip] = useState(false)
   const navigate = useNavigate()
@@ -26,6 +29,7 @@ export function PaperTradingToggle() {
   const paperAccount = accounts.find((acc) => acc.is_paper_trading)
   const liveAccount = accounts.find((acc) => acc.type === 'cex' && !acc.is_paper_trading)
   const hasLiveAccount = !!liveAccount
+  const isLiveRestricted = isLiveAccountAccessRestricted(user)
 
   // If no live account exists, always treat as paper mode regardless of state
   const effectivePaperMode = !hasLiveAccount || isPaperMode
@@ -92,7 +96,9 @@ export function PaperTradingToggle() {
         aria-disabled={!hasLiveAccount && effectivePaperMode}
         title={
           !hasLiveAccount
-            ? 'Add a live account in Settings to enable live trading'
+            ? isLiveRestricted
+              ? 'Live exchange access is currently limited'
+              : 'Add a live account in Settings to enable live trading'
             : effectivePaperMode
               ? 'Switch to Live Trading'
               : 'Switch to Paper Trading'
@@ -114,13 +120,21 @@ export function PaperTradingToggle() {
       {/* Tooltip for no live account */}
       {showTooltip && (
         <div className="absolute top-full left-1/2 -translate-x-1/2 mt-2 z-50 w-56 px-3 py-2 bg-slate-800 border border-slate-600 rounded-lg shadow-lg">
-          <p className="text-xs text-slate-300 mb-1.5">Add a live exchange account to enable live trading.</p>
-          <button
-            onClick={() => { setShowTooltip(false); navigate('/settings') }}
-            className="text-xs font-medium text-blue-400 hover:text-blue-300 transition-colors"
-          >
-            Go to Settings &rarr;
-          </button>
+          {isLiveRestricted ? (
+            <p className="text-xs text-slate-300">
+              Live exchange access is currently limited. Paper trading remains available.
+            </p>
+          ) : (
+            <>
+              <p className="text-xs text-slate-300 mb-1.5">Add a live exchange account to enable live trading.</p>
+              <button
+                onClick={() => { setShowTooltip(false); navigate('/settings') }}
+                className="text-xs font-medium text-blue-400 hover:text-blue-300 transition-colors"
+              >
+                Go to Settings &rarr;
+              </button>
+            </>
+          )}
           <div className="absolute -top-1.5 left-1/2 -translate-x-1/2 w-3 h-3 bg-slate-800 border-l border-t border-slate-600 rotate-45" />
         </div>
       )}
