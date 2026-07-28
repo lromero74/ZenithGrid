@@ -349,6 +349,14 @@ class CandleStore:
             raise ValueError("candle store timestamps must be timezone-aware")
         return checked
 
+    def capacity(self, product_id: str, timeframe: str) -> int:
+        """Public bound on stored candles for a series (requirement/retention + margin)."""
+        if timeframe not in TIMEFRAME_MAP:
+            raise ValueError(f"unsupported candle timeframe: {timeframe}")
+        if not product_id:
+            raise ValueError("product_id is required")
+        return self._capacity((product_id, timeframe))
+
     def _trim(self, key: tuple[str, str]) -> None:
         capacity = self._capacity(key)
         history = self._history.get(key)
