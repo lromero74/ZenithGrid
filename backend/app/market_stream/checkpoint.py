@@ -1,8 +1,20 @@
-"""Compact Redis checkpoints for the latest closed candle in each public series."""
+"""Compact Redis checkpoints for closed candles in each public series.
+
+Two complementary persistence shapes share one encoding:
+
+- A single-candle checkpoint per series (the newest close) for close-boundary
+  continuity and builder dedup across restarts.
+- A bounded per-series history list so a restart can re-install the warmed
+  lookback history instead of re-fetching it through the shared REST budget.
+  History entries are appended on the same batched pipeline as checkpoints and
+  trimmed to the series' registered capacity; restore keeps only the longest
+  contiguous aligned suffix, so any hole fails closed into ordinary
+  restart-gap repair.
+"""
 
 import asyncio
 import json
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from decimal import Decimal
 from decimal import InvalidOperation
 from typing import Any
@@ -12,6 +24,7 @@ from app.utils.candle_utils import TIMEFRAME_MAP
 
 
 _CHECKPOINT_PREFIX = "zenith:market-stream:candle"
+_HISTORY_PREFIX = "zenith:market-stream:candle-history"
 _CHECKPOINT_BATCH_SIZE = 250
 
 
@@ -27,12 +40,84 @@ class CheckpointBatchError(RuntimeError):
         self.failed_count = failed_count
 
 
+def _encode_candle(candle: ClosedCandle) -> str:
+    interval = TIMEFRAME_MAP.get(candle.timeframe)
+    if interval is None:
+        raise ValueError("checkpoint timeframe is unsupported")
+    if candle.start < 0 or candle.start % interval != 0:
+        raise ValueError("checkpoint candle start is not timeframe-aligned")
+    payload = {
+        "v": 2,
+        "s": candle.start,
+        "o": str(candle.open),
+        "h": str(candle.high),
+        "l": str(candle.low),
+        "c": str(candle.close),
+        "q": str(candle.volume),
+        "n": candle.trade_count,
+        "x": candle._synthetic,
+        "xn": candle._synthetic_count,
+        "xt": candle._synthetic_total,
+    }
+    return json.dumps(payload, separators=(",", ":"))
+
+
+def _decode_candle(product_id: str, timeframe: str, raw: Any) -> ClosedCandle:
+    try:
+        payload = json.loads(raw)
+        version = payload.get("v") if isinstance(payload, dict) else None
+        if not isinstance(version, int) or isinstance(version, bool) or version not in (1, 2):
+            raise ValueError("unsupported checkpoint version")
+        start = payload["s"]
+        trade_count = payload["n"]
+        if not isinstance(start, int) or isinstance(start, bool):
+            raise ValueError("checkpoint start must be an integer")
+        if start < 0 or start % TIMEFRAME_MAP[timeframe] != 0:
+            raise ValueError("checkpoint start is not timeframe-aligned")
+        if not isinstance(trade_count, int) or isinstance(trade_count, bool):
+            raise ValueError("checkpoint trade count must be an integer")
+        for field in ("o", "h", "l", "c", "q"):
+            if not isinstance(payload[field], str):
+                raise ValueError("checkpoint Decimal fields must be strings")
+        synthetic = False
+        synthetic_count = 0
+        synthetic_total = 0
+        if version == 2:
+            synthetic = payload["x"]
+            synthetic_count = payload["xn"]
+            synthetic_total = payload["xt"]
+            if not isinstance(synthetic, bool):
+                raise ValueError("checkpoint synthetic flag must be boolean")
+            if any(
+                not isinstance(value, int) or isinstance(value, bool) or value < 0
+                for value in (synthetic_count, synthetic_total)
+            ):
+                raise ValueError("checkpoint synthetic counts must be non-negative integers")
+        return ClosedCandle(
+            product_id=product_id,
+            timeframe=timeframe,
+            start=start,
+            open=Decimal(payload["o"]),
+            high=Decimal(payload["h"]),
+            low=Decimal(payload["l"]),
+            close=Decimal(payload["c"]),
+            volume=Decimal(payload["q"]),
+            trade_count=trade_count,
+            _synthetic=synthetic,
+            _synthetic_count=synthetic_count,
+            _synthetic_total=synthetic_total,
+        )
+    except (InvalidOperation, KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
+        raise CheckpointError(f"invalid candle checkpoint for {product_id} {timeframe}: {exc}") from exc
+
+
 class CandleCheckpointStore:
     def __init__(self, redis: Any, *, ttl_seconds: int = 86_400) -> None:
         if ttl_seconds <= 0:
             raise ValueError("checkpoint ttl_seconds must be positive")
         self.redis = redis
         self.ttl_seconds = ttl_seconds
+        self._history_capacities: dict[tuple[str, str], int] = {}
 
     def checkpoint_key(self, product_id: str, timeframe: str) -> str:
         if not is_valid_product_id(product_id):
@@ -40,6 +125,26 @@ class CandleCheckpointStore:
         if timeframe not in TIMEFRAME_MAP:
             raise ValueError("checkpoint timeframe is unsupported")
         return f"{_CHECKPOINT_PREFIX}:{product_id}:{timeframe}"
+
+    def history_key(self, product_id: str, timeframe: str) -> str:
+        if not is_valid_product_id(product_id):
+            raise ValueError("checkpoint product_id is invalid")
+        if timeframe not in TIMEFRAME_MAP:
+            raise ValueError("checkpoint timeframe is unsupported")
+        return f"{_HISTORY_PREFIX}:{product_id}:{timeframe}"
+
+    def set_history_capacities(self, capacities: Mapping[tuple[str, str], int]) -> None:
+        validated: dict[tuple[str, str], int] = {}
+        for (product_id, timeframe), capacity in capacities.items():
+            if not is_valid_product_id(product_id) or timeframe not in TIMEFRAME_MAP:
+                raise ValueError("history capacity requires a valid product and supported timeframe")
+            if not isinstance(capacity, int) or isinstance(capacity, bool) or capacity <= 0:
+                raise ValueError("history capacity must be a positive integer")
+            validated[(product_id, timeframe)] = capacity
+        self._history_capacities = validated
+
+    def history_capacities(self) -> dict[tuple[str, str], int]:
+        return dict(self._history_capacities)
 
     async def save_checkpoint(self, candle: ClosedCandle) -> None:
         await self.save_checkpoints((candle,))
@@ -62,31 +167,26 @@ class CandleCheckpointStore:
             interval = TIMEFRAME_MAP.get(candle.timeframe)
             if interval is None:
                 raise ValueError("checkpoint timeframe is unsupported")
-            if candle.start < 0 or candle.start % interval != 0:
-                raise ValueError("checkpoint candle start is not timeframe-aligned")
-            payload = {
-                "v": 2,
-                "s": candle.start,
-                "o": str(candle.open),
-                "h": str(candle.high),
-                "l": str(candle.low),
-                "c": str(candle.close),
-                "q": str(candle.volume),
-                "n": candle.trade_count,
-                "x": candle._synthetic,
-                "xn": candle._synthetic_count,
-                "xt": candle._synthetic_total,
-            }
+            payload = _encode_candle(candle)
+            series = (candle.product_id, candle.timeframe)
             encoded.append((
                 self.checkpoint_key(candle.product_id, candle.timeframe),
-                json.dumps(payload, separators=(",", ":")),
+                payload,
                 max(self.ttl_seconds, interval * 2),
+                self._history_capacities.get(series),
+                self.history_key(candle.product_id, candle.timeframe)
+                if series in self._history_capacities
+                else None,
             ))
 
         for offset in range(0, len(encoded), _CHECKPOINT_BATCH_SIZE):
             pipeline = self.redis.pipeline(transaction=False)
-            for key, payload, ttl in encoded[offset:offset + _CHECKPOINT_BATCH_SIZE]:
+            for key, payload, ttl, capacity, history_key in encoded[offset:offset + _CHECKPOINT_BATCH_SIZE]:
                 pipeline.set(key, payload, ex=ttl)
+                if history_key is not None:
+                    pipeline.rpush(history_key, payload)
+                    pipeline.ltrim(history_key, -capacity, -1)
+                    pipeline.expire(history_key, ttl)
             try:
                 remaining = deadline - asyncio.get_running_loop().time() if deadline is not None else None
                 if remaining is not None and remaining <= 0:
@@ -107,49 +207,39 @@ class CandleCheckpointStore:
         raw = await self.redis.get(self.checkpoint_key(product_id, timeframe))
         if raw is None:
             return None
+        return _decode_candle(product_id, timeframe, raw)
+
+    async def load_history(
+        self,
+        product_id: str,
+        timeframe: str,
+        *,
+        capacity: int,
+    ) -> tuple[ClosedCandle, ...]:
+        """Load the persisted history list, fail-closed to the trustworthy part.
+
+        Any malformed entry discards the whole list. Duplicate starts keep the
+        last occurrence (a retried or replaced write is authoritative). Only the
+        longest contiguous timeframe-aligned suffix is returned, capped to the
+        newest ``capacity`` entries — holes upstream of the suffix fail closed
+        into ordinary restart-gap repair rather than being papered over.
+        """
+        if not isinstance(capacity, int) or isinstance(capacity, bool) or capacity <= 0:
+            raise ValueError("history capacity must be a positive integer")
+        entries = await self.redis.lrange(self.history_key(product_id, timeframe), 0, -1)
+        if not entries:
+            return ()
         try:
-            payload = json.loads(raw)
-            version = payload.get("v") if isinstance(payload, dict) else None
-            if not isinstance(version, int) or isinstance(version, bool) or version not in (1, 2):
-                raise ValueError("unsupported checkpoint version")
-            start = payload["s"]
-            trade_count = payload["n"]
-            if not isinstance(start, int) or isinstance(start, bool):
-                raise ValueError("checkpoint start must be an integer")
-            if start < 0 or start % TIMEFRAME_MAP[timeframe] != 0:
-                raise ValueError("checkpoint start is not timeframe-aligned")
-            if not isinstance(trade_count, int) or isinstance(trade_count, bool):
-                raise ValueError("checkpoint trade count must be an integer")
-            for field in ("o", "h", "l", "c", "q"):
-                if not isinstance(payload[field], str):
-                    raise ValueError("checkpoint Decimal fields must be strings")
-            synthetic = False
-            synthetic_count = 0
-            synthetic_total = 0
-            if version == 2:
-                synthetic = payload["x"]
-                synthetic_count = payload["xn"]
-                synthetic_total = payload["xt"]
-                if not isinstance(synthetic, bool):
-                    raise ValueError("checkpoint synthetic flag must be boolean")
-                if any(
-                    not isinstance(value, int) or isinstance(value, bool) or value < 0
-                    for value in (synthetic_count, synthetic_total)
-                ):
-                    raise ValueError("checkpoint synthetic counts must be non-negative integers")
-            return ClosedCandle(
-                product_id=product_id,
-                timeframe=timeframe,
-                start=start,
-                open=Decimal(payload["o"]),
-                high=Decimal(payload["h"]),
-                low=Decimal(payload["l"]),
-                close=Decimal(payload["c"]),
-                volume=Decimal(payload["q"]),
-                trade_count=trade_count,
-                _synthetic=synthetic,
-                _synthetic_count=synthetic_count,
-                _synthetic_total=synthetic_total,
-            )
-        except (InvalidOperation, KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
-            raise CheckpointError(f"invalid candle checkpoint for {product_id} {timeframe}: {exc}") from exc
+            decoded = [_decode_candle(product_id, timeframe, raw) for raw in entries]
+        except CheckpointError:
+            return ()
+        by_start: dict[int, ClosedCandle] = {}
+        for candle in decoded:
+            by_start[candle.start] = candle
+        ordered = [by_start[start] for start in sorted(by_start)]
+        interval = TIMEFRAME_MAP[timeframe]
+        suffix_start = 0
+        for index in range(1, len(ordered)):
+            if ordered[index].start - ordered[index - 1].start != interval:
+                suffix_start = index
+        return tuple(ordered[suffix_start:][-capacity:])
