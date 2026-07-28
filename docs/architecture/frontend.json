@@ -281,11 +281,11 @@
       },
       {
         "file": "pages/news/components/ArticlePreviewModal.tsx",
-        "purpose": "Full-screen modal for article preview with reader mode and TTS"
+        "purpose": "Full-screen modal for article preview with reader mode and TTS. v3.39.48: when the article's content_scrape_allowed is false, the Reader Mode toggle is hidden entirely (the backend refuses extraction anyway) and an amber publisher-policy notice explains that the source's terms don't permit article extraction, showing the publisher's summary and link instead."
       },
       {
         "file": "pages/news/components/ArticleSection.tsx",
-        "purpose": "Articles tab: Read All controls, category/source filters, article grid, pagination"
+        "purpose": "Articles tab: Read All controls, category/source filters, article grid, pagination. v3.39.48: the Summary-only badge (shown for articles whose source disallows scraping) has a tooltip explaining why reader mode/full content isn't available."
       },
       {
         "file": "pages/news/components/NewsFilterBar.tsx",
