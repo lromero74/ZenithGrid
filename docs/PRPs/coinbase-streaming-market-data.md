@@ -321,6 +321,7 @@ when work is partial or a decision changes.
   - [x] Attribute late-after-close rejection to published/source-timely, published/source-late, or deadline-late cause
   - [x] Keep delayed pre-start source replay in fail-closed restart recovery without exempting live/new-product gaps
   - [x] Prioritize live gap repair ahead of restart recovery and warming within the unchanged REST ceiling
+  - [x] Persist bounded per-series candle history checkpoints and restore them across restart
 - [ ] Phase 3 - Bounded REST parity service
   - [x] Sampling budget and publication-lag handling
   - [x] OHLCV tolerances, divergence quarantine, rolling metrics
@@ -1162,6 +1163,25 @@ Lightsail budgets, rerun with `--resource-budget-reviewed`. The command exits no
 all automated gates and that explicit review pass. The first `v3.35.0` production window
 was invalidated by the shadow findings recorded above and must not be credited toward the
 evidence gate.
+
+**History-checkpoint correction (2026-07-28):** the v3.39.47 production window showed
+warm-up regressing (2,359 → 2,416 WARMING series between hours 3 and 5.4) because the
+single-candle Redis checkpoint preserves only close-boundary continuity: every restart
+discarded each series' warmed lookback history and re-fetched it through the shared
+20-request/minute REST budget, competing with gap proofs — a 30+ hour warm-up per deploy
+for the alias-heavy cohort. The correction adds a bounded per-series history list
+(`zenith:market-stream:candle-history:<product>:<timeframe>`) appended on the existing
+batched non-transactional checkpoint pipeline (RPUSH + LTRIM to the store capacity +
+refreshed expiry) and re-installed at startup restore. Restore is fail-closed: any
+malformed entry discards the whole list, duplicate starts keep the last write, and only
+the longest contiguous timeframe-aligned suffix is installed, capped to the series
+capacity — holes degrade into ordinary restart-gap repair rather than being papered
+over. The single-candle checkpoint remains authoritative at its own start and the
+restart-quarantine, source-close-watermark fencing, and repair-proof machinery are
+unchanged; restored history only moves the series' tail earlier. REST ceilings,
+concurrency, and request counts are unchanged. The first deploy carrying this change
+still re-warms cold (no lists exist yet); lists fill from live closes thereafter, so
+subsequent restarts restore warmed history and re-prove only the downtime gap.
 
 ### Phase 0 - Contracts, fixtures, and feature flags
 

@@ -1687,6 +1687,7 @@
         "_validate_repair_window",
         "_validated_time",
         "append",
+        "capacity",
         "get_gap_bucket_start",
         "get_gap_bucket_starts",
         "get_gap_bucket_window",
@@ -1708,15 +1709,22 @@
       "CandleCheckpointStore": [
         "__init__",
         "checkpoint_key",
+        "history_capacities",
+        "history_key",
         "load_checkpoint",
+        "load_history",
         "save_checkpoint",
-        "save_checkpoints"
+        "save_checkpoints",
+        "set_history_capacities"
       ],
       "CheckpointBatchError": [
         "__init__"
       ]
     },
-    "functions": []
+    "functions": [
+      "_decode_candle",
+      "_encode_candle"
+    ]
   },
   "backend/app/market_stream/close_capture.py": {
     "classes": {
@@ -2118,6 +2126,7 @@
         "_expire_quarantined_buckets",
         "_flush_checkpoint_queue",
         "_load_checkpoint",
+        "_load_history",
         "_queue_checkpoints",
         "_record_restart_gap_bucket",
         "_rollup_ready_candles",
