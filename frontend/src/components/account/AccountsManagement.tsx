@@ -35,6 +35,7 @@ import { PropGuardStatus } from '../shared/PropGuardStatus'
 import { AccountSharingPanel } from '../sharing/AccountSharingPanel'
 import { ResetTradeHistoryModal } from './ResetTradeHistoryModal'
 import { getApiErrorMessage } from '../../utils/apiError'
+import { isLiveAccountAccessRestricted } from './liveAccountAccess'
 
 interface AccountsManagementProps {
   onAddAccount: () => void
@@ -51,11 +52,7 @@ export function AccountsManagement({ onAddAccount }: AccountsManagementProps) {
   } = useAccount()
   const canWriteAccounts = usePermission('accounts', 'write')
   const { user } = useAuth()
-  const isLiveRestricted = (() => {
-    if (!user || user.is_superuser) return false
-    const groups = new Set((user.groups || []).map(g => g.name))
-    return !groups.has('System Owners') && !groups.has('Administrators') && !groups.has('Traders')
-  })()
+  const isLiveRestricted = isLiveAccountAccessRestricted(user)
 
   const confirm = useConfirm()
   const { addToast } = useNotifications()
@@ -323,16 +320,8 @@ export function AccountsManagement({ onAddAccount }: AccountsManagementProps) {
                 you can explore all features with simulated funds.
               </p>
               <p className="text-slate-400 text-sm leading-relaxed">
-                Want to trade live? Deploy your own instance from the{' '}
-                <a
-                  href="https://github.com/lromero74/ZenithGrid"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="text-blue-400 hover:text-blue-300 underline"
-                >ZenithGrid repository</a>, or try commercial platforms like{' '}
-                <a href="https://3commas.io" target="_blank" rel="noopener noreferrer" className="text-blue-400 hover:text-blue-300 underline">3Commas</a>{' '}
-                or{' '}
-                <a href="https://www.cryptohopper.com" target="_blank" rel="noopener noreferrer" className="text-blue-400 hover:text-blue-300 underline">Cryptohopper</a>.
+                Live exchange access is limited while we evaluate future availability.
+                Paper trading remains available for strategy setup and evaluation.
               </p>
             </div>
           </div>

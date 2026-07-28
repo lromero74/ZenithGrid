@@ -5,6 +5,11 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.39.48] - 2026-07-27
+
+### Changed
+- **The application no longer markets Zenith Grid as an open-source project or directs users to its source repository.** Login, authenticated, About, and maintenance surfaces now use product-owned wording. Settings and the header paper-trading control share one live-account eligibility policy, so restricted users see consistent availability guidance while paper trading remains available. Existing legal license notices remain unchanged.
+
 ## [v3.39.47] - 2026-07-27
 
 ### Fixed
