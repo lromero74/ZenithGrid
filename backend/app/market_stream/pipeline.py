@@ -153,6 +153,11 @@ class StreamCandlePipeline:
             raise ValueError("stream candle series capacity exceeded")
         previous_products = set(self._required_timeframes)
         self.store.replace_configuration(health_requirements, retention)
+        if isinstance(self.checkpoints, CandleCheckpointStore):
+            self.checkpoints.set_history_capacities({
+                key: self.store.capacity(*key)
+                for key in set(health_requirements) | set(retention)
+            })
         self._required_timeframes = {}
         for product_id, timeframe in health_requirements:
             self._required_timeframes.setdefault(product_id, set()).add(timeframe)
@@ -438,19 +443,65 @@ class StreamCandlePipeline:
             self._load_checkpoint(product_id, timeframe)
             for product_id, timeframe in checkpoint_keys
         ))
+        histories = await asyncio.gather(*(
+            self._load_history(product_id, timeframe)
+            for product_id, timeframe in checkpoint_keys
+        ))
         restored = 0
-        for candle in checkpoints:
-            if candle is None:
+        for (product_id, timeframe), candle, history in zip(checkpoint_keys, checkpoints, histories):
+            newest = candle if candle is not None else (history[-1] if history else None)
+            if newest is None:
                 continue
-            recorded_at = datetime.fromtimestamp(
-                candle.start + TIMEFRAME_MAP[candle.timeframe],
-                tz=timezone.utc,
-            )
-            self.store.append(candle, recorded_at=recorded_at)
-            if candle.timeframe == "ONE_MINUTE":
-                self.builder.restore_closed(candle)
+            try:
+                for stored in history:
+                    # The single checkpoint stays authoritative at its own start;
+                    # persisted history only fills the earlier lookback.
+                    if candle is not None and stored.start >= candle.start:
+                        continue
+                    self.store.append(
+                        stored,
+                        recorded_at=datetime.fromtimestamp(
+                            stored.start + TIMEFRAME_MAP[timeframe],
+                            tz=timezone.utc,
+                        ),
+                    )
+                if candle is not None:
+                    self.store.append(
+                        candle,
+                        recorded_at=datetime.fromtimestamp(
+                            candle.start + TIMEFRAME_MAP[timeframe],
+                            tz=timezone.utc,
+                        ),
+                    )
+            except Exception as exc:
+                self.restore_failures += 1
+                logger.warning(
+                    "Streaming candle history restore failed for %s %s: %s",
+                    product_id, timeframe, exc,
+                )
+                continue
+            if timeframe == "ONE_MINUTE":
+                self.builder.restore_closed(newest)
             restored += 1
         return restored
+
+    async def _load_history(self, product_id: str, timeframe: str) -> tuple[ClosedCandle, ...]:
+        capacity = self.store.capacity(product_id, timeframe)
+        try:
+            async with self._restore_semaphore:
+                loaded = await asyncio.wait_for(
+                    self.checkpoints.load_history(product_id, timeframe, capacity=capacity),
+                    timeout=self.checkpoint_timeout_seconds,
+                )
+        except Exception as exc:
+            self.restore_failures += 1
+            logger.warning("Streaming candle history restore failed for %s: %s", product_id, exc)
+            return ()
+        if not isinstance(loaded, (tuple, list)) or not all(
+            isinstance(candle, ClosedCandle) for candle in loaded
+        ):
+            return ()
+        return tuple(loaded)
 
     async def _load_checkpoint(self, product_id: str, timeframe: str) -> ClosedCandle | None:
         try:
