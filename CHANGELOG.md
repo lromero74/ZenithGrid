@@ -5,6 +5,14 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.39.48] - 2026-07-28
+
+### Fixed
+- **Restarts no longer discard hours of streamed candle history.** Each streaming series now persists a bounded rolling history of its closed candles alongside the existing latest-candle checkpoint, and startup restores that history before repair begins. Previously every deploy re-fetched the entire warmed lookback through the capped Coinbase request budget — a 30+ hour warm-up on the full production cohort during which streaming acceptance evidence could not accumulate. Restored history is fail-closed: any malformed or missing stretch falls back to the normal restart-gap REST verification, and request ceilings are unchanged. The first restart after this release still warms cold while the new history stores fill; later restarts resume warm.
+
+### Changed
+- **Summary-only news sources now explain themselves.** Articles from publishers that disallow full-text extraction (ABC News, BBC, Business Insider, CBS, CNBC, NBC, NPR, PBS and similar) no longer offer Reader Mode; the article view shows a clear notice that only the publisher's summary is available, with a link to read the full story on the source website. The "Summary only" badge in the article list also gained an explanatory tooltip.
+
 ## [v3.39.47] - 2026-07-27
 
 ### Fixed
