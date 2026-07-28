@@ -33,6 +33,9 @@ export function ArticlePreviewModal({
   tts,
   onClose,
 }: ArticlePreviewModalProps) {
+  // Publishers whose robots.txt forbids scraping are RSS-summary-only; never
+  // offer Reader Mode for them (the backend refuses extraction anyway).
+  const scrapeAllowed = previewArticle.content_scrape_allowed !== false
   return (
     <div
       className="fixed inset-0 bg-black/80 flex items-center justify-center z-50 p-4"
@@ -62,6 +65,7 @@ export function ArticlePreviewModal({
           </div>
           <div className="flex items-center space-x-2">
             {/* Reader Mode Toggle */}
+            {scrapeAllowed && (
             <button
               onClick={() => setReaderModeEnabled(!readerModeEnabled)}
               className={`flex items-center space-x-2 px-3 py-1.5 rounded-lg text-sm transition-colors ${
@@ -74,6 +78,7 @@ export function ArticlePreviewModal({
               <BookOpen className="w-4 h-4" />
               <span className="hidden sm:inline">Reader Mode</span>
             </button>
+            )}
             <button
               onClick={onClose}
               className="w-8 h-8 bg-slate-700 hover:bg-slate-600 rounded-full flex items-center justify-center transition-colors"
@@ -115,7 +120,7 @@ export function ArticlePreviewModal({
             )}
 
             {/* Reader Mode Content */}
-            {readerModeEnabled ? (
+            {readerModeEnabled && scrapeAllowed ? (
               <>
                 {/* Loading state */}
                 {articleContentLoading && (
@@ -165,22 +170,41 @@ export function ArticlePreviewModal({
                 {/* No summary message */}
                 {!previewArticle.summary && (
                   <p className="text-slate-500 italic">
-                    No summary available. Enable Reader Mode or click below to read the full article.
+                    {scrapeAllowed
+                      ? 'No summary available. Enable Reader Mode or click below to read the full article.'
+                      : 'No summary available. Click below to read the article on the source website.'}
                   </p>
                 )}
 
-                {/* Hint to enable reader mode */}
-                <div className="bg-slate-700/50 rounded-lg p-4 mt-4">
-                  <div className="flex items-start space-x-3">
-                    <BookOpen className="w-5 h-5 text-blue-400 flex-shrink-0 mt-0.5" />
-                    <div>
-                      <p className="text-slate-300 font-medium">Want to read the full article here?</p>
-                      <p className="text-sm text-slate-400 mt-1">
-                        Enable <span className="text-blue-400">Reader Mode</span> above to extract and display the full article content in a clean, readable format.
-                      </p>
+                {/* Hint to enable reader mode, or publisher-policy notice */}
+                {scrapeAllowed ? (
+                  <div className="bg-slate-700/50 rounded-lg p-4 mt-4">
+                    <div className="flex items-start space-x-3">
+                      <BookOpen className="w-5 h-5 text-blue-400 flex-shrink-0 mt-0.5" />
+                      <div>
+                        <p className="text-slate-300 font-medium">Want to read the full article here?</p>
+                        <p className="text-sm text-slate-400 mt-1">
+                          Enable <span className="text-blue-400">Reader Mode</span> above to extract and display the full article content in a clean, readable format.
+                        </p>
+                      </div>
                     </div>
                   </div>
-                </div>
+                ) : (
+                  <div className="bg-amber-900/20 border border-amber-700/40 rounded-lg p-4 mt-4">
+                    <div className="flex items-start space-x-3">
+                      <AlertCircle className="w-5 h-5 text-amber-400 flex-shrink-0 mt-0.5" />
+                      <div>
+                        <p className="text-amber-300 font-medium">Summary only</p>
+                        <p className="text-sm text-slate-400 mt-1">
+                          Full text isn't available here — {previewArticle.source_name} doesn't
+                          permit article extraction, so we show the publisher's summary and link
+                          you to the original. Use <span className="text-amber-300">Read on Website</span> below
+                          for the complete article.
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+                )}
               </>
             )}
           </div>
