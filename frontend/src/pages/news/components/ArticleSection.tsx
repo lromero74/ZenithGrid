@@ -382,7 +382,10 @@ export function ArticleSection({
                     {item.source_name}
                   </span>
                   {!item.content_scrape_allowed && (
-                    <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-amber-900/50 text-amber-400 border border-amber-700/50">
+                    <span
+                      title="This publisher doesn't permit article extraction — only the RSS summary is shown. Open the article to read it on the source website."
+                      className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-amber-900/50 text-amber-400 border border-amber-700/50"
+                    >
                       Summary only
                     </span>
                   )}
