@@ -906,8 +906,17 @@ async def test_health_loop_contains_execution_telemetry_failure_and_still_publis
 
 @pytest.mark.asyncio
 async def test_acceptance_window_reset_resets_parity_evidence_generation():
+    # A genuine window reset (e.g. a continuity gap) changes window_started_at
+    # across the observe() call; that's the signal _publish_health uses to
+    # decide the parity evidence generation must also reset.
     acceptance = MagicMock()
-    acceptance.observe.return_value = False
+    acceptance.window_started_at = datetime(2026, 7, 17, 12, 0, tzinfo=timezone.utc)
+
+    def _observe_and_reset_generation(**_kwargs):
+        acceptance.window_started_at = datetime(2026, 7, 17, 13, 0, tzinfo=timezone.utc)
+        return False
+
+    acceptance.observe.side_effect = _observe_and_reset_generation
     acceptance.publish = AsyncMock()
     parity = MagicMock()
     pipeline = MagicMock()
@@ -1114,7 +1123,10 @@ async def test_reconciliation_adds_and_removes_products_without_coinbase_reload(
         call(initial.requirements),
     ])
     pipeline.begin_observation.assert_awaited_once_with(("ETH-USD",), observed_at=ANY)
-    assert acceptance.configure_series.call_count == 2
+    # Requirement changes retain accumulated evidence for surviving series
+    # rather than resetting the whole window.
+    acceptance.configure_series.assert_not_called()
+    assert acceptance.retain_series.call_count == 2
     product_loader.assert_not_awaited()
 
 
@@ -1303,7 +1315,7 @@ async def test_reconciliation_updates_lookback_without_resetting_same_series_evi
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("updated_lookback, expect_warming", [(2, False), (3, True)])
-async def test_lookback_reconciliation_resets_shared_evidence_only_when_real_history_warms(
+async def test_lookback_reconciliation_retains_shared_evidence_and_pauses_only_when_real_history_warms(
     updated_lookback,
     expect_warming,
 ):
@@ -1375,12 +1387,17 @@ async def test_lookback_reconciliation_resets_shared_evidence_only_when_real_his
             await supervisor._publish_health()
 
     snapshot = acceptance.snapshot(now=checked_at)
-    expected_generation = checked_at if expect_warming else evidence_started_at
-    assert acceptance.window_started_at == expected_generation
-    assert parity.snapshot(now=checked_at)["evidence_started_at"] == expected_generation.isoformat()
+    # A lookback change never resets the shared evidence window anymore; a
+    # real warming transition only pauses accrual (never resumed here, since
+    # the loop raises before a follow-up ready observation). Since the window
+    # generation never changes in either branch, pending reconnect-recovery
+    # bookkeeping must survive regardless of whether real history warmed.
+    assert acceptance.window_started_at == evidence_started_at
+    assert parity.snapshot(now=checked_at)["evidence_started_at"] == evidence_started_at.isoformat()
     assert snapshot["gates"]["history_ready_100"] is not expect_warming
-    assert bool(supervisor._pending_reconnect_recoveries) is not expect_warming
-    assert bool(supervisor._live_shard_generations) is not expect_warming
+    assert snapshot["evidence_accruing"] is not expect_warming
+    assert supervisor._pending_reconnect_recoveries == {0}
+    assert supervisor._live_shard_generations == {0: evidence_started_at}
 
 
 @pytest.mark.asyncio
@@ -1412,15 +1429,23 @@ async def test_health_loop_preserves_restart_recovery_challenge_through_warming(
         sleep=AsyncMock(side_effect=asyncio.CancelledError),
     )
 
+    restored_generation = acceptance.window_started_at
     for checked_at in (started_at + timedelta(seconds=16), started_at + timedelta(seconds=21)):
         with patch("app.market_stream.supervisor.datetime") as supervisor_datetime:
             supervisor_datetime.now.return_value = checked_at
             with pytest.raises(asyncio.CancelledError):
                 await supervisor._publish_health()
 
+    # A real warming transition no longer resets the shared window/parity
+    # generation: it only pauses evidence accrual while the restart challenge
+    # remains blocked.
     warming = acceptance.snapshot(now=started_at + timedelta(seconds=21))
-    assert warming["window_started_at"] == (started_at + timedelta(seconds=16)).isoformat()
+    assert warming["window_started_at"] == restored_generation.isoformat()
     assert warming["restart_recovery_pending"] is True
+    assert warming["evidence_accruing"] is False
+    assert parity.snapshot(now=started_at + timedelta(seconds=21))["evidence_started_at"] == (
+        restored_generation.isoformat()
+    )
 
     pipeline.get_acceptance_state.return_value = (set(), set(), ({}, False))
     ready_at = started_at + timedelta(seconds=25)
@@ -1430,10 +1455,11 @@ async def test_health_loop_preserves_restart_recovery_challenge_through_warming(
             await supervisor._publish_health()
 
     ready = acceptance.snapshot(now=ready_at)
-    assert ready["window_started_at"] == ready_at.isoformat()
+    assert ready["window_started_at"] == restored_generation.isoformat()
     assert ready["restart_recovery_pending"] is True
     assert ready["restart_capture_next_bucket"] is True
-    assert parity.snapshot(now=ready_at)["evidence_started_at"] == ready_at.isoformat()
+    assert ready["evidence_accruing"] is True
+    assert parity.snapshot(now=ready_at)["evidence_started_at"] == restored_generation.isoformat()
 
 
 @pytest.mark.asyncio
@@ -1497,7 +1523,7 @@ async def test_reconciliation_retries_activation_before_committing_subscription_
     pipeline = AsyncMock()
     pipeline.replace_requirements.return_value = expanded.requirements
     acceptance = MagicMock()
-    acceptance.configure_series.side_effect = [RuntimeError("telemetry unavailable"), None]
+    acceptance.retain_series.side_effect = [RuntimeError("telemetry unavailable"), None]
     supervisor = CoinbaseStreamSupervisor(
         StreamMarketDataConfig(enabled=True),
         redis=AsyncMock(),
@@ -1521,10 +1547,11 @@ async def test_reconciliation_retries_activation_before_committing_subscription_
     assert supervisor._requirements == expanded.requirements
     assert pipeline.replace_requirements.await_count == 2
     assert pipeline.begin_observation.await_count == 2
-    assert acceptance.configure_series.call_count == 2
+    acceptance.configure_series.assert_not_called()
+    assert acceptance.retain_series.call_count == 2
     assert all(
-        item.kwargs["reset_reason"] == "requirements_changed"
-        for item in acceptance.configure_series.call_args_list
+        item.kwargs["observed_at"] is not None
+        for item in acceptance.retain_series.call_args_list
     )
 
 

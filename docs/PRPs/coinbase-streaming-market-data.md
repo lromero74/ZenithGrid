@@ -322,6 +322,7 @@ when work is partial or a decision changes.
   - [x] Keep delayed pre-start source replay in fail-closed restart recovery without exempting live/new-product gaps
   - [x] Prioritize live gap repair ahead of restart recovery and warming within the unchanged REST ceiling
   - [x] Persist bounded per-series candle history checkpoints and restore them across restart
+  - [x] Retain per-series acceptance/parity evidence across requirement cohort changes instead of resetting the window
 - [ ] Phase 3 - Bounded REST parity service
   - [x] Sampling budget and publication-lag handling
   - [x] OHLCV tolerances, divergence quarantine, rolling metrics
@@ -1182,6 +1183,36 @@ unchanged; restored history only moves the series' tail earlier. REST ceilings,
 concurrency, and request counts are unchanged. The first deploy carrying this change
 still re-warms cold (no lists exist yet); lists fill from live closes thereafter, so
 subsequent restarts restore warmed history and re-prove only the downtime gap.
+
+**Evidence-cohort correction (2026-07-28):** the v3.39.48 production window still could not
+complete: the requirement cohort (positions opening/closing, category/delist/status changes)
+shifted every few minutes under real trading, and the v4 tracker reset ALL quantitative
+evidence — window age, sample counts, on-time/availability tallies, the repair-SLA latch, the
+shared parity/decision evidence generation — on every single change. 18 resets landed in three
+hours; the acceptance window was structurally uncompletable under any realistic trading
+activity, independent of warm-up speed. `StreamAcceptanceTracker` moves to schema v5:
+`retain_series()` adopts a changed cohort in place — surviving series keep every accumulated
+sample and proof, departed series' gap/breach/warming state is pruned, added one-minute
+products seed at the next full bucket so they cannot contribute false missing closes — and the
+window/parity/decision evidence generation is untouched. A real warming or restart-challenge
+transition now *pauses* evidence accrual (`evidence_accrued_seconds`/`evidence_accruing`
+replace the raw wall-clock `evidence_window` gate) instead of resetting the window; the
+pre-first-observation span is discarded as unproven, not credited. The repair-SLA breach latch
+(`no_gap_over_repair_sla`) is scoped to current cohort membership via a tracked breached-series
+set, so a departed series cannot hold the gate down forever. `CoinbaseStreamSupervisor` now
+calls `retain_series()` on requirement-index reconciliation and detects a *genuine* discontinuity
+in `_publish_health` by comparing `window_started_at` before/after `observe()`, rather than
+inferring one from any warming blip — only an actual window-generation change still resets the
+shared parity evidence generation and clears pending reconnect-recovery bookkeeping. Restart
+restore (`restore_snapshot`) tolerates cohort drift the same way: an overlapping snapshot
+retains its surviving series' proofs; only a fully disjoint cohort is incompatible and starts
+clean. This does not change transport, repair, or execution-ownership behavior — REST ceilings,
+concurrency, decision idempotency, and the fail-closed entry gates are unchanged. Acceptance
+evidence must restart under this schema (v4 snapshots are incompatible and start clean); the
+window should now survive ordinary requirement churn and only reset on a genuine transport
+discontinuity. `assess_acceptance` and its private gate-assessment helpers moved to the new
+`app/market_stream/acceptance_gate.py` module (import site only — logic unchanged) to keep
+`acceptance.py` under the repo's file-size ratchet after the schema-v5 additions.
 
 ### Phase 0 - Contracts, fixtures, and feature flags
 
