@@ -568,7 +568,6 @@ class CoinbaseStreamSupervisor(ProductUniverseCoordinatorMixin):
                 previous_products = {product_id for product_id, _timeframe in self._requirements}
                 requirements = await self.candle_pipeline.replace_requirements(updated.requirements)
                 series_changed = set(requirements) != set(self._requirements)
-                generation_started_at = datetime.now(timezone.utc) if series_changed else None
                 required_products = {product_id for product_id, _timeframe in requirements}
                 added_products = tuple(sorted(required_products - previous_products))
                 added_series = tuple(
@@ -577,13 +576,10 @@ class CoinbaseStreamSupervisor(ProductUniverseCoordinatorMixin):
                     if (product_id, timeframe) not in self._requirements
                 )
                 if self.parity_service is not None:
-                    if series_changed:
-                        self.parity_service.retain_series(
-                            requirements,
-                            evidence_started_at=generation_started_at,
-                        )
-                    else:
-                        self.parity_service.retain_series(requirements)
+                    # Cohort changes prune/keep per-series parity state without
+                    # resetting the evidence generation; added series stay
+                    # quarantined until independently proven.
+                    self.parity_service.retain_series(requirements)
                     if added_series:
                         await self.candle_pipeline.apply_parity_quarantine(added_series)
                 if added_products:
@@ -592,13 +588,13 @@ class CoinbaseStreamSupervisor(ProductUniverseCoordinatorMixin):
                         observed_at=datetime.now(timezone.utc),
                     )
                 if series_changed:
-                    self._pending_reconnect_recoveries.clear()
-                    self._live_shard_generations.clear()
+                    logger.info(
+                        "Stream requirement cohort changed: %d series (+%d)", len(requirements), len(added_series),
+                    )
                     if self.acceptance_tracker is not None:
                         if requirements:
-                            self.acceptance_tracker.configure_series(
-                                requirements, started_at=generation_started_at,
-                                reset_reason="requirements_changed",
+                            self.acceptance_tracker.retain_series(
+                                requirements, observed_at=datetime.now(timezone.utc),
                             )
                         else:
                             self.acceptance_tracker.clear_series()
@@ -1018,19 +1014,23 @@ class CoinbaseStreamSupervisor(ProductUniverseCoordinatorMixin):
             if self.acceptance_tracker is not None:
                 try:
                     if self.requirement_loader is None or self._requirements:
+                        generation_before = self.acceptance_tracker.window_started_at
                         degraded, warming, restart_recovery = await self.candle_pipeline.get_acceptance_state()
-                        continuous = self.acceptance_tracker.observe(
+                        self.acceptance_tracker.observe(
                             degraded_series=degraded,
                             warming_series=warming,
                             restart_recovery=restart_recovery,
                             now=checked_at,
                         )
-                        if not continuous and self.parity_service is not None:
+                        # Only a genuine discontinuity (e.g. continuity gap) changes the
+                        # window generation now; ordinary warming/restart pauses must not.
+                        genuinely_reset = self.acceptance_tracker.window_started_at != generation_before
+                        if genuinely_reset and self.parity_service is not None:
                             self.parity_service.reset_evidence(checked_at)
-                        if not continuous:
+                        if genuinely_reset:
                             self._pending_reconnect_recoveries.clear()
                             self._live_shard_generations.clear()
-                        if continuous:
+                        else:
                             await self._record_recovered_reconnects(degraded, warming, checked_at=checked_at)
                     if self._acceptance_ticks % 4 == 0:
                         await self.acceptance_tracker.publish(

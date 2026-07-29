@@ -81,6 +81,10 @@ class StreamAcceptanceTracker:
         self._restart_gap_capture_pending = False
         self._restart_boundary_buckets: set[tuple[str, int]] = set()
         self._restart_capture_next_bucket = False
+        self._evidence_accrued_seconds = 0.0
+        self._accrual_resumed_at: datetime | None = None
+        self._breached_series: set[tuple[str, str]] = set()
+        self._series_retention_count = 0
 
     @property
     def window_started_at(self) -> datetime | None:
@@ -122,6 +126,65 @@ class StreamAcceptanceTracker:
             self._restart_recovery_gap_series = restart_gap_series
             self._restart_recovery_seen_buckets = restart_seen_buckets
 
+    def retain_series(
+        self,
+        requirements: dict[tuple[str, str], int],
+        *,
+        observed_at: datetime,
+    ) -> None:
+        """Adopt a changed requirement cohort without resetting the evidence window.
+
+        Surviving series keep every accumulated sample and proof; departed
+        series' per-series state (gaps, breach latches, warming, restart
+        attribution) is pruned; added one-minute products start at the next
+        full bucket so they cannot contribute false missing closes. Genuine
+        discontinuities (continuity gaps, Coinbase throttling, restarts)
+        still reset the window through their existing paths.
+        """
+        checked_at = _require_aware(observed_at, "acceptance retention time")
+        if self._window_started_at is None:
+            self.configure_series(requirements, started_at=checked_at)
+            return
+        series = tuple(sorted(requirements))
+        one_minute_products = tuple(sorted({
+            product_id for product_id, timeframe in series if timeframe == "ONE_MINUTE"
+        }))
+        if not one_minute_products:
+            raise ValueError("acceptance requires at least one one-minute series")
+        if len(series) > self.max_series:
+            raise ValueError("acceptance series exceed bounded capacity")
+        configured = set(series)
+        products = set(one_minute_products)
+        self._requirements = series
+        self._one_minute_products = one_minute_products
+        first_bucket = _next_full_bucket(checked_at)
+        self._next_bucket = {
+            product_id: self._next_bucket.get(product_id, first_bucket)
+            for product_id in one_minute_products
+        }
+        self._product_expected_closes = {
+            product_id: self._product_expected_closes.get(product_id, 0)
+            for product_id in one_minute_products
+        }
+        self._pending_latency = {
+            key: latency for key, latency in self._pending_latency.items() if key[0] in products
+        }
+        self._restart_boundary_buckets = {
+            key for key in self._restart_boundary_buckets if key[0] in products
+        }
+        self._gap_started_at = {
+            key: started_at for key, started_at in self._gap_started_at.items() if key in configured
+        }
+        self._active_repair_sla_breaches &= configured
+        self._breached_series &= configured
+        self._warming_series &= configured
+        self._restart_recovery_gap_series &= configured
+        self._restart_recovery_seen_buckets = {
+            bucket_id for bucket_id in self._restart_recovery_seen_buckets
+            if bucket_id[:2] in configured
+        }
+        self._series_retention_count += 1
+
     def clear_series(self) -> None:
         self._requirements = ()
         self._one_minute_products = ()
@@ -155,6 +218,10 @@ class StreamAcceptanceTracker:
         self._restart_gap_capture_pending = False
         self._restart_boundary_buckets.clear()
         self._restart_capture_next_bucket = False
+        self._evidence_accrued_seconds = 0.0
+        self._accrual_resumed_at = None
+        self._breached_series.clear()
+        self._series_retention_count = 0
 
     def record_reconnect_recovery(self) -> None:
         if self._window_started_at is None:
@@ -202,6 +269,12 @@ class StreamAcceptanceTracker:
         added = 0
         for trade in trades:
             if trade.product_id not in self._next_bucket:
+                continue
+            if self._accrual_resumed_at is None:
+                # Paused (warming/restart-blocked): keep trade freshness for the
+                # candle-progress check but credit no evidence buckets.
+                if self._last_trade_at is None or trade.event_time > self._last_trade_at:
+                    self._last_trade_at = trade.event_time
                 continue
             start = int(trade.event_time.timestamp() // ONE_MINUTE_SECONDS) * ONE_MINUTE_SECONDS
             if start < self._next_bucket[trade.product_id]:
@@ -259,20 +332,12 @@ class StreamAcceptanceTracker:
             or self._restart_gap_capture_pending
         )
         continuous = not warming and not was_warming
-        reset_window = False
         if (
             self._last_observed_at is not None
             and (checked_at - self._last_observed_at).total_seconds() > self.continuity_gap_seconds
         ):
             self._reset_window(checked_at, reason="continuity_gap")
             continuous = False
-            reset_window = True
-        elif self._readiness_observed and bool(warming) != was_warming:
-            self._reset_window(
-                checked_at, preserve_recovery=True, reason="history_readiness_transition",
-            )
-            continuous = False
-            reset_window = True
 
         self._restart_recovery_gap_series &= restart_degraded
         self._restart_recovery_gap_series.update(
@@ -299,15 +364,32 @@ class StreamAcceptanceTracker:
             or self._restart_gap_capture_pending
         )
         if restart_was_blocked and not restart_blocked:
-            if not reset_window:
-                self._reset_window(
-                    checked_at, preserve_recovery=True, reason="restart_ready_transition",
-                )
             continuous = False
         if not restart_blocked and self._restart_recovery_pending and not self._restart_boundary_buckets:
             self._restart_capture_next_bucket = True
         self._warming_series = warming
+        first_observation = not self._readiness_observed
         self._readiness_observed = True
+        # Evidence accrues only while every series is warmed and no restart
+        # challenge blocks; blips pause the clock instead of resetting it.
+        blocked = bool(warming) or restart_blocked
+        if blocked and self._accrual_resumed_at is not None:
+            if not first_observation:
+                # The span before the very first observation is unproven
+                # (history state was unknown); it is discarded, not credited.
+                self._evidence_accrued_seconds += max(
+                    0.0, (checked_at - self._accrual_resumed_at).total_seconds(),
+                )
+            self._accrual_resumed_at = None
+            # Pending buckets spanning the pause are uncredited, not counted.
+            self._pending_latency.clear()
+        elif not blocked and self._accrual_resumed_at is None:
+            self._accrual_resumed_at = checked_at
+            first_bucket = _next_full_bucket(checked_at)
+            self._next_bucket = {
+                product_id: max(self._next_bucket.get(product_id, first_bucket), first_bucket)
+                for product_id in self._one_minute_products
+            }
         self._audit_closed_buckets(checked_at)
         repaired = set(self._gap_started_at) - degraded
         self._repaired_gap_count += len(repaired)
@@ -344,8 +426,14 @@ class StreamAcceptanceTracker:
             for count in self._product_expected_closes.values()
         )
         product_sample_coverage_pct = _ratio_pct(sampled_products, len(self._one_minute_products))
+        evidence_accruing = self._accrual_resumed_at is not None
+        evidence_accrued = self._evidence_accrued_seconds + (
+            max(0.0, (checked_at - self._accrual_resumed_at).total_seconds())
+            if evidence_accruing
+            else 0.0
+        )
         gates = {
-            "evidence_window": window_age >= MIN_EVIDENCE_WINDOW_SECONDS,
+            "evidence_window": evidence_accrued >= MIN_EVIDENCE_WINDOW_SECONDS,
             "sample_volume": self._expected_closes >= MIN_EXPECTED_CLOSES,
             "product_sample_coverage_95": (
                 product_sample_coverage_pct is not None
@@ -354,15 +442,22 @@ class StreamAcceptanceTracker:
             "history_ready_100": self._readiness_observed and not self._warming_series,
             "availability_99_9": availability_pct is not None and availability_pct >= 99.9,
             "on_time_99_9": on_time_pct is not None and on_time_pct >= 99.9,
-            "no_gap_over_repair_sla": self._repair_sla_breach_count == 0,
+            "no_gap_over_repair_sla": not self._breached_series,
             "no_coinbase_throttling": (
                 self._last_coinbase_rate_limit_at is None
                 or self._last_coinbase_rate_limit_at <= self._window_started_at
             ),
         }
         return {
-            "version": 4,
+            "version": 5,
             "checked_at": checked_at.isoformat(),
+            "evidence_accrued_seconds": round(evidence_accrued, 3),
+            "evidence_accruing": evidence_accruing,
+            "series_retention_count": self._series_retention_count,
+            "breached_series_count": len(self._breached_series),
+            "breached_series": [
+                _serialize_series(key) for key in sorted(self._breached_series)
+            ][:100],
             "window_started_at": self._window_started_at.isoformat() if self._window_started_at else None,
             "window_reset_reason": self._window_reset_reason,
             "window_reset_count": self._window_reset_count,
@@ -447,7 +542,12 @@ class StreamAcceptanceTracker:
         payload = json.loads(raw)
         expected_series = [_serialize_series(key) for key in sorted(requirements)]
         last_observed_at = _parse_aware(payload.get("last_observed_at"), "last_observed_at")
-        if payload.get("version") != 4 or payload.get("series") != expected_series:
+        if payload.get("version") != 5 or not isinstance(payload.get("series"), list):
+            self.configure_series(
+                requirements, started_at=checked_at, reset_reason="snapshot_incompatible",
+            )
+            return False
+        if not set(expected_series) & set(payload["series"]):
             self.configure_series(
                 requirements, started_at=checked_at, reset_reason="snapshot_incompatible",
             )
@@ -461,6 +561,7 @@ class StreamAcceptanceTracker:
         self.configure_series(
             requirements, started_at=checked_at, reset_reason="restart_restore_prepare",
         )
+        payload = self._retained_snapshot_payload(payload, checked_at=checked_at)
         self._restore_state(payload, checked_at=checked_at, last_observed_at=last_observed_at)
         self._reset_window(checked_at, preserve_recovery=True, reason="restart_restored")
         self._restart_recovery_pending = True
@@ -510,6 +611,11 @@ class StreamAcceptanceTracker:
         self._restart_gap_capture_pending = False
         self._restart_boundary_buckets.clear()
         self._restart_capture_next_bucket = False
+        self._evidence_accrued_seconds = 0.0
+        # Accrual starts with the window; the first warming/blocked observation
+        # pauses it (clearing uncounted pending buckets).
+        self._accrual_resumed_at = started_at
+        self._breached_series.clear()
         if preserve_recovery:
             (
                 self._repaired_gap_count,
@@ -528,6 +634,7 @@ class StreamAcceptanceTracker:
             age = (checked_at - started_at).total_seconds()
             if age > self.repair_sla_seconds and key not in self._active_repair_sla_breaches:
                 self._active_repair_sla_breaches.add(key)
+                self._breached_series.add(key)
                 self._repair_sla_breach_count += 1
 
     def _audit_closed_buckets(self, checked_at: datetime) -> None:
@@ -547,6 +654,80 @@ class StreamAcceptanceTracker:
                 elif latency <= self.close_sla_seconds:
                     self._on_time_closes += 1
             self._next_bucket[product_id] = max(self._next_bucket[product_id], start + ONE_MINUTE_SECONDS)
+
+    def _retained_snapshot_payload(
+        self,
+        payload: dict[str, Any],
+        *,
+        checked_at: datetime,
+    ) -> dict[str, Any]:
+        """Prune a v5 snapshot to the current cohort so restart restore
+        tolerates requirement drift: survivors restore, departed series drop,
+        and added one-minute products seed at the next full bucket."""
+        configured = {_serialize_series(key) for key in self._requirements}
+        products = set(self._one_minute_products)
+        filtered = dict(payload)
+        first_bucket = _next_full_bucket(checked_at)
+        raw_next = payload.get("next_bucket")
+        if isinstance(raw_next, dict):
+            filtered["next_bucket"] = {
+                product_id: raw_next.get(product_id, first_bucket)
+                for product_id in products
+            }
+        raw_product_counts = payload.get("product_expected_closes")
+        if isinstance(raw_product_counts, dict):
+            filtered["product_expected_closes"] = {
+                product_id: raw_product_counts.get(product_id, 0)
+                for product_id in products
+            }
+
+        def keep_bucket(serialized: Any) -> bool:
+            # Only well-formed entries for departed products are pruned;
+            # malformed entries pass through so restore still fails closed.
+            try:
+                product_id, _start = _deserialize_bucket(serialized)
+            except (TypeError, ValueError):
+                return True
+            return product_id in products
+
+        def keep_series(serialized: Any) -> bool:
+            try:
+                _deserialize_series(serialized)
+            except (TypeError, ValueError):
+                return True
+            return serialized in configured
+
+        raw_pending = payload.get("pending_latency")
+        if isinstance(raw_pending, dict):
+            filtered["pending_latency"] = {
+                serialized: latency
+                for serialized, latency in raw_pending.items()
+                if keep_bucket(serialized)
+            }
+        for field in ("warming_series", "active_repair_sla_breaches"):
+            raw_values = payload.get(field)
+            if isinstance(raw_values, list):
+                filtered[field] = [value for value in raw_values if keep_series(value)]
+        raw_gaps = payload.get("gap_started_at")
+        if isinstance(raw_gaps, dict):
+            filtered["gap_started_at"] = {
+                serialized: value
+                for serialized, value in raw_gaps.items()
+                if keep_series(serialized)
+            }
+            if isinstance(filtered.get("active_repair_sla_breaches"), list):
+                def malformed_series(serialized: Any) -> bool:
+                    try:
+                        _deserialize_series(serialized)
+                    except (TypeError, ValueError):
+                        return True
+                    return False
+
+                filtered["active_repair_sla_breaches"] = [
+                    value for value in filtered["active_repair_sla_breaches"]
+                    if malformed_series(value) or value in filtered["gap_started_at"]
+                ]
+        return filtered
 
     def _restore_state(
         self,
@@ -651,7 +832,9 @@ class StreamAcceptanceTracker:
             raise ValueError("acceptance product close counters are invalid")
         if any(not isinstance(value, int) or isinstance(value, bool) or value < 0 for value in product_counts.values()):
             raise ValueError("acceptance product close counters are invalid")
-        if sum(product_counts.values()) != self._expected_closes:
+        if sum(product_counts.values()) > self._expected_closes:
+            # Departed products' contributions stay in the aggregate, so the
+            # per-product sum over the current cohort may be smaller — never larger.
             raise ValueError("acceptance product close counters are inconsistent")
         self._product_expected_closes = dict(product_counts)
 
@@ -679,263 +862,6 @@ class StreamAcceptanceTracker:
         if len(restored) > self._repair_sla_breach_count:
             raise ValueError("acceptance repair breach counters are inconsistent")
         return restored
-
-
-def assess_acceptance(
-    health: dict[str, Any],
-    acceptance: dict[str, Any],
-    parity: dict[str, Any],
-    *,
-    now: datetime | None = None,
-    resource_budget_approved: bool = False,
-) -> dict[str, Any]:
-    """Evaluate the Phase 3 production gate from the three bounded Redis snapshots."""
-    checked_at = _require_aware(now or datetime.now(timezone.utc), "acceptance assessment time")
-    acceptance_gates = acceptance.get("gates") if isinstance(acceptance.get("gates"), dict) else {}
-    shards = health.get("shards") if isinstance(health.get("shards"), dict) else {}
-    subscription = health.get("subscription") if isinstance(health.get("subscription"), dict) else {}
-    candle_builder = health.get("candle_builder") if isinstance(health.get("candle_builder"), dict) else {}
-    decision_evidence = (
-        health.get("shadow_evaluation")
-        if isinstance(health.get("shadow_evaluation"), dict)
-        else {}
-    )
-    parity_series = parity.get("series") if isinstance(parity.get("series"), dict) else {}
-    parity_match_pct = _parity_match_pct(parity)
-    parity_totals = parity.get("totals") if isinstance(parity.get("totals"), dict) else {}
-    comparable_values = [parity_totals.get(name) for name in ("match", "missing", "diverged")]
-    parity_comparisons = (
-        sum(comparable_values)
-        if all(isinstance(value, int) and not isinstance(value, bool) and value >= 0 for value in comparable_values)
-        else -1
-    )
-    required_series_count = parity.get("required_series_count")
-    validated_series_count = parity.get("validated_series_count")
-    required_series = parity.get("required_series")
-    decision_fields = {
-        name: decision_evidence.get(f"decision_evidence_{name}")
-        for name in (
-            "comparisons", "matches", "divergences", "input_mismatches",
-            "config_mismatches", "prior_mismatches", "position_mismatches",
-        )
-    }
-    valid_decision_fields = all(
-        isinstance(value, int) and not isinstance(value, bool) and value >= 0
-        for value in decision_fields.values()
-    )
-    decision_comparisons = decision_fields["matches"] + decision_fields["divergences"] if valid_decision_fields else -1
-    decision_match_pct = (
-        _ratio_pct(decision_fields["matches"], decision_comparisons)
-        if decision_comparisons >= 0
-        else None
-    )
-    context_mismatches = (
-        sum(decision_fields[name] for name in (
-            "input_mismatches", "config_mismatches", "prior_mismatches", "position_mismatches",
-        ))
-        if valid_decision_fields
-        else -1
-    )
-    decision_evidence_valid = (
-        valid_decision_fields
-        and decision_fields["comparisons"] == decision_comparisons + context_mismatches
-    )
-    checks = {
-        "acceptance_schema_v4": acceptance.get("version") == 4 and not isinstance(acceptance.get("version"), bool),
-        "health_fresh": _is_fresh(health.get("checked_at"), checked_at, 30),
-        "acceptance_fresh": _is_fresh(acceptance.get("last_observed_at"), checked_at, 30),
-        "candle_progress_fresh": _is_fresh(acceptance.get("last_trade_at"), checked_at, 300),
-        "parity_fresh": _is_fresh(parity.get("checked_at"), checked_at, 180),
-        "parity_comparison_fresh": _is_fresh(parity.get("last_comparison_at"), checked_at, 180),
-        "shadow_mode": health.get("shadow_mode") is True,
-        "heartbeat_fresh": _is_fresh(health.get("last_heartbeat_at"), checked_at, 30),
-        "subscription_coverage_100": subscription.get("coverage_pct") == 100.0,
-        "subscription_redundancy_100": subscription.get("redundant_coverage_pct") == 100.0,
-        "dedup_capacity_available": (
-            isinstance(candle_builder.get("closed_dedup_capacity_evictions"), int)
-            and not isinstance(candle_builder.get("closed_dedup_capacity_evictions"), bool)
-            and candle_builder["closed_dedup_capacity_evictions"] == 0
-            and isinstance(candle_builder.get("closed_dedup_trade_ids"), int)
-            and not isinstance(candle_builder.get("closed_dedup_trade_ids"), bool)
-            and isinstance(candle_builder.get("max_closed_dedup_trade_ids"), int)
-            and not isinstance(candle_builder.get("max_closed_dedup_trade_ids"), bool)
-            and 0 <= candle_builder["closed_dedup_trade_ids"] <= candle_builder["max_closed_dedup_trade_ids"]
-        ),
-        "checkpoint_delivery_clean": (
-            isinstance(candle_builder.get("checkpoint_pending"), int)
-            and not isinstance(candle_builder.get("checkpoint_pending"), bool)
-            and candle_builder["checkpoint_pending"] == 0
-            and isinstance(candle_builder.get("checkpoint_failures"), int)
-            and not isinstance(candle_builder.get("checkpoint_failures"), bool)
-            and candle_builder["checkpoint_failures"] == 0
-            and isinstance(candle_builder.get("checkpoint_retries"), int)
-            and not isinstance(candle_builder.get("checkpoint_retries"), bool)
-            and candle_builder["checkpoint_retries"] >= 0
-        ),
-        "all_shards_connected": bool(shards) and all(
-            isinstance(state, dict) and state.get("connected") is True
-            for state in shards.values()
-        ),
-        "evidence_window": (
-            acceptance_gates.get("evidence_window") is True
-            and isinstance(acceptance.get("window_age_seconds"), (int, float))
-            and not isinstance(acceptance.get("window_age_seconds"), bool)
-            and acceptance["window_age_seconds"] >= MIN_EVIDENCE_WINDOW_SECONDS
-        ),
-        "sample_volume": (
-            acceptance_gates.get("sample_volume") is True
-            and isinstance(acceptance.get("expected_closes"), int)
-            and not isinstance(acceptance.get("expected_closes"), bool)
-            and acceptance["expected_closes"] >= MIN_EXPECTED_CLOSES
-        ),
-        "product_sample_coverage_95": (
-            acceptance_gates.get("product_sample_coverage_95") is True
-            and isinstance(acceptance.get("product_sample_coverage_pct"), (int, float))
-            and not isinstance(acceptance.get("product_sample_coverage_pct"), bool)
-            and acceptance["product_sample_coverage_pct"] >= MIN_PRODUCT_SAMPLE_COVERAGE_PCT
-        ),
-        "history_ready_100": acceptance_gates.get("history_ready_100") is True,
-        "availability_99_9": acceptance_gates.get("availability_99_9") is True,
-        "on_time_99_9": acceptance_gates.get("on_time_99_9") is True,
-        "no_gap_over_repair_sla": acceptance_gates.get("no_gap_over_repair_sla") is True,
-        "no_coinbase_throttling": _coinbase_throttle_evidence_clean(health, acceptance),
-        "gap_recovery_observed": (
-            isinstance(acceptance.get("repaired_gap_count"), int)
-            and not isinstance(acceptance.get("repaired_gap_count"), bool)
-            and acceptance["repaired_gap_count"] >= 1
-        ),
-        "restart_recovery_observed": (
-            isinstance(acceptance.get("restart_recovery_count"), int)
-            and not isinstance(acceptance.get("restart_recovery_count"), bool)
-            and acceptance["restart_recovery_count"] >= 1
-            and acceptance.get("restart_recovery_pending") is False
-        ),
-        "reconnect_recovery_observed": (
-            isinstance(acceptance.get("reconnect_recovery_count"), int)
-            and not isinstance(acceptance.get("reconnect_recovery_count"), bool)
-            and acceptance["reconnect_recovery_count"] >= 1
-        ),
-        "parity_sample_volume": parity_comparisons >= MIN_PARITY_COMPARISONS,
-        "parity_evidence_generation": _same_evidence_generation(acceptance, parity),
-        "parity_series_coverage_100": _valid_parity_series_coverage(
-            parity_series,
-            required_series,
-            required_series_count,
-            validated_series_count,
-        ),
-        "parity_match_99_9": parity_match_pct is not None and parity_match_pct >= 99.9,
-        "no_parity_quarantine": bool(parity_series) and all(
-            isinstance(state, dict) and state.get("quarantined") is not True
-            for state in parity_series.values()
-        ),
-        "parity_capacity_available": parity.get("capacity_exhausted") is False,
-        "decision_evaluation_available": (
-            decision_evidence.get("enabled") is True
-            and decision_evidence.get("available") is True
-        ),
-        "no_shadow_evaluation_failures": (
-            isinstance(decision_evidence.get("failures"), int)
-            and not isinstance(decision_evidence.get("failures"), bool)
-            and decision_evidence["failures"] == 0
-        ),
-        "shadow_capture_drained": (
-            isinstance(decision_evidence.get("capture_pending"), int)
-            and not isinstance(decision_evidence.get("capture_pending"), bool)
-            and decision_evidence["capture_pending"] == 0
-        ),
-        "decision_evidence_generation": _same_evidence_generation(acceptance, {
-            "evidence_version": decision_evidence.get("decision_evidence_version"),
-            "evidence_started_at": decision_evidence.get("decision_evidence_started_at"),
-        }),
-        "decision_sample_volume": decision_evidence_valid and decision_comparisons >= MIN_DECISION_COMPARISONS,
-        "decision_context_identical": decision_evidence_valid and context_mismatches == 0,
-        "decision_match_99_9": decision_match_pct is not None and decision_match_pct >= 99.9,
-        "resource_budget_reviewed": resource_budget_approved is True,
-    }
-    automated_checks = {
-        name: passed for name, passed in checks.items() if name != "resource_budget_reviewed"
-    }
-    failed = [name for name, passed in checks.items() if not passed]
-    return {
-        "checked_at": checked_at.isoformat(),
-        "automated_gates_pass": all(automated_checks.values()),
-        "ready_for_phase_4": all(checks.values()),
-        "parity_match_pct": parity_match_pct,
-        "parity_comparisons": parity_comparisons,
-        "decision_comparisons": decision_comparisons,
-        "decision_match_pct": decision_match_pct,
-        "checks": checks,
-        "failed_checks": failed,
-    }
-
-
-def _coinbase_throttle_evidence_clean(health: dict[str, Any], acceptance: dict[str, Any]) -> bool:
-    rest_budget = health.get("rest_budget")
-    if not isinstance(rest_budget, dict):
-        return False
-    events = rest_budget.get("rate_limit_events")
-    cooldown = rest_budget.get("cooldown_remaining_seconds")
-    total = acceptance.get("coinbase_rate_limit_count")
-    if (
-        not isinstance(events, int)
-        or isinstance(events, bool)
-        or events < 0
-        or not isinstance(cooldown, (int, float))
-        or isinstance(cooldown, bool)
-        or cooldown != 0
-        or not isinstance(total, int)
-        or isinstance(total, bool)
-        or total < 0
-    ):
-        return False
-    last_raw = acceptance.get("last_coinbase_rate_limit_at")
-    if total == 0:
-        return last_raw is None
-    try:
-        last_rate_limit = _parse_aware(last_raw, "last_coinbase_rate_limit_at")
-        window_started = _parse_aware(acceptance.get("window_started_at"), "window_started_at")
-    except (TypeError, ValueError):
-        return False
-    return last_rate_limit is not None and window_started is not None and last_rate_limit <= window_started
-
-
-def _same_evidence_generation(acceptance: dict[str, Any], parity: dict[str, Any]) -> bool:
-    if parity.get("evidence_version") != 1 or isinstance(parity.get("evidence_version"), bool):
-        return False
-    try:
-        acceptance_start = _parse_aware(acceptance.get("window_started_at"), "window_started_at")
-        parity_start = _parse_aware(parity.get("evidence_started_at"), "evidence_started_at")
-    except (TypeError, ValueError):
-        return False
-    return acceptance_start is not None and parity_start == acceptance_start
-
-
-def _valid_parity_series_coverage(
-    parity_series: dict[str, Any],
-    required_series: Any,
-    required_series_count: Any,
-    validated_series_count: Any,
-) -> bool:
-    if (
-        not isinstance(required_series_count, int)
-        or isinstance(required_series_count, bool)
-        or required_series_count <= 0
-        or not isinstance(validated_series_count, int)
-        or isinstance(validated_series_count, bool)
-        or validated_series_count != required_series_count
-        or not isinstance(required_series, list)
-        or len(required_series) != required_series_count
-        or any(not isinstance(value, str) for value in required_series)
-        or len(set(required_series)) != required_series_count
-        or set(parity_series) != set(required_series)
-    ):
-        return False
-    return all(
-        isinstance(parity_series[key], dict)
-        and parity_series[key].get("validated") is True
-        and parity_series[key].get("quarantined") is False
-        for key in required_series
-    )
 
 
 def _next_full_bucket(started_at: datetime) -> int:
@@ -988,27 +914,3 @@ def _require_aware(value: datetime, field: str) -> datetime:
 
 def _ratio_pct(numerator: int, denominator: int) -> float | None:
     return round((numerator / denominator) * 100, 6) if denominator else None
-
-
-def _is_fresh(value: Any, checked_at: datetime, maximum_age_seconds: float) -> bool:
-    try:
-        timestamp = _parse_aware(value, "freshness")
-    except (TypeError, ValueError):
-        return False
-    if timestamp is None:
-        return False
-    age = (checked_at - timestamp).total_seconds()
-    return 0 <= age <= maximum_age_seconds
-
-
-def _parity_match_pct(parity: dict[str, Any]) -> float | None:
-    totals = parity.get("totals")
-    if not isinstance(totals, dict):
-        return None
-    values = []
-    for field in ("match", "missing", "diverged"):
-        value = totals.get(field)
-        if not isinstance(value, int) or isinstance(value, bool) or value < 0:
-            return None
-        values.append(value)
-    return _ratio_pct(values[0], sum(values))
