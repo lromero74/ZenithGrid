@@ -1214,6 +1214,21 @@ discontinuity. `assess_acceptance` and its private gate-assessment helpers moved
 `app/market_stream/acceptance_gate.py` module (import site only — logic unchanged) to keep
 `acceptance.py` under the repo's file-size ratchet after the schema-v5 additions.
 
+**v3.39.49 deployed (2026-07-29 03:47 UTC):** both split processes confirmed `version=v3.39.49`
+immediately after restart; `acceptance_schema_v5=true` and `parity_evidence_generation=true`
+observed in the first post-restart snapshot. This restart still starts a fresh evidence window
+(unavoidable — it is the deploy itself) and re-warms the full cohort cold, since the v3.39.48
+history-checkpoint lists only began filling after that release went live and this is the first
+restart since. All remaining unmet Phase 3 gates at this point are exclusively warm-up-dependent
+(`history_ready_100`, `sample_volume`, `availability_99_9`, `on_time_99_9`, parity/decision
+volume); every transport flag (`no_coinbase_throttling`, `no_gap_over_repair_sla`,
+`all_shards_connected`, `subscription_coverage_100`, `subscription_redundancy_100`) is healthy
+immediately. The real test of both fixes together — whether a routine restart from here forward
+resumes warm and whether the evidence window survives the requirement churn of live trading
+without resetting — starts now. Production is being watched continuously; the acceptance
+window's progress determines the next PRP action (resource-budget review and paper-canary
+activation once all automated gates pass), not further code changes.
+
 ### Phase 0 - Contracts, fixtures, and feature flags
 
 **Create**
