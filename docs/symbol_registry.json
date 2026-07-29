@@ -1578,6 +1578,7 @@
         "_restore_gaps",
         "_restore_pending_latency",
         "_restore_state",
+        "_retained_snapshot_payload",
         "_update_repair_breaches",
         "clear_series",
         "configure_series",
@@ -1588,23 +1589,29 @@
         "record_reconnect_recovery",
         "record_trades",
         "restore_snapshot",
+        "retain_series",
         "snapshot",
         "window_started_at"
       ]
     },
     "functions": [
-      "_coinbase_throttle_evidence_clean",
       "_deserialize_bucket",
       "_deserialize_series",
-      "_is_fresh",
       "_next_full_bucket",
-      "_parity_match_pct",
       "_parse_aware",
       "_ratio_pct",
       "_require_aware",
-      "_same_evidence_generation",
       "_serialize_bucket",
-      "_serialize_series",
+      "_serialize_series"
+    ]
+  },
+  "backend/app/market_stream/acceptance_gate.py": {
+    "classes": {},
+    "functions": [
+      "_coinbase_throttle_evidence_clean",
+      "_is_fresh",
+      "_parity_match_pct",
+      "_same_evidence_generation",
       "_valid_parity_series_coverage",
       "assess_acceptance"
     ]

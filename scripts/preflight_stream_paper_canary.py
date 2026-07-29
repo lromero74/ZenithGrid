@@ -15,7 +15,8 @@ sys.path.insert(0, str(ROOT / "backend"))
 
 from app.config import settings  # noqa: E402
 from app.database import async_session_maker  # noqa: E402
-from app.market_stream.acceptance import ACCEPTANCE_REDIS_KEY, assess_acceptance  # noqa: E402
+from app.market_stream.acceptance import ACCEPTANCE_REDIS_KEY  # noqa: E402
+from app.market_stream.acceptance_gate import assess_acceptance  # noqa: E402
 from app.market_stream.config import StreamMarketDataConfig  # noqa: E402
 from app.market_stream.health import HEALTH_REDIS_KEY  # noqa: E402
 from app.market_stream.paper_canary import (  # noqa: E402

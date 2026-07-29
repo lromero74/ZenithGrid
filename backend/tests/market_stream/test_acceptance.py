@@ -5,7 +5,8 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from app.market_stream.acceptance import ACCEPTANCE_REDIS_KEY, StreamAcceptanceTracker, assess_acceptance
+from app.market_stream.acceptance import ACCEPTANCE_REDIS_KEY, StreamAcceptanceTracker
+from app.market_stream.acceptance_gate import assess_acceptance
 from app.market_stream.models import ClosedCandle, TradeEvent
 
 
@@ -169,7 +170,13 @@ def test_cold_history_blocks_acceptance_clock_without_creating_repair_sla_breach
     assert cold["warming_series_count"] == 1
     assert cold["repair_sla_breach_count"] == 0
     assert cold["gates"]["history_ready_100"] is False
-    assert ready["window_age_seconds"] == 60.0
+    # Cold history pauses the evidence clock instead of resetting the window;
+    # the unproven span before the first observation is discarded outright.
+    assert cold["evidence_accrued_seconds"] == 0.0
+    assert cold["evidence_accruing"] is False
+    assert ready["window_age_seconds"] == 720.0
+    assert ready["evidence_accrued_seconds"] == 60.0  # only the post-ready span
+    assert ready["evidence_accruing"] is True
     assert ready["warming_series_count"] == 0
     assert ready["gates"]["history_ready_100"] is True
 
@@ -409,7 +416,7 @@ async def test_restored_gap_cohort_blocks_boundary_probe_without_live_repair_sla
 
     restored.observe(degraded_series=set(), now=BASE_TIME + timedelta(seconds=318))
     ready = restored.snapshot(now=BASE_TIME + timedelta(seconds=318))
-    assert ready["window_started_at"] == (BASE_TIME + timedelta(seconds=318)).isoformat()
+    assert ready["window_started_at"] == (BASE_TIME + timedelta(seconds=15)).isoformat()
     assert ready["restart_recovery_gap_count"] == 0
     assert ready["restart_capture_next_bucket"] is True
     assert ready["repair_sla_breach_count"] == 0
@@ -825,7 +832,9 @@ async def test_restart_recovery_survives_warming_and_requires_a_post_ready_live_
     assert first_warming["expected_closes"] == 0
     assert first_warming["restart_recovery_count"] == 0
     assert first_warming["restart_recovery_pending"] is True
-    assert first_warming["window_reset_reason"] == "history_readiness_transition"
+    # Warming pauses evidence accrual; the restored window itself survives.
+    assert first_warming["window_reset_reason"] == "restart_restored"
+    assert first_warming["evidence_accruing"] is False
 
     restored.observe(
         degraded_series=set(),
@@ -833,7 +842,7 @@ async def test_restart_recovery_survives_warming_and_requires_a_post_ready_live_
         now=BASE_TIME + timedelta(seconds=76),
     )
     repeated_warming = restored.snapshot(now=BASE_TIME + timedelta(seconds=76))
-    assert repeated_warming["window_started_at"] == (BASE_TIME + timedelta(seconds=71)).isoformat()
+    assert repeated_warming["window_started_at"] == (BASE_TIME + timedelta(seconds=70)).isoformat()
     assert repeated_warming["restart_recovery_pending"] is True
     assert repeated_warming["window_reset_count"] == first_warming["window_reset_count"]
 
@@ -843,12 +852,13 @@ async def test_restart_recovery_survives_warming_and_requires_a_post_ready_live_
         now=BASE_TIME + timedelta(seconds=80),
     )
     ready = restored.snapshot(now=BASE_TIME + timedelta(seconds=80))
-    assert ready["window_started_at"] == (BASE_TIME + timedelta(seconds=80)).isoformat()
+    assert ready["window_started_at"] == (BASE_TIME + timedelta(seconds=70)).isoformat()
     assert ready["gates"]["history_ready_100"] is True
     assert ready["restart_recovery_pending"] is True
     assert ready["restart_capture_next_bucket"] is True
-    assert ready["window_reset_reason"] == "history_readiness_transition"
-    assert ready["window_reset_count"] == first_warming["window_reset_count"] + 1
+    assert ready["window_reset_reason"] == "restart_restored"
+    assert ready["window_reset_count"] == first_warming["window_reset_count"]
+    assert ready["evidence_accruing"] is True
 
     live_start = BASE_START + 120
     restored.record_trades((_trade("BTC-USD", live_start),))
@@ -887,7 +897,7 @@ async def test_observation_gap_disqualifies_pending_restart_recovery_during_warm
 
 
 @pytest.mark.asyncio
-async def test_same_cohort_recovery_proofs_survive_warming_but_not_gap_stale_or_membership_change():
+async def test_same_cohort_recovery_proofs_survive_warming_and_membership_change_but_not_staleness():
     one_minute = ("BTC-USD", "ONE_MINUTE")
     one_hour = ("BTC-USD", "ONE_HOUR")
     requirements = {one_minute: 1, one_hour: 2}
@@ -964,6 +974,8 @@ async def test_same_cohort_recovery_proofs_survive_warming_but_not_gap_stale_or_
     assert stale_snapshot["restart_recovery_count"] == 0
     assert stale_snapshot["restart_recovery_pending"] is False
 
+    # Cohort drift across restart retains the surviving series' proofs; the
+    # added series seeds fresh instead of disqualifying the whole snapshot.
     changed = StreamAcceptanceTracker(continuity_gap_seconds=60)
     changed_requirements = dict(requirements)
     changed_requirements[("ETH-USD", "ONE_MINUTE")] = 1
@@ -971,12 +983,13 @@ async def test_same_cohort_recovery_proofs_survive_warming_but_not_gap_stale_or_
         redis,
         changed_requirements,
         now=BASE_TIME + timedelta(seconds=130),
-    ) is False
+    ) is True
     changed_snapshot = changed.snapshot(now=BASE_TIME + timedelta(seconds=130))
-    assert changed_snapshot["repaired_gap_count"] == 0
-    assert changed_snapshot["restart_recovery_count"] == 0
-    assert changed_snapshot["reconnect_recovery_count"] == 0
-    assert changed_snapshot["restart_recovery_pending"] is False
+    assert changed_snapshot["repaired_gap_count"] == 1
+    assert changed_snapshot["restart_recovery_count"] == 1
+    assert changed_snapshot["reconnect_recovery_count"] == 1
+    assert changed_snapshot["restart_recovery_pending"] is True
+    assert "ETH-USD|ONE_MINUTE" in changed_snapshot["series"]
 
 
 @pytest.mark.asyncio
@@ -1085,7 +1098,7 @@ async def test_schema_v3_upgrade_starts_clean_without_granting_restart_recovery(
 
     snapshot = restored.snapshot(now=BASE_TIME + timedelta(seconds=15))
     assert continued is False
-    assert snapshot["version"] == 4
+    assert snapshot["version"] == 5
     assert snapshot["restart_recovery_count"] == 0
     assert snapshot["restart_recovery_pending"] is False
 
@@ -1167,7 +1180,7 @@ async def test_snapshot_older_than_restart_restore_bound_starts_clean():
 
 
 @pytest.mark.asyncio
-async def test_requirement_change_resets_acceptance_window():
+async def test_requirement_change_across_restart_retains_overlapping_cohort():
     original = StreamAcceptanceTracker()
     original.configure_series({("BTC-USD", "ONE_MINUTE"): 1}, started_at=BASE_TIME)
     original.observe(degraded_series=set(), now=BASE_TIME + timedelta(seconds=1))
@@ -1178,10 +1191,20 @@ async def test_requirement_change_resets_acceptance_window():
 
     continued = await restored.restore_snapshot(redis, REQUIREMENTS, now=restart_time)
 
-    assert continued is False
+    # The overlapping series restores and the new one seeds fresh; only a
+    # fully disjoint cohort is incompatible.
+    assert continued is True
     snapshot = restored.snapshot(now=restart_time)
     assert snapshot["eligible_one_minute_series"] == 2
-    assert snapshot["window_reset_reason"] == "snapshot_incompatible"
+    assert snapshot["window_reset_reason"] == "restart_restored"
+    assert snapshot["restart_recovery_pending"] is True
+
+    disjoint = StreamAcceptanceTracker()
+    assert await disjoint.restore_snapshot(
+        redis, {("SOL-USD", "ONE_MINUTE"): 1}, now=restart_time,
+    ) is False
+    disjoint_snapshot = disjoint.snapshot(now=restart_time)
+    assert disjoint_snapshot["window_reset_reason"] == "snapshot_incompatible"
 
 
 @pytest.mark.asyncio
@@ -1232,7 +1255,7 @@ async def test_publish_uses_durable_but_expiring_redis_snapshot():
     redis.set.assert_awaited_once()
     key, payload = redis.set.await_args.args
     assert key == ACCEPTANCE_REDIS_KEY
-    assert json.loads(payload)["version"] == 4
+    assert json.loads(payload)["version"] == 5
     assert redis.set.await_args.kwargs == {"ex": 1_296_000}
 
 
@@ -1302,11 +1325,12 @@ def test_acceptance_assessment_requires_all_automated_gates_and_explicit_resourc
         },
     }
     acceptance = {
-        "version": 4,
+        "version": 5,
         "window_started_at": BASE_TIME.isoformat(),
         "last_observed_at": checked_at.isoformat(),
         "last_trade_at": checked_at.isoformat(),
         "window_age_seconds": 6 * 60 * 60,
+        "evidence_accrued_seconds": 6 * 60 * 60,
         "expected_closes": 100_000,
         "repaired_gap_count": 1,
         "restart_recovery_count": 1,
@@ -1520,11 +1544,12 @@ def test_acceptance_assessment_rejects_missing_cross_generation_or_context_drift
         },
     }
     acceptance = {
-        "version": 4,
+        "version": 5,
         "window_started_at": BASE_TIME.isoformat(),
         "last_observed_at": checked_at.isoformat(),
         "last_trade_at": checked_at.isoformat(),
         "window_age_seconds": 6 * 60 * 60,
+        "evidence_accrued_seconds": 6 * 60 * 60,
         "expected_closes": 100_000,
         "repaired_gap_count": 1,
         "restart_recovery_count": 1,
@@ -1654,7 +1679,7 @@ def test_acceptance_assessment_rejects_wrong_schema_and_malformed_parity_cardina
         resource_budget_approved=True,
     )
 
-    assert result["checks"]["acceptance_schema_v4"] is False
+    assert result["checks"]["acceptance_schema_v5"] is False
     assert result["checks"]["parity_evidence_generation"] is False
     assert result["checks"]["parity_series_coverage_100"] is False
 

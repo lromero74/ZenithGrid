@@ -5,6 +5,11 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.39.49] - 2026-07-29
+
+### Fixed
+- **Streaming acceptance evidence no longer resets every time trading activity changes what's being tracked.** Positions opening and closing, and routine category/delisting/status updates, change which pairs the streaming system watches every few minutes — previously each change discarded all accumulated evidence (hours of proof, on-time/availability tallies, gap-repair proofs), making it structurally impossible to complete the evidence window under real trading conditions. Evidence for unaffected pairs is now retained across these changes; only genuine outages (a connectivity gap) still start a fresh window. Momentary warming pauses evidence collection instead of discarding it.
+
 ## [v3.39.48] - 2026-07-28
 
 ### Fixed
