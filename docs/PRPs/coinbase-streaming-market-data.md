@@ -1244,6 +1244,20 @@ fill before this restart tested them), not a defect in either fix. Restart-recov
 continues falling steadily throughout, and no single series repeats a repair failure — no
 regression signal, just a slower-than-hoped one-time bill.
 
+**Extended observation (2026-07-29, ~9.3h post-restart):** ruled out a scheduling-fairness bug
+by comparing the per-timeframe warming breakdown across two samples 17 minutes apart — every
+timeframe (including `ONE_DAY`, a native single-page Coinbase granularity with zero observed
+repair errors) shrank by roughly the same small amount, confirming uniform round-robin
+selection rather than starvation of any particular timeframe. At the observed net rate
+(~9-32 series/hour, itself noisy due to periodic shard reconnects transiently re-warming a
+shard's products), fully clearing this specific cold cohort could take multiple days, not
+hours. This is a direct, expected consequence of the fixed 15-request/minute shared REST
+ceiling divided across ~2,245 total series with live-gap repair prioritized ahead of general
+warming (both pre-existing, deliberate design choices this PRP's history repeatedly declined to
+relax) — not a defect in the two fixes shipped today. No code change is warranted; this is a
+patience problem, not a bug, and the ceiling must not be raised to accelerate it per the
+established repair-budget-safety rule.
+
 ### Phase 0 - Contracts, fixtures, and feature flags
 
 **Create**
