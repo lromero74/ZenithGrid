@@ -1229,6 +1229,21 @@ without resetting — starts now. Production is being watched continuously; the 
 window's progress determines the next PRP action (resource-budget review and paper-canary
 activation once all automated gates pass), not further code changes.
 
+**Cold-warm rate observation (2026-07-29, ~3.75h post-restart):** `warming_series_count` fell
+from a peak of 2,137 to 1,825 — roughly 90 series/hour, not the faster pace briefly seen in the
+first post-restart minutes. Traced the cause: the acceptance tracker's `repaired_gap_count`
+counts only forced *gap* repairs and is independent of *warming* clearance, which requires
+fetching each series' full required lookback (e.g. many weeks of 4h/1d history for a series with
+none saved yet). Per the already-shipped priority rule ("prioritize live gap repair ahead of
+restart recovery and warming"), any ongoing trickle of ordinary live gaps continues to take
+budget priority over general warming backfill, so `repaired_gap_count` keeps climbing while the
+aggregate warming count plateaus for a while. At the observed net rate this specific cold
+re-warm could take on the order of a day, not hours — this is the one-time cost of this being
+the first restart since the history-checkpoint fix shipped (the lists had only ~4-5 hours to
+fill before this restart tested them), not a defect in either fix. Restart-recovery gap count
+continues falling steadily throughout, and no single series repeats a repair failure — no
+regression signal, just a slower-than-hoped one-time bill.
+
 ### Phase 0 - Contracts, fixtures, and feature flags
 
 **Create**
