@@ -5,6 +5,11 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.39.50] - 2026-07-30
+
+### Fixed
+- **Missing news article thumbnails after the fedora.local migration now self-heal instead of staying broken forever.** The image-serving endpoint previously 404d permanently if a cached thumbnail file was missing from disk, even though the article record still had the original source URL — a gap exposed when local filesystem caches (not covered by the database migration) did not carry over during the 2026-07-29 host move. It now re-downloads and re-caches the image on demand the first time it is requested, matching the same download/compress pipeline the background news-fetch job already uses. New articles are unaffected.
+
 ## [v3.39.49] - 2026-07-29
 
 ### Fixed
