@@ -232,7 +232,7 @@ It does NOT sell holdings — liquidate first if you want the wallet flat. Alway
 - Restart: `systemctl --user restart zenithgrid-web` / `zenithgrid-trader`; logs: `journalctl --user -u zenithgrid-web -u zenithgrid-trader -f`
 - **Known distrobox+systemd caveat** (hit twice during the 2026-07-29 migration): `systemctl --user stop`/`restart` can leave the actual process inside the container running (only the wrapper dies), silently serving stale old code/holding the port on the next start attempt. If a restart doesn't seem to take effect, check `distrobox enter zenith-box -- ps aux | grep uvicorn` (or `valkey-server`) for an orphaned process predating your restart, and `kill -9` it directly.
 
-**If on the AWS Lightsail instance** (`zenithgrid`, us-east-1, public IP `52.87.130.244`, internal hostname like `ip-172-26-x-x`): This is now the **stopped warm-standby** (post-2026-07-29 migration back to fedora). `zenithgrid-web.service`/`zenithgrid-trader.service` here are stopped **and disabled** — confirmed necessary the hard way: a stop-only state let them auto-start on the next instance boot, briefly running alongside fedora's copy. **Always verify `disabled`, not just `inactive`, before restarting this instance for any reason.** SSH: `ubuntu@origin.bigtruckincrypto.com` / alias `zenithgrid-ls` (key `~/.ssh/lightsail/zenithgrid_us-east-1.pem`). Scheduled for deletion (AWS billing stop) after a confidence period — not yet deleted as of this writing.
+**The AWS Lightsail instance (`zenithgrid`, us-east-1, was public IP `52.87.130.244`) was DELETED on 2026-07-29** — same day as the migration back to fedora, after a same-day confidence check. The instance and its static IP were both removed; no rollback host exists for ZenithGrid anymore. The `zenithgrid-ls` SSH alias and `~/.ssh/lightsail/zenithgrid_us-east-1.pem` key are dead, kept only for historical reference. If you see `zenithgrid-ls` mentioned as reachable anywhere below or in other docs, that's stale.
 
 **Otherwise** (e.g., MacBook): You are on the development machine.
 - Production SSH target is now `fedora.local`, not zenithgrid-ls.
@@ -252,7 +252,7 @@ It does NOT sell holdings — liquidate first if you want the wallet flat. Alway
 | **pip** | `backend/venv/bin/python3 -m pip install <pkg>` (NEVER bare `pip`) |
 | **Frontend** | React + TypeScript + Vite + TailwindCSS (nginx serves `frontend`'s built release from `/var/www/zenithgrid/current`, not the backend) |
 | **Backend** | FastAPI + SQLAlchemy (async) + PostgreSQL 16 (prod, `zenith-box`) / SQLite (dev) |
-| **Warm standby** | AWS Lightsail `zenithgrid-ls` — stopped + disabled, rollback target. Not yet deleted; scheduled for deletion after a confidence period. |
+| **Warm standby** | None. AWS Lightsail `zenithgrid-ls` was deleted 2026-07-29 — no rollback host exists. |
 
 ## Release Process (Ship It)
 
