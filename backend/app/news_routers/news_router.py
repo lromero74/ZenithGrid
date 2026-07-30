@@ -437,24 +437,49 @@ async def get_article_image(
     """
     Serve cached article thumbnail image from filesystem.
 
-    Returns the image with 7-day cache headers.
+    Falls back to re-downloading from the article's original source URL and
+    re-caching it if the cached file is missing (e.g. after a host migration
+    that didn't carry over the image cache directory). Returns the image with
+    7-day cache headers.
     """
-    from app.services.news_image_cache import NEWS_IMAGES_DIR
+    import aiohttp
+
+    from app.services.news_image_cache import NEWS_IMAGES_DIR, download_and_save_image
 
     async with async_session_maker() as db:
         result = await db.execute(
-            select(NewsArticle.cached_thumbnail_path).where(NewsArticle.id == article_id)
+            select(NewsArticle.cached_thumbnail_path, NewsArticle.original_thumbnail_url)
+            .where(NewsArticle.id == article_id)
         )
         row = result.first()
 
-    if not row or not row[0]:
+    if not row or (not row[0] and not row[1]):
         raise HTTPException(status_code=404, detail="Image not found")
 
-    filepath = NEWS_IMAGES_DIR / row[0]
-    if not filepath.resolve().is_relative_to(NEWS_IMAGES_DIR.resolve()):
+    cached_path, original_url = row
+    filepath = NEWS_IMAGES_DIR / cached_path if cached_path else None
+    if filepath and not filepath.resolve().is_relative_to(NEWS_IMAGES_DIR.resolve()):
         raise HTTPException(status_code=400, detail="Invalid image path")
-    if not filepath.exists():
-        raise HTTPException(status_code=404, detail="Image file missing")
+
+    if not filepath or not filepath.exists():
+        if not original_url:
+            raise HTTPException(status_code=404, detail="Image file missing")
+
+        async with aiohttp.ClientSession() as session:
+            filename = await download_and_save_image(session, original_url, article_id)
+
+        if not filename:
+            raise HTTPException(status_code=404, detail="Image file missing and re-download failed")
+
+        async with async_session_maker() as db:
+            await db.execute(
+                update(NewsArticle)
+                .where(NewsArticle.id == article_id)
+                .values(cached_thumbnail_path=filename)
+            )
+            await db.commit()
+
+        filepath = NEWS_IMAGES_DIR / filename
 
     ext = filepath.suffix.lower()
     mime_map = {".webp": "image/webp", ".jpg": "image/jpeg", ".png": "image/png", ".gif": "image/gif"}
