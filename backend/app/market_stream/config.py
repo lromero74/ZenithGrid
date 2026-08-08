@@ -10,7 +10,7 @@ class StreamMarketDataConfig(BaseModel):
     shadow_mode: bool = True
     shadow_evaluation_enabled: bool = False
     execution_enabled: bool = False
-    connection_shards: int = Field(default=32, ge=1, le=32)
+    connection_shards: int = Field(default=12, ge=1, le=32)
     market_trade_sources: int = Field(default=2, ge=1, le=2)
     subscribe_chunk_size: int = Field(default=50, ge=1, le=250)
     subscribe_delay_seconds: float = Field(default=0.25, ge=0.125, le=10)
