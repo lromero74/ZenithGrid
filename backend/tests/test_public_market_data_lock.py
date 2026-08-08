@@ -88,8 +88,8 @@ class TestRateLimitFunctionality:
         public_market_data._last_request_time = 0.0
         public_market_data._last_physical_request_time = 0.0
         public_market_data._next_physical_ticket = 0
-        public_market_data._serving_physical_ticket = 0
-        public_market_data._cancelled_physical_tickets.clear()
+        public_market_data._pending_physical_requests.clear()
+        public_market_data._active_physical_ticket = None
         public_market_data._public_rate_limit_cooldown_until = 0.0
         public_market_data._priority_request_waiters = 0
 
@@ -511,6 +511,61 @@ class TestRateLimitFunctionality:
             for (_name, earlier), (_next_name, later) in zip(physical_starts, physical_starts[1:])
         )
         assert public_market_data._priority_request_waiters == 0
+
+    def test_priority_overtakes_normal_request_already_waiting_for_physical_slot(self):
+        from app.coinbase_api import public_market_data
+
+        interval = public_market_data.PUBLIC_REQUEST_MIN_INTERVAL_SECONDS
+        physical_starts = []
+        first_request_started = asyncio.Event()
+        release_first_request = asyncio.Event()
+
+        async def physical_get(url, params=None):
+            physical_starts.append((url.rsplit("/", 1)[-1], time.monotonic()))
+            if url.endswith("/normal-in-flight"):
+                first_request_started.set()
+                await release_first_request.wait()
+            response = mock.MagicMock(status_code=200)
+            response.json.return_value = {}
+            response.raise_for_status = mock.MagicMock()
+            return response
+
+        client = mock.AsyncMock()
+        client.__aenter__ = mock.AsyncMock(return_value=client)
+        client.__aexit__ = mock.AsyncMock(return_value=False)
+        client.get = mock.AsyncMock(side_effect=physical_get)
+
+        async def run_test():
+            with mock.patch("httpx.AsyncClient", return_value=client):
+                normal_in_flight = asyncio.create_task(
+                    public_market_data._public_request("/normal-in-flight"),
+                )
+                await first_request_started.wait()
+                queued_normal = asyncio.create_task(
+                    public_market_data._public_request("/normal-queued"),
+                )
+                await asyncio.sleep(interval + 0.05)
+                priority = asyncio.create_task(
+                    public_market_data._public_request("/priority", priority=True),
+                )
+                await asyncio.sleep(0)
+                release_first_request.set()
+                await asyncio.wait_for(
+                    asyncio.gather(normal_in_flight, queued_normal, priority),
+                    timeout=3.0,
+                )
+
+        asyncio.run(run_test())
+
+        assert [name for name, _started in physical_starts] == [
+            "normal-in-flight",
+            "priority",
+            "normal-queued",
+        ]
+        assert all(
+            later - earlier >= interval
+            for (_name, earlier), (_next_name, later) in zip(physical_starts, physical_starts[1:])
+        )
 
     def test_cancelled_priority_request_releases_waiter_registration(self):
         from app.coinbase_api import public_market_data
