@@ -2,8 +2,19 @@
 #
 # ⚠️ STANDBY ONLY (since 2026-06-13): production moved to AWS Lightsail. The live
 #    prod unit is now `deployment/zenithgrid-lightsail.service` (native, no distrobox).
-#    This fedora --user unit is kept for the stopped warm-standby / rollback path only.
-#    It is currently `disable`d on fedora — do NOT enable/start it while Lightsail runs.
+#    This Fedora --user unit is kept for the stopped warm-standby / rollback path only.
+#    It is currently disabled on fedora.local — do NOT enable/start it while
+#    Lightsail runs.
+#
+# Fedora standby operating note (verified 2026-08-07):
+#   `zenithgrid-postgres.service`, `zenithgrid-redis.service`,
+#   `zenithgrid-web.service`, and `zenithgrid-trader.service` are also disabled.
+#   They must not be enabled independently: each launches a foreground
+#   `distrobox enter` session in the same non-persistent `zenith-box`; competing
+#   starts/restarts can tear down the shared container and create a crash loop.
+#   Before deliberately restoring this standby, replace those separate service
+#   units with one supervised container runtime (or otherwise make the container
+#   persistent) and test a cold boot end-to-end.
 #
 # Install to: ~/.config/systemd/user/zenithgrid.service
 # Then:       systemctl --user daemon-reload && systemctl --user enable --now zenithgrid
