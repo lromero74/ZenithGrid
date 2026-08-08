@@ -5,6 +5,11 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.39.59] - 2026-08-08
+
+### Fixed
+- **Streaming candles now allow Coinbase trade messages up to 30 seconds to arrive before closing a minute.** This prevents valid delayed trades from being excluded from first-pass OHLCV candles and reduces avoidable REST repair while retaining fail-closed repair for anything later.
+
 ## [v3.39.58] - 2026-08-08
 
 ### Changed

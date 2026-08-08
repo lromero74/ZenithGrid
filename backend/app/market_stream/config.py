@@ -14,7 +14,7 @@ class StreamMarketDataConfig(BaseModel):
     market_trade_sources: int = Field(default=2, ge=1, le=2)
     subscribe_chunk_size: int = Field(default=50, ge=1, le=250)
     subscribe_delay_seconds: float = Field(default=0.25, ge=0.125, le=10)
-    allowed_lateness_seconds: float = Field(default=1, ge=0, le=30)
+    allowed_lateness_seconds: float = Field(default=30, ge=0, le=30)
     repair_interval_seconds: int = Field(default=60, ge=1, le=300)
     subscription_reconcile_seconds: int = Field(default=60, ge=5, le=300)
     product_reconcile_seconds: int = Field(default=3600, ge=300, le=86400)
