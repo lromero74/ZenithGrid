@@ -128,7 +128,7 @@ def test_rest_budget_rebalances_for_warming_repairs_and_ready_parity():
 
     supervisor.candle_pipeline.get_warming_requirements.return_value = {("BTC-USD", "ONE_HOUR"): 100}
     supervisor._rebalance_rest_budget()
-    budget.set_owner_limits.assert_called_with(repair=20, parity=0)
+    budget.set_owner_limits.assert_called_with(repair=15, parity=5)
 
     supervisor.candle_pipeline.get_warming_requirements.return_value = {}
     supervisor.candle_pipeline.get_gap_requirements.return_value = {}
@@ -279,13 +279,16 @@ def test_rest_budget_live_gap_bypasses_inherited_history_backoff():
 
 
 @pytest.mark.asyncio
-async def test_parity_waits_without_rest_requests_until_history_is_ready():
+async def test_parity_runs_ready_series_while_other_history_is_warming():
     pipeline = MagicMock()
     pipeline.get_warming_requirements.return_value = {("BTC-USD", "ONE_HOUR"): 100}
     pipeline.get_gap_requirements.return_value = {}
     pipeline.get_repair_requirements.return_value = {("BTC-USD", "ONE_HOUR"): 100}
+    pipeline.apply_parity_quarantine = AsyncMock()
     parity = MagicMock()
     parity.run_ready = AsyncMock()
+    parity.drain_quarantine_transitions.return_value = ()
+    parity.capacity_exhausted = False
     budget = MagicMock(spec=StreamRestRequestBudget)
     budget.max_requests_per_minute = 20
     supervisor = CoinbaseStreamSupervisor(
@@ -300,8 +303,8 @@ async def test_parity_waits_without_rest_requests_until_history_is_ready():
     with pytest.raises(asyncio.CancelledError):
         await supervisor._run_parity()
 
-    parity.run_ready.assert_not_awaited()
-    budget.set_owner_limits.assert_called_once_with(repair=20, parity=0)
+    parity.run_ready.assert_awaited_once()
+    budget.set_owner_limits.assert_called_once_with(repair=15, parity=5)
 
 
 @pytest.mark.asyncio

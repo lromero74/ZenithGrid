@@ -154,7 +154,10 @@ def rebalance_rest_budget(
         for key in pending
     )
     maximum = rest_budget.max_requests_per_minute
-    if warming or (gaps and repair_pending):
+    if warming:
+        repair = (maximum * 3 + 3) // 4
+        rest_budget.set_owner_limits(repair=repair, parity=maximum - repair)
+    elif gaps and repair_pending:
         rest_budget.set_owner_limits(repair=maximum, parity=0)
     elif repair_pending:
         repair = (maximum + 1) // 2

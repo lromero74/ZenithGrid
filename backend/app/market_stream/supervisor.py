@@ -482,12 +482,9 @@ class CoinbaseStreamSupervisor(ProductUniverseCoordinatorMixin):
     async def _run_parity(self) -> None:
         while True:
             try:
-                warming = False
                 if self.rest_budget is not None:
-                    warming = bool(self.candle_pipeline.get_warming_requirements())
                     self._rebalance_rest_budget()
-                if not warming:
-                    await self.parity_service.run_ready()
+                await self.parity_service.run_ready()
                 transitions = self.parity_service.drain_quarantine_transitions()
                 if self.parity_service.capacity_exhausted is True:
                     transitions += tuple(
