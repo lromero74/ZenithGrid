@@ -480,7 +480,7 @@ async def test_start_and_stop_load_once_and_close_socket_cleanly():
 
     product_loader.assert_awaited_once_with()
     assert socket.closed is True
-    assert len(socket.sent) == 4
+    assert len(socket.sent) == 3
     assert supervisor.health.snapshot()["messages_received"] == 1
     assert supervisor.health.snapshot()["parse_failures"] == 1
     assert supervisor.health.snapshot()["bytes_received"] == len(trade.encode()) + len(malformed.encode())
@@ -1116,10 +1116,10 @@ async def test_reconciliation_adds_and_removes_products_without_coinbase_reload(
 
     sent = [json.loads(call.args[0]) for call in websocket.send.await_args_list]
     assert [message["channel"] for message in sent] == [
-        "market_trades", "ticker", "status", "market_trades", "ticker", "status",
+        "market_trades", "status", "market_trades", "status",
     ]
     assert [message["type"] for message in sent] == [
-        "subscribe", "subscribe", "subscribe", "unsubscribe", "unsubscribe", "unsubscribe",
+        "subscribe", "subscribe", "unsubscribe", "unsubscribe",
     ]
     assert all(message.get("product_ids") == ["ETH-USD"] for message in sent)
     assert supervisor._shard_products[0] == {"BTC-USD"}
@@ -1164,7 +1164,7 @@ async def test_subscription_deltas_reach_both_sources_with_secondary_market_trad
 
     primary_messages = [json.loads(call.args[0]) for call in primary.send.await_args_list]
     secondary_messages = [json.loads(call.args[0]) for call in secondary.send.await_args_list]
-    assert [message["channel"] for message in primary_messages] == ["market_trades", "ticker", "status"]
+    assert [message["channel"] for message in primary_messages] == ["market_trades", "status"]
     assert [message["channel"] for message in secondary_messages] == ["market_trades"]
     assert all(message["product_ids"] == ["ETH-USD"] for message in primary_messages + secondary_messages)
 
@@ -1176,9 +1176,9 @@ async def test_subscription_deltas_reach_both_sources_with_secondary_market_trad
     primary_messages = [json.loads(call.args[0]) for call in primary.send.await_args_list]
     secondary_messages = [json.loads(call.args[0]) for call in secondary.send.await_args_list]
     assert [message["type"] for message in primary_messages + secondary_messages] == [
-        "unsubscribe", "unsubscribe", "unsubscribe", "unsubscribe",
+        "unsubscribe", "unsubscribe", "unsubscribe",
     ]
-    assert [message["channel"] for message in primary_messages] == ["market_trades", "ticker", "status"]
+    assert [message["channel"] for message in primary_messages] == ["market_trades", "status"]
     assert [message["channel"] for message in secondary_messages] == ["market_trades"]
 
 
@@ -1635,7 +1635,7 @@ async def test_reconciliation_accepts_empty_index_and_unsubscribes_without_disco
     assert supervisor._requirements == {}
     acceptance.clear_series.assert_called_once_with()
     messages = [json.loads(call.args[0]) for call in websocket.send.await_args_list]
-    assert [message["type"] for message in messages] == ["unsubscribe", "unsubscribe", "unsubscribe"]
+    assert [message["type"] for message in messages] == ["unsubscribe", "unsubscribe"]
     assert supervisor._active_websockets[(0, 0)] is websocket
     assert supervisor._shard_products[0] == set()
     assert supervisor._socket_products[(0, 0)] == set()
@@ -1706,7 +1706,7 @@ async def test_reconciliation_retries_partial_delta_send_without_reloading_coinb
     websocket.send.side_effect = None
     assert await supervisor.reconcile_subscriptions() is False
 
-    assert websocket.send.await_count == 4
+    assert websocket.send.await_count == 3
     assert supervisor._socket_products[(0, 0)] == {"BTC-USD", "ETH-USD"}
     pipeline.replace_requirements.assert_awaited_once_with(expanded.requirements)
     product_loader.assert_not_awaited()
@@ -3070,7 +3070,7 @@ async def test_product_universe_removal_prunes_offline_socket_watch():
     await supervisor.refresh_product_universe()
 
     messages = [json.loads(call.args[0]) for call in websocket.send.await_args_list]
-    assert [message["type"] for message in messages] == ["unsubscribe", "unsubscribe", "unsubscribe"]
+    assert [message["type"] for message in messages] == ["unsubscribe", "unsubscribe"]
     assert all(message["product_ids"] == ["ETH-USD"] for message in messages)
     assert supervisor._shard_products[0] == {"BTC-USD"}
     assert supervisor._socket_products[(0, 0)] == {"BTC-USD"}
@@ -3169,7 +3169,7 @@ async def test_reconciliation_rejects_reconnect_plan_before_mutating_runtime_sta
             enabled=True,
             connection_shards=1,
             subscribe_chunk_size=1,
-            subscribe_delay_seconds=1,
+            subscribe_delay_seconds=2,
         ),
         redis=AsyncMock(),
         candle_pipeline=pipeline,
@@ -4126,7 +4126,7 @@ async def test_alias_pairs_share_one_transport_subscription_and_keep_logical_hea
     sent = [json.loads(payload) for payload in socket.sent]
     product_messages = [message for message in sent if "product_ids" in message]
     assert [message["channel"] for message in product_messages] == [
-        "market_trades", "ticker", "status",
+        "market_trades", "status",
     ]
     assert all(message["product_ids"] == ["BTC-USD"] for message in product_messages)
     assert all("BTC-USDC" not in message.get("product_ids", ()) for message in sent)

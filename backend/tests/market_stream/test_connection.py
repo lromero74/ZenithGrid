@@ -45,7 +45,6 @@ def test_subscription_plan_is_heartbeat_first_and_chunk_bounded():
     assert messages[0] == {"type": "subscribe", "channel": "heartbeats"}
     assert [message["channel"] for message in messages[1:]] == [
         "market_trades", "market_trades", "market_trades",
-        "ticker", "ticker", "ticker",
         "status", "status", "status",
     ]
     assert all(len(message["product_ids"]) <= 2 for message in messages[1:])
@@ -68,7 +67,7 @@ def test_incremental_subscription_plan_omits_duplicate_heartbeat():
         include_heartbeat=False,
     )
 
-    assert len(messages) == 6
+    assert len(messages) == 4
     assert all(message["type"] == "subscribe" for message in messages)
     assert all(message["channel"] != "heartbeats" for message in messages)
 

@@ -5,6 +5,11 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.39.60] - 2026-08-08
+
+### Fixed
+- **Streaming candle ingestion no longer subscribes to Coinbase ticker updates that it never uses.** Trade feeds remain redundant and product-status updates continue normally, while removing avoidable websocket work that delayed trade processing and caused incomplete first-pass candles.
+
 ## [v3.39.59] - 2026-08-08
 
 ### Fixed
