@@ -9,7 +9,7 @@ from typing import Any, Awaitable, Callable
 from app.market_stream.coinbase_protocol import ParsedProtocolMessage
 
 
-SUBSCRIPTION_CHANNELS = ("market_trades", "ticker", "status")
+SUBSCRIPTION_CHANNELS = ("market_trades", "status")
 
 
 @dataclass(frozen=True)
