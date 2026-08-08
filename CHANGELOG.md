@@ -5,6 +5,11 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.39.58] - 2026-08-08
+
+### Changed
+- **Streaming parity telemetry now records the latest sampled bucket, mismatched fields, and bounded reference error for each series.** This keeps the production gate fail-closed while making a live mismatch directly diagnosable without retaining unbounded candle or account data.
+
 ## [v3.39.57] - 2026-08-08
 
 ### Fixed
