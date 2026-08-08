@@ -160,6 +160,27 @@ def test_bucket_does_not_close_before_allowed_lateness_boundary():
     assert len(builder.close_ready(now=BASE_TIME + timedelta(seconds=62))) == 1
 
 
+def test_thirty_second_close_grace_keeps_source_delayed_trade_in_candle():
+    builder = OneMinuteCandleBuilder(allowed_lateness_seconds=30)
+    builder.ingest_trade(_trade("first", 1, "100"), received_at=BASE_TIME + timedelta(seconds=1))
+
+    assert builder.close_ready(now=BASE_TIME + timedelta(seconds=61)) == ()
+
+    delayed = builder.ingest_trade(
+        _trade("delayed", 59, "101", "2"),
+        received_at=BASE_TIME + timedelta(seconds=65),
+        source_published_at=BASE_TIME + timedelta(seconds=65),
+    )
+    candles = builder.close_ready(now=BASE_TIME + timedelta(seconds=90))
+
+    assert delayed.accepted is True
+    assert delayed.late_after_close is False
+    assert len(candles) == 1
+    assert candles[0].high == Decimal("101")
+    assert candles[0].close == Decimal("101")
+    assert candles[0].volume == Decimal("3")
+
+
 def test_snapshot_subset_never_builds_candle_but_open_bucket_update_does():
     builder = OneMinuteCandleBuilder(allowed_lateness_seconds=2)
 
