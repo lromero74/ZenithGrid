@@ -12,7 +12,7 @@ def test_stream_config_is_disabled_and_shadow_only_by_default():
     assert config.shadow_mode is True
     assert config.shadow_evaluation_enabled is False
     assert config.execution_enabled is False
-    assert config.connection_shards == 12
+    assert config.connection_shards == 32
     assert config.market_trade_sources == 2
     assert config.allowed_lateness_seconds == 30
     assert config.repair_interval_seconds == 60
