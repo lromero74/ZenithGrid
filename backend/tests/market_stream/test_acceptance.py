@@ -279,7 +279,7 @@ def test_repair_sla_breach_remains_failed_after_the_gap_heals():
 
 
 @pytest.mark.asyncio
-async def test_snapshot_restore_starts_new_quantitative_evidence_window():
+async def test_snapshot_restore_retains_prior_repair_sla_breach():
     key = ("BTC-USD", "ONE_MINUTE")
     original = StreamAcceptanceTracker(repair_sla_seconds=300, continuity_gap_seconds=600)
     original.configure_series({key: 1}, started_at=BASE_TIME)
@@ -297,9 +297,9 @@ async def test_snapshot_restore_starts_new_quantitative_evidence_window():
 
     snapshot = restored.snapshot(now=BASE_TIME + timedelta(seconds=370))
     assert continued is True
-    assert snapshot["repair_sla_breach_count"] == 0
+    assert snapshot["repair_sla_breach_count"] == 1
     assert snapshot["active_repair_sla_breach_count"] == 0
-    assert snapshot["gates"]["no_gap_over_repair_sla"] is True
+    assert snapshot["gates"]["no_gap_over_repair_sla"] is False
 
 
 @pytest.mark.asyncio
@@ -312,23 +312,42 @@ async def test_snapshot_restore_preserves_short_continuity_and_counters():
         published_at=BASE_TIME + timedelta(seconds=61),
     )
     original.observe(degraded_series=set(), now=BASE_TIME + timedelta(seconds=62))
+    original.observe(degraded_series=set(), now=BASE_TIME + timedelta(seconds=122))
     redis = AsyncMock()
-    redis.get.return_value = json.dumps(original.snapshot(now=BASE_TIME + timedelta(seconds=62)))
+    original_snapshot = original.snapshot(now=BASE_TIME + timedelta(seconds=122))
+    redis.get.return_value = json.dumps(original_snapshot)
     restored = StreamAcceptanceTracker()
 
     continued = await restored.restore_snapshot(
         redis,
         {("BTC-USD", "ONE_MINUTE"): 1},
-        now=BASE_TIME + timedelta(seconds=70),
+        now=BASE_TIME + timedelta(seconds=130),
     )
 
     assert continued is True
-    snapshot = restored.snapshot(now=BASE_TIME + timedelta(seconds=70))
-    assert snapshot["expected_closes"] == 0
-    assert snapshot["emitted_closes"] == 0
-    assert snapshot["window_started_at"] == (BASE_TIME + timedelta(seconds=70)).isoformat()
+    snapshot = restored.snapshot(now=BASE_TIME + timedelta(seconds=130))
+    assert snapshot["expected_closes"] == original_snapshot["expected_closes"]
+    assert snapshot["emitted_closes"] == original_snapshot["emitted_closes"]
+    assert snapshot["evidence_accrued_seconds"] == original_snapshot["evidence_accrued_seconds"]
+    assert snapshot["evidence_accruing"] is False
+    assert snapshot["window_started_at"] == original_snapshot["window_started_at"]
     assert snapshot["restart_recovery_count"] == 0
     assert snapshot["restart_recovery_pending"] is True
+
+    restored.observe(degraded_series=set(), now=BASE_TIME + timedelta(seconds=131))
+    before_proof = restored.snapshot(now=BASE_TIME + timedelta(seconds=131))
+    assert before_proof["evidence_accruing"] is False
+
+    live_start = BASE_START + 180
+    restored.record_trades((_trade("BTC-USD", live_start),))
+    restored.record_candles(
+        (_candle("BTC-USD", live_start),),
+        published_at=BASE_TIME + timedelta(seconds=241),
+    )
+    recovered = restored.snapshot(now=BASE_TIME + timedelta(seconds=241))
+    assert recovered["restart_recovery_pending"] is False
+    assert recovered["evidence_accruing"] is True
+    assert recovered["evidence_accrued_seconds"] == original_snapshot["evidence_accrued_seconds"]
 
 
 @pytest.mark.asyncio
@@ -416,7 +435,7 @@ async def test_restored_gap_cohort_blocks_boundary_probe_without_live_repair_sla
 
     restored.observe(degraded_series=set(), now=BASE_TIME + timedelta(seconds=318))
     ready = restored.snapshot(now=BASE_TIME + timedelta(seconds=318))
-    assert ready["window_started_at"] == (BASE_TIME + timedelta(seconds=15)).isoformat()
+    assert ready["window_started_at"] == BASE_TIME.isoformat()
     assert ready["restart_recovery_gap_count"] == 0
     assert ready["restart_capture_next_bucket"] is True
     assert ready["repair_sla_breach_count"] == 0
@@ -829,11 +848,11 @@ async def test_restart_recovery_survives_warming_and_requires_a_post_ready_live_
         now=BASE_TIME + timedelta(seconds=71),
     )
     first_warming = restored.snapshot(now=BASE_TIME + timedelta(seconds=71))
-    assert first_warming["expected_closes"] == 0
+    assert first_warming["expected_closes"] == 1
     assert first_warming["restart_recovery_count"] == 0
     assert first_warming["restart_recovery_pending"] is True
     # Warming pauses evidence accrual; the restored window itself survives.
-    assert first_warming["window_reset_reason"] == "restart_restored"
+    assert first_warming["window_reset_reason"] == "series_configured"
     assert first_warming["evidence_accruing"] is False
 
     restored.observe(
@@ -842,7 +861,7 @@ async def test_restart_recovery_survives_warming_and_requires_a_post_ready_live_
         now=BASE_TIME + timedelta(seconds=76),
     )
     repeated_warming = restored.snapshot(now=BASE_TIME + timedelta(seconds=76))
-    assert repeated_warming["window_started_at"] == (BASE_TIME + timedelta(seconds=70)).isoformat()
+    assert repeated_warming["window_started_at"] == BASE_TIME.isoformat()
     assert repeated_warming["restart_recovery_pending"] is True
     assert repeated_warming["window_reset_count"] == first_warming["window_reset_count"]
 
@@ -852,13 +871,13 @@ async def test_restart_recovery_survives_warming_and_requires_a_post_ready_live_
         now=BASE_TIME + timedelta(seconds=80),
     )
     ready = restored.snapshot(now=BASE_TIME + timedelta(seconds=80))
-    assert ready["window_started_at"] == (BASE_TIME + timedelta(seconds=70)).isoformat()
+    assert ready["window_started_at"] == BASE_TIME.isoformat()
     assert ready["gates"]["history_ready_100"] is True
     assert ready["restart_recovery_pending"] is True
     assert ready["restart_capture_next_bucket"] is True
-    assert ready["window_reset_reason"] == "restart_restored"
+    assert ready["window_reset_reason"] == "series_configured"
     assert ready["window_reset_count"] == first_warming["window_reset_count"]
-    assert ready["evidence_accruing"] is True
+    assert ready["evidence_accruing"] is False
 
     live_start = BASE_START + 120
     restored.record_trades((_trade("BTC-USD", live_start),))
@@ -951,7 +970,7 @@ async def test_same_cohort_recovery_proofs_survive_warming_and_membership_change
     )
     second_restart.observe(degraded_series=set(), now=BASE_TIME + timedelta(seconds=140))
     preserved = second_restart.snapshot(now=BASE_TIME + timedelta(seconds=140))
-    assert preserved["expected_closes"] == 0
+    assert preserved["expected_closes"] == completed_payload["expected_closes"]
     assert preserved["repaired_gap_count"] == 1
     assert preserved["restart_recovery_count"] == 1
     assert preserved["reconnect_recovery_count"] == 1
@@ -1140,12 +1159,12 @@ async def test_production_sized_restart_restores_beyond_live_observation_gap():
 
     assert continued is True
     snapshot = restored.snapshot(now=restart_time)
-    assert snapshot["window_started_at"] == restart_time.isoformat()
+    assert snapshot["window_started_at"] == BASE_TIME.isoformat()
     assert snapshot["expected_closes"] == 0
     assert snapshot["restart_restore_max_age_seconds"] == 120
     assert snapshot["restart_recovery_pending"] is True
-    assert snapshot["window_reset_reason"] == "restart_restored"
-    assert snapshot["window_reset_count"] >= 2
+    assert snapshot["window_reset_reason"] == "series_configured"
+    assert snapshot["window_reset_count"] == 1
 
     restored.observe(degraded_series=set(), now=restart_time)
     restored.observe(degraded_series=set(), now=restart_time + timedelta(seconds=31))
@@ -1196,7 +1215,7 @@ async def test_requirement_change_across_restart_retains_overlapping_cohort():
     assert continued is True
     snapshot = restored.snapshot(now=restart_time)
     assert snapshot["eligible_one_minute_series"] == 2
-    assert snapshot["window_reset_reason"] == "restart_restored"
+    assert snapshot["window_reset_reason"] == "series_configured"
     assert snapshot["restart_recovery_pending"] is True
 
     disjoint = StreamAcceptanceTracker()

@@ -252,8 +252,14 @@ class StreamAcceptanceTracker:
                 continue
             close_at = datetime.fromtimestamp(candle.start + ONE_MINUTE_SECONDS, tz=timezone.utc)
             self._pending_latency[key] = (checked_at - close_at).total_seconds()
-            completed_restart_boundary = completed_restart_boundary or key in self._restart_boundary_buckets
+            is_restart_boundary = key in self._restart_boundary_buckets
+            completed_restart_boundary = completed_restart_boundary or is_restart_boundary
             self._restart_boundary_buckets.discard(key)
+            if is_restart_boundary:
+                self._pending_latency.pop(key, None)
+                self._next_bucket[candle.product_id] = max(
+                    self._next_bucket[candle.product_id], candle.start + ONE_MINUTE_SECONDS,
+                )
             added += 1
         if completed_restart_boundary and self._restart_recovery_pending and not self._restart_boundary_buckets:
             self._restart_recovery_count += 1
@@ -261,6 +267,7 @@ class StreamAcceptanceTracker:
             self._restart_recovery_gap_series.clear()
             self._restart_recovery_seen_buckets.clear()
             self._restart_gap_capture_pending = False
+            self._accrual_resumed_at = checked_at
         return added
 
     def record_trades(self, trades: Iterable[TradeEvent]) -> int:
@@ -271,6 +278,17 @@ class StreamAcceptanceTracker:
             if trade.product_id not in self._next_bucket:
                 continue
             if self._accrual_resumed_at is None:
+                start = int(trade.event_time.timestamp() // ONE_MINUTE_SECONDS) * ONE_MINUTE_SECONDS
+                if (
+                    self._restart_recovery_pending
+                    and self._restart_capture_next_bucket
+                    and start >= self._next_bucket[trade.product_id]
+                ):
+                    key = (trade.product_id, start)
+                    self._pending_latency[key] = None
+                    self._restart_boundary_buckets.add(key)
+                    self._restart_capture_next_bucket = False
+                    added += 1
                 # Paused (warming/restart-blocked): keep trade freshness for the
                 # candle-progress check but credit no evidence buckets.
                 if self._last_trade_at is None or trade.event_time > self._last_trade_at:
@@ -326,11 +344,7 @@ class StreamAcceptanceTracker:
         }
         was_warming = bool(self._warming_series)
         restart_exempt_before = set(self._restart_recovery_gap_series)
-        restart_was_blocked = self._restart_recovery_pending and bool(
-            self._warming_series
-            or self._restart_recovery_gap_series
-            or self._restart_gap_capture_pending
-        )
+        restart_was_blocked = self._restart_recovery_pending
         continuous = not warming and not was_warming
         if (
             self._last_observed_at is not None
@@ -358,14 +372,16 @@ class StreamAcceptanceTracker:
         for key in newly_live_degraded:
             self._gap_started_at[key] = checked_at
             self._active_repair_sla_breaches.discard(key)
-        restart_blocked = self._restart_recovery_pending and bool(
-            warming
-            or self._restart_recovery_gap_series
-            or self._restart_gap_capture_pending
-        )
+        restart_blocked = self._restart_recovery_pending
         if restart_was_blocked and not restart_blocked:
             continuous = False
-        if not restart_blocked and self._restart_recovery_pending and not self._restart_boundary_buckets:
+        if (
+            self._restart_recovery_pending
+            and not warming
+            and not self._restart_recovery_gap_series
+            and not self._restart_gap_capture_pending
+            and not self._restart_boundary_buckets
+        ):
             self._restart_capture_next_bucket = True
         self._warming_series = warming
         first_observation = not self._readiness_observed
@@ -382,7 +398,13 @@ class StreamAcceptanceTracker:
                 )
             self._accrual_resumed_at = None
             # Pending buckets spanning the pause are uncredited, not counted.
-            self._pending_latency.clear()
+            # Keep the dedicated restart boundary until its live close proves
+            # recovery; it is discarded without becoming a quantitative sample.
+            self._pending_latency = {
+                key: latency
+                for key, latency in self._pending_latency.items()
+                if key in self._restart_boundary_buckets
+            }
         elif not blocked and self._accrual_resumed_at is None:
             self._accrual_resumed_at = checked_at
             first_bucket = _next_full_bucket(checked_at)
@@ -563,9 +585,23 @@ class StreamAcceptanceTracker:
         )
         payload = self._retained_snapshot_payload(payload, checked_at=checked_at)
         self._restore_state(payload, checked_at=checked_at, last_observed_at=last_observed_at)
-        self._reset_window(checked_at, preserve_recovery=True, reason="restart_restored")
+        self._last_observed_at = None
+        self._last_trade_at = None
+        self._pending_latency.clear()
+        first_bucket = _next_full_bucket(checked_at)
+        self._next_bucket = {
+            product_id: max(start, first_bucket)
+            for product_id, start in self._next_bucket.items()
+        }
+        self._gap_started_at.clear()
+        self._active_repair_sla_breaches.clear()
+        self._accrual_resumed_at = None
         self._restart_recovery_pending = True
+        self._restart_recovery_gap_series.clear()
+        self._restart_recovery_seen_buckets.clear()
         self._restart_gap_capture_pending = True
+        self._restart_boundary_buckets.clear()
+        self._restart_capture_next_bucket = False
         return True
 
     def _reset_window(
@@ -749,6 +785,24 @@ class StreamAcceptanceTracker:
             raise ValueError("acceptance next-bucket state is misaligned")
         self._window_started_at = window_started_at
         self._last_observed_at = last_observed_at
+        window_reset_reason = payload.get("window_reset_reason")
+        if window_reset_reason is not None and not isinstance(window_reset_reason, str):
+            raise ValueError("acceptance window reset reason is invalid")
+        window_reset_count = payload.get("window_reset_count")
+        if not isinstance(window_reset_count, int) or isinstance(window_reset_count, bool) or window_reset_count < 0:
+            raise ValueError("acceptance window reset count is invalid")
+        evidence_accrued_seconds = payload.get("evidence_accrued_seconds")
+        if (
+            not isinstance(evidence_accrued_seconds, (int, float))
+            or isinstance(evidence_accrued_seconds, bool)
+            or not math.isfinite(evidence_accrued_seconds)
+            or evidence_accrued_seconds < 0
+        ):
+            raise ValueError("acceptance accrued evidence is invalid")
+        self._window_reset_reason = window_reset_reason
+        self._window_reset_count = window_reset_count
+        self._evidence_accrued_seconds = float(evidence_accrued_seconds)
+        self._accrual_resumed_at = None
         self._next_bucket = restored_buckets
         self._pending_latency = self._restore_pending_latency(payload)
         raw_warming = payload.get("warming_series")
@@ -779,6 +833,14 @@ class StreamAcceptanceTracker:
         self._last_coinbase_rate_limit_at = last_rate_limit
         self._gap_started_at = self._restore_gaps(payload, checked_at=checked_at)
         self._active_repair_sla_breaches = self._restore_active_breaches(payload)
+        raw_breached = payload.get("breached_series")
+        if not isinstance(raw_breached, list):
+            raise ValueError("acceptance breached-series state is invalid")
+        self._breached_series = {_deserialize_series(value) for value in raw_breached}
+        if len(self._breached_series) != len(raw_breached) or self._breached_series - set(self._requirements):
+            raise ValueError("acceptance breached-series state is invalid")
+        if len(self._breached_series) > self._repair_sla_breach_count:
+            raise ValueError("acceptance breached-series state is inconsistent")
 
     def _restore_pending_latency(self, payload: dict[str, Any]) -> dict[tuple[str, int], float | None]:
         raw_pending = payload.get("pending_latency")

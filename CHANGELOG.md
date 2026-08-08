@@ -5,6 +5,11 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.39.52] - 2026-08-08
+
+### Fixed
+- **A healthy streaming-service restart no longer erases already-valid acceptance evidence.** The acceptance tracker now restores its verified generation, availability/on-time samples, and prior recovery proofs from a fresh durable snapshot. It still fails closed: unfinished pre-restart samples are discarded, time while the service is restarting never counts, and collection remains paused until a newly streamed candle proves post-restart continuity.
+
 ## [v3.39.51] - 2026-08-08
 
 ### Fixed
