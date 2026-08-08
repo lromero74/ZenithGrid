@@ -59,6 +59,7 @@ logger = logging.getLogger(__name__)
 COINBASE_MARKET_DATA_URL = "wss://advanced-trade-ws.coinbase.com"
 SHADOW_TELEMETRY_TIMEOUT_SECONDS = 2.0
 SHUTDOWN_HEALTH_TIMEOUT_SECONDS = 2.0
+MAX_CONCURRENT_CONNECTION_STARTS = 4
 
 
 class CoinbaseStreamSupervisor(ProductUniverseCoordinatorMixin):
@@ -148,7 +149,7 @@ class CoinbaseStreamSupervisor(ProductUniverseCoordinatorMixin):
             for source_key in self._socket_products
         }
         self._active_websockets: dict[tuple[int, int], Any] = {}
-        self._connection_start_lock = asyncio.Lock()
+        self._connection_start_slots = asyncio.Semaphore(MAX_CONCURRENT_CONNECTION_STARTS)
         self._source_locks = {key: asyncio.Lock() for key in self._socket_products}
         self._source_update_events = {key: asyncio.Event() for key in self._socket_products}
         self._transport_observed_products: set[str] = set()
@@ -862,7 +863,7 @@ class CoinbaseStreamSupervisor(ProductUniverseCoordinatorMixin):
                 self._source_update_events[source_key].clear()
             handshake_locked = False
             try:
-                await self._connection_start_lock.acquire()
+                await self._connection_start_slots.acquire()
                 handshake_locked = True
                 async with self.connect(COINBASE_MARKET_DATA_URL) as websocket:
                     await self.candle_pipeline.set_close_source_active(source_key, active=True)
@@ -894,7 +895,7 @@ class CoinbaseStreamSupervisor(ProductUniverseCoordinatorMixin):
                         self._active_websockets[source_key] = websocket
                         self._socket_products[source_key] = set(transport_products)
                         self._source_logical_products[source_key] = set(connected_products)
-                    self._connection_start_lock.release()
+                    self._connection_start_slots.release()
                     handshake_locked = False
                     async for raw_message in websocket:
                         raw_size = len(raw_message.encode()) if isinstance(raw_message, str) else len(raw_message)
@@ -965,7 +966,7 @@ class CoinbaseStreamSupervisor(ProductUniverseCoordinatorMixin):
                 logger.warning("Coinbase stream shard %s source %s disconnected: %s", shard_id, source_id, exc)
             finally:
                 if handshake_locked:
-                    self._connection_start_lock.release()
+                    self._connection_start_slots.release()
                 lost_products = self.health.record_disconnected(shard_id, source_id=source_id)
                 async with self._source_locks[source_key]:
                     self._active_websockets.pop(source_key, None)
