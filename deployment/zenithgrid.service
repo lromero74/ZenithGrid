@@ -1,20 +1,17 @@
 # ZenithGrid backend — systemd *user* unit for the fedora.local host.
 #
-# ⚠️ STANDBY ONLY (since 2026-06-13): production moved to AWS Lightsail. The live
-#    prod unit is now `deployment/zenithgrid-lightsail.service` (native, no distrobox).
-#    This Fedora --user unit is kept for the stopped warm-standby / rollback path only.
-#    It is currently disabled on fedora.local — do NOT enable/start it while
-#    Lightsail runs.
+# ⚠️ RETIRED LEGACY UNIT (verified 2026-08-07): Fedora is the live production
+#    origin for bigtruckincrypto.com. Do not enable this service. The authoritative
+#    boot unit is `deployment/zenithgrid-local.service`, which starts PostgreSQL,
+#    Valkey, web, and the trader inside one supervised `zenith-box` session.
 #
-# Fedora standby operating note (verified 2026-08-07):
-#   `zenithgrid-postgres.service`, `zenithgrid-redis.service`,
-#   `zenithgrid-web.service`, and `zenithgrid-trader.service` are also disabled.
-#   They must not be enabled independently: each launches a foreground
-#   `distrobox enter` session in the same non-persistent `zenith-box`; competing
-#   starts/restarts can tear down the shared container and create a crash loop.
-#   Before deliberately restoring this standby, replace those separate service
-#   units with one supervised container runtime (or otherwise make the container
-#   persistent) and test a cold boot end-to-end.
+# Why the one-stack unit matters: `zenith-box` is non-persistent. The old separate
+# `zenithgrid-postgres`, `zenithgrid-redis`, `zenithgrid-web`, and
+# `zenithgrid-trader` services each start their own foreground `distrobox enter`
+# session, so independent restarts can stop the shared container and crash the
+# whole stack. The old `zenithgrid-watchdog.timer` has the same problem and must
+# remain disabled/masked. To intentionally return to the legacy layout, unmask
+# those units, disable `zenithgrid-local.service`, and test a cold boot first.
 #
 # Install to: ~/.config/systemd/user/zenithgrid.service
 # Then:       systemctl --user daemon-reload && systemctl --user enable --now zenithgrid
