@@ -202,6 +202,22 @@ class CandleParityService:
             added += 1
         return added
 
+    def invalidate_candles(self, candles: Iterable[tuple[str, str, int]]) -> int:
+        """Discard pending comparisons for candles that require authoritative repair."""
+        invalidated = 0
+        for product_id, timeframe, start in candles:
+            series_key = (product_id, timeframe)
+            pending = self._pending_by_series.get(series_key)
+            if pending is None or pending.candle.start != start:
+                continue
+            self._pending_by_series.pop(series_key)
+            try:
+                self._pending_order.remove(series_key)
+            except ValueError:
+                pass
+            invalidated += 1
+        return invalidated
+
     async def run_ready(self, *, now: datetime | None = None) -> tuple[ParityResult, ...]:
         checked_at = now or datetime.now(timezone.utc)
         if checked_at.tzinfo is None or checked_at.utcoffset() is None:

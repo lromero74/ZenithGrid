@@ -67,6 +67,18 @@ def test_parity_configures_reference_backfill_product_transports():
 
 
 @pytest.mark.asyncio
+async def test_late_repair_invalidation_discards_pending_candidate_before_reference_request():
+    reference_loader = AsyncMock(return_value=_candle(60))
+    service = CandleParityService(reference_loader=reference_loader)
+    service.enqueue_candles((_candle(60),))
+
+    assert service.invalidate_candles(("BTC-USD", "ONE_MINUTE", 60) for _ in range(1)) == 1
+    assert service.pending_count == 0
+    assert await service.run_ready(now=datetime.fromtimestamp(150, tz=timezone.utc)) == ()
+    reference_loader.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 async def test_default_reference_loader_fetches_the_exact_closed_rest_bucket():
     fetch = AsyncMock(return_value=[
         {
