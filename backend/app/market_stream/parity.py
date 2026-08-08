@@ -661,10 +661,9 @@ def _valid_evidence_series(
     divergence_threshold: int,
     recovery_threshold: int,
 ) -> bool:
-    if not isinstance(raw_series, dict) or set(raw_series) != set(required_series):
+    if not isinstance(raw_series, dict) or not set(raw_series).issubset(required_series):
         return False
-    for key in required_series:
-        state = raw_series.get(key)
+    for key, state in raw_series.items():
         if not isinstance(state, dict):
             return False
         divergences = state.get("consecutive_divergences")
