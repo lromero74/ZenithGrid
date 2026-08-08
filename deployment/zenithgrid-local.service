@@ -1,0 +1,19 @@
+[Unit]
+Description=ZenithGrid local production stack in zenith-box distrobox
+After=podman.socket
+Wants=podman.socket
+# The legacy one-process-per-service layout cannot coexist with this stack.
+# These units are masked on fedora.local; retain the conflicts as a guardrail.
+Conflicts=zenithgrid-postgres.service zenithgrid-redis.service zenithgrid-web.service zenithgrid-trader.service
+
+[Service]
+Type=simple
+ExecStartPre=/usr/bin/distrobox enter --name zenith-box -- /bin/true
+ExecStart=/usr/bin/distrobox enter --name zenith-box -- /bin/bash /home/louis/ZenithGrid/deployment/run-zenithgrid-local.sh
+Restart=on-failure
+RestartSec=5
+KillMode=mixed
+TimeoutStopSec=90
+
+[Install]
+WantedBy=default.target
