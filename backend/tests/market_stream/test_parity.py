@@ -460,6 +460,32 @@ async def test_evidence_totals_restore_only_for_exact_requirement_generation():
 
 
 @pytest.mark.asyncio
+async def test_exact_generation_restores_sparse_live_evidence_for_uncompared_series():
+    requirements = (
+        ("BTC-USD", "ONE_MINUTE"),
+        ("ETH-USD", "ONE_MINUTE"),
+    )
+    source = CandleParityService(reference_loader=AsyncMock(side_effect=lambda candle: candle))
+    source.retain_series(requirements, evidence_started_at=BASE_TIME)
+    first_start = int(BASE_TIME.timestamp())
+    for start in (first_start, first_start + 60, first_start + 120):
+        source.enqueue_candles((_candle(start),))
+        await source.run_ready(now=datetime.fromtimestamp(start + 65, tz=timezone.utc))
+    payload = source.snapshot(now=BASE_TIME + timedelta(minutes=4))
+    assert set(payload["series"]) == {"BTC-USD|ONE_MINUTE"}
+    redis = AsyncMock()
+    redis.get.return_value = json.dumps(payload)
+    restored = CandleParityService(reference_loader=AsyncMock())
+    restored.retain_series(requirements, evidence_started_at=BASE_TIME)
+
+    assert await restored.restore_snapshot(redis, now=BASE_TIME + timedelta(minutes=5)) == 1
+    snapshot = restored.snapshot(now=BASE_TIME + timedelta(minutes=5))
+    assert snapshot["totals"]["match"] == 3
+    assert snapshot["validated_series_count"] == 1
+    assert restored.is_quarantined("ETH-USD", "ONE_MINUTE") is True
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("field", "value"),
     [

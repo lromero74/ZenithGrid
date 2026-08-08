@@ -5,6 +5,11 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.39.53] - 2026-08-08
+
+### Fixed
+- **Streaming parity evidence now survives a healthy restart while the full production cohort is still being sampled.** A fresh snapshot can safely restore comparisons already made for the subset of pairs that has produced candles, while untouched pairs remain quarantined until they are independently verified. Previously the restore path required all configured pairs to appear in the snapshot, causing early-but-valid parity totals to be discarded after a restart.
+
 ## [v3.39.52] - 2026-08-08
 
 ### Fixed
