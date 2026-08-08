@@ -943,8 +943,12 @@ class CoinbaseStreamSupervisor(ProductUniverseCoordinatorMixin):
                         acceptance_active = self.requirement_loader is None or bool(self._requirements)
                         if self.acceptance_tracker is not None and acceptance_active and message.trades:
                             self.acceptance_tracker.record_trades(message.trades)
-                        if self.parity_service is not None and published:
-                            self.parity_service.enqueue_candles(published)
+                        if self.parity_service is not None:
+                            if published:
+                                self.parity_service.enqueue_candles(published)
+                            invalidations = await self.candle_pipeline.drain_parity_invalidations()
+                            if invalidations:
+                                self.parity_service.invalidate_candles(invalidations)
                         queue_shadow_closes(self.shadow_close_capture_writer, published)
                         if self.acceptance_tracker is not None and acceptance_active and published:
                             self.acceptance_tracker.record_candles(published, published_at=received_at)

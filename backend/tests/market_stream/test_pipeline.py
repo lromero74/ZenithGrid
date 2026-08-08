@@ -132,6 +132,31 @@ async def test_process_trades_closes_stores_and_checkpoints_ready_candle():
 
 
 @pytest.mark.asyncio
+async def test_late_trade_repair_invalidates_pending_parity_candle():
+    pipeline = StreamCandlePipeline(redis=AsyncMock(), checkpoint_store=AsyncMock())
+    pipeline.configure_requirements({("BTC-USD", "ONE_MINUTE"): 1})
+
+    await pipeline.process_trades(
+        (_trade("first", 1),),
+        received_at=BASE_TIME + timedelta(seconds=1),
+        product_ids=("BTC-USD",),
+    )
+    await pipeline.process_trades(
+        (),
+        received_at=BASE_TIME + timedelta(seconds=62),
+        product_ids=("BTC-USD",),
+    )
+    await pipeline.process_trades(
+        (_trade("late", 30),),
+        received_at=BASE_TIME + timedelta(seconds=63),
+        product_ids=("BTC-USD",),
+    )
+
+    assert await pipeline.drain_parity_invalidations() == (("BTC-USD", "ONE_MINUTE", int(BASE_TIME.timestamp())),)
+    assert await pipeline.drain_parity_invalidations() == ()
+
+
+@pytest.mark.asyncio
 async def test_checkpoint_write_failure_keeps_closed_candle_available():
     persisted = []
     attempts = 0
