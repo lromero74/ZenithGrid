@@ -47,8 +47,8 @@ def reset_rate_limiter():
     mod._last_request_time = 0.0
     mod._last_physical_request_time = 0.0
     mod._next_physical_ticket = 0
-    mod._serving_physical_ticket = 0
-    mod._cancelled_physical_tickets.clear()
+    mod._pending_physical_requests.clear()
+    mod._active_physical_ticket = None
     mod._public_rate_limit_cooldown_until = 0.0
     mod._priority_request_waiters = 0
 
@@ -531,6 +531,25 @@ class TestGetCurrentPrice:
         assert price1 == pytest.approx(51.0)
         assert price2 == pytest.approx(51.0)
         assert mock.call_count == 1
+
+    @pytest.mark.asyncio
+    async def test_concurrent_cache_misses_share_one_ticker_request(self):
+        release = asyncio.Event()
+
+        async def delayed_ticker(_product_id):
+            await release.wait()
+            return {"best_bid": "50", "best_ask": "52"}
+
+        with patch(
+            "app.coinbase_api.public_market_data.get_ticker",
+            side_effect=delayed_ticker,
+        ) as ticker:
+            first = asyncio.create_task(get_current_price("CACHE-USD"))
+            second = asyncio.create_task(get_current_price("CACHE-USD"))
+            await asyncio.sleep(0)
+            ticker.assert_awaited_once_with("CACHE-USD")
+            release.set()
+            assert await asyncio.gather(first, second) == [pytest.approx(51.0), pytest.approx(51.0)]
 
 
 # ---------------------------------------------------------------------------

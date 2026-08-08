@@ -337,36 +337,36 @@ async def get_current_price(product_id: str) -> float:
     if await api_cache.is_not_found(cache_key):
         raise ValueError(f"{product_id} not found (negative cached)")
 
-    cached = await api_cache.get(cache_key)
-    if cached is not None:
-        return cached
+    async def fetch_price() -> float:
+        if await api_cache.is_not_found(cache_key):
+            raise ValueError(f"{product_id} not found (negative cached)")
+        try:
+            ticker = await get_ticker(product_id)
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code == 404:
+                await api_cache.mark_not_found(cache_key, NEGATIVE_CACHE_TTL)
+            raise
 
-    try:
-        ticker = await get_ticker(product_id)
-    except httpx.HTTPStatusError as exc:
-        if exc.response.status_code == 404:
-            await api_cache.mark_not_found(cache_key, NEGATIVE_CACHE_TTL)
-        raise
+        best_bid = float(ticker.get("best_bid", 0))
+        best_ask = float(ticker.get("best_ask", 0))
 
-    best_bid = float(ticker.get("best_bid", 0))
-    best_ask = float(ticker.get("best_ask", 0))
-
-    if best_bid > 0 and best_ask > 0:
-        price = (best_bid + best_ask) / 2.0
-    else:
-        trades = ticker.get("trades", [])
-        if trades:
-            price = float(trades[0].get("price", 0))
+        if best_bid > 0 and best_ask > 0:
+            price = (best_bid + best_ask) / 2.0
         else:
-            price = 0.0
+            trades = ticker.get("trades", [])
+            if trades:
+                price = float(trades[0].get("price", 0))
+            else:
+                price = 0.0
 
-    if price <= 0:
-        raise ValueError(
-            f"Invalid/missing price for {product_id} (got {price}); refusing to return 0.0"
-        )
+        if price <= 0:
+            raise ValueError(
+                f"Invalid/missing price for {product_id} (got {price}); refusing to return 0.0"
+            )
 
-    await api_cache.set(cache_key, price, PRICE_CACHE_TTL)
-    return price
+        return price
+
+    return await api_cache.get_or_fetch(cache_key, fetch_price, PRICE_CACHE_TTL)
 
 
 async def get_btc_usd_price() -> float:
