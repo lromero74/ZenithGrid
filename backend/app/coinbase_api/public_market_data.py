@@ -42,8 +42,8 @@ _rate_lock = threading.Lock()
 _last_request_time: float = 0.0
 _last_physical_request_time: float = 0.0
 _next_physical_ticket = 0
-_serving_physical_ticket = 0
-_cancelled_physical_tickets: set[int] = set()
+_pending_physical_requests: dict[int, bool] = {}
+_active_physical_ticket: Optional[int] = None
 _public_rate_limit_cooldown_until = 0.0
 _priority_request_waiters = 0
 _rate_limit_observer_lock = threading.Lock()
@@ -102,7 +102,7 @@ async def _public_request(
     callers disable retries so every physical request consumes a fresh permit.
     """
     global _last_request_time, _last_physical_request_time, _priority_request_waiters
-    global _next_physical_ticket, _serving_physical_ticket
+    global _next_physical_ticket, _active_physical_ticket
     global _public_rate_limit_cooldown_until
 
     url = f"{BASE_URL}{endpoint}"
@@ -131,14 +131,22 @@ async def _public_request(
                     with _rate_lock:
                         physical_ticket = _next_physical_ticket
                         _next_physical_ticket += 1
+                        _pending_physical_requests[physical_ticket] = priority
                     try:
-                        # Keep one physical response turn active at a time. Merely
-                        # timestamping before client.get allows stalled coroutines
-                        # to resume out of order and burst together.
+                        # Keep one physical response turn active at a time. Priority
+                        # requests may pass queued normal callers, but never the
+                        # request already in flight.
                         while True:
                             with _rate_lock:
                                 now = time.monotonic()
-                                if physical_ticket != _serving_physical_ticket:
+                                next_ticket = min(
+                                    _pending_physical_requests,
+                                    key=lambda ticket: (
+                                        0 if _pending_physical_requests[ticket] else 1,
+                                        ticket,
+                                    ),
+                                )
+                                if _active_physical_ticket is not None or physical_ticket != next_ticket:
                                     emission_wait = PUBLIC_REQUEST_MIN_INTERVAL_SECONDS
                                 else:
                                     emission_wait = max(
@@ -151,6 +159,8 @@ async def _public_request(
                                 )
                                 if emission_wait == 0.0:
                                     _last_physical_request_time = now
+                                    _active_physical_ticket = physical_ticket
+                                    _pending_physical_requests.pop(physical_ticket, None)
                                     if priority_registered:
                                         _priority_request_waiters -= 1
                                         priority_registered = False
@@ -159,13 +169,10 @@ async def _public_request(
                         resp = await client.get(url, params=params)
                     finally:
                         with _rate_lock:
-                            if physical_ticket == _serving_physical_ticket:
-                                _serving_physical_ticket += 1
-                                while _serving_physical_ticket in _cancelled_physical_tickets:
-                                    _cancelled_physical_tickets.remove(_serving_physical_ticket)
-                                    _serving_physical_ticket += 1
+                            if _active_physical_ticket == physical_ticket:
+                                _active_physical_ticket = None
                             else:
-                                _cancelled_physical_tickets.add(physical_ticket)
+                                _pending_physical_requests.pop(physical_ticket, None)
 
                 if resp.status_code == 429:
                     logger.warning("Public API rate-limited (429) for %s", endpoint)
