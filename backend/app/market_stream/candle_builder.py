@@ -126,8 +126,8 @@ class OneMinuteCandleBuilder:
             self.duplicate_count += 1
             return TradeIngestResult(False, True, False, False, bucket_start)
 
-        self._remember_trade_id(trade.product_id, trade.trade_id)
         if trade.event_time.timestamp() > received_at.timestamp() + self.max_future_skew_seconds:
+            self._remember_trade_id(trade.product_id, trade.trade_id)
             self._repair_events.append(CandleRepairEvent(
                 product_id=trade.product_id,
                 trade_id=trade.trade_id,
@@ -137,13 +137,14 @@ class OneMinuteCandleBuilder:
                 reason="future_skew",
             ))
             return TradeIngestResult(False, False, False, True, bucket_start)
-        if trade.snapshot:
-            return TradeIngestResult(False, False, False, False, bucket_start)
         deadline = bucket_start + ONE_MINUTE_SECONDS + self.allowed_lateness_seconds
         deadline_observed_at = min(
             received_at,
             max(trade.event_time, source_published_at or received_at),
         )
+        if trade.snapshot and deadline_observed_at.timestamp() >= deadline:
+            return TradeIngestResult(False, False, False, False, bucket_start)
+        self._remember_trade_id(trade.product_id, trade.trade_id)
         published = bucket_start <= self._last_closed_start.get(trade.product_id, -1)
         source_late = deadline_observed_at.timestamp() >= deadline
         if published or source_late:
