@@ -552,7 +552,7 @@ class TestGetArticleImage:
         mock_session_maker.return_value.__aexit__ = AsyncMock(return_value=None)
 
         result_obj = AsyncMock()
-        result_obj.first = lambda: (None,)
+        result_obj.first = lambda: (None, None)
         mock_db.execute = AsyncMock(return_value=result_obj)
 
         from app.news_routers.news_router import get_article_image
@@ -569,7 +569,7 @@ class TestGetArticleImage:
         mock_session_maker.return_value.__aexit__ = AsyncMock(return_value=None)
 
         result_obj = AsyncMock()
-        result_obj.first = lambda: ("missing.webp",)
+        result_obj.first = lambda: ("missing.webp", None)
         mock_db.execute = AsyncMock(return_value=result_obj)
 
         with patch("app.services.news_image_cache.NEWS_IMAGES_DIR", tmp_path):
@@ -589,7 +589,7 @@ class TestGetArticleImage:
 
         # Use a path that resolves outside NEWS_IMAGES_DIR
         result_obj = AsyncMock()
-        result_obj.first = lambda: ("../../etc/passwd",)
+        result_obj.first = lambda: ("../../etc/passwd", None)
         mock_db.execute = AsyncMock(return_value=result_obj)
 
         with patch("app.services.news_image_cache.NEWS_IMAGES_DIR", tmp_path):
@@ -611,7 +611,7 @@ class TestGetArticleImage:
         mock_session_maker.return_value.__aexit__ = AsyncMock(return_value=None)
 
         result_obj = AsyncMock()
-        result_obj.first = lambda: ("thumb.webp",)
+        result_obj.first = lambda: ("thumb.webp", None)
         mock_db.execute = AsyncMock(return_value=result_obj)
 
         with patch("app.services.news_image_cache.NEWS_IMAGES_DIR", tmp_path):
@@ -634,7 +634,7 @@ class TestGetArticleImage:
         mock_session_maker.return_value.__aexit__ = AsyncMock(return_value=None)
 
         result_obj = AsyncMock()
-        result_obj.first = lambda: ("thumb.jpg",)
+        result_obj.first = lambda: ("thumb.jpg", None)
         mock_db.execute = AsyncMock(return_value=result_obj)
 
         with patch("app.services.news_image_cache.NEWS_IMAGES_DIR", tmp_path):

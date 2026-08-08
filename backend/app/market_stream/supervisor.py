@@ -573,9 +573,7 @@ class CoinbaseStreamSupervisor(ProductUniverseCoordinatorMixin):
                     if (product_id, timeframe) not in self._requirements
                 )
                 if self.parity_service is not None:
-                    # Cohort changes prune/keep per-series parity state without
-                    # resetting the evidence generation; added series stay
-                    # quarantined until independently proven.
+                    # Cohort changes preserve parity evidence; added series stay quarantined until independently proven.
                     self.parity_service.retain_series(requirements)
                     if added_series:
                         await self.candle_pipeline.apply_parity_quarantine(added_series)

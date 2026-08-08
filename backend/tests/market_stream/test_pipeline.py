@@ -1422,6 +1422,31 @@ async def test_restart_boundary_deadline_is_tracked_as_restart_recovery_gap():
 
 
 @pytest.mark.asyncio
+async def test_prestart_trade_before_restart_with_future_deadline_is_restart_gap():
+    checkpoints = AsyncMock()
+    checkpoints.load_checkpoint.return_value = _checkpoint()
+    pipeline = StreamCandlePipeline(
+        redis=AsyncMock(), checkpoint_store=checkpoints, allowed_lateness_seconds=2,
+    )
+    key = ("BTC-USD", "ONE_MINUTE")
+    pipeline.configure_requirements({key: 1})
+    await pipeline.restore(("BTC-USD",), started_at=BASE_TIME + timedelta(seconds=40))
+
+    await pipeline.process_trades(
+        (_trade("prestart-replay", 30),),
+        received_at=BASE_TIME + timedelta(seconds=63),
+        source_published_at=BASE_TIME + timedelta(seconds=63),
+        product_ids=("BTC-USD",),
+    )
+
+    assert await pipeline.get_acceptance_state() == ({
+        key
+    }, set(), ({
+        key: frozenset({int(BASE_TIME.timestamp())}),
+    }, False))
+
+
+@pytest.mark.asyncio
 async def test_prestart_late_update_discovered_after_quarantine_capture_remains_restart_gap():
     checkpoints = AsyncMock()
     checkpoints.load_checkpoint.return_value = _checkpoint()
