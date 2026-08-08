@@ -5,6 +5,11 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.39.61] - 2026-08-08
+
+### Fixed
+- **Streaming market data now spreads products across 32 Coinbase connections by default.** This keeps each redundant trade subscription small enough to avoid Coinbase’s observed multi-product delivery batching, so valid trades are less likely to arrive after a candle’s close deadline.
+
 ## [v3.39.60] - 2026-08-08
 
 ### Fixed
