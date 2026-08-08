@@ -9,7 +9,7 @@ from decimal import Decimal
 from enum import Enum
 
 from app.market_stream.gap_repair import BoundedCandleBackfill
-from app.market_stream.models import ClosedCandle
+from app.market_stream.models import ClosedCandle, is_valid_product_id
 from app.utils.candle_utils import TIMEFRAME_MAP
 
 
@@ -431,6 +431,26 @@ class CandleParityService:
             return 0
         data = json.loads(payload)
         required_series = [f"{product_id}|{timeframe}" for product_id, timeframe in sorted(self._retained_series)]
+        snapshot_required_series = data.get("required_series")
+        snapshot_required_set = (
+            set(snapshot_required_series)
+            if isinstance(snapshot_required_series, list)
+            and all(isinstance(series, str) for series in snapshot_required_series)
+            else set()
+        )
+        snapshot_requirements_valid = (
+            isinstance(snapshot_required_series, list)
+            and len(snapshot_required_set) == len(snapshot_required_series)
+            and snapshot_required_series == sorted(snapshot_required_set)
+            and data.get("required_series_count") == len(snapshot_required_series)
+            and all(
+                is_valid_product_id(product_id) and separator == "|" and timeframe in TIMEFRAME_MAP
+                for product_id, separator, timeframe in (
+                    series.rpartition("|") for series in snapshot_required_series
+                )
+            )
+            and bool(snapshot_required_set & set(required_series))
+        )
         evidence_started_at = _parse_aware_timestamp(data.get("evidence_started_at"))
         last_comparison_at = _parse_aware_timestamp(data.get("last_comparison_at"))
         totals = data.get("totals")
@@ -442,10 +462,10 @@ class CandleParityService:
             and evidence_started_at <= checked_at
             and last_comparison_at is not None
             and evidence_started_at <= last_comparison_at <= checked_at
-            and data.get("required_series") == required_series
+            and snapshot_requirements_valid
             and _valid_evidence_series(
                 data.get("series"),
-                required_series,
+                snapshot_required_series,
                 divergence_threshold=self.divergence_threshold,
                 recovery_threshold=self.recovery_threshold,
             )
