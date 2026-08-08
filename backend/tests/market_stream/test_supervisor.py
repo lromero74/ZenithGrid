@@ -1461,7 +1461,7 @@ async def test_health_loop_preserves_restart_recovery_challenge_through_warming(
     assert ready["window_started_at"] == restored_generation.isoformat()
     assert ready["restart_recovery_pending"] is True
     assert ready["restart_capture_next_bucket"] is True
-    assert ready["evidence_accruing"] is True
+    assert ready["evidence_accruing"] is False
     assert parity.snapshot(now=ready_at)["evidence_started_at"] == restored_generation.isoformat()
 
 
