@@ -1,6 +1,6 @@
 {
   "project": "BTC-Bot",
-  "version": "v3.39.62",
+  "version": "v3.39.63",
   "updated": "2026-08-08",
   "description": "Big Truckin' Crypto Bot - Autonomous trading platform with multi-strategy support, AI-powered analysis, and real-time monitoring",
   "split_files": {
@@ -28,18 +28,17 @@
       "routing": "react-router-dom"
     },
     "deployment": {
-      "platform": "AWS Lightsail (instance 'zenithgrid', us-east-1, 4GB/2vCPU, static IP REDACTED-IP, Ubuntu 24.04, native \u2014 no containers). Migrated off fedora.local 2026-06-13.",
-      "process_manager": "systemd (system unit)",
+      "platform": "fedora.local (Tailscale-backed Fedora host) using the zenith-box Distrobox container. AWS Lightsail was retired on 2026-07-29.",
+      "process_manager": "systemd user unit zenithgrid-local.service",
       "services": [
-        "zenithgrid.service (native uvicorn on 127.0.0.1:8100)",
-        "PostgreSQL 16 (local, db zenithgrid)",
-        "Redis (local)",
-        "nginx (TLS :443 self-signed origin cert -> proxy :8100)"
+        "zenithgrid-local.service (combined web and trader processes in zenith-box; Uvicorn on 127.0.0.1:8100 and :8101)",
+        "PostgreSQL 16 and Valkey in zenith-box",
+        "nginx on the Fedora host serves the frontend and proxies the web API"
       ],
-      "reverse_proxy": "Cloudflare-proxied A records -> REDACTED-IP (SSL mode Full) -> nginx -> FastAPI :8100",
+      "reverse_proxy": "Cloudflare Tunnel -> Fedora nginx -> FastAPI web process on :8100",
       "public_url": "https://tradebot.romerotechsolutions.com (+ bigtruckincrypto.com / bigtruckincryptobot.com, each +www)",
-      "frontend_serving": "PROD mode: built dist/ served by FastAPI backend behind Nginx. DEV mode: Vite dev server with HMR.",
-      "warm_standby": "fedora.local distrobox copy (zenith-box app + postgres-box DB) is stopped + disabled as rollback target; never run both (double-trade)."
+      "frontend_serving": "Production frontend releases are built into frontend/releases and atomically activated for nginx; development uses Vite with HMR.",
+      "warm_standby": "None. Production rollback uses the previous frontend release and git-tagged application releases."
     }
   },
   "data_flow": {
