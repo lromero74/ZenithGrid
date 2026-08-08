@@ -56,6 +56,19 @@ def test_compare_candles_rejects_wrong_bucket_even_when_values_match():
     assert result.differing_fields == ("start",)
 
 
+@pytest.mark.asyncio
+async def test_snapshot_retains_bounded_last_result_diagnostics():
+    service = CandleParityService(reference_loader=AsyncMock(return_value=_candle(60, close="101")))
+    service.enqueue_candles((_candle(60),))
+
+    await service.run_ready(now=datetime.fromtimestamp(125, tz=timezone.utc))
+
+    diagnostics = service.snapshot()["series"]["BTC-USD|ONE_MINUTE"]
+    assert diagnostics["last_start"] == 60
+    assert diagnostics["last_differing_fields"] == ["open", "high", "low", "close"]
+    assert diagnostics["last_error"] is None
+
+
 def test_parity_configures_reference_backfill_product_transports():
     backfill = MagicMock()
     service = CandleParityService(reference_backfill=backfill)
