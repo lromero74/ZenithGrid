@@ -5,6 +5,11 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.39.62] - 2026-08-08
+
+### Fixed
+- **Streaming subscriptions return to the stable 12-shard default.** The 32-shard experiment created too many concurrent Coinbase feeds and caused avoidable secondary-source disconnects; redundant market-trade ingestion remains enabled while the underlying candle-timing fix continues in shadow mode.
+
 ## [v3.39.61] - 2026-08-08
 
 ### Fixed
