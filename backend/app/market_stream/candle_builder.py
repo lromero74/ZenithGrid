@@ -27,6 +27,7 @@ class CandleRepairEvent:
     product_id: str
     trade_id: str
     bucket_start: int
+    event_time: datetime
     received_at: datetime
     reason: str
 
@@ -131,6 +132,7 @@ class OneMinuteCandleBuilder:
                 product_id=trade.product_id,
                 trade_id=trade.trade_id,
                 bucket_start=bucket_start,
+                event_time=trade.event_time,
                 received_at=received_at,
                 reason="future_skew",
             ))
@@ -157,6 +159,7 @@ class OneMinuteCandleBuilder:
                 product_id=trade.product_id,
                 trade_id=trade.trade_id,
                 bucket_start=bucket_start,
+                event_time=trade.event_time,
                 received_at=received_at,
                 reason="late_after_close",
             ))

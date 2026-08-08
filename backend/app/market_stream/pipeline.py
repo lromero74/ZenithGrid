@@ -572,7 +572,7 @@ class StreamCandlePipeline:
                     )
                     self._parity_invalidations.add((event.product_id, timeframe, affected_start))
                     restart_observed_at = self._restart_observed_at.get(event.product_id)
-                    if restart_observed_at is not None and publication_deadline <= restart_observed_at:
+                    if restart_observed_at is not None and event.event_time.timestamp() < restart_observed_at:
                         self._record_restart_gap_bucket(
                             (event.product_id, timeframe),
                             affected_start,
