@@ -67,7 +67,7 @@ class TestStreamMarketDataSettings:
         assert settings.stream_shadow_mode is True
         assert settings.stream_shadow_evaluation_enabled is False
         assert settings.stream_execution_enabled is False
-        assert settings.stream_connection_shards == 32
+        assert settings.stream_connection_shards == 12
         assert settings.get_stream_canary_routes() == []
         assert settings.get_stream_canary_bot_ids() == []
 
