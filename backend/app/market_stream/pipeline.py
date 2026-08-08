@@ -89,6 +89,7 @@ class StreamCandlePipeline:
         self._restart_gap_buckets: dict[tuple[str, str], set[int]] = {}
         self._settled_restart_gap_buckets: set[tuple[str, str, int]] = set()
         self._restart_gap_capacity_exhausted = False
+        self._parity_invalidations: set[tuple[str, str, int]] = set()
         self._restart_observed_at: dict[str, float] = {}
         self._required_timeframes: dict[str, set[str]] = {}
         self._requirements: dict[tuple[str, str], int] = {}
@@ -569,6 +570,7 @@ class StreamCandlePipeline:
                         bucket_start=affected_start,
                         require_change=True,
                     )
+                    self._parity_invalidations.add((event.product_id, timeframe, affected_start))
                     restart_observed_at = self._restart_observed_at.get(event.product_id)
                     if restart_observed_at is not None and publication_deadline <= restart_observed_at:
                         self._record_restart_gap_bucket(
@@ -635,6 +637,12 @@ class StreamCandlePipeline:
         if published:
             await asyncio.sleep(0)
         return published
+
+    async def drain_parity_invalidations(self) -> tuple[tuple[str, str, int], ...]:
+        """Return repaired-candle parity candidates that must not be compared provisionally."""
+        invalidations = tuple(sorted(self._parity_invalidations))
+        self._parity_invalidations.clear()
+        return invalidations
 
     def _rollup_ready_candles(
         self,

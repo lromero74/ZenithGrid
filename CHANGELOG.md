@@ -5,6 +5,11 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.39.57] - 2026-08-08
+
+### Fixed
+- **Parity evidence no longer counts a provisional stream candle after a late trade has already sent that bucket to authoritative repair.** The comparison is discarded before it reaches Coinbase, and the first reference read now waits through Coinbase's 30-second candle-publication window. Genuine unmatched candles still quarantine normally; repair limits, close-latency accounting, account scope, and shadow-only execution remain unchanged.
+
 ## [v3.39.56] - 2026-08-08
 
 ### Fixed

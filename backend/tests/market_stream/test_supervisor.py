@@ -588,6 +588,8 @@ async def test_supervisor_enqueues_every_published_candle_for_shared_parity_serv
     pipeline.get_warming_requirements = MagicMock(return_value={})
     published = (MagicMock(), MagicMock())
     pipeline.process_trades.return_value = published
+    invalidations = (("BTC-USD", "ONE_MINUTE", 60),)
+    pipeline.drain_parity_invalidations.return_value = invalidations
     parity = MagicMock()
     parity.run_ready = AsyncMock(return_value=())
     parity.publish = AsyncMock()
@@ -612,12 +614,16 @@ async def test_supervisor_enqueues_every_published_candle_for_shared_parity_serv
 
     await supervisor.start()
     for _ in range(100):
-        if parity.enqueue_candles.call_count:
+        if parity.invalidate_candles.call_count:
             break
         await asyncio.sleep(0.01)
     await supervisor.stop()
 
     parity.enqueue_candles.assert_called_once_with(published)
+    parity.invalidate_candles.assert_called_once_with(invalidations)
+    assert parity.mock_calls.index(call.enqueue_candles(published)) < parity.mock_calls.index(
+        call.invalidate_candles(invalidations)
+    )
     acceptance.record_trades.assert_called_once()
     acceptance.record_candles.assert_called_once()
     assert acceptance.record_candles.call_args.args == (published,)
