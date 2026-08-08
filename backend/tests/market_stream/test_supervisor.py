@@ -4189,20 +4189,21 @@ async def test_alias_reconciliation_changes_logical_coverage_without_transport_c
 
 
 @pytest.mark.asyncio
-async def test_connection_handshakes_are_serialized_before_message_consumption():
-    first_send_started = asyncio.Event()
-    release_first_send = asyncio.Event()
+async def test_connection_handshakes_are_bounded_before_message_consumption():
+    four_sends_started = asyncio.Event()
+    release_sends = asyncio.Event()
     connect_calls = []
 
     class GatedSocket(BlockingSocket):
         async def send(self, payload):
-            first_send_started.set()
-            await release_first_send.wait()
+            if len(connect_calls) == 4:
+                four_sends_started.set()
+            await release_sends.wait()
             await super().send(payload)
 
-    sockets = (
-        GatedSocket([(FIXTURE_DIR / "subscriptions.json").read_text()]),
-        BlockingSocket([(FIXTURE_DIR / "subscriptions.json").read_text()]),
+    sockets = tuple(
+        GatedSocket([(FIXTURE_DIR / "subscriptions.json").read_text()])
+        for _ in range(5)
     )
 
     def connect(_endpoint):
@@ -4213,7 +4214,7 @@ async def test_connection_handshakes_are_serialized_before_message_consumption()
     supervisor = CoinbaseStreamSupervisor(
         StreamMarketDataConfig(
             enabled=True,
-            connection_shards=1,
+            connection_shards=3,
             market_trade_sources=2,
             subscribe_delay_seconds=0.125,
         ),
@@ -4221,26 +4222,24 @@ async def test_connection_handshakes_are_serialized_before_message_consumption()
         connect=connect,
         candle_pipeline=AsyncMock(),
     )
-    first = asyncio.create_task(supervisor._run_shard(0, ("BTC-USD",), source_id=0))
-    await first_send_started.wait()
-    second = asyncio.create_task(supervisor._run_shard(0, ("BTC-USD",), source_id=1))
-    await asyncio.sleep(0)
+    tasks = tuple(
+        asyncio.create_task(supervisor._run_shard(shard_id, ("BTC-USD",), source_id=source_id))
+        for shard_id, source_id in ((0, 0), (1, 0), (2, 0), (0, 1), (1, 1))
+    )
+    await asyncio.wait_for(four_sends_started.wait(), timeout=0.1)
 
-    assert connect_calls == [sockets[0]]
-    assert supervisor.candle_pipeline.set_close_source_active.await_args_list == [
-        call((0, 0), active=True),
-    ]
+    assert connect_calls == list(sockets[:4])
 
-    release_first_send.set()
+    release_sends.set()
     for _ in range(100):
-        if len(connect_calls) == 2:
+        if len(connect_calls) == 5:
             break
         await asyncio.sleep(0.01)
 
     assert connect_calls == list(sockets)
-    first.cancel()
-    second.cancel()
-    for task in (first, second):
+    for task in tasks:
+        task.cancel()
+    for task in tasks:
         with pytest.raises(asyncio.CancelledError):
             await task
 
