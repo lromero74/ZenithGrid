@@ -5,6 +5,11 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.39.56] - 2026-08-08
+
+### Fixed
+- **Concurrent normal price lookups now share a single Coinbase ticker request.** When several bot evaluations need the same uncached product price at once, they now await one protected request rather than building duplicate work behind the public request limiter. Missing-product caching, price validation, global request limits, account scope, and streaming repair priority remain unchanged.
+
 ## [v3.39.55] - 2026-08-08
 
 ### Fixed
