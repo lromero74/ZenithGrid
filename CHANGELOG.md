@@ -5,6 +5,11 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.39.63] - 2026-08-08
+
+### Fixed
+- **Streaming restart recovery now identifies replayed trades by their actual event time.** Valid trades from before a service restart no longer count as live repair-SLA failures merely because their candle closes after the process returns; genuinely late post-restart trades remain fail-closed and repairable.
+
 ## [v3.39.62] - 2026-08-08
 
 ### Fixed
