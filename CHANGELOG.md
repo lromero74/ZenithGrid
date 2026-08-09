@@ -5,6 +5,11 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.39.85] - 2026-08-09
+
+### Fixed
+- **Shadow-stream parity and decision evidence now begin only after the complete cohort has warmed.** Initial backfill gaps and any parity request still in flight at readiness cannot dilute the six-hour acceptance sample; later pauses and restart recovery retain the established evidence generation.
+
 ## [v3.39.84] - 2026-08-09
 
 ### Fixed

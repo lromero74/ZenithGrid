@@ -3892,3 +3892,11 @@ fallback, and validation gates are identified. Confidence is not 10/10 because s
 capacity, late-trade behavior, and REST parity tolerances require production shadow data.
 Phases 4-7 intentionally require gated operational evidence and should be executed as
 separate reviewed releases rather than one large change.
+
+**Initial-readiness evidence boundary correction (2026-08-09):** `v3.39.85` keeps live parity
+sampling available while other histories warm, but discards only the pre-readiness parity samples and
+begins decision-comparison baselining only when the exact acceptance cohort first becomes fully ready.
+The acceptance window generation remains unchanged, so subsequent warm pauses and the required
+restart-recovery proof preserve the established parity/decision cohort rather than resetting it. A
+monotonic parity evidence epoch also rejects a reference request that began before readiness but
+finishes after this one-time purge.

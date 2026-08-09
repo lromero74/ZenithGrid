@@ -123,12 +123,18 @@ class StreamAcceptanceTracker:
         self._reconnect_quarantined_products: set[str] = set()
         self._evidence_accrued_seconds = 0.0
         self._accrual_resumed_at: datetime | None = None
+        self._evidence_started_at: datetime | None = None
         self._breached_series: set[tuple[str, str]] = set()
         self._series_retention_count = 0
 
     @property
     def window_started_at(self) -> datetime | None:
         return self._window_started_at
+
+    @property
+    def evidence_started_at(self) -> datetime | None:
+        """Return when this generation first became fully ready to accrue evidence."""
+        return self._evidence_started_at
 
     def configure_series(
         self,
@@ -263,6 +269,7 @@ class StreamAcceptanceTracker:
         self._reconnect_quarantined_products.clear()
         self._evidence_accrued_seconds = 0.0
         self._accrual_resumed_at = None
+        self._evidence_started_at = None
         self._breached_series.clear()
         self._series_retention_count = 0
 
@@ -498,6 +505,8 @@ class StreamAcceptanceTracker:
                 product_id: max(self._next_bucket.get(product_id, first_bucket), first_bucket)
                 for product_id in self._one_minute_products
             }
+        if not blocked and self._evidence_started_at is None:
+            self._evidence_started_at = checked_at
         self._audit_closed_buckets(checked_at)
         repaired = set(self._gap_started_at) - degraded
         self._repaired_gap_count += len(repaired)
@@ -571,6 +580,7 @@ class StreamAcceptanceTracker:
             "checked_at": checked_at.isoformat(),
             "evidence_accrued_seconds": round(evidence_accrued, 3),
             "evidence_accruing": evidence_accruing,
+            "evidence_started_at": self._evidence_started_at.isoformat() if self._evidence_started_at else None,
             "series_retention_count": self._series_retention_count,
             "breached_series_count": len(self._breached_series),
             "breached_series": [
@@ -750,6 +760,7 @@ class StreamAcceptanceTracker:
         # Accrual starts with the window; the first warming/blocked observation
         # pauses it (clearing uncounted pending buckets).
         self._accrual_resumed_at = started_at
+        self._evidence_started_at = None
         self._breached_series.clear()
         if preserve_recovery:
             (
@@ -905,6 +916,14 @@ class StreamAcceptanceTracker:
         self._window_reset_count = window_reset_count
         self._evidence_accrued_seconds = float(evidence_accrued_seconds)
         self._accrual_resumed_at = None
+        evidence_started_at = _parse_aware(payload.get("evidence_started_at"), "evidence_started_at")
+        if evidence_started_at is not None and (
+            evidence_started_at < window_started_at or evidence_started_at > last_observed_at
+        ):
+            raise ValueError("acceptance evidence start timestamp is invalid")
+        if evidence_started_at is None and self._evidence_accrued_seconds > 0:
+            evidence_started_at = window_started_at
+        self._evidence_started_at = evidence_started_at
         self._next_bucket = restored_buckets
         self._pending_latency = self._restore_pending_latency(payload)
         raw_warming = payload.get("warming_series")

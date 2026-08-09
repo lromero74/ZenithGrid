@@ -977,6 +977,83 @@ async def test_acceptance_window_reset_resets_parity_evidence_generation():
 
 
 @pytest.mark.asyncio
+async def test_initial_acceptance_readiness_discards_warmup_parity_evidence_once():
+    generation = datetime(2026, 7, 17, 12, 0, tzinfo=timezone.utc)
+    ready_at = generation + timedelta(minutes=1)
+    acceptance = MagicMock()
+    acceptance.window_started_at = generation
+    acceptance.evidence_started_at = None
+    acceptance.publish = AsyncMock()
+
+    def _observe_and_start_evidence(**_kwargs):
+        acceptance.evidence_started_at = ready_at
+        return True
+
+    acceptance.observe.side_effect = _observe_and_start_evidence
+    parity = MagicMock()
+    pipeline = MagicMock()
+    pipeline.get_acceptance_state = AsyncMock(return_value=(set(), set(), ({}, False)))
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True),
+        redis=AsyncMock(),
+        candle_pipeline=pipeline,
+        acceptance_tracker=acceptance,
+        parity_service=parity,
+        sleep=AsyncMock(side_effect=asyncio.CancelledError),
+    )
+    supervisor._requirements = {("BTC-USD", "ONE_MINUTE"): 100}
+
+    with patch("app.market_stream.supervisor.datetime") as supervisor_datetime:
+        supervisor_datetime.now.return_value = ready_at
+        with pytest.raises(asyncio.CancelledError):
+            await supervisor._publish_health()
+
+    parity.reset_evidence.assert_called_once_with(generation)
+
+
+@pytest.mark.asyncio
+async def test_decision_evidence_waits_for_initial_acceptance_readiness():
+    generation = datetime(2026, 7, 17, 12, 0, tzinfo=timezone.utc)
+    ready_at = generation + timedelta(minutes=1)
+    acceptance = MagicMock()
+    acceptance.window_started_at = generation
+    acceptance.evidence_started_at = None
+    acceptance.publish = AsyncMock()
+    pipeline = MagicMock()
+    pipeline.get_acceptance_state = AsyncMock(side_effect=(
+        (set(), {("BTC-USD", "ONE_MINUTE")}, ({}, False)),
+        (set(), set(), ({}, False)),
+    ))
+    coordinator = MagicMock()
+    coordinator.telemetry = AsyncMock(return_value={})
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True),
+        redis=AsyncMock(),
+        candle_pipeline=pipeline,
+        acceptance_tracker=acceptance,
+        sleep=AsyncMock(side_effect=(None, asyncio.CancelledError)),
+    )
+    supervisor._requirements = {("BTC-USD", "ONE_MINUTE"): 100}
+    supervisor.shadow_evaluation_coordinator = coordinator
+    supervisor.health.record_shadow_evaluation = MagicMock()
+
+    def _observe(*, warming_series, **_kwargs):
+        if not warming_series:
+            acceptance.evidence_started_at = ready_at
+        return True
+
+    acceptance.observe.side_effect = _observe
+
+    with patch("app.market_stream.supervisor.datetime") as supervisor_datetime:
+        supervisor_datetime.now.side_effect = (generation, ready_at)
+        with pytest.raises(asyncio.CancelledError):
+            await supervisor._publish_health()
+
+    assert coordinator.telemetry.await_args_list[0].args == (None,)
+    assert coordinator.telemetry.await_args_list[1].args == (generation,)
+
+
+@pytest.mark.asyncio
 async def test_parity_loop_contains_failures_and_publishes_bounded_metrics():
     parity = AsyncMock()
     parity.run_ready.side_effect = RuntimeError("temporary parity failure")
