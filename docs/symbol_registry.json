@@ -1679,6 +1679,7 @@
         "final_close_deadline",
         "ingest_trade",
         "preview_ready",
+        "quarantine_buckets",
         "quarantine_open",
         "remove_products",
         "restore_closed"
@@ -2200,6 +2201,7 @@
         "get_warming_requirements",
         "mark_products_gap",
         "process_trades",
+        "quarantine_buckets",
         "quarantine_products",
         "replace_requirements",
         "restore",

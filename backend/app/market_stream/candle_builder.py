@@ -250,7 +250,11 @@ class OneMinuteCandleBuilder:
 
     def quarantine_open(self, product_ids: Iterable[str]) -> tuple[tuple[str, int], ...]:
         products = set(product_ids)
-        matching = tuple(sorted(key for key in self._buckets if key[0] in products))
+        return self.quarantine_buckets(key for key in self._buckets if key[0] in products)
+
+    def quarantine_buckets(self, buckets: Iterable[tuple[str, int]]) -> tuple[tuple[str, int], ...]:
+        """Drop only the specified open buckets without affecting newer product data."""
+        matching = tuple(sorted(set(buckets) & self._buckets.keys()))
         for key in matching:
             del self._buckets[key]
         return matching
