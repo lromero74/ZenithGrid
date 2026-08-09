@@ -81,7 +81,7 @@ async def start_market_stream(app: Any, settings: Any, redis: Any, *, rest_monit
     parity_backfill = (
         BoundedCandleBackfill(
             max_concurrency=1,
-            max_requests_per_run=2,
+            max_requests_per_run=rest_budget.max_requests_per_minute,
             request_permit=rest_budget.reserve_request,
             request_owner="parity",
             priority=True,
