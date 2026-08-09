@@ -63,6 +63,27 @@ def test_one_and_a_half_second_grace_with_close_sweep_meets_two_second_close_sla
     assert swept_at - (BASE_TIME + timedelta(seconds=60)) < timedelta(seconds=2)
 
 
+def test_builder_previews_at_the_sla_deadline_but_finalizes_after_the_settle_window():
+    builder = OneMinuteCandleBuilder(allowed_lateness_seconds=1.5, close_settle_delay_seconds=3.5)
+    builder.ingest_trade(_trade("boundary", 59.9, "100"), received_at=BASE_TIME + timedelta(seconds=59.9))
+
+    previewed = builder.preview_ready(now=BASE_TIME + timedelta(seconds=61.5))
+
+    assert [candle.trade_count for candle in previewed] == [1]
+    assert builder.close_ready(now=BASE_TIME + timedelta(seconds=61.5)) == ()
+
+    late_but_settled = builder.ingest_trade(
+        _trade("settled", 59.95, "101"),
+        received_at=BASE_TIME + timedelta(seconds=62),
+        source_published_at=BASE_TIME + timedelta(seconds=62),
+    )
+    finalized = builder.close_ready(now=BASE_TIME + timedelta(seconds=65))
+
+    assert late_but_settled.late_after_close is False
+    assert [candle.trade_count for candle in finalized] == [2]
+    assert finalized[0].close == Decimal("101")
+
+
 def test_builder_reports_maximum_late_source_overage():
     builder = OneMinuteCandleBuilder(allowed_lateness_seconds=1.5)
     builder.ingest_trade(_trade("first", 1, "100"), received_at=BASE_TIME + timedelta(seconds=1))

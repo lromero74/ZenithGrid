@@ -76,14 +76,27 @@ class CanonicalCloseFinalizer:
             key = (candle.product_id, candle.timeframe, candle.start)
             self._pending.setdefault(key, _PendingCanonicalClose(candle, ready_at))
 
-    async def finalize_ready_candles(self, *, now: datetime) -> CanonicalCloseFinalization:
+    async def finalize_ready_candles(
+        self,
+        *,
+        now: datetime,
+        request_limit: int | None = None,
+    ) -> CanonicalCloseFinalization:
         if now.tzinfo is None or now.utcoffset() is None:
             raise ValueError("canonical close finalization time must be timezone-aware")
+        if request_limit is not None and (
+            not isinstance(request_limit, int)
+            or isinstance(request_limit, bool)
+            or request_limit < 0
+        ):
+            raise ValueError("canonical close request limit must be a non-negative integer")
         minute = int(now.timestamp() // 60)
         if minute != self._window_minute:
             self._window_minute = minute
             self._window_requests = 0
         available = max(0, self.max_requests_per_minute - self._window_requests)
+        if request_limit is not None:
+            available = min(available, request_limit)
         by_end: dict[int, list[_PendingCanonicalClose]] = {}
         for pending in self._pending.values():
             if pending.ready_at <= now:

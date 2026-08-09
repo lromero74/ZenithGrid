@@ -63,6 +63,7 @@ COINBASE_MARKET_DATA_URL = "wss://ws-feed.exchange.coinbase.com"
 SHADOW_TELEMETRY_TIMEOUT_SECONDS = 2.0
 SHUTDOWN_HEALTH_TIMEOUT_SECONDS = 2.0
 CLOSE_SWEEP_INTERVAL_SECONDS = 0.1
+CANONICAL_RAW_CLOSE_SETTLE_SECONDS = 3.5
 
 
 class CoinbaseStreamSupervisor(ProductUniverseCoordinatorMixin):
@@ -106,6 +107,7 @@ class CoinbaseStreamSupervisor(ProductUniverseCoordinatorMixin):
         self.candle_pipeline = candle_pipeline or StreamCandlePipeline(
             redis=redis,
             allowed_lateness_seconds=config.allowed_lateness_seconds,
+            close_settle_delay_seconds=CANONICAL_RAW_CLOSE_SETTLE_SECONDS,
         )
         self.requirement_loader = requirement_loader
         self.subscription_index = StreamSubscriptionIndex(())
@@ -173,6 +175,7 @@ class CoinbaseStreamSupervisor(ProductUniverseCoordinatorMixin):
         self._source_update_events = {key: asyncio.Event() for key in self._socket_products}
         self._transport_observed_products: set[str] = set()
         self._ever_observed_products: set[str] = set()
+        self._previewed_acceptance_keys: set[tuple[str, str, int]] = set()
         self._reconcile_lock = asyncio.Lock()
         self._product_reconcile_lock = asyncio.Lock()
         self.health = StreamHealthTracker(
@@ -188,6 +191,7 @@ class CoinbaseStreamSupervisor(ProductUniverseCoordinatorMixin):
         self.canonical_close_finalizer = (
             CanonicalCloseFinalizer(
                 parity_service.canonical_reference_backfill,
+                settle_delay_seconds=0,
                 max_requests_per_minute=canonical_request_limit,
             )
             if parity_service is not None and backfill is not None
@@ -277,7 +281,11 @@ class CoinbaseStreamSupervisor(ProductUniverseCoordinatorMixin):
                 acceptance_active = self.requirement_loader is None or bool(self._requirements)
                 if self.acceptance_tracker is not None and acceptance_active:
                     self.acceptance_tracker.record_trades(recovered)
-                await self.handle_published_candles(published, published_at=received_at)
+                await self.handle_published_candles(
+                    published,
+                    published_at=received_at,
+                    provisional=await self._drain_pipeline_provisional_closes(),
+                )
                 self._source_last_trade_ids[source_key][product_id] = target_trade_id
                 gap_targets.pop(product_id, None)
                 outcome = "completed"
@@ -550,7 +558,11 @@ class CoinbaseStreamSupervisor(ProductUniverseCoordinatorMixin):
             product_ids=product_ids,
             sweep_rollups=True,
         )
-        await self.handle_published_candles(published, published_at=checked_at)
+        await self.handle_published_candles(
+            published,
+            published_at=checked_at,
+            provisional=await self._drain_pipeline_provisional_closes(),
+        )
 
     async def _run_canonical_close_finalizer(self) -> None:
         while True:
@@ -566,7 +578,12 @@ class CoinbaseStreamSupervisor(ProductUniverseCoordinatorMixin):
         finalizer = self.canonical_close_finalizer
         if finalizer is None:
             return
-        result = await finalizer.finalize_ready_candles(now=now)
+        request_limit = None
+        if self.rest_budget is not None:
+            owner_limit = self.rest_budget.snapshot().get("owner_limits", {}).get("parity")
+            if isinstance(owner_limit, int) and not isinstance(owner_limit, bool) and owner_limit >= 0:
+                request_limit = owner_limit
+        result = await finalizer.finalize_ready_candles(now=now, request_limit=request_limit)
         if not result.finalized:
             return
         completed: dict[tuple[str, str], list[Any]] = {}
@@ -589,8 +606,16 @@ class CoinbaseStreamSupervisor(ProductUniverseCoordinatorMixin):
         *,
         published_at: datetime,
         canonical_pairs: tuple[tuple[Any, Any], ...] = (),
+        provisional: tuple[Any, ...] = (),
     ) -> None:
         acceptance_active = self.requirement_loader is None or bool(self._requirements)
+        provisional_keys = {
+            (candle.product_id, candle.timeframe, candle.start)
+            for candle in provisional
+        }
+        if self.acceptance_tracker is not None and acceptance_active and provisional:
+            self.acceptance_tracker.record_candles(provisional, published_at=published_at)
+            self._previewed_acceptance_keys.update(provisional_keys)
         await self._apply_parity_invalidations(
             acceptance_active=acceptance_active,
             observed_at=published_at,
@@ -598,8 +623,15 @@ class CoinbaseStreamSupervisor(ProductUniverseCoordinatorMixin):
         finalizer = self.canonical_close_finalizer
         if published and not canonical_pairs and finalizer is not None:
             finalizer.queue_canonical_closes(published, queued_at=published_at)
-            if self.acceptance_tracker is not None and acceptance_active:
-                self.acceptance_tracker.record_candles(published, published_at=published_at)
+            remaining = tuple(
+                candle for candle in published
+                if (candle.product_id, candle.timeframe, candle.start) not in self._previewed_acceptance_keys
+            )
+            self._previewed_acceptance_keys.difference_update(
+                (candle.product_id, candle.timeframe, candle.start) for candle in published
+            )
+            if self.acceptance_tracker is not None and acceptance_active and remaining:
+                self.acceptance_tracker.record_candles(remaining, published_at=published_at)
             return
         if self.parity_service is not None:
             if canonical_pairs:
@@ -608,7 +640,24 @@ class CoinbaseStreamSupervisor(ProductUniverseCoordinatorMixin):
                 self.parity_service.enqueue_candles(published)
         queue_shadow_closes(self.shadow_close_capture_writer, published)
         if self.acceptance_tracker is not None and acceptance_active and published and not canonical_pairs:
-            self.acceptance_tracker.record_candles(published, published_at=published_at)
+            unrecorded = tuple(
+                candle for candle in published
+                if (candle.product_id, candle.timeframe, candle.start) not in self._previewed_acceptance_keys
+            )
+            self._previewed_acceptance_keys.difference_update(
+                (candle.product_id, candle.timeframe, candle.start) for candle in published
+            )
+            if unrecorded:
+                self.acceptance_tracker.record_candles(unrecorded, published_at=published_at)
+
+    async def _drain_pipeline_provisional_closes(self) -> tuple[Any, ...]:
+        drain = getattr(self.candle_pipeline, "drain_provisional_closes", None)
+        if not callable(drain):
+            return ()
+        provisional = drain()
+        if inspect.isawaitable(provisional):
+            provisional = await provisional
+        return provisional if isinstance(provisional, tuple) else ()
 
     async def _apply_parity_invalidations(
         self,
@@ -1199,7 +1248,11 @@ class CoinbaseStreamSupervisor(ProductUniverseCoordinatorMixin):
                         acceptance_active = self.requirement_loader is None or bool(self._requirements)
                         if self.acceptance_tracker is not None and acceptance_active and message.trades:
                             self.acceptance_tracker.record_trades(message.trades)
-                        await self.handle_published_candles(published, published_at=received_at)
+                        await self.handle_published_candles(
+                            published,
+                            published_at=received_at,
+                            provisional=await self._drain_pipeline_provisional_closes(),
+                        )
                         if not message.unknown:
                             generation = (
                                 self.acceptance_tracker.window_started_at
