@@ -552,6 +552,9 @@ class StreamCandlePipeline:
             for trade in filtered_trades:
                 if trade.product_id not in required_products:
                     continue
+                restart_observed_at = self._restart_observed_at.get(trade.product_id)
+                if restart_observed_at is not None and trade.event_time.timestamp() < restart_observed_at:
+                    continue
                 bucket_start = int(trade.event_time.timestamp() // ONE_MINUTE_SECONDS) * ONE_MINUTE_SECONDS
                 if (trade.product_id, bucket_start) in self._quarantined_buckets:
                     self.quarantined_trade_count += 1
