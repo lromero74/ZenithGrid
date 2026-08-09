@@ -4,6 +4,53 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ENV_FILE="$ROOT_DIR/backend/.env"
 
+ensure_stream_tool_runtime() {
+    if [[ -x "$ROOT_DIR/backend/venv/bin/python3" ]]; then
+        return
+    fi
+    if ! command -v distrobox >/dev/null 2>&1; then
+        echo "ZenithGrid stream tools require zenith-box or its backend venv." >&2
+        exit 2
+    fi
+    exec distrobox enter zenith-box -- bash "$0" "$@"
+}
+
+service_is_active() {
+    local unit="$1"
+    if [[ "$unit" == user:* ]]; then
+        systemctl --user is-active --quiet "${unit#user:}"
+    else
+        systemctl is-active --quiet "$unit"
+    fi
+}
+
+service_is_enabled() {
+    local unit="$1"
+    if [[ "$unit" == user:* ]]; then
+        systemctl --user is-enabled --quiet "${unit#user:}"
+    else
+        systemctl is-enabled --quiet "$unit"
+    fi
+}
+
+service_stop() {
+    local unit="$1"
+    if [[ "$unit" == user:* ]]; then
+        systemctl --user stop "${unit#user:}"
+    else
+        systemctl stop "$unit"
+    fi
+}
+
+service_start() {
+    local unit="$1"
+    if [[ "$unit" == user:* ]]; then
+        systemctl --user start "${unit#user:}"
+    else
+        systemctl start "$unit"
+    fi
+}
+
 tracked_checkout_changes() {
     local entry
     git status --porcelain | while IFS= read -r entry; do
@@ -18,14 +65,32 @@ tracked_checkout_changes() {
 }
 
 select_trading_topology() {
+    local local_unit="user:zenithgrid-local.service"
+    local local_active=0
+    local local_enabled=0
     local combined_active=0
     local trader_active=0
     local combined_enabled=0
     local trader_enabled=0
-    systemctl is-active --quiet zenithgrid.service && combined_active=1
-    systemctl is-active --quiet zenithgrid-trader.service && trader_active=1
-    systemctl is-enabled --quiet zenithgrid.service && combined_enabled=1
-    systemctl is-enabled --quiet zenithgrid-trader.service && trader_enabled=1
+    service_is_active "$local_unit" && local_active=1
+    service_is_enabled "$local_unit" && local_enabled=1
+    service_is_active zenithgrid.service && combined_active=1
+    service_is_active zenithgrid-trader.service && trader_active=1
+    service_is_enabled zenithgrid.service && combined_enabled=1
+    service_is_enabled zenithgrid-trader.service && trader_enabled=1
+
+    if ((local_active + combined_active + trader_active > 1)); then
+        echo "Multiple ZenithGrid trading topologies are active; refusing ambiguous operation." >&2
+        return 1
+    fi
+    if ((local_enabled + combined_enabled + trader_enabled > 1)); then
+        echo "Multiple ZenithGrid trading topologies are enabled; refusing ambiguous operation." >&2
+        return 1
+    fi
+    if ((local_active == 1 || local_enabled == 1)); then
+        printf '%s|%s\n' "$local_unit" "http://127.0.0.1:8101/api/health"
+        return
+    fi
 
     if ((combined_active + trader_active > 1)); then
         echo "Both combined and split trader units are active; refusing ambiguous rollback." >&2
@@ -57,20 +122,17 @@ select_trading_topology() {
 stop_failed_restart() {
     local trading_unit="$1"
     local reason="$2"
-    systemctl stop "$trading_unit" || true
+    service_stop "$trading_unit" || true
     echo "$reason; $trading_unit was stopped again for fail-closed inspection." >&2
 }
 
 main() {
     local confirm="${1:-}"
     if [[ "$confirm" != "--yes" ]]; then
-        echo "Usage: sudo deployment/rollback-stream-execution.sh --yes" >&2
+        echo "Usage: deployment/rollback-stream-execution.sh --yes" >&2
         exit 2
     fi
-    if [[ "$EUID" -ne 0 ]]; then
-        echo "Stream execution rollback must run as root via sudo." >&2
-        exit 2
-    fi
+    ensure_stream_tool_runtime "$@"
     if [[ ! -f "$ENV_FILE" ]]; then
         echo "Missing production environment file: $ENV_FILE" >&2
         exit 2
@@ -101,7 +163,7 @@ main() {
     echo "Environment backup: $backup_file"
 
     echo "Stopping $trading_unit before exact-route handback..."
-    systemctl stop "$trading_unit"
+    service_stop "$trading_unit"
 
     echo "Handing durable stream routes back to REST..."
     if ! (cd "$ROOT_DIR/backend" && venv/bin/python3 ../scripts/rollback_stream_execution.py --execute --json); then
@@ -148,7 +210,7 @@ main() {
     trap - EXIT
 
     echo "Starting $trading_unit with REST ownership..."
-    if ! systemctl start "$trading_unit"; then
+    if ! service_start "$trading_unit"; then
         stop_failed_restart "$trading_unit" "Trading service failed to start"
         exit 1
     fi

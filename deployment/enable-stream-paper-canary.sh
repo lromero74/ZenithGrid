@@ -5,21 +5,21 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 source "$ROOT_DIR/deployment/rollback-stream-execution.sh"
 
 usage() {
-    echo "Usage: sudo deployment/enable-stream-paper-canary.sh --route ACCOUNT:BOT:USER --resource-budget-reviewed --yes" >&2
+    echo "Usage: deployment/enable-stream-paper-canary.sh --route ACCOUNT:BOT:USER --resource-budget-reviewed --yes" >&2
 }
 
 rollback_after_failure() {
     local reason="$1"
     echo "$reason; invoking fail-closed global stream rollback." >&2
     if [[ "${web_was_active:-0}" -eq 1 ]]; then
-        systemctl stop "$web_unit" || true
+        service_stop "$web_unit" || true
     fi
     if ! "$ROOT_DIR/deployment/rollback-stream-execution.sh" --yes; then
         echo "Automatic rollback failed; application services remain stopped for operator inspection." >&2
         exit 1
     fi
     if [[ "${web_was_active:-0}" -eq 1 ]]; then
-        if ! systemctl start "$web_unit"; then
+        if ! service_start "$web_unit"; then
             echo "REST handback succeeded, but $web_unit could not be restored." >&2
             exit 1
         fi
@@ -31,7 +31,7 @@ rollback_after_failure() {
             sleep 1
         done
         if [[ -z "$restored_web_health" ]]; then
-            systemctl stop "$web_unit" || true
+            service_stop "$web_unit" || true
             echo "REST handback succeeded, but $web_unit failed health verification and was stopped." >&2
             exit 1
         fi
@@ -68,10 +68,7 @@ main() {
         usage
         exit 2
     fi
-    if [[ "$EUID" -ne 0 ]]; then
-        echo "Paper stream canary activation must run as root via sudo." >&2
-        exit 2
-    fi
+    ensure_stream_tool_runtime "$@"
     if [[ ! -f "$ENV_FILE" ]]; then
         echo "Missing production environment file: $ENV_FILE" >&2
         exit 2
@@ -101,7 +98,7 @@ main() {
     local web_was_active=0
     if [[ "$trading_unit" == "zenithgrid-trader.service" ]]; then
         web_unit="zenithgrid-web.service"
-        if systemctl is-active --quiet zenithgrid-web.service; then
+        if service_is_active zenithgrid-web.service; then
             web_was_active=1
         fi
     fi
@@ -132,10 +129,10 @@ main() {
     echo "Environment backup: $backup_file"
 
     echo "Stopping $trading_unit before exact-route activation..."
-    systemctl stop "$trading_unit"
+    service_stop "$trading_unit"
     if [[ "$web_was_active" -eq 1 ]]; then
         echo "Stopping $web_unit to close the split-web position race..."
-        systemctl stop "$web_unit"
+        service_stop "$web_unit"
     fi
     if ! (
         cd "$ROOT_DIR/backend" && venv/bin/python3 ../scripts/rollback_stream_execution.py --execute --json
@@ -197,7 +194,7 @@ main() {
     trap - EXIT
 
     echo "Starting $trading_unit with exact paper stream ownership..."
-    if ! systemctl start "$trading_unit"; then
+    if ! service_start "$trading_unit"; then
         rollback_after_failure "Paper canary trading service failed to start"
     fi
 
@@ -231,7 +228,7 @@ main() {
     echo "$verification"
     if [[ "$web_was_active" -eq 1 ]]; then
         echo "Restoring $web_unit after exact-route verification..."
-        if ! systemctl start "$web_unit"; then
+        if ! service_start "$web_unit"; then
             rollback_after_failure "Paper canary split web service failed to start"
         fi
         local web_health_json=""

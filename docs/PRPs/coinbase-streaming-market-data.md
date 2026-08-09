@@ -1822,8 +1822,8 @@ configuration uses only local RSI/BB-percent candle inputs and passes the author
 new-entry compatibility policy. It remains REST-owned and was not modified or canary-enabled;
 this read-only preflight identifies the candidate but provides no paper-canary credit.
 
-**Paper activation admission implementation (2026-07-17):** the root-only
-`deployment/enable-stream-paper-canary.sh` command now requires a clean tagged Lightsail checkout, the
+**Paper activation admission implementation (2026-08-09):** the
+`deployment/enable-stream-paper-canary.sh` command now requires a clean tagged Fedora Distrobox checkout, the
 complete machine-readable Phase 3 gate with explicit resource-budget review, and zero pre-existing
 stream-owned routes before changing service state. Its exact-account database preflight accepts only an
 active CEX paper account and active compatible spot bot with zero exact `(account_id, bot_id)` open positions.
@@ -3742,7 +3742,7 @@ cohort cardinality and do not credit empty market intervals as missed stream can
 3. Observe ingestion/parity only; current REST monitor remains sole execution owner.
 4. Ship shadow evaluator; compare results without orders.
 5. Enable the exact paper route only after Phase 3 passes:
-   `sudo deployment/enable-stream-paper-canary.sh --route 9:57:7 --resource-budget-reviewed --yes`.
+   `deployment/enable-stream-paper-canary.sh --route 9:57:7 --resource-budget-reviewed --yes`.
 6. Enable one real canary only after acceptance review.
 7. Expand progressively; never bulk-switch all bots.
 
@@ -3772,7 +3772,7 @@ trading-leader key.
 Every phase must have an immediate configuration rollback:
 
 ```bash
-sudo deployment/rollback-stream-execution.sh --yes
+deployment/rollback-stream-execution.sh --yes
 ```
 
 The command verifies a clean tagged checkout, backs up `backend/.env`, stops the selected combined or split
