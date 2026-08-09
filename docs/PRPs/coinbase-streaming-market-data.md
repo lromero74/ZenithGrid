@@ -1865,6 +1865,11 @@ holds acceptance availability accounting open through the independent two-second
 zero-grace path from turning a candle that arrives within the SLA into a false missing close; it does not relax
 the required 99.9% on-time threshold.
 
+**Reconnect-boundary evidence correction (2026-08-09):** `v3.39.84` quarantines the exact last-source-loss
+products in acceptance accounting until the supervisor confirms both physical sources, subscription redundancy,
+and history readiness. The intentionally dropped partial buckets cannot become false availability failures, while
+the first recovered live bucket remains subject to the normal two-second SLA and all later evidence gates.
+
 **v3.38.3 release verification (2026-07-17):** 25 focused paper-canary tests, 863 broader
 market-stream/deployment tests (2 skipped), and the final-tree repository backend suite (9,134 passed, 60
 skipped) are green. Full Python lint, shell syntax, symbol-registry, JSON, and diff checks pass. The unchanged

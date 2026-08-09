@@ -4445,7 +4445,7 @@ async def test_reconnect_recovery_waits_for_its_shard_requirements_and_live_cove
     await supervisor._record_recovered_reconnects({("BTC-USD", "ONE_MINUTE")}, set())
 
     assert supervisor._pending_reconnect_recoveries == {0, 2}
-    acceptance.record_reconnect_recovery.assert_called_once_with()
+    acceptance.record_reconnect_recovery.assert_called_once_with({"ETH-USD"}, observed_at=ANY)
     completed = json.loads(supervisor.redis.set.await_args.args[1])
     assert completed["status"] == "completed"
     assert completed["token"] == "f" * 32
@@ -4486,7 +4486,7 @@ async def test_recovery_exercise_completion_retries_after_redis_failure():
     assert redis.set.await_count == 2
     assert supervisor._active_recovery_exercise is None
     assert supervisor._pending_recovery_exercise_completion is None
-    supervisor.acceptance_tracker.record_reconnect_recovery.assert_called_once_with()
+    supervisor.acceptance_tracker.record_reconnect_recovery.assert_called_once_with({"BTC-USD"}, observed_at=ANY)
 
 
 @pytest.mark.asyncio
@@ -4658,7 +4658,7 @@ async def test_reconnect_recovery_waits_for_both_physical_sources():
     await supervisor._record_recovered_reconnects(set(), set())
 
     assert supervisor._pending_reconnect_recoveries == set()
-    acceptance.record_reconnect_recovery.assert_called_once_with()
+    acceptance.record_reconnect_recovery.assert_called_once_with({"BTC-USD"}, observed_at=ANY)
 
 
 @pytest.mark.asyncio

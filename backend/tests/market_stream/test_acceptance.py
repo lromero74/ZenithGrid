@@ -314,6 +314,39 @@ def test_reconnect_recovery_evidence_is_counted():
     assert tracker.snapshot(now=BASE_TIME)["reconnect_recovery_count"] == 1
 
 
+def test_reconnect_quarantine_excludes_incomplete_and_replayed_trade_buckets_from_evidence():
+    tracker = StreamAcceptanceTracker(
+        allowed_lateness_seconds=0,
+        close_sla_seconds=2,
+        continuity_gap_seconds=600,
+    )
+    tracker.configure_series({("BTC-USD", "ONE_MINUTE"): 1}, started_at=BASE_TIME)
+    tracker.record_trades((_trade("BTC-USD", BASE_START),))
+
+    tracker.begin_reconnect_recovery(("BTC-USD",), observed_at=BASE_TIME + timedelta(seconds=30))
+    tracker.record_trades((_trade("BTC-USD", BASE_START + 60),))
+    tracker.observe(degraded_series=set(), now=BASE_TIME + timedelta(seconds=122))
+    quarantined = tracker.snapshot(now=BASE_TIME + timedelta(seconds=122))
+
+    assert quarantined["expected_closes"] == 0
+    assert quarantined["missing_closes"] == 0
+
+    tracker.record_reconnect_recovery(("BTC-USD",), observed_at=BASE_TIME + timedelta(seconds=123))
+    live_start = BASE_START + 180
+    tracker.record_trades((_trade("BTC-USD", live_start),))
+    tracker.record_candles(
+        (_candle("BTC-USD", live_start),),
+        published_at=BASE_TIME + timedelta(seconds=241),
+    )
+    tracker.observe(degraded_series=set(), now=BASE_TIME + timedelta(seconds=242))
+    recovered = tracker.snapshot(now=BASE_TIME + timedelta(seconds=242))
+
+    assert recovered["expected_closes"] == 1
+    assert recovered["emitted_closes"] == 1
+    assert recovered["missing_closes"] == 0
+    assert recovered["reconnect_recovery_count"] == 1
+
+
 def test_repair_sla_breach_remains_failed_after_the_gap_heals():
     tracker = StreamAcceptanceTracker(repair_sla_seconds=300, continuity_gap_seconds=600)
     key = ("BTC-USD", "ONE_MINUTE")
