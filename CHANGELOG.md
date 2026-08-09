@@ -5,6 +5,12 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.39.107] - 2026-08-09
+
+### Fixed
+- **Streaming now uses Coinbase Advanced Trade's public market-trades feed.** The legacy Exchange feed could omit trades, causing raw candles to diverge from Coinbase's canonical candle history.
+- **Advanced Trade startup history cannot create false gap evidence.** Historical snapshot trades neither seed continuity watermarks nor quarantine old candle minutes; only an uncovered snapshot from the currently observed minute remains fail-closed until repair.
+
 ## [v3.39.106] - 2026-08-09
 
 ### Fixed
