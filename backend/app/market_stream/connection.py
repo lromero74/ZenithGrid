@@ -216,7 +216,6 @@ def build_subscription_messages(
     product_ids: Iterable[str],
     chunk_size: int,
     *,
-    include_heartbeat: bool = True,
     channels: tuple[str, ...] = SUBSCRIPTION_CHANNELS,
 ) -> tuple[dict[str, Any], ...]:
     if chunk_size <= 0:
@@ -229,16 +228,18 @@ def build_subscription_messages(
 
     messages: list[dict[str, Any]] = []
     for start in range(0, len(products), chunk_size):
-        exchange_channels = ["matches"]
-        if start == 0 and include_heartbeat and "status" in channels:
-            exchange_channels.append("status")
-        if include_heartbeat:
-            exchange_channels.append("heartbeat")
+        product_chunk = products[start:start + chunk_size]
         messages.append({
             "type": "subscribe",
-            "channels": exchange_channels,
-            "product_ids": products[start:start + chunk_size],
+            "channel": "market_trades",
+            "product_ids": product_chunk,
         })
+        if start == 0 and "status" in channels:
+            messages.append({
+                "type": "subscribe",
+                "channel": "status",
+                "product_ids": product_chunk,
+            })
     return tuple(messages)
 
 

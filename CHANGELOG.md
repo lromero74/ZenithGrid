@@ -5,6 +5,11 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.39.108] - 2026-08-09
+
+### Fixed
+- **Advanced Trade stream subscriptions now use Coinbase's required channel format.** Every market-data socket receives live `market_trades` messages instead of unrecognized legacy subscription responses.
+
 ## [v3.39.107] - 2026-08-09
 
 ### Fixed
