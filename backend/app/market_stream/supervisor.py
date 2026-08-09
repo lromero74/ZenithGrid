@@ -159,7 +159,12 @@ class CoinbaseStreamSupervisor(ProductUniverseCoordinatorMixin):
             source_key: {}
             for source_key in self._socket_products
         }
-        self._heartbeat_gap_recoveries: set[tuple[tuple[int, int], str]] = set()
+        self._source_trade_gap_targets = {
+            source_key: {}
+            for source_key in self._socket_products
+        }
+        self._failed_source_trade_gaps: set[tuple[tuple[int, int], str]] = set()
+        self._source_trade_recoveries: set[tuple[tuple[int, int], str]] = set()
         self._trade_replay_telemetry = {"started": 0, "completed": 0, "failed": 0, "in_flight": 0}
         self._active_websockets: dict[tuple[int, int], Any] = {}
         self._connection_start_lock = asyncio.Lock()
@@ -183,49 +188,62 @@ class CoinbaseStreamSupervisor(ProductUniverseCoordinatorMixin):
         message: ParsedProtocolMessage,
         source_key: tuple[int, int],
     ) -> tuple[str, ...]:
-        """Return products whose heartbeat proves this source missed a latest trade."""
+        """Return products whose observed Exchange ID range needs authoritative replay proof."""
         last_trade_ids = self._source_last_trade_ids[source_key]
+        gap_targets = self._source_trade_gap_targets[source_key]
+        new_gap_products = set()
         for trade in message.trades:
             try:
                 trade_id = int(trade.trade_id)
             except (TypeError, ValueError):
                 continue
-            last_trade_ids[trade.product_id] = max(last_trade_ids.get(trade.product_id, -1), trade_id)
+            observed_trade_id = last_trade_ids.get(trade.product_id)
+            if observed_trade_id is None:
+                last_trade_ids[trade.product_id] = trade_id
+            elif trade_id > observed_trade_id + 1:
+                previous_target = gap_targets.get(trade.product_id)
+                if previous_target is None or trade_id > previous_target:
+                    gap_targets[trade.product_id] = trade_id
+                    new_gap_products.add(trade.product_id)
+            elif trade_id > observed_trade_id:
+                last_trade_ids[trade.product_id] = trade_id
 
-        unseen_products = []
         for product_id, heartbeat_trade_id in message.heartbeat_trade_ids:
             observed_trade_id = last_trade_ids.get(product_id)
             if observed_trade_id is None:
                 last_trade_ids[product_id] = heartbeat_trade_id
             elif heartbeat_trade_id > observed_trade_id:
-                unseen_products.append(product_id)
-        return tuple(sorted(set(unseen_products)))
+                previous_target = gap_targets.get(product_id)
+                if previous_target is None or heartbeat_trade_id > previous_target:
+                    gap_targets[product_id] = heartbeat_trade_id
+                    new_gap_products.add(product_id)
+        return tuple(sorted(new_gap_products))
 
-    async def recover_heartbeat_trade_gaps(
+    async def recover_source_trade_gaps(
         self,
         *,
         source_key: tuple[int, int],
         product_ids: tuple[str, ...],
-        heartbeat_trade_ids: tuple[tuple[str, int], ...],
         received_at: datetime,
         source_published_at: datetime | None,
         subscribed_products: tuple[str, ...],
     ) -> None:
-        """Replay heartbeat-proven missing Exchange trades before normal close processing."""
-        heartbeat_targets = dict(heartbeat_trade_ids)
+        """Replay a heartbeat or raw-ID candidate only after Exchange proves full coverage."""
+        gap_targets = self._source_trade_gap_targets[source_key]
         for product_id in product_ids:
             observed_trade_id = self._source_last_trade_ids[source_key].get(product_id)
-            heartbeat_trade_id = heartbeat_targets.get(product_id)
+            target_trade_id = gap_targets.get(product_id)
             recovery_key = (source_key, product_id)
             if (
                 observed_trade_id is None
-                or heartbeat_trade_id is None
-                or recovery_key in self._heartbeat_gap_recoveries
+                or target_trade_id is None
+                or recovery_key in self._source_trade_recoveries
+                or recovery_key in self._failed_source_trade_gaps
             ):
                 continue
-            self._heartbeat_gap_recoveries.add(recovery_key)
+            self._source_trade_recoveries.add(recovery_key)
             self._trade_replay_telemetry["started"] += 1
-            self._trade_replay_telemetry["in_flight"] = len(self._heartbeat_gap_recoveries)
+            self._trade_replay_telemetry["in_flight"] = len(self._source_trade_recoveries)
             self.health.record_trade_replay(self._trade_replay_telemetry)
             outcome = None
             try:
@@ -234,7 +252,7 @@ class CoinbaseStreamSupervisor(ProductUniverseCoordinatorMixin):
                 recovered = await self.trade_replay.replay_missing_exchange_trades(
                     product_id=product_id,
                     observed_trade_id=observed_trade_id,
-                    heartbeat_trade_id=heartbeat_trade_id,
+                    heartbeat_trade_id=target_trade_id,
                 )
                 published = await self.candle_pipeline.process_trades(
                     recovered,
@@ -248,7 +266,8 @@ class CoinbaseStreamSupervisor(ProductUniverseCoordinatorMixin):
                 if self.acceptance_tracker is not None and acceptance_active:
                     self.acceptance_tracker.record_trades(recovered)
                 await self.handle_published_candles(published, published_at=received_at)
-                self._source_last_trade_ids[source_key][product_id] = heartbeat_trade_id
+                self._source_last_trade_ids[source_key][product_id] = target_trade_id
+                gap_targets.pop(product_id, None)
                 outcome = "completed"
                 logger.info(
                     "Recovered %s Coinbase Exchange trades for %s on shard %s source %s",
@@ -256,14 +275,15 @@ class CoinbaseStreamSupervisor(ProductUniverseCoordinatorMixin):
                 )
             except Exception as exc:
                 outcome = "failed"
+                self._failed_source_trade_gaps.add(recovery_key)
                 logger.warning(
                     "Coinbase stream heartbeat replay failed for %s on shard %s source %s: %s",
                     product_id, source_key[0], source_key[1], exc,
                 )
                 await self.candle_pipeline.quarantine_products((product_id,), observed_at=received_at)
             finally:
-                self._heartbeat_gap_recoveries.discard(recovery_key)
-                self._trade_replay_telemetry["in_flight"] = len(self._heartbeat_gap_recoveries)
+                self._source_trade_recoveries.discard(recovery_key)
+                self._trade_replay_telemetry["in_flight"] = len(self._source_trade_recoveries)
                 if outcome is not None:
                     self._trade_replay_telemetry[outcome] += 1
                 self.health.record_trade_replay(self._trade_replay_telemetry)
@@ -1078,20 +1098,19 @@ class CoinbaseStreamSupervisor(ProductUniverseCoordinatorMixin):
                                     observed_at=received_at,
                                 )
                             raise RuntimeError("Coinbase stream source sequence gap")
-                        unseen_heartbeat_products = self.update_source_trade_observations(message, source_key)
-                        if unseen_heartbeat_products:
+                        source_gap_products = self.update_source_trade_observations(message, source_key)
+                        if source_gap_products:
                             logger.warning(
-                                "Coinbase stream shard %s source %s heartbeat missed latest trades for %s",
+                                "Coinbase stream shard %s source %s observed incomplete Exchange trade IDs for %s",
                                 shard_id,
                                 source_id,
-                                ", ".join(unseen_heartbeat_products),
+                                ", ".join(source_gap_products),
                             )
                             desired_products = set(self._desired_eligible_products)
                             subscribed_products = tuple(sorted(self._shard_products[shard_id] & desired_products))
-                            await self.recover_heartbeat_trade_gaps(
+                            await self.recover_source_trade_gaps(
                                 source_key=source_key,
-                                product_ids=unseen_heartbeat_products,
-                                heartbeat_trade_ids=message.heartbeat_trade_ids,
+                                product_ids=source_gap_products,
                                 received_at=received_at,
                                 source_published_at=message.published_at,
                                 subscribed_products=subscribed_products,
@@ -1134,6 +1153,10 @@ class CoinbaseStreamSupervisor(ProductUniverseCoordinatorMixin):
                     self._socket_products[source_key].clear()
                     self._source_logical_products[source_key].clear()
                     self._source_last_trade_ids[source_key].clear()
+                    self._source_trade_gap_targets[source_key].clear()
+                    self._failed_source_trade_gaps = {
+                        key for key in self._failed_source_trade_gaps if key[0] != source_key
+                    }
                 await self.candle_pipeline.set_close_source_active(source_key, active=False)
                 if lost_products:
                     self._transport_observed_products.difference_update(lost_products)

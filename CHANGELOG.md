@@ -5,6 +5,11 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.39.97] - 2026-08-09
+
+### Fixed
+- **Streaming now verifies raw Exchange trade-ID jumps before accepting a later trade.** A missing intermediate trade is replayed through the normal candle path only when the bounded Exchange response proves the complete range; otherwise the product remains quarantined without retry storms.
+
 ## [v3.39.96] - 2026-08-09
 
 ### Fixed
