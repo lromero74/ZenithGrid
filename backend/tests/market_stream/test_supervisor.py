@@ -625,7 +625,7 @@ async def test_supervisor_quarantines_product_when_heartbeat_reports_unseen_trad
     assert detected_before_shutdown is True
 
 
-def test_supervisor_does_not_treat_exchange_trade_id_gaps_as_missing_trades():
+def test_supervisor_holds_watermark_for_raw_exchange_trade_id_gap_until_replay_proves_coverage():
     supervisor = CoinbaseStreamSupervisor(
         StreamMarketDataConfig(enabled=True),
         redis=AsyncMock(),
@@ -640,7 +640,9 @@ def test_supervisor_does_not_treat_exchange_trade_id_gaps_as_missing_trades():
     }))
 
     assert supervisor.update_source_trade_observations(first_match, (0, 0)) == ()
-    assert supervisor.update_source_trade_observations(later_match, (0, 0)) == ()
+    assert supervisor.update_source_trade_observations(later_match, (0, 0)) == ("BTC-USD",)
+    assert supervisor._source_last_trade_ids[(0, 0)]["BTC-USD"] == 1
+    assert supervisor._source_trade_gap_targets[(0, 0)]["BTC-USD"] == 99
 
 
 def test_supervisor_seeds_exchange_heartbeat_from_last_match_without_quarantine():
@@ -5142,6 +5144,62 @@ async def test_supervisor_replays_heartbeat_gap_before_advancing_source_watermar
 
 
 @pytest.mark.asyncio
+async def test_supervisor_replays_raw_trade_gap_before_processing_later_trade():
+    first_match = json.dumps({
+        "type": "match", "trade_id": 100, "product_id": "BTC-USD", "price": "100",
+        "size": "1", "side": "buy", "time": "2026-08-09T14:00:00Z", "sequence": 1,
+    })
+    later_match = json.dumps({
+        "type": "match", "trade_id": 102, "product_id": "BTC-USD", "price": "102",
+        "size": "1", "side": "buy", "time": "2026-08-09T14:00:02Z", "sequence": 2,
+    })
+    recovered = (
+        TradeEvent(
+            "BTC-USD", "101", Decimal("101"), Decimal("1"), "BUY",
+            datetime(2026, 8, 9, 14, 0, 1, tzinfo=timezone.utc), None,
+        ),
+        TradeEvent(
+            "BTC-USD", "102", Decimal("102"), Decimal("1"), "BUY",
+            datetime(2026, 8, 9, 14, 0, 2, tzinfo=timezone.utc), None,
+        ),
+    )
+    replay = MagicMock()
+    replay.replay_missing_exchange_trades = AsyncMock(return_value=recovered)
+    pipeline = AsyncMock()
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True, subscribe_delay_seconds=0.125),
+        redis=AsyncMock(),
+        product_loader=AsyncMock(return_value=[
+            {"product_id": "BTC-USD", "status": "online", "trading_disabled": False},
+        ]),
+        connect=lambda _endpoint: SocketContext(BlockingSocket([first_match, later_match])),
+        candle_pipeline=pipeline,
+        trade_replay=replay,
+    )
+
+    await supervisor.start()
+    for _ in range(100):
+        if replay.replay_missing_exchange_trades.await_count == 2:
+            break
+        await asyncio.sleep(0.01)
+
+    assert replay.replay_missing_exchange_trades.await_count == 2
+    assert all(
+        invocation.kwargs["observed_trade_id"] == 100 and invocation.kwargs["heartbeat_trade_id"] == 102
+        for invocation in replay.replay_missing_exchange_trades.await_args_list
+    )
+    assert supervisor._source_last_trade_ids[(0, 0)]["BTC-USD"] == 102
+    assert supervisor._source_last_trade_ids[(0, 1)]["BTC-USD"] == 102
+    recovered_calls = [
+        invocation for invocation in pipeline.process_trades.await_args_list
+        if invocation.args[0] == recovered
+    ]
+    assert {invocation.kwargs["source_key"] for invocation in recovered_calls} == {(0, 0), (0, 1)}
+    assert pipeline.quarantine_products.await_count == 0
+    await supervisor.stop()
+
+
+@pytest.mark.asyncio
 async def test_supervisor_quarantines_and_retains_watermark_when_heartbeat_replay_fails():
     match = json.dumps({
         "type": "match", "trade_id": 100, "product_id": "BTC-USD", "price": "100",
@@ -5196,20 +5254,19 @@ async def test_supervisor_does_not_start_a_second_replay_for_repeated_heartbeat_
         trade_replay=replay,
     )
     supervisor._source_last_trade_ids[(0, 0)]["BTC-USD"] = 100
-    recovery = asyncio.create_task(supervisor.recover_heartbeat_trade_gaps(
+    supervisor._source_trade_gap_targets[(0, 0)]["BTC-USD"] = 102
+    recovery = asyncio.create_task(supervisor.recover_source_trade_gaps(
         source_key=(0, 0),
         product_ids=("BTC-USD",),
-        heartbeat_trade_ids=(("BTC-USD", 102),),
         received_at=datetime(2026, 8, 9, 14, 0, tzinfo=timezone.utc),
         source_published_at=datetime(2026, 8, 9, 14, 0, tzinfo=timezone.utc),
         subscribed_products=("BTC-USD",),
     ))
     await replay_started.wait()
 
-    await supervisor.recover_heartbeat_trade_gaps(
+    await supervisor.recover_source_trade_gaps(
         source_key=(0, 0),
         product_ids=("BTC-USD",),
-        heartbeat_trade_ids=(("BTC-USD", 102),),
         received_at=datetime(2026, 8, 9, 14, 0, tzinfo=timezone.utc),
         source_published_at=datetime(2026, 8, 9, 14, 0, tzinfo=timezone.utc),
         subscribed_products=("BTC-USD",),
@@ -5219,3 +5276,31 @@ async def test_supervisor_does_not_start_a_second_replay_for_repeated_heartbeat_
 
     replay.replay_missing_exchange_trades.assert_awaited_once()
     assert supervisor._source_last_trade_ids[(0, 0)]["BTC-USD"] == 102
+
+
+@pytest.mark.asyncio
+async def test_supervisor_does_not_retry_failed_raw_gap_replay_until_source_reconnects():
+    replay = MagicMock()
+    replay.replay_missing_exchange_trades = AsyncMock(side_effect=ExchangeTradeReplayUnavailable("coverage"))
+    pipeline = AsyncMock()
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True),
+        redis=AsyncMock(),
+        candle_pipeline=pipeline,
+        trade_replay=replay,
+    )
+    supervisor._source_last_trade_ids[(0, 0)]["BTC-USD"] = 100
+    supervisor._source_trade_gap_targets[(0, 0)]["BTC-USD"] = 102
+    recovery_args = {
+        "source_key": (0, 0),
+        "product_ids": ("BTC-USD",),
+        "received_at": datetime(2026, 8, 9, 14, 0, tzinfo=timezone.utc),
+        "source_published_at": datetime(2026, 8, 9, 14, 0, tzinfo=timezone.utc),
+        "subscribed_products": ("BTC-USD",),
+    }
+
+    await supervisor.recover_source_trade_gaps(**recovery_args)
+    await supervisor.recover_source_trade_gaps(**recovery_args)
+
+    replay.replay_missing_exchange_trades.assert_awaited_once()
+    pipeline.quarantine_products.assert_awaited_once()
