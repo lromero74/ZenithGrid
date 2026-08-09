@@ -3910,3 +3910,10 @@ after a candle had already been compared and repaired. Any such invalidation now
 and parity evidence from the same timestamp, so no provisional result survives into the six-hour gate.
 The cohort must be reset after deploying this correction; do not run recovery exercises or enable the
 paper route until all Phase 3 checks pass on the new generation.
+
+**Readiness-generation correction (2026-08-09):** the first `v3.39.88` shadow run reached full
+history readiness at `10:19:10 UTC`, but parity retained its `10:00:01 UTC` warm-up generation because
+the supervisor reset parity to the acceptance window start rather than the first evidence-ready timestamp.
+`v3.39.89` resets parity to `evidence_started_at` when readiness first becomes true, preserving the window
+start only for genuine continuity resets. The prior run is invalid for promotion; deploy this correction and
+collect a new clean cohort before exercising recovery or enabling the paper route.

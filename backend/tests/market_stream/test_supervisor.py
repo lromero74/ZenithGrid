@@ -1088,7 +1088,7 @@ async def test_initial_acceptance_readiness_discards_warmup_parity_evidence_once
         with pytest.raises(asyncio.CancelledError):
             await supervisor._publish_health()
 
-    parity.reset_evidence.assert_called_once_with(generation)
+    parity.reset_evidence.assert_called_once_with(ready_at)
 
 
 @pytest.mark.asyncio
