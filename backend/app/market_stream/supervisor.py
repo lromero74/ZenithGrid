@@ -191,7 +191,6 @@ class CoinbaseStreamSupervisor(ProductUniverseCoordinatorMixin):
             if observed_trade_id is None:
                 last_trade_ids[product_id] = heartbeat_trade_id
             elif heartbeat_trade_id > observed_trade_id:
-                last_trade_ids[product_id] = heartbeat_trade_id
                 unseen_products.append(product_id)
         return tuple(sorted(set(unseen_products)))
 
