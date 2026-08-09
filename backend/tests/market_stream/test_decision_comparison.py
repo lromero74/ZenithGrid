@@ -1,4 +1,5 @@
 from decimal import Decimal
+import json
 from types import SimpleNamespace
 
 import pytest
@@ -11,6 +12,7 @@ from app.market_stream.decision_comparison import (
 )
 from app.market_stream.models import ClosedCandle
 from app.market_stream.rollups import rollup_closed_candles
+from app.market_stream.shadow_state import MAX_INDICATOR_STATE_BYTES
 
 
 def _stream_candle(start, *, timeframe="ONE_MINUTE", close="100"):
@@ -161,6 +163,13 @@ def test_strategy_decision_fingerprint_ignores_reasoning_but_detects_signal_or_i
     assert strategy_decision_fingerprint(first) == strategy_decision_fingerprint(same)
     assert strategy_decision_fingerprint(first) != strategy_decision_fingerprint(changed_signal)
     assert strategy_decision_fingerprint(first) != strategy_decision_fingerprint(changed_indicator)
+
+
+def test_strategy_decision_fingerprint_accepts_a_boundary_sized_indicator_payload():
+    indicators = {"state": "x" * (MAX_INDICATOR_STATE_BYTES - len('{"state":""}'))}
+
+    assert len(json.dumps(indicators, separators=(",", ":")).encode("utf-8")) == MAX_INDICATOR_STATE_BYTES
+    assert strategy_decision_fingerprint({"indicators": indicators})
 
 
 @pytest.mark.parametrize("signal", [{"indicators": {"bad": float("nan")}}, {"indicators": [1, 2]}])

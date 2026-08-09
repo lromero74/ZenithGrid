@@ -16,7 +16,7 @@ from app.coinbase_api.public_market_data import list_products
 from app.market_stream.acceptance import ACCEPTANCE_TTL_SECONDS, StreamAcceptanceTracker
 from app.market_stream.candle_builder import OneMinuteCandleBuilder
 from app.market_stream.close_capture import ShadowCloseCaptureWriter, merge_capture_telemetry, queue_shadow_closes
-from app.market_stream.coinbase_protocol import ProtocolParseError, parse_coinbase_message
+from app.market_stream.coinbase_protocol import ParsedProtocolMessage, ProtocolParseError, parse_coinbase_message
 from app.market_stream.config import StreamMarketDataConfig
 from app.market_stream.connection import (
     ProductSubscriptionPlan,
@@ -150,6 +150,10 @@ class CoinbaseStreamSupervisor(ProductUniverseCoordinatorMixin):
             source_key: set()
             for source_key in self._socket_products
         }
+        self._source_last_trade_ids = {
+            source_key: {}
+            for source_key in self._socket_products
+        }
         self._active_websockets: dict[tuple[int, int], Any] = {}
         self._connection_start_lock = asyncio.Lock()
         self._source_locks = {key: asyncio.Lock() for key in self._socket_products}
@@ -166,6 +170,30 @@ class CoinbaseStreamSupervisor(ProductUniverseCoordinatorMixin):
             market_trade_sources=config.market_trade_sources,
         )
         self._task: asyncio.Task | None = None
+
+    def update_source_trade_observations(
+        self,
+        message: ParsedProtocolMessage,
+        source_key: tuple[int, int],
+    ) -> tuple[str, ...]:
+        """Return products whose heartbeat proves this source missed a latest trade."""
+        last_trade_ids = self._source_last_trade_ids[source_key]
+        for trade in message.trades:
+            try:
+                trade_id = int(trade.trade_id)
+            except (TypeError, ValueError):
+                continue
+            last_trade_ids[trade.product_id] = max(last_trade_ids.get(trade.product_id, -1), trade_id)
+
+        unseen_products = []
+        for product_id, heartbeat_trade_id in message.heartbeat_trade_ids:
+            observed_trade_id = last_trade_ids.get(product_id)
+            if observed_trade_id is None:
+                last_trade_ids[product_id] = heartbeat_trade_id
+            elif heartbeat_trade_id > observed_trade_id:
+                last_trade_ids[product_id] = heartbeat_trade_id
+                unseen_products.append(product_id)
+        return tuple(sorted(set(unseen_products)))
 
     async def start(self) -> bool:
         if not self.config.enabled:
@@ -977,6 +1005,19 @@ class CoinbaseStreamSupervisor(ProductUniverseCoordinatorMixin):
                                     observed_at=received_at,
                                 )
                             raise RuntimeError("Coinbase stream source sequence gap")
+                        unseen_heartbeat_products = self.update_source_trade_observations(message, source_key)
+                        if unseen_heartbeat_products:
+                            logger.warning(
+                                "Coinbase stream shard %s source %s heartbeat missed latest trades for %s",
+                                shard_id,
+                                source_id,
+                                ", ".join(unseen_heartbeat_products),
+                            )
+                            await self.candle_pipeline.quarantine_products(
+                                unseen_heartbeat_products,
+                                observed_at=received_at,
+                            )
+                            await self.handle_published_candles((), published_at=received_at)
                         if message.statuses:
                             self.queue_product_statuses(message.statuses)
                         desired_products = set(self._desired_eligible_products)
@@ -1014,6 +1055,7 @@ class CoinbaseStreamSupervisor(ProductUniverseCoordinatorMixin):
                     self._active_websockets.pop(source_key, None)
                     self._socket_products[source_key].clear()
                     self._source_logical_products[source_key].clear()
+                    self._source_last_trade_ids[source_key].clear()
                 await self.candle_pipeline.set_close_source_active(source_key, active=False)
                 if lost_products:
                     self._transport_observed_products.difference_update(lost_products)

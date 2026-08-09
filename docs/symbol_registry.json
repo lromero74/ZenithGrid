@@ -2496,7 +2496,8 @@
         "request_subscription_reconciliation",
         "run_close_sweep",
         "start",
-        "stop"
+        "stop",
+        "update_source_trade_observations"
       ]
     },
     "functions": []
