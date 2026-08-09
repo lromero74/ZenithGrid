@@ -15,7 +15,6 @@ import websockets
 from app.coinbase_api.public_market_data import list_products
 from app.market_stream.acceptance import ACCEPTANCE_TTL_SECONDS, StreamAcceptanceTracker
 from app.market_stream.candle_builder import OneMinuteCandleBuilder
-from app.market_stream.close_finalizer import CanonicalCloseFinalizer
 from app.market_stream.close_capture import ShadowCloseCaptureWriter, merge_capture_telemetry, queue_shadow_closes
 from app.market_stream.coinbase_protocol import ParsedProtocolMessage, ProtocolParseError, parse_coinbase_message
 from app.market_stream.config import StreamMarketDataConfig
@@ -171,11 +170,6 @@ class CoinbaseStreamSupervisor(ProductUniverseCoordinatorMixin):
             market_trade_sources=config.market_trade_sources,
         )
         self._task: asyncio.Task | None = None
-        self.canonical_close_finalizer = (
-            CanonicalCloseFinalizer(backfill)
-            if backfill is not None
-            else None
-        )
 
     def update_source_trade_observations(
         self,
@@ -427,8 +421,6 @@ class CoinbaseStreamSupervisor(ProductUniverseCoordinatorMixin):
                 tasks.create_task(self._run_parity())
                 tasks.create_task(publish_parity_forever(
                     self.parity_service, self.redis, sleep=self.sleep, logger=logger))
-            if self.canonical_close_finalizer is not None:
-                tasks.create_task(self._run_canonical_close_finalizer())
 
     async def _run_close_sweep(self) -> None:
         while True:
@@ -453,49 +445,12 @@ class CoinbaseStreamSupervisor(ProductUniverseCoordinatorMixin):
         )
         await self.handle_published_candles(published, published_at=checked_at)
 
-    async def _run_canonical_close_finalizer(self) -> None:
-        while True:
-            await self.sleep(CLOSE_SWEEP_INTERVAL_SECONDS)
-            try:
-                await self.finalize_canonical_closes(now=datetime.now(timezone.utc))
-            except asyncio.CancelledError:
-                raise
-            except Exception as exc:
-                logger.warning("Canonical stream close finalization failed: %s", exc)
-
-    async def finalize_canonical_closes(self, *, now: datetime) -> None:
-        finalizer = self.canonical_close_finalizer
-        if finalizer is None:
-            return
-        result = await finalizer.finalize_ready_candles(now=now)
-        if not result.finalized:
-            return
-        completed = {
-            (candle.product_id, candle.timeframe): (candle,)
-            for candle in result.finalized
-        }
-        await self.candle_pipeline.apply_backfill(
-            completed,
-            recorded_at=now,
-            repair_fences={},
-            invalidate_parity=False,
-        )
-        await self.handle_published_candles(
-            result.finalized,
-            published_at=now,
-            canonicalized=True,
-        )
-
     async def handle_published_candles(
         self,
         published: tuple[Any, ...],
         *,
         published_at: datetime,
-        canonicalized: bool = False,
     ) -> None:
-        if published and not canonicalized and self.canonical_close_finalizer is not None:
-            self.canonical_close_finalizer.queue_canonical_closes(published, queued_at=published_at)
-            published = ()
         acceptance_active = self.requirement_loader is None or bool(self._requirements)
         if self.parity_service is not None:
             if published:
@@ -1151,8 +1106,6 @@ class CoinbaseStreamSupervisor(ProductUniverseCoordinatorMixin):
                         generation_before = self.acceptance_tracker.window_started_at
                         evidence_before = self.acceptance_tracker.evidence_started_at
                         degraded, warming, restart_recovery = await self.candle_pipeline.get_acceptance_state()
-                        if self.canonical_close_finalizer is not None:
-                            warming = set(warming) | self.canonical_close_finalizer.pending_series
                         self.acceptance_tracker.observe(
                             degraded_series=degraded,
                             warming_series=warming,
