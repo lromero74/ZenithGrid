@@ -1680,7 +1680,8 @@
       ]
     },
     "functions": [
-      "_trade_sort_key"
+      "_trade_sort_key",
+      "snapshot_within_close_deadline"
     ]
   },
   "backend/app/market_stream/candle_store.py": {
