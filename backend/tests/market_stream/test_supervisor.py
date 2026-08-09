@@ -544,8 +544,8 @@ async def test_supervisor_restores_and_forwards_messages_to_single_candle_pipeli
         ("BTC-USD",), observed_at=ANY, planned_restart=True,
     ) in pipeline.begin_observation.await_args_list
     assert call(
-        ("BTC-USD",), observed_at=datetime(2026, 7, 12, 12, tzinfo=timezone.utc),
-    ) in pipeline.begin_observation.await_args_list
+        {("BTC-USD", int(datetime(2026, 7, 12, 12, tzinfo=timezone.utc).timestamp()))},
+    ) in pipeline.quarantine_buckets.await_args_list
     trade_call = next(call for call in pipeline.process_trades.await_args_list if call.args[0])
     trades = trade_call.args[0]
     assert trades[0].product_id == "BTC-USD"
@@ -5021,9 +5021,8 @@ async def test_last_source_sequence_gap_quarantines_partial_bucket_exactly_once(
 
     pipeline.quarantine_products.assert_awaited_once_with(("BTC-USD",), observed_at=ANY)
     assert call(
-        ("BTC-USD",),
-        observed_at=datetime(2026, 7, 12, 12, 0, tzinfo=timezone.utc),
-    ) in pipeline.begin_observation.await_args_list
+        {("BTC-USD", int(datetime(2026, 7, 12, 12, tzinfo=timezone.utc).timestamp()))},
+    ) in pipeline.quarantine_buckets.await_args_list
     pipeline.mark_products_gap.assert_not_awaited()
 
 
@@ -5058,9 +5057,8 @@ async def test_uncovered_exchange_snapshot_quarantines_its_own_partial_minute_on
         observed_at=observed_at,
     )
 
-    pipeline.begin_observation.assert_awaited_once_with(
-        ("BTC-USD",),
-        observed_at=datetime(2026, 8, 9, 14, 1, tzinfo=timezone.utc),
+    pipeline.quarantine_buckets.assert_awaited_once_with(
+        {("BTC-USD", int(datetime(2026, 8, 9, 14, 1, tzinfo=timezone.utc).timestamp()))},
     )
 
 
@@ -5092,7 +5090,7 @@ async def test_exchange_snapshot_does_not_quarantine_when_confirmed_alternate_so
         observed_at=datetime(2026, 8, 9, 14, 2, tzinfo=timezone.utc),
     )
 
-    pipeline.begin_observation.assert_not_awaited()
+    pipeline.quarantine_buckets.assert_not_awaited()
 
 
 @pytest.mark.asyncio
