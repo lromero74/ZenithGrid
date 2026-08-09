@@ -55,6 +55,25 @@ def test_resource_window_passes_with_stable_headroom_and_healthy_probes():
     assert all(result["checks"].values())
 
 
+def test_resource_window_accepts_fedora_local_topology():
+    before = _snapshot(sampled_at=1_000, cpu_ns=10 * 10**9, stream_bytes=1_000)
+    after = _snapshot(sampled_at=1_900, cpu_ns=910 * 10**9, stream_bytes=901_000)
+    before["topology"] = "local"
+    after["topology"] = "local"
+    before["services"] = {"zenithgrid-local.service": before["services"]["zenithgrid.service"]}
+    after["services"] = {"zenithgrid-local.service": after["services"]["zenithgrid.service"]}
+    after.update({
+        "api_probe_count": 30,
+        "api_latency_max_seconds": 0.25,
+        "api_probe_max_gap_seconds": 30.0,
+    })
+
+    result = assess_resource_window(before, after)
+
+    assert result["topology"] == "local"
+    assert result["ready_for_resource_review"] is True
+
+
 def test_resource_window_accepts_exact_documented_boundaries():
     before = _snapshot(sampled_at=1_000, cpu_ns=0, stream_bytes=0)
     after = _snapshot(

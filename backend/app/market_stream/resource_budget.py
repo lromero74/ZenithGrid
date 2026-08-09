@@ -135,7 +135,7 @@ def _validate_snapshot(snapshot: dict[str, Any], label: str) -> None:
         raise ValueError(f"{label} resource snapshot must be an object")
     _require_number(snapshot.get("sampled_at"), f"{label}.sampled_at")
     _require_number(snapshot.get("monotonic_at"), f"{label}.monotonic_at")
-    if snapshot.get("topology") not in {"combined", "split"}:
+    if snapshot.get("topology") not in {"combined", "split", "local"}:
         raise ValueError(f"{label}.topology is invalid")
     services = snapshot.get("services")
     if not isinstance(services, dict) or not services:
