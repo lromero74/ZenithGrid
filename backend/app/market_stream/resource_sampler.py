@@ -14,6 +14,7 @@ from app.market_stream.health import HEALTH_REDIS_KEY
 
 COMBINED_SERVICE = "zenithgrid.service"
 SPLIT_SERVICES = ("zenithgrid-web.service", "zenithgrid-trader.service")
+LOCAL_COMBINED_SERVICE = "zenithgrid-local.service"
 STREAM_REDIS_PATTERN = "zenith:market-stream:*"
 MIN_RESOURCE_SAMPLE_SECONDS = 15 * 60
 MAX_RESOURCE_SAMPLE_SECONDS = 60 * 60
@@ -36,11 +37,19 @@ def detect_stream_service_topology(
         service: runner(("systemctl", "is-active", service), check=False).strip() == "active"
         for service in services
     }
-    if active[COMBINED_SERVICE] and not any(active[service] for service in SPLIT_SERVICES):
+    local_active = runner(
+        ("systemctl", "--user", "is-active", LOCAL_COMBINED_SERVICE),
+        check=False,
+    ).strip() == "active"
+    if active[COMBINED_SERVICE] and not any(active[service] for service in SPLIT_SERVICES) and not local_active:
         return "combined", (COMBINED_SERVICE,)
-    if not active[COMBINED_SERVICE] and all(active[service] for service in SPLIT_SERVICES):
+    if not active[COMBINED_SERVICE] and all(active[service] for service in SPLIT_SERVICES) and not local_active:
         return "split", SPLIT_SERVICES
-    raise RuntimeError(f"ZenithGrid service topology is inactive or ambiguous: {active}")
+    if not any(active.values()) and local_active:
+        return "local", (LOCAL_COMBINED_SERVICE,)
+    raise RuntimeError(
+        f"ZenithGrid service topology is inactive or ambiguous: {active | {LOCAL_COMBINED_SERVICE: local_active}}"
+    )
 
 
 async def collect_resource_snapshot(
@@ -60,13 +69,13 @@ async def collect_resource_snapshot(
     run_command: CommandRunner | None = None,
 ) -> dict[str, Any]:
     """Collect one systemd, Redis, and stream-counter snapshot."""
-    if topology not in {"combined", "split"} or not services:
+    if topology not in {"combined", "split", "local"} or not services:
         raise ValueError("resource snapshot topology and services are required")
     runner = run_command or _run_command
     service_metrics = {}
     properties = "CPUUsageNSec,MemoryCurrent,MemoryPeak,NRestarts"
     for service in services:
-        output = runner(("systemctl", "show", service, f"--property={properties}"), check=True)
+        output = runner(_systemctl_command("show", service, f"--property={properties}"), check=True)
         service_metrics[service] = _parse_systemctl_show(output, service)
 
     raw_health = await redis.get(HEALTH_REDIS_KEY)
@@ -214,6 +223,12 @@ def _run_command(args: tuple[str, ...], *, check: bool = True) -> str:
     return result.stdout
 
 
+def _systemctl_command(action: str, service: str, *args: str) -> tuple[str, ...]:
+    """Build a systemctl command for the service's owning systemd scope."""
+    user_scope = ("--user",) if service == LOCAL_COMBINED_SERVICE else ()
+    return ("systemctl", *user_scope, action, service, *args)
+
+
 def _parse_systemctl_show(output: str, service: str) -> dict[str, int]:
     raw = {}
     for line in output.splitlines():
@@ -300,7 +315,10 @@ def _count_log_events(
     kernel: bool = False,
     run_command: CommandRunner,
 ) -> int:
-    args = ["journalctl", "--since", f"@{int(started_at)}", "--no-pager", "-o", "cat"]
+    args = ["journalctl"]
+    if LOCAL_COMBINED_SERVICE in services:
+        args.append("--user")
+    args.extend(("--since", f"@{int(started_at)}", "--no-pager", "-o", "cat"))
     if kernel:
         args.append("-k")
     else:
