@@ -29,6 +29,7 @@ class ParsedProtocolMessage:
     statuses: tuple[ProductStatusEvent, ...] = ()
     subscriptions: tuple[tuple[str, tuple[str, ...]], ...] = ()
     heartbeat_trade_ids: tuple[tuple[str, int], ...] = ()
+    trade_id_continuity_proven: bool = False
     heartbeat: bool = False
     unknown: bool = False
 
@@ -171,6 +172,7 @@ def _parse_exchange_message(payload: dict[str, Any]) -> ParsedProtocolMessage:
             None,
             trade.event_time,
             trades=(trade,),
+            trade_id_continuity_proven=True,
         )
 
     if message_type == "heartbeat":
@@ -191,6 +193,7 @@ def _parse_exchange_message(payload: dict[str, Any]) -> ParsedProtocolMessage:
             None,
             event_time,
             heartbeat_trade_ids=((product_id, last_trade_id),),
+            trade_id_continuity_proven=True,
             heartbeat=True,
         )
 

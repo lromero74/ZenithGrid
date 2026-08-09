@@ -210,6 +210,8 @@ class CoinbaseStreamSupervisor(ProductUniverseCoordinatorMixin):
         source_key: tuple[int, int],
     ) -> tuple[str, ...]:
         """Return products whose observed Exchange ID range needs authoritative replay proof."""
+        if not message.trade_id_continuity_proven:
+            return ()
         last_trade_ids = self._source_last_trade_ids[source_key]
         gap_targets = self._source_trade_gap_targets[source_key]
         new_gap_products = set()
