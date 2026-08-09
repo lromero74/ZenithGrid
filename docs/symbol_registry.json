@@ -1762,6 +1762,7 @@
     "classes": {},
     "functions": [
       "_parse_decimal",
+      "_parse_exchange_message",
       "_parse_statuses",
       "_parse_subscriptions",
       "_parse_tickers",

@@ -57,7 +57,7 @@ from app.utils.candle_utils import TIMEFRAME_MAP
 
 logger = logging.getLogger(__name__)
 
-COINBASE_MARKET_DATA_URL = "wss://advanced-trade-ws.coinbase.com"
+COINBASE_MARKET_DATA_URL = "wss://ws-feed.exchange.coinbase.com"
 SHADOW_TELEMETRY_TIMEOUT_SECONDS = 2.0
 SHUTDOWN_HEALTH_TIMEOUT_SECONDS = 2.0
 CLOSE_SWEEP_INTERVAL_SECONDS = 0.1
@@ -899,7 +899,8 @@ class CoinbaseStreamSupervisor(ProductUniverseCoordinatorMixin):
         )
 
     async def _run_shard(self, shard_id: int, products: tuple[str, ...] | None = None, *, source_id: int = 0) -> None:
-        source_key, channels = (shard_id, source_id), (None if source_id == 0 else ("market_trades",))
+        source_key = (shard_id, source_id)
+        channels = None if source_id == 0 and shard_id == 0 else ("market_trades",)
         async with self._reconcile_lock:
             if products:
                 self._shard_products[shard_id].update(products)

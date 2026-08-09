@@ -118,6 +118,54 @@ def test_live_coinbase_subscription_acknowledgement_is_strictly_parsed():
     assert result.unknown is False
 
 
+def test_exchange_match_builds_a_non_snapshot_trade_event():
+    result = parse_coinbase_message(json.dumps({
+        "type": "match",
+        "trade_id": 42,
+        "product_id": "BTC-USD",
+        "price": "100.25",
+        "size": "0.5",
+        "side": "buy",
+        "time": "2026-08-09T11:23:01.123456Z",
+        "sequence": 99,
+    }))
+
+    assert result.channel == "market_trades"
+    assert result.sequence_num is None
+    assert result.trades[0].trade_id == "42"
+    assert result.trades[0].side == "BUY"
+    assert result.trades[0].snapshot is False
+
+
+def test_exchange_last_match_is_a_snapshot_trade_event():
+    result = parse_coinbase_message(json.dumps({
+        "type": "last_match",
+        "trade_id": 42,
+        "product_id": "BTC-USD",
+        "price": "100.25",
+        "size": "0.5",
+        "side": "sell",
+        "time": "2026-08-09T11:23:01.123456Z",
+        "sequence": 99,
+    }))
+
+    assert result.channel == "market_trades"
+    assert result.trades[0].snapshot is True
+
+
+def test_exchange_subscription_acknowledgement_maps_matches_to_market_trades():
+    result = parse_coinbase_message(json.dumps({
+        "type": "subscriptions",
+        "channels": [
+            {"name": "matches", "product_ids": ["BTC-USD"]},
+            {"name": "heartbeat", "product_ids": ["BTC-USD"]},
+        ],
+    }))
+
+    assert result.channel == "subscriptions"
+    assert result.subscriptions == (("market_trades", ("BTC-USD",)),)
+
+
 @pytest.mark.parametrize(
     "channel,event",
     [
