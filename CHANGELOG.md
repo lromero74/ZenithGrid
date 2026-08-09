@@ -5,6 +5,11 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.39.72] - 2026-08-09
+
+### Fixed
+- **Streaming candle parity can now fetch both pages required for an authoritative reference candle.** This prevents valid quiet or sparse markets from being rejected solely because their reference requires a coarse-history seed alongside the target page.
+
 ## [v3.39.71] - 2026-08-09
 
 ### Fixed
