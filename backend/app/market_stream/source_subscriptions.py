@@ -64,7 +64,7 @@ async def apply_source_subscription_deltas(
                         )
                 if added:
                     messages = build_subscription_messages(
-                        added, chunk_size, include_heartbeat=False, channels=channels,
+                        added, chunk_size, channels=channels,
                     )
                     await send_subscription_messages(websocket, messages, delay_seconds, sleep=sleep)
                     socket_products[source_key].update(added)
@@ -78,7 +78,7 @@ async def apply_source_subscription_deltas(
                 messages = tuple(
                     {**message, "type": "unsubscribe"}
                     for message in build_subscription_messages(
-                        removed, chunk_size, include_heartbeat=False, channels=channels,
+                        removed, chunk_size, channels=channels,
                     )
                 )
                 await send_subscription_messages(websocket, messages, delay_seconds, sleep=sleep)
