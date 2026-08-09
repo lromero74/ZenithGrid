@@ -1787,8 +1787,8 @@ Before enabling `evaluation_engine=stream` for a real bot:
 - [ ] >= 99.9% eligible 1m candle-close availability.
 - [ ] 100% intended stream-routed history requirements warmed before evidence collection.
 - [ ] >= 99.9% candle-close publish latency <= 2 seconds.
-- [ ] At least 10,000 REST comparisons with 100% required-series validation and >=99.9% parity.
-- [ ] At least 10,000 paired shadow/REST strategy decisions with >=99.9% decision matches among
+- [ ] Cohort-scaled REST comparisons with 100% required-series validation and >=99.9% parity.
+- [ ] Cohort-scaled paired shadow/REST strategy decisions with >=99.9% decision matches among
       context-identical comparisons; every input/config/prior/position mismatch is investigated and
       no unexplained mismatch remains.
 - [ ] No unresolved gap older than repair SLA.
@@ -3719,11 +3719,19 @@ invocations retain their existing behavior.
 - [ ] Reach zero WARMING series without a requirement/status-cohort reset.
 - [ ] Credit the armed restart challenge from the first post-ready live trade-bearing candle.
 - [ ] Complete the bounded both-source shard reconnect and exact-gap repair exercise.
-- [ ] Complete the six-hour/100,000-close breadth, availability, and latency window.
-- [ ] Complete 10,000 REST candle comparisons and 10,000 context-identical decision comparisons.
+- [ ] Complete the six-hour cohort-scaled breadth, availability, and latency window.
+- [ ] Complete cohort-scaled REST candle and context-identical decision comparisons.
 - [ ] Activate, quantify, replay-test, restart-test, disconnect-test, and hand back the exact paper canary.
 - [ ] Rehearse the global rollback/kill switch and return all routes to REST.
 - [ ] Obtain explicit approval and conservative limits before any real-account canary.
+
+For the six-hour window, the acceptance target is the larger of 3,000 statistical
+samples or 35% of the configured cohort's scheduled capacity. Every covered product
+must contribute at least 30 trade-bearing one-minute buckets and product coverage must
+remain at least 95%. Parity uses the same 35% capacity rule over the cohort's required
+series (including the configured 1m/3m/5m/1d mix); shadow-decision evidence uses the
+one-minute cohort capacity. These targets remain fail-closed on malformed or missing
+cohort cardinality and do not credit empty market intervals as missed stream candles.
 
 ---
 

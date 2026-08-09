@@ -10,14 +10,15 @@ from datetime import datetime, timezone
 from typing import Any
 
 from app.market_stream.acceptance import (
-    MIN_DECISION_COMPARISONS,
     MIN_EVIDENCE_WINDOW_SECONDS,
-    MIN_EXPECTED_CLOSES,
-    MIN_PARITY_COMPARISONS,
     MIN_PRODUCT_SAMPLE_COVERAGE_PCT,
+    _deserialize_series,
     _parse_aware,
     _ratio_pct,
     _require_aware,
+    required_decision_comparisons,
+    required_evidence_closes,
+    required_parity_comparisons,
 )
 
 
@@ -52,6 +53,27 @@ def assess_acceptance(
     required_series_count = parity.get("required_series_count")
     validated_series_count = parity.get("validated_series_count")
     required_series = parity.get("required_series")
+    eligible_one_minute_series = acceptance.get("eligible_one_minute_series")
+    evidence_target = (
+        required_evidence_closes(eligible_one_minute_series)
+        if isinstance(eligible_one_minute_series, int)
+        and not isinstance(eligible_one_minute_series, bool)
+        and eligible_one_minute_series > 0
+        else None
+    )
+    decision_target = (
+        required_decision_comparisons(eligible_one_minute_series)
+        if evidence_target is not None
+        else None
+    )
+    try:
+        parity_target = (
+            required_parity_comparisons(_deserialize_series(value) for value in required_series)
+            if isinstance(required_series, list)
+            else None
+        )
+    except ValueError:
+        parity_target = None
     decision_fields = {
         name: decision_evidence.get(f"decision_evidence_{name}")
         for name in (
@@ -126,7 +148,8 @@ def assess_acceptance(
             acceptance_gates.get("sample_volume") is True
             and isinstance(acceptance.get("expected_closes"), int)
             and not isinstance(acceptance.get("expected_closes"), bool)
-            and acceptance["expected_closes"] >= MIN_EXPECTED_CLOSES
+            and evidence_target is not None
+            and acceptance["expected_closes"] >= evidence_target
         ),
         "product_sample_coverage_95": (
             acceptance_gates.get("product_sample_coverage_95") is True
@@ -155,7 +178,7 @@ def assess_acceptance(
             and not isinstance(acceptance.get("reconnect_recovery_count"), bool)
             and acceptance["reconnect_recovery_count"] >= 1
         ),
-        "parity_sample_volume": parity_comparisons >= MIN_PARITY_COMPARISONS,
+        "parity_sample_volume": parity_target is not None and parity_comparisons >= parity_target,
         "parity_evidence_generation": _same_evidence_generation(acceptance, parity),
         "parity_series_coverage_100": _valid_parity_series_coverage(
             parity_series,
@@ -187,7 +210,11 @@ def assess_acceptance(
             "evidence_version": decision_evidence.get("decision_evidence_version"),
             "evidence_started_at": decision_evidence.get("decision_evidence_started_at"),
         }),
-        "decision_sample_volume": decision_evidence_valid and decision_comparisons >= MIN_DECISION_COMPARISONS,
+        "decision_sample_volume": (
+            decision_evidence_valid
+            and decision_target is not None
+            and decision_comparisons >= decision_target
+        ),
         "decision_context_identical": decision_evidence_valid and context_mismatches == 0,
         "decision_match_99_9": decision_match_pct is not None and decision_match_pct >= 99.9,
         "resource_budget_reviewed": resource_budget_approved is True,
@@ -202,7 +229,10 @@ def assess_acceptance(
         "ready_for_phase_4": all(checks.values()),
         "parity_match_pct": parity_match_pct,
         "parity_comparisons": parity_comparisons,
+        "required_parity_comparisons": parity_target,
         "decision_comparisons": decision_comparisons,
+        "required_decision_comparisons": decision_target,
+        "required_sample_volume": evidence_target,
         "decision_match_pct": decision_match_pct,
         "checks": checks,
         "failed_checks": failed,
