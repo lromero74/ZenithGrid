@@ -1758,6 +1758,18 @@
       "queue_shadow_closes"
     ]
   },
+  "backend/app/market_stream/close_finalizer.py": {
+    "classes": {
+      "CanonicalCloseFinalizer": [
+        "__init__",
+        "finalize_ready_candles",
+        "pending_series",
+        "queue_canonical_closes",
+        "ready_at"
+      ]
+    },
+    "functions": []
+  },
   "backend/app/market_stream/coinbase_protocol.py": {
     "classes": {},
     "functions": [
@@ -2484,6 +2496,7 @@
         "_reject_recovery_exercise",
         "_repair_candles",
         "_run",
+        "_run_canonical_close_finalizer",
         "_run_close_sweep",
         "_run_guarded",
         "_run_parity",
@@ -2491,6 +2504,7 @@
         "_run_subscription_invalidation_listener",
         "_stop_execution_components",
         "_subscribe_missing_products",
+        "finalize_canonical_closes",
         "handle_published_candles",
         "reconcile_subscriptions",
         "request_subscription_reconciliation",
