@@ -164,6 +164,28 @@ def test_exchange_heartbeat_retains_product_latest_trade_id():
 
     assert result.heartbeat is True
     assert result.heartbeat_trade_ids == (("BTC-USD", 42),)
+    assert result.trade_id_continuity_proven is True
+
+
+def test_advanced_market_trades_do_not_claim_exchange_trade_id_continuity():
+    result = parse_coinbase_message(json.dumps({
+        "channel": "market_trades",
+        "timestamp": "2026-08-09T11:23:01.123456Z",
+        "sequence_num": 99,
+        "events": [{
+            "type": "update",
+            "trades": [{
+                "trade_id": "42",
+                "product_id": "BTC-USD",
+                "price": "100.25",
+                "size": "0.5",
+                "side": "SELL",
+                "time": "2026-08-09T11:23:01.123456Z",
+            }],
+        }],
+    }))
+
+    assert result.trade_id_continuity_proven is False
 
 
 def test_exchange_subscription_acknowledgement_maps_matches_to_market_trades():
