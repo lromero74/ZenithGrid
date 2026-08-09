@@ -74,13 +74,16 @@ async def test_finalizer_defers_unavailable_reference_without_dispatching_raw_ca
 async def test_finalizer_drops_unsampled_candidates_after_the_shared_rest_budget_is_spent():
     first = _candle(product_id="BTC-USD")
     second = _candle(product_id="ETH-USD")
-    backfill = SimpleNamespace(backfill_requirements=AsyncMock(return_value=RequirementBackfillResult(
-        completed={("BTC-USD", "ONE_MINUTE"): (first,)},
-        deferred=(("ETH-USD", "ONE_MINUTE"),),
-        errors={},
-        request_count=1,
-    )))
-    finalizer = CanonicalCloseFinalizer(backfill, settle_delay_seconds=0, max_requests_per_minute=1)
+    backfill = SimpleNamespace(
+        max_requests_per_run=1,
+        backfill_requirements=AsyncMock(return_value=RequirementBackfillResult(
+            completed={("BTC-USD", "ONE_MINUTE"): (first,)},
+            deferred=(("ETH-USD", "ONE_MINUTE"),),
+            errors={},
+            request_count=1,
+        )),
+    )
+    finalizer = CanonicalCloseFinalizer(backfill, settle_delay_seconds=0, max_requests_per_minute=2)
     finalizer.queue_canonical_closes((first, second), queued_at=BASE_TIME)
 
     result = await finalizer.finalize_ready_candles(now=BASE_TIME)
