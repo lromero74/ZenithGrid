@@ -20,7 +20,7 @@ service_is_active() {
     if [[ "$unit" == user:* ]]; then
         systemctl --user is-active --quiet "${unit#user:}"
     else
-        systemctl is-active --quiet "$unit"
+        systemctl is-active --quiet "$unit" 2>/dev/null
     fi
 }
 
@@ -29,7 +29,7 @@ service_is_enabled() {
     if [[ "$unit" == user:* ]]; then
         systemctl --user is-enabled --quiet "${unit#user:}"
     else
-        systemctl is-enabled --quiet "$unit"
+        systemctl is-enabled --quiet "$unit" 2>/dev/null
     fi
 }
 
