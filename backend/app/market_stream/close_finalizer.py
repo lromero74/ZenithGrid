@@ -79,7 +79,7 @@ class CanonicalCloseFinalizer:
             candle = pending.candle
             by_end.setdefault(candle.start + TIMEFRAME_MAP[candle.timeframe], []).append(pending)
 
-        for end, candidates in sorted(by_end.items()):
+        for end, candidates in sorted(by_end.items())[:1]:
             requirements = {
                 (candidate.candle.product_id, candidate.candle.timeframe): 2
                 for candidate in candidates
