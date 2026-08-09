@@ -259,9 +259,8 @@ class CoinbaseStreamSupervisor(ProductUniverseCoordinatorMixin):
             self._snapshot_quarantine_buckets.add(snapshot_key)
             snapshots_by_bucket.setdefault(bucket_start, set()).add(trade.product_id)
         for bucket_start, product_ids in sorted(snapshots_by_bucket.items()):
-            await self.candle_pipeline.begin_observation(
-                tuple(sorted(product_ids)),
-                observed_at=datetime.fromtimestamp(bucket_start, tz=timezone.utc),
+            await self.candle_pipeline.quarantine_buckets(
+                {(product_id, bucket_start) for product_id in product_ids},
             )
 
     def _has_confirmed_alternate_source(

@@ -819,6 +819,16 @@ class StreamCandlePipeline:
             self._quarantined_buckets.update(dropped)
             return len(dropped)
 
+    async def quarantine_buckets(self, buckets: Iterable[tuple[str, int]]) -> int:
+        """Quarantine exact candle buckets and discard only matching open raw candles."""
+        requested = frozenset(buckets)
+        for product_id, bucket_start in requested:
+            if not product_id or bucket_start < 0 or bucket_start % ONE_MINUTE_SECONDS:
+                raise ValueError("quarantined bucket must have a product and minute-aligned start")
+        async with self._mutation_lock:
+            self._quarantined_buckets.update(requested)
+            return len(self.builder.quarantine_buckets(requested))
+
     def _expire_quarantined_buckets(self, product_ids: Iterable[str], now: datetime) -> None:
         permitted = set(product_ids)
         expired = {
