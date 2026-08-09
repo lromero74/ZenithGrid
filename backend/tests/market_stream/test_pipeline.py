@@ -20,11 +20,12 @@ def _trade(
     product_id: str = "BTC-USD",
     *,
     snapshot: bool = False,
+    price: Decimal = Decimal("100"),
 ) -> TradeEvent:
     return TradeEvent(
         product_id=product_id,
         trade_id=trade_id,
-        price=Decimal("100"),
+        price=price,
         size=Decimal("1"),
         side="BUY",
         event_time=BASE_TIME + timedelta(seconds=seconds),
@@ -1150,6 +1151,43 @@ async def test_process_trades_filters_stale_snapshots_before_builder_lock():
 
     assert ingest_trade.call_count == 1
     assert ingest_trade.call_args.args[0] == live_trade
+
+
+@pytest.mark.asyncio
+async def test_current_snapshot_does_not_replace_continuous_live_candle_or_force_repair():
+    pipeline = StreamCandlePipeline(redis=AsyncMock(), checkpoint_store=AsyncMock(), allowed_lateness_seconds=2)
+    requirement = {("BTC-USD", "ONE_MINUTE"): 1}
+    pipeline.configure_requirements(requirement)
+
+    await pipeline.process_trades(
+        (_trade("counterpart-open", 1, price=Decimal("100")),),
+        received_at=BASE_TIME + timedelta(seconds=1),
+        product_ids=("BTC-USD",),
+    )
+    await pipeline.process_trades(
+        (_trade("shared", 30, snapshot=True, price=Decimal("101")),),
+        received_at=BASE_TIME + timedelta(seconds=61),
+        source_published_at=BASE_TIME + timedelta(seconds=61),
+        product_ids=("BTC-USD",),
+    )
+    await pipeline.process_trades(
+        (_trade("shared", 30, price=Decimal("102")),),
+        received_at=BASE_TIME + timedelta(seconds=61, milliseconds=500),
+        source_published_at=BASE_TIME + timedelta(seconds=61, milliseconds=500),
+        product_ids=("BTC-USD",),
+    )
+    closed = await pipeline.process_trades(
+        (),
+        received_at=BASE_TIME + timedelta(seconds=62),
+        product_ids=("BTC-USD",),
+    )
+
+    assert len(closed) == 1
+    assert closed[0].open == Decimal("100")
+    assert closed[0].close == Decimal("102")
+    assert closed[0].volume == Decimal("2")
+    assert closed[0].trade_count == 2
+    assert pipeline.get_gap_requirements() == {}
 
 
 @pytest.mark.asyncio
