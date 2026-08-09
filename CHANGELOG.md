@@ -5,6 +5,11 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.39.105] - 2026-08-09
+
+### Fixed
+- **Redundant market-data sources no longer crash while checking alternate coverage.** Snapshot handling now calls the source-aware health API correctly, keeping both WebSocket sources connected and preserving the fail-closed candle path.
+
 ## [v3.39.104] - 2026-08-09
 
 ### Fixed
