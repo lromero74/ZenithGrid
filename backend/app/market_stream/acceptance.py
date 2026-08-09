@@ -11,6 +11,7 @@ from app.utils.candle_utils import TIMEFRAME_MAP
 
 
 ACCEPTANCE_REDIS_KEY = "zenith:market-stream:acceptance"
+ACCEPTANCE_SCHEMA_VERSION = 5
 ACCEPTANCE_TTL_SECONDS = 15 * 24 * 60 * 60
 ONE_MINUTE_SECONDS = 60
 MIN_EVIDENCE_WINDOW_SECONDS = 6 * 60 * 60
@@ -519,7 +520,7 @@ class StreamAcceptanceTracker:
             ),
         }
         return {
-            "version": 5,
+            "version": ACCEPTANCE_SCHEMA_VERSION,
             "checked_at": checked_at.isoformat(),
             "evidence_accrued_seconds": round(evidence_accrued, 3),
             "evidence_accruing": evidence_accruing,
@@ -614,7 +615,7 @@ class StreamAcceptanceTracker:
         payload = json.loads(raw)
         expected_series = [_serialize_series(key) for key in sorted(requirements)]
         last_observed_at = _parse_aware(payload.get("last_observed_at"), "last_observed_at")
-        if payload.get("version") != 5 or not isinstance(payload.get("series"), list):
+        if payload.get("version") != ACCEPTANCE_SCHEMA_VERSION or not isinstance(payload.get("series"), list):
             self.configure_series(
                 requirements, started_at=checked_at, reset_reason="snapshot_incompatible",
             )
