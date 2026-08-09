@@ -272,7 +272,7 @@ class CoinbaseStreamSupervisor(ProductUniverseCoordinatorMixin):
             is_active_alternate = candidate_key != source_key and candidate_key in self._active_websockets
             if not is_active_alternate or product_id not in products:
                 continue
-            confirmed = self.health.confirmed_products(*candidate_key)
+            confirmed = self.health.confirmed_products(candidate_key[0], source_id=candidate_key[1])
             if product_id in confirmed:
                 return True
         return False
