@@ -2507,7 +2507,7 @@
         "_subscribe_missing_products",
         "handle_published_candles",
         "reconcile_subscriptions",
-        "recover_heartbeat_trade_gaps",
+        "recover_source_trade_gaps",
         "request_subscription_reconciliation",
         "run_close_sweep",
         "start",
