@@ -5,6 +5,11 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.39.114] - 2026-08-09
+
+### Fixed
+- **Streaming now keeps the current-minute trades included in Coinbase's subscription snapshot.** The first candle after a socket or product subscription no longer drops already-published trades before canonical REST reconciliation and shadow evaluation.
+
 ## [v3.39.113] - 2026-08-09
 
 ### Fixed

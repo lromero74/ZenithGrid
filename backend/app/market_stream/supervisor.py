@@ -7,6 +7,7 @@ import logging
 import random
 import time
 from collections.abc import Awaitable, Callable, Iterable
+from dataclasses import replace
 from datetime import datetime, timezone
 from typing import Any
 
@@ -64,6 +65,31 @@ SHADOW_TELEMETRY_TIMEOUT_SECONDS = 2.0
 SHUTDOWN_HEALTH_TIMEOUT_SECONDS = 2.0
 CLOSE_SWEEP_INTERVAL_SECONDS = 0.1
 CANONICAL_RAW_CLOSE_SETTLE_SECONDS = 3.5
+
+
+def normalize_current_snapshot_trades(
+    message: ParsedProtocolMessage,
+    *,
+    observed_at: datetime,
+) -> ParsedProtocolMessage:
+    """Admit only current-bucket snapshot trades before live stream updates arrive."""
+    if observed_at.tzinfo is None or observed_at.utcoffset() is None:
+        raise ValueError("snapshot observation time must be timezone-aware")
+    current_bucket = int(observed_at.timestamp() // ONE_MINUTE_SECONDS) * ONE_MINUTE_SECONDS
+    if not any(
+        trade.snapshot
+        and int(trade.event_time.timestamp() // ONE_MINUTE_SECONDS) * ONE_MINUTE_SECONDS == current_bucket
+        for trade in message.trades
+    ):
+        return message
+    trades = tuple(
+        replace(trade, snapshot=False)
+        if trade.snapshot
+        and int(trade.event_time.timestamp() // ONE_MINUTE_SECONDS) * ONE_MINUTE_SECONDS == current_bucket
+        else trade
+        for trade in message.trades
+    )
+    return replace(message, trades=trades)
 
 
 class CoinbaseStreamSupervisor(ProductUniverseCoordinatorMixin):
@@ -1273,6 +1299,7 @@ class CoinbaseStreamSupervisor(ProductUniverseCoordinatorMixin):
                             allowed_products=self._source_logical_products[source_key],
                         )
                         received_at = datetime.now(timezone.utc)
+                        message = normalize_current_snapshot_trades(message, observed_at=received_at)
                         await self.quarantine_uncovered_snapshot_buckets(
                             message,
                             source_key=source_key,
