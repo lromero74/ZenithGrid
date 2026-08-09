@@ -101,10 +101,17 @@ class CanonicalCloseFinalizer:
                 (candidate.candle.product_id, candidate.candle.timeframe): 2
                 for candidate in candidates
             }
+            backfill_limit = getattr(self.backfill, "max_requests_per_run", available)
+            if (
+                not isinstance(backfill_limit, int)
+                or isinstance(backfill_limit, bool)
+                or backfill_limit <= 0
+            ):
+                backfill_limit = available
             result = await self.backfill.backfill_requirements(
                 requirements,
                 end=end,
-                request_limit=available,
+                request_limit=min(available, backfill_limit),
             )
             self._window_requests += result.request_count
             for candidate in candidates:
