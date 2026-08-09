@@ -96,3 +96,27 @@ async def test_finalizer_drops_unsampled_candidates_after_the_shared_rest_budget
         end=first.start + 60,
         request_limit=1,
     )
+
+
+@pytest.mark.asyncio
+async def test_finalizer_respects_the_live_owner_allocation_before_backfill_selection():
+    raw = _candle()
+    backfill = SimpleNamespace(
+        max_requests_per_run=15,
+        backfill_requirements=AsyncMock(return_value=RequirementBackfillResult(
+            completed={("BTC-USD", "ONE_MINUTE"): (raw,)},
+            deferred=(),
+            errors={},
+            request_count=1,
+        )),
+    )
+    finalizer = CanonicalCloseFinalizer(backfill, settle_delay_seconds=0, max_requests_per_minute=15)
+    finalizer.queue_canonical_closes((raw,), queued_at=BASE_TIME)
+
+    await finalizer.finalize_ready_candles(now=BASE_TIME, request_limit=3)
+
+    backfill.backfill_requirements.assert_awaited_once_with(
+        {("BTC-USD", "ONE_MINUTE"): 2},
+        end=raw.start + 60,
+        request_limit=3,
+    )
