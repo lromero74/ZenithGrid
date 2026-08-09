@@ -1849,6 +1849,11 @@ preflight consume the acceptance tracker’s authoritative schema version rather
 The fresh USD production cohort emits schema 5, so the required reconnect proof can now proceed once all
 history is ready without weakening any continuity, redundancy, repair, or ownership checks.
 
+**Fedora recovery authority correction (2026-08-09):** `v3.39.80` runs only the reconnect-exercise CLI
+through non-interactive `sudo` inside `zenith-box`, creating the root-owned authority file that the trader
+verifies before accepting a reconnect command. The wrapper still cannot stop or restart services, change stream
+execution settings, mutate route ownership, or alter the trading-leader lease.
+
 **v3.38.3 release verification (2026-07-17):** 25 focused paper-canary tests, 863 broader
 market-stream/deployment tests (2 skipped), and the final-tree repository backend suite (9,134 passed, 60
 skipped) are green. Full Python lint, shell syntax, symbol-registry, JSON, and diff checks pass. The unchanged
