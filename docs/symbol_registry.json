@@ -1581,6 +1581,7 @@
         "_restore_state",
         "_retained_snapshot_payload",
         "_update_repair_breaches",
+        "begin_reconnect_recovery",
         "clear_series",
         "configure_series",
         "observe",

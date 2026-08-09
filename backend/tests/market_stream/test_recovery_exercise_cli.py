@@ -4,6 +4,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from app.market_stream.acceptance import ACCEPTANCE_SCHEMA_VERSION
 from scripts.exercise_stream_recovery import execute_recovery_exercise
 
 
@@ -24,7 +25,7 @@ def _health(*, reconnects, shard_reconnects=None):
 
 def _acceptance(*, repaired, reconnected):
     return {
-        "version": 4,
+        "version": ACCEPTANCE_SCHEMA_VERSION,
         "restart_recovery_pending": False,
         "repair_sla_breach_count": 0,
         "degraded_series_count": 0,

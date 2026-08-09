@@ -984,6 +984,11 @@ class CoinbaseStreamSupervisor(ProductUniverseCoordinatorMixin):
                 try:
                     dropped = 0
                     if lost_products:
+                        if self.acceptance_tracker is not None:
+                            self.acceptance_tracker.begin_reconnect_recovery(
+                                lost_products,
+                                observed_at=datetime.now(timezone.utc),
+                            )
                         dropped = await self.candle_pipeline.quarantine_products(
                             lost_products,
                             observed_at=datetime.now(timezone.utc),
@@ -1104,13 +1109,17 @@ class CoinbaseStreamSupervisor(ProductUniverseCoordinatorMixin):
                 recovered_shards.append(shard_id)
         for shard_id in recovered_shards:
             self._pending_reconnect_recoveries.discard(shard_id)
-            self.acceptance_tracker.record_reconnect_recovery()
+            recovered_at = checked_at or datetime.now(timezone.utc)
+            self.acceptance_tracker.record_reconnect_recovery(
+                self._shard_products[shard_id],
+                observed_at=recovered_at,
+            )
             active = self._active_recovery_exercise
             if active is not None and active.get("shard_id") == shard_id:
                 self._pending_recovery_exercise_completion = {
                     **active,
                     "status": "completed",
-                    "completed_at": (checked_at or datetime.now(timezone.utc)).isoformat(),
+                    "completed_at": recovered_at.isoformat(),
                 }
         await self._publish_pending_recovery_exercise_completion()
 

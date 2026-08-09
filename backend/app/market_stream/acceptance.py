@@ -120,6 +120,7 @@ class StreamAcceptanceTracker:
         self._restart_gap_capture_pending = False
         self._restart_boundary_buckets: set[tuple[str, int]] = set()
         self._restart_capture_next_bucket = False
+        self._reconnect_quarantined_products: set[str] = set()
         self._evidence_accrued_seconds = 0.0
         self._accrual_resumed_at: datetime | None = None
         self._breached_series: set[tuple[str, str]] = set()
@@ -158,6 +159,7 @@ class StreamAcceptanceTracker:
         self._requirements = series
         self._one_minute_products = one_minute_products
         self._product_expected_closes = {product_id: 0 for product_id in one_minute_products}
+        self._reconnect_quarantined_products.clear()
         self._warming_series = set()
         self._readiness_observed = False
         self._reset_window(checked_at, reason=reset_reason)
@@ -217,6 +219,7 @@ class StreamAcceptanceTracker:
         self._active_repair_sla_breaches &= configured
         self._breached_series &= configured
         self._warming_series &= configured
+        self._reconnect_quarantined_products &= products
         self._restart_recovery_gap_series &= configured
         self._restart_recovery_seen_buckets = {
             bucket_id for bucket_id in self._restart_recovery_seen_buckets
@@ -257,14 +260,50 @@ class StreamAcceptanceTracker:
         self._restart_gap_capture_pending = False
         self._restart_boundary_buckets.clear()
         self._restart_capture_next_bucket = False
+        self._reconnect_quarantined_products.clear()
         self._evidence_accrued_seconds = 0.0
         self._accrual_resumed_at = None
         self._breached_series.clear()
         self._series_retention_count = 0
 
-    def record_reconnect_recovery(self) -> None:
+    def begin_reconnect_recovery(
+        self,
+        product_ids: Iterable[str],
+        *,
+        observed_at: datetime,
+    ) -> None:
+        checked_at = _require_aware(observed_at, "reconnect recovery observation time")
+        if self._window_started_at is None:
+            raise RuntimeError("acceptance series must be configured before reconnect recovery")
+        products = set(product_ids) & set(self._one_minute_products)
+        if not products:
+            return
+        self._pending_latency = {
+            key: latency for key, latency in self._pending_latency.items() if key[0] not in products
+        }
+        first_bucket = _next_full_bucket(checked_at)
+        for product_id in products:
+            self._next_bucket[product_id] = max(self._next_bucket[product_id], first_bucket)
+        self._reconnect_quarantined_products.update(products)
+
+    def record_reconnect_recovery(
+        self,
+        product_ids: Iterable[str] | None = None,
+        *,
+        observed_at: datetime | None = None,
+    ) -> None:
         if self._window_started_at is None:
             raise RuntimeError("acceptance series must be configured before recording reconnect recovery")
+        if product_ids is not None:
+            checked_at = _require_aware(
+                observed_at or datetime.now(timezone.utc),
+                "reconnect recovery completion time",
+            )
+            products = set(product_ids) & self._reconnect_quarantined_products
+            first_bucket = _next_full_bucket(checked_at)
+            for product_id in products:
+                self._next_bucket[product_id] = max(self._next_bucket[product_id], first_bucket)
+            self._reconnect_quarantined_products.difference_update(products)
         self._reconnect_recovery_count += 1
 
     def record_coinbase_rate_limit(self, *, observed_at: datetime) -> None:
@@ -282,7 +321,11 @@ class StreamAcceptanceTracker:
         added = 0
         completed_restart_boundary = False
         for candle in candles:
-            if candle.timeframe != "ONE_MINUTE" or candle.product_id not in self._next_bucket:
+            if (
+                candle.timeframe != "ONE_MINUTE"
+                or candle.product_id not in self._next_bucket
+                or candle.product_id in self._reconnect_quarantined_products
+            ):
                 continue
             if candle.start < self._next_bucket[candle.product_id]:
                 continue
@@ -315,6 +358,10 @@ class StreamAcceptanceTracker:
         added = 0
         for trade in trades:
             if trade.product_id not in self._next_bucket:
+                continue
+            if trade.product_id in self._reconnect_quarantined_products:
+                if self._last_trade_at is None or trade.event_time > self._last_trade_at:
+                    self._last_trade_at = trade.event_time
                 continue
             if self._accrual_resumed_at is None:
                 start = int(trade.event_time.timestamp() // ONE_MINUTE_SECONDS) * ONE_MINUTE_SECONDS
@@ -698,6 +745,7 @@ class StreamAcceptanceTracker:
         self._restart_gap_capture_pending = False
         self._restart_boundary_buckets.clear()
         self._restart_capture_next_bucket = False
+        self._reconnect_quarantined_products.clear()
         self._evidence_accrued_seconds = 0.0
         # Accrual starts with the window; the first warming/blocked observation
         # pauses it (clearing uncounted pending buckets).
