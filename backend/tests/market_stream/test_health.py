@@ -577,6 +577,26 @@ def test_connection_global_control_message_advances_sequence_without_false_produ
     assert tracker.snapshot(now=BASE_TIME)["sequence_gaps"] == 0
 
 
+def test_exchange_match_sequences_do_not_trigger_false_gap_recovery():
+    tracker = StreamHealthTracker(stale_after_seconds=10, shadow_mode=True)
+    tracker.register_products(["BTC-USD"])
+    tracker.record_connected(shard_id=0, product_count=1)
+    tracker.record_subscription_requested(shard_id=0, product_ids=("BTC-USD",))
+
+    first = parse_coinbase_message(json.dumps({
+        "type": "match", "sequence": 1, "trade_id": 1, "product_id": "BTC-USD",
+        "price": "100", "size": "1", "side": "buy", "time": "2026-07-12T12:00:00Z",
+    }))
+    later = parse_coinbase_message(json.dumps({
+        "type": "match", "sequence": 99, "trade_id": 2, "product_id": "BTC-USD",
+        "price": "101", "size": "1", "side": "buy", "time": "2026-07-12T12:00:01Z",
+    }))
+
+    assert tracker.record_message(first, received_at=BASE_TIME, shard_id=0) == ()
+    assert tracker.record_message(later, received_at=BASE_TIME, shard_id=0) == ()
+    assert tracker.snapshot(now=BASE_TIME)["sequence_gaps"] == 0
+
+
 def test_disconnect_resets_sequence_high_water_mark_for_new_connection():
     tracker = StreamHealthTracker(stale_after_seconds=10, shadow_mode=True)
     tracker.register_products(["BTC-USD"])

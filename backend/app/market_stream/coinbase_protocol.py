@@ -138,6 +138,89 @@ def _parse_subscriptions(payload: dict[str, Any]) -> tuple[tuple[str, tuple[str,
     )
 
 
+def _parse_exchange_message(payload: dict[str, Any]) -> ParsedProtocolMessage:
+    """Translate Coinbase Exchange feed messages into stream contracts."""
+    message_type = payload.get("type")
+    if not isinstance(message_type, str) or not message_type:
+        raise ValueError("exchange message type must be a non-empty string")
+    observed_at = datetime.now(timezone.utc)
+
+    if message_type in {"match", "last_match"}:
+        sequence_num = payload.get("sequence")
+        if not isinstance(sequence_num, int) or isinstance(sequence_num, bool) or sequence_num < 0:
+            raise ValueError("exchange match sequence must be a non-negative integer")
+        side = payload.get("side")
+        if not isinstance(side, str) or side.upper() not in {"BUY", "SELL"}:
+            raise ValueError("exchange match side must be BUY or SELL")
+        trade_id = payload.get("trade_id")
+        if not isinstance(trade_id, (int, str)) or isinstance(trade_id, bool) or not str(trade_id):
+            raise ValueError("exchange match trade_id must be a non-empty string or integer")
+        trade = TradeEvent(
+            product_id=payload["product_id"],
+            trade_id=str(trade_id),
+            price=_parse_decimal(payload["price"]),
+            size=_parse_decimal(payload["size"]),
+            side=side.upper(),
+            event_time=_parse_timestamp(payload["time"]),
+            sequence_num=sequence_num,
+            snapshot=message_type == "last_match",
+        )
+        return ParsedProtocolMessage(
+            "market_trades",
+            None,
+            trade.event_time,
+            trades=(trade,),
+        )
+
+    if message_type == "heartbeat":
+        event_time = _parse_timestamp(payload["time"])
+        sequence_num = payload.get("sequence")
+        if sequence_num is not None and (
+            not isinstance(sequence_num, int) or isinstance(sequence_num, bool) or sequence_num < 0
+        ):
+            raise ValueError("exchange heartbeat sequence must be a non-negative integer")
+        return ParsedProtocolMessage("heartbeats", None, event_time, heartbeat=True)
+
+    if message_type == "subscriptions":
+        channels = payload.get("channels")
+        if not isinstance(channels, list):
+            raise ValueError("exchange subscriptions must contain a channel list")
+        subscriptions = []
+        for channel in channels:
+            if not isinstance(channel, dict):
+                raise ValueError("exchange subscription channel must be an object")
+            if channel.get("name") != "matches":
+                continue
+            products = channel.get("product_ids")
+            if not isinstance(products, list) or any(
+                not isinstance(product, str) or not product for product in products
+            ):
+                raise ValueError("exchange matches subscription must contain product IDs")
+            subscriptions.append(("market_trades", tuple(sorted(set(products)))))
+        return ParsedProtocolMessage("subscriptions", None, observed_at, subscriptions=tuple(subscriptions))
+
+    if message_type == "status":
+        products = payload.get("products")
+        if not isinstance(products, list):
+            raise ValueError("exchange status must contain a product list")
+        statuses = []
+        for product in products:
+            if not isinstance(product, dict):
+                raise ValueError("exchange status product must be an object")
+            status = product.get("status")
+            if not isinstance(status, str) or not status:
+                raise ValueError("exchange status product must contain a status")
+            statuses.append(ProductStatusEvent(
+                product_id=product["id"],
+                status=status,
+                trading_disabled=status.lower() != "online",
+                event_time=observed_at,
+            ))
+        return ParsedProtocolMessage("status", None, observed_at, statuses=tuple(statuses))
+
+    return ParsedProtocolMessage(message_type, None, observed_at, unknown=True)
+
+
 def parse_coinbase_message(raw_message: str) -> ParsedProtocolMessage:
     """Parse one public market-data message without allowing partial records."""
     channel = "unknown"
@@ -145,6 +228,8 @@ def parse_coinbase_message(raw_message: str) -> ParsedProtocolMessage:
         payload = json.loads(raw_message)
         if not isinstance(payload, dict):
             raise ValueError("message envelope must be an object")
+        if "channel" not in payload and "type" in payload:
+            return _parse_exchange_message(payload)
         channel = payload.get("channel")
         if not isinstance(channel, str) or not channel:
             raise ValueError("message channel must be a non-empty string")

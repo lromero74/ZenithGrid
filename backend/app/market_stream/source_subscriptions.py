@@ -31,7 +31,7 @@ async def apply_source_subscription_deltas(
         desired_transport = set(product_plan.transport_products(desired_logical))
         for source_id in range(source_count):
             source_key = (shard_id, source_id)
-            channels = SUBSCRIPTION_CHANNELS if source_id == 0 else ("market_trades",)
+            channels = SUBSCRIPTION_CHANNELS if source_id == 0 and shard_id == 0 else ("market_trades",)
             async with source_locks[source_key]:
                 websocket = active_websockets.get(source_key)
                 if not source_logical_products[source_key] and socket_products[source_key]:
