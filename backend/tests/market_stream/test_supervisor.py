@@ -531,7 +531,7 @@ async def test_supervisor_restores_and_forwards_messages_to_single_candle_pipeli
 
     await supervisor.start()
     for _ in range(100):
-        if pipeline.process_trades.await_count:
+        if any(call.args[0] for call in pipeline.process_trades.await_args_list):
             break
         await asyncio.sleep(0.01)
     await supervisor.stop()
@@ -542,14 +542,15 @@ async def test_supervisor_restores_and_forwards_messages_to_single_candle_pipeli
     pipeline.begin_observation.assert_awaited_once_with(
         ("BTC-USD",), observed_at=ANY, planned_restart=True,
     )
-    trades = pipeline.process_trades.await_args.args[0]
+    trade_call = next(call for call in pipeline.process_trades.await_args_list if call.args[0])
+    trades = trade_call.args[0]
     assert trades[0].product_id == "BTC-USD"
-    assert pipeline.process_trades.await_args.kwargs["source_published_at"].isoformat() == (
+    assert trade_call.kwargs["source_published_at"].isoformat() == (
         "2026-07-12T12:00:00.250000+00:00"
     )
-    assert pipeline.process_trades.await_args.kwargs["source_key"] in {(0, 0), (0, 1)}
-    assert pipeline.process_trades.await_args.kwargs["product_ids"] == ("BTC-USD",)
-    assert pipeline.process_trades.await_args.kwargs["sweep_rollups"] is False
+    assert trade_call.kwargs["source_key"] in {(0, 0), (0, 1)}
+    assert trade_call.kwargs["product_ids"] == ("BTC-USD",)
+    assert trade_call.kwargs["sweep_rollups"] is False
 
 
 @pytest.mark.asyncio
@@ -575,6 +576,36 @@ async def test_supervisor_sweeps_quiet_rollups_on_heartbeat_only():
     await supervisor.stop()
 
     assert pipeline.process_trades.await_args.kwargs["sweep_rollups"] is True
+
+
+@pytest.mark.asyncio
+async def test_supervisor_close_sweep_publishes_due_candle_without_websocket_message():
+    pipeline = AsyncMock()
+    pipeline.process_trades.return_value = (_closed_candle(),)
+    pipeline.drain_parity_invalidations.return_value = ()
+    parity = MagicMock()
+    acceptance = MagicMock()
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True, subscribe_delay_seconds=0.125),
+        redis=AsyncMock(),
+        candle_pipeline=pipeline,
+        parity_service=parity,
+        acceptance_tracker=acceptance,
+    )
+    supervisor._desired_eligible_products = ("BTC-USD",)
+
+    await supervisor.run_close_sweep()
+
+    pipeline.process_trades.assert_awaited_once_with(
+        (),
+        received_at=ANY,
+        product_ids=("BTC-USD",),
+        sweep_rollups=True,
+    )
+    parity.enqueue_candles.assert_called_once_with((_closed_candle(),))
+    acceptance.record_candles.assert_called_once()
+    assert acceptance.record_candles.call_args.args == ((_closed_candle(),),)
+    assert acceptance.record_candles.call_args.kwargs["published_at"] is not None
 
 
 @pytest.mark.asyncio
@@ -615,9 +646,26 @@ async def test_supervisor_enqueues_every_published_candle_for_shared_parity_serv
     pipeline.get_gap_requirements = MagicMock(return_value={})
     pipeline.get_warming_requirements = MagicMock(return_value={})
     published = (MagicMock(), MagicMock())
-    pipeline.process_trades.return_value = published
+
+    processed_trades = False
+    invalidations_delivered = False
+
+    async def process_trades(trades, **_kwargs):
+        nonlocal processed_trades
+        processed_trades = bool(trades)
+        return published if trades else ()
+
+    pipeline.process_trades.side_effect = process_trades
     invalidations = (("BTC-USD", "ONE_MINUTE", 60),)
-    pipeline.drain_parity_invalidations.return_value = invalidations
+
+    async def drain_parity_invalidations():
+        nonlocal invalidations_delivered
+        if processed_trades and not invalidations_delivered:
+            invalidations_delivered = True
+            return invalidations
+        return ()
+
+    pipeline.drain_parity_invalidations.side_effect = drain_parity_invalidations
     parity = MagicMock()
     parity.run_ready = AsyncMock(return_value=())
     parity.publish = AsyncMock()
@@ -642,7 +690,7 @@ async def test_supervisor_enqueues_every_published_candle_for_shared_parity_serv
 
     await supervisor.start()
     for _ in range(100):
-        if parity.invalidate_candles.call_count:
+        if acceptance.record_trades.call_count and parity.invalidate_candles.call_count:
             break
         await asyncio.sleep(0.01)
     await supervisor.stop()
@@ -668,7 +716,11 @@ async def test_supervisor_durably_captures_published_closes_for_shadow_evaluatio
     pipeline.get_gap_requirements = MagicMock(return_value={})
     pipeline.get_warming_requirements = MagicMock(return_value={})
     published = (_closed_candle(),)
-    pipeline.process_trades.return_value = published
+
+    async def process_trades(trades, **_kwargs):
+        return published if trades else ()
+
+    pipeline.process_trades.side_effect = process_trades
     coordinator = MagicMock()
     coordinator.replace_subscription_index = AsyncMock()
     coordinator.start = AsyncMock(return_value=True)

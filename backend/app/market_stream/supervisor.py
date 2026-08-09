@@ -60,6 +60,7 @@ logger = logging.getLogger(__name__)
 COINBASE_MARKET_DATA_URL = "wss://advanced-trade-ws.coinbase.com"
 SHADOW_TELEMETRY_TIMEOUT_SECONDS = 2.0
 SHUTDOWN_HEALTH_TIMEOUT_SECONDS = 2.0
+CLOSE_SWEEP_INTERVAL_SECONDS = 0.25
 
 
 class CoinbaseStreamSupervisor(ProductUniverseCoordinatorMixin):
@@ -380,6 +381,7 @@ class CoinbaseStreamSupervisor(ProductUniverseCoordinatorMixin):
                 for shard_id in range(self.config.connection_shards):
                     tasks.create_task(self._run_shard(shard_id, source_id=source_id))
             tasks.create_task(self._publish_health())
+            tasks.create_task(self._run_close_sweep())
             if self.backfill is not None:
                 tasks.create_task(self._repair_candles())
             if self.requirement_loader is not None:
@@ -391,6 +393,46 @@ class CoinbaseStreamSupervisor(ProductUniverseCoordinatorMixin):
                 tasks.create_task(self._run_parity())
                 tasks.create_task(publish_parity_forever(
                     self.parity_service, self.redis, sleep=self.sleep, logger=logger))
+
+    async def _run_close_sweep(self) -> None:
+        while True:
+            await self.sleep(CLOSE_SWEEP_INTERVAL_SECONDS)
+            try:
+                await self.run_close_sweep()
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                logger.warning("Streaming candle close sweep failed: %s", exc)
+
+    async def run_close_sweep(self) -> None:
+        product_ids = tuple(sorted(self._desired_eligible_products))
+        if not product_ids:
+            return
+        checked_at = datetime.now(timezone.utc)
+        published = await self.candle_pipeline.process_trades(
+            (),
+            received_at=checked_at,
+            product_ids=product_ids,
+            sweep_rollups=True,
+        )
+        await self.handle_published_candles(published, published_at=checked_at)
+
+    async def handle_published_candles(
+        self,
+        published: tuple[Any, ...],
+        *,
+        published_at: datetime,
+    ) -> None:
+        acceptance_active = self.requirement_loader is None or bool(self._requirements)
+        if self.parity_service is not None:
+            if published:
+                self.parity_service.enqueue_candles(published)
+            invalidations = await self.candle_pipeline.drain_parity_invalidations()
+            if invalidations:
+                self.parity_service.invalidate_candles(invalidations)
+        queue_shadow_closes(self.shadow_close_capture_writer, published)
+        if self.acceptance_tracker is not None and acceptance_active and published:
+            self.acceptance_tracker.record_candles(published, published_at=published_at)
 
     async def _repair_candles(self) -> None:
         while True:
@@ -941,15 +983,7 @@ class CoinbaseStreamSupervisor(ProductUniverseCoordinatorMixin):
                         acceptance_active = self.requirement_loader is None or bool(self._requirements)
                         if self.acceptance_tracker is not None and acceptance_active and message.trades:
                             self.acceptance_tracker.record_trades(message.trades)
-                        if self.parity_service is not None:
-                            if published:
-                                self.parity_service.enqueue_candles(published)
-                            invalidations = await self.candle_pipeline.drain_parity_invalidations()
-                            if invalidations:
-                                self.parity_service.invalidate_candles(invalidations)
-                        queue_shadow_closes(self.shadow_close_capture_writer, published)
-                        if self.acceptance_tracker is not None and acceptance_active and published:
-                            self.acceptance_tracker.record_candles(published, published_at=received_at)
+                        await self.handle_published_candles(published, published_at=received_at)
                         if not message.unknown:
                             generation = (
                                 self.acceptance_tracker.window_started_at
