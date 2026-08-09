@@ -1855,6 +1855,11 @@ verifies before accepting a reconnect command. The wrapper still cannot stop or 
 execution settings, mutate route ownership, or alter the trading-leader lease.
 `v3.39.81` updates the supervisor regression fixture to exercise that same schema-5 production gate.
 
+**Close-latency default correction (2026-08-09):** `v3.39.82` aligns the `Settings` fallback with the PRP
+and environment template’s one-second stream candle grace. The prior unstated 30-second fallback could never
+meet the existing two-second Phase 3 close-SLA gate; the next shadow cohort begins cleanly after the explicit
+Fedora configuration update and controlled restart.
+
 **v3.38.3 release verification (2026-07-17):** 25 focused paper-canary tests, 863 broader
 market-stream/deployment tests (2 skipped), and the final-tree repository backend suite (9,134 passed, 60
 skipped) are green. Full Python lint, shell syntax, symbol-registry, JSON, and diff checks pass. The unchanged
