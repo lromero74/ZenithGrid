@@ -382,6 +382,7 @@ class StreamCandlePipeline:
         recorded_at: datetime,
         repair_fences: dict[tuple[str, str], int | None],
         repair_windows: dict[tuple[str, str], tuple[int, int]] | None = None,
+        invalidate_parity: bool = True,
     ) -> dict[tuple[str, str], int]:
         checkpoint_candles = []
         repair_windows = repair_windows or {}
@@ -400,7 +401,7 @@ class StreamCandlePipeline:
                 self.store.replace_history(
                     history,
                     recorded_at=recorded_at,
-                    repaired_starts={candle.start for candle in candles},
+                    repaired_starts={candle.start for candle in candles} if invalidate_parity else set(),
                     repaired_window=repair_windows.get(key),
                 )
                 if key[1] == "ONE_MINUTE":
