@@ -9,6 +9,7 @@ from typing import Any
 from app.coinbase_api.public_market_data import subscribe_public_rate_limits
 from app.market_stream.acceptance import StreamAcceptanceTracker
 from app.market_stream.config import StreamMarketDataConfig
+from app.market_stream.close_finalizer import CANONICAL_CLOSE_PUBLICATION_GRACE_SECONDS
 from app.market_stream.bot_telemetry import StreamBotTelemetryStore
 from app.market_stream.decision_comparison_store import (
     BoundedRestDecisionRecorder,
@@ -96,7 +97,7 @@ async def start_market_stream(app: Any, settings: Any, redis: Any, *, rest_monit
                 config.parity_sample_size,
                 rest_budget.max_requests_per_minute,
             ),
-            initial_sample_delay_seconds=30,
+            initial_sample_delay_seconds=CANONICAL_CLOSE_PUBLICATION_GRACE_SECONDS,
         )
         if config.parity_sample_size > 0
         else None

@@ -2191,6 +2191,7 @@
     },
     {
       "file": "market_stream/close_finalizer.py",
+      "publication_grace": "v3.39.112 defines CANONICAL_CLOSE_PUBLICATION_GRACE_SECONDS=30 as the one source of truth for Coinbase REST candle finalization. The lifecycle uses the same grace for parity sampling, and the supervisor delays canonical REST requests by that amount so a newly closed candle is not compared against a still-publishing reference.",
       "purpose": "Bounded canonical-close dispatch for Phase 3. The pipeline emits an immutable acceptance preview at the normal close SLA, then waits a bounded raw-settlement interval before queuing the mutable WebSocket candle here. The finalizer caps each pass to the live parity-owner allocation of the shared REST coordinator, compares that settled raw close against the exact matching Coinbase REST candle, and releases only the canonical candle to parity/shadow evaluation. Unavailable references retry fail-closed; unsampled closes are discarded from the decision path rather than accumulating a backlog."
     },
     {
