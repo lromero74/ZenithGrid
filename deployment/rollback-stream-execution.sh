@@ -71,10 +71,6 @@ main() {
         echo "Stream execution rollback must run as root via sudo." >&2
         exit 2
     fi
-    if [[ "$(hostname -f | tr '[:upper:]' '[:lower:]')" == *"fedora.local"* ]]; then
-        echo "Refusing to operate on the stopped fedora.local warm standby." >&2
-        exit 2
-    fi
     if [[ ! -f "$ENV_FILE" ]]; then
         echo "Missing production environment file: $ENV_FILE" >&2
         exit 2

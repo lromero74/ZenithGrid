@@ -5,6 +5,11 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.39.76] - 2026-08-09
+
+### Fixed
+- **Fedora production can now run the guarded stream recovery, paper-canary, and rollback tools.** Their root, tagged-checkout, health, exact-route, and fail-closed checks remain mandatory; only the obsolete warm-standby hostname rejection was removed.
+
 ## [v3.39.75] - 2026-08-09
 
 ### Changed
