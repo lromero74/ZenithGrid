@@ -5,6 +5,12 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.39.91] - 2026-08-09
+
+### Fixed
+- **Streaming now detects a source that misses its product's latest Coinbase Exchange trade.** Per-product heartbeat trade IDs trigger the existing bounded candle repair before an incomplete candle can reach parity or paper-canary execution.
+- **Shadow decision comparisons now accept a valid boundary-sized indicator payload.** The decision fingerprint reserves bounded metadata space around the established 4 KiB indicator-state limit, preventing valid shadow evaluations from failing solely because of fingerprint framing.
+
 ## [v3.39.90] - 2026-08-09
 
 ### Fixed

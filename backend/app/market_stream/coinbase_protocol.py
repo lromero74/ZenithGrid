@@ -28,6 +28,7 @@ class ParsedProtocolMessage:
     tickers: tuple[TickerEvent, ...] = ()
     statuses: tuple[ProductStatusEvent, ...] = ()
     subscriptions: tuple[tuple[str, tuple[str, ...]], ...] = ()
+    heartbeat_trade_ids: tuple[tuple[str, int], ...] = ()
     heartbeat: bool = False
     unknown: bool = False
 
@@ -179,7 +180,19 @@ def _parse_exchange_message(payload: dict[str, Any]) -> ParsedProtocolMessage:
             not isinstance(sequence_num, int) or isinstance(sequence_num, bool) or sequence_num < 0
         ):
             raise ValueError("exchange heartbeat sequence must be a non-negative integer")
-        return ParsedProtocolMessage("heartbeats", None, event_time, heartbeat=True)
+        product_id = payload.get("product_id")
+        last_trade_id = payload.get("last_trade_id")
+        if not isinstance(product_id, str) or not product_id:
+            raise ValueError("exchange heartbeat product_id must be a non-empty string")
+        if not isinstance(last_trade_id, int) or isinstance(last_trade_id, bool) or last_trade_id < 0:
+            raise ValueError("exchange heartbeat last_trade_id must be a non-negative integer")
+        return ParsedProtocolMessage(
+            "heartbeats",
+            None,
+            event_time,
+            heartbeat_trade_ids=((product_id, last_trade_id),),
+            heartbeat=True,
+        )
 
     if message_type == "subscriptions":
         channels = payload.get("channels")
