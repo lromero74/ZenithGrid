@@ -5,6 +5,11 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.39.73] - 2026-08-09
+
+### Fixed
+- **Streaming restart recovery now ignores historical trade updates that arrived before the new process began observing the feed.** Startup REST recovery remains authoritative for that interval, while genuinely late live updates after observation still fail closed and trigger repair.
+
 ## [v3.39.72] - 2026-08-09
 
 ### Fixed
