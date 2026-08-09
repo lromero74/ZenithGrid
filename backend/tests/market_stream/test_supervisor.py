@@ -579,6 +579,88 @@ async def test_supervisor_sweeps_quiet_rollups_on_heartbeat_only():
 
 
 @pytest.mark.asyncio
+async def test_supervisor_quarantines_product_when_heartbeat_reports_unseen_trade():
+    match = json.dumps({
+        "type": "match",
+        "trade_id": 42,
+        "product_id": "BTC-USD",
+        "price": "100.25",
+        "size": "0.5",
+        "side": "buy",
+        "time": "2026-08-09T11:23:01.123456Z",
+        "sequence": 98,
+    })
+    heartbeat = json.dumps({
+        "type": "heartbeat",
+        "product_id": "BTC-USD",
+        "last_trade_id": 43,
+        "sequence": 99,
+        "time": "2026-08-09T11:23:02.123456Z",
+    })
+    socket = BlockingSocket([match, heartbeat])
+    pipeline = AsyncMock()
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True, subscribe_delay_seconds=0.125),
+        redis=AsyncMock(),
+        product_loader=AsyncMock(return_value=[
+            {"product_id": "BTC-USD", "status": "online", "trading_disabled": False},
+        ]),
+        connect=lambda _endpoint: SocketContext(socket),
+        candle_pipeline=pipeline,
+    )
+
+    await supervisor.start()
+    detected_before_shutdown = False
+    for _ in range(100):
+        detected_before_shutdown = any(
+            call.args == (("BTC-USD",),) and call.kwargs["observed_at"] is not None
+            for call in pipeline.quarantine_products.await_args_list
+        )
+        if detected_before_shutdown:
+            break
+        await asyncio.sleep(0.01)
+    await supervisor.stop()
+
+    assert detected_before_shutdown is True
+
+
+def test_supervisor_does_not_treat_exchange_trade_id_gaps_as_missing_trades():
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True),
+        redis=AsyncMock(),
+    )
+    first_match = parse_coinbase_message(json.dumps({
+        "type": "match", "trade_id": 1, "product_id": "BTC-USD", "price": "100",
+        "size": "1", "side": "buy", "time": "2026-08-09T11:23:01Z", "sequence": 1,
+    }))
+    later_match = parse_coinbase_message(json.dumps({
+        "type": "match", "trade_id": 99, "product_id": "BTC-USD", "price": "101",
+        "size": "1", "side": "buy", "time": "2026-08-09T11:23:02Z", "sequence": 99,
+    }))
+
+    assert supervisor.update_source_trade_observations(first_match, (0, 0)) == ()
+    assert supervisor.update_source_trade_observations(later_match, (0, 0)) == ()
+
+
+def test_supervisor_seeds_exchange_heartbeat_from_last_match_without_quarantine():
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True),
+        redis=AsyncMock(),
+    )
+    last_match = parse_coinbase_message(json.dumps({
+        "type": "last_match", "trade_id": 42, "product_id": "BTC-USD", "price": "100",
+        "size": "1", "side": "buy", "time": "2026-08-09T11:23:01Z", "sequence": 1,
+    }))
+    heartbeat = parse_coinbase_message(json.dumps({
+        "type": "heartbeat", "product_id": "BTC-USD", "last_trade_id": 42,
+        "time": "2026-08-09T11:23:02Z", "sequence": 2,
+    }))
+
+    assert supervisor.update_source_trade_observations(last_match, (0, 0)) == ()
+    assert supervisor.update_source_trade_observations(heartbeat, (0, 0)) == ()
+
+
+@pytest.mark.asyncio
 async def test_supervisor_close_sweep_publishes_due_candle_without_websocket_message():
     pipeline = AsyncMock()
     pipeline.process_trades.return_value = (_closed_candle(),)
