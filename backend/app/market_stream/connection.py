@@ -220,15 +220,17 @@ def build_subscription_messages(
         raise ValueError("channels must be a unique non-empty subset of supported subscription channels")
 
     messages: list[dict[str, Any]] = []
-    if include_heartbeat:
-        messages.append({"type": "subscribe", "channel": "heartbeats"})
-    for channel in channels:
-        for start in range(0, len(products), chunk_size):
-            messages.append({
-                "type": "subscribe",
-                "channel": channel,
-                "product_ids": products[start:start + chunk_size],
-            })
+    for start in range(0, len(products), chunk_size):
+        exchange_channels = ["matches"]
+        if start == 0 and include_heartbeat and "status" in channels:
+            exchange_channels.append("status")
+        if include_heartbeat:
+            exchange_channels.append("heartbeat")
+        messages.append({
+            "type": "subscribe",
+            "channels": exchange_channels,
+            "product_ids": products[start:start + chunk_size],
+        })
     return tuple(messages)
 
 

@@ -5,6 +5,12 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.39.90] - 2026-08-09
+
+### Fixed
+- **Streaming candles now use Coinbase Exchange's complete `matches` feed.** The previous Advanced Trade trade stream could omit valid trades, preventing reliable OHLCV parity; Exchange feed candles now reconcile with Coinbase's canonical REST candles.
+- **Exchange feed sequence values no longer cause false reconnect recovery.** The feed's global sequence counter is not contiguous for filtered subscriptions, so continuity remains protected by redundant source coverage and candle/parity gates instead.
+
 ## [v3.39.89] - 2026-08-09
 
 ### Fixed

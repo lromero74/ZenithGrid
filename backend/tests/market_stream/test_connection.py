@@ -36,19 +36,17 @@ def test_sharding_omits_empty_shards():
     assert shard_products(["BTC-USD"], shard_count=6) == (("BTC-USD",),)
 
 
-def test_subscription_plan_is_heartbeat_first_and_chunk_bounded():
+def test_exchange_subscription_plan_is_chunk_bounded_and_keeps_status_on_first_chunk():
     messages = build_subscription_messages(
         ["ADA-USD", "BTC-USD", "ETH-USD", "SOL-USD", "XRP-USD"],
         chunk_size=2,
     )
 
-    assert messages[0] == {"type": "subscribe", "channel": "heartbeats"}
-    assert [message["channel"] for message in messages[1:]] == [
-        "market_trades", "market_trades", "market_trades",
-        "status", "status", "status",
-    ]
-    assert all(len(message["product_ids"]) <= 2 for message in messages[1:])
-    assert all(message["product_ids"] == sorted(message["product_ids"]) for message in messages[1:])
+    assert messages == (
+        {"type": "subscribe", "channels": ["matches", "status", "heartbeat"], "product_ids": ["ADA-USD", "BTC-USD"]},
+        {"type": "subscribe", "channels": ["matches", "heartbeat"], "product_ids": ["ETH-USD", "SOL-USD"]},
+        {"type": "subscribe", "channels": ["matches", "heartbeat"], "product_ids": ["XRP-USD"]},
+    )
 
 
 def test_subscription_plan_rejects_empty_products():
@@ -67,9 +65,9 @@ def test_incremental_subscription_plan_omits_duplicate_heartbeat():
         include_heartbeat=False,
     )
 
-    assert len(messages) == 4
+    assert len(messages) == 2
     assert all(message["type"] == "subscribe" for message in messages)
-    assert all(message["channel"] != "heartbeats" for message in messages)
+    assert all("heartbeat" not in message["channels"] for message in messages)
 
 
 def test_market_trade_only_subscription_plan_omits_primary_only_channels():
@@ -80,10 +78,9 @@ def test_market_trade_only_subscription_plan_omits_primary_only_channels():
     )
 
     assert messages == (
-        {"type": "subscribe", "channel": "heartbeats"},
         {
             "type": "subscribe",
-            "channel": "market_trades",
+            "channels": ["matches", "heartbeat"],
             "product_ids": ["BTC-USD", "ETH-USD"],
         },
     )
@@ -349,7 +346,7 @@ def test_logical_shard_assignment_preserves_existing_transport_placement():
 
 
 @pytest.mark.asyncio
-async def test_subscription_sender_paces_after_heartbeat_without_trailing_sleep():
+async def test_subscription_sender_skips_sleep_for_single_exchange_subscription():
     websocket = AsyncMock()
     sleep = AsyncMock()
     messages = build_subscription_messages(["BTC-USD"], chunk_size=50)
@@ -359,4 +356,3 @@ async def test_subscription_sender_paces_after_heartbeat_without_trailing_sleep(
     sent = [json.loads(call.args[0]) for call in websocket.send.await_args_list]
     assert sent == list(messages)
     assert sleep.await_count == len(messages) - 1
-    sleep.assert_awaited_with(0.25)
