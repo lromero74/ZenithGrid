@@ -51,9 +51,9 @@ def test_health_snapshot_exposes_adaptive_rest_budget_and_active_throttle_alert(
         "effective_max_requests_per_minute": 12,
         "min_interval_seconds": 1,
         "window_requests": 7,
-        "owner_limits": {"repair": 15, "parity": 0},
+        "owner_limits": {"repair": 12, "parity": 0, "replay": 3},
         "total_requests": 42,
-        "requests_by_owner": {"repair": 42, "parity": 0},
+        "requests_by_owner": {"repair": 42, "parity": 0, "replay": 1},
         "rate_limit_events": 1,
         "cooldown_remaining_seconds": 45,
     }
@@ -70,6 +70,16 @@ def test_health_rejects_malformed_rest_budget_telemetry():
 
     with pytest.raises(ValueError, match="REST budget"):
         tracker.record_rest_budget({"rate_limit_events": -1})
+
+
+def test_health_exposes_failed_exchange_trade_replays_as_an_acceptance_alert():
+    tracker = StreamHealthTracker(stale_after_seconds=10, shadow_mode=True)
+
+    tracker.record_trade_replay({"started": 3, "completed": 2, "failed": 1, "in_flight": 0})
+
+    snapshot = tracker.snapshot(now=BASE_TIME)
+    assert snapshot["trade_replay"]["failed"] == 1
+    assert "stream_trade_replay_failures" in snapshot["alerts"]
 
 
 def test_repair_telemetry_is_validated_and_published():

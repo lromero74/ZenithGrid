@@ -5,6 +5,13 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.39.96] - 2026-08-09
+
+### Fixed
+- **Heartbeat-proven Exchange stream gaps now replay the exact missing trades before candle processing resumes.** Replay is bounded, paginated, and verified end-to-end; an incomplete response quarantines the affected product instead of advancing its watermark.
+- **Streaming recovery now reserves capacity inside the shared REST safety budget.** Repair, parity, and exceptional trade replay remain globally rate-limited and observable.
+- **Fedora production no longer carries a stale warm-standby startup block.** The active Distrobox deployment can start the guarded stream normally.
+
 ## [v3.39.95] - 2026-08-09
 
 ### Fixed

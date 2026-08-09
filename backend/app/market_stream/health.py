@@ -67,6 +67,7 @@ class StreamHealthTracker:
         self._rest_budget: dict[str, Any] | None = None
         self._candle_builder: dict[str, int | float] = {}
         self._repair: dict[str, Any] | None = None
+        self._trade_replay = {"started": 0, "completed": 0, "failed": 0, "in_flight": 0}
 
     def record_candle_builder(self, telemetry: dict[str, int | float]) -> None:
         required = {
@@ -116,7 +117,7 @@ class StreamHealthTracker:
             for field in numeric
         ):
             raise ValueError("stream REST budget counters must be non-negative")
-        expected_owners = {"repair", "parity"}
+        expected_owners = {"repair", "parity", "replay"}
         if any(
             not isinstance(telemetry[field], dict)
             or set(telemetry[field]) != expected_owners
@@ -132,6 +133,18 @@ class StreamHealthTracker:
             "owner_limits": dict(telemetry["owner_limits"]),
             "requests_by_owner": dict(telemetry["requests_by_owner"]),
         }
+
+    def record_trade_replay(self, telemetry: dict[str, int]) -> None:
+        """Record bounded Exchange trade-replay outcomes for operational acceptance."""
+        required = {"started", "completed", "failed", "in_flight"}
+        if (
+            not isinstance(telemetry, dict)
+            or set(telemetry) != required
+            or any(not isinstance(value, int) or isinstance(value, bool) or value < 0 for value in telemetry.values())
+            or telemetry["completed"] + telemetry["failed"] + telemetry["in_flight"] > telemetry["started"]
+        ):
+            raise ValueError("stream trade replay telemetry is invalid")
+        self._trade_replay = dict(telemetry)
 
     def record_repair_telemetry(self, telemetry: dict[str, Any]) -> None:
         counters = {
@@ -567,6 +580,8 @@ class StreamHealthTracker:
             alerts.append("stream_dedup_capacity_exhausted")
         if self._candle_builder.get("checkpoint_failures", 0) > 0:
             alerts.append("stream_checkpoint_failures")
+        if self._trade_replay["failed"] > 0:
+            alerts.append("stream_trade_replay_failures")
         if (
             self._shadow_evaluation.get("route_usage_pct", 0) >= 80
             or self._shadow_evaluation.get("pending_usage_pct", 0) >= 80
@@ -623,6 +638,7 @@ class StreamHealthTracker:
             "execution": dict(self._execution),
             "rest_budget": dict(self._rest_budget) if self._rest_budget is not None else None,
             "repair": dict(self._repair) if self._repair is not None else None,
+            "trade_replay": dict(self._trade_replay),
             "alerts": alerts,
         }
 

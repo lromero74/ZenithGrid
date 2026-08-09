@@ -154,16 +154,18 @@ def rebalance_rest_budget(
         for key in pending
     )
     maximum = rest_budget.max_requests_per_minute
+    replay = min(3, maximum)
+    available = maximum - replay
     if warming:
-        repair = (maximum * 3 + 3) // 4
-        rest_budget.set_owner_limits(repair=repair, parity=maximum - repair)
+        repair = (available * 3 + 3) // 4
+        rest_budget.set_owner_limits(repair=repair, parity=available - repair, replay=replay)
     elif gaps and repair_pending:
-        rest_budget.set_owner_limits(repair=maximum, parity=0)
+        rest_budget.set_owner_limits(repair=available, parity=0, replay=replay)
     elif repair_pending:
-        repair = (maximum + 1) // 2
-        rest_budget.set_owner_limits(repair=repair, parity=maximum - repair)
+        repair = (available + 1) // 2
+        rest_budget.set_owner_limits(repair=repair, parity=available - repair, replay=replay)
     else:
-        rest_budget.set_owner_limits(repair=0, parity=maximum)
+        rest_budget.set_owner_limits(repair=0, parity=available, replay=replay)
 
 
 def update_repair_backoff(

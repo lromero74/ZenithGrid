@@ -1955,6 +1955,19 @@
       "restore_evidence_cohort"
     ]
   },
+  "backend/app/market_stream/exchange_trade_replay.py": {
+    "classes": {
+      "ExchangeTradeReplay": [
+        "__init__",
+        "_page_trade_ids",
+        "_to_trade_event",
+        "replay_missing_exchange_trades"
+      ]
+    },
+    "functions": [
+      "fetch_exchange_trade_page"
+    ]
+  },
   "backend/app/market_stream/execution_fence.py": {
     "classes": {
       "ExecutionDecision": [
@@ -2023,6 +2036,7 @@
         "record_subscription_confirmed",
         "record_subscription_removed",
         "record_subscription_requested",
+        "record_trade_replay",
         "register_products",
         "requested_products",
         "retain_products",
@@ -2493,6 +2507,7 @@
         "_subscribe_missing_products",
         "handle_published_candles",
         "reconcile_subscriptions",
+        "recover_heartbeat_trade_gaps",
         "request_subscription_reconciliation",
         "run_close_sweep",
         "start",
