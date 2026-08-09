@@ -5,6 +5,11 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.39.93] - 2026-08-09
+
+### Fixed
+- **Streaming now releases each REST-confirmed candle batch without waiting behind unrelated pending timeframes.** Canonical close evidence advances within the bounded request budget while any still-unverified close remains fail-closed and retries normally.
+
 ## [v3.39.92] - 2026-08-09
 
 ### Fixed

@@ -81,3 +81,27 @@ async def test_finalizer_keeps_missing_reference_pending_for_retry():
     assert result.deferred == (("BTC-USD", "ONE_MINUTE", raw.start),)
     assert finalizer.pending_series == {("BTC-USD", "ONE_MINUTE")}
     assert finalizer.ready_at == BASE_TIME + timedelta(seconds=5)
+
+
+@pytest.mark.asyncio
+async def test_finalizer_returns_verified_earliest_bucket_without_waiting_for_later_buckets():
+    earliest = _candle(start=1786281600)
+    later = _candle(start=1786281660)
+    canonical = _candle(start=earliest.start, close="100.5")
+    backfill = SimpleNamespace(backfill_requirements=AsyncMock(return_value=RequirementBackfillResult(
+        completed={("BTC-USD", "ONE_MINUTE"): (canonical,)},
+        deferred=(),
+        errors={},
+        request_count=1,
+    )))
+    finalizer = CanonicalCloseFinalizer(backfill, settle_delay_seconds=0)
+    finalizer.queue_canonical_closes((later, earliest), queued_at=BASE_TIME)
+
+    result = await finalizer.finalize_ready_candles(now=BASE_TIME)
+
+    assert result.finalized == (canonical,)
+    assert finalizer.pending_series == {("BTC-USD", "ONE_MINUTE")}
+    backfill.backfill_requirements.assert_awaited_once_with(
+        {("BTC-USD", "ONE_MINUTE"): 2},
+        end=earliest.start + 60,
+    )
