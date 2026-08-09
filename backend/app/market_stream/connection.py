@@ -218,6 +218,7 @@ def build_subscription_messages(
     *,
     channels: tuple[str, ...] = SUBSCRIPTION_CHANNELS,
     include_heartbeats: bool = True,
+    jwt: str | None = None,
 ) -> tuple[dict[str, Any], ...]:
     if chunk_size <= 0:
         raise ValueError("chunk_size must be positive")
@@ -226,23 +227,25 @@ def build_subscription_messages(
         raise ValueError("at least one product is required")
     if not channels or len(set(channels)) != len(channels) or set(channels) - set(SUBSCRIPTION_CHANNELS):
         raise ValueError("channels must be a unique non-empty subset of supported subscription channels")
+    if jwt is not None and (not isinstance(jwt, str) or not jwt):
+        raise ValueError("subscription JWT must be a non-empty string when provided")
+
+    def subscribe(channel: str, product_ids: list[str] | None = None) -> dict[str, Any]:
+        message: dict[str, Any] = {"type": "subscribe", "channel": channel}
+        if product_ids is not None:
+            message["product_ids"] = product_ids
+        if jwt is not None:
+            message["jwt"] = jwt
+        return message
 
     messages: list[dict[str, Any]] = []
     for start in range(0, len(products), chunk_size):
         product_chunk = products[start:start + chunk_size]
-        messages.append({
-            "type": "subscribe",
-            "channel": "market_trades",
-            "product_ids": product_chunk,
-        })
+        messages.append(subscribe("market_trades", product_chunk))
         if start == 0 and "status" in channels:
-            messages.append({
-                "type": "subscribe",
-                "channel": "status",
-                "product_ids": product_chunk,
-            })
+            messages.append(subscribe("status", product_chunk))
         if start == 0 and include_heartbeats and "heartbeats" in channels:
-            messages.append({"type": "subscribe", "channel": "heartbeats"})
+            messages.append(subscribe("heartbeats"))
     return tuple(messages)
 
 

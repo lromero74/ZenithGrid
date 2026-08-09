@@ -89,6 +89,22 @@ def test_market_trade_only_subscription_plan_omits_primary_only_channels():
     )
 
 
+def test_subscription_plan_attaches_authentication_to_every_channel_message():
+    messages = build_subscription_messages(["BTC-USD"], chunk_size=50, jwt="signed-token")
+
+    assert messages == (
+        {"type": "subscribe", "channel": "market_trades", "product_ids": ["BTC-USD"], "jwt": "signed-token"},
+        {"type": "subscribe", "channel": "status", "product_ids": ["BTC-USD"], "jwt": "signed-token"},
+        {"type": "subscribe", "channel": "heartbeats", "jwt": "signed-token"},
+    )
+
+
+@pytest.mark.parametrize("jwt", ["", 1])
+def test_subscription_plan_rejects_invalid_authentication(jwt):
+    with pytest.raises(ValueError, match="JWT"):
+        build_subscription_messages(["BTC-USD"], chunk_size=50, jwt=jwt)
+
+
 @pytest.mark.parametrize("channels", [(), ("candles",), ("market_trades", "market_trades")])
 def test_subscription_plan_rejects_invalid_channel_sets(channels):
     with pytest.raises(ValueError, match="channels"):

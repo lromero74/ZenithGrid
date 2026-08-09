@@ -89,6 +89,7 @@ class CoinbaseStreamSupervisor(ProductUniverseCoordinatorMixin):
         execution_evaluation_factory: Callable[[StreamSubscriptionIndex, StreamCandlePipeline], Any] | None = None,
         route_ownership_controller: Any = None,
         recovery_exercise_authorizer: Callable[[RecoveryExerciseCommand], bool] = recovery_exercise_authority_matches,
+        websocket_jwt_provider: Callable[[], Awaitable[str]] | None = None,
     ) -> None:
         if (requirement_loader is None) != (backfill is None):
             raise ValueError("stream requirement loader and backfill coordinator must be configured together")
@@ -104,6 +105,7 @@ class CoinbaseStreamSupervisor(ProductUniverseCoordinatorMixin):
         self.sleep = sleep
         self.wait_for = wait_for
         self.jitter, self.monotonic = jitter, monotonic
+        self.websocket_jwt_provider = websocket_jwt_provider
         self.candle_pipeline = candle_pipeline or StreamCandlePipeline(
             redis=redis,
             allowed_lateness_seconds=config.allowed_lateness_seconds,
@@ -1202,6 +1204,7 @@ class CoinbaseStreamSupervisor(ProductUniverseCoordinatorMixin):
             chunk_size=self.config.subscribe_chunk_size,
             delay_seconds=self.config.subscribe_delay_seconds,
             sleep=self.sleep,
+            websocket_jwt_provider=self.websocket_jwt_provider,
         )
 
     async def _run_shard(self, shard_id: int, products: tuple[str, ...] | None = None, *, source_id: int = 0) -> None:
@@ -1226,9 +1229,11 @@ class CoinbaseStreamSupervisor(ProductUniverseCoordinatorMixin):
                     async with self._source_locks[source_key]:
                         connected_products = tuple(sorted(self._shard_products[shard_id]))
                         transport_products = self._product_plan.transport_products(connected_products)
+                        jwt = await self.websocket_jwt_provider() if self.websocket_jwt_provider is not None else None
                         messages = build_subscription_messages(
                             transport_products,
                             self.config.subscribe_chunk_size,
+                            jwt=jwt,
                             **({} if channels is None else {"channels": channels}),
                         )
                         self.health.record_connected(shard_id, len(connected_products), source_id=source_id)
