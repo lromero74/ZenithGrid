@@ -5,6 +5,11 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.39.103] - 2026-08-09
+
+### Fixed
+- **Exchange subscription snapshots can no longer create partial one-minute candles.** An uncovered `last_match` snapshot now quarantines that exact minute until canonical repair confirms it, while a concurrently confirmed alternate source keeps the product live.
+
 ## [v3.39.102] - 2026-08-09
 
 ### Fixed
