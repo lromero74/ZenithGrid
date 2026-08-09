@@ -5,7 +5,7 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 source "$ROOT_DIR/deployment/rollback-stream-execution.sh"
 
 usage() {
-    echo "Usage: sudo deployment/exercise-stream-recovery.sh --shard N --yes [--timeout-seconds N]" >&2
+    echo "Usage: deployment/exercise-stream-recovery.sh --shard N --yes [--timeout-seconds N]" >&2
 }
 
 main() {
@@ -38,10 +38,7 @@ main() {
         usage
         exit 2
     fi
-    if [[ "$EUID" -ne 0 ]]; then
-        echo "Stream recovery exercise must run as root via sudo." >&2
-        exit 2
-    fi
+    ensure_stream_tool_runtime "$@"
     cd "$ROOT_DIR"
     git describe --tags --exact-match >/dev/null
     local checkout_changes
@@ -59,7 +56,7 @@ main() {
     local trading_unit
     local health_url
     IFS='|' read -r trading_unit health_url <<<"$topology"
-    if ! systemctl is-active --quiet "$trading_unit"; then
+    if ! service_is_active "$trading_unit"; then
         echo "$trading_unit must be active before a stream recovery exercise." >&2
         exit 2
     fi

@@ -5,6 +5,11 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.39.77] - 2026-08-09
+
+### Fixed
+- **Fedora Distrobox stream tools now manage the live `zenithgrid-local.service` correctly.** Recovery, paper-canary activation, and rollback self-enter `zenith-box` when needed and retain explicit topology, health, tag, and fail-closed ownership checks.
+
 ## [v3.39.76] - 2026-08-09
 
 ### Fixed
