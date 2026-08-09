@@ -5,6 +5,11 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.39.68] - 2026-08-08
+
+### Fixed
+- **Streaming now treats Coinbase subscription snapshots as a recovery boundary, not a candle source.** The in-progress minute is quarantined for authoritative repair, preventing a partial snapshot from being compared or traded as complete live OHLCV data.
+
 ## [v3.39.67] - 2026-08-08
 
 ### Fixed
