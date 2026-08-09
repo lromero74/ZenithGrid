@@ -2,7 +2,6 @@
 
 import asyncio
 import logging
-import socket
 from datetime import datetime, timezone
 from functools import partial
 from typing import Any
@@ -61,12 +60,6 @@ async def start_market_stream(app: Any, settings: Any, redis: Any, *, rest_monit
         rest_monitor._final_entry_authorizer = entry_authorizer
     if not settings.stream_market_data_enabled:
         return False
-    if "fedora.local" in socket.getfqdn().lower():
-        if rest_monitor is not None:
-            rest_monitor._final_entry_authorizer = None
-        app.state.market_stream_entry_monitor = None
-        app.state.market_stream_entry_authorizer = None
-        raise RuntimeError("Coinbase market stream cannot start on the fedora.local warm standby")
     try:
         config = StreamMarketDataConfig.from_settings(settings)
     except BaseException:
@@ -75,7 +68,7 @@ async def start_market_stream(app: Any, settings: Any, redis: Any, *, rest_monit
         app.state.market_stream_entry_monitor = None
         app.state.market_stream_entry_authorizer = None
         raise
-    rest_budget = StreamRestRequestBudget()
+    rest_budget = StreamRestRequestBudget(replay_requests_per_minute=3)
     acceptance_tracker = StreamAcceptanceTracker(
         allowed_lateness_seconds=config.allowed_lateness_seconds,
     )

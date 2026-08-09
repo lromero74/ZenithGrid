@@ -121,6 +121,7 @@ async def test_lifecycle_does_not_subscribe_public_rate_limit_feedback_before_st
     )
     with (
         patch("app.market_stream.lifecycle.StreamMarketDataConfig.from_settings", return_value=config),
+        patch("app.market_stream.lifecycle.StreamAcceptanceTracker"),
         patch("app.market_stream.lifecycle.CoinbaseStreamSupervisor", return_value=supervisor),
         patch("app.market_stream.lifecycle.subscribe_public_rate_limits") as subscribe,
     ):
@@ -457,13 +458,21 @@ async def test_stop_lifecycle_drains_comparisons_and_detaches_monitor():
 
 
 @pytest.mark.asyncio
-async def test_enabled_lifecycle_refuses_warm_standby_host():
+async def test_enabled_lifecycle_allows_current_fedora_production_host():
     app = SimpleNamespace(state=SimpleNamespace())
     settings = MagicMock(stream_market_data_enabled=True)
+    config = MagicMock(parity_sample_size=0)
+    supervisor = MagicMock()
+    supervisor.start = AsyncMock(return_value=True)
 
-    with patch("app.market_stream.lifecycle.socket.getfqdn", return_value="fedora.local"):
-        with pytest.raises(RuntimeError, match="warm standby"):
-            await start_market_stream(app, settings, AsyncMock())
+    with (
+        patch("app.market_stream.lifecycle.StreamMarketDataConfig.from_settings", return_value=config),
+        patch("app.market_stream.lifecycle.StreamAcceptanceTracker"),
+        patch("app.market_stream.lifecycle.CoinbaseStreamSupervisor", return_value=supervisor),
+    ):
+        assert await start_market_stream(app, settings, AsyncMock()) is True
+
+    supervisor.start.assert_awaited_once_with()
 
 
 @pytest.mark.asyncio
