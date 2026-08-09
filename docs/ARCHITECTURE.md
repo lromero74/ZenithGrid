@@ -13,12 +13,12 @@
 | Auth | JWT (python-jose) + bcrypt + TOTP MFA (pyotp) + Email MFA (AWS SES) |
 | Encryption | MultiFernet (AES-128-CBC + HMAC-SHA256) with key rotation |
 | Email | AWS SES (IAM role auth, us-east-1) |
-| Deployment | AWS Lightsail (`zenithgrid`, us-east-1, native Ubuntu) + Nginx + systemd; Cloudflare-proxied. (Migrated off `fedora.local` 2026-06-13; fedora is warm standby.) |
+| Deployment | `fedora.local` Fedora host + `zenith-box` Distrobox + Nginx + systemd user service; Cloudflare Tunnel-proxied. |
 | Exchange | Coinbase (HMAC/CDP), ByBit V5, MT5 Bridge |
 | AI | Anthropic Claude, OpenAI GPT, Google Gemini |
 
-The backend runs as the native systemd system service `zenithgrid.service` on an **AWS Lightsail** instance (us-east-1, static IP REDACTED-IP), serving FastAPI on `127.0.0.1:8100`.
-Nginx terminates TLS on :443 (self-signed origin cert) and reverse-proxies to the backend; public ingress is Cloudflare-proxied A records (SSL mode Full) for `tradebot.romerotechsolutions.com`, `bigtruckincrypto.com`, and `bigtruckincryptobot.com`.
+The backend runs in the `zenith-box` Distrobox container as the systemd user service `zenithgrid-local.service`, with web and trader processes serving FastAPI on `127.0.0.1:8100` and `127.0.0.1:8101`.
+Fedora nginx proxies public Cloudflare Tunnel traffic to the web process; frontend releases are built into `frontend/releases` and atomically activated for nginx.
 Public URL: `https://tradebot.romerotechsolutions.com`
 In **PROD mode**, the frontend is a production build (`vite build`) served by the FastAPI backend.
 In **DEV mode**, a separate Vite dev server provides HMR for frontend development.

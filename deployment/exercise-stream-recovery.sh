@@ -42,11 +42,6 @@ main() {
         echo "Stream recovery exercise must run as root via sudo." >&2
         exit 2
     fi
-    if [[ "$(hostname -f | tr '[:upper:]' '[:lower:]')" == *"fedora.local"* ]]; then
-        echo "Refusing to operate on the stopped fedora.local warm standby." >&2
-        exit 2
-    fi
-
     cd "$ROOT_DIR"
     git describe --tags --exact-match >/dev/null
     local checkout_changes
