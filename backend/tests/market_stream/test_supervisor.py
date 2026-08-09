@@ -5090,6 +5090,7 @@ async def test_exchange_snapshot_does_not_quarantine_when_confirmed_alternate_so
         observed_at=datetime(2026, 8, 9, 14, 2, tzinfo=timezone.utc),
     )
 
+    supervisor.health.confirmed_products.assert_called_once_with(0, source_id=1)
     pipeline.quarantine_buckets.assert_not_awaited()
 
 
