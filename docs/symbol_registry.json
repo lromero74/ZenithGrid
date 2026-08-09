@@ -2542,7 +2542,9 @@
         "update_source_trade_observations"
       ]
     },
-    "functions": []
+    "functions": [
+      "normalize_current_snapshot_trades"
+    ]
   },
   "backend/app/market_stream/websocket_auth.py": {
     "classes": {
