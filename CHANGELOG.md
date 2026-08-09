@@ -5,6 +5,11 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.39.113] - 2026-08-09
+
+### Fixed
+- **Coinbase market-data sockets now authenticate every initial and incremental subscription.** The stream uses the configured real Coinbase credential to receive the complete Advanced Trade feed, preventing missing WebSocket trades from corrupting raw candle parity while remaining shadow-only.
+
 ## [v3.39.112] - 2026-08-09
 
 ### Fixed

@@ -29,6 +29,7 @@ from app.market_stream.shadow_state import ShadowStateStore
 from app.market_stream.shadow_work_journal import ShadowWorkJournal
 from app.market_stream.stream_base_order_handler import StreamBaseOrderHandler
 from app.market_stream.supervisor import CoinbaseStreamSupervisor
+from app.market_stream.websocket_auth import CoinbaseWebSocketJwtProvider
 
 
 REST_COMPARISON_DRAIN_TIMEOUT_SECONDS = 5.0
@@ -173,6 +174,7 @@ async def start_market_stream(app: Any, settings: Any, redis: Any, *, rest_monit
             shadow_evaluation_factory=shadow_evaluation_factory,
             execution_evaluation_factory=execution_evaluation_factory,
             route_ownership_controller=route_ownership_controller,
+            websocket_jwt_provider=CoinbaseWebSocketJwtProvider(),
         )
         started = await supervisor.start()
         if not started:

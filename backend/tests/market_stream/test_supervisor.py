@@ -1667,6 +1667,55 @@ async def test_subscription_deltas_reach_both_sources_with_secondary_market_trad
 
 
 @pytest.mark.asyncio
+async def test_subscription_deltas_attach_a_fresh_jwt_to_every_source_message():
+    primary = AsyncMock()
+    secondary = AsyncMock()
+    jwt_provider = AsyncMock(side_effect=("first-jwt", "second-jwt", "third-jwt", "fourth-jwt"))
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True, connection_shards=1, subscribe_delay_seconds=0.125),
+        redis=AsyncMock(),
+        websocket_jwt_provider=jwt_provider,
+    )
+    supervisor._requirements = {
+        ("BTC-USD", "ONE_MINUTE"): 100,
+        ("ETH-USD", "ONE_MINUTE"): 100,
+    }
+    supervisor._shard_products[0].add("BTC-USD")
+    supervisor.health.register_products(("BTC-USD", "ETH-USD"))
+    for source_id, websocket in enumerate((primary, secondary)):
+        source_key = (0, source_id)
+        supervisor._socket_products[source_key].add("BTC-USD")
+        supervisor._active_websockets[source_key] = websocket
+        supervisor.health.record_connected(0, 1, source_id=source_id)
+        supervisor.health.record_subscription_requested(0, ("BTC-USD",), source_id=source_id)
+
+    await supervisor._subscribe_missing_products()
+
+    primary_messages = [json.loads(call.args[0]) for call in primary.send.await_args_list]
+    secondary_messages = [json.loads(call.args[0]) for call in secondary.send.await_args_list]
+    assert {message["jwt"] for message in primary_messages} == {"first-jwt"}
+    assert {message["jwt"] for message in secondary_messages} == {"second-jwt"}
+    assert jwt_provider.await_count == 2
+    assert all(message["product_ids"] == ["ETH-USD"] for message in primary_messages + secondary_messages)
+
+    primary.reset_mock()
+    secondary.reset_mock()
+    supervisor._requirements = {("BTC-USD", "ONE_MINUTE"): 100}
+    await supervisor._subscribe_missing_products()
+
+    primary_messages = [json.loads(call.args[0]) for call in primary.send.await_args_list]
+    secondary_messages = [json.loads(call.args[0]) for call in secondary.send.await_args_list]
+    assert [message["type"] for message in primary_messages + secondary_messages] == [
+        "unsubscribe", "unsubscribe", "unsubscribe",
+    ]
+    assert [message["channel"] for message in primary_messages] == ["market_trades", "status"]
+    assert [message["channel"] for message in secondary_messages] == ["market_trades"]
+    assert {message["jwt"] for message in primary_messages} == {"third-jwt"}
+    assert {message["jwt"] for message in secondary_messages} == {"fourth-jwt"}
+    assert jwt_provider.await_count == 4
+
+
+@pytest.mark.asyncio
 async def test_failed_secondary_subscription_delta_retries_without_resending_primary():
     primary = AsyncMock()
     secondary = AsyncMock()
