@@ -874,6 +874,30 @@ async def test_repaired_parity_sample_resets_the_shared_evidence_generation():
 
 
 @pytest.mark.asyncio
+async def test_startup_parity_repair_does_not_reset_unarmed_acceptance_evidence():
+    pipeline = AsyncMock()
+    pipeline.drain_parity_invalidations.return_value = (("BTC-USD", "ONE_MINUTE", 60),)
+    parity = MagicMock()
+    parity.invalidate_candles.return_value = 1
+    acceptance = MagicMock()
+    acceptance.evidence_started_at = None
+    published_at = datetime(2026, 8, 9, 9, 0, tzinfo=timezone.utc)
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True, subscribe_delay_seconds=0.125),
+        redis=AsyncMock(),
+        candle_pipeline=pipeline,
+        parity_service=parity,
+        acceptance_tracker=acceptance,
+    )
+    supervisor._requirements = {("BTC-USD", "ONE_MINUTE"): 100}
+
+    await supervisor.handle_published_candles((), published_at=published_at)
+
+    acceptance.configure_series.assert_not_called()
+    parity.reset_evidence.assert_called_once_with(published_at)
+
+
+@pytest.mark.asyncio
 async def test_supervisor_routes_forward_sequence_gap_into_candle_repair_health():
     snapshot = (FIXTURE_DIR / "market_trades_snapshot.json").read_text()
     update = json.loads((FIXTURE_DIR / "market_trades_update_multiple.json").read_text())

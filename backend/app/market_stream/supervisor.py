@@ -733,7 +733,11 @@ class CoinbaseStreamSupervisor(ProductUniverseCoordinatorMixin):
         invalidated = self.parity_service.invalidate_candles(invalidations)
         if not invalidated:
             return
-        if self.acceptance_tracker is not None and acceptance_active:
+        if (
+            self.acceptance_tracker is not None
+            and acceptance_active
+            and self.acceptance_tracker.evidence_started_at is not None
+        ):
             self.acceptance_tracker.configure_series(
                 self._requirements,
                 started_at=observed_at,
