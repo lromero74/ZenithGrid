@@ -16,6 +16,7 @@ from app.coinbase_api.public_market_data import list_products
 from app.market_stream.acceptance import ACCEPTANCE_TTL_SECONDS, StreamAcceptanceTracker
 from app.market_stream.candle_builder import OneMinuteCandleBuilder
 from app.market_stream.close_capture import ShadowCloseCaptureWriter, merge_capture_telemetry, queue_shadow_closes
+from app.market_stream.close_finalizer import CanonicalCloseFinalizer
 from app.market_stream.coinbase_protocol import ParsedProtocolMessage, ProtocolParseError, parse_coinbase_message
 from app.market_stream.config import StreamMarketDataConfig
 from app.market_stream.connection import (
@@ -180,6 +181,17 @@ class CoinbaseStreamSupervisor(ProductUniverseCoordinatorMixin):
             shadow_evaluation_enabled=config.shadow_evaluation_enabled,
             execution_enabled=config.execution_enabled,
             market_trade_sources=config.market_trade_sources,
+        )
+        canonical_request_limit = getattr(parity_service, "max_requests_per_minute", 20)
+        if not isinstance(canonical_request_limit, int) or isinstance(canonical_request_limit, bool):
+            canonical_request_limit = 20
+        self.canonical_close_finalizer = (
+            CanonicalCloseFinalizer(
+                parity_service.canonical_reference_backfill,
+                max_requests_per_minute=canonical_request_limit,
+            )
+            if parity_service is not None and backfill is not None
+            else None
         )
         self._task: asyncio.Task | None = None
 
@@ -514,6 +526,8 @@ class CoinbaseStreamSupervisor(ProductUniverseCoordinatorMixin):
                 tasks.create_task(self._run_parity())
                 tasks.create_task(publish_parity_forever(
                     self.parity_service, self.redis, sleep=self.sleep, logger=logger))
+            if self.canonical_close_finalizer is not None:
+                tasks.create_task(self._run_canonical_close_finalizer())
 
     async def _run_close_sweep(self) -> None:
         while True:
@@ -538,30 +552,85 @@ class CoinbaseStreamSupervisor(ProductUniverseCoordinatorMixin):
         )
         await self.handle_published_candles(published, published_at=checked_at)
 
+    async def _run_canonical_close_finalizer(self) -> None:
+        while True:
+            await self.sleep(CLOSE_SWEEP_INTERVAL_SECONDS)
+            try:
+                await self.finalize_canonical_closes(now=datetime.now(timezone.utc))
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                logger.warning("Canonical stream close finalization failed: %s", exc)
+
+    async def finalize_canonical_closes(self, *, now: datetime) -> None:
+        finalizer = self.canonical_close_finalizer
+        if finalizer is None:
+            return
+        result = await finalizer.finalize_ready_candles(now=now)
+        if not result.finalized:
+            return
+        completed: dict[tuple[str, str], list[Any]] = {}
+        for candle in result.finalized:
+            completed.setdefault((candle.product_id, candle.timeframe), []).append(candle)
+        await self.candle_pipeline.apply_backfill(
+            {key: tuple(candles) for key, candles in completed.items()},
+            recorded_at=now,
+            repair_fences={},
+        )
+        await self.handle_published_candles(
+            result.finalized,
+            published_at=now,
+            canonical_pairs=result.comparisons,
+        )
+
     async def handle_published_candles(
         self,
         published: tuple[Any, ...],
         *,
         published_at: datetime,
+        canonical_pairs: tuple[tuple[Any, Any], ...] = (),
     ) -> None:
         acceptance_active = self.requirement_loader is None or bool(self._requirements)
+        await self._apply_parity_invalidations(
+            acceptance_active=acceptance_active,
+            observed_at=published_at,
+        )
+        finalizer = self.canonical_close_finalizer
+        if published and not canonical_pairs and finalizer is not None:
+            finalizer.queue_canonical_closes(published, queued_at=published_at)
+            if self.acceptance_tracker is not None and acceptance_active:
+                self.acceptance_tracker.record_candles(published, published_at=published_at)
+            return
         if self.parity_service is not None:
-            if published:
+            if canonical_pairs:
+                self.parity_service.record_canonical_pairs(canonical_pairs, compared_at=published_at)
+            elif published:
                 self.parity_service.enqueue_candles(published)
-            invalidations = await self.candle_pipeline.drain_parity_invalidations()
-            if invalidations:
-                invalidated = self.parity_service.invalidate_candles(invalidations)
-                if invalidated:
-                    if self.acceptance_tracker is not None and acceptance_active:
-                        self.acceptance_tracker.configure_series(
-                            self._requirements,
-                            started_at=published_at,
-                            reset_reason="late_repair",
-                        )
-                    self.parity_service.reset_evidence(published_at)
         queue_shadow_closes(self.shadow_close_capture_writer, published)
-        if self.acceptance_tracker is not None and acceptance_active and published:
+        if self.acceptance_tracker is not None and acceptance_active and published and not canonical_pairs:
             self.acceptance_tracker.record_candles(published, published_at=published_at)
+
+    async def _apply_parity_invalidations(
+        self,
+        *,
+        acceptance_active: bool,
+        observed_at: datetime,
+    ) -> None:
+        if self.parity_service is None:
+            return
+        invalidations = await self.candle_pipeline.drain_parity_invalidations()
+        if not invalidations:
+            return
+        invalidated = self.parity_service.invalidate_candles(invalidations)
+        if not invalidated:
+            return
+        if self.acceptance_tracker is not None and acceptance_active:
+            self.acceptance_tracker.configure_series(
+                self._requirements,
+                started_at=observed_at,
+                reset_reason="late_repair",
+            )
+        self.parity_service.reset_evidence(observed_at)
 
     async def _repair_candles(self) -> None:
         while True:

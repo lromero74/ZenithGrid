@@ -5,6 +5,12 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.39.100] - 2026-08-09
+
+### Fixed
+- **Streaming decisions now wait for a bounded canonical REST close.** WebSocket closes still prove the two-second close SLA immediately, while parity and shadow evaluation use the matching canonical Coinbase candle.
+- **Parity now records the real WebSocket-versus-REST comparison from the canonicalization request.** This avoids duplicate REST traffic and prevents an unverified or unsampled close from reaching shadow decisions.
+
 ## [v3.39.99] - 2026-08-09
 
 ### Fixed
