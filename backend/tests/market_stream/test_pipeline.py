@@ -1135,6 +1135,24 @@ async def test_historical_snapshot_trade_does_not_gap_restored_history_but_late_
 
 
 @pytest.mark.asyncio
+async def test_process_trades_filters_stale_snapshots_before_builder_lock():
+    pipeline = StreamCandlePipeline(redis=AsyncMock(), checkpoint_store=AsyncMock())
+    ingest_trade = MagicMock(wraps=pipeline.builder.ingest_trade)
+    pipeline.builder.ingest_trade = ingest_trade
+    stale_snapshots = tuple(_trade(f"snapshot-{index}", 1, snapshot=True) for index in range(100))
+    live_trade = _trade("live", 119)
+
+    await pipeline.process_trades(
+        (*stale_snapshots, live_trade),
+        received_at=BASE_TIME + timedelta(seconds=120),
+        product_ids=("BTC-USD",),
+    )
+
+    assert ingest_trade.call_count == 1
+    assert ingest_trade.call_args.args[0] == live_trade
+
+
+@pytest.mark.asyncio
 async def test_pre_restart_late_update_is_tracked_as_restart_recovery_gap():
     checkpoints = AsyncMock()
     checkpoints.load_checkpoint.return_value = _checkpoint()
