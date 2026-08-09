@@ -59,7 +59,7 @@ from app.utils.candle_utils import TIMEFRAME_MAP
 
 logger = logging.getLogger(__name__)
 
-COINBASE_MARKET_DATA_URL = "wss://ws-feed.exchange.coinbase.com"
+COINBASE_MARKET_DATA_URL = "wss://advanced-trade-ws.coinbase.com"
 SHADOW_TELEMETRY_TIMEOUT_SECONDS = 2.0
 SHUTDOWN_HEALTH_TIMEOUT_SECONDS = 2.0
 CLOSE_SWEEP_INTERVAL_SECONDS = 0.1
@@ -214,6 +214,8 @@ class CoinbaseStreamSupervisor(ProductUniverseCoordinatorMixin):
         gap_targets = self._source_trade_gap_targets[source_key]
         new_gap_products = set()
         for trade in message.trades:
+            if trade.snapshot:
+                continue
             try:
                 trade_id = int(trade.trade_id)
             except (TypeError, ValueError):
@@ -250,11 +252,14 @@ class CoinbaseStreamSupervisor(ProductUniverseCoordinatorMixin):
         """Exclude a first-source snapshot's partial minute from raw candle construction."""
         if observed_at.tzinfo is None or observed_at.utcoffset() is None:
             raise ValueError("snapshot observation time must be timezone-aware")
+        observed_bucket_start = int(observed_at.timestamp() // ONE_MINUTE_SECONDS) * ONE_MINUTE_SECONDS
         snapshots_by_bucket: dict[int, set[str]] = {}
         for trade in message.trades:
             if not trade.snapshot:
                 continue
             bucket_start = int(trade.event_time.timestamp() // ONE_MINUTE_SECONDS) * ONE_MINUTE_SECONDS
+            if bucket_start != observed_bucket_start:
+                continue
             snapshot_key = (source_key, trade.product_id, bucket_start)
             if snapshot_key in self._snapshot_quarantine_buckets:
                 continue
