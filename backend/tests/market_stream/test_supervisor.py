@@ -3,7 +3,6 @@ import json
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import ANY, AsyncMock, MagicMock, call, patch
 
 import pytest
@@ -692,27 +691,9 @@ async def test_supervisor_close_sweep_publishes_due_candle_without_websocket_mes
 
 
 @pytest.mark.asyncio
-async def test_supervisor_dispatches_only_canonical_rest_close_after_finalization():
+async def test_supervisor_dispatches_stream_close_without_waiting_for_rest_finalization():
     published_at = datetime(2026, 8, 9, 13, 20, tzinfo=timezone.utc)
     raw = _closed_candle()
-    canonical = _closed_candle()
-    canonical = ClosedCandle(
-        product_id=canonical.product_id,
-        timeframe=canonical.timeframe,
-        start=canonical.start,
-        open=canonical.open,
-        high=Decimal("101"),
-        low=canonical.low,
-        close=Decimal("101"),
-        volume=canonical.volume,
-        trade_count=0,
-    )
-    backfill = SimpleNamespace(backfill_requirements=AsyncMock(return_value=RequirementBackfillResult(
-        completed={("BTC-USD", "ONE_MINUTE"): (canonical,)},
-        deferred=(),
-        errors={},
-        request_count=1,
-    )))
     pipeline = AsyncMock()
     pipeline.drain_parity_invalidations.return_value = ()
     parity = MagicMock()
@@ -722,28 +703,16 @@ async def test_supervisor_dispatches_only_canonical_rest_close_after_finalizatio
         redis=AsyncMock(),
         candle_pipeline=pipeline,
         requirement_loader=MagicMock(),
-        backfill=backfill,
+        backfill=AsyncMock(),
         parity_service=parity,
         acceptance_tracker=acceptance,
     )
     supervisor._requirements = {("BTC-USD", "ONE_MINUTE"): 2}
-    supervisor.canonical_close_finalizer.settle_delay_seconds = 0
 
     await supervisor.handle_published_candles((raw,), published_at=published_at)
 
-    parity.enqueue_candles.assert_not_called()
-    acceptance.record_candles.assert_not_called()
-
-    await supervisor.finalize_canonical_closes(now=published_at)
-
-    pipeline.apply_backfill.assert_awaited_once_with(
-        {("BTC-USD", "ONE_MINUTE"): (canonical,)},
-        recorded_at=published_at,
-        repair_fences={},
-        invalidate_parity=False,
-    )
-    parity.enqueue_candles.assert_called_once_with((canonical,))
-    acceptance.record_candles.assert_called_once_with((canonical,), published_at=published_at)
+    parity.enqueue_candles.assert_called_once_with((raw,))
+    acceptance.record_candles.assert_called_once_with((raw,), published_at=published_at)
 
 
 @pytest.mark.asyncio
