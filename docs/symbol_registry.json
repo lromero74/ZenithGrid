@@ -2273,6 +2273,7 @@
       "_parse_systemctl_show",
       "_probe_api_health",
       "_run_command",
+      "_systemctl_command",
       "collect_resource_snapshot",
       "detect_stream_service_topology",
       "sample_resource_window"

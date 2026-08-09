@@ -71,11 +71,23 @@ class FakeResponse:
         return json.dumps(self.payload).encode()
 
 
-def _topology_runner(active_services: set[str]):
+def _topology_runner(
+    active_services: set[str],
+    *,
+    active_user_services: set[str] | None = None,
+):
+    active_user_services = active_user_services or set()
+
     def run(args: tuple[str, ...], *, check: bool = True) -> str:
-        assert args[:2] == ("systemctl", "is-active")
-        service = args[2]
-        if service in active_services:
+        assert args[0] == "systemctl"
+        if args[1:3] == ("--user", "is-active"):
+            service = args[3]
+            is_active = service in active_user_services
+        else:
+            assert args[1] == "is-active"
+            service = args[2]
+            is_active = service in active_services
+        if is_active:
             return "active\n"
         if check:
             raise AssertionError("topology detection must tolerate inactive services")
@@ -84,16 +96,30 @@ def _topology_runner(active_services: set[str]):
     return run
 
 
-def test_detect_stream_service_topology_supports_combined_and_split_units():
+def test_detect_stream_service_topology_supports_combined_split_and_fedora_local_units():
     combined = detect_stream_service_topology(
         run_command=_topology_runner({"zenithgrid.service"}),
     )
     split = detect_stream_service_topology(
         run_command=_topology_runner({"zenithgrid-web.service", "zenithgrid-trader.service"}),
     )
+    local = detect_stream_service_topology(
+        run_command=_topology_runner(set(), active_user_services={"zenithgrid-local.service"}),
+    )
 
     assert combined == ("combined", ("zenithgrid.service",))
     assert split == ("split", ("zenithgrid-web.service", "zenithgrid-trader.service"))
+    assert local == ("local", ("zenithgrid-local.service",))
+
+
+def test_detect_stream_service_topology_rejects_mixed_local_and_legacy_units():
+    with pytest.raises(RuntimeError, match="ambiguous"):
+        detect_stream_service_topology(
+            run_command=_topology_runner(
+                {"zenithgrid.service"},
+                active_user_services={"zenithgrid-local.service"},
+            ),
+        )
 
 
 @pytest.mark.parametrize(
@@ -146,6 +172,26 @@ async def test_collect_resource_snapshot_aggregates_active_services_and_redis_ke
     assert snapshot["services"]["zenithgrid-trader.service"]["memory_peak_bytes"] == 600
     assert snapshot["api_probe_count"] == 30
     assert snapshot["api_probe_max_gap_seconds"] == 30.0
+
+
+@pytest.mark.asyncio
+async def test_collect_resource_snapshot_reads_fedora_local_user_service_metrics():
+    def run(args: tuple[str, ...], *, check: bool = True) -> str:
+        assert check is True
+        assert args[:3] == ("systemctl", "--user", "show")
+        assert args[3] == "zenithgrid-local.service"
+        return "CPUUsageNSec=100\nMemoryCurrent=200\nMemoryPeak=300\nNRestarts=0\n"
+
+    snapshot = await collect_resource_snapshot(
+        FakeRedis(),
+        topology="local",
+        services=("zenithgrid-local.service",),
+        sampled_at=1_234.5,
+        run_command=run,
+    )
+
+    assert snapshot["topology"] == "local"
+    assert snapshot["services"]["zenithgrid-local.service"]["memory_peak_bytes"] == 300
 
 
 @pytest.mark.asyncio
@@ -215,6 +261,24 @@ def test_api_probe_checks_both_split_process_roles():
     ]
 
 
+def test_api_probe_checks_both_fedora_local_process_roles():
+    requested_urls = []
+    times = iter((10.0, 10.25))
+
+    def opener(url: str, timeout: int):
+        requested_urls.append((url, timeout))
+        role = "web" if url.endswith(":8100/api/health") else "trader"
+        return FakeResponse({"status": "ok", "process_role": role})
+
+    result = _probe_api_health("local", opener=opener, monotonic=lambda: next(times))
+
+    assert result == (True, 0.25)
+    assert requested_urls == [
+        ("http://127.0.0.1:8100/api/health", 5),
+        ("http://127.0.0.1:8101/api/health", 5),
+    ]
+
+
 def test_log_event_count_matches_both_trading_leader_loss_signatures():
     output = "\n".join((
         "Trading leader renewal failing (2.0s remaining); terminating fail-closed",
@@ -229,6 +293,29 @@ def test_log_event_count_matches_both_trading_leader_loss_signatures():
     )
 
     assert count == 2
+
+
+def test_log_event_count_reads_fedora_local_user_journal():
+    calls = []
+
+    def run(args: tuple[str, ...], *, check: bool = True) -> str:
+        calls.append(args)
+        return "Trading leader lease lost; terminating fail-closed"
+
+    count = _count_log_events(
+        ("zenithgrid-local.service",),
+        started_at=1_000,
+        patterns=("trading leader lease lost",),
+        run_command=run,
+    )
+
+    assert count == 1
+    assert calls == [
+        (
+            "journalctl", "--user", "--since", "@1000", "--no-pager", "-o", "cat",
+            "-u", "zenithgrid-local.service",
+        )
+    ]
 
 
 @pytest.mark.asyncio
@@ -248,6 +335,8 @@ async def test_sample_resource_window_takes_paired_samples_and_repeated_api_prob
     def run(args: tuple[str, ...], *, check: bool = True) -> str:
         if args[:2] == ("systemctl", "is-active"):
             return "active\n" if args[2] == "zenithgrid.service" else "inactive\n"
+        if args[:3] == ("systemctl", "--user", "is-active"):
+            return "inactive\n"
         if args[:2] == ("systemctl", "show"):
             return "CPUUsageNSec=100\nMemoryCurrent=200\nMemoryPeak=300\nNRestarts=0\n"
         if args[0] == "journalctl":
