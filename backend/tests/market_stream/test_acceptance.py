@@ -5,7 +5,13 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from app.market_stream.acceptance import ACCEPTANCE_REDIS_KEY, StreamAcceptanceTracker
+from app.market_stream.acceptance import (
+    ACCEPTANCE_REDIS_KEY,
+    StreamAcceptanceTracker,
+    required_decision_comparisons,
+    required_evidence_closes,
+    required_parity_comparisons,
+)
 from app.market_stream.acceptance_gate import assess_acceptance
 from app.market_stream.models import ClosedCandle, TradeEvent
 
@@ -17,6 +23,27 @@ REQUIREMENTS = {
     ("ETH-USD", "ONE_MINUTE"): 20,
     ("BTC-USD", "FIVE_MINUTE"): 10,
 }
+PARITY_REQUIREMENTS = tuple(
+    (f"COIN-{product_number}", timeframe)
+    for product_number in range(24)
+    for timeframe in ("ONE_MINUTE", "THREE_MINUTE", "FIVE_MINUTE", "ONE_DAY")
+)
+
+
+def test_cohort_evidence_thresholds_scale_with_six_hour_canary_capacity():
+    """A 20+ product canary is judged against its own feasible six-hour volume."""
+    assert required_evidence_closes(20) == 3_000
+    assert required_evidence_closes(24) == 3_024
+    assert required_decision_comparisons(20) == 3_000
+    assert required_decision_comparisons(24) == 3_024
+    assert required_parity_comparisons((f"COIN-{index}", "ONE_MINUTE") for index in range(20)) == 3_000
+    assert required_parity_comparisons(PARITY_REQUIREMENTS) == 4_637
+
+
+@pytest.mark.parametrize("count", (0, -1, True))
+def test_cohort_evidence_thresholds_reject_invalid_cardinality(count):
+    with pytest.raises(ValueError, match="positive integer"):
+        required_evidence_closes(count)
 
 
 def _candle(product_id: str, start: int) -> ClosedCandle:
@@ -139,17 +166,18 @@ def test_quiet_product_interval_is_not_counted_as_a_missing_candle():
 def test_product_sample_coverage_requires_breadth_not_only_aggregate_volume():
     tracker = StreamAcceptanceTracker(allowed_lateness_seconds=2)
     tracker.configure_series(REQUIREMENTS, started_at=BASE_TIME)
-    for offset in (0, 60, 120):
+    for offset in range(0, 30 * 60, 60):
         tracker.record_trades((_trade("BTC-USD", BASE_START + offset),))
         tracker.record_candles(
             (_candle("BTC-USD", BASE_START + offset),),
             published_at=BASE_TIME + timedelta(seconds=offset + 61),
         )
 
-    tracker.observe(degraded_series=set(), now=BASE_TIME + timedelta(seconds=182))
-    snapshot = tracker.snapshot(now=BASE_TIME + timedelta(seconds=182))
+    observed_at = BASE_TIME + timedelta(seconds=(30 * 60) + 2)
+    tracker.observe(degraded_series=set(), now=observed_at)
+    snapshot = tracker.snapshot(now=observed_at)
 
-    assert snapshot["product_expected_closes"]["BTC-USD"] == 3
+    assert snapshot["product_expected_closes"]["BTC-USD"] == 30
     assert snapshot["product_expected_closes"]["ETH-USD"] == 0
     assert snapshot["product_sample_coverage_pct"] == 50.0
     assert snapshot["gates"]["product_sample_coverage_95"] is False
@@ -1309,6 +1337,7 @@ def test_pending_publications_are_bounded_when_observation_loop_is_unavailable()
 
 def test_acceptance_assessment_requires_all_automated_gates_and_explicit_resource_review():
     checked_at = BASE_TIME + timedelta(hours=6)
+    required_series = [f"{product_id}|{timeframe}" for product_id, timeframe in PARITY_REQUIREMENTS]
     health = {
         "checked_at": checked_at.isoformat(),
         "shadow_mode": True,
@@ -1334,9 +1363,9 @@ def test_acceptance_assessment_requires_all_automated_gates_and_explicit_resourc
             "capture_pending": 0,
             "decision_evidence_version": 1,
             "decision_evidence_started_at": BASE_TIME.isoformat(),
-            "decision_evidence_comparisons": 10_000,
-            "decision_evidence_matches": 9_999,
-            "decision_evidence_divergences": 1,
+            "decision_evidence_comparisons": 3_024,
+            "decision_evidence_matches": 3_024,
+            "decision_evidence_divergences": 0,
             "decision_evidence_input_mismatches": 0,
             "decision_evidence_config_mismatches": 0,
             "decision_evidence_prior_mismatches": 0,
@@ -1350,13 +1379,14 @@ def test_acceptance_assessment_requires_all_automated_gates_and_explicit_resourc
         "last_trade_at": checked_at.isoformat(),
         "window_age_seconds": 6 * 60 * 60,
         "evidence_accrued_seconds": 6 * 60 * 60,
-        "expected_closes": 100_000,
+        "expected_closes": 3_024,
         "repaired_gap_count": 1,
         "restart_recovery_count": 1,
         "restart_recovery_pending": False,
         "reconnect_recovery_count": 1,
         "coinbase_rate_limit_count": 0,
         "last_coinbase_rate_limit_at": None,
+        "eligible_one_minute_series": 24,
         "product_sample_coverage_pct": 100.0,
         "gates": {
             "evidence_window": True,
@@ -1372,14 +1402,14 @@ def test_acceptance_assessment_requires_all_automated_gates_and_explicit_resourc
     parity = {
         "evidence_version": 1,
         "evidence_started_at": BASE_TIME.isoformat(),
-        "required_series": ["BTC-USD|ONE_MINUTE"],
+        "required_series": required_series,
         "checked_at": checked_at.isoformat(),
         "last_comparison_at": checked_at.isoformat(),
         "capacity_exhausted": False,
-        "required_series_count": 1,
-        "validated_series_count": 1,
-        "totals": {"match": 10_000, "missing": 0, "diverged": 0},
-        "series": {"BTC-USD|ONE_MINUTE": {"validated": True, "quarantined": False}},
+        "required_series_count": 96,
+        "validated_series_count": 96,
+        "totals": {"match": 4_637, "missing": 0, "diverged": 0},
+        "series": {series: {"validated": True, "quarantined": False} for series in required_series},
     }
 
     pending_review = assess_acceptance(
@@ -1401,8 +1431,11 @@ def test_acceptance_assessment_requires_all_automated_gates_and_explicit_resourc
     assert pending_review["ready_for_phase_4"] is False
     assert pending_review["checks"]["resource_budget_reviewed"] is False
     assert approved["ready_for_phase_4"] is True
+    assert approved["required_sample_volume"] == 3_024
+    assert approved["required_parity_comparisons"] == 4_637
+    assert approved["required_decision_comparisons"] == 3_024
     assert approved["parity_match_pct"] == 100.0
-    assert approved["decision_match_pct"] == 99.99
+    assert approved["decision_match_pct"] == 100.0
 
     health["shadow_evaluation"]["capture_pending"] = 1
     capture_pending = assess_acceptance(
@@ -1624,6 +1657,7 @@ def test_acceptance_assessment_rejects_insufficient_samples_and_missing_edge_evi
             "last_trade_at": checked_at.isoformat(),
             "window_age_seconds": 6 * 60 * 60,
             "expected_closes": 99_999,
+            "eligible_one_minute_series": 2,
             "repaired_gap_count": 0,
             "restart_recovery_count": 0,
             "restart_recovery_pending": True,
@@ -1648,7 +1682,7 @@ def test_acceptance_assessment_rejects_insufficient_samples_and_missing_edge_evi
             "capacity_exhausted": False,
             "required_series_count": 2,
             "validated_series_count": 1,
-            "totals": {"match": 9_999, "missing": 0, "diverged": 0},
+            "totals": {"match": 2_999, "missing": 0, "diverged": 0},
             "series": {"BTC-USD|ONE_MINUTE": {"quarantined": False}},
         },
         now=checked_at,

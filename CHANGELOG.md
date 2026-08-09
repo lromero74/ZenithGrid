@@ -5,6 +5,11 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.39.75] - 2026-08-09
+
+### Changed
+- **Streaming acceptance evidence now scales to the exact paper-canary cohort instead of unreachable full-fleet totals.** It still requires a six-hour window, 95% product breadth with 30 trade-bearing minutes per covered product, 99.9% availability/latency/parity/decision matches, full required-series validation, and zero quarantined series.
+
 ## [v3.39.74] - 2026-08-09
 
 ### Fixed

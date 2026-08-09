@@ -1603,7 +1603,10 @@
       "_ratio_pct",
       "_require_aware",
       "_serialize_bucket",
-      "_serialize_series"
+      "_serialize_series",
+      "required_decision_comparisons",
+      "required_evidence_closes",
+      "required_parity_comparisons"
     ]
   },
   "backend/app/market_stream/acceptance_gate.py": {

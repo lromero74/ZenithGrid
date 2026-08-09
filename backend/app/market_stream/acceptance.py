@@ -7,17 +7,55 @@ from datetime import datetime, timezone
 from typing import Any
 
 from app.market_stream.models import ClosedCandle, RestartGapBuckets, TradeEvent
+from app.utils.candle_utils import TIMEFRAME_MAP
 
 
 ACCEPTANCE_REDIS_KEY = "zenith:market-stream:acceptance"
 ACCEPTANCE_TTL_SECONDS = 15 * 24 * 60 * 60
 ONE_MINUTE_SECONDS = 60
 MIN_EVIDENCE_WINDOW_SECONDS = 6 * 60 * 60
-MIN_EXPECTED_CLOSES = 100_000
-MIN_PARITY_COMPARISONS = 10_000
-MIN_DECISION_COMPARISONS = 10_000
-MIN_PRODUCT_EXPECTED_CLOSES = 3
+MIN_STATISTICAL_SAMPLES = 3_000
+MIN_COHORT_CAPACITY_FRACTION = 0.35
+MIN_PRODUCT_EXPECTED_CLOSES = 30
 MIN_PRODUCT_SAMPLE_COVERAGE_PCT = 95.0
+SIX_HOUR_ONE_MINUTE_BUCKETS = MIN_EVIDENCE_WINDOW_SECONDS // ONE_MINUTE_SECONDS
+
+
+def required_evidence_closes(eligible_one_minute_series: int) -> int:
+    """Return the minimum trade-bearing candle sample for this exact cohort."""
+    if (
+        not isinstance(eligible_one_minute_series, int)
+        or isinstance(eligible_one_minute_series, bool)
+        or eligible_one_minute_series <= 0
+    ):
+        raise ValueError("eligible one-minute series must be a positive integer")
+    capacity = eligible_one_minute_series * SIX_HOUR_ONE_MINUTE_BUCKETS
+    return max(MIN_STATISTICAL_SAMPLES, math.ceil(capacity * MIN_COHORT_CAPACITY_FRACTION))
+
+
+def required_parity_comparisons(required_series: Iterable[tuple[str, str]]) -> int:
+    """Return the cohort-scaled REST parity target for the six-hour evidence window."""
+    series = tuple(required_series)
+    if not series or len(set(series)) != len(series):
+        raise ValueError("required parity series must be non-empty and unique")
+    if any(
+        not isinstance(product_id, str)
+        or not product_id
+        or not isinstance(timeframe, str)
+        or timeframe not in TIMEFRAME_MAP
+        for product_id, timeframe in series
+    ):
+        raise ValueError("required parity series contains an unsupported timeframe")
+    capacity = sum(
+        MIN_EVIDENCE_WINDOW_SECONDS // TIMEFRAME_MAP[timeframe]
+        for _product_id, timeframe in series
+    )
+    return max(MIN_STATISTICAL_SAMPLES, math.ceil(capacity * MIN_COHORT_CAPACITY_FRACTION))
+
+
+def required_decision_comparisons(eligible_one_minute_series: int) -> int:
+    """Return the context-identical decision sample required for this cohort."""
+    return required_evidence_closes(eligible_one_minute_series)
 
 
 class StreamAcceptanceTracker:
@@ -454,9 +492,19 @@ class StreamAcceptanceTracker:
             if evidence_accruing
             else 0.0
         )
+        evidence_target = (
+            required_evidence_closes(len(self._one_minute_products))
+            if self._one_minute_products
+            else None
+        )
+        decision_target = (
+            required_decision_comparisons(len(self._one_minute_products))
+            if self._one_minute_products
+            else None
+        )
         gates = {
             "evidence_window": evidence_accrued >= MIN_EVIDENCE_WINDOW_SECONDS,
-            "sample_volume": self._expected_closes >= MIN_EXPECTED_CLOSES,
+            "sample_volume": evidence_target is not None and self._expected_closes >= evidence_target,
             "product_sample_coverage_95": (
                 product_sample_coverage_pct is not None
                 and product_sample_coverage_pct >= MIN_PRODUCT_SAMPLE_COVERAGE_PCT
@@ -488,6 +536,8 @@ class StreamAcceptanceTracker:
             "window_age_seconds": round(window_age, 3),
             "series": [_serialize_series(key) for key in self._requirements],
             "eligible_one_minute_series": len(self._one_minute_products),
+            "required_sample_volume": evidence_target,
+            "required_decision_comparisons": decision_target,
             "warming_series_count": len(self._warming_series),
             "warming_series": [_serialize_series(key) for key in sorted(self._warming_series)],
             "readiness_observed": self._readiness_observed,
