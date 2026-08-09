@@ -26,6 +26,7 @@ async def apply_source_subscription_deltas(
     chunk_size: int,
     delay_seconds: float,
     sleep: Callable[[float], Awaitable[None]],
+    websocket_jwt_provider: Callable[[], Awaitable[str]] | None = None,
 ) -> None:
     """Apply make-before-break product deltas to every physical source."""
     for shard_id, desired_logical in shard_products.items():
@@ -63,8 +64,9 @@ async def apply_source_subscription_deltas(
                             source_id=source_id,
                         )
                 if added:
+                    jwt = await websocket_jwt_provider() if websocket_jwt_provider is not None else None
                     messages = build_subscription_messages(
-                        added, chunk_size, channels=channels, include_heartbeats=False,
+                        added, chunk_size, channels=channels, include_heartbeats=False, jwt=jwt,
                     )
                     await send_subscription_messages(websocket, messages, delay_seconds, sleep=sleep)
                     socket_products[source_key].update(added)
@@ -78,7 +80,11 @@ async def apply_source_subscription_deltas(
                 messages = tuple(
                     {**message, "type": "unsubscribe"}
                     for message in build_subscription_messages(
-                        removed, chunk_size, channels=channels, include_heartbeats=False,
+                        removed,
+                        chunk_size,
+                        channels=channels,
+                        include_heartbeats=False,
+                        jwt=(await websocket_jwt_provider()) if websocket_jwt_provider is not None else None,
                     )
                 )
                 await send_subscription_messages(websocket, messages, delay_seconds, sleep=sleep)
