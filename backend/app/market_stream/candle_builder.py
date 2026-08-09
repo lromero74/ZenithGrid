@@ -160,13 +160,18 @@ class OneMinuteCandleBuilder:
                 reason="future_skew",
             ))
             return TradeIngestResult(False, False, False, True, bucket_start)
-        if trade.snapshot:
-            return TradeIngestResult(False, False, False, False, bucket_start)
         deadline = bucket_start + ONE_MINUTE_SECONDS + self.allowed_lateness_seconds
         deadline_observed_at = min(
             received_at,
             max(trade.event_time, source_published_at or received_at),
         )
+        if trade.snapshot and not snapshot_within_close_deadline(
+            trade,
+            received_at=received_at,
+            allowed_lateness_seconds=self.allowed_lateness_seconds,
+            source_published_at=source_published_at,
+        ):
+            return TradeIngestResult(False, False, False, False, bucket_start)
         self._remember_trade_id(trade.product_id, trade.trade_id)
         published = bucket_start <= self._last_closed_start.get(trade.product_id, -1)
         source_late = deadline_observed_at.timestamp() >= deadline
