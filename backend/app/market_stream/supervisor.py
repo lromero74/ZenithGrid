@@ -14,7 +14,7 @@ import websockets
 
 from app.coinbase_api.public_market_data import list_products
 from app.market_stream.acceptance import ACCEPTANCE_TTL_SECONDS, StreamAcceptanceTracker
-from app.market_stream.candle_builder import OneMinuteCandleBuilder
+from app.market_stream.candle_builder import ONE_MINUTE_SECONDS, OneMinuteCandleBuilder
 from app.market_stream.close_capture import ShadowCloseCaptureWriter, merge_capture_telemetry, queue_shadow_closes
 from app.market_stream.close_finalizer import CanonicalCloseFinalizer
 from app.market_stream.coinbase_protocol import ParsedProtocolMessage, ProtocolParseError, parse_coinbase_message
@@ -166,6 +166,7 @@ class CoinbaseStreamSupervisor(ProductUniverseCoordinatorMixin):
             source_key: {}
             for source_key in self._socket_products
         }
+        self._snapshot_quarantine_buckets: set[tuple[tuple[int, int], str, int]] = set()
         self._failed_source_trade_gaps: set[tuple[tuple[int, int], str]] = set()
         self._source_trade_recoveries: set[tuple[tuple[int, int], str]] = set()
         self._trade_replay_telemetry = {"started": 0, "completed": 0, "failed": 0, "in_flight": 0}
@@ -234,6 +235,48 @@ class CoinbaseStreamSupervisor(ProductUniverseCoordinatorMixin):
                     gap_targets[product_id] = heartbeat_trade_id
                     new_gap_products.add(product_id)
         return tuple(sorted(new_gap_products))
+
+    async def quarantine_uncovered_snapshot_buckets(
+        self,
+        message: ParsedProtocolMessage,
+        *,
+        source_key: tuple[int, int],
+        observed_at: datetime,
+    ) -> None:
+        """Exclude a first-source snapshot's partial minute from raw candle construction."""
+        if observed_at.tzinfo is None or observed_at.utcoffset() is None:
+            raise ValueError("snapshot observation time must be timezone-aware")
+        snapshots_by_bucket: dict[int, set[str]] = {}
+        for trade in message.trades:
+            if not trade.snapshot:
+                continue
+            bucket_start = int(trade.event_time.timestamp() // ONE_MINUTE_SECONDS) * ONE_MINUTE_SECONDS
+            snapshot_key = (source_key, trade.product_id, bucket_start)
+            if snapshot_key in self._snapshot_quarantine_buckets:
+                continue
+            if self._has_confirmed_alternate_source(trade.product_id, source_key):
+                continue
+            self._snapshot_quarantine_buckets.add(snapshot_key)
+            snapshots_by_bucket.setdefault(bucket_start, set()).add(trade.product_id)
+        for bucket_start, product_ids in sorted(snapshots_by_bucket.items()):
+            await self.candle_pipeline.begin_observation(
+                tuple(sorted(product_ids)),
+                observed_at=datetime.fromtimestamp(bucket_start, tz=timezone.utc),
+            )
+
+    def _has_confirmed_alternate_source(
+        self,
+        product_id: str,
+        source_key: tuple[int, int],
+    ) -> bool:
+        for candidate_key, products in self._source_logical_products.items():
+            is_active_alternate = candidate_key != source_key and candidate_key in self._active_websockets
+            if not is_active_alternate or product_id not in products:
+                continue
+            confirmed = self.health.confirmed_products(*candidate_key)
+            if product_id in confirmed:
+                return True
+        return False
 
     async def recover_source_trade_gaps(
         self,
@@ -1201,6 +1244,11 @@ class CoinbaseStreamSupervisor(ProductUniverseCoordinatorMixin):
                             allowed_products=self._source_logical_products[source_key],
                         )
                         received_at = datetime.now(timezone.utc)
+                        await self.quarantine_uncovered_snapshot_buckets(
+                            message,
+                            source_key=source_key,
+                            observed_at=received_at,
+                        )
                         sequence_gaps = self.health.record_message(
                             message,
                             received_at=received_at,
@@ -1276,6 +1324,9 @@ class CoinbaseStreamSupervisor(ProductUniverseCoordinatorMixin):
                     self._source_logical_products[source_key].clear()
                     self._source_last_trade_ids[source_key].clear()
                     self._source_trade_gap_targets[source_key].clear()
+                    self._snapshot_quarantine_buckets = {
+                        bucket for bucket in self._snapshot_quarantine_buckets if bucket[0] != source_key
+                    }
                     self._failed_source_trade_gaps = {
                         key for key in self._failed_source_trade_gaps if key[0] != source_key
                     }
