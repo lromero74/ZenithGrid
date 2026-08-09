@@ -36,16 +36,17 @@ def test_sharding_omits_empty_shards():
     assert shard_products(["BTC-USD"], shard_count=6) == (("BTC-USD",),)
 
 
-def test_exchange_subscription_plan_is_chunk_bounded_and_keeps_status_on_first_chunk():
+def test_advanced_trade_subscription_plan_is_chunk_bounded_and_keeps_status_on_first_chunk():
     messages = build_subscription_messages(
         ["ADA-USD", "BTC-USD", "ETH-USD", "SOL-USD", "XRP-USD"],
         chunk_size=2,
     )
 
     assert messages == (
-        {"type": "subscribe", "channels": ["matches", "status", "heartbeat"], "product_ids": ["ADA-USD", "BTC-USD"]},
-        {"type": "subscribe", "channels": ["matches", "heartbeat"], "product_ids": ["ETH-USD", "SOL-USD"]},
-        {"type": "subscribe", "channels": ["matches", "heartbeat"], "product_ids": ["XRP-USD"]},
+        {"type": "subscribe", "channel": "market_trades", "product_ids": ["ADA-USD", "BTC-USD"]},
+        {"type": "subscribe", "channel": "status", "product_ids": ["ADA-USD", "BTC-USD"]},
+        {"type": "subscribe", "channel": "market_trades", "product_ids": ["ETH-USD", "SOL-USD"]},
+        {"type": "subscribe", "channel": "market_trades", "product_ids": ["XRP-USD"]},
     )
 
 
@@ -58,16 +59,16 @@ def test_subscription_plan_rejects_empty_products():
         raise AssertionError("empty product list must be rejected")
 
 
-def test_incremental_subscription_plan_omits_duplicate_heartbeat():
+def test_incremental_subscription_plan_uses_advanced_trade_channel_payloads():
     messages = build_subscription_messages(
         ["ETH-USD", "BTC-USD"],
         chunk_size=1,
-        include_heartbeat=False,
     )
 
-    assert len(messages) == 2
+    assert len(messages) == 3
     assert all(message["type"] == "subscribe" for message in messages)
-    assert all("heartbeat" not in message["channels"] for message in messages)
+    assert all(set(message) == {"type", "channel", "product_ids"} for message in messages)
+    assert [message["channel"] for message in messages] == ["market_trades", "status", "market_trades"]
 
 
 def test_market_trade_only_subscription_plan_omits_primary_only_channels():
@@ -80,7 +81,7 @@ def test_market_trade_only_subscription_plan_omits_primary_only_channels():
     assert messages == (
         {
             "type": "subscribe",
-            "channels": ["matches", "heartbeat"],
+            "channel": "market_trades",
             "product_ids": ["BTC-USD", "ETH-USD"],
         },
     )
