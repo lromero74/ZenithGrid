@@ -75,6 +75,7 @@ def test_stream_config_maps_all_application_settings():
         stream_parity_sample_size=12,
         get_stream_canary_bot_ids=lambda: [41, 42],
         get_stream_canary_routes=lambda: [(10, 41, 7), (11, 42, 8)],
+        get_stream_acceptance_routes=lambda: [],
     )
 
     config = StreamMarketDataConfig.from_settings(settings)
@@ -97,6 +98,7 @@ def test_stream_config_maps_all_application_settings():
         "parity_sample_size": 12,
         "canary_bot_ids": (41, 42),
         "canary_routes": ((10, 41, 7), (11, 42, 8)),
+        "acceptance_routes": (),
     }
 
 
@@ -119,6 +121,7 @@ def test_stream_config_rejects_unsafe_connection_limit_from_settings():
         stream_parity_sample_size=20,
         get_stream_canary_bot_ids=lambda: [],
         get_stream_canary_routes=lambda: [],
+        get_stream_acceptance_routes=lambda: [],
     )
 
     with pytest.raises(ValidationError, match="connection_shards"):

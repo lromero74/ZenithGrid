@@ -119,6 +119,27 @@ def test_same_close_fans_out_accounts_while_public_lookback_max_merges():
     assert [subscription.category_user_id for subscription in index.subscriptions] == [101, 102]
 
 
+def test_index_returns_requirements_for_exact_account_scoped_routes():
+    selected = _subscription(1, 10, product_id="BTC-USD")
+    other_account = _subscription(2, 20, product_id="ETH-USD")
+    other_bot = _subscription(3, 10, product_id="SOL-USD")
+    index = StreamSubscriptionIndex((selected, other_account, other_bot))
+
+    assert index.requirements_for_routes(((10, 1, 101),)) == {
+        ("BTC-USD", "ONE_MINUTE"): 200,
+        ("BTC-USD", "FIVE_MINUTE"): 100,
+    }
+    scoped = index.for_routes(((10, 1, 101),))
+    assert scoped.subscriptions == (selected,)
+
+
+def test_index_rejects_unknown_acceptance_route():
+    index = StreamSubscriptionIndex((_subscription(1, 10),))
+
+    with pytest.raises(ValueError, match="acceptance route"):
+        index.requirements_for_routes(((10, 2, 102),))
+
+
 def test_subscription_rejects_requirement_for_unknown_timeframe():
     with pytest.raises(ValueError, match="requirement"):
         _subscription(1, 10, timeframes=(("NOT_REAL", 10),))

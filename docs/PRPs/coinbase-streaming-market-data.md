@@ -3748,6 +3748,12 @@ The Phase 3 evidence window starts only after the tagged release is deployed wit
 `STREAM_MARKET_DATA_ENABLED=true` and `STREAM_SHADOW_MODE=true`. Do not mark Phase 3 or
 start Phase 4 from a development/local telemetry run.
 
+For the first paper-canary proof, set `STREAM_ACCEPTANCE_ROUTES` to the same exact
+`account_id:bot_id:category_user_id` route that Phase 4 will later admit. This constrains
+shadow subscriptions, repair, parity, and decision evidence to that route while every other
+bot remains REST-owned. The setting is valid only for shadow ingestion and is cleared by
+both paper-canary activation and rollback tooling.
+
 Do not start the fedora warm standby. Do not start a second trader or modify/bypass the
 trading-leader key.
 

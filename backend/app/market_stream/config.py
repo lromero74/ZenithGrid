@@ -23,6 +23,7 @@ class StreamMarketDataConfig(BaseModel):
     parity_sample_size: int = Field(default=20, ge=0, le=200)
     canary_bot_ids: tuple[PositiveInt, ...] = ()  # Stopped subscription-only validation; never execution.
     canary_routes: tuple[tuple[PositiveInt, PositiveInt, PositiveInt], ...] = ()
+    acceptance_routes: tuple[tuple[PositiveInt, PositiveInt, PositiveInt], ...] = ()
 
     @model_validator(mode="after")
     def validate_execution_gate(self) -> "StreamMarketDataConfig":
@@ -32,6 +33,10 @@ class StreamMarketDataConfig(BaseModel):
             raise ValueError(
                 "stream execution requires non-shadow ingestion and an explicit exact canary route allowlist"
             )
+        if self.acceptance_routes and (
+            not self.enabled or not self.shadow_mode or self.execution_enabled
+        ):
+            raise ValueError("stream acceptance routes require shadow-only stream ingestion")
         return self
 
     @classmethod
@@ -54,4 +59,5 @@ class StreamMarketDataConfig(BaseModel):
             parity_sample_size=settings.stream_parity_sample_size,
             canary_bot_ids=tuple(settings.get_stream_canary_bot_ids()),
             canary_routes=tuple(settings.get_stream_canary_routes()),
+            acceptance_routes=tuple(settings.get_stream_acceptance_routes()),
         )

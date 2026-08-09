@@ -173,6 +173,7 @@ main() {
         desired["STREAM_EXECUTION_ENABLED"] = "true"
         desired["STREAM_CANARY_ROUTES"] = route
         desired["STREAM_CANARY_BOT_IDS"] = ""
+        desired["STREAM_ACCEPTANCE_ROUTES"] = ""
     }
     {
         split($0, parts, "=")

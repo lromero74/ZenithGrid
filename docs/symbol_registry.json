@@ -657,6 +657,7 @@
       "Settings": [
         "convert_newlines",
         "get_cors_origins_list",
+        "get_stream_acceptance_routes",
         "get_stream_canary_bot_ids",
         "get_stream_canary_routes",
         "is_postgres",
@@ -1942,6 +1943,12 @@
     },
     "functions": []
   },
+  "backend/app/market_stream/evidence_cohort.py": {
+    "classes": {},
+    "functions": [
+      "restore_evidence_cohort"
+    ]
+  },
   "backend/app/market_stream/execution_fence.py": {
     "classes": {
       "ExecutionDecision": [
@@ -2437,8 +2444,10 @@
       ],
       "StreamSubscriptionIndex": [
         "__init__",
+        "for_routes",
         "requirements",
         "requirements_for_close",
+        "requirements_for_routes",
         "route_count",
         "subscription_for_bot",
         "subscriptions",
@@ -2453,6 +2462,7 @@
     "classes": {
       "CoinbaseStreamSupervisor": [
         "__init__",
+        "_acceptance_requirements_for",
         "_ensure_product_plan",
         "_handle_recovery_exercise_message",
         "_listen_for_subscription_invalidations",
