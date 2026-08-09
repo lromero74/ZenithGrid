@@ -181,7 +181,7 @@ def test_thirty_second_close_grace_keeps_source_delayed_trade_in_candle():
     assert candles[0].volume == Decimal("3")
 
 
-def test_snapshot_trade_never_builds_candle_or_reserves_trade_id():
+def test_current_snapshot_trade_contributes_to_open_candle():
     builder = OneMinuteCandleBuilder(allowed_lateness_seconds=2)
 
     snapshot = builder.ingest_trade(
@@ -189,19 +189,19 @@ def test_snapshot_trade_never_builds_candle_or_reserves_trade_id():
         received_at=BASE_TIME + timedelta(seconds=61),
     )
     update = builder.ingest_trade(
-        _trade("snapshot", 59, "100"),
+        _trade("update", 59.5, "101"),
         received_at=BASE_TIME + timedelta(seconds=61.5),
     )
     candles = builder.close_ready(now=BASE_TIME + timedelta(seconds=62))
 
-    assert snapshot.accepted is False
+    assert snapshot.accepted is True
     assert snapshot.late_after_close is False
     assert update.accepted is True
     assert len(candles) == 1
     assert candles[0].open == Decimal("100")
-    assert candles[0].close == Decimal("100")
-    assert candles[0].volume == Decimal("1")
-    assert candles[0].trade_count == 1
+    assert candles[0].close == Decimal("101")
+    assert candles[0].volume == Decimal("2")
+    assert candles[0].trade_count == 2
 
 
 def test_stale_snapshot_does_not_reserve_trade_id_for_late_update():

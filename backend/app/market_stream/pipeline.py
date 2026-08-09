@@ -539,19 +539,15 @@ class StreamCandlePipeline:
         products = tuple(product_ids)
         permitted = set(products)
         filtered_trades = []
-        current_snapshot_buckets = set()
         for trade in trades:
             if trade.product_id not in permitted:
                 raise ValueError("stream trade does not belong to the calling shard")
-            if trade.snapshot:
-                if snapshot_within_close_deadline(
-                    trade,
-                    received_at=received_at,
-                    allowed_lateness_seconds=self.builder.allowed_lateness_seconds,
-                    source_published_at=source_published_at,
-                ):
-                    bucket_start = int(trade.event_time.timestamp() // ONE_MINUTE_SECONDS) * ONE_MINUTE_SECONDS
-                    current_snapshot_buckets.add((trade.product_id, bucket_start))
+            if trade.snapshot and not snapshot_within_close_deadline(
+                trade,
+                received_at=received_at,
+                allowed_lateness_seconds=self.builder.allowed_lateness_seconds,
+                source_published_at=source_published_at,
+            ):
                 continue
             filtered_trades.append(trade)
         async with self._mutation_lock:
@@ -559,9 +555,6 @@ class StreamCandlePipeline:
                 raise ValueError("close source is not active")
             required_products = set(self._required_timeframes) if self._requirements_configured else permitted
             close_products = permitted & required_products
-            self._quarantined_buckets.update(
-                key for key in current_snapshot_buckets if key[0] in required_products
-            )
             for trade in filtered_trades:
                 if trade.product_id not in required_products:
                     continue

@@ -1153,31 +1153,6 @@ async def test_process_trades_filters_stale_snapshots_before_builder_lock():
 
 
 @pytest.mark.asyncio
-async def test_current_snapshot_quarantines_partial_bucket_for_authoritative_repair():
-    pipeline = StreamCandlePipeline(
-        redis=AsyncMock(),
-        checkpoint_store=AsyncMock(),
-        allowed_lateness_seconds=2,
-    )
-    requirement = {("BTC-USD", "ONE_MINUTE"): 1}
-    pipeline.configure_requirements(requirement)
-
-    await pipeline.process_trades(
-        (_trade("snapshot", 59, snapshot=True), _trade("live", 59)),
-        received_at=BASE_TIME + timedelta(seconds=61),
-        product_ids=("BTC-USD",),
-    )
-    published = await pipeline.process_trades(
-        (),
-        received_at=BASE_TIME + timedelta(seconds=62),
-        product_ids=("BTC-USD",),
-    )
-
-    assert published == ()
-    assert pipeline.get_gap_requirements() == requirement
-
-
-@pytest.mark.asyncio
 async def test_pre_restart_late_update_is_tracked_as_restart_recovery_gap():
     checkpoints = AsyncMock()
     checkpoints.load_checkpoint.return_value = _checkpoint()
