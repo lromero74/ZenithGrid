@@ -650,6 +650,33 @@ def test_supervisor_holds_watermark_for_raw_exchange_trade_id_gap_until_replay_p
     assert supervisor._source_trade_gap_targets[(0, 0)]["BTC-USD"] == 99
 
 
+def test_supervisor_ignores_advanced_trade_ids_for_exchange_replay():
+    supervisor = CoinbaseStreamSupervisor(StreamMarketDataConfig(enabled=True), redis=AsyncMock())
+    first_update = parse_coinbase_message(json.dumps({
+        "channel": "market_trades",
+        "timestamp": "2026-08-09T11:23:01Z",
+        "sequence_num": 1,
+        "events": [{"type": "update", "trades": [{
+            "trade_id": "1", "product_id": "BTC-USD", "price": "100", "size": "1",
+            "side": "BUY", "time": "2026-08-09T11:23:01Z",
+        }]}],
+    }))
+    later_update = parse_coinbase_message(json.dumps({
+        "channel": "market_trades",
+        "timestamp": "2026-08-09T11:23:02Z",
+        "sequence_num": 2,
+        "events": [{"type": "update", "trades": [{
+            "trade_id": "99", "product_id": "BTC-USD", "price": "100", "size": "1",
+            "side": "BUY", "time": "2026-08-09T11:23:02Z",
+        }]}],
+    }))
+
+    assert supervisor.update_source_trade_observations(first_update, (0, 0)) == ()
+    assert supervisor.update_source_trade_observations(later_update, (0, 0)) == ()
+    assert supervisor._source_last_trade_ids[(0, 0)] == {}
+    assert supervisor._source_trade_gap_targets[(0, 0)] == {}
+
+
 def test_supervisor_ignores_snapshot_trade_id_until_heartbeat_proves_a_live_watermark():
     supervisor = CoinbaseStreamSupervisor(
         StreamMarketDataConfig(enabled=True),
