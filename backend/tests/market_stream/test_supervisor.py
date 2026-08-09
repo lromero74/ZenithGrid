@@ -13,7 +13,8 @@ from app.market_stream.config import StreamMarketDataConfig
 from app.market_stream.connection import build_product_subscription_plan
 from app.market_stream.gap_repair import BoundedCandleBackfill, RequirementBackfillResult
 from app.market_stream.invalidation import STREAM_SUBSCRIPTION_INVALIDATION_CHANNEL
-from app.market_stream.models import ClosedCandle, ProductStatusEvent
+from app.market_stream.exchange_trade_replay import ExchangeTradeReplayUnavailable
+from app.market_stream.models import ClosedCandle, ProductStatusEvent, TradeEvent
 from app.market_stream.parity import CandleParityService
 from app.market_stream.pipeline import StreamCandlePipeline
 from app.market_stream.coinbase_protocol import parse_coinbase_message
@@ -156,17 +157,17 @@ def test_rest_budget_rebalances_for_warming_repairs_and_ready_parity():
 
     supervisor.candle_pipeline.get_warming_requirements.return_value = {("BTC-USD", "ONE_HOUR"): 100}
     supervisor._rebalance_rest_budget()
-    budget.set_owner_limits.assert_called_with(repair=15, parity=5)
+    budget.set_owner_limits.assert_called_with(repair=13, parity=4, replay=3)
 
     supervisor.candle_pipeline.get_warming_requirements.return_value = {}
     supervisor.candle_pipeline.get_gap_requirements.return_value = {}
     supervisor.candle_pipeline.get_repair_requirements.return_value = {("BTC-USD", "ONE_HOUR"): 100}
     supervisor._rebalance_rest_budget()
-    budget.set_owner_limits.assert_called_with(repair=10, parity=10)
+    budget.set_owner_limits.assert_called_with(repair=9, parity=8, replay=3)
 
     supervisor.candle_pipeline.get_repair_requirements.return_value = {}
     supervisor._rebalance_rest_budget()
-    budget.set_owner_limits.assert_called_with(repair=0, parity=20)
+    budget.set_owner_limits.assert_called_with(repair=0, parity=17, replay=3)
 
 
 def test_supervisor_configures_repair_and_parity_with_pinned_product_transports():
@@ -248,7 +249,7 @@ def test_rest_budget_prioritizes_explicit_gap_repair_without_raising_cap():
 
     supervisor._rebalance_rest_budget()
 
-    budget.set_owner_limits.assert_called_once_with(repair=15, parity=0)
+    budget.set_owner_limits.assert_called_once_with(repair=12, parity=0, replay=3)
 
 
 def test_rest_budget_ignores_repairs_while_their_backoff_is_active():
@@ -272,10 +273,10 @@ def test_rest_budget_ignores_repairs_while_their_backoff_is_active():
     supervisor._repair_not_before[requirement] = now.timestamp() + 30
 
     supervisor._rebalance_rest_budget(at=now)
-    budget.set_owner_limits.assert_called_once_with(repair=0, parity=15)
+    budget.set_owner_limits.assert_called_once_with(repair=0, parity=12, replay=3)
 
     supervisor._rebalance_rest_budget(at=now + timedelta(seconds=31))
-    budget.set_owner_limits.assert_called_with(repair=15, parity=0)
+    budget.set_owner_limits.assert_called_with(repair=12, parity=0, replay=3)
 
 
 def test_rest_budget_live_gap_bypasses_inherited_history_backoff():
@@ -303,7 +304,7 @@ def test_rest_budget_live_gap_bypasses_inherited_history_backoff():
 
     supervisor._rebalance_rest_budget(at=now)
 
-    budget.set_owner_limits.assert_called_once_with(repair=15, parity=0)
+    budget.set_owner_limits.assert_called_once_with(repair=12, parity=0, replay=3)
 
 
 @pytest.mark.asyncio
@@ -332,7 +333,7 @@ async def test_parity_runs_ready_series_while_other_history_is_warming():
         await supervisor._run_parity()
 
     parity.run_ready.assert_awaited_once()
-    budget.set_owner_limits.assert_called_once_with(repair=15, parity=5)
+    budget.set_owner_limits.assert_called_once_with(repair=13, parity=4, replay=3)
 
 
 @pytest.mark.asyncio
@@ -5086,3 +5087,135 @@ def test_supervisor_does_not_advance_trade_watermark_past_unreplayed_heartbeat_g
     supervisor.update_source_trade_observations(match, (0, 0))
     assert supervisor.update_source_trade_observations(heartbeat, (0, 0)) == ("BTC-USD",)
     assert supervisor._source_last_trade_ids[(0, 0)]["BTC-USD"] == 100
+
+
+@pytest.mark.asyncio
+async def test_supervisor_replays_heartbeat_gap_before_advancing_source_watermark():
+    match = json.dumps({
+        "type": "match", "trade_id": 100, "product_id": "BTC-USD", "price": "100",
+        "size": "1", "side": "buy", "time": "2026-08-09T14:00:00Z", "sequence": 1,
+    })
+    heartbeat = json.dumps({
+        "type": "heartbeat", "product_id": "BTC-USD", "last_trade_id": 102,
+        "time": "2026-08-09T14:00:01Z", "sequence": 2,
+    })
+    recovered = (
+        TradeEvent(
+            "BTC-USD", "101", Decimal("101"), Decimal("1"), "BUY",
+            datetime(2026, 8, 9, 14, 0, tzinfo=timezone.utc), None,
+        ),
+        TradeEvent(
+            "BTC-USD", "102", Decimal("102"), Decimal("1"), "BUY",
+            datetime(2026, 8, 9, 14, 0, 1, tzinfo=timezone.utc), None,
+        ),
+    )
+    replay = MagicMock()
+    replay.replay_missing_exchange_trades = AsyncMock(return_value=recovered)
+    pipeline = AsyncMock()
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True, subscribe_delay_seconds=0.125),
+        redis=AsyncMock(),
+        product_loader=AsyncMock(return_value=[
+            {"product_id": "BTC-USD", "status": "online", "trading_disabled": False},
+        ]),
+        connect=lambda _endpoint: SocketContext(BlockingSocket([match, heartbeat])),
+        candle_pipeline=pipeline,
+        trade_replay=replay,
+    )
+
+    await supervisor.start()
+    for _ in range(100):
+        if replay.replay_missing_exchange_trades.await_count == 2:
+            break
+        await asyncio.sleep(0.01)
+
+    assert replay.replay_missing_exchange_trades.await_count == 2
+    assert supervisor._source_last_trade_ids[(0, 0)]["BTC-USD"] == 102
+    assert supervisor._source_last_trade_ids[(0, 1)]["BTC-USD"] == 102
+    recovered_calls = [
+        invocation for invocation in pipeline.process_trades.await_args_list
+        if invocation.args[0] == recovered
+    ]
+    assert {invocation.kwargs["source_key"] for invocation in recovered_calls} == {(0, 0), (0, 1)}
+    assert pipeline.quarantine_products.await_count == 0
+    await supervisor.stop()
+
+
+@pytest.mark.asyncio
+async def test_supervisor_quarantines_and_retains_watermark_when_heartbeat_replay_fails():
+    match = json.dumps({
+        "type": "match", "trade_id": 100, "product_id": "BTC-USD", "price": "100",
+        "size": "1", "side": "buy", "time": "2026-08-09T14:00:00Z", "sequence": 1,
+    })
+    heartbeat = json.dumps({
+        "type": "heartbeat", "product_id": "BTC-USD", "last_trade_id": 102,
+        "time": "2026-08-09T14:00:01Z", "sequence": 2,
+    })
+    replay = MagicMock()
+    replay.replay_missing_exchange_trades = AsyncMock(side_effect=ExchangeTradeReplayUnavailable("coverage"))
+    pipeline = AsyncMock()
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True, subscribe_delay_seconds=0.125),
+        redis=AsyncMock(),
+        product_loader=AsyncMock(return_value=[
+            {"product_id": "BTC-USD", "status": "online", "trading_disabled": False},
+        ]),
+        connect=lambda _endpoint: SocketContext(BlockingSocket([match, heartbeat])),
+        candle_pipeline=pipeline,
+        trade_replay=replay,
+    )
+
+    await supervisor.start()
+    for _ in range(100):
+        if pipeline.quarantine_products.await_count:
+            break
+        await asyncio.sleep(0.01)
+    assert supervisor._source_last_trade_ids[(0, 0)]["BTC-USD"] == 100
+    await supervisor.stop()
+
+    pipeline.quarantine_products.assert_awaited()
+
+
+@pytest.mark.asyncio
+async def test_supervisor_does_not_start_a_second_replay_for_repeated_heartbeat_gap():
+    replay_started = asyncio.Event()
+    release_replay = asyncio.Event()
+
+    async def recover_once(**_kwargs):
+        replay_started.set()
+        await release_replay.wait()
+        return ()
+
+    replay = MagicMock()
+    replay.replay_missing_exchange_trades = AsyncMock(side_effect=recover_once)
+    pipeline = AsyncMock()
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True),
+        redis=AsyncMock(),
+        candle_pipeline=pipeline,
+        trade_replay=replay,
+    )
+    supervisor._source_last_trade_ids[(0, 0)]["BTC-USD"] = 100
+    recovery = asyncio.create_task(supervisor.recover_heartbeat_trade_gaps(
+        source_key=(0, 0),
+        product_ids=("BTC-USD",),
+        heartbeat_trade_ids=(("BTC-USD", 102),),
+        received_at=datetime(2026, 8, 9, 14, 0, tzinfo=timezone.utc),
+        source_published_at=datetime(2026, 8, 9, 14, 0, tzinfo=timezone.utc),
+        subscribed_products=("BTC-USD",),
+    ))
+    await replay_started.wait()
+
+    await supervisor.recover_heartbeat_trade_gaps(
+        source_key=(0, 0),
+        product_ids=("BTC-USD",),
+        heartbeat_trade_ids=(("BTC-USD", 102),),
+        received_at=datetime(2026, 8, 9, 14, 0, tzinfo=timezone.utc),
+        source_published_at=datetime(2026, 8, 9, 14, 0, tzinfo=timezone.utc),
+        subscribed_products=("BTC-USD",),
+    )
+    release_replay.set()
+    await recovery
+
+    replay.replay_missing_exchange_trades.assert_awaited_once()
+    assert supervisor._source_last_trade_ids[(0, 0)]["BTC-USD"] == 102
