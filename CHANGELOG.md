@@ -5,6 +5,11 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.39.78] - 2026-08-09
+
+### Fixed
+- **Fedora stream-operation checks now stay quiet when probing legacy system-service fallbacks.** The active user-service topology remains selected and validated without misleading container systemd warnings.
+
 ## [v3.39.77] - 2026-08-09
 
 ### Fixed
