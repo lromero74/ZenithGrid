@@ -13,29 +13,6 @@ from app.market_stream.models import ClosedCandle, TradeEvent
 ONE_MINUTE_SECONDS = 60
 
 
-def snapshot_within_close_deadline(
-    trade: TradeEvent,
-    *,
-    received_at: datetime,
-    allowed_lateness_seconds: float,
-    source_published_at: datetime | None = None,
-) -> bool:
-    """Return whether a snapshot trade can still affect an unclosed candle."""
-    if received_at.tzinfo is None or received_at.utcoffset() is None:
-        raise ValueError("received_at must be timezone-aware")
-    if source_published_at is not None and (
-        source_published_at.tzinfo is None or source_published_at.utcoffset() is None
-    ):
-        raise ValueError("source_published_at must be timezone-aware")
-    bucket_start = int(trade.event_time.timestamp() // ONE_MINUTE_SECONDS) * ONE_MINUTE_SECONDS
-    deadline = bucket_start + ONE_MINUTE_SECONDS + allowed_lateness_seconds
-    deadline_observed_at = min(
-        received_at,
-        max(trade.event_time, source_published_at or received_at),
-    )
-    return deadline_observed_at.timestamp() < deadline
-
-
 @dataclass(frozen=True)
 class TradeIngestResult:
     accepted: bool
@@ -138,6 +115,8 @@ class OneMinuteCandleBuilder:
         ):
             raise ValueError("source_published_at must be timezone-aware")
         bucket_start = int(trade.event_time.timestamp() // ONE_MINUTE_SECONDS) * ONE_MINUTE_SECONDS
+        if trade.snapshot:
+            return TradeIngestResult(False, False, False, False, bucket_start)
         key = (trade.product_id, bucket_start)
         bucket = self._buckets.get(key)
         self._expire_closed_dedup(received_at.timestamp())
@@ -165,13 +144,6 @@ class OneMinuteCandleBuilder:
             received_at,
             max(trade.event_time, source_published_at or received_at),
         )
-        if trade.snapshot and not snapshot_within_close_deadline(
-            trade,
-            received_at=received_at,
-            allowed_lateness_seconds=self.allowed_lateness_seconds,
-            source_published_at=source_published_at,
-        ):
-            return TradeIngestResult(False, False, False, False, bucket_start)
         self._remember_trade_id(trade.product_id, trade.trade_id)
         published = bucket_start <= self._last_closed_start.get(trade.product_id, -1)
         source_late = deadline_observed_at.timestamp() >= deadline

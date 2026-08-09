@@ -10,7 +10,6 @@ from typing import Any
 from app.market_stream.candle_builder import (
     ONE_MINUTE_SECONDS,
     OneMinuteCandleBuilder,
-    snapshot_within_close_deadline,
 )
 from app.market_stream.candle_store import CandleStore
 from app.market_stream.checkpoint import CandleCheckpointStore, CheckpointBatchError
@@ -542,12 +541,7 @@ class StreamCandlePipeline:
         for trade in trades:
             if trade.product_id not in permitted:
                 raise ValueError("stream trade does not belong to the calling shard")
-            if trade.snapshot and not snapshot_within_close_deadline(
-                trade,
-                received_at=received_at,
-                allowed_lateness_seconds=self.builder.allowed_lateness_seconds,
-                source_published_at=source_published_at,
-            ):
+            if trade.snapshot:
                 continue
             filtered_trades.append(trade)
         async with self._mutation_lock:
