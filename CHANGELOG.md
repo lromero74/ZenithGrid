@@ -5,6 +5,11 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.39.110] - 2026-08-09
+
+### Fixed
+- **Startup repair no longer resets an acceptance window that has not started.** Sparse-market recovery remains fail-closed while unaffected streaming evidence can complete warm-up.
+
 ## [v3.39.109] - 2026-08-09
 
 ### Fixed
