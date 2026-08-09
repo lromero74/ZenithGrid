@@ -90,6 +90,7 @@ class OneMinuteCandleBuilder:
         self.late_after_close_count = 0
         self.late_published_source_timely_count = 0
         self.late_published_source_late_count = 0
+        self.max_late_source_overage_seconds = 0.0
         self.late_deadline_count = 0
         self._buckets: dict[tuple[str, int], _OpenBucket] = {}
         self._recent_ids: dict[str, set[str]] = defaultdict(set)
@@ -152,6 +153,10 @@ class OneMinuteCandleBuilder:
             if published:
                 if source_late:
                     self.late_published_source_late_count += 1
+                    self.max_late_source_overage_seconds = max(
+                        self.max_late_source_overage_seconds,
+                        deadline_observed_at.timestamp() - deadline,
+                    )
                 else:
                     self.late_published_source_timely_count += 1
             else:
@@ -276,12 +281,13 @@ class OneMinuteCandleBuilder:
             self._closed_dedup_trade_id_count -= len(current[1])
             self.closed_dedup_capacity_evictions += 1
 
-    def dedup_telemetry(self) -> dict[str, int]:
+    def dedup_telemetry(self) -> dict[str, int | float]:
         return {
             "duplicate_trades": self.duplicate_count,
             "late_after_close": self.late_after_close_count,
             "late_published_source_timely": self.late_published_source_timely_count,
             "late_published_source_late": self.late_published_source_late_count,
+            "max_late_source_overage_seconds": self.max_late_source_overage_seconds,
             "late_deadline": self.late_deadline_count,
             "closed_dedup_trade_ids": self._closed_dedup_trade_id_count,
             "max_closed_dedup_trade_ids": self.max_closed_dedup_trade_ids,

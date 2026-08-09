@@ -51,16 +51,31 @@ def test_builder_aligns_bucket_to_utc_minute_and_uses_event_order_for_ohlc():
     assert candle.trade_count == 3
 
 
-def test_one_second_grace_with_close_sweep_meets_two_second_close_sla():
-    builder = OneMinuteCandleBuilder(allowed_lateness_seconds=1)
+def test_one_and_a_half_second_grace_with_close_sweep_meets_two_second_close_sla():
+    builder = OneMinuteCandleBuilder(allowed_lateness_seconds=1.5)
     builder.ingest_trade(_trade("boundary", 59.9, "100"), received_at=BASE_TIME + timedelta(seconds=59.9))
 
-    assert builder.close_ready(now=BASE_TIME + timedelta(seconds=60.999)) == ()
-    swept_at = BASE_TIME + timedelta(seconds=61 + CLOSE_SWEEP_INTERVAL_SECONDS)
+    assert builder.close_ready(now=BASE_TIME + timedelta(seconds=61.499)) == ()
+    swept_at = BASE_TIME + timedelta(seconds=61.5 + CLOSE_SWEEP_INTERVAL_SECONDS)
     candles = builder.close_ready(now=swept_at)
 
     assert len(candles) == 1
     assert swept_at - (BASE_TIME + timedelta(seconds=60)) < timedelta(seconds=2)
+
+
+def test_builder_reports_maximum_late_source_overage():
+    builder = OneMinuteCandleBuilder(allowed_lateness_seconds=1.5)
+    builder.ingest_trade(_trade("first", 1, "100"), received_at=BASE_TIME + timedelta(seconds=1))
+    builder.close_ready(now=BASE_TIME + timedelta(seconds=61.5))
+
+    result = builder.ingest_trade(
+        _trade("late", 59, "101"),
+        received_at=BASE_TIME + timedelta(seconds=62),
+        source_published_at=BASE_TIME + timedelta(seconds=61.75),
+    )
+
+    assert result.late_after_close is True
+    assert builder.dedup_telemetry()["max_late_source_overage_seconds"] == pytest.approx(0.25)
 
 
 def test_duplicate_trade_is_suppressed_after_global_dedup_ring_eviction():

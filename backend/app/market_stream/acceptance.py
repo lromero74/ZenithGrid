@@ -63,7 +63,7 @@ class StreamAcceptanceTracker:
     def __init__(
         self,
         *,
-        allowed_lateness_seconds: float = 1,
+        allowed_lateness_seconds: float = 1.5,
         close_sla_seconds: float = 2,
         repair_sla_seconds: float = 300,
         continuity_gap_seconds: float = 30,

@@ -5,6 +5,11 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.39.87] - 2026-08-09
+
+### Fixed
+- **Streaming now gives late Coinbase market-trade batches a 1.5-second canonical-close grace and sweeps every 100 ms.** The tighter sub-two-second fallback avoids prematurely publishing candles while reporting the actual residual source-delay margin for production verification.
+
 ## [v3.39.86] - 2026-08-09
 
 ### Fixed
