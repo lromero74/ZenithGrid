@@ -1758,6 +1758,18 @@
       "queue_shadow_closes"
     ]
   },
+  "backend/app/market_stream/close_finalizer.py": {
+    "classes": {
+      "CanonicalCloseFinalizer": [
+        "__init__",
+        "finalize_ready_candles",
+        "pending_series",
+        "queue_canonical_closes",
+        "ready_at"
+      ]
+    },
+    "functions": []
+  },
   "backend/app/market_stream/coinbase_protocol.py": {
     "classes": {},
     "functions": [
@@ -2132,6 +2144,7 @@
         "_mark_completed",
         "_record_result",
         "_requeue",
+        "canonical_reference_backfill",
         "capacity_exhausted",
         "configure_product_transports",
         "drain_quarantine_transitions",
@@ -2140,6 +2153,7 @@
         "is_quarantined",
         "pending_count",
         "publish",
+        "record_canonical_pairs",
         "reset_evidence",
         "restore_snapshot",
         "retain_series",
@@ -2484,6 +2498,7 @@
       "CoinbaseStreamSupervisor": [
         "__init__",
         "_acceptance_requirements_for",
+        "_apply_parity_invalidations",
         "_ensure_product_plan",
         "_handle_recovery_exercise_message",
         "_listen_for_subscription_invalidations",
@@ -2499,6 +2514,7 @@
         "_reject_recovery_exercise",
         "_repair_candles",
         "_run",
+        "_run_canonical_close_finalizer",
         "_run_close_sweep",
         "_run_guarded",
         "_run_parity",
@@ -2506,6 +2522,7 @@
         "_run_subscription_invalidation_listener",
         "_stop_execution_components",
         "_subscribe_missing_products",
+        "finalize_canonical_closes",
         "handle_published_candles",
         "reconcile_subscriptions",
         "recover_source_trade_gaps",

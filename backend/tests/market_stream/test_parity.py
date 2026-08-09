@@ -80,6 +80,21 @@ def test_parity_configures_reference_backfill_product_transports():
     backfill.configure_product_transports.assert_called_once_with(mapping)
 
 
+def test_canonical_pairs_preserve_the_raw_stream_comparison_without_another_rest_request():
+    service = CandleParityService(reference_loader=AsyncMock())
+    stream = _candle(60, close="100")
+    canonical = _candle(60, close="101")
+
+    results = service.record_canonical_pairs(((stream, canonical),), compared_at=BASE_TIME)
+
+    assert results[0].status is ParityStatus.DIVERGED
+    snapshot = service.snapshot(now=BASE_TIME)
+    assert snapshot["totals"]["diverged"] == 1
+    assert snapshot["series"]["BTC-USD|ONE_MINUTE"]["last_differing_fields"] == [
+        "open", "high", "low", "close",
+    ]
+
+
 @pytest.mark.asyncio
 async def test_evidence_reset_discards_a_parity_result_already_in_flight():
     started = asyncio.Event()

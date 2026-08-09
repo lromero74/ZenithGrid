@@ -1,0 +1,141 @@
+"""Bounded canonical REST finalization for stream-triggered candle closes."""
+
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+
+from app.market_stream.gap_repair import BoundedCandleBackfill
+from app.market_stream.models import ClosedCandle
+from app.utils.candle_utils import TIMEFRAME_MAP
+
+
+@dataclass(frozen=True)
+class CanonicalCloseFinalization:
+    """Canonical references completed during one finalization pass."""
+
+    finalized: tuple[ClosedCandle, ...]
+    comparisons: tuple[tuple[ClosedCandle, ClosedCandle], ...]
+    deferred: tuple[tuple[str, str, int], ...]
+    skipped: tuple[tuple[str, str, int], ...]
+
+
+@dataclass(frozen=True)
+class _PendingCanonicalClose:
+    candle: ClosedCandle
+    ready_at: datetime
+
+
+class CanonicalCloseFinalizer:
+    """Finalize bounded raw-close samples before parity or strategy dispatch."""
+
+    def __init__(
+        self,
+        backfill: BoundedCandleBackfill,
+        *,
+        settle_delay_seconds: float = 5,
+        retry_delay_seconds: float = 5,
+        max_requests_per_minute: int = 20,
+    ) -> None:
+        if (
+            settle_delay_seconds < 0
+            or retry_delay_seconds <= 0
+            or not isinstance(max_requests_per_minute, int)
+            or isinstance(max_requests_per_minute, bool)
+            or max_requests_per_minute <= 0
+        ):
+            raise ValueError("canonical close delays must be positive")
+        self.backfill = backfill
+        self.settle_delay_seconds = settle_delay_seconds
+        self.retry_delay_seconds = retry_delay_seconds
+        self.max_requests_per_minute = max_requests_per_minute
+        self._pending: dict[tuple[str, str, int], _PendingCanonicalClose] = {}
+        self._window_minute: int | None = None
+        self._window_requests = 0
+
+    @property
+    def pending_series(self) -> set[tuple[str, str]]:
+        return {(product_id, timeframe) for product_id, timeframe, _start in self._pending}
+
+    @property
+    def ready_at(self) -> datetime | None:
+        if not self._pending:
+            return None
+        return min(pending.ready_at for pending in self._pending.values())
+
+    def queue_canonical_closes(
+        self,
+        candles: tuple[ClosedCandle, ...],
+        *,
+        queued_at: datetime,
+    ) -> None:
+        if queued_at.tzinfo is None or queued_at.utcoffset() is None:
+            raise ValueError("canonical close queue time must be timezone-aware")
+        ready_at = queued_at + timedelta(seconds=self.settle_delay_seconds)
+        for candle in candles:
+            if candle.timeframe not in TIMEFRAME_MAP:
+                raise ValueError("canonical close timeframe is invalid")
+            key = (candle.product_id, candle.timeframe, candle.start)
+            self._pending.setdefault(key, _PendingCanonicalClose(candle, ready_at))
+
+    async def finalize_ready_candles(self, *, now: datetime) -> CanonicalCloseFinalization:
+        if now.tzinfo is None or now.utcoffset() is None:
+            raise ValueError("canonical close finalization time must be timezone-aware")
+        minute = int(now.timestamp() // 60)
+        if minute != self._window_minute:
+            self._window_minute = minute
+            self._window_requests = 0
+        available = max(0, self.max_requests_per_minute - self._window_requests)
+        by_end: dict[int, list[_PendingCanonicalClose]] = {}
+        for pending in self._pending.values():
+            if pending.ready_at <= now:
+                candle = pending.candle
+                by_end.setdefault(candle.start + TIMEFRAME_MAP[candle.timeframe], []).append(pending)
+
+        finalized: list[ClosedCandle] = []
+        comparisons: list[tuple[ClosedCandle, ClosedCandle]] = []
+        deferred: list[tuple[str, str, int]] = []
+        skipped: list[tuple[str, str, int]] = []
+        if by_end and available:
+            end = min(by_end)
+            candidates = by_end[end]
+            requirements = {
+                (candidate.candle.product_id, candidate.candle.timeframe): 2
+                for candidate in candidates
+            }
+            result = await self.backfill.backfill_requirements(
+                requirements,
+                end=end,
+                request_limit=available,
+            )
+            self._window_requests += result.request_count
+            for candidate in candidates:
+                raw = candidate.candle
+                key = (raw.product_id, raw.timeframe)
+                pending_key = (*key, raw.start)
+                reference = next(
+                    (candle for candle in result.completed.get(key, ()) if candle.start == raw.start),
+                    None,
+                )
+                if reference is not None:
+                    finalized.append(reference)
+                    comparisons.append((raw, reference))
+                    self._pending.pop(pending_key, None)
+                    continue
+                if key in result.deferred:
+                    self._pending.pop(pending_key, None)
+                    skipped.append(pending_key)
+                    continue
+                deferred.append(pending_key)
+                self._pending[pending_key] = _PendingCanonicalClose(
+                    raw,
+                    now + timedelta(seconds=self.retry_delay_seconds),
+                )
+
+        def order_key(candle: ClosedCandle) -> tuple[int, str, int]:
+            return candle.start, candle.product_id, TIMEFRAME_MAP[candle.timeframe]
+
+        return CanonicalCloseFinalization(
+            finalized=tuple(sorted(finalized, key=order_key)),
+            comparisons=tuple(sorted(comparisons, key=lambda pair: order_key(pair[0]))),
+            deferred=tuple(sorted(deferred)),
+            skipped=tuple(sorted(skipped)),
+        )

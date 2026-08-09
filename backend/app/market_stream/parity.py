@@ -181,6 +181,37 @@ class CandleParityService:
     def configure_product_transports(self, mapping: Mapping[str, str]) -> None:
         self._backfill.configure_product_transports(mapping)
 
+    @property
+    def canonical_reference_backfill(self) -> BoundedCandleBackfill:
+        """Return the shared, rate-limited REST source for canonical close finalization."""
+        return self._backfill
+
+    def record_canonical_pairs(
+        self,
+        pairs: Iterable[tuple[ClosedCandle, ClosedCandle]],
+        *,
+        compared_at: datetime,
+    ) -> tuple[ParityResult, ...]:
+        """Record real raw-stream versus canonical-REST comparisons without another request."""
+        if compared_at.tzinfo is None or compared_at.utcoffset() is None:
+            raise ValueError("canonical parity comparison time must be timezone-aware")
+        results = []
+        for stream, reference in pairs:
+            result = compare_candles(
+                stream,
+                reference,
+                price_absolute_tolerance=self.price_absolute_tolerance,
+                price_relative_tolerance=self.price_relative_tolerance,
+                volume_absolute_tolerance=self.volume_absolute_tolerance,
+                volume_relative_tolerance=self.volume_relative_tolerance,
+            )
+            if self._record_result(result):
+                self._mark_completed(stream)
+            results.append(result)
+        if results:
+            self._last_comparison_at = compared_at
+        return tuple(results)
+
     def enqueue_candles(self, candles: Iterable[ClosedCandle]) -> int:
         added = 0
         for candle in candles:
