@@ -1853,6 +1853,7 @@ history is ready without weakening any continuity, redundancy, repair, or owners
 through non-interactive `sudo` inside `zenith-box`, creating the root-owned authority file that the trader
 verifies before accepting a reconnect command. The wrapper still cannot stop or restart services, change stream
 execution settings, mutate route ownership, or alter the trading-leader lease.
+`v3.39.81` updates the supervisor regression fixture to exercise that same schema-5 production gate.
 
 **v3.38.3 release verification (2026-07-17):** 25 focused paper-canary tests, 863 broader
 market-stream/deployment tests (2 skipped), and the final-tree repository backend suite (9,134 passed, 60
