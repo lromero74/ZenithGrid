@@ -3900,3 +3900,13 @@ The acceptance window generation remains unchanged, so subsequent warm pauses an
 restart-recovery proof preserve the established parity/decision cohort rather than resetting it. A
 monotonic parity evidence epoch also rejects a reference request that began before readiness but
 finishes after this one-time purge.
+
+**REST-parity and repair-evidence correction (2026-08-09):** the `v3.39.87` Fedora shadow cohort
+closed on time and reached full subscription/history readiness, but its parity comparison remained
+unsafe for promotion. Direct Coinbase checks showed that a one-bucket candle request can omit the
+requested start or include an adjacent bucket; `v3.39.88` requests one preceding bucket and selects
+only the candle with the stream candle's exact start. The same observation recorded late source batches
+after a candle had already been compared and repaired. Any such invalidation now restarts both acceptance
+and parity evidence from the same timestamp, so no provisional result survives into the six-hour gate.
+The cohort must be reset after deploying this correction; do not run recovery exercises or enable the
+paper route until all Phase 3 checks pass on the new generation.

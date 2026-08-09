@@ -206,9 +206,12 @@ class CandleParityService:
         return added
 
     def invalidate_candles(self, candles: Iterable[tuple[str, str, int]]) -> int:
-        """Discard pending comparisons for candles that require authoritative repair."""
+        """Report comparisons that authoritative repair invalidates."""
         invalidated = 0
         for product_id, timeframe, start in candles:
+            if (product_id, timeframe, start) in self._completed_keys:
+                invalidated += 1
+                continue
             series_key = (product_id, timeframe)
             pending = self._pending_by_series.get(series_key)
             if pending is None or pending.candle.start != start:
@@ -547,13 +550,13 @@ class CandleParityService:
     async def _load_reference(self, candle: ClosedCandle) -> ClosedCandle | None:
         key = (candle.product_id, candle.timeframe)
         result = await self._backfill.backfill_requirements(
-            {key: 1},
+            {key: 2},
             end=candle.start + TIMEFRAME_MAP[candle.timeframe],
         )
         if key in result.errors:
             raise RuntimeError(result.errors[key])
         candles = result.completed.get(key, ())
-        return candles[0] if candles else None
+        return next((reference for reference in candles if reference.start == candle.start), None)
 
     async def _load_reference_batch(
         self,
@@ -575,7 +578,10 @@ class CandleParityService:
         deferred = set()
         request_count = 0
         for end, candles in grouped.items():
-            requirements = {(candle.product_id, candle.timeframe): 1 for candle in candles}
+            requirements = {(candle.product_id, candle.timeframe): 2 for candle in candles}
+            candidate_starts = {
+                (candle.product_id, candle.timeframe): candle.start for candle in candles
+            }
             while requirements and request_count < request_limit:
                 remaining = request_limit - request_count
                 try:
@@ -592,7 +598,10 @@ class CandleParityService:
                 request_count += result.request_count
                 errors.update(result.errors)
                 for key, completed in result.completed.items():
-                    references[key] = completed[0] if completed else None
+                    references[key] = next(
+                        (reference for reference in completed if reference.start == candidate_starts[key]),
+                        None,
+                    )
                 requirements = {
                     key: requirements[key]
                     for key in result.deferred
