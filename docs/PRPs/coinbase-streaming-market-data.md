@@ -238,7 +238,7 @@ STREAM_CONNECTION_SHARDS=12
 STREAM_MARKET_TRADE_SOURCES=2
 STREAM_SUBSCRIBE_CHUNK_SIZE=50
 STREAM_SUBSCRIBE_DELAY_SECONDS=0.25
-STREAM_ALLOWED_LATENESS_SECONDS=1
+STREAM_ALLOWED_LATENESS_SECONDS=0
 STREAM_REPAIR_INTERVAL_SECONDS=60
 STREAM_SUBSCRIPTION_RECONCILE_SECONDS=60
 STREAM_PRODUCT_RECONCILE_SECONDS=3600
@@ -1859,6 +1859,11 @@ execution settings, mutate route ownership, or alter the trading-leader lease.
 and environment template’s one-second stream candle grace. The prior unstated 30-second fallback could never
 meet the existing two-second Phase 3 close-SLA gate; the next shadow cohort begins cleanly after the explicit
 Fedora configuration update and controlled restart.
+
+**Close/audit timing separation (2026-08-09):** `v3.39.83` makes the canonical close grace zero seconds and
+holds acceptance availability accounting open through the independent two-second close SLA. This prevents the
+zero-grace path from turning a candle that arrives within the SLA into a false missing close; it does not relax
+the required 99.9% on-time threshold.
 
 **v3.38.3 release verification (2026-07-17):** 25 focused paper-canary tests, 863 broader
 market-stream/deployment tests (2 skipped), and the final-tree repository backend suite (9,134 passed, 60

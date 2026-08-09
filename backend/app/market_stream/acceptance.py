@@ -725,7 +725,10 @@ class StreamAcceptanceTracker:
                 self._repair_sla_breach_count += 1
 
     def _audit_closed_buckets(self, checked_at: datetime) -> None:
-        deadline = checked_at.timestamp() - ONE_MINUTE_SECONDS - self.allowed_lateness_seconds
+        deadline = checked_at.timestamp() - ONE_MINUTE_SECONDS - max(
+            self.allowed_lateness_seconds,
+            self.close_sla_seconds,
+        )
         last_due_bucket = math.floor(deadline / ONE_MINUTE_SECONDS) * ONE_MINUTE_SECONDS
         due = sorted(key for key in self._pending_latency if key[1] <= last_due_bucket)
         for product_id, start in due:
