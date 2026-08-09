@@ -45,6 +45,7 @@ def test_advanced_trade_subscription_plan_is_chunk_bounded_and_keeps_status_on_f
     assert messages == (
         {"type": "subscribe", "channel": "market_trades", "product_ids": ["ADA-USD", "BTC-USD"]},
         {"type": "subscribe", "channel": "status", "product_ids": ["ADA-USD", "BTC-USD"]},
+        {"type": "subscribe", "channel": "heartbeats"},
         {"type": "subscribe", "channel": "market_trades", "product_ids": ["ETH-USD", "SOL-USD"]},
         {"type": "subscribe", "channel": "market_trades", "product_ids": ["XRP-USD"]},
     )
@@ -63,6 +64,7 @@ def test_incremental_subscription_plan_uses_advanced_trade_channel_payloads():
     messages = build_subscription_messages(
         ["ETH-USD", "BTC-USD"],
         chunk_size=1,
+        include_heartbeats=False,
     )
 
     assert len(messages) == 3

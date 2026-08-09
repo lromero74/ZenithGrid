@@ -5,6 +5,11 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.39.109] - 2026-08-09
+
+### Fixed
+- **Advanced Trade stream connections now subscribe to Coinbase heartbeats.** Stream freshness and acceptance monitoring can verify active sockets even during quiet market intervals.
+
 ## [v3.39.108] - 2026-08-09
 
 ### Fixed

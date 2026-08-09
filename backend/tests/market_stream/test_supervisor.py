@@ -513,7 +513,7 @@ async def test_start_and_stop_load_once_and_close_socket_cleanly():
 
     product_loader.assert_awaited_once_with()
     assert socket.closed is True
-    assert len(socket.sent) == 2
+    assert len(socket.sent) == 3
     assert supervisor.health.snapshot()["messages_received"] == 1
     assert supervisor.health.snapshot()["parse_failures"] == 1
     assert supervisor.health.snapshot()["bytes_received"] == len(trade.encode()) + len(malformed.encode())
