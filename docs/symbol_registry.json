@@ -2544,6 +2544,17 @@
     },
     "functions": []
   },
+  "backend/app/market_stream/websocket_auth.py": {
+    "classes": {
+      "CoinbaseWebSocketJwtProvider": [
+        "__call__",
+        "__init__"
+      ]
+    },
+    "functions": [
+      "load_stream_market_data_credentials"
+    ]
+  },
   "backend/app/middleware/datetime_timezone.py": {
     "classes": {
       "DatetimeTimezoneMiddleware": [
