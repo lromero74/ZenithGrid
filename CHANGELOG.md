@@ -5,6 +5,11 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.39.99] - 2026-08-09
+
+### Fixed
+- **Stream resource review now reserves the memory required by the bounded production candle cache.** The Redis ceiling is 48 MiB, covering the active daily-rollup histories while preserving a hard cache limit and all other resource checks.
+
 ## [v3.39.98] - 2026-08-09
 
 ### Fixed
