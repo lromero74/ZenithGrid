@@ -2533,6 +2533,7 @@
         "handle_published_candles",
         "quarantine_uncovered_snapshot_buckets",
         "reconcile_subscriptions",
+        "record_live_trade_observations",
         "recover_source_trade_gaps",
         "request_subscription_reconciliation",
         "run_close_sweep",

@@ -18,6 +18,7 @@ async def apply_source_subscription_deltas(
     source_count: int,
     socket_products: dict[tuple[int, int], set[str]],
     source_logical_products: dict[tuple[int, int], set[str]],
+    source_live_trade_products: dict[tuple[int, int], set[str]],
     product_plan: ProductSubscriptionPlan,
     active_websockets: dict[tuple[int, int], Any],
     source_locks: dict[tuple[int, int], Any],
@@ -71,6 +72,7 @@ async def apply_source_subscription_deltas(
                 if not removed:
                     if logical_removed:
                         source_logical_products[source_key].difference_update(logical_removed)
+                        source_live_trade_products[source_key].difference_update(logical_removed)
                         health.record_subscription_removed(shard_id, logical_removed, source_id=source_id)
                     continue
                 messages = tuple(
@@ -83,6 +85,7 @@ async def apply_source_subscription_deltas(
                 socket_products[source_key].difference_update(removed)
                 source_logical_products[source_key].difference_update(logical_removed)
                 if logical_removed:
+                    source_live_trade_products[source_key].difference_update(logical_removed)
                     health.record_subscription_removed(shard_id, logical_removed, source_id=source_id)
 
 
