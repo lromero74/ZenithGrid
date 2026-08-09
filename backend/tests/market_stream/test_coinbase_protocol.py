@@ -153,6 +153,19 @@ def test_exchange_last_match_is_a_snapshot_trade_event():
     assert result.trades[0].snapshot is True
 
 
+def test_exchange_heartbeat_retains_product_latest_trade_id():
+    result = parse_coinbase_message(json.dumps({
+        "type": "heartbeat",
+        "product_id": "BTC-USD",
+        "last_trade_id": 42,
+        "sequence": 99,
+        "time": "2026-08-09T11:23:01.123456Z",
+    }))
+
+    assert result.heartbeat is True
+    assert result.heartbeat_trade_ids == (("BTC-USD", 42),)
+
+
 def test_exchange_subscription_acknowledgement_maps_matches_to_market_trades():
     result = parse_coinbase_message(json.dumps({
         "type": "subscriptions",

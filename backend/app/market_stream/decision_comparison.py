@@ -11,12 +11,12 @@ from decimal import Decimal
 from typing import Any
 
 from app.market_stream.models import is_valid_product_id
-from app.market_stream.shadow_state import ShadowRoute
+from app.market_stream.shadow_state import MAX_INDICATOR_STATE_BYTES, ShadowRoute
 from app.utils.candle_utils import TIMEFRAME_MAP
 
 
 DECISION_COMPARISON_SCHEMA = 1
-MAX_DECISION_STATE_BYTES = 4_096
+MAX_DECISION_STATE_BYTES = MAX_INDICATOR_STATE_BYTES + 1_024
 MAX_DECISION_CONTEXT_BYTES = 65_536
 _MISSING = object()
 _FINGERPRINT_PATTERN = re.compile(r"^[0-9a-f]{64}$")

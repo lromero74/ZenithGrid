@@ -90,12 +90,20 @@ class ProductSubscriptionPlan:
             )
             for channel, product_ids in message.subscriptions
         )
+        heartbeat_trade_ids = tuple(
+            (product_id, trade_id)
+            for transport_product_id, trade_id in message.heartbeat_trade_ids
+            for product_id in self.logical_products_for(
+                (transport_product_id,), allowed_products=allowed,
+            )
+        )
         return replace(
             message,
             trades=expand_events(message.trades),
             tickers=expand_events(message.tickers),
             statuses=expand_statuses(message.statuses),
             subscriptions=subscriptions,
+            heartbeat_trade_ids=heartbeat_trade_ids,
         )
 
 
