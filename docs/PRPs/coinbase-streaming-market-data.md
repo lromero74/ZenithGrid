@@ -3917,3 +3917,13 @@ the supervisor reset parity to the acceptance window start rather than the first
 `v3.39.89` resets parity to `evidence_started_at` when readiness first becomes true, preserving the window
 start only for genuine continuity resets. The prior run is invalid for promotion; deploy this correction and
 collect a new clean cohort before exercising recovery or enabling the paper route.
+
+**Canonical trade-feed correction (2026-08-09):** the aligned `v3.39.89` cohort still produced real
+post-readiness OHLCV divergence with no late source arrivals or source reconnects. An isolated Advanced
+Trade `market_trades` capture reproduced the missing-trade candle values, proving the issue was upstream of
+the builder and parity selector. An isolated Coinbase Exchange `matches` capture reconciled exactly with
+the canonical Coinbase Exchange REST candle, including OHLC, volume, and trade count. `v3.39.90` therefore
+moves both redundant trade sources to the Exchange feed, keeps status reconciliation on one source only,
+and deliberately does not treat the Exchange feed's global filtered sequence number as a per-connection
+gap detector. This transport change invalidates every prior Phase 3 cohort. Deploy it, reset only the
+acceptance/parity keys, and collect the required clean evidence before any recovery exercise or paper canary.
