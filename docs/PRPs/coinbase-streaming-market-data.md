@@ -1844,6 +1844,11 @@ verification succeeds or global REST handback completes successfully. Direct con
 therefore fails closed. This closes the activation mechanism only; the paper canary remains gated on Phase 3
 evidence and has not been enabled.
 
+**Recovery preflight schema alignment (2026-08-09):** `v3.39.79` makes the guarded reconnect-exercise
+preflight consume the acceptance tracker’s authoritative schema version rather than a stale schema-4 literal.
+The fresh USD production cohort emits schema 5, so the required reconnect proof can now proceed once all
+history is ready without weakening any continuity, redundancy, repair, or ownership checks.
+
 **v3.38.3 release verification (2026-07-17):** 25 focused paper-canary tests, 863 broader
 market-stream/deployment tests (2 skipped), and the final-tree repository backend suite (9,134 passed, 60
 skipped) are green. Full Python lint, shell syntax, symbol-registry, JSON, and diff checks pass. The unchanged

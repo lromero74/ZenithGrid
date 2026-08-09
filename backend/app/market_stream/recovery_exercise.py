@@ -9,6 +9,8 @@ import stat
 import string
 from typing import Any
 
+from app.market_stream.acceptance import ACCEPTANCE_SCHEMA_VERSION
+
 
 STREAM_RECOVERY_EXERCISE_CHANNEL = "zenith:market-stream:recovery-exercise"
 STREAM_RECOVERY_EXERCISE_RESULT_PREFIX = "zenith:market-stream:recovery-exercise:result:"
@@ -142,7 +144,7 @@ def recovery_exercise_telemetry_rejection_reason(
     if acceptance.get("restart_recovery_pending") is not False:
         return "restart_recovery_pending"
     if (
-        acceptance.get("version") != 4
+        acceptance.get("version") != ACCEPTANCE_SCHEMA_VERSION
         or acceptance.get("gates", {}).get("history_ready_100") is not True
         or acceptance.get("warming_series_count") != 0
     ):
