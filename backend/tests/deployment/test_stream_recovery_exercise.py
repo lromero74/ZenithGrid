@@ -4,19 +4,23 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[3]
 WRAPPER = ROOT / "deployment" / "exercise-stream-recovery.sh"
 CLI = ROOT / "scripts" / "exercise_stream_recovery.py"
+SHARED_RUNTIME = ROOT / "deployment" / "rollback-stream-execution.sh"
 
 
 def test_recovery_exercise_wrapper_has_production_and_confirmation_fences():
     source = WRAPPER.read_text()
     cli_source = CLI.read_text()
+    shared_runtime_source = SHARED_RUNTIME.read_text()
 
-    assert '"$EUID" -ne 0' in source
-    assert "fedora.local" in source
+    assert 'source "$ROOT_DIR/deployment/rollback-stream-execution.sh"' in source
+    assert "distrobox enter zenith-box" in shared_runtime_source
+    assert 'local_unit="user:zenithgrid-local.service"' in shared_runtime_source
     assert "git describe --tags --exact-match" in source
     assert "tracked_checkout_changes" in source
     assert "select_trading_topology" in source
     assert "--yes" in source
     assert "exercise_stream_recovery.py" in source
+    assert "sudo -n venv/bin/python3" in source
     assert "write_recovery_exercise_authority" in cli_source
 
 

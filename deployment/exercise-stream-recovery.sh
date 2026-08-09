@@ -63,7 +63,7 @@ main() {
     curl --fail --silent --show-error "$health_url" >/dev/null
 
     cd "$ROOT_DIR/backend"
-    venv/bin/python3 ../scripts/exercise_stream_recovery.py \
+    sudo -n venv/bin/python3 ../scripts/exercise_stream_recovery.py \
         --shard "$shard" \
         --timeout-seconds "$timeout_seconds" \
         --yes \
