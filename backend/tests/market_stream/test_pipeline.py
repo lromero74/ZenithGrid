@@ -349,6 +349,34 @@ async def test_disconnect_after_boundary_quarantines_dropped_prior_minute_bucket
 
 
 @pytest.mark.asyncio
+async def test_exact_bucket_quarantine_drops_only_the_snapshot_bucket():
+    pipeline = StreamCandlePipeline(redis=AsyncMock(), checkpoint_store=AsyncMock())
+    await pipeline.process_trades(
+        (_trade("snapshot-minute", 1),),
+        received_at=BASE_TIME + timedelta(seconds=1),
+        product_ids=("BTC-USD",),
+    )
+    await pipeline.process_trades(
+        (_trade("next-minute", 61),),
+        received_at=BASE_TIME + timedelta(seconds=59),
+        product_ids=("BTC-USD",),
+    )
+
+    dropped = await pipeline.quarantine_buckets({("BTC-USD", int(BASE_TIME.timestamp()))})
+    first_closed = await pipeline.process_trades(
+        (), received_at=BASE_TIME + timedelta(seconds=63), product_ids=("BTC-USD",),
+    )
+    second_closed = await pipeline.process_trades(
+        (), received_at=BASE_TIME + timedelta(seconds=123), product_ids=("BTC-USD",),
+    )
+
+    assert dropped == 1
+    assert first_closed == ()
+    assert [candle.start for candle in second_closed] == [int(BASE_TIME.timestamp()) + 60]
+    assert pipeline.store.get_health("BTC-USD", "ONE_MINUTE") is ProductStreamState.GAP
+
+
+@pytest.mark.asyncio
 async def test_exact_boundary_startup_quarantines_until_first_full_minute():
     checkpoints = AsyncMock()
     checkpoints.load_checkpoint.return_value = None

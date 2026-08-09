@@ -5,6 +5,11 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.39.104] - 2026-08-09
+
+### Fixed
+- **Snapshot quarantine now discards the exact partial raw candle already in progress.** A later complete minute for the same market remains live, while the affected minute stays fail-closed until authoritative repair completes.
+
 ## [v3.39.103] - 2026-08-09
 
 ### Fixed
