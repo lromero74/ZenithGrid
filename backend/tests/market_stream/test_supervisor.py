@@ -21,6 +21,7 @@ from app.market_stream.coinbase_protocol import parse_coinbase_message
 from app.market_stream.recovery_exercise import STREAM_RECOVERY_EXERCISE_CHANNEL
 from app.market_stream.rest_budget import StreamRestRequestBudget
 from app.market_stream.repair_coordination import publish_parity_forever, update_repair_backoff
+from app.market_stream.close_finalizer import CANONICAL_CLOSE_PUBLICATION_GRACE_SECONDS
 from app.market_stream.supervisor import COINBASE_MARKET_DATA_URL, CoinbaseStreamSupervisor
 from app.market_stream.subscriptions import BotStreamSubscription, StreamSubscriptionIndex
 
@@ -30,6 +31,20 @@ FIXTURE_DIR = Path(__file__).parent / "fixtures"
 
 def test_supervisor_uses_advanced_trade_market_data_endpoint():
     assert COINBASE_MARKET_DATA_URL == "wss://advanced-trade-ws.coinbase.com"
+
+
+def test_supervisor_waits_for_canonical_rest_publication_grace():
+    parity = CandleParityService()
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True),
+        redis=AsyncMock(),
+        requirement_loader=AsyncMock(),
+        backfill=AsyncMock(),
+        parity_service=parity,
+    )
+
+    assert supervisor.canonical_close_finalizer is not None
+    assert supervisor.canonical_close_finalizer.settle_delay_seconds == CANONICAL_CLOSE_PUBLICATION_GRACE_SECONDS
 
 
 def _closed_candle(start=60, product_id="BTC-USD"):
