@@ -4579,6 +4579,7 @@ async def test_alias_reconciliation_changes_logical_coverage_without_transport_c
     supervisor._shard_products[0].add("BTC-USD")
     supervisor._socket_products[(0, 0)].add("BTC-USD")
     supervisor._source_logical_products[(0, 0)].add("BTC-USD")
+    supervisor._source_live_trade_products[(0, 0)].add("BTC-USD")
     supervisor._active_websockets[(0, 0)] = websocket
     supervisor.health.register_products(("BTC-USD",))
     supervisor.health.record_connected(0, 1)
@@ -4603,6 +4604,7 @@ async def test_alias_reconciliation_changes_logical_coverage_without_transport_c
 
     assert supervisor._socket_products[(0, 0)] == {"BTC-USD"}
     assert supervisor._source_logical_products[(0, 0)] == {"BTC-USDC"}
+    assert supervisor._source_live_trade_products[(0, 0)] == set()
     assert supervisor.health.requested_products(0) == ("BTC-USDC",)
     websocket.send.assert_not_awaited()
 
@@ -5063,7 +5065,38 @@ async def test_uncovered_exchange_snapshot_quarantines_its_own_partial_minute_on
 
 
 @pytest.mark.asyncio
-async def test_exchange_snapshot_does_not_quarantine_when_confirmed_alternate_source_covers_product():
+async def test_exchange_snapshot_does_not_quarantine_when_live_alternate_source_covers_product():
+    pipeline = AsyncMock()
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True),
+        redis=AsyncMock(),
+        candle_pipeline=pipeline,
+    )
+    supervisor._active_websockets[(0, 1)] = MagicMock()
+    supervisor._source_logical_products[(0, 1)] = {"BTC-USD"}
+    supervisor._source_live_trade_products[(0, 1)].add("BTC-USD")
+    message = parse_coinbase_message(json.dumps({
+        "type": "last_match",
+        "trade_id": 42,
+        "product_id": "BTC-USD",
+        "price": "100",
+        "size": "1",
+        "side": "buy",
+        "time": "2026-08-09T14:01:30Z",
+        "sequence": 1,
+    }))
+
+    await supervisor.quarantine_uncovered_snapshot_buckets(
+        message,
+        source_key=(0, 0),
+        observed_at=datetime(2026, 8, 9, 14, 2, tzinfo=timezone.utc),
+    )
+
+    pipeline.quarantine_buckets.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_exchange_snapshot_quarantines_when_alternate_has_only_subscription_confirmation():
     pipeline = AsyncMock()
     supervisor = CoinbaseStreamSupervisor(
         StreamMarketDataConfig(enabled=True),
@@ -5090,8 +5123,9 @@ async def test_exchange_snapshot_does_not_quarantine_when_confirmed_alternate_so
         observed_at=datetime(2026, 8, 9, 14, 2, tzinfo=timezone.utc),
     )
 
-    supervisor.health.confirmed_products.assert_called_once_with(0, source_id=1)
-    pipeline.quarantine_buckets.assert_not_awaited()
+    pipeline.quarantine_buckets.assert_awaited_once_with(
+        {("BTC-USD", int(datetime(2026, 8, 9, 14, 1, tzinfo=timezone.utc).timestamp()))},
+    )
 
 
 @pytest.mark.asyncio

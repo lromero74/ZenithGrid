@@ -158,6 +158,10 @@ class CoinbaseStreamSupervisor(ProductUniverseCoordinatorMixin):
             source_key: set()
             for source_key in self._socket_products
         }
+        self._source_live_trade_products = {
+            source_key: set()
+            for source_key in self._socket_products
+        }
         self._source_last_trade_ids = {
             source_key: {}
             for source_key in self._socket_products
@@ -272,10 +276,19 @@ class CoinbaseStreamSupervisor(ProductUniverseCoordinatorMixin):
             is_active_alternate = candidate_key != source_key and candidate_key in self._active_websockets
             if not is_active_alternate or product_id not in products:
                 continue
-            confirmed = self.health.confirmed_products(candidate_key[0], source_id=candidate_key[1])
-            if product_id in confirmed:
+            if product_id in self._source_live_trade_products[candidate_key]:
                 return True
         return False
+
+    def record_live_trade_observations(
+        self,
+        message: ParsedProtocolMessage,
+        source_key: tuple[int, int],
+    ) -> None:
+        """Record products proven by a source's non-snapshot trade delivery."""
+        self._source_live_trade_products[source_key].update(
+            trade.product_id for trade in message.trades if not trade.snapshot
+        )
 
     async def recover_source_trade_gaps(
         self,
@@ -1170,6 +1183,7 @@ class CoinbaseStreamSupervisor(ProductUniverseCoordinatorMixin):
             source_count=self.config.market_trade_sources,
             socket_products=self._socket_products,
             source_logical_products=self._source_logical_products,
+            source_live_trade_products=self._source_live_trade_products,
             product_plan=self._product_plan,
             active_websockets=self._active_websockets,
             source_locks=self._source_locks,
@@ -1248,6 +1262,7 @@ class CoinbaseStreamSupervisor(ProductUniverseCoordinatorMixin):
                             source_key=source_key,
                             observed_at=received_at,
                         )
+                        self.record_live_trade_observations(message, source_key)
                         sequence_gaps = self.health.record_message(
                             message,
                             received_at=received_at,
@@ -1321,6 +1336,7 @@ class CoinbaseStreamSupervisor(ProductUniverseCoordinatorMixin):
                     self._active_websockets.pop(source_key, None)
                     self._socket_products[source_key].clear()
                     self._source_logical_products[source_key].clear()
+                    self._source_live_trade_products[source_key].clear()
                     self._source_last_trade_ids[source_key].clear()
                     self._source_trade_gap_targets[source_key].clear()
                     self._snapshot_quarantine_buckets = {
