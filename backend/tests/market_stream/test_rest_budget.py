@@ -33,7 +33,7 @@ async def test_shared_budget_spaces_background_requests_and_caps_combined_minute
         ("parity", 61.0),
     ]
     assert budget.snapshot()["total_requests"] == 4
-    assert budget.snapshot()["requests_by_owner"] == {"parity": 2, "repair": 2}
+    assert budget.snapshot()["requests_by_owner"] == {"parity": 2, "repair": 2, "replay": 0}
 
 
 @pytest.mark.asyncio
@@ -57,7 +57,7 @@ def test_default_stream_budget_leaves_headroom_below_prior_production_cap():
     budget = StreamRestRequestBudget()
 
     assert budget.max_requests_per_minute == 15
-    assert budget.snapshot()["owner_limits"] == {"repair": 8, "parity": 7}
+    assert budget.snapshot()["owner_limits"] == {"repair": 8, "parity": 7, "replay": 0}
 
 
 @pytest.mark.asyncio
@@ -116,11 +116,11 @@ def test_budget_rebalances_owner_limits_without_changing_global_cap():
     budget = StreamRestRequestBudget(max_requests_per_minute=20)
 
     budget.set_owner_limits(repair=20, parity=0)
-    assert budget.snapshot()["owner_limits"] == {"repair": 20, "parity": 0}
+    assert budget.snapshot()["owner_limits"] == {"repair": 20, "parity": 0, "replay": 0}
     assert budget.snapshot()["max_requests_per_minute"] == 20
 
     budget.set_owner_limits(repair=0, parity=20)
-    assert budget.snapshot()["owner_limits"] == {"repair": 0, "parity": 20}
+    assert budget.snapshot()["owner_limits"] == {"repair": 0, "parity": 20, "replay": 0}
 
     with pytest.raises(ValueError, match="owner limits"):
         budget.set_owner_limits(repair=20, parity=1)
@@ -236,3 +236,28 @@ async def test_queued_repair_overflow_releases_lock_for_reserved_parity_capacity
     assert not overflow.done()
     release_repair.set()
     await overflow
+
+
+@pytest.mark.asyncio
+async def test_replay_reservations_use_the_same_global_stream_budget():
+    now = 0.0
+
+    async def advance(delay):
+        nonlocal now
+        now += delay
+
+    budget = StreamRestRequestBudget(
+        max_requests_per_minute=3,
+        repair_requests_per_minute=1,
+        parity_requests_per_minute=1,
+        replay_requests_per_minute=1,
+        min_interval_seconds=1,
+        clock=lambda: now,
+        sleep=advance,
+    )
+
+    for owner in ("repair", "parity", "replay"):
+        await budget.reserve_request(owner)
+
+    assert budget.snapshot()["window_requests"] == 3
+    assert budget.snapshot()["requests_by_owner"] == {"repair": 1, "parity": 1, "replay": 1}
