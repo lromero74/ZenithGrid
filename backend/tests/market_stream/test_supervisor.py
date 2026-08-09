@@ -5070,3 +5070,19 @@ async def test_stop_bounds_unavailable_checkpoint_health_publication(monkeypatch
     await asyncio.wait_for(supervisor.stop(), timeout=0.1)
 
     assert redis.set.await_count == 2
+
+
+def test_supervisor_does_not_advance_trade_watermark_past_unreplayed_heartbeat_gap():
+    supervisor = CoinbaseStreamSupervisor(StreamMarketDataConfig(enabled=True), redis=AsyncMock())
+    match = parse_coinbase_message(json.dumps({
+        "type": "match", "trade_id": 100, "product_id": "BTC-USD", "price": "100",
+        "size": "1", "side": "buy", "time": "2026-08-09T14:00:00Z", "sequence": 1,
+    }))
+    heartbeat = parse_coinbase_message(json.dumps({
+        "type": "heartbeat", "product_id": "BTC-USD", "last_trade_id": 102,
+        "time": "2026-08-09T14:00:01Z", "sequence": 2,
+    }))
+
+    supervisor.update_source_trade_observations(match, (0, 0))
+    assert supervisor.update_source_trade_observations(heartbeat, (0, 0)) == ("BTC-USD",)
+    assert supervisor._source_last_trade_ids[(0, 0)]["BTC-USD"] == 100

@@ -5,6 +5,11 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.39.95] - 2026-08-09
+
+### Fixed
+- **Heartbeat-detected stream gaps now stay fail-closed until their missing trades are recovered.** A newer heartbeat can no longer silently advance a source watermark past trades that the stream did not observe.
+
 ## [v3.39.94] - 2026-08-09
 
 ### Fixed
