@@ -314,6 +314,23 @@ def test_reconnect_recovery_evidence_is_counted():
     assert tracker.snapshot(now=BASE_TIME)["reconnect_recovery_count"] == 1
 
 
+def test_evidence_start_is_recorded_once_after_initial_warming_completes():
+    key = ("BTC-USD", "ONE_MINUTE")
+    tracker = StreamAcceptanceTracker()
+    tracker.configure_series({key: 1}, started_at=BASE_TIME)
+
+    tracker.observe(degraded_series=set(), warming_series={key}, now=BASE_TIME)
+
+    assert tracker.evidence_started_at is None
+
+    ready_at = BASE_TIME + timedelta(seconds=30)
+    tracker.observe(degraded_series=set(), warming_series=set(), now=ready_at)
+    tracker.observe(degraded_series=set(), warming_series={key}, now=ready_at + timedelta(seconds=10))
+    tracker.observe(degraded_series=set(), warming_series=set(), now=ready_at + timedelta(seconds=20))
+
+    assert tracker.evidence_started_at == ready_at
+
+
 def test_reconnect_quarantine_excludes_incomplete_and_replayed_trade_buckets_from_evidence():
     tracker = StreamAcceptanceTracker(
         allowed_lateness_seconds=0,
@@ -415,6 +432,7 @@ async def test_snapshot_restore_preserves_short_continuity_and_counters():
     assert snapshot["evidence_accrued_seconds"] == original_snapshot["evidence_accrued_seconds"]
     assert snapshot["evidence_accruing"] is False
     assert snapshot["window_started_at"] == original_snapshot["window_started_at"]
+    assert restored.evidence_started_at == original.evidence_started_at
     assert snapshot["restart_recovery_count"] == 0
     assert snapshot["restart_recovery_pending"] is True
 

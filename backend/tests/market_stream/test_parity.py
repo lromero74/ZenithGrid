@@ -1,3 +1,4 @@
+import asyncio
 import json
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
@@ -77,6 +78,31 @@ def test_parity_configures_reference_backfill_product_transports():
     service.configure_product_transports(mapping)
 
     backfill.configure_product_transports.assert_called_once_with(mapping)
+
+
+@pytest.mark.asyncio
+async def test_evidence_reset_discards_a_parity_result_already_in_flight():
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def load_reference(candle):
+        started.set()
+        await release.wait()
+        return candle
+
+    service = CandleParityService(reference_loader=load_reference)
+    service.retain_series({("BTC-USD", "ONE_MINUTE")}, evidence_started_at=BASE_TIME)
+    service.enqueue_candles((_candle(60),))
+    run = asyncio.create_task(service.run_ready(now=datetime.fromtimestamp(125, tz=timezone.utc)))
+
+    await started.wait()
+    service.reset_evidence(BASE_TIME)
+    release.set()
+    await run
+
+    snapshot = service.snapshot(now=BASE_TIME)
+    assert snapshot["totals"] == {"match": 0, "publication_lag": 0, "missing": 0, "diverged": 0, "error": 0}
+    assert snapshot["last_comparison_at"] is None
 
 
 @pytest.mark.asyncio

@@ -1019,6 +1019,7 @@ class CoinbaseStreamSupervisor(ProductUniverseCoordinatorMixin):
                 try:
                     if self.requirement_loader is None or self._requirements:
                         generation_before = self.acceptance_tracker.window_started_at
+                        evidence_before = self.acceptance_tracker.evidence_started_at
                         degraded, warming, restart_recovery = await self.candle_pipeline.get_acceptance_state()
                         self.acceptance_tracker.observe(
                             degraded_series=degraded,
@@ -1029,8 +1030,12 @@ class CoinbaseStreamSupervisor(ProductUniverseCoordinatorMixin):
                         # Only a genuine discontinuity (e.g. continuity gap) changes the
                         # window generation now; ordinary warming/restart pauses must not.
                         genuinely_reset = self.acceptance_tracker.window_started_at != generation_before
-                        if genuinely_reset and self.parity_service is not None:
-                            self.parity_service.reset_evidence(checked_at)
+                        initial_evidence_ready = (
+                            evidence_before is None
+                            and self.acceptance_tracker.evidence_started_at is not None
+                        )
+                        if (genuinely_reset or initial_evidence_ready) and self.parity_service is not None:
+                            self.parity_service.reset_evidence(self.acceptance_tracker.window_started_at)
                         if genuinely_reset:
                             self._pending_reconnect_recoveries.clear()
                             self._live_shard_generations.clear()
@@ -1048,7 +1053,12 @@ class CoinbaseStreamSupervisor(ProductUniverseCoordinatorMixin):
             try:
                 if self.shadow_evaluation_coordinator is not None:
                     try:
-                        evidence_started_at = getattr(self.acceptance_tracker, "window_started_at", None)
+                        evidence_started_at = (
+                            self.acceptance_tracker.window_started_at
+                            if self.acceptance_tracker is not None
+                            and self.acceptance_tracker.evidence_started_at is not None
+                            else None
+                        )
                         telemetry = await self.wait_for(
                             self.shadow_evaluation_coordinator.telemetry(evidence_started_at),
                             timeout=SHADOW_TELEMETRY_TIMEOUT_SECONDS,

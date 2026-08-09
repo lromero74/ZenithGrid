@@ -1584,6 +1584,7 @@
         "begin_reconnect_recovery",
         "clear_series",
         "configure_series",
+        "evidence_started_at",
         "observe",
         "publish",
         "record_candles",

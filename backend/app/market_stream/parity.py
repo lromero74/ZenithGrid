@@ -42,6 +42,7 @@ class ParityResult:
 class _ParityCandidate:
     candle: ClosedCandle
     ready_at: float
+    evidence_epoch: int
 
 
 def compare_candles(
@@ -171,6 +172,7 @@ class CandleParityService:
         self._totals: dict[ParityStatus, int] = defaultdict(int)
         self._last_comparison_at: datetime | None = None
         self._evidence_started_at: datetime | None = None
+        self._evidence_epoch = 0
 
     @property
     def pending_count(self) -> int:
@@ -192,14 +194,14 @@ class CandleParityService:
             if existing is not None:
                 if candle.start > existing.candle.start:
                     ready_at = candle.start + TIMEFRAME_MAP[candle.timeframe] + self.initial_sample_delay_seconds
-                    self._pending_by_series[series_key] = _ParityCandidate(candle, ready_at)
+                    self._pending_by_series[series_key] = _ParityCandidate(candle, ready_at, self._evidence_epoch)
                 continue
             if len(self._pending_by_series) >= self.max_pending:
                 dropped_key = self._pending_order.popleft()
                 self._pending_by_series.pop(dropped_key, None)
             self._pending_order.append(series_key)
             ready_at = candle.start + TIMEFRAME_MAP[candle.timeframe] + self.initial_sample_delay_seconds
-            self._pending_by_series[series_key] = _ParityCandidate(candle, ready_at)
+            self._pending_by_series[series_key] = _ParityCandidate(candle, ready_at, self._evidence_epoch)
             added += 1
         return added
 
@@ -251,6 +253,8 @@ class CandleParityService:
             self._window_requests += len(selected)
         results = []
         for candidate in selected:
+            if candidate.evidence_epoch != self._evidence_epoch:
+                continue
             stream = candidate.candle
             key = (stream.product_id, stream.timeframe)
             if key in deferred:
@@ -273,6 +277,8 @@ class CandleParityService:
                         else await self.reference_loader(stream)
                     )
                 except Exception as exc:
+                    if candidate.evidence_epoch != self._evidence_epoch:
+                        continue
                     result = ParityResult(
                         stream.product_id,
                         stream.timeframe,
@@ -283,6 +289,8 @@ class CandleParityService:
                     self._requeue(stream, checked_at.timestamp() + 60)
                     self._record_result(result)
                     results.append(result)
+                    continue
+                if candidate.evidence_epoch != self._evidence_epoch:
                     continue
                 if reference is None:
                     deadline = stream.start + TIMEFRAME_MAP[stream.timeframe] + self.publication_lag_seconds
@@ -382,6 +390,7 @@ class CandleParityService:
         if started_at is not None and (started_at.tzinfo is None or started_at.utcoffset() is None):
             raise ValueError("parity evidence start time must be timezone-aware")
         self._evidence_started_at = started_at or datetime.now(timezone.utc)
+        self._evidence_epoch += 1
         self._pending_order.clear()
         self._pending_by_series.clear()
         self._recent_completed.clear()
@@ -668,12 +677,12 @@ class CandleParityService:
         existing = self._pending_by_series.get(series_key)
         if existing is not None:
             if candle.start > existing.candle.start:
-                self._pending_by_series[series_key] = _ParityCandidate(candle, ready_at)
+                self._pending_by_series[series_key] = _ParityCandidate(candle, ready_at, self._evidence_epoch)
             return
         if len(self._pending_by_series) >= self.max_pending:
             return
         self._pending_order.append(series_key)
-        self._pending_by_series[series_key] = _ParityCandidate(candle, ready_at)
+        self._pending_by_series[series_key] = _ParityCandidate(candle, ready_at, self._evidence_epoch)
 
     def _mark_completed(self, candle: ClosedCandle) -> None:
         key = self._candle_key(candle)
