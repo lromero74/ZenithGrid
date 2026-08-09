@@ -9,7 +9,7 @@ from typing import Any, Awaitable, Callable
 from app.market_stream.coinbase_protocol import ParsedProtocolMessage
 
 
-SUBSCRIPTION_CHANNELS = ("market_trades", "status")
+SUBSCRIPTION_CHANNELS = ("market_trades", "status", "heartbeats")
 
 
 @dataclass(frozen=True)
@@ -217,6 +217,7 @@ def build_subscription_messages(
     chunk_size: int,
     *,
     channels: tuple[str, ...] = SUBSCRIPTION_CHANNELS,
+    include_heartbeats: bool = True,
 ) -> tuple[dict[str, Any], ...]:
     if chunk_size <= 0:
         raise ValueError("chunk_size must be positive")
@@ -240,6 +241,8 @@ def build_subscription_messages(
                 "channel": "status",
                 "product_ids": product_chunk,
             })
+        if start == 0 and include_heartbeats and "heartbeats" in channels:
+            messages.append({"type": "subscribe", "channel": "heartbeats"})
     return tuple(messages)
 
 
