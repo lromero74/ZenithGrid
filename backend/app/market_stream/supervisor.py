@@ -1076,8 +1076,10 @@ class CoinbaseStreamSupervisor(ProductUniverseCoordinatorMixin):
                             evidence_before is None
                             and self.acceptance_tracker.evidence_started_at is not None
                         )
-                        if (genuinely_reset or initial_evidence_ready) and self.parity_service is not None:
+                        if genuinely_reset and self.parity_service is not None:
                             self.parity_service.reset_evidence(self.acceptance_tracker.window_started_at)
+                        elif initial_evidence_ready and self.parity_service is not None:
+                            self.parity_service.reset_evidence(self.acceptance_tracker.evidence_started_at)
                         if genuinely_reset:
                             self._pending_reconnect_recoveries.clear()
                             self._live_shard_generations.clear()
