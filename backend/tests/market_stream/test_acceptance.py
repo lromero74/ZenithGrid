@@ -163,6 +163,29 @@ def test_quiet_product_interval_is_not_counted_as_a_missing_candle():
     assert snapshot["availability_pct"] == 100.0
 
 
+def test_zero_close_grace_waits_for_the_close_sla_before_counting_a_missing_candle():
+    tracker = StreamAcceptanceTracker(allowed_lateness_seconds=0, close_sla_seconds=2)
+    tracker.configure_series({("BTC-USD", "ONE_MINUTE"): 1}, started_at=BASE_TIME)
+    tracker.record_trades((_trade("BTC-USD", BASE_START),))
+
+    tracker.observe(degraded_series=set(), now=BASE_TIME + timedelta(seconds=61))
+    early_snapshot = tracker.snapshot(now=BASE_TIME + timedelta(seconds=61))
+    assert early_snapshot["expected_closes"] == 0
+    assert early_snapshot["missing_closes"] == 0
+
+    tracker.record_candles(
+        (_candle("BTC-USD", BASE_START),),
+        published_at=BASE_TIME + timedelta(seconds=61.5),
+    )
+    tracker.observe(degraded_series=set(), now=BASE_TIME + timedelta(seconds=62))
+    snapshot = tracker.snapshot(now=BASE_TIME + timedelta(seconds=62))
+
+    assert snapshot["expected_closes"] == 1
+    assert snapshot["emitted_closes"] == 1
+    assert snapshot["missing_closes"] == 0
+    assert snapshot["on_time_closes"] == 1
+
+
 def test_product_sample_coverage_requires_breadth_not_only_aggregate_volume():
     tracker = StreamAcceptanceTracker(allowed_lateness_seconds=2)
     tracker.configure_series(REQUIREMENTS, started_at=BASE_TIME)
