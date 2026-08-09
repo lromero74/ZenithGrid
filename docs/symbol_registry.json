@@ -2483,14 +2483,17 @@
         "_reject_recovery_exercise",
         "_repair_candles",
         "_run",
+        "_run_close_sweep",
         "_run_guarded",
         "_run_parity",
         "_run_shard",
         "_run_subscription_invalidation_listener",
         "_stop_execution_components",
         "_subscribe_missing_products",
+        "handle_published_candles",
         "reconcile_subscriptions",
         "request_subscription_reconciliation",
+        "run_close_sweep",
         "start",
         "stop"
       ]
