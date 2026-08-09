@@ -118,8 +118,27 @@ async def test_late_repair_invalidation_discards_pending_candidate_before_refere
 
 
 @pytest.mark.asyncio
+async def test_late_repair_invalidation_reports_an_already_compared_candidate():
+    service = CandleParityService(reference_loader=AsyncMock(side_effect=lambda candle: candle))
+    service.enqueue_candles((_candle(60),))
+
+    results = await service.run_ready(now=datetime.fromtimestamp(125, tz=timezone.utc))
+
+    assert results[0].status is ParityStatus.MATCH
+    assert service.invalidate_candles(("BTC-USD", "ONE_MINUTE", 60) for _ in range(1)) == 1
+
+
+@pytest.mark.asyncio
 async def test_default_reference_loader_fetches_the_exact_closed_rest_bucket():
     fetch = AsyncMock(return_value=[
+        {
+            "start": "0",
+            "open": "99",
+            "high": "99",
+            "low": "99",
+            "close": "99",
+            "volume": "1",
+        },
         {
             "start": "60",
             "open": "100",
@@ -152,19 +171,29 @@ async def test_default_reference_loader_fetches_the_exact_closed_rest_bucket():
     results = await service.run_ready(now=datetime.fromtimestamp(125, tz=timezone.utc))
 
     assert results[0].status is ParityStatus.MATCH
-    fetch.assert_awaited_once_with("BTC-USD", 60, 120, "ONE_MINUTE")
+    fetch.assert_awaited_once_with("BTC-USD", 0, 120, "ONE_MINUTE")
 
 
 @pytest.mark.asyncio
 async def test_default_reference_loader_shares_one_physical_page_across_logical_aliases():
-    fetch = AsyncMock(return_value=[{
-        "start": "60",
-        "open": "100",
-        "high": "100",
-        "low": "100",
-        "close": "100",
-        "volume": "10",
-    }])
+    fetch = AsyncMock(return_value=[
+        {
+            "start": "0",
+            "open": "99",
+            "high": "99",
+            "low": "99",
+            "close": "99",
+            "volume": "1",
+        },
+        {
+            "start": "60",
+            "open": "100",
+            "high": "100",
+            "low": "100",
+            "close": "100",
+            "volume": "10",
+        },
+    ])
     backfill = BoundedCandleBackfill(
         fetch_candles=fetch,
         max_concurrency=1,
@@ -188,21 +217,31 @@ async def test_default_reference_loader_shares_one_physical_page_across_logical_
         ("BTC-USD", ParityStatus.MATCH),
         ("BTC-USDC", ParityStatus.MATCH),
     }
-    fetch.assert_awaited_once_with("BTC-USD", 60, 120, "ONE_MINUTE")
+    fetch.assert_awaited_once_with("BTC-USD", 0, 120, "ONE_MINUTE")
     assert service.pending_count == 0
     assert service.snapshot()["requests_this_minute"] == 1
 
 
 @pytest.mark.asyncio
 async def test_default_reference_loader_requeues_distinct_physical_page_deferred_by_batch_budget():
-    fetch = AsyncMock(return_value=[{
-        "start": "60",
-        "open": "100",
-        "high": "100",
-        "low": "100",
-        "close": "100",
-        "volume": "10",
-    }])
+    fetch = AsyncMock(return_value=[
+        {
+            "start": "0",
+            "open": "99",
+            "high": "99",
+            "low": "99",
+            "close": "99",
+            "volume": "1",
+        },
+        {
+            "start": "60",
+            "open": "100",
+            "high": "100",
+            "low": "100",
+            "close": "100",
+            "volume": "10",
+        },
+    ])
     service = CandleParityService(
         reference_backfill=BoundedCandleBackfill(
             fetch_candles=fetch,
@@ -233,14 +272,24 @@ async def test_default_reference_loader_requeues_distinct_physical_page_deferred
 
 @pytest.mark.asyncio
 async def test_default_reference_loader_uses_alias_savings_for_unrelated_page_in_same_minute():
-    fetch = AsyncMock(return_value=[{
-        "start": "60",
-        "open": "100",
-        "high": "100",
-        "low": "100",
-        "close": "100",
-        "volume": "10",
-    }])
+    fetch = AsyncMock(return_value=[
+        {
+            "start": "0",
+            "open": "99",
+            "high": "99",
+            "low": "99",
+            "close": "99",
+            "volume": "1",
+        },
+        {
+            "start": "60",
+            "open": "100",
+            "high": "100",
+            "low": "100",
+            "close": "100",
+            "volume": "10",
+        },
+    ])
     backfill = BoundedCandleBackfill(
         fetch_candles=fetch,
         max_concurrency=1,

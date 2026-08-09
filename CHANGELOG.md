@@ -5,6 +5,12 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.39.88] - 2026-08-09
+
+### Fixed
+- **Streaming parity now selects the exact REST candle from a preceding two-bucket reference window.** Sparse Coinbase responses can no longer compare a stream candle with an adjacent REST bucket.
+- **A late-trade repair now restarts the shared acceptance and parity evidence cohort.** A repaired candle cannot leave a completed provisional comparison in the paper-canary gate.
+
 ## [v3.39.87] - 2026-08-09
 
 ### Fixed
