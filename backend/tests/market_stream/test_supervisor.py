@@ -694,7 +694,7 @@ async def test_supervisor_close_sweep_publishes_due_candle_without_websocket_mes
 
 
 @pytest.mark.asyncio
-async def test_supervisor_dispatches_stream_close_without_waiting_for_rest_finalization():
+async def test_supervisor_records_stream_close_latency_before_canonical_finalization():
     published_at = datetime(2026, 8, 9, 13, 20, tzinfo=timezone.utc)
     raw = _closed_candle()
     pipeline = AsyncMock()
@@ -714,7 +714,62 @@ async def test_supervisor_dispatches_stream_close_without_waiting_for_rest_final
 
     await supervisor.handle_published_candles((raw,), published_at=published_at)
 
-    parity.enqueue_candles.assert_called_once_with((raw,))
+    assert supervisor.canonical_close_finalizer.pending_series == {("BTC-USD", "ONE_MINUTE")}
+    parity.enqueue_candles.assert_not_called()
+    parity.record_canonical_pairs.assert_not_called()
+    acceptance.record_candles.assert_called_once_with((raw,), published_at=published_at)
+
+
+@pytest.mark.asyncio
+async def test_supervisor_dispatches_only_canonical_close_after_recording_raw_latency_once():
+    published_at = datetime(2026, 8, 9, 13, 20, tzinfo=timezone.utc)
+    raw = _closed_candle()
+    canonical = raw.__class__(
+        product_id=raw.product_id,
+        timeframe=raw.timeframe,
+        start=raw.start,
+        open=raw.open,
+        high=Decimal("101"),
+        low=raw.low,
+        close=Decimal("101"),
+        volume=raw.volume,
+        trade_count=raw.trade_count,
+    )
+    reference_backfill = MagicMock()
+    reference_backfill.backfill_requirements = AsyncMock(return_value=RequirementBackfillResult(
+        completed={("BTC-USD", "ONE_MINUTE"): (canonical,)},
+        deferred=(),
+        errors={},
+        request_count=1,
+    ))
+    pipeline = AsyncMock()
+    pipeline.drain_parity_invalidations.return_value = ()
+    parity = MagicMock()
+    parity.canonical_reference_backfill = reference_backfill
+    parity.max_requests_per_minute = 1
+    acceptance = MagicMock()
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True),
+        redis=AsyncMock(),
+        candle_pipeline=pipeline,
+        requirement_loader=MagicMock(),
+        backfill=AsyncMock(),
+        parity_service=parity,
+        acceptance_tracker=acceptance,
+    )
+    supervisor._requirements = {("BTC-USD", "ONE_MINUTE"): 2}
+    supervisor.canonical_close_finalizer.settle_delay_seconds = 0
+
+    await supervisor.handle_published_candles((raw,), published_at=published_at)
+    await supervisor.finalize_canonical_closes(now=published_at)
+
+    parity.enqueue_candles.assert_not_called()
+    parity.record_canonical_pairs.assert_called_once_with(((raw, canonical),), compared_at=published_at)
+    pipeline.apply_backfill.assert_awaited_once_with(
+        {("BTC-USD", "ONE_MINUTE"): (canonical,)},
+        recorded_at=published_at,
+        repair_fences={},
+    )
     acceptance.record_candles.assert_called_once_with((raw,), published_at=published_at)
 
 
@@ -835,8 +890,8 @@ async def test_supervisor_enqueues_every_published_candle_for_shared_parity_serv
 
     parity.enqueue_candles.assert_called_once_with(published)
     parity.invalidate_candles.assert_called_once_with(invalidations)
-    assert parity.mock_calls.index(call.enqueue_candles(published)) < parity.mock_calls.index(
-        call.invalidate_candles(invalidations)
+    assert parity.mock_calls.index(call.invalidate_candles(invalidations)) < parity.mock_calls.index(
+        call.enqueue_candles(published)
     )
     acceptance.record_trades.assert_called_once()
     acceptance.record_candles.assert_called_once()
