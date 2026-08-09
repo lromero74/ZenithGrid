@@ -116,6 +116,34 @@ def _subscription_index(*product_ids):
     return StreamSubscriptionIndex((subscription,))
 
 
+def test_supervisor_limits_phase_three_telemetry_to_exact_acceptance_routes():
+    selected = BotStreamSubscription(
+        bot_id=1,
+        category_user_id=100,
+        account_id=10,
+        strategy_type="indicator_based",
+        requirements=(("BTC-USD", "ONE_MINUTE", 100),),
+        open_position_product_ids=(),
+    )
+    other = BotStreamSubscription(
+        bot_id=2,
+        category_user_id=101,
+        account_id=11,
+        strategy_type="indicator_based",
+        requirements=(("ETH-USD", "ONE_MINUTE", 100),),
+        open_position_product_ids=(),
+    )
+    index = StreamSubscriptionIndex((selected, other))
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True, acceptance_routes=((10, 1, 100),)),
+        redis=AsyncMock(),
+    )
+
+    assert supervisor._acceptance_requirements_for(index, index.requirements) == {
+        ("BTC-USD", "ONE_MINUTE"): 100,
+    }
+
+
 def test_rest_budget_rebalances_for_warming_repairs_and_ready_parity():
     budget = MagicMock(spec=StreamRestRequestBudget)
     budget.max_requests_per_minute = 20

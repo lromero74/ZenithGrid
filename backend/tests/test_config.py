@@ -70,6 +70,29 @@ class TestStreamMarketDataSettings:
         assert settings.stream_connection_shards == 12
         assert settings.get_stream_canary_routes() == []
         assert settings.get_stream_canary_bot_ids() == []
+        assert settings.get_stream_acceptance_routes() == []
+
+    def test_acceptance_routes_parse_exact_account_bot_and_category_user_scope(self):
+        settings = Settings(
+            stream_market_data_enabled=True,
+            stream_shadow_evaluation_enabled=True,
+            stream_acceptance_routes="10:41:7, 11:42:8",
+        )
+
+        assert settings.get_stream_acceptance_routes() == [(10, 41, 7), (11, 42, 8)]
+
+    @pytest.mark.parametrize("value", ["10:41", "10:41:7:9", "0:41:7", "10:-1:7", "10:41:nope"])
+    def test_acceptance_routes_reject_malformed_or_nonpositive_scope(self, value):
+        with pytest.raises((ValidationError, ValueError), match="acceptance|positive|invalid literal"):
+            Settings(
+                stream_market_data_enabled=True,
+                stream_shadow_evaluation_enabled=True,
+                stream_acceptance_routes=value,
+            )
+
+    def test_acceptance_routes_require_shadow_only_streaming(self):
+        with pytest.raises(ValidationError, match="acceptance routes"):
+            Settings(stream_acceptance_routes="10:41:7")
 
     def test_canary_routes_parse_exact_account_bot_and_category_user_scope(self):
         settings = Settings(stream_canary_routes="10:41:7, 11:42:8")

@@ -166,3 +166,34 @@ class StreamSubscriptionIndex:
                     lookback,
                 )
         return requirements
+
+    def requirements_for_routes(
+        self,
+        routes: Iterable[tuple[int, int, int]],
+    ) -> dict[tuple[str, str], int]:
+        """Return merged public candle requirements for exact account-scoped routes."""
+        return self.for_routes(routes).requirements
+
+    def for_routes(
+        self,
+        routes: Iterable[tuple[int, int, int]],
+    ) -> "StreamSubscriptionIndex":
+        """Return the exact account-scoped subset required for one shadow cohort."""
+        selected = []
+        seen_routes = set()
+        for account_id, bot_id, category_user_id in routes:
+            route = (account_id, bot_id, category_user_id)
+            if route in seen_routes:
+                raise ValueError("stream acceptance routes cannot contain duplicates")
+            seen_routes.add(route)
+            subscription = self._by_bot.get(bot_id)
+            if subscription is None or (
+                subscription.account_id,
+                subscription.bot_id,
+                subscription.category_user_id,
+            ) != route:
+                raise ValueError("stream acceptance route is not in the subscription index")
+            selected.append(subscription)
+        if not selected:
+            raise ValueError("stream acceptance routes cannot be empty")
+        return StreamSubscriptionIndex(selected)

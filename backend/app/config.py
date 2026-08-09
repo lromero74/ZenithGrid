@@ -94,15 +94,24 @@ class Settings(BaseSettings):
     # Stopped-bot public subscription validation only; executable ownership uses exact routes.
     stream_canary_bot_ids: str = ""
     stream_canary_routes: str = ""
+    # Exact shadow-only routes whose stream evidence may admit the first paper canary.
+    stream_acceptance_routes: str = ""
 
     @model_validator(mode="after")
     def validate_stream_execution_gate(self) -> "Settings":
         self.get_stream_canary_bot_ids()
         canary_routes = self.get_stream_canary_routes()
+        acceptance_routes = self.get_stream_acceptance_routes()
         if self.stream_shadow_evaluation_enabled and (
             not self.stream_market_data_enabled or not self.stream_shadow_mode
         ):
             raise ValueError("stream shadow evaluation requires shadow market data ingestion")
+        if acceptance_routes and (
+            not self.stream_market_data_enabled
+            or not self.stream_shadow_mode
+            or self.stream_execution_enabled
+        ):
+            raise ValueError("stream acceptance routes require shadow-only stream ingestion")
         if self.stream_execution_enabled and (
             not self.stream_market_data_enabled or self.stream_shadow_mode or not canary_routes
         ):
@@ -123,6 +132,23 @@ class Settings(BaseSettings):
             route = tuple(int(part.strip()) for part in parts)
             if any(scope_id <= 0 for scope_id in route):
                 raise ValueError("stream_canary_routes must contain only positive integers")
+            routes.append(route)
+        return routes
+
+    def get_stream_acceptance_routes(self) -> List[tuple[int, int, int]]:
+        """Return exact shadow-only account, bot, and category-user evidence routes."""
+        if not self.stream_acceptance_routes.strip():
+            return []
+        routes = []
+        for value in self.stream_acceptance_routes.split(","):
+            parts = value.strip().split(":")
+            if len(parts) != 3:
+                raise ValueError("stream_acceptance_routes must use account_id:bot_id:category_user_id")
+            route = tuple(int(part.strip()) for part in parts)
+            if any(scope_id <= 0 for scope_id in route):
+                raise ValueError("stream_acceptance_routes must contain only positive integers")
+            if route in routes:
+                raise ValueError("stream_acceptance_routes cannot contain duplicates")
             routes.append(route)
         return routes
 

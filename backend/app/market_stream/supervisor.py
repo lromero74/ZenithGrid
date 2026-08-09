@@ -26,6 +26,7 @@ from app.market_stream.connection import (
     send_subscription_messages,
     shard_logical_products,
 )
+from app.market_stream.evidence_cohort import restore_evidence_cohort
 from app.market_stream.health import StreamHealthTracker
 from app.market_stream.invalidation import STREAM_SUBSCRIPTION_INVALIDATION_CHANNEL
 from app.market_stream.gap_repair import BoundedCandleBackfill
@@ -116,6 +117,7 @@ class CoinbaseStreamSupervisor(ProductUniverseCoordinatorMixin):
         self.shadow_close_capture_writer: ShadowCloseCaptureWriter | None = None
         self._evaluation_components_active = False
         self._requirements: dict[tuple[str, str], int] = {}
+        self._acceptance_requirements: dict[tuple[str, str], int] = {}
         self._repair_failures: dict[tuple[str, str], int] = {}
         self._repair_not_before: dict[tuple[str, str], float] = {}
         self.repair_telemetry = LiveRepairTelemetry(logger=logger)
@@ -184,55 +186,29 @@ class CoinbaseStreamSupervisor(ProductUniverseCoordinatorMixin):
         self._desired_eligible_products = products
         if self.requirement_loader is not None:
             self.subscription_index = await self.requirement_loader.load_subscription_index(products)
+            if self.config.acceptance_routes:
+                self.subscription_index = self.subscription_index.for_routes(self.config.acceptance_routes)
             if self.subscription_index.route_count > DEFAULT_MAX_SHADOW_ROUTES:
                 raise RuntimeError("Coinbase stream subscription routes exceed bounded capacity")
             requirements = self.subscription_index.requirements
             self._requirements = self.candle_pipeline.configure_requirements(requirements)
+            self._acceptance_requirements = self._acceptance_requirements_for(
+                self.subscription_index,
+                self._requirements,
+            )
             required_products = {product_id for product_id, _timeframe in self._requirements}
             products = tuple(product_id for product_id in products if product_id in required_products)
         acceptance_started_at = datetime.now(timezone.utc)
-        if self.acceptance_tracker is not None:
-            if self._requirements:
-                try:
-                    await self.acceptance_tracker.restore_snapshot(
-                        self.redis,
-                        self._requirements,
-                        now=acceptance_started_at,
-                    )
-                except Exception as exc:
-                    logger.warning("Streaming acceptance snapshot restore failed; starting a new window: %s", exc)
-                    self.acceptance_tracker.configure_series(
-                        self._requirements, started_at=acceptance_started_at,
-                        reset_reason="snapshot_restore_failed",
-                    )
-            else:
-                self.acceptance_tracker.clear_series()
-        if self.parity_service is not None:
-            evidence_started_at = (
-                self.acceptance_tracker.window_started_at
-                if self.acceptance_tracker is not None
-                and isinstance(self.acceptance_tracker.window_started_at, datetime)
-                else acceptance_started_at
-            )
-            self.parity_service.retain_series(
-                self._requirements,
-                evidence_started_at=evidence_started_at,
-            )
-            transitions = tuple(
-                (product_id, timeframe, True)
-                for product_id, timeframe in self._requirements
-            )
-            try:
-                await self.parity_service.restore_snapshot(self.redis, now=acceptance_started_at)
-            except Exception as exc:
-                logger.warning("Streaming candle parity snapshot restore failed; retaining fail-closed state: %s", exc)
-            transitions += self.parity_service.drain_quarantine_transitions()
-            if self.parity_service.capacity_exhausted is True:
-                transitions += tuple(
-                    (product_id, timeframe, True)
-                    for product_id, timeframe in self._requirements
-                )
-            await self.candle_pipeline.apply_parity_quarantine(transitions)
+        await restore_evidence_cohort(
+            acceptance_tracker=self.acceptance_tracker,
+            parity_service=self.parity_service,
+            redis=self.redis,
+            requirements=self._acceptance_requirements,
+            candle_pipeline=self.candle_pipeline,
+            started_at=acceptance_started_at,
+            logger=logger,
+        )
+
         self.health.register_products(products)
         started_at = datetime.now(timezone.utc)
         await self.candle_pipeline.restore(products, started_at=started_at)
@@ -307,6 +283,18 @@ class CoinbaseStreamSupervisor(ProductUniverseCoordinatorMixin):
         self._task.add_done_callback(self._observe_task)
         logger.info("Coinbase shadow stream starting: products=%s shards=%s", len(products), len(shards))
         return True
+
+    def _acceptance_requirements_for(
+        self,
+        subscription_index: StreamSubscriptionIndex,
+        stream_requirements: dict[tuple[str, str], int],
+    ) -> dict[tuple[str, str], int]:
+        if not self.config.acceptance_routes:
+            return dict(stream_requirements)
+        requirements = subscription_index.requirements_for_routes(self.config.acceptance_routes)
+        if not set(requirements).issubset(stream_requirements):
+            raise RuntimeError("stream acceptance route requirements are not subscribed")
+        return requirements
 
     async def stop(self) -> None:
         if self._task is not None:
@@ -538,6 +526,8 @@ class CoinbaseStreamSupervisor(ProductUniverseCoordinatorMixin):
             return False
         self._ensure_product_plan(products)
         updated = await self.requirement_loader.load_subscription_index(products)
+        if self.config.acceptance_routes:
+            updated = updated.for_routes(self.config.acceptance_routes)
         if updated.route_count > DEFAULT_MAX_SHADOW_ROUTES:
             raise RuntimeError("Coinbase stream subscription routes exceed bounded capacity")
         changed = updated.subscriptions != self.subscription_index.subscriptions
@@ -561,9 +551,14 @@ class CoinbaseStreamSupervisor(ProductUniverseCoordinatorMixin):
             if subscription_seconds > 5:
                 raise RuntimeError("Coinbase stream subscription plan exceeds the five-second reconnect window")
             requirements_changed = updated.requirements != self.subscription_index.requirements
+            acceptance_requirements = self._acceptance_requirements_for(
+                updated,
+                updated.requirements if requirements_changed else self._requirements,
+            )
             if requirements_changed:
                 previous_products = {product_id for product_id, _timeframe in self._requirements}
                 requirements = await self.candle_pipeline.replace_requirements(updated.requirements)
+                acceptance_requirements = self._acceptance_requirements_for(updated, requirements)
                 series_changed = set(requirements) != set(self._requirements)
                 required_products = {product_id for product_id, _timeframe in requirements}
                 added_products = tuple(sorted(required_products - previous_products))
@@ -574,9 +569,13 @@ class CoinbaseStreamSupervisor(ProductUniverseCoordinatorMixin):
                 )
                 if self.parity_service is not None:
                     # Cohort changes preserve parity evidence; added series stay quarantined until independently proven.
-                    self.parity_service.retain_series(requirements)
+                    self.parity_service.retain_series(acceptance_requirements)
                     if added_series:
-                        await self.candle_pipeline.apply_parity_quarantine(added_series)
+                        acceptance_added_series = tuple(
+                            series for series in added_series if series[:2] in acceptance_requirements
+                        )
+                        if acceptance_added_series:
+                            await self.candle_pipeline.apply_parity_quarantine(acceptance_added_series)
                 if added_products:
                     await self.candle_pipeline.begin_observation(
                         added_products,
@@ -587,13 +586,14 @@ class CoinbaseStreamSupervisor(ProductUniverseCoordinatorMixin):
                         "Stream requirement cohort changed: %d series (+%d)", len(requirements), len(added_series),
                     )
                     if self.acceptance_tracker is not None:
-                        if requirements:
+                        if acceptance_requirements:
                             self.acceptance_tracker.retain_series(
-                                requirements, observed_at=datetime.now(timezone.utc),
+                                acceptance_requirements, observed_at=datetime.now(timezone.utc),
                             )
                         else:
                             self.acceptance_tracker.clear_series()
                 self._requirements = requirements
+                self._acceptance_requirements = acceptance_requirements
                 self._repair_failures = {
                     key: value for key, value in self._repair_failures.items() if key in requirements
                 }
