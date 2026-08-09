@@ -30,6 +30,10 @@ PARITY_REQUIREMENTS = tuple(
 )
 
 
+def test_acceptance_tracker_defaults_to_the_stream_close_grace():
+    assert StreamAcceptanceTracker().allowed_lateness_seconds == 1.5
+
+
 def test_cohort_evidence_thresholds_scale_with_six_hour_canary_capacity():
     """A 20+ product canary is judged against its own feasible six-hour volume."""
     assert required_evidence_closes(20) == 3_000

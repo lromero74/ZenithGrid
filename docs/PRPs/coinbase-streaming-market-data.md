@@ -238,7 +238,7 @@ STREAM_CONNECTION_SHARDS=12
 STREAM_MARKET_TRADE_SOURCES=2
 STREAM_SUBSCRIBE_CHUNK_SIZE=50
 STREAM_SUBSCRIBE_DELAY_SECONDS=0.25
-STREAM_ALLOWED_LATENESS_SECONDS=1
+STREAM_ALLOWED_LATENESS_SECONDS=1.5
 STREAM_REPAIR_INTERVAL_SECONDS=60
 STREAM_SUBSCRIPTION_RECONCILE_SECONDS=60
 STREAM_PRODUCT_RECONCILE_SECONDS=3600
@@ -1077,8 +1077,8 @@ one-minute trade-bearing bucket contributes one expected close; quiet Coinbase i
 and partial startup buckets are excluded because both REST and WebSocket candle histories
 legitimately omit no-trade intervals. Subscription acknowledgements, heartbeats, sequence
 checks, and bounded REST parity independently guard transport completeness. Emitted closes
-count as on-time only at `<= 2s`; the one-second default lateness window leaves publication
-headroom. WARMING transitions block and reset the evidence window through a separate
+count as on-time only at `<= 2s`; the 1.5-second default lateness window and 100 ms fallback
+close sweep preserve a bounded publication margin. WARMING transitions block and reset the evidence window through a separate
 100%-history-readiness gate, while only explicit sequence/reconnect/late-trade GAP
 requirements track the documented 300-second repair SLA. Any
 over-SLA incident remains a failed gate for the rest of that evidence window even after

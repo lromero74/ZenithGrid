@@ -1,6 +1,7 @@
 """In-process health accounting and bounded Redis publication for market streams."""
 
 import json
+import math
 from collections.abc import Iterable
 from datetime import datetime, timezone
 from typing import Any
@@ -64,20 +65,31 @@ class StreamHealthTracker:
             "available": not execution_enabled,
         }
         self._rest_budget: dict[str, Any] | None = None
-        self._candle_builder: dict[str, int] = {}
+        self._candle_builder: dict[str, int | float] = {}
         self._repair: dict[str, Any] | None = None
 
-    def record_candle_builder(self, telemetry: dict[str, int]) -> None:
+    def record_candle_builder(self, telemetry: dict[str, int | float]) -> None:
         required = {
             "duplicate_trades", "late_after_close", "closed_dedup_trade_ids",
             "max_closed_dedup_trade_ids", "closed_dedup_capacity_evictions",
             "late_published_source_timely", "late_published_source_late", "late_deadline",
+            "max_late_source_overage_seconds",
             "checkpoint_pending", "checkpoint_retries", "checkpoint_failures",
         }
+        overage = telemetry.get("max_late_source_overage_seconds") if isinstance(telemetry, dict) else None
+        integer_values = (
+            value
+            for key, value in telemetry.items()
+            if key != "max_late_source_overage_seconds"
+        ) if isinstance(telemetry, dict) else ()
         if (
             not isinstance(telemetry, dict)
             or set(telemetry) != required
-            or any(not isinstance(value, int) or isinstance(value, bool) or value < 0 for value in telemetry.values())
+            or any(not isinstance(value, int) or isinstance(value, bool) or value < 0 for value in integer_values)
+            or not isinstance(overage, (int, float))
+            or isinstance(overage, bool)
+            or not math.isfinite(overage)
+            or overage < 0
             or telemetry["max_closed_dedup_trade_ids"] <= 0
             or telemetry["closed_dedup_trade_ids"] > telemetry["max_closed_dedup_trade_ids"]
             or telemetry["late_after_close"] != sum(

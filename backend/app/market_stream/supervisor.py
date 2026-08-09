@@ -60,7 +60,7 @@ logger = logging.getLogger(__name__)
 COINBASE_MARKET_DATA_URL = "wss://advanced-trade-ws.coinbase.com"
 SHADOW_TELEMETRY_TIMEOUT_SECONDS = 2.0
 SHUTDOWN_HEALTH_TIMEOUT_SECONDS = 2.0
-CLOSE_SWEEP_INTERVAL_SECONDS = 0.25
+CLOSE_SWEEP_INTERVAL_SECONDS = 0.1
 
 
 class CoinbaseStreamSupervisor(ProductUniverseCoordinatorMixin):

@@ -499,6 +499,7 @@ def test_candle_builder_dedup_capacity_telemetry_is_published_and_validated():
         "late_after_close": 2,
         "late_published_source_timely": 1,
         "late_published_source_late": 0,
+        "max_late_source_overage_seconds": 0.0,
         "late_deadline": 1,
         "closed_dedup_trade_ids": 100,
         "max_closed_dedup_trade_ids": 250_000,
@@ -517,6 +518,8 @@ def test_candle_builder_dedup_capacity_telemetry_is_published_and_validated():
         tracker.record_candle_builder({**telemetry, "closed_dedup_trade_ids": -1})
     with pytest.raises(ValueError, match="candle builder"):
         tracker.record_candle_builder({**telemetry, "late_deadline": 0})
+    with pytest.raises(ValueError, match="candle builder"):
+        tracker.record_candle_builder({**telemetry, "max_late_source_overage_seconds": -0.1})
     without_cause = dict(telemetry)
     without_cause.pop("late_deadline")
     with pytest.raises(ValueError, match="candle builder"):
