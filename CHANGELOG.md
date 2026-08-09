@@ -5,6 +5,12 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.39.92] - 2026-08-09
+
+### Fixed
+- **Streaming strategy evaluation now dispatches only canonical Coinbase REST-confirmed candles.** The WebSocket stream still detects candle boundaries immediately, but a bounded finalizer replaces each closed stream estimate with its exact REST candle before parity, shadow evaluation, or any future canary decision can use it.
+- **Unavailable canonical references now back off and remain fail-closed.** A transient REST gap cannot cause retry storms or allow an unverified stream candle into the evaluation path.
+
 ## [v3.39.91] - 2026-08-09
 
 ### Fixed
