@@ -2101,6 +2101,129 @@ async def test_pending_source_on_another_shard_does_not_block_close_watermark():
 
 
 @pytest.mark.asyncio
+async def test_pipeline_emits_sla_preview_before_finalizing_the_settled_raw_close():
+    pipeline = StreamCandlePipeline(
+        redis=AsyncMock(),
+        checkpoint_store=AsyncMock(),
+        allowed_lateness_seconds=1.5,
+        close_settle_delay_seconds=3.5,
+    )
+    pipeline.configure_requirements({("BTC-USD", "ONE_MINUTE"): 1})
+    await pipeline.set_close_source_active((0, 0), active=True)
+    await pipeline.process_trades(
+        (_trade("boundary", 59, price=Decimal("100")),),
+        received_at=BASE_TIME + timedelta(seconds=59),
+        source_published_at=BASE_TIME + timedelta(seconds=59),
+        source_key=(0, 0),
+        product_ids=("BTC-USD",),
+    )
+
+    before_settlement = await pipeline.process_trades(
+        (),
+        received_at=BASE_TIME + timedelta(seconds=61.5),
+        source_published_at=BASE_TIME + timedelta(seconds=61.5),
+        source_key=(0, 0),
+        product_ids=("BTC-USD",),
+    )
+    provisional = await pipeline.drain_provisional_closes()
+    await pipeline.process_trades(
+        (_trade("settled", 59.5, price=Decimal("101")),),
+        received_at=BASE_TIME + timedelta(seconds=62),
+        source_published_at=BASE_TIME + timedelta(seconds=62),
+        source_key=(0, 0),
+        product_ids=("BTC-USD",),
+    )
+    finalized = await pipeline.process_trades(
+        (),
+        received_at=BASE_TIME + timedelta(seconds=65),
+        source_published_at=BASE_TIME + timedelta(seconds=65),
+        source_key=(0, 0),
+        product_ids=("BTC-USD",),
+    )
+
+    assert before_settlement == ()
+    assert [candle.trade_count for candle in provisional] == [1]
+    assert [candle.trade_count for candle in finalized if candle.timeframe == "ONE_MINUTE"] == [2]
+    assert [candle.close for candle in finalized if candle.timeframe == "ONE_MINUTE"] == [Decimal("101")]
+
+
+@pytest.mark.asyncio
+async def test_backfill_does_not_restore_a_close_before_its_settle_window_ends():
+    pipeline = StreamCandlePipeline(
+        redis=AsyncMock(),
+        checkpoint_store=AsyncMock(),
+        allowed_lateness_seconds=1.5,
+        close_settle_delay_seconds=3.5,
+    )
+    requirement = {("BTC-USD", "ONE_MINUTE"): 1}
+    pipeline.configure_requirements(requirement)
+    await pipeline.set_close_source_active((0, 0), active=True)
+    await pipeline.process_trades(
+        (),
+        received_at=BASE_TIME + timedelta(seconds=61.5),
+        source_published_at=BASE_TIME + timedelta(seconds=61.5),
+        source_key=(0, 0),
+        product_ids=("BTC-USD",),
+    )
+
+    await pipeline.apply_backfill(
+        {("BTC-USD", "ONE_MINUTE"): (_checkpoint(),)},
+        recorded_at=BASE_TIME + timedelta(seconds=61.5),
+        repair_fences=pipeline.get_repair_fences(requirement),
+    )
+    accepted = await pipeline.process_trades(
+        (_trade("settling-raw", 59, price=Decimal("101")),),
+        received_at=BASE_TIME + timedelta(seconds=62),
+        source_published_at=BASE_TIME + timedelta(seconds=62),
+        source_key=(0, 0),
+        product_ids=("BTC-USD",),
+    )
+
+    assert accepted == ()
+    assert pipeline.builder.late_after_close_count == 0
+
+
+def test_rollup_waits_for_the_one_minute_settle_window():
+    pipeline = StreamCandlePipeline(
+        redis=AsyncMock(),
+        checkpoint_store=AsyncMock(),
+        allowed_lateness_seconds=1.5,
+        close_settle_delay_seconds=3.5,
+    )
+    pipeline.configure_requirements({("BTC-USD", "THREE_MINUTE"): 1})
+    candles = tuple(
+        ClosedCandle(
+            product_id="BTC-USD",
+            timeframe="ONE_MINUTE",
+            start=int(BASE_TIME.timestamp()) + offset,
+            open=Decimal("100"),
+            high=Decimal("100"),
+            low=Decimal("100"),
+            close=Decimal("100"),
+            volume=Decimal("1"),
+            trade_count=1,
+        )
+        for offset in (0, 60, 120)
+    )
+    for candle in candles:
+        pipeline.store.append(candle, recorded_at=BASE_TIME + timedelta(seconds=181.5))
+
+    before_settlement = pipeline._rollup_ready_candles(
+        (candles[-1],),
+        recorded_at=BASE_TIME + timedelta(seconds=181.5),
+        close_observed_at=BASE_TIME + timedelta(seconds=181.5),
+    )
+    after_settlement = pipeline._rollup_ready_candles(
+        (candles[-1],),
+        recorded_at=BASE_TIME + timedelta(seconds=185),
+        close_observed_at=BASE_TIME + timedelta(seconds=185),
+    )
+
+    assert before_settlement == ()
+    assert [candle.start for candle in after_settlement] == [int(BASE_TIME.timestamp())]
+
+
+@pytest.mark.asyncio
 async def test_older_source_timestamp_cannot_move_close_watermark_backward():
     pipeline = StreamCandlePipeline(
         redis=AsyncMock(), checkpoint_store=AsyncMock(), allowed_lateness_seconds=2,

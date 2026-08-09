@@ -46,6 +46,7 @@ class StreamCandlePipeline:
         *,
         redis: Any,
         allowed_lateness_seconds: float = 1,
+        close_settle_delay_seconds: float = 0,
         checkpoint_store: CandleCheckpointStore | None = None,
         checkpoint_timeout_seconds: float = 1,
         checkpoint_retry_delay_seconds: float = DEFAULT_CHECKPOINT_RETRY_DELAY_SECONDS,
@@ -70,7 +71,10 @@ class StreamCandlePipeline:
             or restore_concurrency <= 0
         ):
             raise ValueError("checkpoint timeout and restore concurrency must be positive")
-        self.builder = OneMinuteCandleBuilder(allowed_lateness_seconds=allowed_lateness_seconds)
+        self.builder = OneMinuteCandleBuilder(
+            allowed_lateness_seconds=allowed_lateness_seconds,
+            close_settle_delay_seconds=close_settle_delay_seconds,
+        )
         self.store = CandleStore()
         self.checkpoints = checkpoint_store or CandleCheckpointStore(redis)
         self.checkpoint_timeout_seconds = float(checkpoint_timeout_seconds)
@@ -102,6 +106,7 @@ class StreamCandlePipeline:
         self._product_close_watermarks: dict[str, datetime | None] = {}
         self._product_close_shards: dict[str, int] = {}
         self._last_published_rollup_start: dict[tuple[str, str], int] = {}
+        self._provisional_closes: dict[tuple[str, str, int], ClosedCandle] = {}
 
     async def set_close_source_active(
         self,
@@ -126,6 +131,16 @@ class StreamCandlePipeline:
                 self._close_source_watermarks.setdefault(source_key, None)
             else:
                 self._close_source_watermarks.pop(source_key, None)
+
+    async def drain_provisional_closes(self) -> tuple[ClosedCandle, ...]:
+        """Return each SLA-timely close preview once without finalizing its raw bucket."""
+        async with self._mutation_lock:
+            provisional = tuple(
+                self._provisional_closes[key]
+                for key in sorted(self._provisional_closes)
+            )
+            self._provisional_closes.clear()
+            return provisional
 
     def configure_requirements(
         self,
@@ -414,8 +429,7 @@ class StreamCandlePipeline:
                                 not watermark_known
                                 or (
                                     close_watermark is not None
-                                    and candle.start + ONE_MINUTE_SECONDS + self.builder.allowed_lateness_seconds
-                                    <= close_watermark.timestamp()
+                                    and self.builder.final_close_deadline(candle.start) <= close_watermark.timestamp()
                                 )
                             )
                         ),
@@ -609,6 +623,12 @@ class StreamCandlePipeline:
                 for product_id in close_products:
                     self._product_close_shards[product_id] = source_key[0]
                     self._product_close_watermarks[product_id] = close_observed_at
+            if close_observed_at is not None:
+                for candle in self.builder.preview_ready(now=close_observed_at, product_ids=close_products):
+                    self._provisional_closes.setdefault(
+                        (candle.product_id, candle.timeframe, candle.start),
+                        candle,
+                    )
             closed = (
                 self.builder.close_ready(now=close_observed_at, product_ids=close_products)
                 if close_observed_at is not None
@@ -691,7 +711,11 @@ class StreamCandlePipeline:
             ):
                 interval = TIMEFRAME_MAP[timeframe]
                 target_end = int(
-                    (close_clock.timestamp() - self.builder.allowed_lateness_seconds) // interval
+                    (
+                        close_clock.timestamp()
+                        - self.builder.allowed_lateness_seconds
+                        - self.builder.close_settle_delay_seconds
+                    ) // interval
                 ) * interval
                 target_start = target_end - interval
                 if target_start < 0:
@@ -797,10 +821,9 @@ class StreamCandlePipeline:
 
     def _expire_quarantined_buckets(self, product_ids: Iterable[str], now: datetime) -> None:
         permitted = set(product_ids)
-        deadline_offset = ONE_MINUTE_SECONDS + self.builder.allowed_lateness_seconds
         expired = {
             key for key in self._quarantined_buckets
-            if key[0] in permitted and key[1] + deadline_offset <= now.timestamp()
+            if key[0] in permitted and self.builder.final_close_deadline(key[1]) <= now.timestamp()
         }
         for product_id, bucket_start in expired:
             restart_bucket = (product_id, bucket_start) in self._restart_quarantined_buckets
@@ -816,7 +839,7 @@ class StreamCandlePipeline:
                         )
         self._quarantined_buckets = {
             key for key in self._quarantined_buckets
-            if key[0] not in permitted or key[1] + deadline_offset > now.timestamp()
+            if key[0] not in permitted or self.builder.final_close_deadline(key[1]) > now.timestamp()
         }
         self._restart_quarantined_buckets &= self._quarantined_buckets
 

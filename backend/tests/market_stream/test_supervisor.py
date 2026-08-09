@@ -774,6 +774,71 @@ async def test_supervisor_dispatches_only_canonical_close_after_recording_raw_la
 
 
 @pytest.mark.asyncio
+async def test_supervisor_records_provisional_preview_once_then_dispatches_settled_canonical_close():
+    published_at = datetime(2026, 8, 9, 13, 20, tzinfo=timezone.utc)
+    preview = _closed_candle()
+    settled = preview.__class__(**{
+        **preview.__dict__,
+        "high": Decimal("101"),
+        "close": Decimal("101"),
+        "trade_count": 2,
+    })
+    canonical = settled.__class__(**{**settled.__dict__, "volume": Decimal("2")})
+    reference_backfill = MagicMock()
+    reference_backfill.backfill_requirements = AsyncMock(return_value=RequirementBackfillResult(
+        completed={("BTC-USD", "ONE_MINUTE"): (canonical,)},
+        deferred=(),
+        errors={},
+        request_count=1,
+    ))
+    pipeline = AsyncMock()
+    pipeline.drain_parity_invalidations.return_value = ()
+    parity = MagicMock()
+    parity.canonical_reference_backfill = reference_backfill
+    parity.max_requests_per_minute = 1
+    acceptance = MagicMock()
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True),
+        redis=AsyncMock(),
+        candle_pipeline=pipeline,
+        requirement_loader=MagicMock(),
+        backfill=AsyncMock(),
+        parity_service=parity,
+        acceptance_tracker=acceptance,
+    )
+    supervisor._requirements = {("BTC-USD", "ONE_MINUTE"): 2}
+    supervisor.canonical_close_finalizer.settle_delay_seconds = 0
+
+    await supervisor.handle_published_candles((), published_at=published_at, provisional=(preview,))
+    await supervisor.handle_published_candles((settled,), published_at=published_at)
+    await supervisor.finalize_canonical_closes(now=published_at)
+
+    acceptance.record_candles.assert_called_once_with((preview,), published_at=published_at)
+    parity.enqueue_candles.assert_not_called()
+    parity.record_canonical_pairs.assert_called_once_with(((settled, canonical),), compared_at=published_at)
+
+
+@pytest.mark.asyncio
+async def test_supervisor_does_not_double_count_preview_when_canonicalization_is_unavailable():
+    published_at = datetime(2026, 8, 9, 13, 20, tzinfo=timezone.utc)
+    preview = _closed_candle()
+    acceptance = MagicMock()
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True),
+        redis=AsyncMock(),
+        candle_pipeline=AsyncMock(),
+        backfill=None,
+        parity_service=None,
+        acceptance_tracker=acceptance,
+    )
+
+    await supervisor.handle_published_candles((), published_at=published_at, provisional=(preview,))
+    await supervisor.handle_published_candles((preview,), published_at=published_at)
+
+    acceptance.record_candles.assert_called_once_with((preview,), published_at=published_at)
+
+
+@pytest.mark.asyncio
 async def test_repaired_parity_sample_resets_the_shared_evidence_generation():
     pipeline = AsyncMock()
     pipeline.drain_parity_invalidations.return_value = (("BTC-USD", "ONE_MINUTE", 60),)

@@ -66,6 +66,7 @@ class OneMinuteCandleBuilder:
         self,
         *,
         allowed_lateness_seconds: float,
+        close_settle_delay_seconds: float = 0,
         dedup_window_size: int = 10_000,
         closed_dedup_retention_seconds: float = 3600,
         max_closed_dedup_trade_ids: int = 1_000_000,
@@ -73,6 +74,8 @@ class OneMinuteCandleBuilder:
     ) -> None:
         if allowed_lateness_seconds < 0:
             raise ValueError("allowed_lateness_seconds cannot be negative")
+        if close_settle_delay_seconds < 0:
+            raise ValueError("close_settle_delay_seconds cannot be negative")
         if dedup_window_size <= 0:
             raise ValueError("dedup_window_size must be positive")
         if closed_dedup_retention_seconds <= 0:
@@ -82,6 +85,7 @@ class OneMinuteCandleBuilder:
         if max_future_skew_seconds < 0:
             raise ValueError("max_future_skew_seconds cannot be negative")
         self.allowed_lateness_seconds = allowed_lateness_seconds
+        self.close_settle_delay_seconds = close_settle_delay_seconds
         self.dedup_window_size = dedup_window_size
         self.closed_dedup_retention_seconds = closed_dedup_retention_seconds
         self.max_closed_dedup_trade_ids = max_closed_dedup_trade_ids
@@ -140,7 +144,7 @@ class OneMinuteCandleBuilder:
                 reason="future_skew",
             ))
             return TradeIngestResult(False, False, False, True, bucket_start)
-        deadline = bucket_start + ONE_MINUTE_SECONDS + self.allowed_lateness_seconds
+        deadline = self.final_close_deadline(bucket_start)
         deadline_observed_at = min(
             received_at,
             max(trade.event_time, source_published_at or received_at),
@@ -190,7 +194,7 @@ class OneMinuteCandleBuilder:
         ready_keys = sorted(
             key
             for key in self._buckets
-            if key[1] + ONE_MINUTE_SECONDS + self.allowed_lateness_seconds <= now_epoch
+            if self.final_close_deadline(key[1]) <= now_epoch
             and (permitted is None or key[0] in permitted)
         )
         closed = []
@@ -202,16 +206,34 @@ class OneMinuteCandleBuilder:
                 bucket.start,
                 self._last_closed_start.get(bucket.product_id, -1),
             )
-            expires_at = (
-                bucket.start + ONE_MINUTE_SECONDS + self.allowed_lateness_seconds
-                + self.closed_dedup_retention_seconds
-            )
+            expires_at = self.final_close_deadline(bucket.start) + self.closed_dedup_retention_seconds
             trade_ids = set(bucket.trades)
             self._closed_bucket_ids[key] = (expires_at, trade_ids)
             self._closed_dedup_trade_id_count += len(trade_ids)
             heapq.heappush(self._closed_bucket_expiry, (expires_at, key))
             self._enforce_closed_dedup_capacity()
         return tuple(closed)
+
+    def preview_ready(
+        self,
+        *,
+        now: datetime,
+        product_ids: Iterable[str] | None = None,
+    ) -> tuple[ClosedCandle, ...]:
+        """Return SLA-timely candle snapshots without closing their mutable buckets."""
+        if now.tzinfo is None or now.utcoffset() is None:
+            raise ValueError("now must be timezone-aware")
+        permitted = set(product_ids) if product_ids is not None else None
+        deadline_offset = ONE_MINUTE_SECONDS + self.allowed_lateness_seconds
+        return tuple(
+            self._buckets[key].close()
+            for key in sorted(self._buckets)
+            if key[1] + deadline_offset <= now.timestamp()
+            and (permitted is None or key[0] in permitted)
+        )
+
+    def final_close_deadline(self, bucket_start: int) -> float:
+        return bucket_start + ONE_MINUTE_SECONDS + self.allowed_lateness_seconds + self.close_settle_delay_seconds
 
     def drain_repair_events(self) -> tuple[CandleRepairEvent, ...]:
         events = tuple(self._repair_events)
