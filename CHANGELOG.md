@@ -5,6 +5,11 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.39.106] - 2026-08-09
+
+### Fixed
+- **Snapshot safety now requires a genuinely live alternate trade source.** Subscription acknowledgements and snapshot messages cannot bypass exact-minute quarantine, and removed products discard stale live-source proof.
+
 ## [v3.39.105] - 2026-08-09
 
 ### Fixed
