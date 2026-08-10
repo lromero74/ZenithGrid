@@ -112,8 +112,9 @@ class CanonicalCloseFinalizer:
         comparisons: list[tuple[ClosedCandle, ClosedCandle]] = []
         deferred: list[tuple[str, str, int]] = []
         skipped: list[tuple[str, str, int]] = []
-        if by_end and available:
-            end = min(by_end)
+        for end in sorted(by_end):
+            if available <= 0:
+                break
             candidates = by_end[end]
             requirements = {
                 (candidate.candle.product_id, candidate.candle.timeframe): 2
@@ -132,6 +133,7 @@ class CanonicalCloseFinalizer:
                 request_limit=min(available, backfill_limit),
             )
             self._window_requests += result.request_count
+            available = max(0, available - result.request_count)
             for candidate in candidates:
                 raw = candidate.candle
                 key = (raw.product_id, raw.timeframe)
@@ -150,6 +152,8 @@ class CanonicalCloseFinalizer:
                     raw,
                     now + timedelta(seconds=self.retry_delay_seconds),
                 )
+            if result.request_count == 0:
+                break
 
         def order_key(candle: ClosedCandle) -> tuple[int, str, int]:
             return candle.start, candle.product_id, TIMEFRAME_MAP[candle.timeframe]
