@@ -2768,7 +2768,7 @@
       "provider": "AWS SES",
       "region": "us-east-1",
       "sender": "noreply@romerotechsolutions.com",
-      "auth": "Explicit IAM key pair (AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY in .env); boto3 Session constructed with those credentials so the service works on Lightsail (no instance role).",
+      "auth": "Explicit IAM key pair (AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY in .env); boto3 Session constructed with those credentials so the self-hosted Fedora deployment does not depend on an instance role.",
       "features": [
         "Email verification",
         "Password reset",
@@ -3092,7 +3092,7 @@
       },
       {
         "file": "deployment/exercise-stream-recovery.sh",
-        "purpose": "Root-only confirmed Lightsail wrapper for one bounded shadow-stream shard recovery exercise. It refuses fedora.local, requires a clean exact-tag checkout, selects one unambiguous active combined or split trader through the established topology helper, verifies its health endpoint, and invokes the Redis exercise CLI for one explicit shard and timeout. The CLI creates and always removes a short-lived root-owned authority contract in /run/zenithgrid; the trader requires its exact token, shard, and timestamp before accepting Redis delivery. It never stops or restarts a service, edits stream or execution configuration, or reads, deletes, bypasses, or forges the trading-leader lease."
+        "purpose": "Legacy root-only Lightsail wrapper for one bounded shadow-stream shard recovery exercise. It is not a current Fedora production command: Fedora runs through the `zenithgrid-local.service` Distrobox manager. The wrapper requires a clean exact-tag checkout, selects one unambiguous active combined or split trader through the established topology helper, verifies its health endpoint, and invokes the Redis exercise CLI for one explicit shard and timeout. The CLI creates and always removes a short-lived root-owned authority contract in /run/zenithgrid; the trader requires its exact token, shard, and timestamp before accepting Redis delivery. It never stops or restarts a service, edits stream or execution configuration, or reads, deletes, bypasses, or forges the trading-leader lease."
       },
       {
         "file": "deployment/rollback-stream-execution.sh",

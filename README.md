@@ -88,7 +88,7 @@ The first and only DCA bot platform with built-in AI decision-making:
 - **Exchanges**: Coinbase Advanced Trade (HMAC/CDP), ByBit V5 (linear perps), MT5 Bridge, DEX (Ethereum/L2s)
 - **AI**: Multi-provider support (Claude, GPT, Gemini, Grok, Groq)
 - **Auth**: JWT + TOTP MFA + Email MFA + email verification + trusted devices
-- **Deployment**: Nginx + Cloudflare-proxied HTTPS + native systemd (current production: AWS Lightsail)
+- **Deployment**: Nginx + Cloudflare Tunnel + `zenithgrid-local.service` in Fedora's `zenith-box` Distrobox (current production: `fedora.local`)
 
 ## 📋 Prerequisites
 
