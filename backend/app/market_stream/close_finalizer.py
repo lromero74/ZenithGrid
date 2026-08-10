@@ -76,6 +76,8 @@ class CanonicalCloseFinalizer:
         for candle in candles:
             if candle.timeframe not in TIMEFRAME_MAP:
                 raise ValueError("canonical close timeframe is invalid")
+            if candle.timeframe != "ONE_MINUTE":
+                continue
             key = (candle.product_id, candle.timeframe, candle.start)
             self._pending.setdefault(key, _PendingCanonicalClose(candle, ready_at))
 

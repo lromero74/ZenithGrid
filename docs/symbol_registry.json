@@ -1588,6 +1588,7 @@
         "observe",
         "publish",
         "record_candles",
+        "record_canonical_closes",
         "record_coinbase_rate_limit",
         "record_reconnect_recovery",
         "record_trades",
@@ -2185,6 +2186,7 @@
         "_save_checkpoints",
         "_settle_repaired_restart_gaps",
         "apply_backfill",
+        "apply_canonical_backfill",
         "apply_parity_quarantine",
         "begin_observation",
         "checkpoint_telemetry",
@@ -2506,29 +2508,20 @@
         "_apply_parity_invalidations",
         "_drain_pipeline_provisional_closes",
         "_ensure_product_plan",
-        "_handle_recovery_exercise_message",
         "_has_confirmed_alternate_source",
         "_listen_for_subscription_invalidations",
         "_observe_task",
-        "_publish_health",
-        "_publish_pending_recovery_exercise_completion",
-        "_publish_recovery_exercise_result",
         "_reconcile_subscriptions",
         "_reconcile_subscriptions_locked",
         "_record_candle_health",
-        "_record_recovered_reconnects",
-        "_recovery_exercise_rejection_reason",
-        "_reject_recovery_exercise",
         "_repair_candles",
         "_run",
         "_run_canonical_close_finalizer",
         "_run_close_sweep",
         "_run_guarded",
         "_run_parity",
-        "_run_shard",
         "_run_subscription_invalidation_listener",
         "_stop_execution_components",
-        "_subscribe_missing_products",
         "finalize_canonical_closes",
         "handle_published_candles",
         "quarantine_uncovered_snapshot_buckets",
@@ -2540,6 +2533,22 @@
         "start",
         "stop",
         "update_source_trade_observations"
+      ]
+    },
+    "functions": []
+  },
+  "backend/app/market_stream/supervisor_runtime.py": {
+    "classes": {
+      "StreamSupervisorRuntimeMixin": [
+        "_handle_recovery_exercise_message",
+        "_publish_health",
+        "_publish_pending_recovery_exercise_completion",
+        "_publish_recovery_exercise_result",
+        "_record_recovered_reconnects",
+        "_recovery_exercise_rejection_reason",
+        "_reject_recovery_exercise",
+        "_run_shard",
+        "_subscribe_missing_products"
       ]
     },
     "functions": [

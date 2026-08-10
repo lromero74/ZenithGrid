@@ -3927,3 +3927,18 @@ moves both redundant trade sources to the Exchange feed, keeps status reconcilia
 and deliberately does not treat the Exchange feed's global filtered sequence number as a per-connection
 gap detector. This transport change invalidates every prior Phase 3 cohort. Deploy it, reset only the
 acceptance/parity keys, and collect the required clean evidence before any recovery exercise or paper canary.
+
+**Canonical-close architecture correction (2026-08-09):** subsequent live authenticated, pre-subscribed
+Advanced Trade captures proved that `market_trades` is not a complete canonical trade feed: both volume and
+occasionally OHLC differed from Coinbase's own REST candle after publication grace. The public Advanced
+`ticker` channel cannot replace it because its updates omit the timestamp and per-trade size required to build
+OHLCV. Coinbase Exchange `full` requires Exchange-specific credentials that are not available to the Advanced
+Trade account. The production design therefore treats the WebSocket solely as a low-latency trade-bearing-close
+trigger. It finalizes exactly one REST `ONE_MINUTE` candle per active product, derives every configured slower
+timeframe from the canonical one-minute history using the existing rollup helper, and never dispatches the raw
+higher-timeframe value. A measured, read-only 48-request production probe completed with zero Coinbase rate-limit
+errors; the shared budget is therefore 48 requests/minute and startup refuses execution when the eligible product
+universe exceeds the post-replay capacity. Raw-versus-REST differences remain durable observability, but Phase 3
+promotion now requires canonical sample volume and zero terminal canonical skips in addition to the existing
+history, subscription, recovery, shadow-decision, resource-review, and rollback gates. Every existing raw-parity
+cohort is invalid for promotion and must be reset after deployment.

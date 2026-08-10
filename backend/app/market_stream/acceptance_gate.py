@@ -22,6 +22,33 @@ from app.market_stream.acceptance import (
 )
 
 
+OBSERVATIONAL_PARITY_CHECKS = frozenset({
+    "parity_fresh",
+    "parity_comparison_fresh",
+    "parity_sample_volume",
+    "parity_evidence_generation",
+    "parity_series_coverage_100",
+    "parity_match_99_9",
+    "no_parity_quarantine",
+    "parity_capacity_available",
+})
+DECISION_EVIDENCE_FIELDS = (
+    "comparisons",
+    "matches",
+    "divergences",
+    "input_mismatches",
+    "config_mismatches",
+    "prior_mismatches",
+    "position_mismatches",
+)
+DECISION_CONTEXT_FIELDS = (
+    "input_mismatches",
+    "config_mismatches",
+    "prior_mismatches",
+    "position_mismatches",
+)
+
+
 def assess_acceptance(
     health: dict[str, Any],
     acceptance: dict[str, Any],
@@ -61,11 +88,7 @@ def assess_acceptance(
         and eligible_one_minute_series > 0
         else None
     )
-    decision_target = (
-        required_decision_comparisons(eligible_one_minute_series)
-        if evidence_target is not None
-        else None
-    )
+    decision_target = required_decision_comparisons(eligible_one_minute_series) if evidence_target is not None else None
     try:
         parity_target = (
             required_parity_comparisons(_deserialize_series(value) for value in required_series)
@@ -76,10 +99,7 @@ def assess_acceptance(
         parity_target = None
     decision_fields = {
         name: decision_evidence.get(f"decision_evidence_{name}")
-        for name in (
-            "comparisons", "matches", "divergences", "input_mismatches",
-            "config_mismatches", "prior_mismatches", "position_mismatches",
-        )
+        for name in DECISION_EVIDENCE_FIELDS
     }
     valid_decision_fields = all(
         isinstance(value, int) and not isinstance(value, bool) and value >= 0
@@ -92,9 +112,7 @@ def assess_acceptance(
         else None
     )
     context_mismatches = (
-        sum(decision_fields[name] for name in (
-            "input_mismatches", "config_mismatches", "prior_mismatches", "position_mismatches",
-        ))
+        sum(decision_fields[name] for name in DECISION_CONTEXT_FIELDS)
         if valid_decision_fields
         else -1
     )
@@ -178,6 +196,17 @@ def assess_acceptance(
             and not isinstance(acceptance.get("reconnect_recovery_count"), bool)
             and acceptance["reconnect_recovery_count"] >= 1
         ),
+        "canonical_sample_volume": (
+            acceptance_gates.get("canonical_sample_volume") is True
+            and isinstance(acceptance.get("canonical_finalized_closes"), int)
+            and not isinstance(acceptance.get("canonical_finalized_closes"), bool)
+            and evidence_target is not None
+            and acceptance["canonical_finalized_closes"] >= evidence_target
+        ),
+        "canonical_no_skips": (
+            acceptance_gates.get("canonical_no_skips") is True
+            and acceptance.get("canonical_skipped_closes") == 0
+        ),
         "parity_sample_volume": parity_target is not None and parity_comparisons >= parity_target,
         "parity_evidence_generation": _same_evidence_generation(acceptance, parity),
         "parity_series_coverage_100": _valid_parity_series_coverage(
@@ -220,13 +249,15 @@ def assess_acceptance(
         "resource_budget_reviewed": resource_budget_approved is True,
     }
     automated_checks = {
-        name: passed for name, passed in checks.items() if name != "resource_budget_reviewed"
+        name: passed
+        for name, passed in checks.items()
+        if name not in OBSERVATIONAL_PARITY_CHECKS | {"resource_budget_reviewed"}
     }
     failed = [name for name, passed in checks.items() if not passed]
     return {
         "checked_at": checked_at.isoformat(),
         "automated_gates_pass": all(automated_checks.values()),
-        "ready_for_phase_4": all(checks.values()),
+        "ready_for_phase_4": all(automated_checks.values()) and checks["resource_budget_reviewed"],
         "parity_match_pct": parity_match_pct,
         "parity_comparisons": parity_comparisons,
         "required_parity_comparisons": parity_target,
