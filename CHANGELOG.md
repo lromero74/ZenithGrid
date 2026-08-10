@@ -5,6 +5,11 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.39.116] - 2026-08-10
+
+### Fixed
+- **Canonical stream closes now retry when the shared Coinbase REST budget is temporarily allocated elsewhere.** A close is retained for authoritative reconciliation instead of being discarded during history warm-up, so an avoidable allocation delay cannot fail the production-evidence cohort.
+
 ## [v3.39.115] - 2026-08-10
 
 ### Changed
