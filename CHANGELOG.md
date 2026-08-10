@@ -5,6 +5,11 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.39.123] - 2026-08-10
+
+### Fixed
+- **Market-stream acceptance no longer records false repair-SLA failures during startup history warm-up.** Repair timing begins only after a series is history-ready, while real live gaps continue to block promotion. Existing v7 snapshots are reset to start a clean corrected evidence window.
+
 ## [v3.39.122] - 2026-08-10
 
 ### Fixed
