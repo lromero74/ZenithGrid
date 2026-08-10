@@ -1615,6 +1615,7 @@
   "backend/app/market_stream/acceptance_gate.py": {
     "classes": {},
     "functions": [
+      "_acceptance_schema_check",
       "_coinbase_throttle_evidence_clean",
       "_is_fresh",
       "_parity_match_pct",

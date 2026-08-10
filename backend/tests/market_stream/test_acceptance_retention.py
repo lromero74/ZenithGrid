@@ -4,7 +4,7 @@ Production showed the requirement cohort changes every few minutes under real
 trading (positions opening/closing, category/delist/status changes), and the
 v4 tracker reset ALL quantitative evidence on every change — 18 resets in
 three hours made the evidence window structurally uncompletable. These tests
-cover the v6 semantics: requirement changes prune/keep per-series state
+cover the current schema semantics: requirement changes prune/keep per-series state
 without resetting the window; warming transitions pause evidence accrual
 instead of resetting; the repair-SLA latch is scoped to cohort membership.
 Genuine discontinuities (continuity gaps, Coinbase throttling, restarts)
@@ -16,7 +16,7 @@ from decimal import Decimal
 
 import pytest
 
-from app.market_stream.acceptance import MIN_EVIDENCE_WINDOW_SECONDS, StreamAcceptanceTracker
+from app.market_stream.acceptance import ACCEPTANCE_SCHEMA_VERSION, MIN_EVIDENCE_WINDOW_SECONDS, StreamAcceptanceTracker
 from app.market_stream.acceptance_gate import assess_acceptance
 from app.market_stream.models import ClosedCandle, TradeEvent
 
@@ -237,12 +237,12 @@ class TestBreachLatchCohortScope:
         assert snapshot["window_reset_reason"] == "continuity_gap"
 
 
-class TestSchemaV6:
-    def test_snapshot_is_version_6_and_assessment_accepts_it(self):
+class TestCurrentSchema:
+    def test_snapshot_uses_current_version_and_assessment_accepts_it(self):
         tracker = _tracker()
         _observe_ready(tracker, BASE + timedelta(seconds=5))
         snapshot = tracker.snapshot(now=BASE + timedelta(seconds=6))
-        assert snapshot["version"] == 6
+        assert snapshot["version"] == ACCEPTANCE_SCHEMA_VERSION
 
         result = assess_acceptance(
             {"checked_at": snapshot["checked_at"]},
@@ -250,8 +250,8 @@ class TestSchemaV6:
             {"evidence_version": 1, "evidence_started_at": snapshot["window_started_at"]},
             now=BASE + timedelta(seconds=6),
         )
-        assert result["checks"]["acceptance_schema_v6"] is True
-        assert "acceptance_schema_v5" not in result["checks"]
+        assert result["checks"][f"acceptance_schema_v{ACCEPTANCE_SCHEMA_VERSION}"] is True
+        assert f"acceptance_schema_v{ACCEPTANCE_SCHEMA_VERSION - 1}" not in result["checks"]
 
     def test_generation_equality_survives_retention(self):
         tracker = _tracker()
