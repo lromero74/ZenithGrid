@@ -83,6 +83,23 @@ async def test_enabled_lifecycle_starts_and_stores_supervisor():
 
 
 @pytest.mark.asyncio
+async def test_public_market_stream_lifecycle_does_not_attach_authenticated_websocket_subscription():
+    app = SimpleNamespace(state=SimpleNamespace())
+    settings = MagicMock(stream_market_data_enabled=True)
+    supervisor = MagicMock(start=AsyncMock(return_value=True))
+    config = MagicMock(parity_sample_size=0, allowed_lateness_seconds=1)
+
+    with (
+        patch("app.market_stream.lifecycle.StreamMarketDataConfig.from_settings", return_value=config),
+        patch("app.market_stream.lifecycle.StreamAcceptanceTracker"),
+        patch("app.market_stream.lifecycle.CoinbaseStreamSupervisor", return_value=supervisor) as supervisor_class,
+    ):
+        assert await start_market_stream(app, settings, AsyncMock()) is True
+
+    assert "websocket_jwt_provider" not in supervisor_class.call_args.kwargs
+
+
+@pytest.mark.asyncio
 async def test_lifecycle_process_wide_public_rate_limit_feedback_is_cross_loop_safe_and_unsubscribed():
     app = SimpleNamespace(state=SimpleNamespace())
     settings = MagicMock(stream_market_data_enabled=True)
