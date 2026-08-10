@@ -50,6 +50,32 @@ async def test_finalizer_returns_canonical_candle_and_raw_comparison_pair():
 
 
 @pytest.mark.asyncio
+async def test_finalizer_canonicalizes_only_one_minute_source_candles():
+    raw = _candle()
+    raw_rollup = raw.__class__(**{**raw.__dict__, "timeframe": "FIVE_MINUTE"})
+    canonical = _candle(close="100.5")
+    backfill = SimpleNamespace(backfill_requirements=AsyncMock(return_value=RequirementBackfillResult(
+        completed={("BTC-USD", "ONE_MINUTE"): (canonical,)},
+        deferred=(),
+        errors={},
+        request_count=1,
+    )))
+    finalizer = CanonicalCloseFinalizer(backfill, settle_delay_seconds=0)
+    finalizer.queue_canonical_closes((raw, raw_rollup), queued_at=BASE_TIME)
+
+    result = await finalizer.finalize_ready_candles(now=BASE_TIME)
+
+    assert result.finalized == (canonical,)
+    assert result.comparisons == ((raw, canonical),)
+    assert finalizer.pending_series == set()
+    backfill.backfill_requirements.assert_awaited_once_with(
+        {("BTC-USD", "ONE_MINUTE"): 2},
+        end=raw.start + 60,
+        request_limit=20,
+    )
+
+
+@pytest.mark.asyncio
 async def test_finalizer_defers_unavailable_reference_without_dispatching_raw_candle():
     raw = _candle()
     backfill = SimpleNamespace(backfill_requirements=AsyncMock(return_value=RequirementBackfillResult(

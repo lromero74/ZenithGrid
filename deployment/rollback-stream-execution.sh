@@ -65,25 +65,31 @@ tracked_checkout_changes() {
 }
 
 select_trading_topology() {
+    # fedora.local production uses split user units through zenith-box.
     local local_unit="user:zenithgrid-local.service"
+    local user_trader_unit="user:zenithgrid-trader.service"
     local local_active=0
     local local_enabled=0
     local combined_active=0
     local trader_active=0
+    local user_trader_active=0
     local combined_enabled=0
     local trader_enabled=0
+    local user_trader_enabled=0
     service_is_active "$local_unit" && local_active=1
     service_is_enabled "$local_unit" && local_enabled=1
     service_is_active zenithgrid.service && combined_active=1
     service_is_active zenithgrid-trader.service && trader_active=1
+    service_is_active "$user_trader_unit" && user_trader_active=1
     service_is_enabled zenithgrid.service && combined_enabled=1
     service_is_enabled zenithgrid-trader.service && trader_enabled=1
+    service_is_enabled "$user_trader_unit" && user_trader_enabled=1
 
-    if ((local_active + combined_active + trader_active > 1)); then
+    if ((local_active + combined_active + trader_active + user_trader_active > 1)); then
         echo "Multiple ZenithGrid trading topologies are active; refusing ambiguous operation." >&2
         return 1
     fi
-    if ((local_enabled + combined_enabled + trader_enabled > 1)); then
+    if ((local_enabled + combined_enabled + trader_enabled + user_trader_enabled > 1)); then
         echo "Multiple ZenithGrid trading topologies are enabled; refusing ambiguous operation." >&2
         return 1
     fi
@@ -92,11 +98,11 @@ select_trading_topology() {
         return
     fi
 
-    if ((combined_active + trader_active > 1)); then
+    if ((combined_active + trader_active + user_trader_active > 1)); then
         echo "Both combined and split trader units are active; refusing ambiguous rollback." >&2
         return 1
     fi
-    if ((combined_enabled + trader_enabled > 1)); then
+    if ((combined_enabled + trader_enabled + user_trader_enabled > 1)); then
         echo "Both combined and split trader units are enabled; refusing ambiguous rollback." >&2
         return 1
     fi
@@ -109,7 +115,9 @@ select_trading_topology() {
         return 1
     fi
 
-    if ((trader_active == 1 || trader_enabled == 1)); then
+    if ((user_trader_active == 1 || user_trader_enabled == 1)); then
+        printf '%s|%s\n' "$user_trader_unit" "http://127.0.0.1:8101/api/health"
+    elif ((trader_active == 1 || trader_enabled == 1)); then
         printf '%s|%s\n' "zenithgrid-trader.service" "http://127.0.0.1:8101/api/health"
     elif ((combined_active == 1 || combined_enabled == 1)); then
         printf '%s|%s\n' "zenithgrid.service" "http://127.0.0.1:8100/api/health"

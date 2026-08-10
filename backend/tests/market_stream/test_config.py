@@ -18,6 +18,7 @@ def test_stream_config_is_disabled_and_shadow_only_by_default():
     assert config.repair_interval_seconds == 60
     assert config.subscription_reconcile_seconds == 60
     assert config.product_reconcile_seconds == 3600
+    assert config.canonical_close_requests_per_minute == 48
     assert config.canary_bot_ids == ()
     assert config.canary_routes == ()
 
@@ -73,6 +74,7 @@ def test_stream_config_maps_all_application_settings():
         stream_stale_after_seconds=15,
         stream_reconnect_max_seconds=90,
         stream_parity_sample_size=12,
+        stream_canonical_close_requests_per_minute=48,
         get_stream_canary_bot_ids=lambda: [41, 42],
         get_stream_canary_routes=lambda: [(10, 41, 7), (11, 42, 8)],
         get_stream_acceptance_routes=lambda: [],
@@ -96,6 +98,7 @@ def test_stream_config_maps_all_application_settings():
         "stale_after_seconds": 15,
         "reconnect_max_seconds": 90,
         "parity_sample_size": 12,
+        "canonical_close_requests_per_minute": 48,
         "canary_bot_ids": (41, 42),
         "canary_routes": ((10, 41, 7), (11, 42, 8)),
         "acceptance_routes": (),
@@ -119,6 +122,7 @@ def test_stream_config_rejects_unsafe_connection_limit_from_settings():
         stream_stale_after_seconds=10,
         stream_reconnect_max_seconds=60,
         stream_parity_sample_size=20,
+        stream_canonical_close_requests_per_minute=48,
         get_stream_canary_bot_ids=lambda: [],
         get_stream_canary_routes=lambda: [],
         get_stream_acceptance_routes=lambda: [],
