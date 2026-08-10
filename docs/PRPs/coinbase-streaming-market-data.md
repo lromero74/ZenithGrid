@@ -1155,12 +1155,12 @@ After a tagged Phases 0-3 release is deployed and shadow ingestion is enabled, i
 machine-readable gate without changing runtime state:
 
 ```bash
-ssh zenithgrid-ls 'cd ~/ZenithGrid && \
-  backend/venv/bin/python3 scripts/check_stream_acceptance.py --json'
+ssh fedora.local 'distrobox enter zenith-box -- bash -lc "cd /home/louis/ZenithGrid && \
+  backend/venv/bin/python3 scripts/check_stream_acceptance.py --json"'
 ```
 
 After separately reviewing CPU, RSS, socket bandwidth, and Redis usage against the agreed
-Lightsail budgets, rerun with `--resource-budget-reviewed`. The command exits nonzero until
+Fedora budgets, rerun with `--resource-budget-reviewed`. The command exits nonzero until
 all automated gates and that explicit review pass. The first `v3.35.0` production window
 was invalidated by the shadow findings recorded above and must not be credited toward the
 evidence gate.
@@ -1343,7 +1343,7 @@ Lifecycle integration:
 - start only in `trader`/`combined` after acquiring trading leader;
 - stop before Redis closes and during leader-loss shutdown;
 - never start on the web role;
-- do not start on fedora warm standby;
+- do not start a second Fedora manager or trader;
 - test startup failure/cancellation and clean socket closure.
 
 ### Phase 2 - Canonical 1m candle builder and rollups
@@ -1474,8 +1474,8 @@ seconds, and searches the
 service/kernel journals for both leader-loss paths and OOM evidence:
 
 ```bash
-ssh zenithgrid-ls 'cd ~/ZenithGrid && \
-  backend/venv/bin/python3 scripts/check_stream_resources.py --json'
+ssh fedora.local 'distrobox enter zenith-box -- bash -lc "cd /home/louis/ZenithGrid && \
+  backend/venv/bin/python3 scripts/check_stream_resources.py --json"'
 ```
 
 The command samples for 900 seconds at 30-second intervals. Runtime bounds reject windows
@@ -3764,7 +3764,7 @@ cohort cardinality and do not credit empty market intervals as missed stream can
 ## Rollout and Deployment
 
 1. Ship Phases 0-3 with stream disabled by default.
-2. Enable `STREAM_MARKET_DATA_ENABLED=true`, `STREAM_SHADOW_MODE=true` on Lightsail.
+2. Enable `STREAM_MARKET_DATA_ENABLED=true`, `STREAM_SHADOW_MODE=true` on the Fedora production host.
 3. Observe ingestion/parity only; current REST monitor remains sole execution owner.
 4. Ship shadow evaluator; compare results without orders.
 5. Enable the exact paper route only after Phase 3 passes:
@@ -3772,10 +3772,14 @@ cohort cardinality and do not credit empty market intervals as missed stream can
 6. Enable one real canary only after acceptance review.
 7. Expand progressively; never bulk-switch all bots.
 
-The canonical deploy remains:
+The canonical Fedora deployment builds the frontend artifact off-host, uploads it to
+`~/ZenithGrid/frontend/releases/vX.Y.Z/`, then activates it and restarts the active
+`zenithgrid-local.service` manager:
 
 ```bash
-deployment/ship-lightsail.sh vX.Y.Z --backend
+ssh fedora.local 'cd ~/ZenithGrid && git pull --ff-only origin main && \
+  bash deployment/activate-frontend-release.sh vX.Y.Z && \
+  systemctl --user restart zenithgrid-local.service'
 ```
 
 The Phase 3 evidence window starts only after the tagged release is deployed with
@@ -3788,8 +3792,7 @@ shadow subscriptions, repair, parity, and decision evidence to that route while 
 bot remains REST-owned. The setting is valid only for shadow ingestion and is cleared by
 both paper-canary activation and rollback tooling.
 
-Do not start the fedora warm standby. Do not start a second trader or modify/bypass the
-trading-leader key.
+Do not start a second Fedora manager or trader, or modify/bypass the trading-leader key.
 
 ---
 
@@ -3869,7 +3872,7 @@ provide a separately reviewed idempotent migration/rollback.
 
 These decisions should be resolved through shadow measurements, not guesses:
 
-1. Number of WebSocket shards and maximum products per shard on Lightsail.
+1. Number of WebSocket shards and maximum products per shard on the Fedora production host.
 2. Allowed trade lateness window before closing a 1m candle.
 3. Exact empty-minute candle policy and parity implications.
 4. REST OHLCV parity tolerances, especially volume and late trades.
