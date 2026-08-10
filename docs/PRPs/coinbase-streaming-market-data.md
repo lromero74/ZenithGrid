@@ -1155,8 +1155,9 @@ After a tagged Phases 0-3 release is deployed and shadow ingestion is enabled, i
 machine-readable gate without changing runtime state:
 
 ```bash
-ssh fedora.local 'distrobox enter zenith-box -- bash -lc "cd /home/louis/ZenithGrid && \
-  backend/venv/bin/python3 scripts/check_stream_acceptance.py --json"'
+ssh fedora.local 'distrobox enter zenith-box -- bash -lc "cd /home/louis/ZenithGrid/backend && \
+  set -a && source .env.banmonitor && set +a && \
+  venv/bin/python3 ../scripts/check_stream_acceptance.py --json"'
 ```
 
 After separately reviewing CPU, RSS, socket bandwidth, and Redis usage against the agreed
@@ -1474,8 +1475,9 @@ seconds, and searches the
 service/kernel journals for both leader-loss paths and OOM evidence:
 
 ```bash
-ssh fedora.local 'distrobox enter zenith-box -- bash -lc "cd /home/louis/ZenithGrid && \
-  backend/venv/bin/python3 scripts/check_stream_resources.py --json"'
+ssh fedora.local 'distrobox enter zenith-box -- bash -lc "cd /home/louis/ZenithGrid/backend && \
+  set -a && source .env.banmonitor && set +a && \
+  venv/bin/python3 ../scripts/check_stream_resources.py --json"'
 ```
 
 The command samples for 900 seconds at 30-second intervals. Runtime bounds reject windows
