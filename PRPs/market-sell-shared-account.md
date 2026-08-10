@@ -94,4 +94,4 @@ cd backend
 manager-can / view-only-cannot / non-member-cannot / owner-default-still-works — 4 cases minimum.
 
 ## Rollout
-Backend code-only; `./bot.sh restart --prod` equivalent (on Lightsail: `sudo systemctl restart zenithgrid`). No migration.
+Backend code-only; deploy the tagged release with the Fedora procedure in [`docs/DEPLOYMENT.md`](../docs/DEPLOYMENT.md). No migration.

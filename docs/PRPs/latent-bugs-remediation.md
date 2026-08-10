@@ -305,7 +305,7 @@ python scripts/symbol_registry.py --write   # if new symbols intentional
 8. [ ] Dust threshold alignment (BUG-7)  
 9. [ ] Soft-ceiling helper / price 0 / hide dynamic allocation (BUG-8/9/10)  
 10. [ ] CHANGELOG backfill (PROC-1) + ship entries for fixes  
-11. [ ] Lint, full relevant pytest, deploy via `deployment/ship-lightsail.sh`
+11. [ ] Lint, full relevant pytest, deploy via the Fedora procedure in [`docs/DEPLOYMENT.md`](../DEPLOYMENT.md)
 
 ---
 

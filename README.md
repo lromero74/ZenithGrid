@@ -443,7 +443,7 @@ python3 update.py --yes
 ### Backend won't start
 ```bash
 # Check production logs on fedora.local
-ssh louis@fedora.local 'journalctl --user -u zenithgrid-web -u zenithgrid-trader -f'
+ssh fedora.local 'journalctl --user -u zenithgrid-local.service -f'
 
 # Common issues:
 # - Missing API credentials (add to backend/.env)

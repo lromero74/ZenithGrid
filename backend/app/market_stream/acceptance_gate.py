@@ -121,7 +121,7 @@ def assess_acceptance(
         and decision_fields["comparisons"] == decision_comparisons + context_mismatches
     )
     checks = {
-        "acceptance_schema_v5": acceptance.get("version") == 5 and not isinstance(acceptance.get("version"), bool),
+        "acceptance_schema_v6": acceptance.get("version") == 6 and not isinstance(acceptance.get("version"), bool),
         "health_fresh": _is_fresh(health.get("checked_at"), checked_at, 30),
         "acceptance_fresh": _is_fresh(acceptance.get("last_observed_at"), checked_at, 30),
         "candle_progress_fresh": _is_fresh(acceptance.get("last_trade_at"), checked_at, 300),

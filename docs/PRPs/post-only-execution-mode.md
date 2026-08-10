@@ -236,7 +236,7 @@ any position query), **regression-check** (execution-path changes), **test-audit
 - [x] Would users pay: maker-fee guarantee + per-deal control + fill transparency are premium-tier differentiators.
 
 ## Rollback Plan
-- Backup before migrating: `pg_dump -Fc` on Lightsail; dev: `cp backend/trading.db backend/trading.db.bak.$(date +%s)`.
+- Backup before migrating: `pg_dump -Fc` on Fedora inside `zenith-box`; dev: `cp backend/trading.db backend/trading.db.bak.$(date +%s)`.
 - The column is additive + nullable and every code path defaults to `market` when
   `execution_override IS NULL`, so shipping is a no-op until a deal is toggled.
 - Revert: drop the toggle UI + endpoint; leave the (harmless, nullable) column, or
