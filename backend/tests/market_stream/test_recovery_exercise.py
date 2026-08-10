@@ -74,7 +74,7 @@ def test_recovery_exercise_telemetry_preflight_is_fail_closed():
         "shards": {"0": {"connected": True}},
     }
     acceptance = {
-        "version": 5,
+        "version": 6,
         "restart_recovery_pending": False,
         "repair_sla_breach_count": 0,
         "degraded_series_count": 0,

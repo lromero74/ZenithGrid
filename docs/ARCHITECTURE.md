@@ -20,7 +20,7 @@
 The backend runs in the `zenith-box` Distrobox container as the systemd user service `zenithgrid-local.service`, with web and trader processes serving FastAPI on `127.0.0.1:8100` and `127.0.0.1:8101`.
 Fedora nginx proxies public Cloudflare Tunnel traffic to the web process; frontend releases are built into `frontend/releases` and atomically activated for nginx.
 Public URL: `https://tradebot.romerotechsolutions.com`
-In **PROD mode**, the frontend is a production build (`vite build`) served by the FastAPI backend.
+In **PROD mode**, nginx serves the atomically activated frontend release and proxies API traffic to the web process.
 In **DEV mode**, a separate Vite dev server provides HMR for frontend development.
 Services auto-start on boot.
 
@@ -34,10 +34,12 @@ graph TB
         FE[React Frontend<br/>production build]
     end
 
-    subgraph "AWS Lightsail (us-east-1)"
-        CF[Cloudflare edge<br/>proxied A -> origin]
-        NGX[Nginx<br/>TLS :443 reverse proxy]
-        BE[zenithgrid.service<br/>native systemd<br/>FastAPI :8100<br/>serves frontend + API]
+    subgraph "fedora.local / zenith-box Distrobox"
+        CF[Cloudflare Tunnel edge]
+        NGX[Nginx<br/>TLS :443 reverse proxy<br/>serves frontend release]
+        MGR[zenithgrid-local.service<br/>systemd user manager]
+        WEB[Web process<br/>FastAPI :8100]
+        TRADER[Trader process<br/>FastAPI :8101]
         DB[(PostgreSQL 16<br/>local<br/>zenithgrid)]
         BG[Background Tasks<br/>23 scheduled jobs]
         SES[AWS SES<br/>Email Service]
@@ -55,19 +57,23 @@ graph TB
 
     FE <-->|HTTPS| CF
     CF --> NGX
-    NGX <-->|reverse proxy| BE
-    BE <--> DB
+    NGX <-->|API reverse proxy| WEB
+    MGR --> WEB
+    MGR --> TRADER
+    WEB <--> DB
+    TRADER <--> DB
     BG --> DB
-    BE <--> CB
-    BE <--> BB
-    BE <--> MT5
-    BE <--> AI
-    BE <--> DEX
+    WEB <--> CB
+    TRADER <--> CB
+    TRADER <--> BB
+    TRADER <--> MT5
+    WEB <--> AI
+    TRADER <--> DEX
     BG --> NEWS
     BG --> MKT
     BG --> CB
     BG --> BB
-    BE --> SES
+    WEB --> SES
 ```
 
 ---

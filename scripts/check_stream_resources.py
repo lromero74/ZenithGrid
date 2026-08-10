@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Sample Lightsail stream resource usage over a comparable time window."""
+"""Sample Fedora/Distrobox stream resource usage over a comparable time window."""
 
 import argparse
 import asyncio

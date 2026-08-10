@@ -112,7 +112,7 @@ Plus: `multiuser-security` agent after item A; `regression-check` agent on the b
 - [ ] Directly monetizable: no — de-risks everything monetizable.
 
 ## Rollback Plan
-No schema changes. Item A and item C are the only behavior changes and are isolated commits — `git revert` either independently. Standard tag rollback: redeploy previous tag via `deployment/ship-lightsail.sh <prev> --backend`.
+No schema changes. Item A and item C are the only behavior changes and are isolated commits — `git revert` either independently. Standard tag rollback: redeploy the previous tag with the Fedora procedure in [`docs/DEPLOYMENT.md`](../DEPLOYMENT.md).
 
 ## Quality Score: 8/10
 Every finding is verified with file:line evidence from the audit agents. Residual risk: (a) item A requires per-endpoint scoping decisions that need the endpoints read at implementation time; (b) item C's reconciler differences (polled client, terminal-status guard, raise-vs-flag) must be mapped exactly before consolidating — budgeted in the work description.

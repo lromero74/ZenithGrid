@@ -120,13 +120,13 @@ cd frontend && npx tsc --noEmit
 
 ### Backend Issues
 ```bash
-# View live production logs (AWS Lightsail / native systemd)
-ssh ubuntu@origin.bigtruckincrypto.com 'sudo journalctl -u zenithgrid -f'
+# View live production logs (fedora.local / zenith-box Distrobox)
+ssh fedora.local 'journalctl --user -u zenithgrid-local.service -f'
 
 # View live logs (local / bot.sh)
 tail -f .pids/backend.log
 
-# Production database is local PostgreSQL 16 on the Lightsail box (db zenithgrid).
+# Production database is local PostgreSQL 16 in Fedora's zenith-box (db zenithgrid).
 # Local/dev database details depend on your .env.
 
 # Check API docs

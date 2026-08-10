@@ -192,7 +192,7 @@ cd frontend && npx vitest run src/utils/marketSentiment.test.ts && npx tsc --noE
 ## Rollback Plan
 
 - Code-only; no schema required for P0/P1 (status spelling migration optional).  
-- `git revert` merge or redeploy previous tag via `ship-lightsail.sh`.  
+- `git revert` merge or redeploy the previous tag with the Fedora procedure in [`docs/DEPLOYMENT.md`](../DEPLOYMENT.md).
 - Frontend-only pieces: rollback dist with `activate-frontend-release.sh --rollback`.
 
 ---

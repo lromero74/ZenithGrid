@@ -2516,7 +2516,7 @@ def _ready_recovery_exercise_supervisor(*, redis=None, now=None):
     pipeline.get_gap_requirements.return_value = {}
     acceptance = MagicMock()
     acceptance.snapshot.return_value = {
-        "version": 5,
+        "version": 6,
         "checked_at": checked_at.isoformat(),
         "restart_recovery_pending": False,
         "repair_sla_breach_count": 0,

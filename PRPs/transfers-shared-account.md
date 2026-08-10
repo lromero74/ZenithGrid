@@ -68,4 +68,4 @@ cd backend
 member-sees / non-member-empty / IDOR-by-account_id-blocked — for both list and summary.
 
 ## Rollout
-Backend code-only; `sudo systemctl restart zenithgrid`. No migration.
+Backend code-only; deploy the tagged release with the Fedora procedure in [`docs/DEPLOYMENT.md`](../docs/DEPLOYMENT.md). No migration.

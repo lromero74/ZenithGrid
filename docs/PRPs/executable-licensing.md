@@ -636,7 +636,7 @@ bash deployment/build-binary.sh
 ---
 
 ## Rollback Plan
-Since this feature is purely additive (a new build target and licensing layer), the existing development setup (`uvicorn` backend + `Vite` dev server) and production deployment script (`deployment/ship-lightsail.sh`) are unaffected. If licensing or binary compilation is disabled via configuration, the application runs in self-hosted open source mode.
+Since this feature is purely additive (a new build target and licensing layer), the existing development setup (`uvicorn` backend + `Vite` dev server) and Fedora production deployment procedure ([`docs/DEPLOYMENT.md`](../DEPLOYMENT.md)) are unaffected. If licensing or binary compilation is disabled via configuration, the application runs in self-hosted open source mode.
 
 ---
 
