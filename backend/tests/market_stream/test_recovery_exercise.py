@@ -6,6 +6,7 @@ import stat
 import pytest
 
 from app.market_stream.recovery_exercise import parse_recovery_exercise_command
+from app.market_stream.acceptance import ACCEPTANCE_SCHEMA_VERSION
 from app.market_stream.recovery_exercise import (
     RecoveryExerciseCommand,
     is_safe_recovery_exercise_time,
@@ -74,7 +75,7 @@ def test_recovery_exercise_telemetry_preflight_is_fail_closed():
         "shards": {"0": {"connected": True}},
     }
     acceptance = {
-        "version": 6,
+        "version": ACCEPTANCE_SCHEMA_VERSION,
         "restart_recovery_pending": False,
         "repair_sla_breach_count": 0,
         "degraded_series_count": 0,

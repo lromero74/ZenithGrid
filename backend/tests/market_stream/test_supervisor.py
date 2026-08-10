@@ -7,7 +7,7 @@ from unittest.mock import ANY, AsyncMock, MagicMock, call, patch
 
 import pytest
 
-from app.market_stream.acceptance import ACCEPTANCE_REDIS_KEY, StreamAcceptanceTracker
+from app.market_stream.acceptance import ACCEPTANCE_REDIS_KEY, ACCEPTANCE_SCHEMA_VERSION, StreamAcceptanceTracker
 from app.market_stream.close_capture import ShadowCloseCaptureWriter, queue_shadow_closes
 from app.market_stream.config import StreamMarketDataConfig
 from app.market_stream.connection import build_product_subscription_plan
@@ -2516,7 +2516,7 @@ def _ready_recovery_exercise_supervisor(*, redis=None, now=None):
     pipeline.get_gap_requirements.return_value = {}
     acceptance = MagicMock()
     acceptance.snapshot.return_value = {
-        "version": 6,
+        "version": ACCEPTANCE_SCHEMA_VERSION,
         "checked_at": checked_at.isoformat(),
         "restart_recovery_pending": False,
         "repair_sla_breach_count": 0,

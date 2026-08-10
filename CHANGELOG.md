@@ -5,6 +5,11 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.39.122] - 2026-08-10
+
+### Fixed
+- **Market-stream acceptance now begins a fresh evidence window after restoring public trade updates.** Snapshots from the previously silent public-feed generation are rejected, so only live post-fix candles can qualify the next phase.
+
 ## [v3.39.121] - 2026-08-10
 
 ### Fixed

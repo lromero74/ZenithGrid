@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from app.market_stream.acceptance import (
+    ACCEPTANCE_SCHEMA_VERSION,
     MIN_EVIDENCE_WINDOW_SECONDS,
     MIN_PRODUCT_SAMPLE_COVERAGE_PCT,
     _deserialize_series,
@@ -47,6 +48,13 @@ DECISION_CONTEXT_FIELDS = (
     "prior_mismatches",
     "position_mismatches",
 )
+
+
+def _acceptance_schema_check(acceptance: dict[str, Any]) -> tuple[str, bool]:
+    version = acceptance.get("version")
+    return f"acceptance_schema_v{ACCEPTANCE_SCHEMA_VERSION}", (
+        version == ACCEPTANCE_SCHEMA_VERSION and not isinstance(version, bool)
+    )
 
 
 def assess_acceptance(
@@ -120,8 +128,9 @@ def assess_acceptance(
         valid_decision_fields
         and decision_fields["comparisons"] == decision_comparisons + context_mismatches
     )
+    schema_check_name, schema_check_passed = _acceptance_schema_check(acceptance)
     checks = {
-        "acceptance_schema_v6": acceptance.get("version") == 6 and not isinstance(acceptance.get("version"), bool),
+        schema_check_name: schema_check_passed,
         "health_fresh": _is_fresh(health.get("checked_at"), checked_at, 30),
         "acceptance_fresh": _is_fresh(acceptance.get("last_observed_at"), checked_at, 30),
         "candle_progress_fresh": _is_fresh(acceptance.get("last_trade_at"), checked_at, 300),
