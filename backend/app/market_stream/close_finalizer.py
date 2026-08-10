@@ -145,10 +145,6 @@ class CanonicalCloseFinalizer:
                     comparisons.append((raw, reference))
                     self._pending.pop(pending_key, None)
                     continue
-                if key in result.deferred:
-                    self._pending.pop(pending_key, None)
-                    skipped.append(pending_key)
-                    continue
                 deferred.append(pending_key)
                 self._pending[pending_key] = _PendingCanonicalClose(
                     raw,

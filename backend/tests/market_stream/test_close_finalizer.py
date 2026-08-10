@@ -97,29 +97,46 @@ async def test_finalizer_defers_unavailable_reference_without_dispatching_raw_ca
 
 
 @pytest.mark.asyncio
-async def test_finalizer_drops_unsampled_candidates_after_the_shared_rest_budget_is_spent():
+async def test_finalizer_retries_capacity_deferred_candidates_after_the_shared_rest_budget_is_spent():
     first = _candle(product_id="BTC-USD")
     second = _candle(product_id="ETH-USD")
     backfill = SimpleNamespace(
         max_requests_per_run=1,
-        backfill_requirements=AsyncMock(return_value=RequirementBackfillResult(
-            completed={("BTC-USD", "ONE_MINUTE"): (first,)},
-            deferred=(("ETH-USD", "ONE_MINUTE"),),
-            errors={},
-            request_count=1,
+        backfill_requirements=AsyncMock(side_effect=(
+            RequirementBackfillResult(
+                completed={("BTC-USD", "ONE_MINUTE"): (first,)},
+                deferred=(("ETH-USD", "ONE_MINUTE"),),
+                errors={},
+                request_count=1,
+            ),
+            RequirementBackfillResult(
+                completed={("ETH-USD", "ONE_MINUTE"): (second,)},
+                deferred=(),
+                errors={},
+                request_count=1,
+            ),
         )),
     )
     finalizer = CanonicalCloseFinalizer(backfill, settle_delay_seconds=0, max_requests_per_minute=2)
     finalizer.queue_canonical_closes((first, second), queued_at=BASE_TIME)
 
-    result = await finalizer.finalize_ready_candles(now=BASE_TIME)
+    first_result = await finalizer.finalize_ready_candles(now=BASE_TIME)
+    second_result = await finalizer.finalize_ready_candles(now=BASE_TIME + timedelta(seconds=5))
 
-    assert result.finalized == (first,)
-    assert result.skipped == (("ETH-USD", "ONE_MINUTE", second.start),)
+    assert first_result.finalized == (first,)
+    assert first_result.deferred == (("ETH-USD", "ONE_MINUTE", second.start),)
+    assert first_result.skipped == ()
+    assert second_result.finalized == (second,)
+    assert second_result.skipped == ()
     assert finalizer.pending_series == set()
-    backfill.backfill_requirements.assert_awaited_once_with(
+    backfill.backfill_requirements.assert_any_await(
         {("BTC-USD", "ONE_MINUTE"): 2, ("ETH-USD", "ONE_MINUTE"): 2},
         end=first.start + 60,
+        request_limit=1,
+    )
+    backfill.backfill_requirements.assert_any_await(
+        {("ETH-USD", "ONE_MINUTE"): 2},
+        end=second.start + 60,
         request_limit=1,
     )
 
