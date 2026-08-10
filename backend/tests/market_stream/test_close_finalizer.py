@@ -97,6 +97,40 @@ async def test_finalizer_defers_unavailable_reference_without_dispatching_raw_ca
 
 
 @pytest.mark.asyncio
+async def test_finalizer_does_not_block_newer_ready_candles_behind_unavailable_oldest_reference():
+    oldest = _candle(product_id="BTC-USD", start=1_786_281_600)
+    newer = _candle(product_id="ETH-USD", start=1_786_281_660)
+    canonical_newer = _candle(product_id="ETH-USD", start=newer.start, close="100.5")
+    backfill = SimpleNamespace(
+        max_requests_per_run=2,
+        backfill_requirements=AsyncMock(side_effect=(
+            RequirementBackfillResult(
+                completed={},
+                deferred=(),
+                errors={("BTC-USD", "ONE_MINUTE"): "REST candle unavailable"},
+                request_count=1,
+            ),
+            RequirementBackfillResult(
+                completed={("ETH-USD", "ONE_MINUTE"): (canonical_newer,)},
+                deferred=(),
+                errors={},
+                request_count=1,
+            ),
+        )),
+    )
+    finalizer = CanonicalCloseFinalizer(backfill, settle_delay_seconds=0, max_requests_per_minute=2)
+    finalizer.queue_canonical_closes((oldest, newer), queued_at=BASE_TIME)
+
+    result = await finalizer.finalize_ready_candles(now=BASE_TIME)
+
+    assert result.finalized == (canonical_newer,)
+    assert result.comparisons == ((newer, canonical_newer),)
+    assert result.deferred == (("BTC-USD", "ONE_MINUTE", oldest.start),)
+    assert finalizer.pending_series == {("BTC-USD", "ONE_MINUTE")}
+    assert backfill.backfill_requirements.await_count == 2
+
+
+@pytest.mark.asyncio
 async def test_finalizer_retries_capacity_deferred_candidates_after_the_shared_rest_budget_is_spent():
     first = _candle(product_id="BTC-USD")
     second = _candle(product_id="ETH-USD")
