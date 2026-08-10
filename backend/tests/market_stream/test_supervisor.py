@@ -22,11 +22,8 @@ from app.market_stream.recovery_exercise import STREAM_RECOVERY_EXERCISE_CHANNEL
 from app.market_stream.rest_budget import StreamRestRequestBudget
 from app.market_stream.repair_coordination import publish_parity_forever, update_repair_backoff
 from app.market_stream.close_finalizer import CANONICAL_CLOSE_PUBLICATION_GRACE_SECONDS
-from app.market_stream.supervisor import (
-    COINBASE_MARKET_DATA_URL,
-    CoinbaseStreamSupervisor,
-    normalize_current_snapshot_trades,
-)
+from app.market_stream.supervisor import CoinbaseStreamSupervisor
+from app.market_stream.supervisor_runtime import COINBASE_MARKET_DATA_URL, normalize_current_snapshot_trades
 from app.market_stream.subscriptions import BotStreamSubscription, StreamSubscriptionIndex
 
 
@@ -125,6 +122,20 @@ def test_supervisor_waits_for_canonical_rest_publication_grace():
 
     assert supervisor.canonical_close_finalizer is not None
     assert supervisor.canonical_close_finalizer.settle_delay_seconds == CANONICAL_CLOSE_PUBLICATION_GRACE_SECONDS
+
+
+def test_supervisor_uses_configured_canonical_close_capacity_not_parity_sample_capacity():
+    parity = CandleParityService(max_requests_per_minute=20)
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True, canonical_close_requests_per_minute=48),
+        redis=AsyncMock(),
+        requirement_loader=AsyncMock(),
+        backfill=AsyncMock(),
+        parity_service=parity,
+    )
+
+    assert supervisor.canonical_close_finalizer is not None
+    assert supervisor.canonical_close_finalizer.max_requests_per_minute == 48
 
 
 def _closed_candle(start=60, product_id="BTC-USD"):
@@ -514,6 +525,54 @@ async def test_execution_supervisor_activates_controller_before_coordinator_and_
 
 
 @pytest.mark.asyncio
+async def test_execution_supervisor_refuses_product_universe_above_canonical_capacity():
+    products = tuple(f"COIN{index}-USD" for index in range(46))
+    subscription = BotStreamSubscription(
+        bot_id=41,
+        category_user_id=7,
+        account_id=10,
+        strategy_type="conditional_dca",
+        requirements=tuple((product_id, "ONE_MINUTE", 2) for product_id in products),
+        open_position_product_ids=(),
+    )
+    loader = MagicMock()
+    loader.load_subscription_index = AsyncMock(return_value=StreamSubscriptionIndex((subscription,)))
+    controller = MagicMock(
+        activate_index=AsyncMock(),
+        start=AsyncMock(),
+    )
+    connect = AsyncMock()
+    redis = AsyncMock()
+    redis.get.return_value = None
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(
+            enabled=True,
+            shadow_mode=False,
+            execution_enabled=True,
+            canary_routes=((10, 41, 7),),
+            canonical_close_requests_per_minute=48,
+        ),
+        redis=redis,
+        product_loader=AsyncMock(return_value=[
+            {"product_id": product_id, "status": "online", "trading_disabled": False}
+            for product_id in products
+        ]),
+        connect=connect,
+        requirement_loader=loader,
+        backfill=AsyncMock(),
+        execution_evaluation_factory=MagicMock(),
+        route_ownership_controller=controller,
+    )
+
+    with pytest.raises(RuntimeError, match="canonical close capacity"):
+        await supervisor.start()
+
+    controller.activate_index.assert_not_awaited()
+    controller.start.assert_not_awaited()
+    connect.assert_not_called()
+
+
+@pytest.mark.asyncio
 async def test_execution_supervisor_hands_routes_back_when_coordinator_start_fails():
     redis = AsyncMock()
     redis.get.return_value = None
@@ -873,6 +932,7 @@ async def test_supervisor_dispatches_only_canonical_close_after_recording_raw_la
     ))
     pipeline = AsyncMock()
     pipeline.drain_parity_invalidations.return_value = ()
+    pipeline.apply_canonical_backfill.return_value = (canonical,)
     parity = MagicMock()
     parity.canonical_reference_backfill = reference_backfill
     parity.max_requests_per_minute = 1
@@ -894,12 +954,50 @@ async def test_supervisor_dispatches_only_canonical_close_after_recording_raw_la
 
     parity.enqueue_candles.assert_not_called()
     parity.record_canonical_pairs.assert_called_once_with(((raw, canonical),), compared_at=published_at)
-    pipeline.apply_backfill.assert_awaited_once_with(
+    pipeline.apply_canonical_backfill.assert_awaited_once_with(
         {("BTC-USD", "ONE_MINUTE"): (canonical,)},
         recorded_at=published_at,
-        repair_fences={},
     )
     acceptance.record_candles.assert_called_once_with((raw,), published_at=published_at)
+
+
+@pytest.mark.asyncio
+async def test_supervisor_does_not_accrue_canonical_evidence_before_history_is_ready():
+    published_at = datetime(2026, 8, 9, 13, 20, tzinfo=timezone.utc)
+    raw = _closed_candle()
+    canonical = raw.__class__(**{**raw.__dict__, "volume": Decimal("2")})
+    reference_backfill = MagicMock()
+    reference_backfill.backfill_requirements = AsyncMock(return_value=RequirementBackfillResult(
+        completed={("BTC-USD", "ONE_MINUTE"): (canonical,)},
+        deferred=(),
+        errors={},
+        request_count=1,
+    ))
+    pipeline = AsyncMock()
+    pipeline.drain_parity_invalidations.return_value = ()
+    pipeline.apply_canonical_backfill.return_value = (canonical,)
+    parity = MagicMock()
+    parity.canonical_reference_backfill = reference_backfill
+    parity.max_requests_per_minute = 1
+    acceptance = MagicMock()
+    acceptance.evidence_started_at = None
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True),
+        redis=AsyncMock(),
+        candle_pipeline=pipeline,
+        requirement_loader=MagicMock(),
+        backfill=AsyncMock(),
+        parity_service=parity,
+        acceptance_tracker=acceptance,
+    )
+    supervisor._requirements = {("BTC-USD", "ONE_MINUTE"): 2}
+    supervisor.canonical_close_finalizer.settle_delay_seconds = 0
+
+    await supervisor.handle_published_candles((raw,), published_at=published_at)
+    await supervisor.finalize_canonical_closes(now=published_at)
+
+    acceptance.record_candles.assert_called_once_with((raw,), published_at=published_at)
+    acceptance.record_canonical_closes.assert_not_called()
 
 
 @pytest.mark.asyncio

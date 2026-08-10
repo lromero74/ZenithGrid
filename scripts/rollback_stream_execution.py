@@ -22,7 +22,12 @@ from app.market_stream.route_rollback import (  # noqa: E402
 )
 
 
-TRADING_UNITS = ("zenithgrid.service", "zenithgrid-trader.service")
+TRADING_UNITS = (
+    "zenithgrid.service",
+    "zenithgrid-trader.service",
+    "user:zenithgrid-local.service",
+    "user:zenithgrid-trader.service",
+)
 TRADING_LEADER_KEY = "zenith:trading-leader"
 
 
@@ -30,8 +35,11 @@ def require_trading_services_stopped() -> None:
     """Refuse rollback while any process can renew or create entry work."""
     try:
         for unit in TRADING_UNITS:
+            command = ("systemctl", "is-active", "--quiet", unit)
+            if unit.startswith("user:"):
+                command = ("systemctl", "--user", "is-active", "--quiet", unit.removeprefix("user:"))
             result = subprocess.run(
-                ("systemctl", "is-active", "--quiet", unit),
+                command,
                 check=False,
             )
             if result.returncode == 0:

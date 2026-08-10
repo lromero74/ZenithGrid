@@ -18,11 +18,11 @@ def test_activation_wrapper_is_fail_closed_and_reuses_rollback_topology():
     assert "--resource-budget-reviewed" in source
     assert "preflight_stream_paper_canary.py" in source
     assert source.count("preflight_stream_paper_canary.py") == 2
-    assert source.index("preflight_stream_paper_canary.py") < source.index("systemctl stop \"$trading_unit\"")
-    assert source.rindex("preflight_stream_paper_canary.py") > source.index("systemctl stop \"$trading_unit\"")
+    assert source.index("preflight_stream_paper_canary.py") < source.index("service_stop \"$trading_unit\"")
+    assert source.rindex("preflight_stream_paper_canary.py") > source.index("service_stop \"$trading_unit\"")
     assert source.rindex("preflight_stream_paper_canary.py") < source.index("STREAM_EXECUTION_ENABLED")
     assert "Paper canary changed between live and stopped preflight" in source
-    assert source.index("systemctl stop \"$trading_unit\"") < source.index("STREAM_EXECUTION_ENABLED")
+    assert source.index("service_stop \"$trading_unit\"") < source.index("STREAM_EXECUTION_ENABLED")
     assert 'desired["STREAM_MARKET_DATA_ENABLED"] = "true"' in source
     assert 'desired["STREAM_SHADOW_MODE"] = "false"' in source
     assert 'desired["STREAM_SHADOW_EVALUATION_ENABLED"] = "false"' in source
@@ -37,13 +37,17 @@ def test_activation_wrapper_is_fail_closed_and_reuses_rollback_topology():
 def test_activation_wrapper_quiesces_split_web_during_flat_route_handoff():
     source = SCRIPT.read_text()
 
-    assert 'if [[ "$trading_unit" == "zenithgrid-trader.service" ]]' in source
-    assert "systemctl is-active --quiet zenithgrid-web.service" in source
-    assert 'systemctl stop "$web_unit"' in source
-    assert source.index('systemctl stop "$web_unit"') < source.rindex("preflight_stream_paper_canary.py")
-    assert source.rindex('systemctl start "$web_unit"') > source.index("verify_stream_paper_canary.py")
+    assert (
+        'if [[ "$trading_unit" == "user:zenithgrid-trader.service" || '
+        '"$trading_unit" == "zenithgrid-trader.service" ]]'
+    ) in source
+    assert 'web_unit="user:zenithgrid-web.service"' in source
+    assert 'service_is_active "$web_unit"' in source
+    assert 'service_stop "$web_unit"' in source
+    assert source.index('service_stop "$web_unit"') < source.rindex("preflight_stream_paper_canary.py")
+    assert source.rindex('service_start "$web_unit"') > source.index("verify_stream_paper_canary.py")
     assert 'curl --fail --silent --show-error "$web_health_url"' in source
-    assert source.index('systemctl stop "$web_unit"') < source.index("rollback-stream-execution.sh\" --yes")
+    assert source.index('service_stop "$web_unit"') < source.index("rollback-stream-execution.sh\" --yes")
 
 
 def test_preflight_cli_is_exact_route_and_resource_review_explicit():

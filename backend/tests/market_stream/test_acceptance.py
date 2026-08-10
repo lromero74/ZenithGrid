@@ -102,6 +102,21 @@ def test_acceptance_counts_exact_boundary_series_availability_and_close_latency(
     assert snapshot["oldest_degraded_age_seconds"] == 0.0
 
 
+def test_acceptance_records_canonical_close_delivery_and_blocks_skips():
+    tracker = StreamAcceptanceTracker()
+    tracker.configure_series({("BTC-USD", "ONE_MINUTE"): 1}, started_at=BASE_TIME)
+
+    tracker.record_canonical_closes(
+        (_candle("BTC-USD", BASE_START),),
+        skipped=(("BTC-USD", "ONE_MINUTE", BASE_START + 60),),
+    )
+    snapshot = tracker.snapshot(now=BASE_TIME + timedelta(seconds=61))
+
+    assert snapshot["canonical_finalized_closes"] == 1
+    assert snapshot["canonical_skipped_closes"] == 1
+    assert snapshot["gates"]["canonical_no_skips"] is False
+
+
 def test_clear_series_disables_acceptance_until_requirements_return():
     tracker = StreamAcceptanceTracker()
     tracker.configure_series(REQUIREMENTS, started_at=BASE_TIME)
@@ -1458,6 +1473,8 @@ def test_acceptance_assessment_requires_all_automated_gates_and_explicit_resourc
         "window_age_seconds": 6 * 60 * 60,
         "evidence_accrued_seconds": 6 * 60 * 60,
         "expected_closes": 3_024,
+        "canonical_finalized_closes": 3_024,
+        "canonical_skipped_closes": 0,
         "repaired_gap_count": 1,
         "restart_recovery_count": 1,
         "restart_recovery_pending": False,
@@ -1475,6 +1492,8 @@ def test_acceptance_assessment_requires_all_automated_gates_and_explicit_resourc
             "on_time_99_9": True,
             "no_gap_over_repair_sla": True,
             "no_coinbase_throttling": True,
+            "canonical_sample_volume": True,
+            "canonical_no_skips": True,
         },
     }
     parity = {

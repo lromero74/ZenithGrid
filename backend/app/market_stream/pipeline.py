@@ -447,6 +447,35 @@ class StreamCandlePipeline:
         self._queue_checkpoints(checkpoint_candles)
         return degraded_after_apply
 
+    async def apply_canonical_backfill(
+        self,
+        completed: dict[tuple[str, str], tuple[ClosedCandle, ...]],
+        *,
+        recorded_at: datetime,
+    ) -> tuple[ClosedCandle, ...]:
+        """Apply canonical one-minute candles and republish their canonical rollups."""
+        if any(timeframe != "ONE_MINUTE" for _product_id, timeframe in completed):
+            raise ValueError("canonical backfill must contain only one-minute candles")
+        await self.apply_backfill(completed, recorded_at=recorded_at, repair_fences={})
+        canonical = tuple(
+            candle
+            for _key, candles in sorted(completed.items())
+            for candle in candles
+        )
+        if not canonical:
+            return ()
+        async with self._mutation_lock:
+            rollups = self._rollup_ready_candles(
+                canonical,
+                recorded_at=recorded_at,
+                close_observed_at=recorded_at,
+                canonical_source=True,
+            )
+        self._queue_checkpoints(rollups)
+        if rollups:
+            await asyncio.sleep(0)
+        return canonical + rollups
+
     async def restore(self, product_ids: Iterable[str], *, started_at: datetime) -> int:
         if started_at.tzinfo is None or started_at.utcoffset() is None:
             raise ValueError("checkpoint restore started_at must be timezone-aware")
@@ -682,6 +711,7 @@ class StreamCandlePipeline:
         recorded_at: datetime,
         close_observed_at: datetime | None = None,
         product_ids: Iterable[str] = (),
+        canonical_source: bool = False,
     ) -> tuple[ClosedCandle, ...]:
         close_clock = close_observed_at or recorded_at
         published = []
@@ -732,7 +762,7 @@ class StreamCandlePipeline:
                     target_key = (product_id, timeframe)
                     if target_start <= self._last_published_rollup_start.get(target_key, -1):
                         continue
-                    if not existing._synthetic:
+                    if not existing._synthetic and not canonical_source:
                         self._last_published_rollup_start[target_key] = target_start
                         published.append(existing)
                         pending.append(existing)
@@ -760,7 +790,7 @@ class StreamCandlePipeline:
                 candidate = rolled[-1]
                 if candidate.start != target_start:
                     continue
-                if existing is not None and existing._synthetic and not candidate._synthetic:
+                if existing is not None and (existing._synthetic or canonical_source) and not candidate._synthetic:
                     replacement = tuple(
                         candidate if stored.start == candidate.start else stored
                         for stored in target_history

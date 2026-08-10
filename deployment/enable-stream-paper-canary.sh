@@ -96,9 +96,13 @@ main() {
     local web_unit=""
     local web_health_url="http://127.0.0.1:8100/api/health"
     local web_was_active=0
-    if [[ "$trading_unit" == "zenithgrid-trader.service" ]]; then
-        web_unit="zenithgrid-web.service"
-        if service_is_active zenithgrid-web.service; then
+    if [[ "$trading_unit" == "user:zenithgrid-trader.service" || "$trading_unit" == "zenithgrid-trader.service" ]]; then
+        if [[ "$trading_unit" == "user:zenithgrid-trader.service" ]]; then
+            web_unit="user:zenithgrid-web.service"
+        else
+            web_unit="zenithgrid-web.service"
+        fi
+        if service_is_active "$web_unit"; then
             web_was_active=1
         fi
     fi
