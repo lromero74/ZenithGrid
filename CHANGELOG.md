@@ -5,6 +5,11 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.39.120] - 2026-08-10
+
+### Fixed
+- **An unavailable old REST candle no longer blocks canonical stream evidence behind it.** The finalizer now continues reconciling later ready closes within its existing Coinbase request allowance, while retaining the unavailable candle for retry.
+
 ## [v3.39.119] - 2026-08-10
 
 ### Fixed
