@@ -252,6 +252,58 @@ def test_cold_history_blocks_acceptance_clock_without_creating_repair_sla_breach
     assert ready["gates"]["history_ready_100"] is True
 
 
+def test_initial_warmup_gap_does_not_latch_repair_sla_before_evidence_starts():
+    key = ("BTC-USD", "ONE_MINUTE")
+    tracker = StreamAcceptanceTracker(repair_sla_seconds=300, continuity_gap_seconds=600)
+    tracker.configure_series({key: 20}, started_at=BASE_TIME)
+
+    tracker.observe(
+        warming_series={key},
+        degraded_series={key},
+        now=BASE_TIME + timedelta(seconds=1),
+    )
+    tracker.observe(
+        warming_series={key},
+        degraded_series={key},
+        now=BASE_TIME + timedelta(seconds=302),
+    )
+    warming = tracker.snapshot(now=BASE_TIME + timedelta(seconds=302))
+    tracker.observe(
+        warming_series=set(),
+        degraded_series=set(),
+        now=BASE_TIME + timedelta(seconds=303),
+    )
+    ready = tracker.snapshot(now=BASE_TIME + timedelta(seconds=303))
+
+    assert warming["evidence_started_at"] is None
+    assert warming["repair_sla_breach_count"] == 0
+    assert warming["breached_series_count"] == 0
+    assert ready["evidence_started_at"] == (BASE_TIME + timedelta(seconds=303)).isoformat()
+    assert ready["repair_sla_breach_count"] == 0
+    assert ready["gates"]["no_gap_over_repair_sla"] is True
+
+
+def test_post_ready_gap_still_latches_repair_sla_after_initial_warmup():
+    key = ("BTC-USD", "ONE_MINUTE")
+    tracker = StreamAcceptanceTracker(repair_sla_seconds=300, continuity_gap_seconds=600)
+    tracker.configure_series({key: 20}, started_at=BASE_TIME)
+
+    tracker.observe(warming_series={key}, degraded_series=set(), now=BASE_TIME)
+    ready_at = BASE_TIME + timedelta(seconds=1)
+    tracker.observe(warming_series=set(), degraded_series=set(), now=ready_at)
+    tracker.observe(
+        warming_series=set(),
+        degraded_series={key},
+        now=ready_at + timedelta(seconds=1),
+    )
+    breached = tracker.snapshot(now=ready_at + timedelta(seconds=302))
+
+    assert breached["evidence_started_at"] == ready_at.isoformat()
+    assert breached["repair_sla_breach_count"] == 1
+    assert breached["breached_series"] == ["BTC-USD|ONE_MINUTE"]
+    assert breached["gates"]["no_gap_over_repair_sla"] is False
+
+
 def test_first_warming_observation_preserves_requirement_change_reset_attribution():
     key = ("BTC-USD", "ONE_MINUTE")
     tracker = StreamAcceptanceTracker(continuity_gap_seconds=600)
@@ -1220,13 +1272,13 @@ async def test_snapshot_restore_rejects_malformed_pending_bucket_state():
 
 
 @pytest.mark.asyncio
-async def test_prior_schema_snapshot_starts_clean_without_granting_restart_recovery():
+async def test_v7_snapshot_starts_clean_without_granting_restart_recovery():
     key = ("BTC-USD", "ONE_MINUTE")
     original = StreamAcceptanceTracker(continuity_gap_seconds=60)
     original.configure_series({key: 1}, started_at=BASE_TIME)
     original.observe(degraded_series=set(), now=BASE_TIME + timedelta(seconds=10))
     payload = original.snapshot(now=BASE_TIME + timedelta(seconds=10))
-    payload["version"] = 6
+    payload["version"] = 7
     redis = AsyncMock()
     redis.get.return_value = json.dumps(payload)
     restored = StreamAcceptanceTracker(continuity_gap_seconds=60)
@@ -1239,7 +1291,7 @@ async def test_prior_schema_snapshot_starts_clean_without_granting_restart_recov
 
     snapshot = restored.snapshot(now=BASE_TIME + timedelta(seconds=15))
     assert continued is False
-    assert snapshot["version"] == 7
+    assert snapshot["version"] == ACCEPTANCE_SCHEMA_VERSION
     assert snapshot["window_started_at"] == "2026-07-12T12:00:15+00:00"
     assert snapshot["window_reset_reason"] == "snapshot_incompatible"
     assert snapshot["canonical_finalized_closes"] == 0

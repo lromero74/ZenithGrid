@@ -11,7 +11,7 @@ from app.utils.candle_utils import TIMEFRAME_MAP
 
 
 ACCEPTANCE_REDIS_KEY = "zenith:market-stream:acceptance"
-ACCEPTANCE_SCHEMA_VERSION = 7
+ACCEPTANCE_SCHEMA_VERSION = 8
 ACCEPTANCE_TTL_SECONDS = 15 * 24 * 60 * 60
 ONE_MINUTE_SECONDS = 60
 MIN_EVIDENCE_WINDOW_SECONDS = 6 * 60 * 60
@@ -513,8 +513,7 @@ class StreamAcceptanceTracker:
             # Keep the dedicated restart boundary until its live close proves
             # recovery; it is discarded without becoming a quantitative sample.
             self._pending_latency = {
-                key: latency
-                for key, latency in self._pending_latency.items()
+                key: latency for key, latency in self._pending_latency.items()
                 if key in self._restart_boundary_buckets
             }
         elif not blocked and self._accrual_resumed_at is None:
@@ -531,15 +530,15 @@ class StreamAcceptanceTracker:
         self._repaired_gap_count += len(repaired)
         for key in restart_exempt_before & repaired:
             self._gap_started_at.pop(key, None)
-        for key in degraded:
-            self._gap_started_at.setdefault(key, checked_at)
-        self._update_repair_breaches(checked_at)
+        if warming:
+            for key in degraded - newly_live_degraded:
+                self._gap_started_at.pop(key, None)
+        else:
+            for key in degraded:
+                self._gap_started_at.setdefault(key, checked_at)
+            self._update_repair_breaches(checked_at)
         self._active_repair_sla_breaches &= degraded
-        self._gap_started_at = {
-            key: started_at
-            for key, started_at in self._gap_started_at.items()
-            if key in degraded
-        }
+        self._gap_started_at = {key: started_at for key, started_at in self._gap_started_at.items() if key in degraded}
         self._last_observed_at = checked_at
         return continuous
 
