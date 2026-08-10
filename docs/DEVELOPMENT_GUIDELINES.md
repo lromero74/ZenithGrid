@@ -29,7 +29,7 @@ cd frontend && npx tsc --noEmit
 
 ### Testing Before Commits
 1. Restart services: `./bot.sh restart --dev --both`
-2. Check backend logs locally with `./bot.sh logs`; for production use `ssh ubuntu@origin.bigtruckincrypto.com 'sudo journalctl -u zenithgrid -f'` (AWS Lightsail)
+2. Check backend logs locally with `./bot.sh logs`; for production use `ssh fedora.local 'journalctl --user -u zenithgrid-local.service -f'` (Fedora `zenith-box` Distrobox)
 3. Check frontend loads: http://localhost:5173
 4. Verify key features work:
    - Dashboard loads with stats
