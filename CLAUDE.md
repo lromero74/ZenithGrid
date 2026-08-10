@@ -267,11 +267,11 @@ Use `/shipit` command for the full process. Key ordering:
 4. Merge to main (--no-ff)
 5. **Tag BEFORE deploy** — version is read live from git tags
 6. Push main + tags
-7. Deploy to **fedora.local** (prod as of 2026-07-29 — `ship-lightsail.sh` targets the old Lightsail host and is not yet adapted, see the warning in the Deployment section above):
-   - `ssh fedora.local` → `cd ~/ZenithGrid` → `git pull --ff-only origin main`
-   - Build frontend into `frontend/releases/vX.Y.Z/`, then `bash deployment/activate-frontend-release.sh vX.Y.Z`
+7. Deploy to **fedora.local** using [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md):
+   - Build the frontend artifact off-host and upload it to `~/ZenithGrid/frontend/releases/vX.Y.Z/`.
+   - `ssh fedora.local` → `cd ~/ZenithGrid` → `git pull --ff-only origin main` → verify the exact tag → activate the uploaded frontend release.
    - Backend changes: `systemctl --user restart zenithgrid-local.service` (run migrations first if needed — stop the manager, migrate, start it, never migrate against a running process)
-   - Never build in the live production tree — build into a fresh `releases/` dir and activate atomically.
+   - Never build in the live production tree — activate only an uploaded immutable release.
    - Frontend rollback: `ssh fedora.local 'cd ~/ZenithGrid && bash deployment/activate-frontend-release.sh --rollback'`
 8. Delete dev branch (local + remote)
 9. Verify: tag, services, no stale branches

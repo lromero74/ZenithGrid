@@ -6,6 +6,11 @@
 **Priority:** Critical (entry-signal coverage / Coinbase REST scalability)
 **Confidence:** 8/10
 
+> **Deployment note (current as of 2026-08-10):** Production is `fedora.local`
+> inside the `zenith-box` Distrobox. The Lightsail references below are historical
+> evidence from earlier releases, not current operational instructions. Use
+> [`docs/DEPLOYMENT.md`](../DEPLOYMENT.md) for all production work.
+
 ---
 
 ## Context & Goal
@@ -1452,8 +1457,8 @@ prior-indicator, or position drift fails admission closed.
 Resource-budget approval remains an
 explicit manual input and cannot be inferred from a stale or partial snapshot.
 
-Initial Lightsail shadow-acceptance ceilings are intentionally conservative for the
-2-vCPU/4-GiB host. Review a representative busy 15-minute interval and the complete
+Initial Fedora shadow-acceptance ceilings are intentionally conservative for the
+current production host. Review a representative busy 15-minute interval and the complete
 evidence-collection window before passing `--resource-budget-reviewed`:
 
 - aggregate `MemoryPeak` across the active ZenithGrid service topology must remain <= 2.5
@@ -1725,7 +1730,7 @@ Simulate at least the current full USD universe and production bot count:
 - multiple bots sharing the same products/timeframes;
 - 400+ products, 1m close fan-out, mixed 3m/5m/15m/4h rules;
 - reconnect snapshot burst;
-- CPU/memory/Redis/network budgets on a Lightsail-equivalent 2 vCPU / 4 GB host;
+- CPU/memory/Redis/network budgets on the Fedora Distrobox production host;
 - API responsiveness while combined mode is still supported.
 
 ---

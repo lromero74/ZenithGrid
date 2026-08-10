@@ -213,7 +213,7 @@ TDD: write failing tests for BUG-1 and BUG-2 first.
 
 ## Rollback
 
-Code-only. Revert tag / redeploy previous via `deployment/ship-lightsail.sh`.
+Code-only. Revert the tag or redeploy the previous tag with the Fedora procedure in [`docs/DEPLOYMENT.md`](../DEPLOYMENT.md).
 
 ---
 

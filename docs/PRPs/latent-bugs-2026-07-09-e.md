@@ -182,7 +182,7 @@ TDD order: failing entry test (no `create_market_buy_order`) → implement → e
 
 ## Rollback
 
-Code-only. Redeploy previous tag via `deployment/ship-lightsail.sh`.
+Code-only. Redeploy the previous tag with the Fedora procedure in [`docs/DEPLOYMENT.md`](../DEPLOYMENT.md).
 
 ---
 

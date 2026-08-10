@@ -144,7 +144,7 @@ If `test_pending_order_cancel.py` missing, add it (TDD for BUG-1).
 
 ## Rollback
 
-Code-only. Redeploy previous tag via `deployment/ship-lightsail.sh`.
+Code-only. Redeploy the previous tag with the Fedora procedure in [`docs/DEPLOYMENT.md`](../DEPLOYMENT.md).
 
 ---
 

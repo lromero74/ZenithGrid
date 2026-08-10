@@ -142,7 +142,7 @@ cd backend && ./venv/bin/python3 -m pytest \
 
 ## Rollback
 
-Code-only. Revert tag / redeploy previous via `ship-lightsail.sh`.
+Code-only. Revert the tag or redeploy the previous tag with the Fedora procedure in [`docs/DEPLOYMENT.md`](../DEPLOYMENT.md).
 
 ---
 
