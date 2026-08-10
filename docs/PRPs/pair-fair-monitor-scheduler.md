@@ -385,8 +385,8 @@ python scripts/symbol_registry.py --write
 After deploy:
 
 ```bash
-ssh zenithgrid-ls "cd ~/ZenithGrid && git describe --tags --exact-match"
-ssh zenithgrid-ls "curl -fsS http://127.0.0.1:8100/api/health"
+ssh fedora.local "cd ~/ZenithGrid && git describe --tags --exact-match"
+ssh fedora.local "curl -fsS http://127.0.0.1:8100/api/health"
 ```
 
 Monitor:
@@ -424,7 +424,7 @@ Expected:
 Code-only rollback:
 
 1. Revert pair-slicing/scheduler changes.
-2. Redeploy previous tag with `deployment/ship-lightsail.sh vX.Y.Z --backend`.
+2. Redeploy the previous tag through the Fedora `zenithgrid-local.service` release process.
 
 Operational mitigation if issue appears before code rollback:
 

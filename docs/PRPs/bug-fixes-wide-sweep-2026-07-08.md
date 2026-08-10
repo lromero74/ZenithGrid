@@ -85,4 +85,4 @@ Show a yellow warning when budget_percentage is 0: "Budget is 0% — bot will no
 1. `cd backend && source venv/bin/activate && python -m pytest tests/strategies/test_indicator_based.py tests/routers/test_bot_crud_router.py -v`
 2. `cd backend && python -m flake8 --max-line-length=120 app/strategies/indicator_based.py app/routers/bot_crud_router.py app/scheduler.py`
 3. `cd frontend && npx tsc --noEmit && npx vitest run`
-4. Deploy via `ship-lightsail.sh vX.Y.Z --backend` then `--frontend-only`
+4. Deploy the tagged release through Fedora's `zenithgrid-local.service` process, activating the immutable frontend artifact before restarting the manager.

@@ -352,7 +352,7 @@ cd backend && ./venv/bin/python3 -m pytest tests/test_symbol_registry.py -q
 
 Post-deploy observability check (run on prod after the next backend release):
 ```bash
-ssh zenithgrid-ls "sudo journalctl -u zenithgrid --since '24 hours ago' --no-pager | grep -cE 'task timed out|order finalize|Buy deferred'"
+ssh fedora.local "journalctl --user -u zenithgrid-local.service --since '24 hours ago' --no-pager | grep -cE 'task timed out|order finalize|Buy deferred'"
 ```
 
 ## Commercialization Check

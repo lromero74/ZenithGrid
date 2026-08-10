@@ -25,11 +25,9 @@ Why this is non-negotiable here:
 - **Editing a stale tree silently re-introduces already-fixed bugs** and produces
   diffs that conflict with work another agent already shipped.
 - **When diagnosing production behavior, match versions first.** Compare your local
-  `git describe --tags` against the deployed tag on the Lightsail prod host
-  (`ssh zenithgrid-ls "cd ~/ZenithGrid && git describe --tags"`) before reasoning
+  `git describe --tags` against the deployed tag on Fedora
+  (`ssh fedora.local "cd ~/ZenithGrid && git describe --tags"`) before reasoning
   about code paths — otherwise you may be reading code that no longer runs in prod.
-  (`zenithgrid-ls` is the SSH alias defined in `~/.ssh/config`; use it rather than a
-  raw `user@host`.)
 
 If `git pull --ff-only` is rejected (diverged history), **stop and reconcile**
 before touching code. Do not force anything.
@@ -121,27 +119,21 @@ python scripts/symbol_registry.py --verify         # exit non-zero if snapshot i
 
 ## Environment note
 
-- **Production is AWS Lightsail** (`zenithgrid`, us-east-1, static IP
-  `52.87.130.244`), since 2026-06-13. ZenithGrid runs **natively** as the systemd
-  *system* unit `zenithgrid.service` (uvicorn on `127.0.0.1:8100`, **no distrobox**);
-  PostgreSQL 16 and Redis run on the same box. SSH via the alias `ssh zenithgrid-ls`
-  (defined in `~/.ssh/config` → `origin.bigtruckincrypto.com`; use the alias, not a
-  raw `user@host`). **Canonical deploy:** from a clean, tagged development checkout run
-  `deployment/ship-lightsail.sh vX.Y.Z --backend` (or `--frontend-only`). This builds
-  the frontend off-host, uploads an immutable artifact, and atomically switches
-  `frontend/dist`; never run `npm run build` against the live production `dist`.
-  Frontend rollback is `ssh zenithgrid-ls 'cd ~/ZenithGrid &&
-  bash deployment/activate-frontend-release.sh --rollback'`.
-- `fedora.local` is now a **stopped warm-standby / rollback target only** — do NOT
-  start ZenithGrid there while Lightsail is live (double-trade risk). See the
-  deploy/environment sections of `CLAUDE.md` for the authoritative details.
+- **Production is `fedora.local` in the `zenith-box` Distrobox.** The active Fedora
+  user unit is `zenithgrid-local.service`; it starts PostgreSQL, Valkey, and separate
+  web (`127.0.0.1:8100`) and trader (`127.0.0.1:8101`) Uvicorn processes. SSH with
+  `ssh fedora.local`. The legacy `zenithgrid-web.service` and
+  `zenithgrid-trader.service` units are disabled and must not be restarted directly.
+- **Canonical deploy:** build the frontend artifact off-host, upload it to
+  `~/ZenithGrid/frontend/releases/vX.Y.Z/`, fast-forward the Fedora checkout to the
+  exact tag, activate it with `bash deployment/activate-frontend-release.sh vX.Y.Z`,
+  then restart `systemctl --user restart zenithgrid-local.service`. Never run a frontend
+  build against the live production `dist` directory. Frontend rollback is
+  `ssh fedora.local 'cd ~/ZenithGrid && bash deployment/activate-frontend-release.sh --rollback'`.
 - `PROCESS_ROLE` defaults to `combined`. A `web` process cannot start trading
   loops; a `trader`/`combined` process must own the Redis
   `zenith:trading-leader` lease. Never run a second trading role by bypassing
   that lease or changing its key.
-- Lightsail split-process cutover is performed only with
-  `sudo deployment/enable-split-processes.sh`; it validates both roles and
-  automatically restores `zenithgrid.service` on failure. Explicit rollback:
-  `sudo deployment/enable-split-processes.sh --rollback`. After cutover, the
-  canonical ship script restarts and verifies both units automatically.
-- Otherwise you are on a dev machine — push to git, deploy on the Lightsail prod host.
+- The Lightsail deployment helpers are retained only for historical recovery work;
+  they are not valid production commands. Otherwise you are on a dev machine — push to
+  git, then deploy the tagged release on Fedora.
