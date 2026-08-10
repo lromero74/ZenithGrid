@@ -108,6 +108,8 @@ class StreamAcceptanceTracker:
         self._on_time_closes = 0
         self._early_closes = 0
         self._dropped_pending_closes = 0
+        self._canonical_finalized_closes = 0
+        self._canonical_skipped_closes = 0
         self._repair_sla_breach_count = 0
         self._repaired_gap_count = 0
         self._restart_recovery_count = 0
@@ -254,6 +256,8 @@ class StreamAcceptanceTracker:
         self._on_time_closes = 0
         self._early_closes = 0
         self._dropped_pending_closes = 0
+        self._canonical_finalized_closes = 0
+        self._canonical_skipped_closes = 0
         self._repair_sla_breach_count = 0
         self._repaired_gap_count = 0
         self._restart_recovery_count = 0
@@ -408,6 +412,21 @@ class StreamAcceptanceTracker:
                 self._last_trade_at = trade.event_time
             added += 1
         return added
+
+    def record_canonical_closes(
+        self,
+        finalized: Iterable[ClosedCandle],
+        *,
+        skipped: Iterable[tuple[str, str, int]] = (),
+    ) -> int:
+        """Record terminal canonical one-minute finalization outcomes for this cohort."""
+        if self._window_started_at is None:
+            raise RuntimeError("acceptance series must be configured before canonical close recording")
+        finalized_count = sum(candle.timeframe == "ONE_MINUTE" for candle in finalized)
+        skipped_count = sum(timeframe == "ONE_MINUTE" for _product_id, timeframe, _start in skipped)
+        self._canonical_finalized_closes += finalized_count
+        self._canonical_skipped_closes += skipped_count
+        return finalized_count + skipped_count
 
     def observe(
         self,
@@ -574,6 +593,10 @@ class StreamAcceptanceTracker:
                 self._last_coinbase_rate_limit_at is None
                 or self._last_coinbase_rate_limit_at <= self._window_started_at
             ),
+            "canonical_sample_volume": (
+                evidence_target is not None and self._canonical_finalized_closes >= evidence_target
+            ),
+            "canonical_no_skips": self._canonical_skipped_closes == 0,
         }
         return {
             "version": ACCEPTANCE_SCHEMA_VERSION,
@@ -614,6 +637,8 @@ class StreamAcceptanceTracker:
             "early_closes": self._early_closes,
             "pending_closes": len(self._pending_latency),
             "dropped_pending_closes": self._dropped_pending_closes,
+            "canonical_finalized_closes": self._canonical_finalized_closes,
+            "canonical_skipped_closes": self._canonical_skipped_closes,
             "availability_pct": availability_pct,
             "on_time_pct": on_time_pct,
             "close_sla_seconds": self.close_sla_seconds,
@@ -1010,6 +1035,11 @@ class StreamAcceptanceTracker:
         self._repaired_gap_count = values["repaired_gap_count"]
         self._restart_recovery_count = values["restart_recovery_count"]
         self._reconnect_recovery_count = values["reconnect_recovery_count"]
+        for field in ("canonical_finalized_closes", "canonical_skipped_closes"):
+            value = payload.get(field, 0)
+            if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+                raise ValueError(f"acceptance counter {field} is invalid")
+            setattr(self, f"_{field}", value)
         product_counts = payload.get("product_expected_closes")
         if not isinstance(product_counts, dict) or set(product_counts) != set(self._one_minute_products):
             raise ValueError("acceptance product close counters are invalid")

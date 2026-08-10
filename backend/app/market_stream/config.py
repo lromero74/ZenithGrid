@@ -21,6 +21,7 @@ class StreamMarketDataConfig(BaseModel):
     stale_after_seconds: int = Field(default=10, ge=2, le=300)
     reconnect_max_seconds: int = Field(default=60, ge=5, le=600)
     parity_sample_size: int = Field(default=20, ge=0, le=200)
+    canonical_close_requests_per_minute: int = Field(default=48, ge=4, le=240)
     canary_bot_ids: tuple[PositiveInt, ...] = ()  # Stopped subscription-only validation; never execution.
     canary_routes: tuple[tuple[PositiveInt, PositiveInt, PositiveInt], ...] = ()
     acceptance_routes: tuple[tuple[PositiveInt, PositiveInt, PositiveInt], ...] = ()
@@ -57,6 +58,7 @@ class StreamMarketDataConfig(BaseModel):
             stale_after_seconds=settings.stream_stale_after_seconds,
             reconnect_max_seconds=settings.stream_reconnect_max_seconds,
             parity_sample_size=settings.stream_parity_sample_size,
+            canonical_close_requests_per_minute=settings.stream_canonical_close_requests_per_minute,
             canary_bot_ids=tuple(settings.get_stream_canary_bot_ids()),
             canary_routes=tuple(settings.get_stream_canary_routes()),
             acceptance_routes=tuple(settings.get_stream_acceptance_routes()),

@@ -70,7 +70,13 @@ async def start_market_stream(app: Any, settings: Any, redis: Any, *, rest_monit
         app.state.market_stream_entry_monitor = None
         app.state.market_stream_entry_authorizer = None
         raise
-    rest_budget = StreamRestRequestBudget(replay_requests_per_minute=3)
+    canonical_capacity = getattr(config, "canonical_close_requests_per_minute", 48)
+    if not isinstance(canonical_capacity, int) or isinstance(canonical_capacity, bool):
+        canonical_capacity = 48
+    rest_budget = StreamRestRequestBudget(
+        max_requests_per_minute=canonical_capacity,
+        replay_requests_per_minute=3,
+    )
     acceptance_tracker = StreamAcceptanceTracker(
         allowed_lateness_seconds=config.allowed_lateness_seconds,
     )

@@ -133,6 +133,62 @@ async def test_process_trades_closes_stores_and_checkpoints_ready_candle():
 
 
 @pytest.mark.asyncio
+async def test_canonical_backfill_replaces_raw_rollup_before_publication():
+    pipeline = StreamCandlePipeline(redis=AsyncMock(), checkpoint_store=AsyncMock())
+    pipeline.configure_requirements({
+        ("BTC-USD", "ONE_MINUTE"): 3,
+        ("BTC-USD", "THREE_MINUTE"): 1,
+    })
+    first = _checkpoint()
+    second = ClosedCandle(**{**first.__dict__, "start": first.start + 60, "close": Decimal("101")})
+    canonical = ClosedCandle(**{
+        **first.__dict__,
+        "start": first.start + 120,
+        "open": Decimal("101"),
+        "high": Decimal("103"),
+        "low": Decimal("100"),
+        "close": Decimal("102"),
+        "volume": Decimal("4"),
+        "trade_count": 4,
+    })
+    raw_rollup = ClosedCandle(
+        product_id="BTC-USD",
+        timeframe="THREE_MINUTE",
+        start=first.start,
+        open=Decimal("99"),
+        high=Decimal("101"),
+        low=Decimal("98"),
+        close=Decimal("100"),
+        volume=Decimal("2"),
+        trade_count=2,
+    )
+    pipeline.store.replace_history(
+        (first, second),
+        recorded_at=BASE_TIME + timedelta(seconds=120),
+        repaired_starts=set(),
+    )
+    pipeline.store.replace_history(
+        (raw_rollup,),
+        recorded_at=BASE_TIME + timedelta(seconds=120),
+        repaired_starts=set(),
+    )
+
+    published = await pipeline.apply_canonical_backfill(
+        {("BTC-USD", "ONE_MINUTE"): (canonical,)},
+        recorded_at=BASE_TIME + timedelta(minutes=3, seconds=30),
+    )
+
+    assert published == (canonical, ClosedCandle(**{
+        **raw_rollup.__dict__,
+        "high": Decimal("103"),
+        "close": Decimal("102"),
+        "volume": Decimal("8"),
+        "trade_count": 8,
+    }))
+    assert pipeline.store.get_history("BTC-USD", "THREE_MINUTE") == (published[1],)
+
+
+@pytest.mark.asyncio
 async def test_late_trade_repair_invalidates_pending_parity_candle():
     pipeline = StreamCandlePipeline(redis=AsyncMock(), checkpoint_store=AsyncMock())
     pipeline.configure_requirements({("BTC-USD", "ONE_MINUTE"): 1})
