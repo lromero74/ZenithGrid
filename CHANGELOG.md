@@ -5,6 +5,11 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.39.118] - 2026-08-10
+
+### Fixed
+- **Production stream acceptance commands now load the Fedora runtime environment.** Operators can run the documented gate and resource checks with the same configuration as the Distrobox-managed service.
+
 ## [v3.39.117] - 2026-08-10
 
 ### Changed
