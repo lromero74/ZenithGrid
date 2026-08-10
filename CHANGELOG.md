@@ -5,6 +5,11 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.39.121] - 2026-08-10
+
+### Fixed
+- **Coinbase public trade subscriptions now receive live updates again.** ZenithGrid no longer attaches an account JWT to public market-data channels, which had left the stream receiving heartbeats but not the live trades needed for accurate candle reconciliation.
+
 ## [v3.39.120] - 2026-08-10
 
 ### Fixed
