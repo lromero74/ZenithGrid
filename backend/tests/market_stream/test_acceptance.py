@@ -7,6 +7,7 @@ import pytest
 
 from app.market_stream.acceptance import (
     ACCEPTANCE_REDIS_KEY,
+    ACCEPTANCE_SCHEMA_VERSION,
     StreamAcceptanceTracker,
     required_decision_comparisons,
     required_evidence_closes,
@@ -1219,13 +1220,13 @@ async def test_snapshot_restore_rejects_malformed_pending_bucket_state():
 
 
 @pytest.mark.asyncio
-async def test_schema_v5_upgrade_starts_clean_without_granting_restart_recovery():
+async def test_prior_schema_snapshot_starts_clean_without_granting_restart_recovery():
     key = ("BTC-USD", "ONE_MINUTE")
     original = StreamAcceptanceTracker(continuity_gap_seconds=60)
     original.configure_series({key: 1}, started_at=BASE_TIME)
     original.observe(degraded_series=set(), now=BASE_TIME + timedelta(seconds=10))
     payload = original.snapshot(now=BASE_TIME + timedelta(seconds=10))
-    payload["version"] = 5
+    payload["version"] = 6
     redis = AsyncMock()
     redis.get.return_value = json.dumps(payload)
     restored = StreamAcceptanceTracker(continuity_gap_seconds=60)
@@ -1238,7 +1239,10 @@ async def test_schema_v5_upgrade_starts_clean_without_granting_restart_recovery(
 
     snapshot = restored.snapshot(now=BASE_TIME + timedelta(seconds=15))
     assert continued is False
-    assert snapshot["version"] == 6
+    assert snapshot["version"] == 7
+    assert snapshot["window_started_at"] == "2026-07-12T12:00:15+00:00"
+    assert snapshot["window_reset_reason"] == "snapshot_incompatible"
+    assert snapshot["canonical_finalized_closes"] == 0
     assert snapshot["restart_recovery_count"] == 0
     assert snapshot["restart_recovery_pending"] is False
 
@@ -1395,7 +1399,7 @@ async def test_publish_uses_durable_but_expiring_redis_snapshot():
     redis.set.assert_awaited_once()
     key, payload = redis.set.await_args.args
     assert key == ACCEPTANCE_REDIS_KEY
-    assert json.loads(payload)["version"] == 6
+    assert json.loads(payload)["version"] == ACCEPTANCE_SCHEMA_VERSION
     assert redis.set.await_args.kwargs == {"ex": 1_296_000}
 
 
@@ -1466,7 +1470,7 @@ def test_acceptance_assessment_requires_all_automated_gates_and_explicit_resourc
         },
     }
     acceptance = {
-        "version": 6,
+        "version": ACCEPTANCE_SCHEMA_VERSION,
         "window_started_at": BASE_TIME.isoformat(),
         "last_observed_at": checked_at.isoformat(),
         "last_trade_at": checked_at.isoformat(),
@@ -1693,7 +1697,7 @@ def test_acceptance_assessment_rejects_missing_cross_generation_or_context_drift
         },
     }
     acceptance = {
-        "version": 6,
+        "version": ACCEPTANCE_SCHEMA_VERSION,
         "window_started_at": BASE_TIME.isoformat(),
         "last_observed_at": checked_at.isoformat(),
         "last_trade_at": checked_at.isoformat(),
@@ -1829,7 +1833,7 @@ def test_acceptance_assessment_rejects_wrong_schema_and_malformed_parity_cardina
         resource_budget_approved=True,
     )
 
-    assert result["checks"]["acceptance_schema_v6"] is False
+    assert result["checks"][f"acceptance_schema_v{ACCEPTANCE_SCHEMA_VERSION}"] is False
     assert result["checks"]["parity_evidence_generation"] is False
     assert result["checks"]["parity_series_coverage_100"] is False
 
