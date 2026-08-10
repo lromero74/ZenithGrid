@@ -138,9 +138,9 @@ Additionally run the `regression-check` agent on the branch before `/shipit` (it
 
 ## Rollback Plan
 
-- No schema changes → no DB backup needed (still cheap insurance on prod deploys; `ship-lightsail.sh` already sequences stop→migrate→start and there are zero migrations here).
+- No schema changes → no DB backup needed (still cheap insurance on prod deploys; follow the Fedora migration safeguards in [`docs/DEPLOYMENT.md`](../DEPLOYMENT.md) if a later release adds one).
 - Each commit is independently revertible: `git revert <sha>` restores the previous structure wholesale because nothing else lands in between.
-- If prod misbehaves after deploy: redeploy the previous tag (`deployment/ship-lightsail.sh v3.33.29 --backend` from the v3.33.29 checkout) — the standard tag-rollback path.
+- If prod misbehaves after deploy: redeploy the previous tag with the Fedora procedure in [`docs/DEPLOYMENT.md`](../DEPLOYMENT.md) — the standard tag-rollback path.
 - Ship as a single patch release (v3.33.30) only after all four commits are green; do NOT deploy intermediate commits.
 
 ## Sequencing & Rules Recap

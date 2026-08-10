@@ -10,8 +10,9 @@
 
 ## Context & Goal
 
-Production currently runs the trading monitor in `combined` process mode on
-Lightsail. Recent fixes restored indicator-log progress:
+At the time of this PRP, production ran the trading monitor in `combined` process
+mode on Lightsail. That topology is historical; current production runs on
+`fedora.local` in `zenith-box`. Recent fixes restored indicator-log progress:
 
 - `v3.33.22`: transient empty candle API responses are no longer cached as fresh
   data, so indicator calculations retry instead of staying stuck.

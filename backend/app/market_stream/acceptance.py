@@ -11,7 +11,7 @@ from app.utils.candle_utils import TIMEFRAME_MAP
 
 
 ACCEPTANCE_REDIS_KEY = "zenith:market-stream:acceptance"
-ACCEPTANCE_SCHEMA_VERSION = 5
+ACCEPTANCE_SCHEMA_VERSION = 6
 ACCEPTANCE_TTL_SECONDS = 15 * 24 * 60 * 60
 ONE_MINUTE_SECONDS = 60
 MIN_EVIDENCE_WINDOW_SECONDS = 6 * 60 * 60
@@ -835,7 +835,7 @@ class StreamAcceptanceTracker:
         *,
         checked_at: datetime,
     ) -> dict[str, Any]:
-        """Prune a v5 snapshot to the current cohort so restart restore
+        """Prune a v6 snapshot to the current cohort so restart restore
         tolerates requirement drift: survivors restore, departed series drop,
         and added one-minute products seed at the next full bucket."""
         configured = {_serialize_series(key) for key in self._requirements}

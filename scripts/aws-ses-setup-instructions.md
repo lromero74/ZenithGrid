@@ -88,7 +88,7 @@ After DNS propagation and SES verification, test from the production host:
 
 ```bash
 # SSH to fedora.local and test inside the app container
-ssh louis@fedora.local
+ssh fedora.local
 distrobox enter --name zenith-box
 cd ~/ZenithGrid/backend
 ./venv/bin/python3 -c "

@@ -90,7 +90,7 @@ Prod smoke after deploy: `/api/health`, monitor loop running (`journalctl` shows
 - [ ] Monetizable: no — developer velocity.
 
 ## Rollback Plan
-No schema changes. Each move is an isolated commit — revert individually. Because this touches import paths broadly, deploy at a quiet time and keep the previous tag ready: `deployment/ship-lightsail.sh <prev> --backend`.
+No schema changes. Each move is an isolated commit — revert individually. Because this touches import paths broadly, deploy at a quiet time and keep the previous tag ready using the Fedora procedure in [`docs/DEPLOYMENT.md`](../DEPLOYMENT.md).
 
 ## Quality Score: 7/10
 The moves are mechanical and the CI guard de-risks the future, but this PRP touches more files than any other (100+ import-rewrite sites) and the audit's file-to-package assignments need per-file verification at implementation time. The 18-module cycle is deliberately only contained, not solved — a follow-up PRP should redesign `exchange_service`/`bot_lifecycle`/`pending_order_cancel` boundaries.

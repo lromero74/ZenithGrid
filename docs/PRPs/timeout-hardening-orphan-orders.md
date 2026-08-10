@@ -364,7 +364,7 @@ ssh fedora.local "journalctl --user -u zenithgrid-local.service --since '24 hour
 
 No schema changes → rollback is purely git:
 ```bash
-git revert <merge-commit>   # or redeploy previous tag via ship-lightsail.sh
+git revert <merge-commit>   # or redeploy the previous tag via docs/DEPLOYMENT.md
 ```
 Behavioral kill-switches if a partial problem appears in prod:
 - Workstream 1 gate: `ORDER_FINALIZE_RESERVE_SECONDS = 0` disables deferral.

@@ -160,7 +160,7 @@ TDD: seasonality block on Telegram start first (highest user-facing gap).
 
 ## Rollback
 
-Code-only. Redeploy previous tag via `deployment/ship-lightsail.sh`.
+Code-only. Redeploy the previous tag with the Fedora procedure in [`docs/DEPLOYMENT.md`](../DEPLOYMENT.md).
 
 ---
 

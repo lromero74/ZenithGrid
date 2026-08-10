@@ -82,7 +82,7 @@ each 10s:
 **Work** = Θ(B · P · (candle_keys + strategy + AI))  
 **Wall** ≈ Θ((B/C_b) · (P/C_p) · (RTT_candle + T_AI + PAIR_DELAY))
 
-On Lightsail (4 GB), `C_b` is intentionally small (resource plan caps trader bot concurrency). Throughput is **capacity-bound**, not O(N²).
+On the Fedora/Distrobox production host, `C_b` is intentionally small (resource plan caps trader bot concurrency). Throughput is **capacity-bound**, not O(N²).
 
 ### 3.2 Risk if scale grows
 
