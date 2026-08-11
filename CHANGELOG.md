@@ -5,6 +5,11 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.39.129] - 2026-08-11
+
+### Fixed
+- **USDC bot budget status now uses the account's USDC-market balance.** Bots no longer show false insufficient-funds warnings or inflated utilization when USD and USDC balances differ.
+
 ## [v3.39.128] - 2026-08-11
 
 ### Fixed

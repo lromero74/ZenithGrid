@@ -9,7 +9,7 @@ import asyncio
 from app.utils.timeutil import utcnow
 import logging
 from datetime import timedelta
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, Iterable, List, Optional, Tuple
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -20,28 +20,26 @@ from app.services.pnl_service import resolve_btc_usd_price
 logger = logging.getLogger(__name__)
 
 
-async def fetch_aggregate_values(coinbase) -> Tuple[Optional[float], Optional[float]]:
-    """Fetch BTC and USD aggregate budget values for bot budget allocation.
+async def fetch_aggregate_values(
+    coinbase, quote_currencies: Iterable[str],
+) -> Dict[str, Optional[float]]:
+    """Fetch per-quote market budgets for bot budget allocation.
 
     Uses calculate_market_budget (free currency + positions in that
     currency's pairs) — NOT calculate_aggregate_usd_value which returns the
     total portfolio value including all assets converted to USD.
     """
-    async def fetch_btc():
+    currencies = sorted(set(quote_currencies))
+
+    async def fetch_quote(currency: str) -> Optional[float]:
         try:
-            return await coinbase.calculate_market_budget("BTC")
+            return await coinbase.calculate_market_budget(currency)
         except Exception as e:
-            logger.warning(f"Could not calculate aggregate BTC value: {e}")
+            logger.warning("Could not calculate aggregate %s value: %s", currency, e)
             return None
 
-    async def fetch_usd():
-        try:
-            return await coinbase.calculate_market_budget("USD")
-        except Exception as e:
-            logger.warning(f"Could not calculate aggregate USD value: {e}")
-            return None
-
-    return await asyncio.gather(fetch_btc(), fetch_usd())
+    values = await asyncio.gather(*(fetch_quote(currency) for currency in currencies))
+    return dict(zip(currencies, values))
 
 
 async def fetch_position_prices(
@@ -206,8 +204,7 @@ def calculate_budget_utilization(
     bot,
     open_positions: List,
     position_prices: Dict[str, float],
-    aggregate_btc_value: Optional[float],
-    aggregate_usd_value: Optional[float],
+    market_budgets_by_quote: Optional[Dict[str, Optional[float]]],
 ) -> dict:
     """
     Calculate budget utilization % and insufficient_funds flag for a bot.
@@ -228,10 +225,11 @@ def calculate_budget_utilization(
     try:
         quote_currency = bot.get_quote_currency()
 
-        if quote_currency == "BTC":
-            aggregate_value = aggregate_btc_value
-        else:
-            aggregate_value = aggregate_usd_value
+        aggregate_value = (
+            market_budgets_by_quote.get(quote_currency)
+            if market_budgets_by_quote is not None
+            else None
+        )
 
         if aggregate_value is None:
             return {

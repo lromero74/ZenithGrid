@@ -1356,6 +1356,43 @@ class TestGetBotStats:
         assert result.win_rate == pytest.approx(50.0)
         assert result.total_profit_quote == pytest.approx(0.005)
 
+    @pytest.mark.asyncio
+    async def test_stats_uses_shared_usdc_budget_calculation(self, db_session):
+        """The detail endpoint must use the same USDC budget as the bot list."""
+        from app.bot_routers.bot_crud_router import get_bot_stats
+
+        user = _make_user(db_session)
+        db_session.add(user)
+        await db_session.flush()
+        bot = await _make_bot(db_session, user)
+        bot.account_id = 123
+        bot.product_id = "ETH-USDC"
+        bot.product_ids = ["ETH-USDC"]
+        bot.strategy_config = {"quote_currency": "USDC", "max_concurrent_deals": 2}
+        await db_session.flush()
+
+        client = AsyncMock()
+        client.calculate_market_budget = AsyncMock(return_value=48.0)
+        expected_budget = {
+            "insufficient_funds": False,
+            "budget_utilization_percentage": 7.99,
+        }
+        with patch(
+            "app.bot_routers.bot_crud_router.get_exchange_client_for_account",
+            new=AsyncMock(return_value=client),
+        ), patch(
+            "app.bot_routers.bot_crud_router.fetch_position_prices",
+            new=AsyncMock(return_value={}),
+        ), patch(
+            "app.bot_routers.bot_crud_router.calculate_budget_utilization",
+            return_value=expected_budget,
+        ) as calculate:
+            result = await get_bot_stats(bot_id=bot.id, db=db_session, current_user=user)
+
+        client.calculate_market_budget.assert_awaited_once_with("USDC")
+        calculate.assert_called_once_with(bot, [], {}, {"USDC": 48.0})
+        assert result.insufficient_funds is False
+
 
 # =============================================================================
 # get_coinbase_from_db helper
@@ -1405,15 +1442,16 @@ class TestBuildAccountBudgetAggregates:
         from types import SimpleNamespace
         from app.bot_routers.bot_crud_router import build_account_budget_aggregates
 
-        bot_a = SimpleNamespace(account_id=1)
-        bot_b = SimpleNamespace(account_id=2)
+        bot_a = SimpleNamespace(account_id=1, get_quote_currency=lambda: "USDC")
+        bot_b = SimpleNamespace(account_id=2, get_quote_currency=lambda: "USD")
         client_a, client_b = object(), object()
 
         async def _factory(db, acct_id):
             return {1: client_a, 2: client_b}[acct_id]
 
-        async def _agg(client):
-            return {client_a: (1.0, 100000.0), client_b: (0.1, 10000.0)}[client]
+        async def _agg(client, quote_currencies):
+            assert quote_currencies == ({"USDC"} if client is client_a else {"USD"})
+            return {client_a: {"USDC": 100000.0}, client_b: {"USD": 10000.0}}[client]
 
         with patch("app.bot_routers.bot_crud_router.get_exchange_client_for_account",
                    new=AsyncMock(side_effect=_factory)), \
@@ -1423,8 +1461,31 @@ class TestBuildAccountBudgetAggregates:
                 db=None, bots=[bot_a, bot_b]
             )
 
-        assert result[1] == (1.0, 100000.0)
-        assert result[2] == (0.1, 10000.0)
+        assert result[1] == {"USDC": 100000.0}
+        assert result[2] == {"USD": 10000.0}
+
+    @pytest.mark.asyncio
+    async def test_fetches_each_quote_currency_used_by_one_account(self):
+        from types import SimpleNamespace
+        from app.bot_routers.bot_crud_router import build_account_budget_aggregates
+
+        client = object()
+        bots = [
+            SimpleNamespace(account_id=1, get_quote_currency=lambda: "USD"),
+            SimpleNamespace(account_id=1, get_quote_currency=lambda: "USDC"),
+        ]
+
+        with patch(
+            "app.bot_routers.bot_crud_router.get_exchange_client_for_account",
+            new=AsyncMock(return_value=client),
+        ), patch(
+            "app.bot_routers.bot_crud_router.fetch_aggregate_values",
+            new=AsyncMock(return_value={"USD": 0.51, "USDC": 48.74}),
+        ) as fetch:
+            result = await build_account_budget_aggregates(db=None, bots=bots)
+
+        fetch.assert_awaited_once_with(client, {"USD", "USDC"})
+        assert result == {1: {"USD": 0.51, "USDC": 48.74}}
 
     @pytest.mark.asyncio
     async def test_releases_db_transaction_before_exchange_balance_calls(self):
@@ -1440,9 +1501,9 @@ class TestBuildAccountBudgetAggregates:
             events.append("client")
             return client
 
-        async def _aggregates(_client):
+        async def _aggregates(_client, _quote_currencies):
             events.append("exchange")
-            return (1.0, 100.0)
+            return {"USDC": 100.0}
 
         with patch(
             "app.bot_routers.bot_crud_router.get_exchange_client_for_account",
@@ -1453,10 +1514,10 @@ class TestBuildAccountBudgetAggregates:
         ):
             result = await build_account_budget_aggregates(
                 db=db,
-                bots=[SimpleNamespace(account_id=1)],
+                bots=[SimpleNamespace(account_id=1, get_quote_currency=lambda: "USDC")],
             )
 
-        assert result == {1: (1.0, 100.0)}
+        assert result == {1: {"USDC": 100.0}}
         assert events == ["client", "commit", "exchange"]
 
     @pytest.mark.asyncio
@@ -1465,7 +1526,7 @@ class TestBuildAccountBudgetAggregates:
         from app.bot_routers.bot_crud_router import build_account_budget_aggregates
         from app.exceptions import ExchangeUnavailableError
 
-        bot_a = SimpleNamespace(account_id=1)
+        bot_a = SimpleNamespace(account_id=1, get_quote_currency=lambda: "USDC")
 
         async def _factory(db, acct_id):
             raise ExchangeUnavailableError("no creds")
@@ -1473,12 +1534,12 @@ class TestBuildAccountBudgetAggregates:
         with patch("app.bot_routers.bot_crud_router.get_exchange_client_for_account",
                    new=AsyncMock(side_effect=_factory)), \
              patch("app.bot_routers.bot_crud_router.fetch_aggregate_values",
-                   new=AsyncMock(return_value=(2.0, 2.0))):
+                   new=AsyncMock(return_value={"USDC": 2.0})):
             result = await build_account_budget_aggregates(
                 db=None, bots=[bot_a]
             )
 
-        assert result[1] == (None, None)
+        assert result[1] == {"USDC": None}
 
     @pytest.mark.asyncio
     async def test_ignores_bots_without_account(self):
