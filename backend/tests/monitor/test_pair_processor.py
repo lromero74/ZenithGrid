@@ -353,6 +353,32 @@ class TestPairProcessorPairData:
         assert "error" in result
         assert "No candles" in result["error"]
 
+    @pytest.mark.asyncio
+    async def test_missing_ticker_price_returns_controlled_error(self, db_session):
+        """A delisted pair without candle or ticker data must not raise while logging."""
+        monitor = _make_monitor()
+        monitor.get_candles_cached = AsyncMock(return_value=[])
+        monitor.exchange.get_current_price = AsyncMock(return_value=None)
+        bot = _make_bot()
+        strategy = _make_strategy()
+
+        with patch(
+            "app.trading_engine.position_manager.get_active_positions_for_pair",
+            new_callable=AsyncMock,
+            return_value=[],
+        ), patch(
+            "app.monitor.pair_processor.StrategyRegistry.get_strategy",
+            return_value=strategy,
+        ):
+            db_session.execute = AsyncMock(return_value=MagicMock(
+                scalars=MagicMock(return_value=MagicMock(all=MagicMock(return_value=[])))
+            ))
+            db_session.commit = AsyncMock()
+
+            result = await process_bot_pair(monitor, db_session, bot, "OMNI-USD")
+
+        assert result == {"error": "No valid market price available"}
+
 
 # ===========================================================================
 # Class: TestPairProcessorStrategyConfig

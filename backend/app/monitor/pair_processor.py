@@ -91,6 +91,19 @@ async def _resolve_strategy(
 # ---------------------------------------------------------------------------
 
 
+async def _get_fallback_ticker_price(monitor, product_id: str) -> float:
+    raw_price = await monitor.exchange.get_current_price(product_id)
+    try:
+        current_price = float(raw_price)
+    except (TypeError, ValueError):
+        current_price = 0.0
+    if current_price > 0 and math.isfinite(current_price):
+        logger.info(f"    Current {product_id} price (from ticker): {current_price:.8f}")
+        return current_price
+    logger.warning(f"    No valid ticker price available for {product_id}")
+    return 0.0
+
+
 async def _fetch_market_data(
     monitor, bot: Bot, product_id: str,
     existing_position: Optional[Position],
@@ -126,8 +139,7 @@ async def _fetch_market_data(
             logger.info(f"    Current {product_id} price (from candles): {current_price:.8f}")
         else:
             logger.warning(f"    No candles available for {product_id}, using fallback ticker")
-            current_price = await monitor.exchange.get_current_price(product_id)
-            logger.info(f"    Current {product_id} price (from ticker): {current_price:.8f}")
+            current_price = await _get_fallback_ticker_price(monitor, product_id)
         candles, candles_by_timeframe = await _fetch_legacy_candles(
             monitor, bot, product_id, candles, candles_by_timeframe, pair_data,
         )
@@ -155,8 +167,7 @@ async def _fetch_market_data(
                     break
         if current_price <= 0:
             logger.warning(f"    No candles available for {product_id}, using fallback ticker")
-            current_price = await monitor.exchange.get_current_price(product_id)
-            logger.info(f"    Current {product_id} price (from ticker): {current_price:.8f}")
+            current_price = await _get_fallback_ticker_price(monitor, product_id)
 
     return current_price, candles, candles_by_timeframe
 
@@ -753,6 +764,12 @@ async def process_bot_pair(
         current_price, candles, candles_by_timeframe = await _fetch_market_data(
             monitor, bot, product_id, existing_position, all_pair_positions, strategy_config, pair_data,
         )
+        try:
+            current_price = float(current_price)
+        except (TypeError, ValueError):
+            current_price = 0.0
+        if current_price <= 0 or not math.isfinite(current_price):
+            return {"error": "No valid market price available"}
         # Only fail on missing candles when we actually needed to fetch them
         # (pair_data may provide empty candles intentionally when using pre-analyzed signals)
         if not candles and not pair_data:
