@@ -44,6 +44,7 @@ class RequirementBackfillResult:
     errors: dict[tuple[str, str], str]
     request_count: int
     coverage_windows: dict[tuple[str, str], tuple[int, int]] = field(default_factory=dict)
+    authoritative_empty_starts: dict[tuple[str, str], frozenset[int]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -240,18 +241,24 @@ class BoundedCandleBackfill:
                 candles = await self._fetch_source_history(plan, page_cache=page_cache)
                 if not candles:
                     return (
-                        key, (),
+                        key, (), frozenset(),
                         f"REST backfill returned no candles for {plan.product_id} {plan.timeframe}",
                         (plan.source_start, plan.source_end),
                     )
-                return key, candles, None, (plan.source_start, plan.source_end)
+                return (
+                    key,
+                    candles,
+                    frozenset(candle.start for candle in candles if candle._synthetic),
+                    None,
+                    (plan.source_start, plan.source_end),
+                )
             except BackfillCoverageError as exc:
-                return key, (), str(exc), exc.coverage_window
+                return key, (), frozenset(), str(exc), exc.coverage_window
             except Exception as exc:
-                return key, (), str(exc), None
+                return key, (), frozenset(), str(exc), None
 
         results = await asyncio.gather(*(fetch_one(plan) for plan in selected))
-        for key, _candles, error, _window in results:
+        for key, _candles, _empty_starts, error, _window in results:
             if error is None or not (
                 "prior close" in error or error.startswith("REST backfill returned no candles")
             ):
@@ -260,14 +267,19 @@ class BoundedCandleBackfill:
                 if len(self._coarse_seed_required) >= MAX_LEARNED_COARSE_SEEDS:
                     del self._coarse_seed_required[next(iter(self._coarse_seed_required))]
                 self._coarse_seed_required[key] = None
-        completed = {key: candles for key, candles, error, _window in results if error is None}
-        errors.update({key: error for key, _candles, error, _window in results if error is not None})
+        completed = {key: candles for key, candles, _empty_starts, error, _window in results if error is None}
+        errors.update({key: error for key, _candles, _empty_starts, error, _window in results if error is not None})
         request_count = len(page_cache)
         coverage_windows = {
-            key: window for key, _candles, _error, window in results if window is not None
+            key: window for key, _candles, _empty_starts, _error, window in results if window is not None
+        }
+        authoritative_empty_starts = {
+            key: empty_starts
+            for key, _candles, empty_starts, error, _window in results
+            if error is None and empty_starts
         }
         return RequirementBackfillResult(
-            completed, tuple(deferred), errors, request_count, coverage_windows,
+            completed, tuple(deferred), errors, request_count, coverage_windows, authoritative_empty_starts,
         )
 
     def _select_backfill_plans(

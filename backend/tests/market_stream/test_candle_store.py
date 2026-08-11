@@ -270,6 +270,52 @@ def test_empty_authoritative_window_does_not_clear_content_change_gap():
     assert store.get_health("BTC-USD", "ONE_MINUTE") is ProductStreamState.GAP
 
 
+def test_rest_confirmed_empty_bucket_settles_synthetic_content_change_gap():
+    store = CandleStore()
+    original = ClosedCandle(**{
+        **_candle(60).__dict__,
+        "_synthetic": True,
+    })
+    store.append(original)
+    store.mark_gap("BTC-USD", "ONE_MINUTE", bucket_start=60, require_change=True)
+    canonical_empty = ClosedCandle(**{
+        **original.__dict__,
+        "open": Decimal("101"),
+        "high": Decimal("101"),
+        "low": Decimal("101"),
+        "close": Decimal("101"),
+    })
+
+    store.replace_history(
+        [canonical_empty],
+        repaired_starts={60},
+        authoritative_empty_starts={60},
+    )
+
+    assert store.get_history("BTC-USD", "ONE_MINUTE") == (canonical_empty,)
+    assert store.get_health("BTC-USD", "ONE_MINUTE") is ProductStreamState.HEALTHY
+
+
+def test_rest_confirmed_empty_bucket_does_not_settle_real_content_change_gap():
+    store = CandleStore()
+    original = _candle(60)
+    store.append(original)
+    store.mark_gap("BTC-USD", "ONE_MINUTE", bucket_start=60, require_change=True)
+
+    synthetic = ClosedCandle(**{
+        **original.__dict__,
+        "_synthetic": True,
+    })
+    store.replace_history(
+        [synthetic],
+        repaired_starts={60},
+        authoritative_empty_starts={60},
+    )
+
+    assert store.get_history("BTC-USD", "ONE_MINUTE") == (original,)
+    assert store.get_health("BTC-USD", "ONE_MINUTE") is ProductStreamState.GAP
+
+
 def test_bounded_repair_span_clears_ordinary_buckets_but_retains_unchanged_content_gap():
     store = CandleStore()
     original = _candle(120)

@@ -106,6 +106,7 @@ class CandleStore:
         recorded_at: datetime | None = None,
         repaired_starts: set[int] | None = None,
         repaired_window: tuple[int, int] | None = None,
+        authoritative_empty_starts: set[int] | frozenset[int] | None = None,
     ) -> None:
         if not candles:
             raise ValueError("replacement candle history cannot be empty")
@@ -125,6 +126,12 @@ class CandleStore:
             self.record_repair_window(*key, repaired_window)
         incoming = {candle.start: candle for candle in ordered}
         authoritative_starts = repaired_starts if repaired_starts is not None else {candle.start for candle in ordered}
+        authoritative_empty_starts = authoritative_empty_starts or set()
+        if (
+            not authoritative_empty_starts <= authoritative_starts
+            or any(start not in incoming or not incoming[start]._synthetic for start in authoritative_empty_starts)
+        ):
+            raise ValueError("authoritative empty starts must identify repaired synthetic candles")
         authoritative_nonsynthetic = {
             start: candle for start, candle in incoming.items()
             if start in authoritative_starts and not candle._synthetic
@@ -132,7 +139,11 @@ class CandleStore:
         change_required = self._change_required_gaps.get(key, {})
         for start, baseline in change_required.items():
             candidate = incoming.get(start)
-            if candidate is not None and candidate._synthetic:
+            if (
+                candidate is not None
+                and candidate._synthetic
+                and (start not in authoritative_empty_starts or not baseline._synthetic)
+            ):
                 incoming[start] = baseline
         ordered = [incoming[start] for start in sorted(incoming)]
         required_starts = self._forced_gaps.get(key)
@@ -151,7 +162,16 @@ class CandleStore:
             start for start, count in confirmations.items()
             if count >= UNCHANGED_CONTENT_CONFIRMATIONS_REQUIRED
         }
-        proven_starts = (authoritative_starts - set(change_required)) | changed_starts | settled_starts
+        authoritative_empty_proven_starts = {
+            start for start in authoritative_empty_starts
+            if change_required.get(start) is not None and change_required[start]._synthetic
+        }
+        proven_starts = (
+            (authoritative_starts - set(change_required))
+            | changed_starts
+            | settled_starts
+            | authoritative_empty_proven_starts
+        )
         if repaired_window is not None and required_starts is not None:
             window_start, window_end = repaired_window
             proven_starts.update(
