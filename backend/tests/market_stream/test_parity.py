@@ -93,6 +93,16 @@ def test_canonical_pairs_preserve_the_raw_stream_comparison_without_another_rest
     assert snapshot["series"]["BTC-USD|ONE_MINUTE"]["last_differing_fields"] == [
         "open", "high", "low", "close",
     ]
+    assert snapshot["series"]["BTC-USD|ONE_MINUTE"]["last_stream_candle"] == {
+        "start": 60,
+        "open": "100",
+        "high": "100",
+        "low": "100",
+        "close": "100",
+        "volume": "10",
+        "trade_count": 1,
+    }
+    assert snapshot["series"]["BTC-USD|ONE_MINUTE"]["last_reference_candle"]["close"] == "101"
 
 
 @pytest.mark.asyncio

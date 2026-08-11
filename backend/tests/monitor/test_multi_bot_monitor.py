@@ -8,6 +8,7 @@ and the clear_monitor_exchange_cache() helper.
 
 import asyncio
 from app.utils.timeutil import utcnow
+from datetime import timedelta
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -1580,6 +1581,33 @@ class TestGetActiveBots:
         monitor = MultiBotMonitor()
         result = await monitor.get_active_bots(db_session)
         assert result == []
+
+    @pytest.mark.asyncio
+    async def test_active_bots_are_prioritized_by_oldest_signal_check(self, db_session):
+        """Long-starved active bots must enter a constrained monitor wave first."""
+        from app.models import Bot as BotModel
+
+        newest = BotModel(
+            id=1, name="Newest", user_id=1, strategy_type="macd_dca", is_active=True,
+            strategy_config={}, check_interval_seconds=300, budget_percentage=10.0,
+            product_ids=["ETH-BTC"], last_signal_check=utcnow(),
+        )
+        oldest = BotModel(
+            id=2, name="Oldest", user_id=1, strategy_type="macd_dca", is_active=True,
+            strategy_config={}, check_interval_seconds=300, budget_percentage=10.0,
+            product_ids=["SOL-BTC"], last_signal_check=utcnow() - timedelta(days=1),
+        )
+        never_checked = BotModel(
+            id=3, name="Never", user_id=1, strategy_type="macd_dca", is_active=True,
+            strategy_config={}, check_interval_seconds=300, budget_percentage=10.0,
+            product_ids=["ADA-BTC"], last_signal_check=None,
+        )
+        db_session.add_all([newest, oldest, never_checked])
+        await db_session.flush()
+
+        result = await MultiBotMonitor().get_active_bots(db_session)
+
+        assert [bot.id for bot in result] == [3, 2, 1]
 
 
 # ===========================================================================
