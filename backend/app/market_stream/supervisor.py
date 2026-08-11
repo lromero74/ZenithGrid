@@ -423,6 +423,7 @@ class CoinbaseStreamSupervisor(StreamSupervisorRuntimeMixin, ProductUniverseCoor
                 recorded_at=datetime.fromtimestamp(repair_end, tz=timezone.utc),
                 repair_fences=repair_fences,
                 repair_windows=repaired.coverage_windows,
+                authoritative_empty_starts=repaired.authoritative_empty_starts,
             )
             log_repair_result(repaired, logger=logger)
             update_repair_backoff(
@@ -788,6 +789,7 @@ class CoinbaseStreamSupervisor(StreamSupervisorRuntimeMixin, ProductUniverseCoor
                         recorded_at=datetime.fromtimestamp(repair_end, tz=timezone.utc),
                         repair_fences=repair_fences,
                         repair_windows=result.coverage_windows,
+                        authoritative_empty_starts=result.authoritative_empty_starts,
                     )
                     log_repair_result(result, logger=logger)
                     update_repair_backoff(
