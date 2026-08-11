@@ -1422,6 +1422,40 @@ class TestConcurrentPairProcessing:
         assert result.get("SOL-BTC", {}).get("action") == "none"
 
     @pytest.mark.asyncio
+    async def test_cancelled_pair_does_not_break_result_collection(self, db_session):
+        """A cancelled pair task must not be unpacked as a successful pair result."""
+        from app.monitor.bot_runner import _process_pairs_sequentially
+
+        monitor = MultiBotMonitor(exchange=_make_exchange())
+        bot = _make_bot(
+            product_ids=["CANCELLED-BTC", "SOL-BTC"],
+            strategy_config={"max_concurrent_deals": 5},
+        )
+
+        async def fake_pair(_monitor, _db, _bot, product_id, **_kwargs):
+            if product_id == "CANCELLED-BTC":
+                raise asyncio.CancelledError()
+            return {"action": "none", "pair": product_id}
+
+        with (
+            patch("app.monitor.bot_runner._process_bot_pair", side_effect=fake_pair),
+            patch("app.monitor.bot_runner.compute_pair_processing_delay", return_value=0),
+            patch("app.monitor.bot_runner.async_session_maker") as mock_session_maker,
+        ):
+            mock_session_maker.return_value.__aenter__ = AsyncMock(return_value=db_session)
+            mock_session_maker.return_value.__aexit__ = AsyncMock(return_value=False)
+
+            result = await _process_pairs_sequentially(
+                monitor,
+                bot,
+                ["CANCELLED-BTC", "SOL-BTC"],
+                [],
+                skip_ai_analysis=False,
+            )
+
+        assert result == {"SOL-BTC": {"action": "none", "pair": "SOL-BTC"}}
+
+    @pytest.mark.asyncio
     async def test_hung_pair_times_out_does_not_block_others(self, db_session):
         """A pair task that hangs must time out and let other pairs complete."""
         pairs = ["ETH-BTC", "HANG-BTC", "SOL-BTC"]

@@ -503,7 +503,9 @@ async def _process_pairs_sequentially(
 
     results = {}
     for item in pair_results:
-        if isinstance(item, Exception):
+        if isinstance(item, asyncio.CancelledError):
+            logger.warning("  Pair task was cancelled before producing a result")
+        elif isinstance(item, Exception):
             logger.error(f"  Pair task raised unexpected exception: {item}")
         else:
             product_id, result = item
