@@ -1106,6 +1106,9 @@ async def test_fully_quiet_gap_uses_prior_context_to_build_exact_missing_bucket(
     assert candles[0]._synthetic is True
     assert result.errors == {}
     assert result.coverage_windows == {("QUIET-USD", "ONE_MINUTE"): (120, 180)}
+    assert result.authoritative_empty_starts == {
+        ("QUIET-USD", "ONE_MINUTE"): frozenset({120}),
+    }
 
 
 @pytest.mark.asyncio
@@ -1140,6 +1143,9 @@ async def test_fully_quiet_native_target_cannot_prove_content_change_gap():
     )
 
     assert synthetic[0]._synthetic is True
+    assert result.authoritative_empty_starts == {
+        ("QUIET-USD", "FIVE_MINUTE"): frozenset({300}),
+    }
     assert store.get_history("QUIET-USD", "FIVE_MINUTE") == (original,)
     assert store.get_gap_bucket_window("QUIET-USD", "FIVE_MINUTE") == (300, 600)
 

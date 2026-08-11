@@ -397,9 +397,11 @@ class StreamCandlePipeline:
         recorded_at: datetime,
         repair_fences: dict[tuple[str, str], int | None],
         repair_windows: dict[tuple[str, str], tuple[int, int]] | None = None,
+        authoritative_empty_starts: dict[tuple[str, str], frozenset[int]] | None = None,
     ) -> dict[tuple[str, str], int]:
         checkpoint_candles = []
         repair_windows = repair_windows or {}
+        authoritative_empty_starts = authoritative_empty_starts or {}
         async with self._mutation_lock:
             for key, candles in completed.items():
                 if key not in self._requirements:
@@ -417,6 +419,7 @@ class StreamCandlePipeline:
                     recorded_at=recorded_at,
                     repaired_starts={candle.start for candle in candles},
                     repaired_window=repair_windows.get(key),
+                    authoritative_empty_starts=authoritative_empty_starts.get(key),
                 )
                 if key[1] == "ONE_MINUTE":
                     watermark_known = bool(self._close_source_watermarks) or key[0] in self._product_close_watermarks
