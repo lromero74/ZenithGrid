@@ -23,7 +23,7 @@ from app.market_stream.rest_budget import StreamRestRequestBudget
 from app.market_stream.repair_coordination import publish_parity_forever, update_repair_backoff
 from app.market_stream.close_finalizer import CANONICAL_CLOSE_PUBLICATION_GRACE_SECONDS
 from app.market_stream.supervisor import CoinbaseStreamSupervisor
-from app.market_stream.supervisor_runtime import COINBASE_MARKET_DATA_URL, normalize_current_snapshot_trades
+from app.market_stream.supervisor_runtime import COINBASE_MARKET_DATA_URL
 from app.market_stream.subscriptions import BotStreamSubscription, StreamSubscriptionIndex
 
 
@@ -34,7 +34,7 @@ def test_supervisor_uses_advanced_trade_market_data_endpoint():
     assert COINBASE_MARKET_DATA_URL == "wss://advanced-trade-ws.coinbase.com"
 
 
-def test_current_minute_snapshot_trades_are_admitted_for_candle_construction():
+def test_current_minute_snapshot_trades_remain_marked_as_snapshots():
     message = parse_coinbase_message(json.dumps({
         "channel": "market_trades",
         "timestamp": "2026-08-09T11:23:10Z",
@@ -51,33 +51,14 @@ def test_current_minute_snapshot_trades_are_admitted_for_candle_construction():
         ]}],
     }))
 
-    normalized = normalize_current_snapshot_trades(
-        message,
-        observed_at=datetime(2026, 8, 9, 11, 23, 10, tzinfo=timezone.utc),
-    )
-
-    assert [(trade.trade_id, trade.snapshot) for trade in normalized.trades] == [
-        ("current", False),
+    assert [(trade.trade_id, trade.snapshot) for trade in message.trades] == [
+        ("current", True),
         ("prior", True),
     ]
-    stale_only = parse_coinbase_message(json.dumps({
-        "channel": "market_trades",
-        "timestamp": "2026-08-09T11:23:10Z",
-        "sequence_num": 2,
-        "events": [{"type": "snapshot", "trades": [{
-            "trade_id": "stale", "product_id": "BTC-USD", "price": "99", "size": "1",
-            "side": "BUY", "time": "2026-08-09T11:22:59Z",
-        }]}],
-    }))
-
-    assert normalize_current_snapshot_trades(
-        stale_only,
-        observed_at=datetime(2026, 8, 9, 11, 23, 10, tzinfo=timezone.utc),
-    ) is stale_only
 
 
 @pytest.mark.asyncio
-async def test_current_minute_snapshot_seed_survives_to_closed_candle():
+async def test_current_minute_snapshot_seed_does_not_build_a_partial_closed_candle():
     message = parse_coinbase_message(json.dumps({
         "channel": "market_trades",
         "timestamp": "2026-08-09T11:23:10Z",
@@ -94,7 +75,7 @@ async def test_current_minute_snapshot_seed_survives_to_closed_candle():
     pipeline.configure_requirements({("BTC-USD", "ONE_MINUTE"): 1})
 
     await pipeline.process_trades(
-        normalize_current_snapshot_trades(message, observed_at=observed_at).trades,
+        message.trades,
         received_at=observed_at,
         product_ids=("BTC-USD",),
     )
@@ -104,10 +85,7 @@ async def test_current_minute_snapshot_seed_survives_to_closed_candle():
         product_ids=("BTC-USD",),
     )
 
-    assert len(closed) == 1
-    assert closed[0].start == int(observed_at.timestamp() // 60) * 60
-    assert closed[0].volume == Decimal("1")
-    assert closed[0].trade_count == 1
+    assert closed == ()
 
 
 def test_supervisor_waits_for_canonical_rest_publication_grace():
