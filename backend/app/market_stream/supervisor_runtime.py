@@ -3,14 +3,12 @@
 import asyncio
 import json
 import logging
-from dataclasses import replace
 from datetime import datetime, timezone
 from typing import Any
 
 from app.market_stream.acceptance import ACCEPTANCE_TTL_SECONDS
-from app.market_stream.candle_builder import ONE_MINUTE_SECONDS
 from app.market_stream.close_capture import merge_capture_telemetry
-from app.market_stream.coinbase_protocol import ParsedProtocolMessage, ProtocolParseError, parse_coinbase_message
+from app.market_stream.coinbase_protocol import ProtocolParseError, parse_coinbase_message
 from app.market_stream.connection import (
     assign_logical_products_to_shards,
     build_subscription_messages,
@@ -35,31 +33,6 @@ logger = logging.getLogger(__name__)
 
 COINBASE_MARKET_DATA_URL = "wss://advanced-trade-ws.coinbase.com"
 SHADOW_TELEMETRY_TIMEOUT_SECONDS = 2.0
-
-
-def normalize_current_snapshot_trades(
-    message: ParsedProtocolMessage,
-    *,
-    observed_at: datetime,
-) -> ParsedProtocolMessage:
-    """Admit only current-bucket snapshot trades before live stream updates arrive."""
-    if observed_at.tzinfo is None or observed_at.utcoffset() is None:
-        raise ValueError("snapshot observation time must be timezone-aware")
-    current_bucket = int(observed_at.timestamp() // ONE_MINUTE_SECONDS) * ONE_MINUTE_SECONDS
-    if not any(
-        trade.snapshot
-        and int(trade.event_time.timestamp() // ONE_MINUTE_SECONDS) * ONE_MINUTE_SECONDS == current_bucket
-        for trade in message.trades
-    ):
-        return message
-    trades = tuple(
-        replace(trade, snapshot=False)
-        if trade.snapshot
-        and int(trade.event_time.timestamp() // ONE_MINUTE_SECONDS) * ONE_MINUTE_SECONDS == current_bucket
-        else trade
-        for trade in message.trades
-    )
-    return replace(message, trades=trades)
 
 
 class StreamSupervisorRuntimeMixin:
@@ -304,7 +277,6 @@ class StreamSupervisorRuntimeMixin:
                             allowed_products=self._source_logical_products[source_key],
                         )
                         received_at = datetime.now(timezone.utc)
-                        message = normalize_current_snapshot_trades(message, observed_at=received_at)
                         await self.quarantine_uncovered_snapshot_buckets(
                             message,
                             source_key=source_key,

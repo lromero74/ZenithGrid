@@ -610,7 +610,7 @@ class TestBullFlagEntry:
         monitor = _make_monitor()
         monitor.exchange.supports_stable_order_identity = True
         redis = AsyncMock()
-        redis.eval = AsyncMock(side_effect=[1, 1, 1])
+        redis.eval = AsyncMock(side_effect=[1, 1, 1, 1])
         monitor._final_entry_authorizer = FinalEntryAuthorizer(redis)
         bot = _make_bot(strategy_config={
             "max_concurrent_positions": 5,
@@ -660,7 +660,7 @@ class TestBullFlagEntry:
         assert monitor.exchange.create_market_order.await_args.kwargs[
             "client_order_id"
         ] == decision.stable_order_identity
-        assert redis.eval.await_count == 3
+        assert redis.eval.await_count == 4
 
     @pytest.mark.asyncio
     async def test_stable_bull_flag_replay_returns_existing_exact_account_trade_without_rebooking(

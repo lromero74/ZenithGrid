@@ -2552,9 +2552,7 @@
         "_subscribe_missing_products"
       ]
     },
-    "functions": [
-      "normalize_current_snapshot_trades"
-    ]
+    "functions": []
   },
   "backend/app/middleware/datetime_timezone.py": {
     "classes": {
