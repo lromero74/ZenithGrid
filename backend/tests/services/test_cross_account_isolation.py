@@ -191,7 +191,7 @@ def test_budget_util_unavailable_when_aggregate_missing():
     bot.get_quote_currency = MagicMock(return_value="USD")
     bot.get_reserved_balance = MagicMock(return_value=100.0)
 
-    out = calculate_budget_utilization(bot, [], {}, None, None)
+    out = calculate_budget_utilization(bot, [], {}, None)
     assert out["budget_data_available"] is False
     assert out["budget_utilization_percentage"] == 0.0
     assert out["insufficient_funds"] is False

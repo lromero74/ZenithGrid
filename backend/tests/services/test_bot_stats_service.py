@@ -20,20 +20,19 @@ class TestFetchAggregateValues:
     """Tests for fetch_aggregate_values()."""
 
     @pytest.mark.asyncio
-    async def test_happy_path_both_succeed(self):
-        """Happy path: both BTC and USD aggregate values returned."""
+    async def test_happy_path_returns_requested_quote_values(self):
+        """Happy path: every requested quote currency gets its own budget."""
         from app.services.bot_stats_service import fetch_aggregate_values
 
         coinbase = AsyncMock()
 
         async def _agg_quote(currency, **kwargs):
-            return 1.5 if currency == "BTC" else 75000.0
+            return {"BTC": 1.5, "USD": 75000.0, "USDC": 50000.0}[currency]
 
         coinbase.calculate_market_budget = AsyncMock(side_effect=_agg_quote)
 
-        btc_val, usd_val = await fetch_aggregate_values(coinbase)
-        assert btc_val == 1.5
-        assert usd_val == 75000.0
+        values = await fetch_aggregate_values(coinbase, {"BTC", "USD", "USDC"})
+        assert values == {"BTC": 1.5, "USD": 75000.0, "USDC": 50000.0}
 
     @pytest.mark.asyncio
     async def test_uses_quote_value_not_portfolio_total(self):
@@ -48,12 +47,11 @@ class TestFetchAggregateValues:
 
         coinbase.calculate_market_budget = AsyncMock(side_effect=_agg_quote)
 
-        btc_val, usd_val = await fetch_aggregate_values(coinbase)
+        values = await fetch_aggregate_values(coinbase, {"BTC", "USD"})
         # Should use calculate_market_budget, not calculate_aggregate_usd_value
         coinbase.calculate_market_budget.assert_any_call("BTC")
         coinbase.calculate_market_budget.assert_any_call("USD")
-        assert usd_val == 5000.0
-        assert btc_val == 0.5
+        assert values == {"BTC": 0.5, "USD": 5000.0}
 
     @pytest.mark.asyncio
     async def test_btc_fails_returns_none(self):
@@ -69,21 +67,19 @@ class TestFetchAggregateValues:
 
         coinbase.calculate_market_budget = AsyncMock(side_effect=_agg_quote)
 
-        btc_val, usd_val = await fetch_aggregate_values(coinbase)
-        assert btc_val is None
-        assert usd_val == 75000.0
+        values = await fetch_aggregate_values(coinbase, {"BTC", "USD"})
+        assert values == {"BTC": None, "USD": 75000.0}
 
     @pytest.mark.asyncio
-    async def test_both_fail_returns_none_none(self):
-        """Failure: both fail returns (None, None)."""
+    async def test_failures_are_unavailable_per_quote_currency(self):
+        """Failure: each requested quote is explicitly unavailable."""
         from app.services.bot_stats_service import fetch_aggregate_values
 
         coinbase = AsyncMock()
         coinbase.calculate_market_budget = AsyncMock(side_effect=Exception("err"))
 
-        btc_val, usd_val = await fetch_aggregate_values(coinbase)
-        assert btc_val is None
-        assert usd_val is None
+        values = await fetch_aggregate_values(coinbase, {"BTC", "USDC"})
+        assert values == {"BTC": None, "USDC": None}
 
 
 # ---------------------------------------------------------------------------
@@ -487,7 +483,7 @@ class TestCalculateBudgetUtilization:
 
         result = calculate_budget_utilization(
             bot, [pos1], prices,
-            aggregate_btc_value=1.0, aggregate_usd_value=30000.0,
+            {"USD": 30000.0},
         )
 
         # 1.0 * 1000 = 1000 in positions / 3000 reserved = 33.33%
@@ -505,7 +501,7 @@ class TestCalculateBudgetUtilization:
         bot.budget_percentage = 0.0
 
         result = calculate_budget_utilization(
-            bot, [], {}, aggregate_btc_value=0.0, aggregate_usd_value=0.0,
+            bot, [], {}, {"USD": 0.0},
         )
 
         assert result["budget_utilization_percentage"] == 0.0
@@ -536,7 +532,7 @@ class TestCalculateBudgetUtilization:
 
         result = calculate_budget_utilization(
             bot, [pos1, pos2], prices,
-            aggregate_btc_value=1.0, aggregate_usd_value=30000.0,
+            {"USD": 30000.0},
         )
 
         # reserved=3000, pos1=1400, pos2=1400, available=200
@@ -562,7 +558,7 @@ class TestCalculateBudgetUtilization:
 
         result = calculate_budget_utilization(
             bot, [pos], {},  # empty prices
-            aggregate_btc_value=1.0, aggregate_usd_value=20000.0,
+            {"USD": 20000.0},
         )
 
         # Fallback: uses 500 (total_quote_spent) / 2000 = 25%
@@ -578,7 +574,7 @@ class TestCalculateBudgetUtilization:
         bot.get_quote_currency = MagicMock(side_effect=Exception("boom"))
 
         result = calculate_budget_utilization(
-            bot, [], {}, aggregate_btc_value=None, aggregate_usd_value=None,
+            bot, [], {}, None,
         )
 
         assert result["budget_utilization_percentage"] == 0.0
@@ -604,11 +600,34 @@ class TestCalculateBudgetUtilization:
 
         result = calculate_budget_utilization(
             bot, [pos], prices,
-            aggregate_btc_value=1.0, aggregate_usd_value=50000.0,
+            {"BTC": 1.0, "USD": 50000.0},
         )
 
         # 10 * 0.03 = 0.3 BTC in position / 0.5 reserved = 60%
         assert result["budget_utilization_percentage"] == pytest.approx(60.0)
+
+    def test_usdc_quote_uses_usdc_market_budget_not_usd_balance(self):
+        """USDC bots must not be marked broke from a separate USD balance."""
+        from app.services.bot_stats_service import calculate_budget_utilization
+
+        bot = MagicMock()
+        bot.id = 47
+        bot.strategy_config = {"max_concurrent_deals": 2}
+        bot.get_quote_currency = MagicMock(return_value="USDC")
+        bot.get_reserved_balance = MagicMock(return_value=18.0)
+        bot.budget_percentage = 37.5
+
+        pos = MagicMock()
+        pos.product_id = "CRO-USDC"
+        pos.total_base_acquired = 30.6
+        pos.total_quote_spent = 1.44
+
+        result = calculate_budget_utilization(
+            bot, [pos], {"CRO-USDC": 0.047}, {"USD": 0.51, "USDC": 48.0},
+        )
+
+        assert result["budget_utilization_percentage"] == pytest.approx(7.99)
+        assert result["insufficient_funds"] is False
 
 
 # ---------------------------------------------------------------------------

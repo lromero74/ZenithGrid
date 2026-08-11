@@ -9,7 +9,7 @@ import logging
 from app.utils.timeutil import utcnow
 from app.bot_routers._shared import bot_write_filter
 from datetime import datetime, timezone
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import case, delete, desc, func, select
@@ -28,7 +28,11 @@ from app.services.rebalance.rebalancer_gates import (
 )
 from app.services.account.account_access import accessible_account_ids, manager_accounts_filter
 from app.services.exchange_service import get_exchange_client_for_account
-from app.services.bot_stats_service import fetch_aggregate_values
+from app.services.bot_stats_service import (
+    calculate_budget_utilization,
+    fetch_aggregate_values,
+    fetch_position_prices,
+)
 from app.services.portfolio_service import get_coinbase_from_db
 from app.strategies import StrategyRegistry
 
@@ -229,9 +233,8 @@ async def create_bot(
 async def build_account_budget_aggregates(
     db,
     bots,
-) -> Dict[int, Tuple[Optional[float], Optional[float]]]:
-    """Map each bot's ``account_id`` to that account's own (BTC, USD) budget
-    aggregates.
+) -> Dict[int, Dict[str, Optional[float]]]:
+    """Map each bot's ``account_id`` to its own per-quote market budgets.
 
     Budget utilization must reflect each bot's OWN account balance, never the
     default account's — a user owns multiple accounts (CLAUDE.md rule 12). One
@@ -239,9 +242,16 @@ async def build_account_budget_aggregates(
     can't be built (no creds / unavailable), its aggregate is explicitly
     unavailable so another account's balance can never bleed into the row.
     """
-    aggregates: Dict[int, Tuple[Optional[float], Optional[float]]] = {}
+    aggregates: Dict[int, Dict[str, Optional[float]]] = {}
+    quote_currencies_by_account: Dict[int, set[str]] = {}
+    for bot in bots:
+        if bot.account_id is not None:
+            quote_currencies_by_account.setdefault(bot.account_id, set()).add(
+                bot.get_quote_currency()
+            )
+
     clients = {}
-    for account_id in {b.account_id for b in bots if b.account_id is not None}:
+    for account_id in quote_currencies_by_account:
         try:
             client = await get_exchange_client_for_account(db, account_id)
         except ExchangeUnavailableError:
@@ -256,10 +266,15 @@ async def build_account_budget_aggregates(
 
     for account_id, client in clients.items():
         if client is not None:
-            aggregates[account_id] = await fetch_aggregate_values(client)
+            aggregates[account_id] = await fetch_aggregate_values(
+                client, quote_currencies_by_account[account_id],
+            )
         else:
             # Do NOT fall back to another account's balances (cross-account leak).
-            aggregates[account_id] = (None, None)
+            aggregates[account_id] = {
+                quote_currency: None
+                for quote_currency in quote_currencies_by_account[account_id]
+            }
     return aggregates
 
 
@@ -272,11 +287,7 @@ async def list_bots(
     current_user: User = Depends(get_current_user)
 ):
     """Get list of all bots with projection stats based on selected timeframe"""
-    from app.services.bot_stats_service import (
-        calculate_bot_pnl,
-        calculate_budget_utilization,
-        fetch_position_prices,
-    )
+    from app.services.bot_stats_service import calculate_bot_pnl
 
     # Include bots owned by the user AND bots on accounts they have shared access to
     acc_ids = await accessible_account_ids(db, current_user.id)
@@ -386,11 +397,9 @@ async def list_bots(
         ]
 
         pnl = calculate_bot_pnl(bot, closed_positions, open_positions, projection_timeframe)
-        bot_btc_value, bot_usd_value = aggregates_by_account.get(
-            bot.account_id, (None, None),
-        )
+        market_budgets_by_quote = aggregates_by_account.get(bot.account_id)
         budget = calculate_budget_utilization(
-            bot, open_positions, position_prices, bot_btc_value, bot_usd_value,
+            bot, open_positions, position_prices, market_budgets_by_quote,
         )
 
         bot_response = BotResponse.model_validate(bot)
@@ -956,7 +965,10 @@ async def get_bot_stats(
         raise HTTPException(status_code=404, detail="Bot not found")
 
     # Get all positions for this bot
-    all_pos_query = select(Position).where(Position.bot_id == bot.id)
+    all_pos_query = select(Position).where(
+        Position.bot_id == bot.id,
+        Position.account_id == bot.account_id,
+    )
     all_result = await db.execute(all_pos_query)
     all_positions = all_result.scalars().all()
 
@@ -971,9 +983,6 @@ async def get_bot_stats(
     winning_positions = [p for p in bot_driven_positions if p.profit_quote and p.profit_quote > 0]
     win_rate = (len(winning_positions) / len(bot_driven_positions) * 100) if bot_driven_positions else 0.0
 
-    # Check if bot has insufficient funds for new positions and calculate budget utilization
-    insufficient_funds = False
-    budget_utilization_percentage = 0.0
     # Check for both "max_concurrent_deals" and "max_concurrent_positions" (used by bull_flag)
     max_concurrent_deals = (
         bot.strategy_config.get("max_concurrent_deals")
@@ -982,47 +991,26 @@ async def get_bot_stats(
     )
 
     try:
-        # Use the BOT'S account credentials, not the requester's. A shared-account
-        # manager viewing another owner's bot would otherwise compute budget/balances
-        # with their own exchange keys (wrong account / cross-account creds).
-        from app.services.exchange_service import get_exchange_client_for_account
         coinbase = await get_exchange_client_for_account(db, bot.account_id)
         if coinbase is None:
             raise RuntimeError(f"No exchange client for account {bot.account_id}")
         quote_currency = bot.get_quote_currency()
 
-        aggregate_value = await coinbase.calculate_market_budget(
-            quote_currency
+        aggregate_value = await coinbase.calculate_market_budget(quote_currency)
+        position_prices = await fetch_position_prices(
+            coinbase,
+            [position.product_id for position in open_positions if position.product_id],
         )
-
-        reserved_balance = bot.get_reserved_balance(aggregate_value)
-
-        # Calculate current value of open positions (not just spent)
-        total_in_positions_value = 0.0
-        for position in open_positions:
-            try:
-                current_price = await coinbase.get_current_price(position.product_id)
-                position_value = position.total_base_acquired * current_price
-                total_in_positions_value += position_value
-            except Exception:
-                # Fallback to quote spent if can't get current price
-                logger.warning(f"Could not get current price for position {position.id}, using quote spent")
-                total_in_positions_value += position.total_quote_spent
-
-        # Calculate budget utilization percentage
-        if reserved_balance > 0:
-            budget_utilization_percentage = (total_in_positions_value / reserved_balance) * 100
-
-        # Check insufficient funds if bot has room for more positions
-        if len(open_positions) < max_concurrent_deals:
-            available_budget = reserved_balance - total_in_positions_value
-            min_per_position = reserved_balance / max(max_concurrent_deals, 1)
-            insufficient_funds = available_budget < min_per_position
+        budget = calculate_budget_utilization(
+            bot, open_positions, position_prices, {quote_currency: aggregate_value},
+        )
     except Exception as e:
         logger.error(f"Error calculating budget for bot {bot_id}: {e}")
         # Don't fail the whole request if budget calc fails
-        insufficient_funds = False
-        budget_utilization_percentage = 0.0
+        budget = {
+            "insufficient_funds": False,
+            "budget_utilization_percentage": 0.0,
+        }
 
     return BotStats(
         total_positions=len(all_positions),
@@ -1033,6 +1021,6 @@ async def get_bot_stats(
         total_profit_quote=total_profit,  # Same value, field name frontend expects
         quote_currency=bot.get_quote_currency(),
         win_rate=win_rate,
-        insufficient_funds=insufficient_funds,
-        budget_utilization_percentage=budget_utilization_percentage,
+        insufficient_funds=budget["insufficient_funds"],
+        budget_utilization_percentage=budget["budget_utilization_percentage"],
     )
