@@ -437,7 +437,7 @@ class StreamBotTelemetryTracker:
         while True:
             await self._publish_event.wait()
             self._publish_event.clear()
-            if self.publish_debounce_seconds and not self._flush_event.is_set():
+            if self.publish_debounce_seconds and not self._flush_event.is_set() and not self._retrying:
                 try:
                     await asyncio.wait_for(
                         self._flush_event.wait(),
