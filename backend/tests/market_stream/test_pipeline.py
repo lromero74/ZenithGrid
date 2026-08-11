@@ -67,6 +67,30 @@ def test_repair_gap_anchors_are_scoped_to_requested_series():
 
 
 @pytest.mark.asyncio
+async def test_rest_confirmed_empty_backfill_settles_only_synthetic_gap_baseline():
+    pipeline = StreamCandlePipeline(redis=AsyncMock())
+    key = ("BTC-USD", "ONE_MINUTE")
+    pipeline.configure_requirements({key: 1})
+    synthetic = ClosedCandle(**{
+        **_checkpoint().__dict__,
+        "_synthetic": True,
+    })
+    pipeline.store.append(synthetic)
+    pipeline.store.mark_gap(*key, bucket_start=synthetic.start, require_change=True)
+
+    degraded = await pipeline.apply_backfill(
+        {key: (synthetic,)},
+        recorded_at=BASE_TIME + timedelta(seconds=60),
+        repair_fences={},
+        authoritative_empty_starts={key: frozenset({synthetic.start})},
+    )
+
+    assert degraded == {}
+    assert pipeline.store.get_history(*key) == (synthetic,)
+    assert pipeline.store.get_health(*key) is ProductStreamState.HEALTHY
+
+
+@pytest.mark.asyncio
 async def test_restore_seeds_store_and_builder_without_failing_other_products():
     checkpoints = AsyncMock()
     checkpoints.load_checkpoint.side_effect = [_checkpoint(), ValueError("corrupt")]
