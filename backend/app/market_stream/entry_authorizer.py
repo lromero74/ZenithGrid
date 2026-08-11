@@ -691,7 +691,6 @@ class EntryAuthorizationSession:
 
     async def _renew_loop(self) -> None:
         while True:
-            await asyncio.sleep(self.renewal_interval_seconds)
             if not await self.ensure_active():
                 logger.error(
                     "Entry authorization renewal was lost for account=%s bot=%s product=%s",
@@ -700,6 +699,7 @@ class EntryAuthorizationSession:
                     self.request.decision.product_id,
                 )
                 return
+            await asyncio.sleep(self.renewal_interval_seconds)
 
 
 def build_rest_entry_authorization_session(
