@@ -97,6 +97,19 @@ def _within_tolerance(
     return difference <= allowed
 
 
+def _candle_snapshot(candle: ClosedCandle) -> dict[str, str | int]:
+    """Return bounded numeric diagnostics for a canonical parity comparison."""
+    return {
+        "start": candle.start,
+        "open": str(candle.open),
+        "high": str(candle.high),
+        "low": str(candle.low),
+        "close": str(candle.close),
+        "volume": str(candle.volume),
+        "trade_count": candle.trade_count,
+    }
+
+
 class CandleParityService:
     def __init__(
         self,
@@ -158,6 +171,7 @@ class CandleParityService:
         )
         self._last_status: dict[tuple[str, str], ParityStatus] = {}
         self._last_result: dict[tuple[str, str], ParityResult] = {}
+        self._last_candle_pairs: dict[tuple[str, str], tuple[ClosedCandle, ClosedCandle]] = {}
         self._consecutive_divergences: dict[tuple[str, str], int] = defaultdict(int)
         self._consecutive_matches: dict[tuple[str, str], int] = defaultdict(int)
         self._quarantined: set[tuple[str, str]] = set()
@@ -207,6 +221,7 @@ class CandleParityService:
             )
             if self._record_result(result):
                 self._mark_completed(stream)
+                self._last_candle_pairs[(stream.product_id, stream.timeframe)] = (stream, reference)
             results.append(result)
         if results:
             self._last_comparison_at = compared_at
@@ -389,7 +404,10 @@ class CandleParityService:
         if evidence_started_at is not None:
             if evidence_started_at.tzinfo is None or evidence_started_at.utcoffset() is None:
                 raise ValueError("parity evidence start time must be timezone-aware")
-            if retained != self._retained_series or evidence_started_at != self._evidence_started_at:
+            if (
+                retained != self._retained_series
+                or evidence_started_at != self._evidence_started_at
+            ):
                 self.reset_evidence(evidence_started_at)
         self._retained_series = retained
         self._pending_by_series = {
@@ -404,6 +422,7 @@ class CandleParityService:
             self._rolling,
             self._last_status,
             self._last_result,
+            self._last_candle_pairs,
             self._consecutive_divergences,
             self._consecutive_matches,
         ):
@@ -432,6 +451,7 @@ class CandleParityService:
         self._rolling.clear()
         self._last_status.clear()
         self._last_result.clear()
+        self._last_candle_pairs.clear()
         self._consecutive_divergences.clear()
         self._consecutive_matches.clear()
         self._validated.clear()
@@ -450,6 +470,7 @@ class CandleParityService:
             comparable = len(statuses)
             matches = sum(status is ParityStatus.MATCH for status in statuses)
             last_result = self._last_result.get(key)
+            last_pair = self._last_candle_pairs.get(key)
             series[f"{key[0]}|{key[1]}"] = {
                 "sample_count": comparable,
                 "match_rate": round(matches / comparable, 6) if comparable else None,
@@ -457,6 +478,8 @@ class CandleParityService:
                 "last_start": last_result.start if last_result is not None else None,
                 "last_differing_fields": list(last_result.differing_fields) if last_result is not None else [],
                 "last_error": last_result.error[:160] if last_result and last_result.error else None,
+                "last_stream_candle": _candle_snapshot(last_pair[0]) if last_pair else None,
+                "last_reference_candle": _candle_snapshot(last_pair[1]) if last_pair else None,
                 "consecutive_divergences": self._consecutive_divergences[key],
                 "consecutive_matches": self._consecutive_matches[key],
                 "quarantined": key in self._quarantined,

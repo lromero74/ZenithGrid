@@ -417,7 +417,11 @@ class MultiBotMonitor(CandleCacheMixin, ScannablePairsMixin, BotRunnerMixin):
         # degrading to an empty result for the affected query rather than aborting
         # the entire monitor cycle — other bots stay manageable.
         try:
-            active_query = select(Bot).where(Bot.is_active)
+            active_query = (
+                select(Bot)
+                .where(Bot.is_active)
+                .order_by(Bot.last_signal_check.asc().nullsfirst(), Bot.id.asc())
+            )
             active_result = await db.execute(active_query)
             active_bots = list(active_result.scalars().all())
         except DBAPIError as e:
