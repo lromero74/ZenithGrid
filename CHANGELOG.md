@@ -5,6 +5,12 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.39.128] - 2026-08-11
+
+### Fixed
+- **Market-stream parity telemetry now includes the bounded raw and canonical candle values behind a mismatch.** Operators can diagnose price or volume differences without relying on field names alone.
+- **Long-starved active bots are scheduled first.** Newly re-enabled bots can begin scanning before less-stale paper workloads consume the monitor wave.
+
 ## [v3.39.127] - 2026-08-11
 
 ### Fixed
