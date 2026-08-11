@@ -2740,6 +2740,7 @@
       "_fetch_indicator_candles",
       "_fetch_legacy_candles",
       "_fetch_market_data",
+      "_get_fallback_ticker_price",
       "_log_ai_decision",
       "_log_indicator_evaluations",
       "_log_signal_decisions",
