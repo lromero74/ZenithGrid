@@ -7,6 +7,8 @@
 - **Phase 3 status now separates blocking transport failures from observational strategy diagnostics.** Missing strategy decision history remains visible without being presented as a canonical-stream promotion blocker.
 
 ### Fixed
+- **The bounded reconnect exercise now evaluates the same scoped transport cohort shown by Phase 3 acceptance.** Unavailable or non-cohort history can no longer veto a clean recovery proof; live cohort gaps still fail closed.
+- **The recovery-proof scope correction starts a new Phase 3 evidence generation.** The fresh cohort remains independent of unavailable strategy history.
 - **Fresh Phase 3 cohorts now wait for initial stream subscriptions before sealing their restart baseline.** Delayed startup subscriptions no longer create stale restart gaps after the cohort begins, while later transport failures continue to block promotion.
 - **The delayed-subscription restart-baseline correction starts a new Phase 3 evidence generation.** Unavailable strategy history remains observational and cannot delay canonical transport acceptance.
 - **Fresh Phase 3 cohorts now baseline restart backlog after pipeline restoration.** Only the exact restart buckets already present at startup are excluded; any later or expanded transport gap still blocks promotion.
