@@ -1655,6 +1655,29 @@ def test_acceptance_assessment_requires_all_automated_gates_and_explicit_resourc
     assert unavailable_strategy_history["ready_for_phase_4"] is True
     acceptance["gates"]["history_ready_100"] = True
 
+    decision_evidence = health["shadow_evaluation"]
+    health["shadow_evaluation"] = {
+        "enabled": True,
+        "available": True,
+        "failures": 0,
+        "capture_pending": 0,
+    }
+    unavailable_decision_evidence = assess_acceptance(
+        health,
+        acceptance,
+        parity,
+        now=checked_at,
+        resource_budget_approved=True,
+    )
+
+    assert unavailable_decision_evidence["checks"]["decision_evaluation_available"] is True
+    assert unavailable_decision_evidence["checks"]["no_shadow_evaluation_failures"] is True
+    assert unavailable_decision_evidence["checks"]["shadow_capture_drained"] is True
+    assert unavailable_decision_evidence["checks"]["decision_sample_volume"] is False
+    assert unavailable_decision_evidence["automated_gates_pass"] is True
+    assert unavailable_decision_evidence["ready_for_phase_4"] is True
+    health["shadow_evaluation"] = decision_evidence
+
     readiness_at = BASE_TIME + timedelta(seconds=30)
     acceptance["evidence_started_at"] = readiness_at.isoformat()
     parity["evidence_started_at"] = readiness_at.isoformat()
@@ -1681,7 +1704,8 @@ def test_acceptance_assessment_requires_all_automated_gates_and_explicit_resourc
     )
 
     assert cross_generation["checks"]["decision_evidence_generation"] is False
-    assert cross_generation["ready_for_phase_4"] is False
+    assert cross_generation["automated_gates_pass"] is True
+    assert cross_generation["ready_for_phase_4"] is True
     health["shadow_evaluation"]["decision_evidence_started_at"] = readiness_at.isoformat()
 
     health["shadow_evaluation"]["capture_pending"] = 1
@@ -1693,7 +1717,8 @@ def test_acceptance_assessment_requires_all_automated_gates_and_explicit_resourc
         resource_budget_approved=True,
     )
     assert capture_pending["checks"]["shadow_capture_drained"] is False
-    assert capture_pending["ready_for_phase_4"] is False
+    assert capture_pending["automated_gates_pass"] is True
+    assert capture_pending["ready_for_phase_4"] is True
     health["shadow_evaluation"]["capture_pending"] = 0
 
     health["shadow_evaluation"]["failures"] = 1
@@ -1705,7 +1730,8 @@ def test_acceptance_assessment_requires_all_automated_gates_and_explicit_resourc
         resource_budget_approved=True,
     )
     assert shadow_failed["checks"]["no_shadow_evaluation_failures"] is False
-    assert shadow_failed["ready_for_phase_4"] is False
+    assert shadow_failed["automated_gates_pass"] is True
+    assert shadow_failed["ready_for_phase_4"] is True
 
     health["shadow_evaluation"].pop("failures")
     shadow_failure_missing = assess_acceptance(
@@ -1738,7 +1764,8 @@ def test_acceptance_assessment_requires_all_automated_gates_and_explicit_resourc
         resource_budget_approved=True,
     )
     assert decision_degraded["checks"]["decision_match_99_9"] is False
-    assert decision_degraded["ready_for_phase_4"] is False
+    assert decision_degraded["automated_gates_pass"] is True
+    assert decision_degraded["ready_for_phase_4"] is True
     health["shadow_evaluation"]["decision_evidence_matches"] = 9_999
     health["shadow_evaluation"]["decision_evidence_divergences"] = 1
 

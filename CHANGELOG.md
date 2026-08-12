@@ -1,5 +1,10 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+- **Canonical stream Phase 3 acceptance no longer waits for unavailable strategy decision history.** Candle transport, canonical REST parity, recovery, and resource gates can close independently; shadow decision evidence remains visible and continues to fail closed before any later execution admission.
+
 All notable changes to BTC-Bot will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
