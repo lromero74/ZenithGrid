@@ -4,7 +4,10 @@ Follow every step of the "Ship It — Full Release Process" section in CLAUDE.md
 
 1. Determine version bump (patch for fixes, minor for features) from the current tag
 2. Pre-flight: review diffs, lint all changed files, ensure branch is clean
-3. **Detect frontend deployment mode**: Run `./bot.sh status` to check current mode (DEV or PROD). This determines step 8 behavior.
+3. **Confirm the production topology**: production is `fedora.local`, where the
+   `zenith-box` Distrobox is supervised by the Fedora user unit
+   `zenithgrid-local.service`. Do not use `bot.sh` or Lightsail-era helpers for a
+   production deployment.
 4. Database & schema: if models changed, back up DB, stop services, run migrations, update setup.py and database.py
 5. **Documentation** — do ALL of these BEFORE creating the version commit or tag:
    - Run the `architecture-sync` agent to update `docs/architecture/backend.json` and `docs/architecture/frontend.json` with any new/changed routers, models, services, hooks, or components
@@ -18,18 +21,24 @@ Follow every step of the "Ship It — Full Release Process" section in CLAUDE.md
 7. Delete dev branch locally and on remote (if applicable)
 8. Push main, then push the tag EXPLICITLY — `git push origin main` followed by `git push origin vX.Y.Z` (do NOT rely on `--follow-tags` alone; it does not push lightweight tags, and a missed tag is the #1 cause of prod reporting a stale version). Confirm the tag is on origin (`git ls-remote --tags origin | grep vX.Y.Z`) before deploying. Then deploy:
 
-   **PRODUCTION = AWS Lightsail (`zenithgrid-ls`), native systemd — NOT `bot.sh`.** (`bot.sh` is the local dev / fedora warm-standby path only.)
+   **Production = `fedora.local` in the `zenith-box` Distrobox.**
 
-   **Canonical prod deploy** (required — do not hand-roll pull/build/restart):
-   - From a clean, tagged checkout on the release commit:  
-     - Backend changes: `deployment/ship-lightsail.sh vX.Y.Z --backend`  
-     - Frontend-only: `deployment/ship-lightsail.sh vX.Y.Z --frontend-only`
-   - The script builds the frontend **off-host**, rsyncs an immutable artifact under `frontend/releases/vX.Y.Z/`, atomically activates `frontend/dist`, `git fetch --tags` + `git pull` on the box, runs migrations with services stopped when `--backend`, then restarts the correct unit(s).
-   - **Never** run `npm run build` against the live production `frontend/dist` on Lightsail.
-   - Verify: `ssh zenithgrid-ls 'curl -s http://127.0.0.1:8100/api/health'` → `{"status":"ok","version":"vX.Y.Z"}` matching the tag. Also `git describe --tags` on the box must be exact `vX.Y.Z` (no `-N-gHASH`).
-   - Frontend rollback: `ssh zenithgrid-ls 'cd ~/ZenithGrid && bash deployment/activate-frontend-release.sh --rollback'`
+   **Canonical production deploy:**
+   - Build the frontend artifact off-host and upload it under
+     `~/ZenithGrid/frontend/releases/vX.Y.Z/`; never run a frontend build against
+     the live `frontend/dist` directory.
+   - On Fedora, fetch tags and check out the exact release tag in the Distrobox,
+     activate the immutable frontend artifact, then restart only the manager:
+     `systemctl --user restart zenithgrid-local.service`.
+   - Verify both roles from inside `zenith-box`:
+     `curl -fsS http://127.0.0.1:8100/api/health` and
+     `curl -fsS http://127.0.0.1:8101/api/health` must report `vX.Y.Z`.
+   - Frontend rollback: `ssh fedora.local 'cd ~/ZenithGrid && bash
+     deployment/activate-frontend-release.sh --rollback'`.
+   - Never restart `zenithgrid-web.service` or `zenithgrid-trader.service`
+     directly, and never manipulate the `zenith:trading-leader` lease.
 
-   **LOCAL DEV / fedora warm-standby only** (`bot.sh` — never for live Lightsail prod):
+   **Local development only** (`bot.sh`):
    - **Backend changes**: `./bot.sh restart --dev --back-end`
    - **Frontend in DEV mode** (Vite HMR): Do NOT run `npm run build`. HMR picks up changes automatically. Only restart frontend service if Vite config or dependencies changed (`./bot.sh restart --dev --front-end`).
    - **Frontend-only in PROD mode**: `./bot.sh build` — rebuilds dist/ without restarting the backend.

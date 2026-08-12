@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+## [v3.39.166] - 2026-08-12
+
+### Changed
+- **Release instructions now identify `fedora.local` and its `zenith-box` Distrobox as production.** Deployment and recovery guidance no longer points operators to retired Lightsail infrastructure.
+
+### Fixed
+- **Fresh Phase 3 cohorts now wait only for their own startup restart buckets to settle before evidence begins.** Delayed startup quarantine can no longer turn into a later live transport failure, while unavailable strategy history stays observational.
+- **The startup-quarantine materialization correction starts a new Phase 3 evidence generation.** Existing samples from the affected startup boundary are discarded automatically.
+
 ### Changed
 - **Canonical stream Phase 3 acceptance no longer waits for unavailable strategy decision history.** Candle transport, canonical REST parity, recovery, and resource gates can close independently; shadow decision evidence remains visible and continues to fail closed before any later execution admission.
 - **Phase 3 status now separates blocking transport failures from observational strategy diagnostics.** Missing strategy decision history remains visible without being presented as a canonical-stream promotion blocker.

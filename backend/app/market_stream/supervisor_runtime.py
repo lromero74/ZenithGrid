@@ -432,6 +432,7 @@ class StreamSupervisorRuntimeMixin:
                             degraded, warming, restart_recovery = await self.candle_pipeline.get_acceptance_state_for(
                                 self._acceptance_requirements,
                             )
+                        await self.capture_initial_evidence_restart_backlog(restart_recovery)
                         self.acceptance_tracker.observe(
                             degraded_series=degraded,
                             warming_series=warming,

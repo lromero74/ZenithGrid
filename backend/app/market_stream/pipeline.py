@@ -380,6 +380,7 @@ class StreamCandlePipeline:
         ):
             raise ValueError("acceptance requirements must be subscribed positive lookbacks")
         async with self._mutation_lock:
+            required_product_ids = {product_id for product_id, _timeframe in required}
             current_gaps = {
                 key for key in required
                 if self.store.get_health(*key, include_parity_quarantine=False) is ProductStreamState.GAP
@@ -394,7 +395,11 @@ class StreamCandlePipeline:
                 for key in exact_restart_gaps
                 if key in required and (gap_buckets := self.store.get_gap_bucket_starts(*key)) is not None
             }
-            restart_recovery = restart_buckets, bool(self._restart_quarantined_buckets)
+            restart_quarantine_pending = any(
+                product_id in required_product_ids
+                for product_id, _bucket_start in self._restart_quarantined_buckets
+            )
+            restart_recovery = restart_buckets, restart_quarantine_pending
             return current_gaps, warming, restart_recovery
 
     async def get_restart_quarantine_state_for(
@@ -411,6 +416,7 @@ class StreamCandlePipeline:
             for key, lookback in required.items()
         ):
             raise ValueError("acceptance requirements must be subscribed positive lookbacks")
+        required_product_ids = {product_id for product_id, _timeframe in required}
         async with self._mutation_lock:
             restart_bucket_sets: dict[tuple[str, str], set[int]] = {
                 key: set(self._restart_gap_buckets.get(key, ()))
@@ -432,7 +438,11 @@ class StreamCandlePipeline:
                 for key, bucket_starts in restart_bucket_sets.items()
                 if bucket_starts
             }
-            return restart_buckets, bool(self._restart_quarantined_buckets)
+            restart_quarantine_pending = any(
+                product_id in required_product_ids
+                for product_id, _bucket_start in self._restart_quarantined_buckets
+            )
+            return restart_buckets, restart_quarantine_pending
 
     async def snapshot_as_of(
         self,

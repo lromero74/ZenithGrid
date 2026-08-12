@@ -630,6 +630,29 @@ async def test_startup_restart_snapshot_retains_materialized_delayed_subscriptio
         False,
     )
 
+
+@pytest.mark.asyncio
+async def test_restart_quarantine_pending_is_scoped_to_requested_products():
+    pipeline = StreamCandlePipeline(redis=AsyncMock())
+    btc_key = ("BTC-USD", "ONE_MINUTE")
+    eth_key = ("ETH-USD", "ONE_MINUTE")
+    pipeline.configure_requirements({btc_key: 1, eth_key: 1})
+    await pipeline.restore(("BTC-USD", "ETH-USD"), started_at=BASE_TIME)
+    await pipeline.begin_observation(
+        ("ETH-USD",),
+        observed_at=BASE_TIME + timedelta(seconds=5),
+        restart=True,
+    )
+
+    assert await pipeline.get_restart_quarantine_state_for({btc_key: 1}) == ({}, False)
+    assert await pipeline.get_restart_quarantine_state_for({eth_key: 1}) == (
+        {eth_key: frozenset({int(BASE_TIME.timestamp())})},
+        True,
+    )
+    assert (await pipeline.get_acceptance_state_for({btc_key: 1}))[2] == ({}, False)
+    assert (await pipeline.get_acceptance_state_for({eth_key: 1}))[2] == ({}, True)
+
+
 @pytest.mark.asyncio
 async def test_delayed_initial_subscription_keeps_restart_identity_after_close_sweep():
     checkpoints = AsyncMock()
