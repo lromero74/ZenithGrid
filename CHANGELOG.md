@@ -9,6 +9,8 @@
 ### Fixed
 - **A completed restart-recovery proof now advances every product to the next full evidence minute.** Delayed startup trades from a partial recovery minute can no longer become permanent missing-close penalties, while the first clean minute continues normal evidence collection.
 - **The corrected restart accounting begins a fresh Phase 3 evidence generation.** Existing snapshots that could retain pre-fix startup misses are rejected automatically instead of being carried into the corrected cohort.
+- **Coinbase startup snapshots no longer create acceptance-close obligations.** Only live trades can enter the Phase 3 availability cohort, matching the candle pipeline and preventing replayed snapshot data from appearing as missing candles.
+- **The snapshot-filter correction begins a fresh Phase 3 evidence generation.** Previously persisted counters cannot carry snapshot-only misses into the corrected cohort.
 
 All notable changes to BTC-Bot will be documented in this file.
 

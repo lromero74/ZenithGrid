@@ -15,7 +15,7 @@ from app.market_stream.acceptance_targets import (
 
 
 ACCEPTANCE_REDIS_KEY = "zenith:market-stream:acceptance"
-ACCEPTANCE_SCHEMA_VERSION = 9
+ACCEPTANCE_SCHEMA_VERSION = 10
 ACCEPTANCE_TTL_SECONDS = 15 * 24 * 60 * 60
 MIN_PRODUCT_EXPECTED_CLOSES = 30
 MIN_PRODUCT_SAMPLE_COVERAGE_PCT = 95.0
@@ -328,6 +328,8 @@ class StreamAcceptanceTracker:
             raise RuntimeError("acceptance series must be configured before recording trades")
         added = 0
         for trade in trades:
+            if trade.snapshot:
+                continue
             if trade.product_id not in self._next_bucket:
                 continue
             if trade.product_id in self._reconnect_quarantined_products:
