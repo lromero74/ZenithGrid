@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [v3.39.176] - 2026-08-12
+
+### Fixed
+
+- **Phase 3 product coverage now counts finalized canonical closes.** Live expected-close telemetry can no longer make incomplete canonical transport evidence appear ready; the corrected metric persists across safe service restarts.
+- **The canonical-coverage correction starts a fresh acceptance cohort.** Earlier evidence without per-product finalization accounting is discarded before Phase 4 promotion is evaluated.
+
 ## [v3.39.175] - 2026-08-12
 
 ### Fixed
