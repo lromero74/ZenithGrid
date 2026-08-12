@@ -12,7 +12,8 @@ from app.market_stream.candle_builder import (
     OneMinuteCandleBuilder,
 )
 from app.market_stream.candle_store import CandleStore
-from app.market_stream.checkpoint import CandleCheckpointStore, CheckpointBatchError
+from app.market_stream.checkpoint import CandleCheckpointStore
+from app.market_stream.pipeline_checkpoints import StreamCheckpointWriterMixin
 from app.market_stream.models import (
     AsOfCandleSeries,
     AsOfCandleSnapshot,
@@ -40,7 +41,7 @@ class SnapshotCapacityError(RuntimeError):
     """An immutable shadow snapshot would exceed its candle-reference bound."""
 
 
-class StreamCandlePipeline:
+class StreamCandlePipeline(StreamCheckpointWriterMixin):
     def __init__(
         self,
         *,
@@ -1053,123 +1054,3 @@ class StreamCandlePipeline:
                 self._restart_gap_buckets[key] = remaining
             else:
                 self._restart_gap_buckets.pop(key, None)
-
-    def _queue_checkpoints(self, candles: Iterable[ClosedCandle]) -> None:
-        for candle in candles:
-            key = (candle.product_id, candle.timeframe)
-            pending = self._pending_live_checkpoints.get(key)
-            if pending is None or candle.start >= pending.start:
-                self._pending_live_checkpoints[key] = candle
-        if self._pending_live_checkpoints and (
-            self._checkpoint_flush_task is None or self._checkpoint_flush_task.done()
-        ):
-            self._checkpoint_flush_task = asyncio.create_task(
-                self._flush_checkpoint_queue(),
-                name="stream-live-checkpoint-writer",
-            )
-
-    async def _flush_checkpoint_queue(self) -> None:
-        await asyncio.sleep(0)
-        while True:
-            if not self._pending_live_checkpoints:
-                self._checkpoint_flush_task = None
-                return
-            batch = tuple(self._pending_live_checkpoints.values())
-            self._pending_live_checkpoints.clear()
-            self._inflight_live_checkpoints = {
-                (candle.product_id, candle.timeframe): candle
-                for candle in batch
-            }
-            failed = await self._save_checkpoints(batch)
-            self._inflight_live_checkpoints.clear()
-            if failed:
-                self.checkpoint_retries += 1
-                self._queue_checkpoints(failed)
-                logger.warning(
-                    "Streaming candle checkpoint delivery delayed; retaining %d candles for retry",
-                    len(failed),
-                )
-                if self.checkpoint_retry_delay_seconds:
-                    await asyncio.sleep(self.checkpoint_retry_delay_seconds)
-            await asyncio.sleep(0)
-
-    async def flush_checkpoints(self) -> None:
-        while self._checkpoint_flush_task is not None:
-            await asyncio.shield(self._checkpoint_flush_task)
-
-    async def stop_checkpoint_writer(self) -> None:
-        task = self._checkpoint_flush_task
-        if task is None:
-            return
-        try:
-            await asyncio.wait_for(
-                asyncio.shield(self.flush_checkpoints()),
-                timeout=self.checkpoint_shutdown_timeout_seconds,
-            )
-            return
-        except TimeoutError:
-            task.cancel()
-            await asyncio.gather(task, return_exceptions=True)
-        retained = dict(self._inflight_live_checkpoints)
-        for key, candle in self._pending_live_checkpoints.items():
-            current = retained.get(key)
-            if current is None or candle.start >= current.start:
-                retained[key] = candle
-        self.checkpoint_failures += len(retained)
-        self._inflight_live_checkpoints.clear()
-        self._pending_live_checkpoints.clear()
-        self._checkpoint_flush_task = None
-        logger.error(
-            "Timed out flushing stream checkpoints during shutdown; counted %d unpersisted candles",
-            len(retained),
-        )
-
-    def checkpoint_telemetry(self) -> dict[str, int]:
-        retained = dict(self._inflight_live_checkpoints)
-        for key, candle in self._pending_live_checkpoints.items():
-            current = retained.get(key)
-            if current is None or candle.start >= current.start:
-                retained[key] = candle
-        return {
-            "checkpoint_pending": len(retained),
-            "checkpoint_retries": self.checkpoint_retries,
-            "checkpoint_failures": self.checkpoint_failures,
-        }
-
-    async def _save_checkpoints(self, candles: Iterable[ClosedCandle]) -> tuple[ClosedCandle, ...]:
-        batch = tuple(candles)
-        if not batch:
-            return ()
-        loop = asyncio.get_running_loop()
-        deadline = loop.time() + self.checkpoint_timeout_seconds
-        try:
-            await asyncio.wait_for(
-                self._checkpoint_write_semaphore.acquire(),
-                timeout=self.checkpoint_timeout_seconds,
-            )
-        except TimeoutError:
-            return batch
-        try:
-            remaining = deadline - loop.time()
-            if remaining <= 0:
-                return batch
-            try:
-                await self.checkpoints.save_checkpoints(
-                    batch,
-                    timeout_seconds=remaining,
-                )
-            except CheckpointBatchError as exc:
-                failed_count = exc.failed_count
-                if (
-                    not isinstance(failed_count, int)
-                    or isinstance(failed_count, bool)
-                    or not 0 < failed_count <= len(batch)
-                ):
-                    return batch
-                return batch[-failed_count:]
-            except Exception as exc:
-                logger.debug("Streaming candle checkpoint write attempt failed: %s", exc)
-                return batch
-            return ()
-        finally:
-            self._checkpoint_write_semaphore.release()

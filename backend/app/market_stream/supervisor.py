@@ -5,7 +5,7 @@ import inspect
 import logging
 import random
 import time
-from collections.abc import Awaitable, Callable, Iterable
+from collections.abc import Awaitable, Callable
 from datetime import datetime, timezone
 from typing import Any
 
@@ -32,7 +32,6 @@ from app.market_stream.connection import (
 from app.market_stream.evidence_cohort import restore_evidence_cohort
 from app.market_stream.exchange_trade_replay import ExchangeTradeReplay, ExchangeTradeReplayUnavailable
 from app.market_stream.health import StreamHealthTracker
-from app.market_stream.invalidation import STREAM_SUBSCRIPTION_INVALIDATION_CHANNEL
 from app.market_stream.gap_repair import BoundedCandleBackfill
 from app.market_stream.parity import CandleParityService
 from app.market_stream.pipeline import StreamCandlePipeline
@@ -40,7 +39,6 @@ from app.market_stream.product_universe import ProductUniverseCoordinatorMixin
 from app.market_stream.repair_coordination import LiveRepairTelemetry, log_repair_result, publish_parity_forever
 from app.market_stream.repair_coordination import rebalance_rest_budget, update_repair_backoff
 from app.market_stream.recovery_exercise import (
-    STREAM_RECOVERY_EXERCISE_CHANNEL,
     RecoveryExerciseCommand,
     recovery_exercise_authority_matches,
 )
@@ -53,6 +51,7 @@ from app.market_stream.rest_budget import (
 )
 from app.market_stream.subscriptions import DEFAULT_MAX_SHADOW_ROUTES, StreamSubscriptionIndex
 from app.market_stream.supervisor_runtime import StreamSupervisorRuntimeMixin
+from app.market_stream.supervisor_subscriptions import StreamSubscriptionListenerMixin
 
 
 logger = logging.getLogger(__name__)
@@ -62,7 +61,9 @@ CLOSE_SWEEP_INTERVAL_SECONDS = 0.1
 CANONICAL_RAW_CLOSE_SETTLE_SECONDS = 3.5
 
 
-class CoinbaseStreamSupervisor(StreamSupervisorRuntimeMixin, ProductUniverseCoordinatorMixin):
+class CoinbaseStreamSupervisor(
+    StreamSubscriptionListenerMixin, StreamSupervisorRuntimeMixin, ProductUniverseCoordinatorMixin,
+):
     def __init__(
         self,
         config: StreamMarketDataConfig,
@@ -990,25 +991,6 @@ class CoinbaseStreamSupervisor(StreamSupervisorRuntimeMixin, ProductUniverseCoor
             self._parity_ticks += 1
             await self.sleep(5)
 
-    def request_subscription_reconciliation(self) -> None:
-        self._subscription_invalidated.set()
-
-    def _ensure_product_plan(self, product_ids: Iterable[str]) -> None:
-        missing = set(product_ids) - set(self._product_plan.logical_products)
-        if not missing:
-            return
-        mappings = set(self._product_plan.logical_to_transport)
-        mappings.update(
-            (product_id, self._pinned_product_transports.get(product_id, product_id))
-            for product_id in missing
-        )
-        logical_to_transport = tuple(sorted(mappings))
-        self._product_plan = ProductSubscriptionPlan(
-            tuple(product_id for product_id, _transport in logical_to_transport),
-            logical_to_transport,
-        )
-        self._configure_product_transports()
-
     async def reconcile_subscriptions(
         self,
         *,
@@ -1136,44 +1118,3 @@ class CoinbaseStreamSupervisor(StreamSupervisorRuntimeMixin, ProductUniverseCoor
                 raise
             except Exception as exc:
                 logger.warning("Coinbase stream subscription reconciliation failed: %s", exc)
-
-    async def _listen_for_subscription_invalidations(self) -> None:
-        pubsub = self.redis.pubsub()
-        if inspect.isawaitable(pubsub):
-            pubsub = await pubsub
-        try:
-            await pubsub.subscribe(
-                STREAM_SUBSCRIPTION_INVALIDATION_CHANNEL,
-                STREAM_RECOVERY_EXERCISE_CHANNEL,
-            )
-            while True:
-                # Production redis-py 8.0.0 applies a read deadline to blocking
-                # listen(); idle channels then disconnect every five seconds.
-                # Polling keeps the subscription healthy while surfacing errors.
-                message = await pubsub.get_message(timeout=1.0)
-                if not isinstance(message, dict):
-                    await self.sleep(0.1)
-                    continue
-                if message.get("type") != "message":
-                    continue
-                channel = message.get("channel")
-                if isinstance(channel, bytes):
-                    channel = channel.decode()
-                if channel == STREAM_RECOVERY_EXERCISE_CHANNEL:
-                    await self._handle_recovery_exercise_message(message.get("data"))
-                elif channel == STREAM_SUBSCRIPTION_INVALIDATION_CHANNEL:
-                    self.request_subscription_reconciliation()
-        finally:
-            await pubsub.aclose()
-
-    async def _run_subscription_invalidation_listener(self) -> None:
-        while True:
-            try:
-                await self._listen_for_subscription_invalidations()
-            except asyncio.CancelledError:
-                raise
-            except Exception as exc:
-                logger.warning(
-                    "Stream subscription invalidation listener failed; periodic fallback remains active: %s", exc,
-                )
-            await self.sleep(1)
