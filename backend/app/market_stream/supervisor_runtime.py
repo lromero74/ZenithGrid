@@ -231,6 +231,8 @@ class StreamSupervisorRuntimeMixin:
                 async with self.connect(COINBASE_MARKET_DATA_URL) as websocket:
                     await self.candle_pipeline.set_close_source_active(source_key, active=True)
                     async with self._source_locks[source_key]:
+                        self._source_live_trade_products[source_key].clear()
+                        self._source_first_live_trade_buckets[source_key].clear()
                         connected_products = tuple(sorted(self._shard_products[shard_id]))
                         transport_products = self._product_plan.transport_products(connected_products)
                         jwt = await self.websocket_jwt_provider() if self.websocket_jwt_provider is not None else None
