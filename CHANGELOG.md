@@ -8,6 +8,7 @@
 
 ### Fixed
 - **A completed restart-recovery proof now advances every product to the next full evidence minute.** Delayed startup trades from a partial recovery minute can no longer become permanent missing-close penalties, while the first clean minute continues normal evidence collection.
+- **The corrected restart accounting begins a fresh Phase 3 evidence generation.** Existing snapshots that could retain pre-fix startup misses are rejected automatically instead of being carried into the corrected cohort.
 
 All notable changes to BTC-Bot will be documented in this file.
 
