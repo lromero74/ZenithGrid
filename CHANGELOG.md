@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- **Delayed startup subscriptions now retain restart recovery identity after the first close sweep.** Initial backfill delays cannot turn earlier startup minutes into ordinary repair-SLA gaps after their temporary quarantine expires.
+- **The invalid startup-gap cohort is discarded before Phase 3 evidence resumes.** The corrected lifecycle starts a fresh clean evidence generation.
 - **Delayed initial stream subscriptions now keep every missed startup minute in restart recovery.** A long initial repair no longer turns the intervening startup buckets into ordinary live gaps, while genuine later gaps remain subject to the repair SLA.
 - **The breached startup cohort is discarded before Phase 3 evidence resumes.** The corrected startup attribution begins a fresh clean evidence generation.
 - **Restart recovery can now confirm a quiet exact one-minute gap without waiting for unavailable older REST history.** It uses only the immediately preceding restored live candle, while synthetic, noncontiguous, non-restart, and higher-timeframe history remain ineligible.
