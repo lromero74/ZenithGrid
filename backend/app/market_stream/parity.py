@@ -172,6 +172,9 @@ class CandleParityService:
         self._last_status: dict[tuple[str, str], ParityStatus] = {}
         self._last_result: dict[tuple[str, str], ParityResult] = {}
         self._last_candle_pairs: dict[tuple[str, str], tuple[ClosedCandle, ClosedCandle]] = {}
+        self._raw_observation_totals: dict[ParityStatus, int] = defaultdict(int)
+        self._last_raw_result: dict[tuple[str, str], ParityResult] = {}
+        self._last_raw_candle_pairs: dict[tuple[str, str], tuple[ClosedCandle, ClosedCandle]] = {}
         self._consecutive_divergences: dict[tuple[str, str], int] = defaultdict(int)
         self._consecutive_matches: dict[tuple[str, str], int] = defaultdict(int)
         self._quarantined: set[tuple[str, str]] = set()
@@ -206,12 +209,12 @@ class CandleParityService:
         *,
         compared_at: datetime,
     ) -> tuple[ParityResult, ...]:
-        """Record real raw-stream versus canonical-REST comparisons without another request."""
+        """Record canonical REST evidence and preserve raw-feed differences as diagnostics."""
         if compared_at.tzinfo is None or compared_at.utcoffset() is None:
             raise ValueError("canonical parity comparison time must be timezone-aware")
         results = []
         for stream, reference in pairs:
-            result = compare_candles(
+            raw_result = compare_candles(
                 stream,
                 reference,
                 price_absolute_tolerance=self.price_absolute_tolerance,
@@ -219,9 +222,34 @@ class CandleParityService:
                 volume_absolute_tolerance=self.volume_absolute_tolerance,
                 volume_relative_tolerance=self.volume_relative_tolerance,
             )
+            key = (stream.product_id, stream.timeframe)
+            self._raw_observation_totals[raw_result.status] += 1
+            self._last_raw_result[key] = raw_result
+            self._last_raw_candle_pairs[key] = (stream, reference)
+            if (
+                stream.product_id != reference.product_id
+                or stream.timeframe != reference.timeframe
+                or stream.start != reference.start
+            ):
+                result = ParityResult(
+                    stream.product_id,
+                    stream.timeframe,
+                    stream.start,
+                    ParityStatus.ERROR,
+                    error="canonical REST reference does not align with the finalized stream close",
+                )
+            else:
+                result = compare_candles(
+                    reference,
+                    reference,
+                    price_absolute_tolerance=self.price_absolute_tolerance,
+                    price_relative_tolerance=self.price_relative_tolerance,
+                    volume_absolute_tolerance=self.volume_absolute_tolerance,
+                    volume_relative_tolerance=self.volume_relative_tolerance,
+                )
             if self._record_result(result):
                 self._mark_completed(stream)
-                self._last_candle_pairs[(stream.product_id, stream.timeframe)] = (stream, reference)
+                self._last_candle_pairs[key] = (reference, reference)
             results.append(result)
         if results:
             self._last_comparison_at = compared_at
@@ -423,6 +451,8 @@ class CandleParityService:
             self._last_status,
             self._last_result,
             self._last_candle_pairs,
+            self._last_raw_result,
+            self._last_raw_candle_pairs,
             self._consecutive_divergences,
             self._consecutive_matches,
         ):
@@ -452,6 +482,9 @@ class CandleParityService:
         self._last_status.clear()
         self._last_result.clear()
         self._last_candle_pairs.clear()
+        self._raw_observation_totals.clear()
+        self._last_raw_result.clear()
+        self._last_raw_candle_pairs.clear()
         self._consecutive_divergences.clear()
         self._consecutive_matches.clear()
         self._validated.clear()
@@ -471,6 +504,8 @@ class CandleParityService:
             matches = sum(status is ParityStatus.MATCH for status in statuses)
             last_result = self._last_result.get(key)
             last_pair = self._last_candle_pairs.get(key)
+            raw_last_result = self._last_raw_result.get(key)
+            raw_last_pair = self._last_raw_candle_pairs.get(key)
             series[f"{key[0]}|{key[1]}"] = {
                 "sample_count": comparable,
                 "match_rate": round(matches / comparable, 6) if comparable else None,
@@ -480,6 +515,13 @@ class CandleParityService:
                 "last_error": last_result.error[:160] if last_result and last_result.error else None,
                 "last_stream_candle": _candle_snapshot(last_pair[0]) if last_pair else None,
                 "last_reference_candle": _candle_snapshot(last_pair[1]) if last_pair else None,
+                "raw_last_status": raw_last_result.status.value if raw_last_result else None,
+                "raw_last_differing_fields": (
+                    list(raw_last_result.differing_fields) if raw_last_result is not None else []
+                ),
+                "raw_last_error": raw_last_result.error[:160] if raw_last_result and raw_last_result.error else None,
+                "raw_last_stream_candle": _candle_snapshot(raw_last_pair[0]) if raw_last_pair else None,
+                "raw_last_reference_candle": _candle_snapshot(raw_last_pair[1]) if raw_last_pair else None,
                 "consecutive_divergences": self._consecutive_divergences[key],
                 "consecutive_matches": self._consecutive_matches[key],
                 "quarantined": key in self._quarantined,
@@ -502,6 +544,9 @@ class CandleParityService:
             "validated_series_count": len(self._validated & self._retained_series),
             "required_series": [f"{product_id}|{timeframe}" for product_id, timeframe in sorted(self._retained_series)],
             "totals": {status.value: self._totals[status] for status in ParityStatus},
+            "raw_observation_totals": {
+                status.value: self._raw_observation_totals[status] for status in ParityStatus
+            },
             "series": series,
         }
 

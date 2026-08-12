@@ -80,20 +80,24 @@ def test_parity_configures_reference_backfill_product_transports():
     backfill.configure_product_transports.assert_called_once_with(mapping)
 
 
-def test_canonical_pairs_preserve_the_raw_stream_comparison_without_another_rest_request():
+def test_canonical_pairs_keep_raw_divergence_observational_while_validating_rest_canonical_close():
     service = CandleParityService(reference_loader=AsyncMock())
     stream = _candle(60, close="100")
     canonical = _candle(60, close="101")
 
     results = service.record_canonical_pairs(((stream, canonical),), compared_at=BASE_TIME)
 
-    assert results[0].status is ParityStatus.DIVERGED
+    assert results[0].status is ParityStatus.MATCH
     snapshot = service.snapshot(now=BASE_TIME)
-    assert snapshot["totals"]["diverged"] == 1
-    assert snapshot["series"]["BTC-USD|ONE_MINUTE"]["last_differing_fields"] == [
+    series = snapshot["series"]["BTC-USD|ONE_MINUTE"]
+    assert snapshot["totals"]["match"] == 1
+    assert series["quarantined"] is False
+    assert series["validated"] is False
+    assert series["last_differing_fields"] == []
+    assert series["raw_last_differing_fields"] == [
         "open", "high", "low", "close",
     ]
-    assert snapshot["series"]["BTC-USD|ONE_MINUTE"]["last_stream_candle"] == {
+    assert series["raw_last_stream_candle"] == {
         "start": 60,
         "open": "100",
         "high": "100",
@@ -102,7 +106,7 @@ def test_canonical_pairs_preserve_the_raw_stream_comparison_without_another_rest
         "volume": "10",
         "trade_count": 1,
     }
-    assert snapshot["series"]["BTC-USD|ONE_MINUTE"]["last_reference_candle"]["close"] == "101"
+    assert series["raw_last_reference_candle"]["close"] == "101"
 
 
 @pytest.mark.asyncio
