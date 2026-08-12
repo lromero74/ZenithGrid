@@ -13,14 +13,16 @@ from app.market_stream.acceptance import (
     ACCEPTANCE_SCHEMA_VERSION,
     MIN_EVIDENCE_WINDOW_SECONDS,
     MIN_PRODUCT_SAMPLE_COVERAGE_PCT,
-    _deserialize_series,
     _parse_aware,
     _ratio_pct,
     _require_aware,
+)
+from app.market_stream.acceptance_targets import (
     required_decision_comparisons,
     required_evidence_closes,
     required_parity_comparisons,
 )
+from app.market_stream.acceptance_gate_support import canonical_parity_snapshot
 
 
 OBSERVATIONAL_PARITY_CHECKS = frozenset({
@@ -71,12 +73,19 @@ def assess_acceptance(
     shards = health.get("shards") if isinstance(health.get("shards"), dict) else {}
     subscription = health.get("subscription") if isinstance(health.get("subscription"), dict) else {}
     candle_builder = health.get("candle_builder") if isinstance(health.get("candle_builder"), dict) else {}
+    rest_budget = health.get("rest_budget") if isinstance(health.get("rest_budget"), dict) else {}
+    canonical_requests_per_minute = rest_budget.get("max_requests_per_minute", 48)
+    if (
+        not isinstance(canonical_requests_per_minute, int)
+        or isinstance(canonical_requests_per_minute, bool)
+        or canonical_requests_per_minute <= 0
+    ):
+        canonical_requests_per_minute = 48
     decision_evidence = (
         health.get("shadow_evaluation")
         if isinstance(health.get("shadow_evaluation"), dict)
         else {}
     )
-    parity_series = parity.get("series") if isinstance(parity.get("series"), dict) else {}
     parity_match_pct = _parity_match_pct(parity)
     parity_totals = parity.get("totals") if isinstance(parity.get("totals"), dict) else {}
     comparable_values = [parity_totals.get(name) for name in ("match", "missing", "diverged")]
@@ -85,49 +94,37 @@ def assess_acceptance(
         if all(isinstance(value, int) and not isinstance(value, bool) and value >= 0 for value in comparable_values)
         else -1
     )
-    required_series_count = parity.get("required_series_count")
-    validated_series_count = parity.get("validated_series_count")
-    required_series = parity.get("required_series")
+    canonical_parity = canonical_parity_snapshot(parity)
+    canonical_parity_series = canonical_parity["required"]
+    canonical_parity_states = canonical_parity["states"]
     eligible_one_minute_series = acceptance.get("eligible_one_minute_series")
     evidence_target = (
-        required_evidence_closes(eligible_one_minute_series)
+        required_evidence_closes(eligible_one_minute_series, canonical_requests_per_minute)
         if isinstance(eligible_one_minute_series, int)
         and not isinstance(eligible_one_minute_series, bool)
         and eligible_one_minute_series > 0
         else None
     )
-    decision_target = required_decision_comparisons(eligible_one_minute_series) if evidence_target is not None else None
+    decision_target = (
+        required_decision_comparisons(eligible_one_minute_series, canonical_requests_per_minute)
+        if evidence_target is not None else None
+    )
     try:
         parity_target = (
-            required_parity_comparisons(_deserialize_series(value) for value in required_series)
-            if isinstance(required_series, list)
+            required_parity_comparisons(
+                canonical_parity_series,
+                canonical_requests_per_minute,
+            )
+            if canonical_parity_series
             else None
         )
     except ValueError:
         parity_target = None
-    decision_fields = {
-        name: decision_evidence.get(f"decision_evidence_{name}")
-        for name in DECISION_EVIDENCE_FIELDS
-    }
-    valid_decision_fields = all(
-        isinstance(value, int) and not isinstance(value, bool) and value >= 0
-        for value in decision_fields.values()
-    )
-    decision_comparisons = decision_fields["matches"] + decision_fields["divergences"] if valid_decision_fields else -1
-    decision_match_pct = (
-        _ratio_pct(decision_fields["matches"], decision_comparisons)
-        if decision_comparisons >= 0
-        else None
-    )
-    context_mismatches = (
-        sum(decision_fields[name] for name in DECISION_CONTEXT_FIELDS)
-        if valid_decision_fields
-        else -1
-    )
-    decision_evidence_valid = (
-        valid_decision_fields
-        and decision_fields["comparisons"] == decision_comparisons + context_mismatches
-    )
+    decision_summary = _decision_evidence_summary(decision_evidence)
+    decision_comparisons = decision_summary["comparisons"]
+    decision_match_pct = decision_summary["match_pct"]
+    context_mismatches = decision_summary["context_mismatches"]
+    decision_evidence_valid = decision_summary["valid"]
     schema_check_name, schema_check_passed = _acceptance_schema_check(acceptance)
     checks = {
         schema_check_name: schema_check_passed,
@@ -218,16 +215,19 @@ def assess_acceptance(
         ),
         "parity_sample_volume": parity_target is not None and parity_comparisons >= parity_target,
         "parity_evidence_generation": _same_evidence_generation(acceptance, parity),
-        "parity_series_coverage_100": _valid_parity_series_coverage(
-            parity_series,
-            required_series,
-            required_series_count,
-            validated_series_count,
+        "parity_series_coverage_100": (
+            canonical_parity["metadata_valid"]
+            and _valid_parity_series_coverage(
+                canonical_parity_states,
+                canonical_parity["required_keys"],
+                len(canonical_parity_series),
+                canonical_parity["validated_count"],
+            )
         ),
         "parity_match_99_9": parity_match_pct is not None and parity_match_pct >= 99.9,
-        "no_parity_quarantine": bool(parity_series) and all(
+        "no_parity_quarantine": bool(canonical_parity_states) and all(
             isinstance(state, dict) and state.get("quarantined") is not True
-            for state in parity_series.values()
+            for state in canonical_parity_states.values()
         ),
         "parity_capacity_available": parity.get("capacity_exhausted") is False,
         "decision_evaluation_available": (
@@ -307,6 +307,22 @@ def _coinbase_throttle_evidence_clean(health: dict[str, Any], acceptance: dict[s
     except (TypeError, ValueError):
         return False
     return last_rate_limit is not None and window_started is not None and last_rate_limit <= window_started
+
+
+def _decision_evidence_summary(evidence: dict[str, Any]) -> dict[str, int | float | bool | None]:
+    fields = {name: evidence.get(f"decision_evidence_{name}") for name in DECISION_EVIDENCE_FIELDS}
+    valid_fields = all(
+        isinstance(value, int) and not isinstance(value, bool) and value >= 0
+        for value in fields.values()
+    )
+    comparisons = fields["matches"] + fields["divergences"] if valid_fields else -1
+    context_mismatches = sum(fields[name] for name in DECISION_CONTEXT_FIELDS) if valid_fields else -1
+    return {
+        "comparisons": comparisons,
+        "match_pct": _ratio_pct(fields["matches"], comparisons) if comparisons >= 0 else None,
+        "context_mismatches": context_mismatches,
+        "valid": valid_fields and fields["comparisons"] == comparisons + context_mismatches,
+    }
 
 
 def _same_evidence_generation(acceptance: dict[str, Any], parity: dict[str, Any]) -> bool:

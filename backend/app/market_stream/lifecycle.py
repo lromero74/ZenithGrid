@@ -78,6 +78,7 @@ async def start_market_stream(app: Any, settings: Any, redis: Any, *, rest_monit
     )
     acceptance_tracker = StreamAcceptanceTracker(
         allowed_lateness_seconds=config.allowed_lateness_seconds,
+        canonical_requests_per_minute=canonical_capacity,
     )
     repair = BoundedCandleBackfill(
         max_requests_per_run=rest_budget.max_requests_per_minute,

@@ -14,6 +14,7 @@ from app.market_stream.connection import build_product_subscription_plan
 from app.market_stream.gap_repair import BoundedCandleBackfill, RequirementBackfillResult
 from app.market_stream.invalidation import STREAM_SUBSCRIPTION_INVALIDATION_CHANNEL
 from app.market_stream.exchange_trade_replay import ExchangeTradeReplayUnavailable
+from app.market_stream.evidence_cohort import EVIDENCE_GENERATION
 from app.market_stream.models import ClosedCandle, ProductStatusEvent, TradeEvent
 from app.market_stream.parity import CandleParityService
 from app.market_stream.pipeline import StreamCandlePipeline
@@ -1163,9 +1164,11 @@ async def test_supervisor_enqueues_every_published_candle_for_shared_parity_serv
     acceptance.publish = AsyncMock()
     evidence_started_at = datetime(2026, 7, 12, 12, 0, tzinfo=timezone.utc)
     acceptance.window_started_at = evidence_started_at
+    redis = AsyncMock()
+    redis.get.return_value = EVIDENCE_GENERATION
     supervisor = CoinbaseStreamSupervisor(
         StreamMarketDataConfig(enabled=True, subscribe_delay_seconds=0.125),
-        redis=AsyncMock(),
+        redis=redis,
         product_loader=AsyncMock(return_value=[
             {"product_id": "BTC-USD", "status": "online", "trading_disabled": False},
         ]),
@@ -1684,9 +1687,11 @@ async def test_supervisor_uses_one_requirement_loader_and_repair_coordinator():
     acceptance = MagicMock()
     acceptance.restore_snapshot = AsyncMock(return_value=True)
     acceptance.publish = AsyncMock()
+    redis = AsyncMock()
+    redis.get.return_value = EVIDENCE_GENERATION
     supervisor = CoinbaseStreamSupervisor(
         StreamMarketDataConfig(enabled=True, subscribe_delay_seconds=0.125),
-        redis=AsyncMock(),
+        redis=redis,
         product_loader=AsyncMock(return_value=[
             {"product_id": "BTC-USD", "status": "online", "trading_disabled": False},
             {"product_id": "ETH-USD", "status": "online", "trading_disabled": False},
@@ -5376,7 +5381,7 @@ async def test_exchange_snapshot_history_does_not_quarantine_a_stale_bucket():
 
 
 @pytest.mark.asyncio
-async def test_exchange_snapshot_does_not_quarantine_when_live_alternate_source_covers_product():
+async def test_exchange_snapshot_quarantines_when_alternate_only_observed_current_bucket():
     pipeline = AsyncMock()
     supervisor = CoinbaseStreamSupervisor(
         StreamMarketDataConfig(enabled=True),
@@ -5386,6 +5391,41 @@ async def test_exchange_snapshot_does_not_quarantine_when_live_alternate_source_
     supervisor._active_websockets[(0, 1)] = MagicMock()
     supervisor._source_logical_products[(0, 1)] = {"BTC-USD"}
     supervisor._source_live_trade_products[(0, 1)].add("BTC-USD")
+    message = parse_coinbase_message(json.dumps({
+        "type": "last_match",
+        "trade_id": 42,
+        "product_id": "BTC-USD",
+        "price": "100",
+        "size": "1",
+        "side": "buy",
+        "time": "2026-08-09T14:01:30Z",
+        "sequence": 1,
+    }))
+
+    await supervisor.quarantine_uncovered_snapshot_buckets(
+        message,
+        source_key=(0, 0),
+        observed_at=datetime(2026, 8, 9, 14, 1, 45, tzinfo=timezone.utc),
+    )
+
+    pipeline.quarantine_buckets.assert_awaited_once_with(
+        {("BTC-USD", int(datetime(2026, 8, 9, 14, 1, tzinfo=timezone.utc).timestamp()))},
+    )
+
+
+@pytest.mark.asyncio
+async def test_exchange_snapshot_keeps_bucket_when_alternate_was_live_before_it_started():
+    pipeline = AsyncMock()
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True),
+        redis=AsyncMock(),
+        candle_pipeline=pipeline,
+    )
+    supervisor._active_websockets[(0, 1)] = MagicMock()
+    supervisor._source_logical_products[(0, 1)] = {"BTC-USD"}
+    supervisor._source_first_live_trade_buckets[(0, 1)]["BTC-USD"] = int(
+        datetime(2026, 8, 9, 14, 0, tzinfo=timezone.utc).timestamp()
+    )
     message = parse_coinbase_message(json.dumps({
         "type": "last_match",
         "trade_id": 42,

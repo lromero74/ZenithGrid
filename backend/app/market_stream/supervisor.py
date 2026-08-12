@@ -151,6 +151,10 @@ class CoinbaseStreamSupervisor(StreamSupervisorRuntimeMixin, ProductUniverseCoor
             source_key: set()
             for source_key in self._socket_products
         }
+        self._source_first_live_trade_buckets = {
+            source_key: {}
+            for source_key in self._socket_products
+        }
         self._source_last_trade_ids = {
             source_key: {}
             for source_key in self._socket_products
@@ -251,7 +255,7 @@ class CoinbaseStreamSupervisor(StreamSupervisorRuntimeMixin, ProductUniverseCoor
             snapshot_key = (source_key, trade.product_id, bucket_start)
             if snapshot_key in self._snapshot_quarantine_buckets:
                 continue
-            if self._has_confirmed_alternate_source(trade.product_id, source_key):
+            if self._has_confirmed_alternate_source(trade.product_id, source_key, bucket_start):
                 continue
             self._snapshot_quarantine_buckets.add(snapshot_key)
             snapshots_by_bucket.setdefault(bucket_start, set()).add(trade.product_id)
@@ -264,12 +268,14 @@ class CoinbaseStreamSupervisor(StreamSupervisorRuntimeMixin, ProductUniverseCoor
         self,
         product_id: str,
         source_key: tuple[int, int],
+        bucket_start: int,
     ) -> bool:
         for candidate_key, products in self._source_logical_products.items():
             is_active_alternate = candidate_key != source_key and candidate_key in self._active_websockets
             if not is_active_alternate or product_id not in products:
                 continue
-            if product_id in self._source_live_trade_products[candidate_key]:
+            first_live_bucket = self._source_first_live_trade_buckets[candidate_key].get(product_id)
+            if first_live_bucket is not None and first_live_bucket < bucket_start:
                 return True
         return False
 
@@ -282,6 +288,12 @@ class CoinbaseStreamSupervisor(StreamSupervisorRuntimeMixin, ProductUniverseCoor
         self._source_live_trade_products[source_key].update(
             trade.product_id for trade in message.trades if not trade.snapshot
         )
+        first_live_buckets = self._source_first_live_trade_buckets[source_key]
+        for trade in message.trades:
+            if trade.snapshot:
+                continue
+            bucket_start = int(trade.event_time.timestamp() // ONE_MINUTE_SECONDS) * ONE_MINUTE_SECONDS
+            first_live_buckets.setdefault(trade.product_id, bucket_start)
 
     async def recover_source_trade_gaps(
         self,
