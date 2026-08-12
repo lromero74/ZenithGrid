@@ -105,6 +105,7 @@ async def start_market_stream(app: Any, settings: Any, redis: Any, *, rest_monit
                 rest_budget.max_requests_per_minute,
             ),
             initial_sample_delay_seconds=CANONICAL_CLOSE_PUBLICATION_GRACE_SECONDS,
+            publication_lag_seconds=CANONICAL_CLOSE_PUBLICATION_GRACE_SECONDS,
         )
         if config.parity_sample_size > 0
         else None
