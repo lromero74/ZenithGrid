@@ -1037,6 +1037,7 @@ async def test_supervisor_does_not_accrue_canonical_evidence_before_history_is_r
     parity.max_requests_per_minute = 1
     acceptance = MagicMock()
     acceptance.evidence_started_at = None
+    acceptance.has_pending_restart_boundary = False
     supervisor = CoinbaseStreamSupervisor(
         StreamMarketDataConfig(enabled=True),
         redis=AsyncMock(),

@@ -134,6 +134,7 @@ python scripts/symbol_registry.py --verify         # exit non-zero if snapshot i
   loops; a `trader`/`combined` process must own the Redis
   `zenith:trading-leader` lease. Never run a second trading role by bypassing
   that lease or changing its key.
-- The Lightsail deployment helpers are retained only for historical recovery work;
-  they are not valid production commands. Otherwise you are on a dev machine — push to
+- **Do not use any Lightsail deployment or recovery helper.** Lightsail is retired;
+  all production validation, recovery, and deployment commands target `fedora.local`
+  through the `zenith-box` Distrobox. Otherwise you are on a dev machine — push to
   git, then deploy the tagged release on Fedora.
