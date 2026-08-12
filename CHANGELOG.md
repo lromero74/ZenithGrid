@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [v3.39.168] - 2026-08-12
+
+### Fixed
+- **A managed restart now temporarily prioritizes its bounded canonical gap repairs.** Restart recovery can finish within the Phase 3 repair window instead of being throttled behind background history work; ordinary post-recovery background repair remains rate-limited.
+- **The restart-recovery capacity correction starts a new Phase 3 evidence generation.** Samples from the prior under-provisioned recovery boundary are discarded automatically.
+
 ## [v3.39.167] - 2026-08-12
 
 ### Fixed

@@ -358,6 +358,30 @@ def test_rest_budget_keeps_canonical_capacity_for_restart_only_repair():
     budget.set_owner_limits.assert_called_once_with(repair=1, canonical=15, parity=1, replay=3)
 
 
+def test_rest_budget_prioritizes_active_restart_recovery_until_it_settles():
+    budget = MagicMock(spec=StreamRestRequestBudget)
+    budget.max_requests_per_minute = 20
+    restart_gap = ("BTC-USD", "ONE_MINUTE")
+    acceptance = MagicMock()
+    acceptance.restart_recovery_pending = True
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True),
+        redis=AsyncMock(),
+        candle_pipeline=MagicMock(),
+        acceptance_tracker=acceptance,
+        rest_budget=budget,
+    )
+    supervisor.candle_pipeline.get_warming_requirements.return_value = {}
+    supervisor.candle_pipeline.get_repair_requirements.return_value = {restart_gap: 2}
+    supervisor.candle_pipeline.get_gap_requirements.side_effect = lambda *, restart_only=False: (
+        {restart_gap: 2} if restart_only else {restart_gap: 2}
+    )
+
+    supervisor._rebalance_rest_budget()
+
+    budget.set_owner_limits.assert_called_once_with(repair=17, canonical=0, parity=0, replay=3)
+
+
 def test_supervisor_configures_repair_and_parity_with_pinned_product_transports():
     repair = BoundedCandleBackfill(fetch_candles=AsyncMock(), max_requests_per_run=1)
     parity_backfill = BoundedCandleBackfill(
