@@ -172,7 +172,8 @@ def rebalance_rest_budget(
     replay = min(STREAM_REPLAY_REQUESTS_PER_MINUTE, maximum - 1)
     available = maximum - replay
     if live_repair_pending:
-        rest_budget.set_owner_limits(repair=available, canonical=0, parity=0, replay=replay)
+        repair = min(STREAM_HISTORY_REPAIR_REQUESTS_PER_MINUTE, available - 1)
+        rest_budget.set_owner_limits(repair=repair, canonical=available - repair, parity=0, replay=replay)
     elif restart_recovery_pending and restart_repair_pending:
         canonical = min(STREAM_RESTART_RECOVERY_CANONICAL_REQUESTS_PER_MINUTE, max(0, available - 1))
         rest_budget.set_owner_limits(repair=available - canonical, canonical=canonical, parity=0, replay=replay)

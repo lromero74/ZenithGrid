@@ -467,7 +467,7 @@ def test_ensure_product_plan_recovers_known_alias_from_generation_pinned_transpo
     assert parity_backfill._product_transports["BTC-USDC"] == "BTC-USD"
 
 
-def test_rest_budget_prioritizes_explicit_gap_repair_without_raising_cap():
+def test_rest_budget_prioritizes_explicit_gap_repair_without_starving_canonical_closes():
     pipeline = MagicMock()
     pipeline.get_warming_requirements.return_value = {}
     pipeline.get_gap_requirements.side_effect = lambda *, restart_only=False: (
@@ -485,7 +485,7 @@ def test_rest_budget_prioritizes_explicit_gap_repair_without_raising_cap():
 
     supervisor._rebalance_rest_budget()
 
-    budget.set_owner_limits.assert_called_once_with(repair=12, canonical=0, parity=0, replay=3)
+    budget.set_owner_limits.assert_called_once_with(repair=1, canonical=11, parity=0, replay=3)
 
 
 def test_rest_budget_keeps_restart_repairs_in_the_background_after_backoff():
@@ -515,7 +515,7 @@ def test_rest_budget_keeps_restart_repairs_in_the_background_after_backoff():
     budget.set_owner_limits.assert_called_with(repair=1, canonical=10, parity=1, replay=3)
 
 
-def test_rest_budget_live_gap_bypasses_inherited_history_backoff():
+def test_rest_budget_live_gap_bypasses_inherited_history_backoff_without_starving_canonical_closes():
     now = datetime(2026, 7, 17, 12, 0, tzinfo=timezone.utc)
     live = ("LIVE-USD", "ONE_MINUTE")
     restart = ("RESTART-USD", "ONE_MINUTE")
@@ -540,7 +540,7 @@ def test_rest_budget_live_gap_bypasses_inherited_history_backoff():
 
     supervisor._rebalance_rest_budget(at=now)
 
-    budget.set_owner_limits.assert_called_once_with(repair=12, canonical=0, parity=0, replay=3)
+    budget.set_owner_limits.assert_called_once_with(repair=1, canonical=11, parity=0, replay=3)
 
 
 @pytest.mark.asyncio
@@ -4613,7 +4613,7 @@ async def test_periodic_repair_limits_batch_to_effective_rest_budget():
         await supervisor._repair_candles()
 
     assert rest_budget.snapshot()["effective_max_requests_per_minute"] == 5
-    assert backfill.backfill_requirements.await_args.kwargs["request_limit"] == 5
+    assert backfill.backfill_requirements.await_args.kwargs["request_limit"] == 1
     assert backfill.backfill_requirements.await_args.kwargs["priority_keys"] == {key}
     assert backfill.backfill_requirements.await_args.kwargs["secondary_priority_keys"] == set()
 

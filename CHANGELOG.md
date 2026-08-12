@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [v3.39.178] - 2026-08-12
+
+### Fixed
+
+- **Active live candle repairs no longer disable canonical close finalization.** Repairs retain their bounded priority while the remaining coordinated REST capacity continues finalizing fresh canonical one-minute closes required for Phase 3 evidence.
+- **The live-repair capacity correction starts a fresh Phase 3 evidence cohort.** Phase 4 readiness is measured only after canonical transport capacity remains available throughout fail-closed live-gap repair.
+
 ## [v3.39.177] - 2026-08-12
 
 ### Fixed
