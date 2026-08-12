@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [v3.39.175] - 2026-08-12
+
+### Fixed
+
+- **The Phase 3 recovery-capacity correction starts a fresh acceptance cohort.** Earlier repair-SLA breaches from the pre-fix recovery scheduler are discarded, so Phase 4 readiness is measured only from the corrected bounded transport recovery.
+
 ## [v3.39.174] - 2026-08-12
 
 ### Fixed
