@@ -247,6 +247,32 @@ class StreamCandlePipeline:
             if (window := self.store.get_gap_bucket_window(*key)) is not None
         }
 
+    def get_restart_repair_prior_candles(
+        self,
+        requirements: Iterable[tuple[str, str]],
+    ) -> dict[tuple[str, str], ClosedCandle]:
+        """Return contiguous local seeds for exact one-minute restart repairs only."""
+        restart_gaps = self.get_gap_requirements(restart_only=True)
+        prior_candles = {}
+        for key in set(requirements) & set(restart_gaps):
+            if key[1] != "ONE_MINUTE":
+                continue
+            gap_window = self.store.get_gap_bucket_window(*key)
+            if gap_window is None:
+                continue
+            gap_start, _gap_end = gap_window
+            prior = next(
+                (
+                    candle
+                    for candle in reversed(self.store.get_history(*key))
+                    if candle.start + ONE_MINUTE_SECONDS == gap_start and not candle._synthetic
+                ),
+                None,
+            )
+            if prior is not None:
+                prior_candles[key] = prior
+        return prior_candles
+
     async def apply_parity_quarantine(
         self,
         transitions: Iterable[tuple[str, str, bool]],

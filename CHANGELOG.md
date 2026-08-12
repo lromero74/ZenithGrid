@@ -5,6 +5,11 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+- **Restart recovery can now confirm a quiet exact one-minute gap without waiting for unavailable older REST history.** It uses only the immediately preceding restored live candle, while synthetic, noncontiguous, non-restart, and higher-timeframe history remain ineligible.
+
 ## [v3.39.137] - 2026-08-12
 
 ### Fixed
