@@ -904,6 +904,34 @@ def test_supervisor_holds_watermark_for_raw_exchange_trade_id_gap_until_replay_p
     assert supervisor._source_trade_gap_targets[(0, 0)]["BTC-USD"] == 99
 
 
+@pytest.mark.asyncio
+async def test_fresh_evidence_baseline_waits_for_initial_transport_observation():
+    acceptance = MagicMock()
+    pipeline = AsyncMock()
+    pipeline.get_restart_quarantine_state_for.return_value = ({}, False)
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True),
+        redis=AsyncMock(),
+        candle_pipeline=pipeline,
+        acceptance_tracker=acceptance,
+    )
+    supervisor._acceptance_requirements = {("BTC-USD", "ONE_MINUTE"): 1}
+
+    await supervisor.capture_initial_evidence_restart_backlog()
+
+    pipeline.get_restart_quarantine_state_for.assert_not_awaited()
+    acceptance.set_initial_restart_backlog.assert_not_called()
+
+    supervisor._transport_observed_products.add("BTC-USD")
+    await supervisor.capture_initial_evidence_restart_backlog()
+
+    pipeline.get_restart_quarantine_state_for.assert_awaited_once_with(
+        {("BTC-USD", "ONE_MINUTE"): 1},
+    )
+    acceptance.set_initial_restart_backlog.assert_called_once_with(({}, False))
+    assert supervisor._initial_evidence_restart_backlog_captured is True
+
+
 def test_supervisor_ignores_advanced_trade_ids_for_exchange_replay():
     supervisor = CoinbaseStreamSupervisor(StreamMarketDataConfig(enabled=True), redis=AsyncMock())
     first_update = parse_coinbase_message(json.dumps({

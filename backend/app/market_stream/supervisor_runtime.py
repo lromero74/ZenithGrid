@@ -257,6 +257,7 @@ class StreamSupervisorRuntimeMixin:
                             observed_products=self._transport_observed_products,
                             ever_observed_products=self._ever_observed_products,
                         )
+                        await self.capture_initial_evidence_restart_backlog()
                         self._active_websockets[source_key] = websocket
                         self._socket_products[source_key] = set(transport_products)
                         self._source_logical_products[source_key] = set(connected_products)
