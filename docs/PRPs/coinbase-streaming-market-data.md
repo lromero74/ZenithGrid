@@ -391,8 +391,8 @@ when work is partial or a decision changes.
   - [x] Coalesce per-bot coverage publication and count any loss in fail-closed aggregate health
   - [x] Retry one transient exact-account bot coverage publication before latching permanent loss
   - [x] Restore bounded live product-status state before restart requirement generation
-  - [ ] Armed production restart challenge completes after readiness and a new live candle
-  - [ ] Tagged production bounded shard reconnect and gap-repair exercise completes
+  - [x] Armed production restart challenge completes after readiness and a new live candle
+  - [x] Tagged production bounded shard reconnect and gap-repair exercise completes
   - [ ] Evidence-sufficient production shadow-ingestion acceptance run
 - [x] Phase 4 - Bot subscription index and shadow evaluator
   - [x] Immutable account-scoped startup subscription index and supervisor retention
@@ -3996,6 +3996,17 @@ after its exchange event minute has rolled over. The initial guard compared the 
 receipt bucket and skipped that partial prior-minute candle, allowing the v10 cohort to retain stale canonical
 parity divergences. `v3.39.143` quarantines the trade's exact event bucket before ingestion. The v10 samples
 cannot prove the corrected boundary, so `canonical-one-minute-cohort-v11` starts a fresh clean Phase 3 run.
+
+**History-independent recovery proof (2026-08-12):** `v3.39.147` removes the last stale runtime
+`history_not_ready` rejection from the bounded operator reconnect command. Strategy-specific history remains
+fail-closed for evaluation and trading, but it is not a prerequisite for canonical transport recovery. On
+`fedora.local` in `zenith-box`, the tagged recovery exercise for shard `0` was accepted at `08:31:00 UTC` and
+completed at `08:31:03 UTC`. Both physical sources reconnected, `reconnect_recovery_count` increased from `0`
+to `1`, `restart_recovery_count` reached `2`, all 150 products retained 100% primary and redundant coverage,
+and repair-SLA breaches remained `0`. The post-exercise artifact recorded zero degraded series and 779 repaired
+gaps. This closes the tagged restart and bounded reconnect-recovery checklist items only. Phase 3 remains open
+for the fresh `canonical-one-minute-cohort-v11` six-hour canonical availability, parity, and paired
+decision-evidence volume gates; unavailable broader strategy history is not a Phase 3 blocker.
 
 **Canonical trade-feed correction (2026-08-09):** the aligned `v3.39.89` cohort still produced real
 post-readiness OHLCV divergence with no late source arrivals or source reconnects. An isolated Advanced
