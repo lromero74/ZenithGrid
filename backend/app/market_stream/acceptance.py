@@ -418,6 +418,11 @@ class StreamAcceptanceTracker:
         self._restart_recovery_seen_buckets.clear()
         self._restart_gap_capture_pending = False
         self._accrual_resumed_at = checked_at
+        first_clean_bucket = _next_full_bucket(checked_at)
+        self._next_bucket = {
+            product_id: max(next_bucket, first_clean_bucket)
+            for product_id, next_bucket in self._next_bucket.items()
+        }
 
     def observe(
         self,
