@@ -322,8 +322,9 @@ def test_rest_budget_rebalances_for_warming_repairs_and_ready_parity():
     )
 
     supervisor.candle_pipeline.get_warming_requirements.return_value = {("BTC-USD", "ONE_HOUR"): 100}
+    supervisor.candle_pipeline.get_repair_requirements.return_value = {("BTC-USD", "ONE_HOUR"): 100}
     supervisor._rebalance_rest_budget()
-    budget.set_owner_limits.assert_called_with(repair=0, canonical=16, parity=1, replay=3)
+    budget.set_owner_limits.assert_called_with(repair=1, canonical=15, parity=1, replay=3)
 
     supervisor.candle_pipeline.get_warming_requirements.return_value = {}
     supervisor.candle_pipeline.get_gap_requirements.return_value = {}
@@ -519,7 +520,7 @@ async def test_parity_runs_ready_series_while_other_history_is_warming():
         await supervisor._run_parity()
 
     parity.run_ready.assert_awaited_once()
-    budget.set_owner_limits.assert_called_once_with(repair=0, canonical=16, parity=1, replay=3)
+    budget.set_owner_limits.assert_called_once_with(repair=1, canonical=15, parity=1, replay=3)
 
 
 @pytest.mark.asyncio
@@ -1769,7 +1770,7 @@ async def test_supervisor_uses_one_requirement_loader_and_repair_coordinator():
     requirements = {("BTC-USD", "ONE_MINUTE"): 2}
     pipeline.configure_requirements = MagicMock(return_value=requirements)
     pipeline.get_repair_requirements = MagicMock(return_value={})
-    pipeline.get_gap_requirements = MagicMock(return_value={})
+    pipeline.get_gap_requirements = MagicMock(return_value=requirements)
     pipeline.get_warming_requirements = MagicMock(return_value={})
     pipeline.get_repair_fences = MagicMock(return_value={("BTC-USD", "ONE_MINUTE"): None})
     pipeline.get_repair_gap_windows = MagicMock(return_value={})
@@ -1819,6 +1820,39 @@ async def test_supervisor_uses_one_requirement_loader_and_repair_coordinator():
     acceptance.restore_snapshot.assert_awaited_once()
     assert acceptance.restore_snapshot.await_args.args == (supervisor.redis, requirements)
     assert all("ETH-USD" not in message for message in socket.sent)
+
+
+@pytest.mark.asyncio
+async def test_start_does_not_block_on_history_only_warmup():
+    socket = BlockingSocket([])
+    requirements = {("BTC-USD", "ONE_HOUR"): 100}
+    pipeline = AsyncMock()
+    pipeline.configure_requirements = MagicMock(return_value=requirements)
+    pipeline.get_repair_requirements = MagicMock(return_value=requirements)
+    pipeline.get_gap_requirements = MagicMock(return_value={})
+    pipeline.get_warming_requirements = MagicMock(return_value=requirements)
+    requirement_loader = AsyncMock()
+    subscription_index = MagicMock()
+    subscription_index.requirements = requirements
+    subscription_index.route_count = 1
+    requirement_loader.load_subscription_index.return_value = subscription_index
+    backfill = AsyncMock()
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True, subscribe_delay_seconds=0.125),
+        redis=AsyncMock(),
+        product_loader=AsyncMock(return_value=[
+            {"product_id": "BTC-USD", "status": "online", "trading_disabled": False},
+        ]),
+        connect=lambda _endpoint: SocketContext(socket),
+        candle_pipeline=pipeline,
+        requirement_loader=requirement_loader,
+        backfill=backfill,
+    )
+
+    assert await supervisor.start() is True
+    await supervisor.stop()
+
+    backfill.backfill_requirements.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -3345,6 +3379,7 @@ async def test_restart_restores_disabled_product_before_loading_bot_requirements
     pipeline.get_repair_fences = MagicMock(return_value={})
     pipeline.get_repair_gap_windows = MagicMock(return_value={})
     pipeline.get_repair_requirements = MagicMock(return_value={})
+    pipeline.get_gap_requirements = MagicMock(return_value={})
     backfill = AsyncMock()
     backfill.backfill_requirements.return_value = RequirementBackfillResult(
         completed={}, deferred=tuple(reduced.requirements), errors={}, request_count=0,
@@ -3901,6 +3936,7 @@ async def test_running_reconciliation_activates_empty_shard_without_restarting_e
     })
     pipeline.get_repair_gap_windows = MagicMock(return_value={})
     pipeline.get_repair_requirements = MagicMock(return_value={})
+    pipeline.get_gap_requirements = MagicMock(return_value={})
     backfill = AsyncMock()
     backfill.backfill_requirements.return_value = RequirementBackfillResult(
         completed={}, deferred=tuple(initial.requirements), errors={}, request_count=0,
@@ -4010,6 +4046,7 @@ async def test_supervisor_fails_closed_and_restarts_acceptance_window_when_telem
     pipeline = AsyncMock()
     pipeline.configure_requirements = MagicMock(return_value=requirements)
     pipeline.get_repair_requirements = MagicMock(return_value={})
+    pipeline.get_gap_requirements = MagicMock(return_value={})
     pipeline.get_repair_fences = MagicMock(return_value={})
     pipeline.get_repair_gap_windows = MagicMock(return_value={})
     requirement_loader = AsyncMock()

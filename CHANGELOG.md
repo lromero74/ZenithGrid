@@ -7,6 +7,8 @@
 - **Phase 3 status now separates blocking transport failures from observational strategy diagnostics.** Missing strategy decision history remains visible without being presented as a canonical-stream promotion blocker.
 
 ### Fixed
+- **Trader startup no longer waits for unavailable strategy-history warm-up.** Only active transport gaps are repaired before the trader role serves health checks; sparse indicator history now progresses through a bounded background lane.
+- **Canonical close evidence keeps a dedicated 43-request-per-minute lane.** The remaining shared capacity is explicitly bounded for background history repair, parity diagnostics, and Exchange replay without exceeding Coinbase's 48-request-per-minute ceiling.
 - **Phase 3 canonical-close evidence now has its own bounded Coinbase REST lane.** Strategy-history warm-up and optional parity diagnostics can no longer consume the authoritative close-finalization capacity; live gap repair and Exchange replay remain within the shared rate ceiling.
 - **Phase 3 evidence volume now uses the canonical lane's actual capacity.** A fresh evidence cohort is required so acceptance cannot rely on samples collected while canonical finalization was incorrectly throttled through diagnostics.
 - **A completed restart-recovery proof now advances every product to the next full evidence minute.** Delayed startup trades from a partial recovery minute can no longer become permanent missing-close penalties, while the first clean minute continues normal evidence collection.
