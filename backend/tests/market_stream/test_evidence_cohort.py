@@ -10,8 +10,8 @@ from app.market_stream.evidence_cohort import (
 )
 
 
-def test_evidence_generation_invalidates_startup_gap_sla_breached_acceptance_cohorts():
-    assert EVIDENCE_GENERATION == "canonical-one-minute-cohort-v10"
+def test_evidence_generation_invalidates_delayed_startup_live_trade_parity_cohorts():
+    assert EVIDENCE_GENERATION == "canonical-one-minute-cohort-v11"
 
 
 @pytest.mark.asyncio

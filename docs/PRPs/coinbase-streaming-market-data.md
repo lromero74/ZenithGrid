@@ -3990,6 +3990,12 @@ unless an alternate source was already live before the bucket began. The v9 pari
 partial boundary and are therefore invalid; `canonical-one-minute-cohort-v10` starts the next clean Phase 3
 evidence run.
 
+**Delayed first-live delivery correction (2026-08-12):** a source's first non-snapshot trade may be delivered
+after its exchange event minute has rolled over. The initial guard compared the event bucket with the local
+receipt bucket and skipped that partial prior-minute candle, allowing the v10 cohort to retain stale canonical
+parity divergences. `v3.39.143` quarantines the trade's exact event bucket before ingestion. The v10 samples
+cannot prove the corrected boundary, so `canonical-one-minute-cohort-v11` starts a fresh clean Phase 3 run.
+
 **Canonical trade-feed correction (2026-08-09):** the aligned `v3.39.89` cohort still produced real
 post-readiness OHLCV divergence with no late source arrivals or source reconnects. An isolated Advanced
 Trade `market_trades` capture reproduced the missing-trade candle values, proving the issue was upstream of
