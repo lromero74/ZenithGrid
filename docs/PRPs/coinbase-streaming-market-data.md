@@ -356,6 +356,7 @@ when work is partial or a decision changes.
   - [x] Preserve validated sparse REST coverage when history normalization remains incomplete
   - [x] Plan closed exact-gap proof independently from full strategy-history warm-up
   - [x] Keep unavailable strategy-history readiness observational for canonical Phase 3 promotion
+  - [x] Keep shadow decision evidence observational for canonical Phase 3 promotion
   - [x] Keep recovery-exercise preflight scoped to the canonical transport cohort
   - [x] Quarantine delayed startup first-live trades by their event bucket before canonical parity
   - [x] Use one-page leading context for authoritative thin-market exact-gap proof
@@ -1451,12 +1452,13 @@ The automated portion is evaluated by `scripts/check_stream_acceptance.py`. It r
 fresh health (30s), acceptance (30s), and parity publication (180s) snapshots; recent
 candle progress (300s) and a completed parity comparison (180s); shadow mode; a fresh
 heartbeat; every shard connected; 100% `market_trades`-confirmed intended products; all
-evidence-window/sample-volume/product-breadth/readiness/availability/latency/repair gates; observed bounded
+evidence-window/sample-volume/product-breadth/availability/latency/repair gates; observed bounded
 gap/restart/successful-reconnect recovery; >=10,000 comparable samples; >=99.9% REST parity; 100%
-required-series validation; zero parity quarantine; available parity cardinality; and at least 10,000
-same-generation context-identical shadow/REST decisions with >=99.9% matching outcomes. Decision evidence
-must reconcile exactly to match, divergence, and context-drift classifications; any input, configuration,
-prior-indicator, or position drift fails admission closed.
+required-series validation; zero parity quarantine; and available parity cardinality. Strategy-history readiness
+and same-generation shadow/REST decision comparisons are operator-visible Phase 4 entry diagnostics, not
+canonical-transport promotion gates: strategy evaluation and trading remain fail-closed until their full inputs
+are available, and any decision input, configuration, prior-indicator, or position drift fails that later
+execution admission closed.
 Resource-budget approval remains an
 explicit manual input and cannot be inferred from a stale or partial snapshot.
 

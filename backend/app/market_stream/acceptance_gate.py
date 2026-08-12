@@ -35,6 +35,13 @@ OBSERVATIONAL_CHECKS = frozenset({
     "parity_match_99_9",
     "no_parity_quarantine",
     "parity_capacity_available",
+    "decision_evaluation_available",
+    "no_shadow_evaluation_failures",
+    "shadow_capture_drained",
+    "decision_evidence_generation",
+    "decision_sample_volume",
+    "decision_context_identical",
+    "decision_match_99_9",
 })
 DECISION_EVIDENCE_FIELDS = (
     "comparisons",
