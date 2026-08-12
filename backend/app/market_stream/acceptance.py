@@ -171,7 +171,28 @@ class StreamAcceptanceTracker:
             if (product_id, timeframe) in configured
             for bucket_start in bucket_starts
         }
-        if not self._capture_initial_evidence_restart_gaps:
+        self.record_initial_restart_buckets(initial_bucket_ids)
+
+    def record_initial_restart_buckets(
+        self,
+        bucket_ids: Iterable[tuple[str, str, int]],
+    ) -> None:
+        """Record exact first-live startup buckets excluded from fresh evidence.
+
+        The first non-snapshot trade for a newly started product can arrive after
+        its socket becomes active. Its partial minute is intentionally quarantined
+        by the supervisor, so it must retain the same startup exemption as the
+        restored restart backlog even when the socket baseline has already sealed.
+        Only that explicit startup handoff may call this method; reconnect gaps
+        continue through normal fail-closed recovery accounting.
+        """
+        configured = set(self._requirements)
+        initial_bucket_ids = {
+            (product_id, timeframe, bucket_start)
+            for product_id, timeframe, bucket_start in bucket_ids
+            if (product_id, timeframe) in configured
+        }
+        if not initial_bucket_ids:
             return
         self._initial_evidence_restart_bucket_ids.update(initial_bucket_ids)
         for product_id, timeframe, _bucket_start in initial_bucket_ids:

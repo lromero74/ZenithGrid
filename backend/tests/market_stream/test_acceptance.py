@@ -778,6 +778,28 @@ def test_fresh_evidence_generation_collects_startup_backlog_until_sealed():
     assert live["degraded_series_count"] == 1
 
 
+def test_late_first_live_startup_bucket_is_exempted_after_socket_baseline_seals():
+    key = ("BTC-USD", "ONE_MINUTE")
+    tracker = StreamAcceptanceTracker()
+    tracker.configure_series(
+        {key: 1},
+        started_at=BASE_TIME,
+        reset_reason="evidence_generation_changed",
+    )
+    tracker.seal_initial_restart_backlog()
+    tracker.record_initial_restart_buckets((("BTC-USD", "ONE_MINUTE", BASE_START),))
+
+    tracker.observe(
+        degraded_series={key},
+        restart_recovery=({key: frozenset({BASE_START})}, False),
+        now=BASE_TIME + timedelta(seconds=2),
+    )
+    startup = tracker.snapshot(now=BASE_TIME + timedelta(seconds=2))
+
+    assert startup["degraded_series_count"] == 0
+    assert startup["restart_recovery_gap_count"] == 0
+
+
 def test_fresh_evidence_generation_fails_closed_without_post_restore_baseline():
     key = ("BTC-USD", "ONE_MINUTE")
     tracker = StreamAcceptanceTracker()
