@@ -160,6 +160,7 @@ class CoinbaseStreamSupervisor(StreamSupervisorRuntimeMixin, ProductUniverseCoor
             for source_key in self._socket_products
         }
         self._startup_first_live_products: set[str] = set()
+        self._startup_quarantined_acceptance_buckets: set[tuple[str, int]] = set()
         self._source_last_trade_ids = {
             source_key: {}
             for source_key in self._socket_products
@@ -297,6 +298,7 @@ class CoinbaseStreamSupervisor(StreamSupervisorRuntimeMixin, ProductUniverseCoor
         if not buckets:
             return set()
         self._startup_first_live_products.difference_update(product_id for product_id, _bucket_start in buckets)
+        self._startup_quarantined_acceptance_buckets.update(buckets)
         await self.candle_pipeline.quarantine_buckets(
             buckets,
             restart=True,

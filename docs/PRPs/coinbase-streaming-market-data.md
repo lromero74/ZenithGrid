@@ -1478,6 +1478,11 @@ already-live alternate source. Acceptance receives the same admission decision a
 cannot count a close obligation for a bucket that the pipeline correctly discarded. This correction starts a
 new schema generation; the fresh cohort must independently earn all canonical transport evidence.
 
+That startup quarantine is cohort-wide across the redundant feeds: once either source identifies a partial
+first-live minute without an already-live alternate, acceptance excludes the same product/minute from every
+source. The corresponding schema generation is fresh and fail-closed, so duplicate-source counters from an
+earlier cohort are not reused.
+
 Initial Fedora shadow-acceptance ceilings are intentionally conservative for the
 current production host. Review a representative busy 15-minute interval and the complete
 evidence-collection window before passing `--resource-budget-reviewed`:

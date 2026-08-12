@@ -5481,6 +5481,16 @@ async def test_startup_first_live_trade_quarantines_its_partial_minute():
     )
     assert supervisor._startup_first_live_products == set()
     assert quarantined == {("BTC-USD", int(observed_at.timestamp() // 60) * 60)}
+    assert supervisor._startup_quarantined_acceptance_buckets == quarantined
+
+    later_source = await supervisor.quarantine_startup_first_live_buckets(
+        message,
+        source_key=(0, 1),
+        observed_at=observed_at,
+    )
+
+    assert later_source == set()
+    assert supervisor._startup_quarantined_acceptance_buckets == quarantined
 
 
 @pytest.mark.asyncio
