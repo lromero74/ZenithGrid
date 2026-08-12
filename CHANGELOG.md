@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [v3.39.170] - 2026-08-12
+
+### Fixed
+- **Active managed-restart gaps now retry at the bounded repair cadence after a transient REST error.** They no longer inherit exponential background-history backoff that can exceed the restart repair window.
+- **The restart-retry correction starts a fresh Phase 3 evidence generation.** Earlier evidence that recorded pre-fix repair-SLA breaches is discarded automatically.
+
 ## [v3.39.169] - 2026-08-12
 
 ### Fixed

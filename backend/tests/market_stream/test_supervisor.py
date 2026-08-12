@@ -4230,7 +4230,7 @@ async def test_active_restart_recovery_prioritizes_restart_gaps_over_other_live_
     pipeline.apply_backfill = AsyncMock(return_value={})
     backfill = AsyncMock()
     backfill.backfill_requirements.return_value = RequirementBackfillResult(
-        completed={}, deferred=(live, restart), errors={}, request_count=0,
+        completed={}, deferred=(live,), errors={restart: "transient REST failure"}, request_count=1,
     )
     acceptance = MagicMock()
     acceptance.restart_recovery_pending = True
@@ -4244,11 +4244,13 @@ async def test_active_restart_recovery_prioritizes_restart_gaps_over_other_live_
         sleep=AsyncMock(side_effect=asyncio.CancelledError),
     )
 
-    with pytest.raises(asyncio.CancelledError):
-        await supervisor._repair_candles()
+    with patch("app.market_stream.supervisor.update_repair_backoff") as update_backoff:
+        with pytest.raises(asyncio.CancelledError):
+            await supervisor._repair_candles()
 
     assert backfill.backfill_requirements.await_args.kwargs["priority_keys"] == {restart}
     assert backfill.backfill_requirements.await_args.kwargs["secondary_priority_keys"] == {live}
+    assert update_backoff.call_args.kwargs["live_gap_keys"] == {live, restart}
 
 
 @pytest.mark.asyncio
