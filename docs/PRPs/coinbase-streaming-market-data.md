@@ -3936,6 +3936,16 @@ publication grace to 120 seconds and advances the evidence marker to
 sample collected using the 30-second grace; unavailable higher-timeframe history remains outside the
 one-minute Phase 3 acceptance cohort and must not delay this clean run.
 
+**Canonical-depth readiness correction (2026-08-12):** filtering Phase 3 to one-minute routes was not
+sufficient: the accepted route retained each bot's full indicator lookback (for example, 200 candles), so a
+sparse or unavailable long-history repair could still prevent the canonical transport cohort from becoming
+ready. `v3.39.136` makes the shared `CANONICAL_CLOSE_LOOKBACK=2` authoritative for that cohort, matching
+the canonical REST finalizer's own two-candle fetch depth. The Phase 3 gate therefore proves live close
+transport, canonical REST publication, parity, and decision comparison without waiting for unavailable
+strategy history. Full route-specific history remains independently required and fail-closed for shadow
+evaluation and trading. The evidence marker advances to `canonical-one-minute-cohort-v6`; all evidence
+from the coupled-depth cohort is invalid for promotion.
+
 **Canonical trade-feed correction (2026-08-09):** the aligned `v3.39.89` cohort still produced real
 post-readiness OHLCV divergence with no late source arrivals or source reconnects. An isolated Advanced
 Trade `market_trades` capture reproduced the missing-trade candle values, proving the issue was upstream of

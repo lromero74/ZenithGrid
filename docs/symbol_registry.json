@@ -2210,6 +2210,7 @@
         "drain_provisional_closes",
         "flush_checkpoints",
         "get_acceptance_state",
+        "get_acceptance_state_for",
         "get_gap_requirements",
         "get_repair_fences",
         "get_repair_gap_anchors",

@@ -3,7 +3,7 @@
 import asyncio
 import logging
 import math
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from datetime import datetime, timezone
 from typing import Any
 
@@ -331,6 +331,42 @@ class StreamCandlePipeline:
                 key: gap_buckets
                 for key in exact_restart_gaps
                 if (gap_buckets := self.store.get_gap_bucket_starts(*key)) is not None
+            }
+            restart_recovery = restart_buckets, bool(self._restart_quarantined_buckets)
+            return current_gaps, warming, restart_recovery
+
+    async def get_acceptance_state_for(
+        self,
+        requirements: Mapping[tuple[str, str], int],
+    ) -> tuple[
+        set[tuple[str, str]],
+        set[tuple[str, str]],
+        tuple[RestartGapBuckets, bool],
+    ]:
+        """Return gap and warm-up state for one explicit evidence cohort."""
+        required = dict(requirements)
+        if any(
+            key not in self._requirements
+            or not isinstance(lookback, int)
+            or isinstance(lookback, bool)
+            or lookback <= 0
+            for key, lookback in required.items()
+        ):
+            raise ValueError("acceptance requirements must be subscribed positive lookbacks")
+        async with self._mutation_lock:
+            current_gaps = {
+                key for key in required
+                if self.store.get_health(*key, include_parity_quarantine=False) is ProductStreamState.GAP
+            }
+            warming = {
+                key for key, lookback in required.items()
+                if key not in current_gaps and len(self.store.get_history(*key)) < lookback
+            }
+            exact_restart_gaps = self.get_gap_requirements(restart_only=True)
+            restart_buckets = {
+                key: gap_buckets
+                for key in exact_restart_gaps
+                if key in required and (gap_buckets := self.store.get_gap_bucket_starts(*key)) is not None
             }
             restart_recovery = restart_buckets, bool(self._restart_quarantined_buckets)
             return current_gaps, warming, restart_recovery

@@ -5,6 +5,12 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.39.136] - 2026-08-12
+
+### Fixed
+- **Phase 3 canonical-stream evidence no longer waits for a bot's full indicator-history depth.** It now requires the same two settled one-minute candles used by canonical REST finalization, while strategy evaluation and trading remain blocked until their complete history is available.
+- **The corrected readiness boundary starts a fresh Phase 3 evidence cohort.** Evidence collected while canonical transport readiness was coupled to sparse long-history repairs cannot be reused for promotion.
+
 ## [v3.39.135] - 2026-08-12
 
 ### Fixed
