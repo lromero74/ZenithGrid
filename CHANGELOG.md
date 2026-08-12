@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [v3.39.169] - 2026-08-12
+
+### Fixed
+- **Active managed-restart repairs now run ahead of unrelated live and history repair work.** The bounded restart backlog receives the repair batch's first claim while recovery is pending, so it cannot be starved by unavailable noncanonical history.
+- **The restart-priority correction starts a fresh Phase 3 evidence generation.** The prior managed-restart cohort recorded repair-SLA breaches and is discarded automatically.
+
 ## [v3.39.168] - 2026-08-12
 
 ### Fixed

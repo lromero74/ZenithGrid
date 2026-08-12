@@ -4216,6 +4216,42 @@ async def test_periodic_repair_failure_is_contained_until_next_tick():
 
 
 @pytest.mark.asyncio
+async def test_active_restart_recovery_prioritizes_restart_gaps_over_other_live_repairs():
+    live = ("LIVE-USD", "ONE_MINUTE")
+    restart = ("RESTART-USD", "ONE_MINUTE")
+    pipeline = MagicMock()
+    pipeline.get_repair_requirements.return_value = {live: 2, restart: 2}
+    pipeline.get_gap_requirements.side_effect = lambda *, restart_only=False: (
+        {restart: 2} if restart_only else {live: 2, restart: 2}
+    )
+    pipeline.get_repair_fences.return_value = {live: None, restart: None}
+    pipeline.get_repair_gap_windows.return_value = {live: (60, 120), restart: (60, 120)}
+    pipeline.get_restart_repair_prior_candles.return_value = {}
+    pipeline.apply_backfill = AsyncMock(return_value={})
+    backfill = AsyncMock()
+    backfill.backfill_requirements.return_value = RequirementBackfillResult(
+        completed={}, deferred=(live, restart), errors={}, request_count=0,
+    )
+    acceptance = MagicMock()
+    acceptance.restart_recovery_pending = True
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True),
+        redis=AsyncMock(),
+        candle_pipeline=pipeline,
+        requirement_loader=AsyncMock(),
+        backfill=backfill,
+        acceptance_tracker=acceptance,
+        sleep=AsyncMock(side_effect=asyncio.CancelledError),
+    )
+
+    with pytest.raises(asyncio.CancelledError):
+        await supervisor._repair_candles()
+
+    assert backfill.backfill_requirements.await_args.kwargs["priority_keys"] == {restart}
+    assert backfill.backfill_requirements.await_args.kwargs["secondary_priority_keys"] == {live}
+
+
+@pytest.mark.asyncio
 async def test_pre_request_repair_failure_is_not_counted_as_a_live_gap_attempt():
     key = ("BTC-USD", "ONE_MINUTE")
     pipeline = MagicMock()

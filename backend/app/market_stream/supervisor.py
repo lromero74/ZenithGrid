@@ -892,6 +892,10 @@ class CoinbaseStreamSupervisor(StreamSupervisorRuntimeMixin, ProductUniverseCoor
                 gap_keys = set(get_gaps()) & set(pending) if pending else set()
                 restart_gap_keys = set(get_gaps(restart_only=True)) & gap_keys if gap_keys else set()
                 live_gap_keys = gap_keys - restart_gap_keys
+                restart_recovery_pending = bool(
+                    self.acceptance_tracker is not None
+                    and self.acceptance_tracker.restart_recovery_pending
+                )
                 self.repair_telemetry.retain(live_gap_keys)
                 pending = {
                     key: lookback for key, lookback in pending.items()
@@ -917,7 +921,8 @@ class CoinbaseStreamSupervisor(StreamSupervisorRuntimeMixin, ProductUniverseCoor
                     result = await self.backfill.backfill_requirements(
                         pending, end=repair_end, gap_windows=gap_windows,
                         prior_candles=prior_candles,
-                        priority_keys=live_gap_keys, secondary_priority_keys=restart_gap_keys,
+                        priority_keys=restart_gap_keys if restart_recovery_pending else live_gap_keys,
+                        secondary_priority_keys=live_gap_keys if restart_recovery_pending else restart_gap_keys,
                         request_limit=request_limit,
                     )
                     backfill_returned = True
