@@ -3980,6 +3980,14 @@ only products carrying that durable restart marker; newly added products and rec
 observations. The v8 cohort breached the repair SLA from this defect, so `canonical-one-minute-cohort-v9`
 invalidates it before the next clean Phase 3 evidence run.
 
+**First-live-minute canonical parity correction (2026-08-12):** even after subscriptions are active, a
+source's first non-snapshot trade can arrive partway through its current one-minute bucket. The raw candle
+then has only post-subscription volume while Coinbase REST contains the full bucket, creating a false
+canonical parity divergence. `v3.39.142` quarantines only that exact first-live bucket as restart recovery
+unless an alternate source was already live before the bucket began. The v9 parity samples include that
+partial boundary and are therefore invalid; `canonical-one-minute-cohort-v10` starts the next clean Phase 3
+evidence run.
+
 **Canonical trade-feed correction (2026-08-09):** the aligned `v3.39.89` cohort still produced real
 post-readiness OHLCV divergence with no late source arrivals or source reconnects. An isolated Advanced
 Trade `market_trades` capture reproduced the missing-trade candle values, proving the issue was upstream of
