@@ -1473,6 +1473,11 @@ Acceptance now filters them exactly as the candle pipeline does. The correction 
 so snapshot-only misses from the preceding cohort cannot be reused; Phase 3 remains fail-closed until the new
 live-only cohort independently meets every canonical transport gate.
 
+The first live minute after a source begins is also deliberately quarantined when it is partial and has no
+already-live alternate source. Acceptance receives the same admission decision as the candle pipeline, so it
+cannot count a close obligation for a bucket that the pipeline correctly discarded. This correction starts a
+new schema generation; the fresh cohort must independently earn all canonical transport evidence.
+
 Initial Fedora shadow-acceptance ceilings are intentionally conservative for the
 current production host. Review a representative busy 15-minute interval and the complete
 evidence-collection window before passing `--resource-budget-reviewed`:

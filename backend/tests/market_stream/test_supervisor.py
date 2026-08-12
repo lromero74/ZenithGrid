@@ -5469,7 +5469,7 @@ async def test_startup_first_live_trade_quarantines_its_partial_minute():
         }],
     }))
 
-    await supervisor.quarantine_startup_first_live_buckets(
+    quarantined = await supervisor.quarantine_startup_first_live_buckets(
         message,
         source_key=(0, 0),
         observed_at=observed_at,
@@ -5480,6 +5480,7 @@ async def test_startup_first_live_trade_quarantines_its_partial_minute():
         restart=True,
     )
     assert supervisor._startup_first_live_products == set()
+    assert quarantined == {("BTC-USD", int(observed_at.timestamp() // 60) * 60)}
 
 
 @pytest.mark.asyncio
@@ -5510,7 +5511,7 @@ async def test_startup_first_live_trade_quarantines_its_event_minute_after_deliv
         }],
     }))
 
-    await supervisor.quarantine_startup_first_live_buckets(
+    quarantined = await supervisor.quarantine_startup_first_live_buckets(
         message,
         source_key=(0, 0),
         observed_at=observed_at,
@@ -5521,6 +5522,7 @@ async def test_startup_first_live_trade_quarantines_its_event_minute_after_deliv
         restart=True,
     )
     assert supervisor._startup_first_live_products == set()
+    assert quarantined == {("BTC-USD", int(event_at.timestamp() // 60) * 60)}
 
 
 @pytest.mark.asyncio
@@ -5555,13 +5557,14 @@ async def test_startup_first_live_trade_keeps_bucket_when_alternate_was_live_bef
         }],
     }))
 
-    await supervisor.quarantine_startup_first_live_buckets(
+    quarantined = await supervisor.quarantine_startup_first_live_buckets(
         message,
         source_key=(0, 0),
         observed_at=observed_at,
     )
 
     pipeline.quarantine_buckets.assert_not_awaited()
+    assert quarantined == set()
 
 
 @pytest.mark.asyncio
