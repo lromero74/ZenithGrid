@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from app.market_stream.close_finalizer import (
+    CANONICAL_CLOSE_LOOKBACK,
     CANONICAL_CLOSE_PUBLICATION_GRACE_SECONDS,
     CanonicalCloseFinalizer,
 )
@@ -54,6 +55,14 @@ async def test_finalizer_returns_canonical_candle_and_raw_comparison_pair():
     assert result.deferred == ()
     assert result.skipped == ()
     assert finalizer.pending_series == set()
+    assert finalizer.finalization_telemetry(now=BASE_TIME) == {
+        "pending": 0,
+        "ready": 0,
+        "attempted": 1,
+        "finalized": 1,
+        "deferred": 0,
+        "requests": 1,
+    }
 
 
 @pytest.mark.asyncio
@@ -108,22 +117,30 @@ async def test_finalizer_does_not_block_newer_ready_candles_behind_unavailable_o
     oldest = _candle(product_id="BTC-USD", start=1_786_281_600)
     newer = _candle(product_id="ETH-USD", start=1_786_281_660)
     canonical_newer = _candle(product_id="ETH-USD", start=newer.start, close="100.5")
-    backfill = SimpleNamespace(
-        max_requests_per_run=2,
-        backfill_requirements=AsyncMock(side_effect=(
-            RequirementBackfillResult(
-                completed={},
-                deferred=(),
-                errors={("BTC-USD", "ONE_MINUTE"): "REST candle unavailable"},
-                request_count=1,
-            ),
-            RequirementBackfillResult(
+
+    async def backfill_requirements(requirements, *, end, request_limit):
+        if requirements == {("ETH-USD", "ONE_MINUTE"): CANONICAL_CLOSE_LOOKBACK}:
+            assert end == newer.start + 60
+            assert request_limit == 2
+            return RequirementBackfillResult(
                 completed={("ETH-USD", "ONE_MINUTE"): (canonical_newer,)},
                 deferred=(),
                 errors={},
                 request_count=1,
-            ),
-        )),
+            )
+        assert requirements == {("BTC-USD", "ONE_MINUTE"): CANONICAL_CLOSE_LOOKBACK}
+        assert end == oldest.start + 60
+        assert request_limit == 1
+        return RequirementBackfillResult(
+            completed={},
+            deferred=(),
+            errors={("BTC-USD", "ONE_MINUTE"): "REST candle unavailable"},
+            request_count=1,
+        )
+
+    backfill = SimpleNamespace(
+        max_requests_per_run=2,
+        backfill_requirements=AsyncMock(side_effect=backfill_requirements),
     )
     finalizer = CanonicalCloseFinalizer(backfill, settle_delay_seconds=0, max_requests_per_minute=2)
     finalizer.queue_canonical_closes((oldest, newer), queued_at=BASE_TIME)
@@ -135,6 +152,37 @@ async def test_finalizer_does_not_block_newer_ready_candles_behind_unavailable_o
     assert result.deferred == (("BTC-USD", "ONE_MINUTE", oldest.start),)
     assert finalizer.pending_series == {("BTC-USD", "ONE_MINUTE")}
     assert backfill.backfill_requirements.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_finalizer_prioritizes_newest_ready_close_when_canonical_capacity_is_exhausted():
+    oldest = _candle(product_id="BTC-USD", start=1_786_281_600)
+    newest = _candle(product_id="ETH-USD", start=1_786_281_660)
+    canonical_newest = _candle(product_id="ETH-USD", start=newest.start, close="100.5")
+
+    async def backfill_requirements(requirements, *, end, request_limit):
+        assert requirements == {("ETH-USD", "ONE_MINUTE"): CANONICAL_CLOSE_LOOKBACK}
+        assert end == newest.start + 60
+        assert request_limit == 1
+        return RequirementBackfillResult(
+            completed={("ETH-USD", "ONE_MINUTE"): (canonical_newest,)},
+            deferred=(),
+            errors={},
+            request_count=1,
+        )
+
+    backfill = SimpleNamespace(max_requests_per_run=1, backfill_requirements=AsyncMock(
+        side_effect=backfill_requirements,
+    ))
+    finalizer = CanonicalCloseFinalizer(backfill, settle_delay_seconds=0, max_requests_per_minute=1)
+    finalizer.queue_canonical_closes((oldest, newest), queued_at=BASE_TIME)
+
+    result = await finalizer.finalize_ready_candles(now=BASE_TIME)
+
+    assert result.finalized == (canonical_newest,)
+    assert result.comparisons == ((newest, canonical_newest),)
+    assert result.deferred == ()
+    assert finalizer.pending_series == {("BTC-USD", "ONE_MINUTE")}
 
 
 @pytest.mark.asyncio

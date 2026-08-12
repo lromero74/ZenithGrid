@@ -1800,6 +1800,7 @@
     "classes": {
       "CanonicalCloseFinalizer": [
         "__init__",
+        "finalization_telemetry",
         "finalize_ready_candles",
         "pending_series",
         "queue_canonical_closes",
@@ -2070,6 +2071,7 @@
         "products_without_confirmation",
         "publish",
         "record_candle_builder",
+        "record_canonical_finalizer",
         "record_connected",
         "record_disconnected",
         "record_execution",

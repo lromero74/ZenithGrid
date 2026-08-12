@@ -65,6 +65,7 @@ class StreamHealthTracker:
             "available": not execution_enabled,
         }
         self._rest_budget: dict[str, Any] | None = None
+        self._canonical_finalizer: dict[str, int] | None = None
         self._candle_builder: dict[str, int | float] = {}
         self._repair: dict[str, Any] | None = None
         self._trade_replay = {"started": 0, "completed": 0, "failed": 0, "in_flight": 0}
@@ -133,6 +134,21 @@ class StreamHealthTracker:
             "owner_limits": dict(telemetry["owner_limits"]),
             "requests_by_owner": dict(telemetry["requests_by_owner"]),
         }
+
+    def record_canonical_finalizer(self, telemetry: dict[str, int]) -> None:
+        """Record canonical close queue and result counters for stream health."""
+        required = {"pending", "ready", "attempted", "finalized", "deferred", "requests"}
+        if (
+            not isinstance(telemetry, dict)
+            or set(telemetry) != required
+            or any(not isinstance(value, int) or isinstance(value, bool) or value < 0
+                   for value in telemetry.values())
+            or telemetry["ready"] > telemetry["pending"]
+            or telemetry["finalized"] > telemetry["attempted"]
+            or telemetry["deferred"] > telemetry["attempted"]
+        ):
+            raise ValueError("canonical finalizer telemetry is invalid")
+        self._canonical_finalizer = dict(telemetry)
 
     def record_trade_replay(self, telemetry: dict[str, int]) -> None:
         """Record bounded Exchange trade-replay outcomes for operational acceptance."""
@@ -637,6 +653,9 @@ class StreamHealthTracker:
             "shadow_evaluation": dict(self._shadow_evaluation),
             "execution": dict(self._execution),
             "rest_budget": dict(self._rest_budget) if self._rest_budget is not None else None,
+            "canonical_finalizer": (
+                dict(self._canonical_finalizer) if self._canonical_finalizer is not None else None
+            ),
             "repair": dict(self._repair) if self._repair is not None else None,
             "trade_replay": dict(self._trade_replay),
             "alerts": alerts,
