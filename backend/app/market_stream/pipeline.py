@@ -899,13 +899,10 @@ class StreamCandlePipeline:
                 self._restart_quarantined_buckets.update(buckets)
                 self._restart_observed_at.update({product_id: observed_at.timestamp() for product_id in products})
             elif planned_restart:
-                restart_products = {
-                    product_id for product_id, _bucket_start in self._restart_quarantined_buckets
-                }
                 planned_restart_buckets = {
                     (product_id, restart_bucket_start)
                     for product_id in products
-                    if product_id in restart_products
+                    if product_id in self._restart_observed_at
                     for restart_bucket_start in range(
                         int(self._restart_observed_at[product_id] // ONE_MINUTE_SECONDS)
                         * ONE_MINUTE_SECONDS,
