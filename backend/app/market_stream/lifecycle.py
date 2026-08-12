@@ -24,6 +24,7 @@ from app.market_stream.requirements import StreamRequirementLoader
 from app.market_stream.route_ownership import RouteOwnershipStore, StreamOwnershipLease
 from app.market_stream.route_ownership_controller import StreamRouteOwnershipController
 from app.market_stream.rest_budget import (
+    STREAM_HISTORY_REPAIR_REQUESTS_PER_MINUTE,
     STREAM_PARITY_DIAGNOSTIC_REQUESTS_PER_MINUTE,
     STREAM_REPLAY_REQUESTS_PER_MINUTE,
     StreamRestRequestBudget,
@@ -79,10 +80,11 @@ async def start_market_stream(app: Any, settings: Any, redis: Any, *, rest_monit
     replay_capacity = min(STREAM_REPLAY_REQUESTS_PER_MINUTE, canonical_capacity - 1)
     available_capacity = canonical_capacity - replay_capacity
     parity_capacity = min(STREAM_PARITY_DIAGNOSTIC_REQUESTS_PER_MINUTE, available_capacity - 1)
-    canonical_owner_capacity = available_capacity - parity_capacity
+    repair_capacity = min(STREAM_HISTORY_REPAIR_REQUESTS_PER_MINUTE, available_capacity - parity_capacity - 1)
+    canonical_owner_capacity = available_capacity - parity_capacity - repair_capacity
     rest_budget = StreamRestRequestBudget(
         max_requests_per_minute=canonical_capacity,
-        repair_requests_per_minute=0,
+        repair_requests_per_minute=repair_capacity,
         canonical_requests_per_minute=canonical_owner_capacity,
         parity_requests_per_minute=parity_capacity,
         replay_requests_per_minute=replay_capacity,

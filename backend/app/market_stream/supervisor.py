@@ -45,7 +45,12 @@ from app.market_stream.recovery_exercise import (
     recovery_exercise_authority_matches,
 )
 from app.market_stream.requirements import StreamRequirementLoader
-from app.market_stream.rest_budget import StreamRestRequestBudget
+from app.market_stream.rest_budget import (
+    STREAM_HISTORY_REPAIR_REQUESTS_PER_MINUTE,
+    STREAM_PARITY_DIAGNOSTIC_REQUESTS_PER_MINUTE,
+    STREAM_REPLAY_REQUESTS_PER_MINUTE,
+    StreamRestRequestBudget,
+)
 from app.market_stream.subscriptions import DEFAULT_MAX_SHADOW_ROUTES, StreamSubscriptionIndex
 from app.market_stream.supervisor_runtime import StreamSupervisorRuntimeMixin
 
@@ -450,7 +455,11 @@ class CoinbaseStreamSupervisor(StreamSupervisorRuntimeMixin, ProductUniverseCoor
                 self._requirements,
             )
             required_products = {product_id for product_id, _timeframe in self._requirements}
-            canonical_capacity = self.config.canonical_close_requests_per_minute - 3
+            canonical_capacity = self.config.canonical_close_requests_per_minute - (
+                STREAM_HISTORY_REPAIR_REQUESTS_PER_MINUTE
+                + STREAM_PARITY_DIAGNOSTIC_REQUESTS_PER_MINUTE
+                + STREAM_REPLAY_REQUESTS_PER_MINUTE
+            )
             if self.config.execution_enabled and len(required_products) > canonical_capacity:
                 raise RuntimeError(
                     "stream execution canonical close capacity is below the eligible product universe"
@@ -475,29 +484,31 @@ class CoinbaseStreamSupervisor(StreamSupervisorRuntimeMixin, ProductUniverseCoor
             if self.rest_budget is not None:
                 self._rebalance_rest_budget(at=started_at)
             repair_end = int(started_at.timestamp() // 60) * 60
-            repair_fences = self.candle_pipeline.get_repair_fences(self._requirements)
-            gap_windows = self.candle_pipeline.get_repair_gap_windows(self._requirements)
-            repaired = await self.backfill.backfill_requirements(
-                self._requirements,
-                end=repair_end, gap_windows=gap_windows,
-                priority_keys=set(gap_windows),
-            )
-            await self.candle_pipeline.apply_backfill(
-                repaired.completed,
-                recorded_at=datetime.fromtimestamp(repair_end, tz=timezone.utc),
-                repair_fences=repair_fences,
-                repair_windows=repaired.coverage_windows,
-                authoritative_empty_starts=repaired.authoritative_empty_starts,
-            )
-            log_repair_result(repaired, logger=logger)
-            update_repair_backoff(
-                set(repaired.completed) | set(repaired.errors),
-                self.candle_pipeline.get_repair_requirements(now=started_at),
-                failures=self._repair_failures,
-                not_before=self._repair_not_before,
-                interval_seconds=self.config.repair_interval_seconds,
-                checked_at=started_at,
-            )
+            startup_gaps = self.candle_pipeline.get_gap_requirements()
+            if startup_gaps:
+                repair_fences = self.candle_pipeline.get_repair_fences(startup_gaps)
+                gap_windows = self.candle_pipeline.get_repair_gap_windows(startup_gaps)
+                repaired = await self.backfill.backfill_requirements(
+                    startup_gaps,
+                    end=repair_end, gap_windows=gap_windows,
+                    priority_keys=set(gap_windows),
+                )
+                await self.candle_pipeline.apply_backfill(
+                    repaired.completed,
+                    recorded_at=datetime.fromtimestamp(repair_end, tz=timezone.utc),
+                    repair_fences=repair_fences,
+                    repair_windows=repaired.coverage_windows,
+                    authoritative_empty_starts=repaired.authoritative_empty_starts,
+                )
+                log_repair_result(repaired, logger=logger)
+                update_repair_backoff(
+                    set(repaired.completed) | set(repaired.errors),
+                    self.candle_pipeline.get_repair_requirements(now=started_at),
+                    failures=self._repair_failures,
+                    not_before=self._repair_not_before,
+                    interval_seconds=self.config.repair_interval_seconds,
+                    checked_at=started_at,
+                )
         shards = shard_logical_products(
             self._product_plan,
             products,

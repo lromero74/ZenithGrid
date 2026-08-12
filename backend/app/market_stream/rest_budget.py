@@ -8,6 +8,7 @@ from collections.abc import Awaitable, Callable
 
 STREAM_REPLAY_REQUESTS_PER_MINUTE = 3
 STREAM_PARITY_DIAGNOSTIC_REQUESTS_PER_MINUTE = 1
+STREAM_HISTORY_REPAIR_REQUESTS_PER_MINUTE = 1
 
 
 class StreamRestRequestBudget:

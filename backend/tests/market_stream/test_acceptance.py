@@ -49,10 +49,10 @@ def test_cohort_evidence_thresholds_scale_with_six_hour_canary_capacity():
 
 def test_cohort_evidence_targets_respect_canonical_rest_capacity():
     """Six-hour evidence cannot demand more finalizations than the cap permits."""
-    assert required_evidence_closes(150, canonical_requests_per_minute=44) == 15_840
-    assert required_decision_comparisons(150, canonical_requests_per_minute=44) == 15_840
+    assert required_evidence_closes(150, canonical_requests_per_minute=43) == 15_480
+    assert required_decision_comparisons(150, canonical_requests_per_minute=43) == 15_480
     one_minute_series = ((f"COIN-{index}", "ONE_MINUTE") for index in range(150))
-    assert required_parity_comparisons(one_minute_series, canonical_requests_per_minute=44) == 15_840
+    assert required_parity_comparisons(one_minute_series, canonical_requests_per_minute=43) == 15_480
 
 
 @pytest.mark.parametrize("count", (0, -1, True))
