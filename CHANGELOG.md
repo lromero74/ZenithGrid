@@ -5,6 +5,11 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.39.132] - 2026-08-12
+
+### Fixed
+- **Market-stream Phase 3 evidence no longer waits for unavailable higher-timeframe history.** Acceptance and live REST parity now measure the authoritative one-minute cohort, while newly listed or sparse-history assets remain independently blocked from indicator evaluation and trading until their full strategy history is available.
+
 ## [v3.39.131] - 2026-08-12
 
 ### Fixed

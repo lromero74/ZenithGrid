@@ -497,12 +497,18 @@ class CoinbaseStreamSupervisor(StreamSupervisorRuntimeMixin, ProductUniverseCoor
         subscription_index: StreamSubscriptionIndex,
         stream_requirements: dict[tuple[str, str], int],
     ) -> dict[tuple[str, str], int]:
-        if not self.config.acceptance_routes:
-            return dict(stream_requirements)
-        requirements = subscription_index.requirements_for_routes(self.config.acceptance_routes)
-        if not set(requirements).issubset(stream_requirements):
+        requirements = (
+            subscription_index.requirements_for_routes(self.config.acceptance_routes)
+            if self.config.acceptance_routes
+            else stream_requirements
+        )
+        if self.config.acceptance_routes and not set(requirements).issubset(stream_requirements):
             raise RuntimeError("stream acceptance route requirements are not subscribed")
-        return requirements
+        return {
+            key: lookback
+            for key, lookback in requirements.items()
+            if key[1] == "ONE_MINUTE"
+        }
 
     async def stop(self) -> None:
         if self._task is not None:
