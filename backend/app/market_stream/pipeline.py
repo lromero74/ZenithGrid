@@ -902,9 +902,19 @@ class StreamCandlePipeline:
                 restart_products = {
                     product_id for product_id, _bucket_start in self._restart_quarantined_buckets
                 }
-                self._restart_quarantined_buckets.update(
-                    bucket for bucket in buckets if bucket[0] in restart_products
-                )
+                planned_restart_buckets = {
+                    (product_id, restart_bucket_start)
+                    for product_id in products
+                    if product_id in restart_products
+                    for restart_bucket_start in range(
+                        int(self._restart_observed_at[product_id] // ONE_MINUTE_SECONDS)
+                        * ONE_MINUTE_SECONDS,
+                        bucket_start + ONE_MINUTE_SECONDS,
+                        ONE_MINUTE_SECONDS,
+                    )
+                }
+                self._quarantined_buckets.update(planned_restart_buckets)
+                self._restart_quarantined_buckets.update(planned_restart_buckets)
 
     async def quarantine_products(self, product_ids: Iterable[str], *, observed_at: datetime) -> int:
         products = tuple(product_ids)

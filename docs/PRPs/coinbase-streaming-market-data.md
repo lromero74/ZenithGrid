@@ -3964,6 +3964,14 @@ ineligible. This does not relax live-gap SLA enforcement or strategy-history rea
 `canonical-one-minute-cohort-v7` marker invalidates the v6 cohort because its restart-era repair-SLA
 breaches are fail-closed; collect a fresh clean cohort before Phase 3 recovery exercises or Phase 4 promotion.
 
+**Delayed startup subscription attribution correction (2026-08-12):** a lengthy initial backfill can delay
+the first live subscription across multiple one-minute boundaries. The pipeline previously tagged only the
+startup bucket and the eventual subscription bucket as restart recovery, leaving every intervening startup
+minute as an ordinary live gap despite no source having yet been requested. `v3.39.140` extends only that
+first planned-subscription interval from the restart observation through the subscription bucket. Reconnects
+and all later gaps remain ordinary SLA-governed gaps. Because the v7 cohort breached the repair SLA during
+this misclassification, `canonical-one-minute-cohort-v8` invalidates it and begins a fresh clean Phase 3 run.
+
 **Canonical trade-feed correction (2026-08-09):** the aligned `v3.39.89` cohort still produced real
 post-readiness OHLCV divergence with no late source arrivals or source reconnects. An isolated Advanced
 Trade `market_trades` capture reproduced the missing-trade candle values, proving the issue was upstream of
