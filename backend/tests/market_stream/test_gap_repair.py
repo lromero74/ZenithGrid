@@ -1112,6 +1112,67 @@ async def test_fully_quiet_gap_uses_prior_context_to_build_exact_missing_bucket(
 
 
 @pytest.mark.asyncio
+async def test_exact_gap_uses_restored_prior_candle_when_rest_window_is_empty():
+    fetch = AsyncMock(return_value=[])
+    service = BoundedCandleBackfill(fetch_candles=fetch, max_requests_per_run=1)
+    key = ("QUIET-USD", "ONE_MINUTE")
+    restored_prior = ClosedCandle(
+        product_id="QUIET-USD",
+        timeframe="ONE_MINUTE",
+        start=60,
+        open=Decimal("100"),
+        high=Decimal("101"),
+        low=Decimal("99"),
+        close=Decimal("100.5"),
+        volume=Decimal("2.5"),
+        trade_count=0,
+    )
+
+    result = await service.backfill_requirements(
+        {key: 700},
+        end=600,
+        gap_windows={key: (120, 180)},
+        prior_candles={key: restored_prior},
+    )
+
+    candles = result.completed[key]
+    assert [candle.start for candle in candles] == [120]
+    assert candles[0].close == Decimal("100.5")
+    assert candles[0]._synthetic is True
+    assert result.errors == {}
+    assert result.authoritative_empty_starts == {key: frozenset({120})}
+    fetch.assert_awaited_once_with("QUIET-USD", 0, 180, "ONE_MINUTE")
+
+
+@pytest.mark.asyncio
+async def test_exact_gap_rejects_synthetic_local_prior_candle():
+    service = BoundedCandleBackfill(fetch_candles=AsyncMock(return_value=[]), max_requests_per_run=1)
+    key = ("QUIET-USD", "ONE_MINUTE")
+    synthetic_prior = ClosedCandle(
+        product_id="QUIET-USD",
+        timeframe="ONE_MINUTE",
+        start=60,
+        open=Decimal("100"),
+        high=Decimal("101"),
+        low=Decimal("99"),
+        close=Decimal("100.5"),
+        volume=Decimal("0"),
+        trade_count=0,
+        _synthetic=True,
+    )
+
+    result = await service.backfill_requirements(
+        {key: 700},
+        end=600,
+        gap_windows={key: (120, 180)},
+        prior_candles={key: synthetic_prior},
+    )
+
+    assert result.completed == {}
+    assert "local prior candle" in result.errors[key]
+
+
+@pytest.mark.asyncio
 async def test_fully_quiet_native_target_cannot_prove_content_change_gap():
     fetch = AsyncMock(return_value=[_rest_candle(0)])
     service = BoundedCandleBackfill(fetch_candles=fetch, max_requests_per_run=1)

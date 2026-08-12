@@ -201,6 +201,7 @@ class BoundedCandleBackfill:
         end: int,
         gap_anchors: dict[tuple[str, str], int] | None = None,
         gap_windows: dict[tuple[str, str], tuple[int, int]] | None = None,
+        prior_candles: Mapping[tuple[str, str], ClosedCandle] | None = None,
         priority_keys: set[tuple[str, str]] | None = None,
         secondary_priority_keys: set[tuple[str, str]] | None = None,
         request_limit: int | None = None,
@@ -214,6 +215,7 @@ class BoundedCandleBackfill:
             raise ValueError("temporary request limit must be between 1 and the per-run backfill budget")
         gap_anchors = gap_anchors or {}
         gap_windows = gap_windows or {}
+        prior_candles = prior_candles or {}
         plans = tuple(
             self._plan_source(
                 product_id,
@@ -238,7 +240,11 @@ class BoundedCandleBackfill:
         async def fetch_one(plan: _BackfillPlan):
             key = (plan.product_id, plan.timeframe)
             try:
-                candles = await self._fetch_source_history(plan, page_cache=page_cache)
+                candles = await self._fetch_source_history(
+                    plan,
+                    page_cache=page_cache,
+                    prior_candle=prior_candles.get(key),
+                )
                 if not candles:
                     return (
                         key, (), frozenset(),
@@ -492,6 +498,7 @@ class BoundedCandleBackfill:
         plan: _BackfillPlan,
         *,
         page_cache: dict[tuple[str, int, int, str], asyncio.Task[list[dict[str, Any]]]] | None = None,
+        prior_candle: ClosedCandle | None = None,
     ) -> tuple[ClosedCandle, ...]:
         page_cache = page_cache if page_cache is not None else {}
         cached_seed = self._coarse_seed_cache.get(plan.seed_request_window) if plan.seed_request_window else None
@@ -538,6 +545,15 @@ class BoundedCandleBackfill:
         if len(starts) != len(set(starts)) or any(start % interval for start in starts):
             raise BackfillError(f"REST candle response for {plan.product_id} has duplicate or misaligned starts")
         prior = next((candle for candle in reversed(source) if candle.start < plan.source_start), None)
+        if prior is None and prior_candle is not None:
+            if (
+                prior_candle.product_id != plan.product_id
+                or prior_candle.timeframe != plan.source_timeframe
+                or prior_candle.start + interval != plan.source_start
+                or prior_candle._synthetic
+            ):
+                raise BackfillError("local prior candle does not immediately precede the repair window")
+            prior = prior_candle
         if prior is None and plan.seed_request_window is not None:
             prior = cached_seed
             if prior is None:

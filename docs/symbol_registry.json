@@ -2216,6 +2216,7 @@
         "get_repair_gap_anchors",
         "get_repair_gap_windows",
         "get_repair_requirements",
+        "get_restart_repair_prior_candles",
         "get_warming_requirements",
         "mark_products_gap",
         "process_trades",
