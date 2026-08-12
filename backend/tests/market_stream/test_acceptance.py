@@ -1375,13 +1375,20 @@ async def test_snapshot_restore_rejects_malformed_pending_bucket_state():
 
 
 @pytest.mark.asyncio
-async def test_v7_snapshot_starts_clean_without_granting_restart_recovery():
+async def test_contaminated_current_schema_snapshot_starts_clean_without_granting_restart_recovery():
     key = ("BTC-USD", "ONE_MINUTE")
     original = StreamAcceptanceTracker(continuity_gap_seconds=60)
     original.configure_series({key: 1}, started_at=BASE_TIME)
     original.observe(degraded_series=set(), now=BASE_TIME + timedelta(seconds=10))
     payload = original.snapshot(now=BASE_TIME + timedelta(seconds=10))
-    payload["version"] = 7
+    payload.update({
+        "version": ACCEPTANCE_SCHEMA_VERSION - 1,
+        "expected_closes": 1_682,
+        "emitted_closes": 1_560,
+        "missing_closes": 122,
+        "canonical_finalized_closes": 265,
+        "restart_recovery_count": 1,
+    })
     redis = AsyncMock()
     redis.get.return_value = json.dumps(payload)
     restored = StreamAcceptanceTracker(continuity_gap_seconds=60)
@@ -1397,6 +1404,9 @@ async def test_v7_snapshot_starts_clean_without_granting_restart_recovery():
     assert snapshot["version"] == ACCEPTANCE_SCHEMA_VERSION
     assert snapshot["window_started_at"] == "2026-07-12T12:00:15+00:00"
     assert snapshot["window_reset_reason"] == "snapshot_incompatible"
+    assert snapshot["expected_closes"] == 0
+    assert snapshot["emitted_closes"] == 0
+    assert snapshot["missing_closes"] == 0
     assert snapshot["canonical_finalized_closes"] == 0
     assert snapshot["restart_recovery_count"] == 0
     assert snapshot["restart_recovery_pending"] is False

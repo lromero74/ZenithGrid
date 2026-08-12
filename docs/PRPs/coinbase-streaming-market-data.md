@@ -1463,6 +1463,11 @@ observational diagnostics; unavailable strategy history must not delay canonical
 Resource-budget approval remains an
 explicit manual input and cannot be inferred from a stale or partial snapshot.
 
+The restart-accounting correction starts a new acceptance schema generation. A snapshot recorded before
+the correction is deliberately rejected on restore so pre-fix startup-miss counters cannot contaminate the
+new canonical evidence window; the resulting cohort remains fail-closed until it earns its own recovery,
+availability, parity, duration, volume, reconnect, and resource evidence.
+
 Initial Fedora shadow-acceptance ceilings are intentionally conservative for the
 current production host. Review a representative busy 15-minute interval and the complete
 evidence-collection window before passing `--resource-budget-reviewed`:
