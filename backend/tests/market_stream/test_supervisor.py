@@ -337,6 +337,27 @@ def test_rest_budget_rebalances_for_warming_repairs_and_ready_parity():
     budget.set_owner_limits.assert_called_with(repair=0, canonical=16, parity=1, replay=3)
 
 
+def test_rest_budget_keeps_canonical_capacity_for_restart_only_repair():
+    budget = MagicMock(spec=StreamRestRequestBudget)
+    budget.max_requests_per_minute = 20
+    restart_gap = ("BTC-USD", "ONE_MINUTE")
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True),
+        redis=AsyncMock(),
+        candle_pipeline=MagicMock(),
+        rest_budget=budget,
+    )
+    supervisor.candle_pipeline.get_warming_requirements.return_value = {}
+    supervisor.candle_pipeline.get_repair_requirements.return_value = {restart_gap: 2}
+    supervisor.candle_pipeline.get_gap_requirements.side_effect = lambda *, restart_only=False: (
+        {restart_gap: 2} if restart_only else {restart_gap: 2}
+    )
+
+    supervisor._rebalance_rest_budget()
+
+    budget.set_owner_limits.assert_called_once_with(repair=1, canonical=15, parity=1, replay=3)
+
+
 def test_supervisor_configures_repair_and_parity_with_pinned_product_transports():
     repair = BoundedCandleBackfill(fetch_candles=AsyncMock(), max_requests_per_run=1)
     parity_backfill = BoundedCandleBackfill(
@@ -403,7 +424,9 @@ def test_ensure_product_plan_recovers_known_alias_from_generation_pinned_transpo
 def test_rest_budget_prioritizes_explicit_gap_repair_without_raising_cap():
     pipeline = MagicMock()
     pipeline.get_warming_requirements.return_value = {}
-    pipeline.get_gap_requirements.return_value = {("BTC-USD", "ONE_MINUTE"): 100}
+    pipeline.get_gap_requirements.side_effect = lambda *, restart_only=False: (
+        {} if restart_only else {("BTC-USD", "ONE_MINUTE"): 100}
+    )
     pipeline.get_repair_requirements.return_value = {("BTC-USD", "ONE_MINUTE"): 100}
     budget = MagicMock(spec=StreamRestRequestBudget)
     budget.max_requests_per_minute = 15
@@ -419,7 +442,7 @@ def test_rest_budget_prioritizes_explicit_gap_repair_without_raising_cap():
     budget.set_owner_limits.assert_called_once_with(repair=12, canonical=0, parity=0, replay=3)
 
 
-def test_rest_budget_ignores_repairs_while_their_backoff_is_active():
+def test_rest_budget_keeps_restart_repairs_in_the_background_after_backoff():
     now = datetime(2026, 7, 17, 12, 0, tzinfo=timezone.utc)
     requirement = ("BTC-USD", "ONE_HOUR")
     pipeline = MagicMock()
@@ -443,7 +466,7 @@ def test_rest_budget_ignores_repairs_while_their_backoff_is_active():
     budget.set_owner_limits.assert_called_once_with(repair=0, canonical=11, parity=1, replay=3)
 
     supervisor._rebalance_rest_budget(at=now + timedelta(seconds=31))
-    budget.set_owner_limits.assert_called_with(repair=12, canonical=0, parity=0, replay=3)
+    budget.set_owner_limits.assert_called_with(repair=1, canonical=10, parity=1, replay=3)
 
 
 def test_rest_budget_live_gap_bypasses_inherited_history_backoff():

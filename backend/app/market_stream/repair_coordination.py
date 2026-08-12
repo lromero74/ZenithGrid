@@ -153,19 +153,24 @@ def rebalance_rest_budget(
     checked_at = at or datetime.now(timezone.utc)
     warming = bool(candle_pipeline.get_warming_requirements())
     gaps = set(candle_pipeline.get_gap_requirements())
-    live_gaps = gaps - set(candle_pipeline.get_gap_requirements(restart_only=True))
+    restart_gaps = set(candle_pipeline.get_gap_requirements(restart_only=True))
+    live_gaps = gaps - restart_gaps
     pending = candle_pipeline.get_repair_requirements(now=checked_at)
-    repair_pending = any(
-        key in gaps and (key in live_gaps or repair_not_before.get(key, 0) <= checked_at.timestamp())
+    live_repair_pending = any(key in live_gaps for key in pending)
+    background_repair_pending = any(
+        (
+            key in restart_gaps
+            or (warming and key not in gaps)
+        )
+        and repair_not_before.get(key, 0) <= checked_at.timestamp()
         for key in pending
     )
-    history_pending = warming and any(key not in gaps for key in pending)
     maximum = rest_budget.max_requests_per_minute
     replay = min(STREAM_REPLAY_REQUESTS_PER_MINUTE, maximum - 1)
     available = maximum - replay
-    if gaps and repair_pending:
+    if live_repair_pending:
         rest_budget.set_owner_limits(repair=available, canonical=0, parity=0, replay=replay)
-    elif history_pending:
+    elif background_repair_pending:
         repair = min(STREAM_HISTORY_REPAIR_REQUESTS_PER_MINUTE, available - 1)
         remaining = available - repair
         parity = min(STREAM_PARITY_DIAGNOSTIC_REQUESTS_PER_MINUTE, max(0, remaining - 1))
