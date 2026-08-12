@@ -602,6 +602,39 @@ async def test_delayed_initial_subscription_attributes_all_startup_buckets_to_re
 
 
 @pytest.mark.asyncio
+async def test_delayed_initial_subscription_keeps_restart_identity_after_close_sweep():
+    checkpoints = AsyncMock()
+    checkpoints.load_checkpoint.return_value = None
+    pipeline = StreamCandlePipeline(redis=AsyncMock(), checkpoint_store=checkpoints)
+    pipeline.configure_requirements({("BTC-USD", "ONE_MINUTE"): 1})
+    await pipeline.restore(("BTC-USD",), started_at=BASE_TIME + timedelta(seconds=50))
+
+    await pipeline.process_trades(
+        (), received_at=BASE_TIME + timedelta(seconds=122), product_ids=("BTC-USD",),
+    )
+    await pipeline.begin_observation(
+        ("BTC-USD",),
+        observed_at=BASE_TIME + timedelta(seconds=185),
+        planned_restart=True,
+    )
+    await pipeline.process_trades(
+        (), received_at=BASE_TIME + timedelta(seconds=242), product_ids=("BTC-USD",),
+    )
+
+    key = ("BTC-USD", "ONE_MINUTE")
+    assert await pipeline.get_acceptance_state() == ({
+        key
+    }, set(), ({
+        key: frozenset({
+            int(BASE_TIME.timestamp()),
+            int(BASE_TIME.timestamp()) + 60,
+            int(BASE_TIME.timestamp()) + 120,
+            int(BASE_TIME.timestamp()) + 180,
+        }),
+    }, False))
+
+
+@pytest.mark.asyncio
 async def test_partially_repaired_planned_subscription_gaps_remain_exact_restart_state():
     checkpoints = AsyncMock()
     checkpoints.load_checkpoint.return_value = None
