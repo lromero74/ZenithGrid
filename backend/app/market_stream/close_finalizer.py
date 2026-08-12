@@ -8,7 +8,7 @@ from app.market_stream.models import ClosedCandle
 from app.utils.candle_utils import TIMEFRAME_MAP
 
 
-CANONICAL_CLOSE_PUBLICATION_GRACE_SECONDS = 30
+CANONICAL_CLOSE_PUBLICATION_GRACE_SECONDS = 120
 
 
 @dataclass(frozen=True)
