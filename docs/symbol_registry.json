@@ -1588,6 +1588,7 @@
         "configure_series",
         "evidence_started_at",
         "has_pending_restart_boundary",
+        "initial_restart_backlog_pending",
         "observe",
         "publish",
         "record_candles",
@@ -1597,6 +1598,7 @@
         "record_trades",
         "restore_snapshot",
         "retain_series",
+        "seal_initial_restart_backlog",
         "set_initial_restart_backlog",
         "snapshot",
         "window_started_at"

@@ -186,7 +186,7 @@ class CoinbaseStreamSupervisor(StreamSupervisorRuntimeMixin, ProductUniverseCoor
         self._source_update_events = {key: asyncio.Event() for key in self._socket_products}
         self._transport_observed_products: set[str] = set()
         self._ever_observed_products: set[str] = set()
-        self._initial_evidence_restart_backlog_captured = False
+        self._initial_evidence_restart_backlog_sealed = False
         self._previewed_acceptance_keys: set[tuple[str, str, int]] = set()
         self._reconcile_lock = asyncio.Lock()
         self._product_reconcile_lock = asyncio.Lock()
@@ -481,7 +481,7 @@ class CoinbaseStreamSupervisor(StreamSupervisorRuntimeMixin, ProductUniverseCoor
         self._startup_first_live_products = set(products)
         started_at = datetime.now(timezone.utc)
         await self.candle_pipeline.restore(products, started_at=started_at)
-        self._initial_evidence_restart_backlog_captured = not fresh_evidence_generation
+        self._initial_evidence_restart_backlog_sealed = not fresh_evidence_generation
         if self.backfill is not None and self._requirements:
             if self.rest_budget is not None:
                 self._rebalance_rest_budget(at=started_at)
@@ -576,21 +576,26 @@ class CoinbaseStreamSupervisor(StreamSupervisorRuntimeMixin, ProductUniverseCoor
         }
 
     async def capture_initial_evidence_restart_backlog(self) -> None:
-        """Seal a fresh cohort's exact startup quarantine after subscriptions initialize."""
+        """Collect and seal exact restart buckets during bounded initial socket startup."""
         if (
-            self._initial_evidence_restart_backlog_captured
+            self._initial_evidence_restart_backlog_sealed
             or self.acceptance_tracker is None
             or not self._acceptance_requirements
         ):
-            return
-        required_products = {product_id for product_id, _timeframe in self._acceptance_requirements}
-        if not required_products.issubset(self._transport_observed_products):
             return
         restart_recovery = await self.candle_pipeline.get_restart_quarantine_state_for(
             self._acceptance_requirements,
         )
         self.acceptance_tracker.set_initial_restart_backlog(restart_recovery)
-        self._initial_evidence_restart_backlog_captured = True
+        expected_sources = {
+            (shard_id, source_id)
+            for shard_id, products in self._shard_products.items()
+            if products
+            for source_id in range(self.config.market_trade_sources)
+        }
+        if expected_sources.issubset(self._active_websockets):
+            self.acceptance_tracker.seal_initial_restart_backlog()
+            self._initial_evidence_restart_backlog_sealed = True
 
     async def stop(self) -> None:
         if self._task is not None:
