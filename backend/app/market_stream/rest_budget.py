@@ -6,6 +6,10 @@ from collections import deque
 from collections.abc import Awaitable, Callable
 
 
+STREAM_REPLAY_REQUESTS_PER_MINUTE = 3
+STREAM_PARITY_DIAGNOSTIC_REQUESTS_PER_MINUTE = 1
+
+
 class StreamRestRequestBudget:
     def __init__(
         self,
@@ -16,6 +20,7 @@ class StreamRestRequestBudget:
         rate_limit_cooldown_seconds: float = 60,
         recovery_interval_seconds: float = 600,
         repair_requests_per_minute: int | None = None,
+        canonical_requests_per_minute: int = 0,
         parity_requests_per_minute: int | None = None,
         replay_requests_per_minute: int = 0,
         clock: Callable[[], float] = time.monotonic,
@@ -37,7 +42,7 @@ class StreamRestRequestBudget:
             or replay_requests_per_minute < 0
             or replay_requests_per_minute >= max_requests_per_minute
         ):
-            raise ValueError("stream replay sub-budget must leave capacity for repair and parity")
+            raise ValueError("stream replay sub-budget must leave capacity for another stream owner")
         remaining_requests_per_minute = max_requests_per_minute - replay_requests_per_minute
         repair_limit = (
             max(1, (remaining_requests_per_minute + 1) // 2)
@@ -50,9 +55,13 @@ class StreamRestRequestBudget:
             else parity_requests_per_minute
         )
         if (
-            repair_limit <= 0
-            or parity_limit <= 0
-            or repair_limit + parity_limit + replay_requests_per_minute > max_requests_per_minute
+            repair_limit < 0
+            or not isinstance(canonical_requests_per_minute, int)
+            or isinstance(canonical_requests_per_minute, bool)
+            or canonical_requests_per_minute < 0
+            or parity_limit < 0
+            or repair_limit + canonical_requests_per_minute + parity_limit + replay_requests_per_minute
+            > max_requests_per_minute
         ):
             raise ValueError("stream REST sub-budgets must be non-negative and fit the shared cap")
         self.max_requests_per_minute = max_requests_per_minute
@@ -60,15 +69,22 @@ class StreamRestRequestBudget:
         self.min_interval_seconds = min_interval_seconds
         self.rate_limit_cooldown_seconds = rate_limit_cooldown_seconds
         self.recovery_interval_seconds = recovery_interval_seconds
-        self.owner_limits = {"repair": repair_limit, "parity": parity_limit, "replay": replay_requests_per_minute}
+        self.owner_limits = {
+            "repair": repair_limit,
+            "canonical": canonical_requests_per_minute,
+            "parity": parity_limit,
+            "replay": replay_requests_per_minute,
+        }
         self.clock = clock
         self.sleep = sleep
         self._lock = asyncio.Lock()
         self._last_request_at: float | None = None
         self._total_requests = 0
-        self._requests_by_owner = {"repair": 0, "parity": 0, "replay": 0}
+        self._requests_by_owner = {"repair": 0, "canonical": 0, "parity": 0, "replay": 0}
         self._request_times: deque[float] = deque()
-        self._request_times_by_owner = {"repair": deque(), "parity": deque(), "replay": deque()}
+        self._request_times_by_owner = {
+            "repair": deque(), "canonical": deque(), "parity": deque(), "replay": deque(),
+        }
         self._rate_limit_events = 0
         self._last_rate_limit_at: float | None = None
         self._throttled_limit = max_requests_per_minute
@@ -87,20 +103,20 @@ class StreamRestRequestBudget:
         recovered = int(max(0.0, now - self._last_rate_limit_at) // self.recovery_interval_seconds)
         return min(self.max_requests_per_minute, self._throttled_limit + recovered)
 
-    def set_owner_limits(self, *, repair: int, parity: int, replay: int = 0) -> None:
+    def set_owner_limits(self, *, repair: int, canonical: int = 0, parity: int, replay: int = 0) -> None:
         """Reallocate the fixed global cap without permitting extra requests."""
-        limits = (repair, parity, replay)
+        limits = (repair, canonical, parity, replay)
         if (
             any(not isinstance(value, int) or isinstance(value, bool) or value < 0 for value in limits)
             or sum(limits) <= 0
             or sum(limits) > self.max_requests_per_minute
         ):
             raise ValueError("stream REST owner limits must be non-negative and fit the shared cap")
-        self.owner_limits = {"repair": repair, "parity": parity, "replay": replay}
+        self.owner_limits = {"repair": repair, "canonical": canonical, "parity": parity, "replay": replay}
 
     async def reserve_request(self, owner: str) -> None:
         if owner not in self._requests_by_owner:
-            raise ValueError("stream REST request owner must be repair, parity, or replay")
+            raise ValueError("stream REST request owner must be repair, canonical, parity, or replay")
         while True:
             async with self._lock:
                 now = self.clock()
