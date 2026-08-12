@@ -115,6 +115,11 @@ class StreamAcceptanceTracker:
         """Whether a fresh cohort is still collecting bounded startup restart state."""
         return self._capture_initial_evidence_restart_gaps
 
+    @property
+    def restart_recovery_pending(self) -> bool:
+        """Whether a managed process restart is still awaiting bounded repair proof."""
+        return self._restart_recovery_pending
+
     def configure_series(
         self,
         requirements: dict[tuple[str, str], int],

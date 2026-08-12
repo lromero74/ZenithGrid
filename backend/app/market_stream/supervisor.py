@@ -131,7 +131,16 @@ class CoinbaseStreamSupervisor(StreamSupervisorRuntimeMixin, ProductUniverseCoor
         self._repair_not_before: dict[tuple[str, str], float] = {}
         self.repair_telemetry = LiveRepairTelemetry(logger=logger)
         self._rebalance_rest_budget = lambda *, at=None: rebalance_rest_budget(
-            self.rest_budget, self.candle_pipeline, self._repair_not_before, at=at)
+            self.rest_budget,
+            self.candle_pipeline,
+            self._repair_not_before,
+            at=at,
+            restart_recovery_pending=(
+                self.acceptance_tracker.restart_recovery_pending
+                if self.acceptance_tracker is not None
+                else False
+            ),
+        )
         self._parity_ticks = 0
         self._acceptance_ticks = 0
         self.shadow_evaluation_telemetry_failures = 0
