@@ -87,6 +87,8 @@ class StreamAcceptanceTracker:
         self._restart_gap_capture_pending = False
         self._restart_boundary_buckets: set[tuple[str, int]] = set()
         self._restart_capture_next_bucket = False
+        self._capture_initial_evidence_restart_gaps = False
+        self._initial_evidence_restart_bucket_ids: set[tuple[str, str, int]] = set()
         self._reconnect_quarantined_products: set[str] = set()
         self._evidence_accrued_seconds = 0.0
         self._accrual_resumed_at: datetime | None = None
@@ -141,6 +143,7 @@ class StreamAcceptanceTracker:
         self._warming_series = set()
         self._readiness_observed = False
         self._reset_window(checked_at, reason=reset_reason)
+        self._capture_initial_evidence_restart_gaps = reset_reason == "evidence_generation_changed"
         if preserve_restart_attribution:
             self._restart_recovery_gap_series = restart_gap_series
             self._restart_recovery_seen_buckets = restart_seen_buckets
@@ -240,6 +243,8 @@ class StreamAcceptanceTracker:
         self._restart_gap_capture_pending = False
         self._restart_boundary_buckets.clear()
         self._restart_capture_next_bucket = False
+        self._capture_initial_evidence_restart_gaps = False
+        self._initial_evidence_restart_bucket_ids.clear()
         self._reconnect_quarantined_products.clear()
         self._evidence_accrued_seconds = 0.0
         self._accrual_resumed_at = None
@@ -451,6 +456,9 @@ class StreamAcceptanceTracker:
             for key, buckets in restart_buckets.items()
             for start in buckets
         }
+        if self._capture_initial_evidence_restart_gaps:
+            self._initial_evidence_restart_bucket_ids = set(restart_bucket_ids)
+            self._capture_initial_evidence_restart_gaps = False
         was_warming = bool(self._warming_series)
         restart_exempt_before = set(self._restart_recovery_gap_series)
         restart_was_blocked = self._restart_recovery_pending
@@ -468,17 +476,25 @@ class StreamAcceptanceTracker:
             and not self._restart_recovery_pending
             and all((key[0], key[1], start) in self._restart_recovery_seen_buckets for start in buckets)
         }
+        initial_evidence_restart_degraded = {
+            key for key, buckets in restart_buckets.items()
+            if all(
+                (key[0], key[1], start) in self._initial_evidence_restart_bucket_ids
+                for start in buckets
+            )
+        }
         self._restart_recovery_gap_series &= restart_degraded
         self._restart_recovery_gap_series.update(
             key
             for key, buckets in restart_buckets.items()
             if any(
                 (key[0], key[1], start) not in self._restart_recovery_seen_buckets
+                and (key[0], key[1], start) not in self._initial_evidence_restart_bucket_ids
                 for start in buckets
             )
         )
         self._restart_recovery_seen_buckets.update(restart_bucket_ids)
-        degraded -= settled_restart_degraded
+        degraded -= settled_restart_degraded | initial_evidence_restart_degraded
         if self._restart_recovery_pending:
             if self._restart_gap_capture_pending and not restart_quarantine_pending:
                 self._restart_gap_capture_pending = False
@@ -742,6 +758,8 @@ class StreamAcceptanceTracker:
         self._restart_gap_capture_pending = True
         self._restart_boundary_buckets.clear()
         self._restart_capture_next_bucket = False
+        self._capture_initial_evidence_restart_gaps = False
+        self._initial_evidence_restart_bucket_ids.clear()
         return True
 
     def _reset_window(
@@ -787,6 +805,8 @@ class StreamAcceptanceTracker:
         self._restart_gap_capture_pending = False
         self._restart_boundary_buckets.clear()
         self._restart_capture_next_bucket = False
+        self._capture_initial_evidence_restart_gaps = False
+        self._initial_evidence_restart_bucket_ids.clear()
         self._reconnect_quarantined_products.clear()
         self._evidence_accrued_seconds = 0.0
         # Accrual starts with the window; the first warming/blocked observation
