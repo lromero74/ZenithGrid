@@ -5,6 +5,14 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.39.131] - 2026-08-12
+
+### Fixed
+- **Market-stream acceptance evidence now matches the configured Coinbase REST capacity.** The six-hour gate keeps its 3,000-sample minimum but no longer demands more canonical closes than the finalizer can physically request.
+- **Production candle parity now measures only authoritative one-minute closes.** Derived timeframes remain covered by deterministic rollup tests instead of inflating the live REST-evidence requirement.
+- **Partially observed reconnect minutes can no longer count as valid alternate-feed coverage.** A source must have been live before the candle bucket began, preventing partial trade volume from contaminating canonical parity evidence.
+- **New stream evidence generations discard stale acceptance and parity snapshots.** The corrected partial-minute and capacity rules always begin a clean, fail-closed production cohort.
+
 ## [v3.39.130] - 2026-08-11
 
 ### Fixed

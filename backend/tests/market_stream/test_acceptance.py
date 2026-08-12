@@ -9,6 +9,8 @@ from app.market_stream.acceptance import (
     ACCEPTANCE_REDIS_KEY,
     ACCEPTANCE_SCHEMA_VERSION,
     StreamAcceptanceTracker,
+)
+from app.market_stream.acceptance_targets import (
     required_decision_comparisons,
     required_evidence_closes,
     required_parity_comparisons,
@@ -43,6 +45,14 @@ def test_cohort_evidence_thresholds_scale_with_six_hour_canary_capacity():
     assert required_decision_comparisons(24) == 3_024
     assert required_parity_comparisons((f"COIN-{index}", "ONE_MINUTE") for index in range(20)) == 3_000
     assert required_parity_comparisons(PARITY_REQUIREMENTS) == 4_637
+
+
+def test_cohort_evidence_targets_respect_canonical_rest_capacity():
+    """Six-hour evidence cannot demand more finalizations than the cap permits."""
+    assert required_evidence_closes(150, canonical_requests_per_minute=48) == 17_280
+    assert required_decision_comparisons(150, canonical_requests_per_minute=48) == 17_280
+    one_minute_series = ((f"COIN-{index}", "ONE_MINUTE") for index in range(150))
+    assert required_parity_comparisons(one_minute_series, canonical_requests_per_minute=48) == 17_280
 
 
 @pytest.mark.parametrize("count", (0, -1, True))
@@ -1585,7 +1595,7 @@ def test_acceptance_assessment_requires_all_automated_gates_and_explicit_resourc
     assert pending_review["checks"]["resource_budget_reviewed"] is False
     assert approved["ready_for_phase_4"] is True
     assert approved["required_sample_volume"] == 3_024
-    assert approved["required_parity_comparisons"] == 4_637
+    assert approved["required_parity_comparisons"] == 3_024
     assert approved["required_decision_comparisons"] == 3_024
     assert approved["parity_match_pct"] == 100.0
     assert approved["decision_match_pct"] == 100.0

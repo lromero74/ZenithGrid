@@ -1606,10 +1606,7 @@
       "_ratio_pct",
       "_require_aware",
       "_serialize_bucket",
-      "_serialize_series",
-      "required_decision_comparisons",
-      "required_evidence_closes",
-      "required_parity_comparisons"
+      "_serialize_series"
     ]
   },
   "backend/app/market_stream/acceptance_gate.py": {
@@ -1617,11 +1614,27 @@
     "functions": [
       "_acceptance_schema_check",
       "_coinbase_throttle_evidence_clean",
+      "_decision_evidence_summary",
       "_is_fresh",
       "_parity_match_pct",
       "_same_evidence_generation",
       "_valid_parity_series_coverage",
       "assess_acceptance"
+    ]
+  },
+  "backend/app/market_stream/acceptance_gate_support.py": {
+    "classes": {},
+    "functions": [
+      "canonical_parity_snapshot"
+    ]
+  },
+  "backend/app/market_stream/acceptance_targets.py": {
+    "classes": {},
+    "functions": [
+      "_capacity_limited_target",
+      "required_decision_comparisons",
+      "required_evidence_closes",
+      "required_parity_comparisons"
     ]
   },
   "backend/app/market_stream/bot_telemetry.py": {
