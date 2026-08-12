@@ -3946,6 +3946,14 @@ strategy history. Full route-specific history remains independently required and
 evaluation and trading. The evidence marker advances to `canonical-one-minute-cohort-v6`; all evidence
 from the coupled-depth cohort is invalid for promotion.
 
+**Evidence-ready generation alignment correction (2026-08-12):** a normal startup window can begin before
+the canonical cohort is ready. Parity and decision evidence correctly begin at `evidence_started_at` after
+that readiness transition, but the Phase 3 checker still compared them to the older process-window start and
+therefore rejected valid evidence as cross-generation. `v3.39.137` compares all evidence streams to the
+authoritative evidence-ready timestamp instead. This gate-only correction does not change candle transport,
+canonical publication, or evidence contents, so the already-running v6 cohort remains valid; missing,
+malformed, or truly different evidence starts still fail closed.
+
 **Canonical trade-feed correction (2026-08-09):** the aligned `v3.39.89` cohort still produced real
 post-readiness OHLCV divergence with no late source arrivals or source reconnects. An isolated Advanced
 Trade `market_trades` capture reproduced the missing-trade candle values, proving the issue was upstream of
