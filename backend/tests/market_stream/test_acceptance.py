@@ -585,6 +585,47 @@ async def test_restart_recovery_requires_a_post_restore_live_candle():
 
 
 @pytest.mark.asyncio
+async def test_restart_recovery_boundary_can_settle_from_its_canonical_close():
+    key = ("BTC-USD", "ONE_MINUTE")
+    original = StreamAcceptanceTracker(continuity_gap_seconds=60)
+    original.configure_series({key: 1}, started_at=BASE_TIME)
+    original.record_trades((_trade("BTC-USD", BASE_START),))
+    original.observe(degraded_series=set(), now=BASE_TIME + timedelta(seconds=10))
+    redis = AsyncMock()
+    redis.get.return_value = json.dumps(original.snapshot(now=BASE_TIME + timedelta(seconds=10)))
+    restored = StreamAcceptanceTracker(continuity_gap_seconds=60)
+    await restored.restore_snapshot(redis, {key: 1}, now=BASE_TIME + timedelta(seconds=15))
+
+    restored.observe(degraded_series=set(), now=BASE_TIME + timedelta(seconds=16))
+    later_start = BASE_START + 60
+    restored.record_trades((_trade("BTC-USD", later_start),))
+    restored.record_canonical_closes(
+        (_candle("BTC-USD", later_start),),
+        published_at=BASE_TIME + timedelta(seconds=121),
+    )
+
+    recovered = restored.snapshot(now=BASE_TIME + timedelta(seconds=121))
+
+    assert recovered["canonical_finalized_closes"] == 1
+    assert recovered["restart_recovery_count"] == 1
+    assert recovered["restart_recovery_pending"] is False
+
+
+def test_canonical_boundary_settlement_without_evidence_does_not_accrue_samples():
+    tracker = StreamAcceptanceTracker()
+    tracker.configure_series({("BTC-USD", "ONE_MINUTE"): 1}, started_at=BASE_TIME)
+
+    tracker.record_canonical_closes(
+        (_candle("BTC-USD", BASE_START),),
+        published_at=BASE_TIME + timedelta(seconds=61),
+        accrue_evidence=False,
+    )
+
+    snapshot = tracker.snapshot(now=BASE_TIME + timedelta(seconds=61))
+    assert snapshot["canonical_finalized_closes"] == 0
+
+
+@pytest.mark.asyncio
 async def test_restored_gap_cohort_blocks_boundary_probe_without_live_repair_sla_breach():
     key = ("BTC-USD", "ONE_MINUTE")
     original = StreamAcceptanceTracker(continuity_gap_seconds=600)
