@@ -282,7 +282,7 @@ def test_product_sample_coverage_requires_breadth_not_only_aggregate_volume():
     assert snapshot["gates"]["product_sample_coverage_95"] is False
 
 
-def test_cold_history_blocks_acceptance_clock_without_creating_repair_sla_breach():
+def test_cold_history_is_diagnostic_and_does_not_pause_acceptance_clock():
     key = ("BTC-USD", "ONE_MINUTE")
     tracker = StreamAcceptanceTracker(repair_sla_seconds=300, continuity_gap_seconds=600)
     tracker.configure_series({key: 20}, started_at=BASE_TIME)
@@ -297,12 +297,12 @@ def test_cold_history_blocks_acceptance_clock_without_creating_repair_sla_breach
     assert cold["warming_series_count"] == 1
     assert cold["repair_sla_breach_count"] == 0
     assert cold["gates"]["history_ready_100"] is False
-    # Cold history pauses the evidence clock instead of resetting the window;
-    # the unproven span before the first observation is discarded outright.
-    assert cold["evidence_accrued_seconds"] == 0.0
-    assert cold["evidence_accruing"] is False
+    # Strategy-history warmup is guarded independently before evaluation. It
+    # must not delay the canonical transport-evidence cohort.
+    assert cold["evidence_accrued_seconds"] == 600.0
+    assert cold["evidence_accruing"] is True
     assert ready["window_age_seconds"] == 720.0
-    assert ready["evidence_accrued_seconds"] == 60.0  # only the post-ready span
+    assert ready["evidence_accrued_seconds"] == 720.0
     assert ready["evidence_accruing"] is True
     assert ready["warming_series_count"] == 0
     assert ready["gates"]["history_ready_100"] is True
@@ -331,10 +331,10 @@ def test_initial_warmup_gap_does_not_latch_repair_sla_before_evidence_starts():
     )
     ready = tracker.snapshot(now=BASE_TIME + timedelta(seconds=303))
 
-    assert warming["evidence_started_at"] is None
+    assert warming["evidence_started_at"] == (BASE_TIME + timedelta(seconds=1)).isoformat()
     assert warming["repair_sla_breach_count"] == 0
     assert warming["breached_series_count"] == 0
-    assert ready["evidence_started_at"] == (BASE_TIME + timedelta(seconds=303)).isoformat()
+    assert ready["evidence_started_at"] == (BASE_TIME + timedelta(seconds=1)).isoformat()
     assert ready["repair_sla_breach_count"] == 0
     assert ready["gates"]["no_gap_over_repair_sla"] is True
 
@@ -354,7 +354,7 @@ def test_post_ready_gap_still_latches_repair_sla_after_initial_warmup():
     )
     breached = tracker.snapshot(now=ready_at + timedelta(seconds=302))
 
-    assert breached["evidence_started_at"] == ready_at.isoformat()
+    assert breached["evidence_started_at"] == BASE_TIME.isoformat()
     assert breached["repair_sla_breach_count"] == 1
     assert breached["breached_series"] == ["BTC-USD|ONE_MINUTE"]
     assert breached["gates"]["no_gap_over_repair_sla"] is False
@@ -442,21 +442,21 @@ def test_reconnect_recovery_evidence_is_counted():
     assert tracker.snapshot(now=BASE_TIME)["reconnect_recovery_count"] == 1
 
 
-def test_evidence_start_is_recorded_once_after_initial_warming_completes():
+def test_evidence_start_is_recorded_once_despite_initial_history_warming():
     key = ("BTC-USD", "ONE_MINUTE")
     tracker = StreamAcceptanceTracker()
     tracker.configure_series({key: 1}, started_at=BASE_TIME)
 
     tracker.observe(degraded_series=set(), warming_series={key}, now=BASE_TIME)
 
-    assert tracker.evidence_started_at is None
+    assert tracker.evidence_started_at == BASE_TIME
 
     ready_at = BASE_TIME + timedelta(seconds=30)
     tracker.observe(degraded_series=set(), warming_series=set(), now=ready_at)
     tracker.observe(degraded_series=set(), warming_series={key}, now=ready_at + timedelta(seconds=10))
     tracker.observe(degraded_series=set(), warming_series=set(), now=ready_at + timedelta(seconds=20))
 
-    assert tracker.evidence_started_at == ready_at
+    assert tracker.evidence_started_at == BASE_TIME
 
 
 def test_reconnect_quarantine_excludes_incomplete_and_replayed_trade_buckets_from_evidence():

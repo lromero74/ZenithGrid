@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+## [v3.39.172] - 2026-08-12
+
+### Fixed
+- **Phase 3 canonical stream evidence no longer pauses for unavailable strategy history.** Strategy warmup and delisted-history diagnostics remain visible, while only restart-recovery proof can pause the transport cohort that determines Phase 4 readiness.
+
 ## [v3.39.171] - 2026-08-12
 
 ### Fixed
