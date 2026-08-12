@@ -10,7 +10,11 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from app.monitor.batch_analyzer import process_bot_batch, _determine_pairs_to_analyze
+from app.monitor.batch_analyzer import (
+    _calculate_batch_budget,
+    _determine_pairs_to_analyze,
+    process_bot_batch,
+)
 
 
 # ---------------------------------------------------------------------------
@@ -71,6 +75,11 @@ def _make_monitor():
     monitor.exchange.calculate_market_budget = AsyncMock(return_value=0.5)
     monitor.exchange.get_btc_balance = AsyncMock(return_value=0.3)
     monitor.exchange.get_usd_balance = AsyncMock(return_value=5000.0)
+    monitor.exchange.get_balance = AsyncMock(
+        side_effect=lambda currency: {
+            "available": "0.3" if currency == "BTC" else "5000.0"
+        }
+    )
     monitor.exchange.get_product_stats = AsyncMock(return_value={"volume_24h": 200.0})
 
     candles = [
@@ -128,6 +137,23 @@ class TestBatchAnalyzerHappyPath:
         assert "SOL-BTC" in result
         strategy.analyze_multiple_pairs_batch.assert_called_once()
         assert monitor.execute_trading_logic.call_count == 2
+
+    @pytest.mark.asyncio
+    async def test_usdc_budget_gate_uses_usdc_not_usd_balance(self, db_session):
+        """A BTC-USDC bot must not be blocked by an unrelated USD balance."""
+        monitor = _make_monitor()
+        monitor.exchange.calculate_market_budget = AsyncMock(return_value=48.75)
+        monitor.exchange.get_usd_balance = AsyncMock(return_value=0.10)
+        monitor.exchange.get_balance = AsyncMock(return_value={"available": "44.42"})
+        bot = _make_bot(strategy_config={"max_concurrent_deals": 46})
+        bot.get_quote_currency.return_value = "USDC"
+        bot.get_reserved_balance.return_value = 18.28
+        strategy = _make_strategy()
+
+        budget = await _calculate_batch_budget(monitor, db_session, bot, [], strategy)
+
+        monitor.exchange.get_balance.assert_awaited_once_with("USDC")
+        assert budget["has_budget_for_new"] is True
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("foreign_owner", ["same-user-second-account", "different-user"])
@@ -357,6 +383,7 @@ class TestBatchAnalyzerCapacity:
         monitor = _make_monitor()
         # Make balance very low so has_actual_balance = False
         monitor.exchange.get_btc_balance = AsyncMock(return_value=0.0000001)
+        monitor.exchange.get_balance = AsyncMock(return_value={"available": "0.0000001"})
         # First call (bypass_cache=True) returns low value, second call for per_position_budget
         monitor.exchange.calculate_market_budget = AsyncMock(return_value=0.0000001)
 
