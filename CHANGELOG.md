@@ -11,6 +11,8 @@
 - **The corrected restart accounting begins a fresh Phase 3 evidence generation.** Existing snapshots that could retain pre-fix startup misses are rejected automatically instead of being carried into the corrected cohort.
 - **Coinbase startup snapshots no longer create acceptance-close obligations.** Only live trades can enter the Phase 3 availability cohort, matching the candle pipeline and preventing replayed snapshot data from appearing as missing candles.
 - **The snapshot-filter correction begins a fresh Phase 3 evidence generation.** Previously persisted counters cannot carry snapshot-only misses into the corrected cohort.
+- **Partial first-live minutes quarantined by the candle pipeline no longer create acceptance-close obligations.** Phase 3 now counts only trades admitted to raw candle construction, preventing intentionally discarded startup buckets from appearing as missing candles.
+- **The startup-quarantine handoff correction begins a fresh Phase 3 evidence generation.** The corrected live-only cohort does not reuse counters created before the pipeline and acceptance paths were aligned.
 
 All notable changes to BTC-Bot will be documented in this file.
 

@@ -275,7 +275,7 @@ class CoinbaseStreamSupervisor(StreamSupervisorRuntimeMixin, ProductUniverseCoor
         *,
         source_key: tuple[int, int],
         observed_at: datetime,
-    ) -> None:
+    ) -> set[tuple[str, int]]:
         """Exclude a startup source's first partial live minute from raw candle evidence."""
         if observed_at.tzinfo is None or observed_at.utcoffset() is None:
             raise ValueError("startup live observation time must be timezone-aware")
@@ -295,12 +295,13 @@ class CoinbaseStreamSupervisor(StreamSupervisorRuntimeMixin, ProductUniverseCoor
             )
         }
         if not buckets:
-            return
+            return set()
         self._startup_first_live_products.difference_update(product_id for product_id, _bucket_start in buckets)
         await self.candle_pipeline.quarantine_buckets(
             buckets,
             restart=True,
         )
+        return buckets
 
     def _has_confirmed_alternate_source(
         self,

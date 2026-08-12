@@ -282,7 +282,7 @@ class StreamSupervisorRuntimeMixin:
                             source_key=source_key,
                             observed_at=received_at,
                         )
-                        await self.quarantine_startup_first_live_buckets(
+                        startup_quarantined_buckets = await self.quarantine_startup_first_live_buckets(
                             message,
                             source_key=source_key,
                             observed_at=received_at,
@@ -334,7 +334,15 @@ class StreamSupervisorRuntimeMixin:
                         )
                         acceptance_active = self.requirement_loader is None or bool(self._requirements)
                         if self.acceptance_tracker is not None and acceptance_active and message.trades:
-                            self.acceptance_tracker.record_trades(message.trades)
+                            acceptance_trades = tuple(
+                                trade for trade in message.trades
+                                if (
+                                    trade.product_id,
+                                    int(trade.event_time.timestamp() // TIMEFRAME_MAP["ONE_MINUTE"])
+                                    * TIMEFRAME_MAP["ONE_MINUTE"],
+                                ) not in startup_quarantined_buckets
+                            )
+                            self.acceptance_tracker.record_trades(acceptance_trades)
                         await self.handle_published_candles(
                             published,
                             published_at=received_at,
