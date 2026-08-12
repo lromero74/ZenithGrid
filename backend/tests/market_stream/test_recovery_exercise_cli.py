@@ -105,14 +105,14 @@ async def test_execute_recovery_exercise_requires_exactly_one_trader_subscriber(
 
 
 @pytest.mark.asyncio
-async def test_execute_recovery_exercise_refuses_preflight_before_publish():
+async def test_execute_recovery_exercise_does_not_block_on_strategy_history_warmup():
     client = AsyncMock()
     not_ready = _acceptance(repaired=0, reconnected=0)
     not_ready["warming_series_count"] = 1
     not_ready["gates"]["history_ready_100"] = False
     client.mget.return_value = (json.dumps(_health(reconnects=0)), json.dumps(not_ready))
 
-    with pytest.raises(RuntimeError, match="history_not_ready"):
+    with pytest.raises(RuntimeError, match="exactly one trader subscriber"):
         await execute_recovery_exercise(
             client,
             shard_id=0,
@@ -123,4 +123,4 @@ async def test_execute_recovery_exercise_refuses_preflight_before_publish():
             sleep=AsyncMock(),
         )
 
-    client.publish.assert_not_awaited()
+    client.publish.assert_awaited_once()
