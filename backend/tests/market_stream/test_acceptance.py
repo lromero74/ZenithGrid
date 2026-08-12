@@ -1600,6 +1600,20 @@ def test_acceptance_assessment_requires_all_automated_gates_and_explicit_resourc
     assert approved["parity_match_pct"] == 100.0
     assert approved["decision_match_pct"] == 100.0
 
+    acceptance["gates"]["history_ready_100"] = False
+    unavailable_strategy_history = assess_acceptance(
+        health,
+        acceptance,
+        parity,
+        now=checked_at,
+        resource_budget_approved=True,
+    )
+
+    assert unavailable_strategy_history["checks"]["history_ready_100"] is False
+    assert unavailable_strategy_history["automated_gates_pass"] is True
+    assert unavailable_strategy_history["ready_for_phase_4"] is True
+    acceptance["gates"]["history_ready_100"] = True
+
     readiness_at = BASE_TIME + timedelta(seconds=30)
     acceptance["evidence_started_at"] = readiness_at.isoformat()
     parity["evidence_started_at"] = readiness_at.isoformat()

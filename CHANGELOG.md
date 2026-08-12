@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- **Startup parity now quarantines a delayed first live trade in its actual candle minute.** A socket message delivered after the minute rolls over can no longer seed an incomplete canonical candle.
+- **Phase 3 promotion no longer treats unavailable strategy history as a canonical-stream failure.** The checker still reports strategy-history readiness, while the canonical two-close cohort remains the advancement requirement and strategy evaluation/trading stay fail-closed.
 - **Canonical parity now excludes a source's first partial live minute after startup.** Evidence begins only after full-minute trade coverage, while an already-live alternate source can still cover the bucket.
 - **The startup-parity-contaminated cohort is discarded before Phase 3 evidence resumes.** The corrected startup boundary starts a fresh clean evidence generation.
 - **Delayed startup subscriptions now retain restart recovery identity after the first close sweep.** Initial backfill delays cannot turn earlier startup minutes into ordinary repair-SLA gaps after their temporary quarantine expires.

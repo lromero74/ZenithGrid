@@ -5464,6 +5464,47 @@ async def test_startup_first_live_trade_quarantines_its_partial_minute():
 
 
 @pytest.mark.asyncio
+async def test_startup_first_live_trade_quarantines_its_event_minute_after_delivery_delay():
+    pipeline = AsyncMock()
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True),
+        redis=AsyncMock(),
+        candle_pipeline=pipeline,
+    )
+    supervisor._startup_first_live_products.add("BTC-USD")
+    observed_at = datetime(2026, 8, 9, 14, 2, 5, tzinfo=timezone.utc)
+    event_at = datetime(2026, 8, 9, 14, 1, 45, tzinfo=timezone.utc)
+    message = parse_coinbase_message(json.dumps({
+        "channel": "market_trades",
+        "timestamp": observed_at.isoformat().replace("+00:00", "Z"),
+        "sequence_num": 1,
+        "events": [{
+            "type": "update",
+            "trades": [{
+                "trade_id": "42",
+                "product_id": "BTC-USD",
+                "price": "100",
+                "size": "1",
+                "side": "BUY",
+                "time": event_at.isoformat().replace("+00:00", "Z"),
+            }],
+        }],
+    }))
+
+    await supervisor.quarantine_startup_first_live_buckets(
+        message,
+        source_key=(0, 0),
+        observed_at=observed_at,
+    )
+
+    pipeline.quarantine_buckets.assert_awaited_once_with(
+        {("BTC-USD", int(event_at.timestamp() // 60) * 60)},
+        restart=True,
+    )
+    assert supervisor._startup_first_live_products == set()
+
+
+@pytest.mark.asyncio
 async def test_startup_first_live_trade_keeps_bucket_when_alternate_was_live_before_it():
     pipeline = AsyncMock()
     supervisor = CoinbaseStreamSupervisor(
