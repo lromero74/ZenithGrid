@@ -5,7 +5,7 @@ from typing import Any
 
 
 EVIDENCE_GENERATION_REDIS_KEY = "zenith:market-stream:evidence-generation"
-EVIDENCE_GENERATION = "canonical-one-minute-cohort-v22"
+EVIDENCE_GENERATION = "canonical-one-minute-cohort-v23"
 
 
 async def restore_evidence_cohort(

@@ -908,7 +908,7 @@ def test_supervisor_holds_watermark_for_raw_exchange_trade_id_gap_until_replay_p
 async def test_fresh_evidence_baseline_collects_until_every_initial_socket_is_active():
     acceptance = MagicMock()
     pipeline = AsyncMock()
-    pipeline.get_restart_quarantine_state_for.return_value = ({}, False)
+    pipeline.get_restart_quarantine_state_for.return_value = ({}, True)
     supervisor = CoinbaseStreamSupervisor(
         StreamMarketDataConfig(enabled=True, market_trade_sources=2),
         redis=AsyncMock(),
@@ -923,7 +923,7 @@ async def test_fresh_evidence_baseline_collects_until_every_initial_socket_is_ac
     pipeline.get_restart_quarantine_state_for.assert_awaited_once_with(
         {("BTC-USD", "ONE_MINUTE"): 1},
     )
-    acceptance.set_initial_restart_backlog.assert_called_once_with(({}, False))
+    acceptance.set_initial_restart_backlog.assert_called_once_with(({}, True))
     acceptance.seal_initial_restart_backlog.assert_not_called()
 
     supervisor._active_websockets[(0, 0)] = MagicMock()
@@ -936,6 +936,11 @@ async def test_fresh_evidence_baseline_collects_until_every_initial_socket_is_ac
     await supervisor.capture_initial_evidence_restart_backlog()
 
     assert pipeline.get_restart_quarantine_state_for.await_count == 3
+    acceptance.seal_initial_restart_backlog.assert_not_called()
+    assert supervisor._initial_evidence_restart_backlog_sealed is False
+
+    await supervisor.capture_initial_evidence_restart_backlog(({}, False))
+
     acceptance.seal_initial_restart_backlog.assert_called_once_with()
     assert supervisor._initial_evidence_restart_backlog_sealed is True
 
