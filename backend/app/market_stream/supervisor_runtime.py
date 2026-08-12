@@ -416,7 +416,12 @@ class StreamSupervisorRuntimeMixin:
                     if self.requirement_loader is None or self._requirements:
                         generation_before = self.acceptance_tracker.window_started_at
                         evidence_before = self.acceptance_tracker.evidence_started_at
-                        degraded, warming, restart_recovery = await self.candle_pipeline.get_acceptance_state()
+                        if not self._acceptance_requirements or self._acceptance_requirements == self._requirements:
+                            degraded, warming, restart_recovery = await self.candle_pipeline.get_acceptance_state()
+                        else:
+                            degraded, warming, restart_recovery = await self.candle_pipeline.get_acceptance_state_for(
+                                self._acceptance_requirements,
+                            )
                         self.acceptance_tracker.observe(
                             degraded_series=degraded,
                             warming_series=warming,

@@ -15,7 +15,11 @@ from app.coinbase_api.public_market_data import list_products
 from app.market_stream.acceptance import StreamAcceptanceTracker
 from app.market_stream.candle_builder import ONE_MINUTE_SECONDS, OneMinuteCandleBuilder
 from app.market_stream.close_capture import ShadowCloseCaptureWriter, queue_shadow_closes
-from app.market_stream.close_finalizer import CANONICAL_CLOSE_PUBLICATION_GRACE_SECONDS, CanonicalCloseFinalizer
+from app.market_stream.close_finalizer import (
+    CANONICAL_CLOSE_LOOKBACK,
+    CANONICAL_CLOSE_PUBLICATION_GRACE_SECONDS,
+    CanonicalCloseFinalizer,
+)
 from app.market_stream.coinbase_protocol import ParsedProtocolMessage
 from app.market_stream.config import StreamMarketDataConfig
 from app.market_stream.connection import (
@@ -505,8 +509,8 @@ class CoinbaseStreamSupervisor(StreamSupervisorRuntimeMixin, ProductUniverseCoor
         if self.config.acceptance_routes and not set(requirements).issubset(stream_requirements):
             raise RuntimeError("stream acceptance route requirements are not subscribed")
         return {
-            key: lookback
-            for key, lookback in requirements.items()
+            key: CANONICAL_CLOSE_LOOKBACK
+            for key in requirements
             if key[1] == "ONE_MINUTE"
         }
 
