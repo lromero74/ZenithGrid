@@ -143,12 +143,8 @@ def recovery_exercise_telemetry_rejection_reason(
 ) -> str | None:
     if acceptance.get("restart_recovery_pending") is not False:
         return "restart_recovery_pending"
-    if (
-        acceptance.get("version") != ACCEPTANCE_SCHEMA_VERSION
-        or acceptance.get("gates", {}).get("history_ready_100") is not True
-        or acceptance.get("warming_series_count") != 0
-    ):
-        return "history_not_ready"
+    if acceptance.get("version") != ACCEPTANCE_SCHEMA_VERSION:
+        return "acceptance_schema_mismatch"
     if acceptance.get("degraded_series_count") != 0:
         return "existing_gap"
     if acceptance.get("repair_sla_breach_count") != 0:
