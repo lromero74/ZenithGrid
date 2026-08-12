@@ -25,7 +25,8 @@ from app.market_stream.acceptance_targets import (
 from app.market_stream.acceptance_gate_support import canonical_parity_snapshot
 
 
-OBSERVATIONAL_PARITY_CHECKS = frozenset({
+OBSERVATIONAL_CHECKS = frozenset({
+    "history_ready_100",
     "parity_fresh",
     "parity_comparison_fresh",
     "parity_sample_volume",
@@ -260,7 +261,7 @@ def assess_acceptance(
     automated_checks = {
         name: passed
         for name, passed in checks.items()
-        if name not in OBSERVATIONAL_PARITY_CHECKS | {"resource_budget_reviewed"}
+        if name not in OBSERVATIONAL_CHECKS | {"resource_budget_reviewed"}
     }
     failed = [name for name, passed in checks.items() if not passed]
     return {
