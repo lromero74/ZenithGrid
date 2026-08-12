@@ -588,9 +588,9 @@ class StreamAcceptanceTracker(StreamAcceptancePersistenceMixin):
         self._warming_series = warming
         first_observation = not self._readiness_observed
         self._readiness_observed = True
-        # Evidence accrues only while every series is warmed and no restart
-        # challenge blocks; blips pause the clock instead of resetting it.
-        blocked = bool(warming) or restart_blocked or self._capture_initial_evidence_restart_gaps
+        # Strategy history is diagnostic-only for the transport canary. Only
+        # restart-recovery proof can pause canonical evidence accrual.
+        blocked = restart_blocked or self._capture_initial_evidence_restart_gaps
         if blocked and self._accrual_resumed_at is not None:
             if not first_observation:
                 # The span before the very first observation is unproven

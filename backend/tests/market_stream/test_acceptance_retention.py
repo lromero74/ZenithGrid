@@ -5,8 +5,8 @@ trading (positions opening/closing, category/delist/status changes), and the
 v4 tracker reset ALL quantitative evidence on every change — 18 resets in
 three hours made the evidence window structurally uncompletable. These tests
 cover the current schema semantics: requirement changes prune/keep per-series state
-without resetting the window; warming transitions pause evidence accrual
-instead of resetting; the repair-SLA latch is scoped to cohort membership.
+without resetting the window; strategy-history warming remains diagnostic-only;
+the repair-SLA latch is scoped to cohort membership.
 Genuine discontinuities (continuity gaps, Coinbase throttling, restarts)
 still reset the window exactly as before.
 """
@@ -133,13 +133,13 @@ class TestRetainSeries:
         assert snapshot["window_started_at"] is not None
 
 
-class TestAccrualPause:
-    def test_warming_transition_pauses_instead_of_resetting(self):
+class TestAccrual:
+    def test_warming_transition_keeps_accruing_without_resetting(self):
         tracker = _tracker()
         _observe_ready(tracker, BASE + timedelta(seconds=5))
         resets_before = tracker.snapshot(now=BASE + timedelta(seconds=6))["window_reset_count"]
 
-        # ready -> warming -> ready again
+        # Strategy-history warming does not interrupt transport evidence.
         tracker.observe(
             degraded_series=set(),
             warming_series={("ETH-USD", "FIVE_MINUTE")},
@@ -149,13 +149,10 @@ class TestAccrualPause:
 
         snapshot = tracker.snapshot(now=BASE + timedelta(minutes=21))
         assert snapshot["window_reset_count"] == resets_before
-        # ~5s..10min ready, 10min..20min paused, 20min..21min ready:
-        # accrued must be well under wall age and roughly 11 minutes.
-        assert snapshot["evidence_accrued_seconds"] < 12 * 60
-        assert snapshot["evidence_accrued_seconds"] > 10 * 60
+        assert snapshot["evidence_accrued_seconds"] == 21 * 60
         assert snapshot["window_age_seconds"] > 20 * 60
 
-    def test_paused_period_does_not_count_closes_but_keeps_trade_freshness(self):
+    def test_warming_history_still_counts_canonical_closes_and_keeps_trade_freshness(self):
         tracker = _tracker()
         tracker.observe(
             degraded_series=set(),
@@ -164,14 +161,14 @@ class TestAccrualPause:
         )
         trade_at = BASE + timedelta(minutes=1, seconds=5)
         tracker.record_trades([_trade("BTC-USD", trade_at)])
-        # audit far in the future while still paused
+        # Audit far in the future while strategy history is still warming.
         tracker.observe(
             degraded_series=set(),
             warming_series={("ETH-USD", "FIVE_MINUTE")},
             now=BASE + timedelta(minutes=30),
         )
         snapshot = tracker.snapshot(now=BASE + timedelta(minutes=30))
-        assert snapshot["expected_closes"] == 0
+        assert snapshot["expected_closes"] == 1
         assert snapshot["last_trade_at"] is not None
 
     def test_evidence_window_gate_uses_accrued_seconds(self):
@@ -182,20 +179,21 @@ class TestAccrualPause:
         snapshot = tracker.snapshot(now=long_after)
         assert snapshot["gates"]["evidence_window"] is True
 
-        # A tracker that spent the whole span warming accrues nothing.
-        paused = _tracker()
-        paused.observe(
+        # A tracker that spent the whole span warming still accrues the
+        # canonical transport cohort.
+        warming = _tracker()
+        warming.observe(
             degraded_series=set(),
             warming_series={("ETH-USD", "FIVE_MINUTE")},
             now=BASE + timedelta(seconds=1),
         )
-        paused.observe(
+        warming.observe(
             degraded_series=set(),
             warming_series={("ETH-USD", "FIVE_MINUTE")},
             now=long_after,
         )
-        snapshot = paused.snapshot(now=long_after)
-        assert snapshot["gates"]["evidence_window"] is False
+        snapshot = warming.snapshot(now=long_after)
+        assert snapshot["gates"]["evidence_window"] is True
 
 
 class TestBreachLatchCohortScope:
