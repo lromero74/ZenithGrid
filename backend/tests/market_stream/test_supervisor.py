@@ -2733,9 +2733,6 @@ async def test_recovery_exercise_rejects_live_capture_backlog_newer_than_health_
 @pytest.mark.parametrize(
     ("mutate", "reason"),
     [
-        (lambda supervisor: supervisor.candle_pipeline.get_warming_requirements.return_value.update(
-            {("BTC-USD", "ONE_HOUR"): 100}
-        ), "history_not_ready"),
         (lambda supervisor: supervisor.candle_pipeline.get_gap_requirements.return_value.update(
             {("BTC-USD", "ONE_MINUTE"): 100}
         ), "existing_gap"),
@@ -2770,6 +2767,27 @@ async def test_recovery_exercise_rejects_unsafe_runtime_state(mutate, reason):
     result = json.loads(redis.set.await_args.args[1])
     assert result["status"] == "rejected"
     assert result["reason"] == reason
+
+
+@pytest.mark.asyncio
+async def test_recovery_exercise_allows_warming_strategy_history():
+    redis = AsyncMock()
+    supervisor, websocket, checked_at = _ready_recovery_exercise_supervisor(redis=redis)
+    supervisor.candle_pipeline.get_warming_requirements.return_value = {("BTC-USD", "ONE_HOUR"): 100}
+    command = json.dumps({
+        "version": 1,
+        "action": "reconnect_shard",
+        "token": "9" * 32,
+        "shard_id": 0,
+        "requested_at": checked_at.isoformat(),
+    })
+
+    accepted = await supervisor._handle_recovery_exercise_message(command, received_at=checked_at)
+
+    assert accepted is True
+    websocket.close.assert_awaited_once()
+    result = json.loads(redis.set.await_args.args[1])
+    assert result["status"] == "accepted"
 
 
 @pytest.mark.asyncio
