@@ -397,6 +397,43 @@ class StreamCandlePipeline:
             restart_recovery = restart_buckets, bool(self._restart_quarantined_buckets)
             return current_gaps, warming, restart_recovery
 
+    async def get_restart_quarantine_state_for(
+        self,
+        requirements: Mapping[tuple[str, str], int],
+    ) -> tuple[RestartGapBuckets, bool]:
+        """Return exact startup restart buckets before or after gap materialization."""
+        required = dict(requirements)
+        if any(
+            key not in self._requirements
+            or not isinstance(lookback, int)
+            or isinstance(lookback, bool)
+            or lookback <= 0
+            for key, lookback in required.items()
+        ):
+            raise ValueError("acceptance requirements must be subscribed positive lookbacks")
+        async with self._mutation_lock:
+            restart_bucket_sets: dict[tuple[str, str], set[int]] = {
+                key: set(self._restart_gap_buckets.get(key, ()))
+                for key in required
+            }
+            for product_id, timeframe in required:
+                interval = TIMEFRAME_MAP[timeframe]
+                restart_bucket_sets[(product_id, timeframe)].update(
+                    (bucket_start // interval) * interval
+                    for quarantined_product_id, bucket_start in self._restart_quarantined_buckets
+                    if quarantined_product_id == product_id
+                    and (
+                        timeframe == "ONE_MINUTE"
+                        or (bucket_start + ONE_MINUTE_SECONDS) % interval == 0
+                    )
+                )
+            restart_buckets = {
+                key: frozenset(bucket_starts)
+                for key, bucket_starts in restart_bucket_sets.items()
+                if bucket_starts
+            }
+            return restart_buckets, bool(self._restart_quarantined_buckets)
+
     async def snapshot_as_of(
         self,
         product_id: str,
