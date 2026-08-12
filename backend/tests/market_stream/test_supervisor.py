@@ -4070,6 +4070,7 @@ async def test_supervisor_fails_closed_and_restarts_acceptance_window_when_telem
     pipeline.configure_requirements = MagicMock(return_value=requirements)
     pipeline.get_repair_requirements = MagicMock(return_value={})
     pipeline.get_gap_requirements = MagicMock(return_value={})
+    pipeline.get_acceptance_state_for = AsyncMock(return_value=(set(), set(), ({}, False)))
     pipeline.get_repair_fences = MagicMock(return_value={})
     pipeline.get_repair_gap_windows = MagicMock(return_value={})
     requirement_loader = AsyncMock()

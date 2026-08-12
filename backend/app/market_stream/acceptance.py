@@ -148,6 +148,28 @@ class StreamAcceptanceTracker:
             self._restart_recovery_gap_series = restart_gap_series
             self._restart_recovery_seen_buckets = restart_seen_buckets
 
+    def set_initial_restart_backlog(
+        self,
+        restart_recovery: tuple[RestartGapBuckets, bool],
+    ) -> None:
+        """Exempt exact restart buckets restored before a fresh cohort begins.
+
+        This is intentionally an explicit post-restore handoff from the candle
+        pipeline. If startup does not provide it, restart gaps remain live and
+        block the cohort rather than being inferred from a later observation.
+        """
+        if not self._capture_initial_evidence_restart_gaps:
+            return
+        restart_buckets, _restart_quarantine_pending = restart_recovery
+        configured = set(self._requirements)
+        self._initial_evidence_restart_bucket_ids = {
+            (product_id, timeframe, bucket_start)
+            for (product_id, timeframe), bucket_starts in restart_buckets.items()
+            if (product_id, timeframe) in configured
+            for bucket_start in bucket_starts
+        }
+        self._capture_initial_evidence_restart_gaps = False
+
     def retain_series(
         self,
         requirements: dict[tuple[str, str], int],
@@ -456,9 +478,6 @@ class StreamAcceptanceTracker:
             for key, buckets in restart_buckets.items()
             for start in buckets
         }
-        if self._capture_initial_evidence_restart_gaps:
-            self._initial_evidence_restart_bucket_ids = set(restart_bucket_ids)
-            self._capture_initial_evidence_restart_gaps = False
         was_warming = bool(self._warming_series)
         restart_exempt_before = set(self._restart_recovery_gap_series)
         restart_was_blocked = self._restart_recovery_pending

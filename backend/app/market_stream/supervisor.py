@@ -466,7 +466,7 @@ class CoinbaseStreamSupervisor(StreamSupervisorRuntimeMixin, ProductUniverseCoor
                 )
             products = tuple(product_id for product_id in products if product_id in required_products)
         acceptance_started_at = datetime.now(timezone.utc)
-        await restore_evidence_cohort(
+        fresh_evidence_generation = await restore_evidence_cohort(
             acceptance_tracker=self.acceptance_tracker,
             parity_service=self.parity_service,
             redis=self.redis,
@@ -480,6 +480,11 @@ class CoinbaseStreamSupervisor(StreamSupervisorRuntimeMixin, ProductUniverseCoor
         self._startup_first_live_products = set(products)
         started_at = datetime.now(timezone.utc)
         await self.candle_pipeline.restore(products, started_at=started_at)
+        if fresh_evidence_generation and self.acceptance_tracker is not None and self._acceptance_requirements:
+            _degraded, _warming, restart_recovery = await self.candle_pipeline.get_acceptance_state_for(
+                self._acceptance_requirements,
+            )
+            self.acceptance_tracker.set_initial_restart_backlog(restart_recovery)
         if self.backfill is not None and self._requirements:
             if self.rest_budget is not None:
                 self._rebalance_rest_budget(at=started_at)

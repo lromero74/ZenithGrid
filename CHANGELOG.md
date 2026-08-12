@@ -7,6 +7,8 @@
 - **Phase 3 status now separates blocking transport failures from observational strategy diagnostics.** Missing strategy decision history remains visible without being presented as a canonical-stream promotion blocker.
 
 ### Fixed
+- **Fresh Phase 3 cohorts now baseline restart backlog after pipeline restoration.** Only the exact restart buckets already present at startup are excluded; any later or expanded transport gap still blocks promotion.
+- **The post-restore restart-baseline correction starts a new Phase 3 evidence generation.** Stale restart backlog cannot delay the current production cohort or make unavailable history a Phase 3 blocker.
 - **A fresh Phase 3 cohort now ignores only the exact restart backlog that predates it.** Old restart-only buckets no longer block a newly corrected transport cohort, while any later or expanded bucket remains fail-closed.
 - **The corrected fresh-cohort boundary begins a new Phase 3 evidence generation.** Counters from a generation that inherited old restart backlog are discarded automatically.
 - **Proven restart-only gaps no longer reappear as active Phase 3 degradation.** Once the dedicated restart boundary closes successfully, historical restart catch-up stays observational while any newly expanded live gap still fails closed.

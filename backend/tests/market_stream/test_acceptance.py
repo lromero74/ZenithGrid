@@ -710,7 +710,41 @@ async def test_restored_gap_cohort_blocks_boundary_probe_without_live_repair_sla
     assert steady["degraded_series_count"] == 0
 
 
-def test_fresh_evidence_generation_ignores_prestart_restart_backlog_only():
+def test_fresh_evidence_generation_ignores_only_post_restore_restart_backlog():
+    key = ("BTC-USD", "ONE_MINUTE")
+    tracker = StreamAcceptanceTracker()
+    tracker.configure_series(
+        {key: 1},
+        started_at=BASE_TIME,
+        reset_reason="evidence_generation_changed",
+    )
+
+    # A fresh evidence cohort is configured before the pipeline restores its
+    # restart checkpoint. The supervisor must explicitly hand off that exact
+    # restored backlog before health publication begins.
+    tracker.set_initial_restart_backlog(({key: frozenset({BASE_START})}, False))
+
+    tracker.observe(
+        degraded_series={key},
+        restart_recovery=({key: frozenset({BASE_START})}, False),
+        now=BASE_TIME + timedelta(seconds=1),
+    )
+    initial = tracker.snapshot(now=BASE_TIME + timedelta(seconds=1))
+
+    assert initial["degraded_series_count"] == 0
+    assert initial["restart_recovery_gap_count"] == 0
+
+    tracker.observe(
+        degraded_series={key},
+        restart_recovery=({key: frozenset({BASE_START, BASE_START + 60})}, False),
+        now=BASE_TIME + timedelta(seconds=2),
+    )
+    live = tracker.snapshot(now=BASE_TIME + timedelta(seconds=2))
+
+    assert live["degraded_series_count"] == 1
+
+
+def test_fresh_evidence_generation_fails_closed_without_post_restore_baseline():
     key = ("BTC-USD", "ONE_MINUTE")
     tracker = StreamAcceptanceTracker()
     tracker.configure_series(
@@ -724,15 +758,10 @@ def test_fresh_evidence_generation_ignores_prestart_restart_backlog_only():
         restart_recovery=({key: frozenset({BASE_START})}, False),
         now=BASE_TIME + timedelta(seconds=1),
     )
-    initial = tracker.snapshot(now=BASE_TIME + timedelta(seconds=1))
+    snapshot = tracker.snapshot(now=BASE_TIME + timedelta(seconds=1))
 
-    assert initial["degraded_series_count"] == 0
-    assert initial["restart_recovery_gap_count"] == 0
-
-    tracker.observe(degraded_series={key}, now=BASE_TIME + timedelta(seconds=2))
-    live = tracker.snapshot(now=BASE_TIME + timedelta(seconds=2))
-
-    assert live["degraded_series_count"] == 1
+    assert snapshot["degraded_series_count"] == 1
+    assert snapshot["restart_recovery_gap_count"] == 1
 
 
 @pytest.mark.asyncio

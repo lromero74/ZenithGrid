@@ -5,7 +5,7 @@ from typing import Any
 
 
 EVIDENCE_GENERATION_REDIS_KEY = "zenith:market-stream:evidence-generation"
-EVIDENCE_GENERATION = "canonical-one-minute-cohort-v18"
+EVIDENCE_GENERATION = "canonical-one-minute-cohort-v19"
 
 
 async def restore_evidence_cohort(
@@ -17,7 +17,7 @@ async def restore_evidence_cohort(
     candle_pipeline: Any,
     started_at: datetime,
     logger: Any,
-) -> None:
+) -> bool:
     """Restore a bounded shadow cohort or initialize its fail-closed evidence."""
     try:
         stored_generation = await redis.get(EVIDENCE_GENERATION_REDIS_KEY)
@@ -51,7 +51,7 @@ async def restore_evidence_cohort(
                 await redis.set(EVIDENCE_GENERATION_REDIS_KEY, EVIDENCE_GENERATION)
             except Exception as exc:
                 logger.warning("Streaming evidence generation update failed: %s", exc)
-        return
+        return generation_changed
     evidence_started_at = (
         started_at if generation_changed else acceptance_tracker.evidence_started_at
         if acceptance_tracker is not None and isinstance(acceptance_tracker.evidence_started_at, datetime)
@@ -78,3 +78,4 @@ async def restore_evidence_cohort(
             await redis.set(EVIDENCE_GENERATION_REDIS_KEY, EVIDENCE_GENERATION)
         except Exception as exc:
             logger.warning("Streaming evidence generation update failed: %s", exc)
+    return generation_changed
