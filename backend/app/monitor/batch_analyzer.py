@@ -51,9 +51,8 @@ async def _calculate_batch_budget(monitor, db: AsyncSession, bot: Bot, open_posi
 
     async def _fetch_available():
         try:
-            if quote_currency == "BTC":
-                return await monitor.exchange.get_btc_balance()
-            return await monitor.exchange.get_usd_balance()
+            balance = await monitor.exchange.get_balance(quote_currency)
+            return float(balance.get("available", 0.0))
         except Exception as e:
             logger.warning(f"  ⚠️  Failed to get actual available balance: {e}")
             return 0.0
