@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - **Restart recovery can now confirm a quiet exact one-minute gap without waiting for unavailable older REST history.** It uses only the immediately preceding restored live candle, while synthetic, noncontiguous, non-restart, and higher-timeframe history remain ineligible.
+- **Phase 3 evidence now starts a new clean generation after the restart-repair correction.** The prior v6 cohort had fail-closed repair-SLA breaches and cannot be used for promotion.
 
 ## [v3.39.137] - 2026-08-12
 
