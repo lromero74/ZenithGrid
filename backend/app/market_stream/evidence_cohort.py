@@ -5,7 +5,7 @@ from typing import Any
 
 
 EVIDENCE_GENERATION_REDIS_KEY = "zenith:market-stream:evidence-generation"
-EVIDENCE_GENERATION = "canonical-one-minute-cohort-v3"
+EVIDENCE_GENERATION = "canonical-one-minute-cohort-v4"
 
 
 async def restore_evidence_cohort(
@@ -53,8 +53,8 @@ async def restore_evidence_cohort(
                 logger.warning("Streaming evidence generation update failed: %s", exc)
         return
     evidence_started_at = (
-        started_at if generation_changed else acceptance_tracker.window_started_at
-        if acceptance_tracker is not None and isinstance(acceptance_tracker.window_started_at, datetime)
+        started_at if generation_changed else acceptance_tracker.evidence_started_at
+        if acceptance_tracker is not None and isinstance(acceptance_tracker.evidence_started_at, datetime)
         else started_at
     )
     canonical_requirements = {

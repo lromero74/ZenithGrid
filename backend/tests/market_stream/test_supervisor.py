@@ -1213,6 +1213,7 @@ async def test_supervisor_enqueues_every_published_candle_for_shared_parity_serv
     acceptance.publish = AsyncMock()
     evidence_started_at = datetime(2026, 7, 12, 12, 0, tzinfo=timezone.utc)
     acceptance.window_started_at = evidence_started_at
+    acceptance.evidence_started_at = evidence_started_at
     redis = AsyncMock()
     redis.get.return_value = EVIDENCE_GENERATION
     supervisor = CoinbaseStreamSupervisor(
