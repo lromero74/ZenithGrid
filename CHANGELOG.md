@@ -7,6 +7,8 @@
 - **Phase 3 status now separates blocking transport failures from observational strategy diagnostics.** Missing strategy decision history remains visible without being presented as a canonical-stream promotion blocker.
 
 ### Fixed
+- **Proven restart-only gaps no longer reappear as active Phase 3 degradation.** Once the dedicated restart boundary closes successfully, historical restart catch-up stays observational while any newly expanded live gap still fails closed.
+- **The corrected restart-accounting boundary begins a fresh Phase 3 evidence generation.** Cohort samples collected while settled restart gaps still reduced availability are discarded automatically.
 - **Restart-only candle catch-up can no longer starve canonical Phase 3 close evidence.** Only active live transport gaps receive the full repair budget; restart recovery and unavailable history remain in the bounded background lane.
 - **The corrected restart-repair budget begins a fresh Phase 3 evidence generation.** Samples collected while canonical close finalization had no budget are discarded automatically.
 - **Stream-health publishing now reports the canonical-close REST lane correctly.** The new background-history budget split no longer causes health telemetry publication to fail.

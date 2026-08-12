@@ -417,7 +417,6 @@ class StreamAcceptanceTracker:
         self._restart_recovery_count += 1
         self._restart_recovery_pending = False
         self._restart_recovery_gap_series.clear()
-        self._restart_recovery_seen_buckets.clear()
         self._restart_gap_capture_pending = False
         self._accrual_resumed_at = checked_at
         first_clean_bucket = _next_full_bucket(checked_at)
@@ -463,6 +462,12 @@ class StreamAcceptanceTracker:
             self._reset_window(checked_at, reason="continuity_gap")
             continuous = False
 
+        settled_restart_degraded = {
+            key for key, buckets in restart_buckets.items()
+            if self._restart_recovery_count > 0
+            and not self._restart_recovery_pending
+            and all((key[0], key[1], start) in self._restart_recovery_seen_buckets for start in buckets)
+        }
         self._restart_recovery_gap_series &= restart_degraded
         self._restart_recovery_gap_series.update(
             key
@@ -473,6 +478,7 @@ class StreamAcceptanceTracker:
             )
         )
         self._restart_recovery_seen_buckets.update(restart_bucket_ids)
+        degraded -= settled_restart_degraded
         if self._restart_recovery_pending:
             if self._restart_gap_capture_pending and not restart_quarantine_pending:
                 self._restart_gap_capture_pending = False

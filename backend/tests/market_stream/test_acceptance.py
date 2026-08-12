@@ -697,6 +697,18 @@ async def test_restored_gap_cohort_blocks_boundary_probe_without_live_repair_sla
     assert recovered["restart_recovery_count"] == 1
     assert recovered["restart_recovery_pending"] is False
 
+    restored.observe(
+        degraded_series={key},
+        restart_recovery=({key: frozenset({BASE_START})}, False),
+        now=BASE_TIME + timedelta(seconds=423),
+    )
+    steady = restored.snapshot(now=BASE_TIME + timedelta(seconds=423))
+
+    assert steady["restart_recovery_count"] == 1
+    assert steady["restart_recovery_pending"] is False
+    assert steady["restart_recovery_gap_count"] == 0
+    assert steady["degraded_series_count"] == 0
+
 
 @pytest.mark.asyncio
 async def test_repaired_restart_gap_does_not_breach_while_warming_still_blocks_recovery():
