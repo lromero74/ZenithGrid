@@ -3954,15 +3954,15 @@ authoritative evidence-ready timestamp instead. This gate-only correction does n
 canonical publication, or evidence contents, so the already-running v6 cohort remains valid; missing,
 malformed, or truly different evidence starts still fail closed.
 
-**Restart quiet-gap repair correction (2026-08-12, pending release):** production restart recovery exposed
+**Restart quiet-gap repair correction (2026-08-12):** production restart recovery exposed
 exact one-minute gaps where Coinbase confirmed the target REST window was quiet but did not return an older
 seed candle. The repair path previously waited for that unrelated historical seed and could let a confirmed
-restart gap age into the ordinary repair-SLA latch. The pending correction permits only a contiguous,
+restart gap age into the ordinary repair-SLA latch. `v3.39.138` permits only a contiguous,
 authoritative locally restored one-minute candle immediately before an exact restart-attributed gap to seed
 the quiet REST normalization. Synthetic, noncontiguous, non-restart, and higher-timeframe history remain
-ineligible. This does not relax live-gap SLA enforcement or strategy-history readiness; after release, reset
-the invalid v6 evidence generation and collect a fresh clean cohort before Phase 3 recovery exercises or
-Phase 4 promotion.
+ineligible. This does not relax live-gap SLA enforcement or strategy-history readiness. The subsequent
+`canonical-one-minute-cohort-v7` marker invalidates the v6 cohort because its restart-era repair-SLA
+breaches are fail-closed; collect a fresh clean cohort before Phase 3 recovery exercises or Phase 4 promotion.
 
 **Canonical trade-feed correction (2026-08-09):** the aligned `v3.39.89` cohort still produced real
 post-readiness OHLCV divergence with no late source arrivals or source reconnects. An isolated Advanced
