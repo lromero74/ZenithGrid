@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from app.market_stream.acceptance import StreamAcceptanceTracker
+from app.market_stream.close_finalizer import CANONICAL_CLOSE_PUBLICATION_GRACE_SECONDS
 from app.market_stream.entry_authorizer import FinalEntryAuthorizer
 from app.market_stream.lifecycle import _record_stream_rate_limit, start_market_stream, stop_market_stream
 from app.market_stream.rest_budget import StreamRestRequestBudget
@@ -176,6 +177,8 @@ async def test_enabled_lifecycle_wires_rate_limit_observer_to_concrete_parity_ba
     parity = supervisor_class.call_args.kwargs["parity_service"]
     repair = supervisor_class.call_args.kwargs["backfill"]
     assert parity._backfill.rate_limit_observer is repair.rate_limit_observer
+    assert parity.initial_sample_delay_seconds == CANONICAL_CLOSE_PUBLICATION_GRACE_SECONDS
+    assert parity.publication_lag_seconds == CANONICAL_CLOSE_PUBLICATION_GRACE_SECONDS
 
 
 @pytest.mark.asyncio
