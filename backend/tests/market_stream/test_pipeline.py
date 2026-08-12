@@ -67,6 +67,20 @@ def test_repair_gap_anchors_are_scoped_to_requested_series():
 
 
 @pytest.mark.asyncio
+async def test_acceptance_state_uses_explicit_canonical_lookback_not_strategy_history_depth():
+    pipeline = StreamCandlePipeline(redis=AsyncMock())
+    key = ("BTC-USD", "ONE_MINUTE")
+    pipeline.configure_requirements({key: 200})
+    first = _checkpoint()
+    second = ClosedCandle(**{**first.__dict__, "start": first.start + 60})
+    pipeline.store.append(first)
+    pipeline.store.append(second)
+
+    assert await pipeline.get_acceptance_state_for({key: 2}) == (set(), set(), ({}, False))
+    assert await pipeline.get_acceptance_state() == (set(), {key}, ({}, False))
+
+
+@pytest.mark.asyncio
 async def test_rest_confirmed_empty_backfill_settles_only_synthetic_gap_baseline():
     pipeline = StreamCandlePipeline(redis=AsyncMock())
     key = ("BTC-USD", "ONE_MINUTE")

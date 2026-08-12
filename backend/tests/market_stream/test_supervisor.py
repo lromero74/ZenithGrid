@@ -22,7 +22,10 @@ from app.market_stream.coinbase_protocol import parse_coinbase_message
 from app.market_stream.recovery_exercise import STREAM_RECOVERY_EXERCISE_CHANNEL
 from app.market_stream.rest_budget import StreamRestRequestBudget
 from app.market_stream.repair_coordination import publish_parity_forever, update_repair_backoff
-from app.market_stream.close_finalizer import CANONICAL_CLOSE_PUBLICATION_GRACE_SECONDS
+from app.market_stream.close_finalizer import (
+    CANONICAL_CLOSE_LOOKBACK,
+    CANONICAL_CLOSE_PUBLICATION_GRACE_SECONDS,
+)
 from app.market_stream.supervisor import CoinbaseStreamSupervisor
 from app.market_stream.supervisor_runtime import COINBASE_MARKET_DATA_URL
 from app.market_stream.subscriptions import BotStreamSubscription, StreamSubscriptionIndex
@@ -230,7 +233,7 @@ def test_supervisor_limits_phase_three_telemetry_to_exact_acceptance_routes():
     )
 
     assert supervisor._acceptance_requirements_for(index, index.requirements) == {
-        ("BTC-USD", "ONE_MINUTE"): 100,
+        ("BTC-USD", "ONE_MINUTE"): CANONICAL_CLOSE_LOOKBACK,
     }
 
 
@@ -259,7 +262,7 @@ def test_supervisor_phase_three_cohort_excludes_higher_timeframe_history_require
         ("GEOD-USD", "ONE_DAY"): 100,
     }
     assert supervisor._acceptance_requirements_for(index, stream_requirements) == {
-        ("GEOD-USD", "ONE_MINUTE"): 200,
+        ("GEOD-USD", "ONE_MINUTE"): CANONICAL_CLOSE_LOOKBACK,
     }
 
 
@@ -279,8 +282,33 @@ def test_supervisor_phase_three_cohort_is_one_minute_without_route_filtering():
     supervisor = CoinbaseStreamSupervisor(StreamMarketDataConfig(enabled=True), redis=AsyncMock())
 
     assert supervisor._acceptance_requirements_for(index, index.requirements) == {
-        ("GEOD-USD", "ONE_MINUTE"): 200,
+        ("GEOD-USD", "ONE_MINUTE"): CANONICAL_CLOSE_LOOKBACK,
     }
+
+
+@pytest.mark.asyncio
+async def test_health_loop_uses_canonical_acceptance_requirements_for_readiness():
+    requirements = {("BTC-USD", "ONE_MINUTE"): CANONICAL_CLOSE_LOOKBACK}
+    pipeline = MagicMock()
+    pipeline.get_acceptance_state_for = AsyncMock(return_value=(set(), set(), ({}, False)))
+    acceptance = MagicMock()
+    acceptance.window_started_at = datetime(2026, 8, 12, 4, tzinfo=timezone.utc)
+    acceptance.evidence_started_at = acceptance.window_started_at
+    acceptance.publish = AsyncMock()
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True),
+        redis=AsyncMock(),
+        candle_pipeline=pipeline,
+        acceptance_tracker=acceptance,
+        sleep=AsyncMock(side_effect=asyncio.CancelledError),
+    )
+    supervisor._requirements = {("BTC-USD", "ONE_MINUTE"): 200}
+    supervisor._acceptance_requirements = requirements
+
+    with pytest.raises(asyncio.CancelledError):
+        await supervisor._publish_health()
+
+    pipeline.get_acceptance_state_for.assert_awaited_once_with(requirements)
 
 
 def test_rest_budget_rebalances_for_warming_repairs_and_ready_parity():
@@ -2060,18 +2088,17 @@ async def test_reconciliation_updates_lookback_without_resetting_same_series_evi
     assert await supervisor.reconcile_subscriptions() is True
 
     pipeline.replace_requirements.assert_awaited_once_with(updated.requirements)
-    parity.retain_series.assert_called_once_with(updated.requirements)
+    parity.retain_series.assert_called_once_with({
+        ("BTC-USD", "ONE_MINUTE"): CANONICAL_CLOSE_LOOKBACK,
+    })
     acceptance.configure_series.assert_not_called()
     assert supervisor._requirements == updated.requirements
     assert supervisor.subscription_index == updated
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("updated_lookback, expect_warming", [(2, False), (3, True)])
-async def test_lookback_reconciliation_retains_shared_evidence_and_pauses_only_when_real_history_warms(
-    updated_lookback,
-    expect_warming,
-):
+@pytest.mark.parametrize("updated_lookback", [2, 3])
+async def test_lookback_reconciliation_keeps_phase_three_evidence_at_canonical_depth(updated_lookback):
     initial = _subscription_index("BTC-USD")
     initial_subscription = initial.subscriptions[0]
     initial = StreamSubscriptionIndex((BotStreamSubscription(
@@ -2140,15 +2167,13 @@ async def test_lookback_reconciliation_retains_shared_evidence_and_pauses_only_w
             await supervisor._publish_health()
 
     snapshot = acceptance.snapshot(now=checked_at)
-    # A lookback change never resets the shared evidence window anymore; a
-    # real warming transition only pauses accrual (never resumed here, since
-    # the loop raises before a follow-up ready observation). Since the window
-    # generation never changes in either branch, pending reconnect-recovery
-    # bookkeeping must survive regardless of whether real history warmed.
+    # Strategy-history lookback changes do not reset or pause the canonical
+    # two-candle Phase 3 cohort. Full strategy history is guarded separately
+    # before shadow evaluation or trading consumes the route.
     assert acceptance.window_started_at == evidence_started_at
     assert parity.snapshot(now=checked_at)["evidence_started_at"] == evidence_started_at.isoformat()
-    assert snapshot["gates"]["history_ready_100"] is not expect_warming
-    assert snapshot["evidence_accruing"] is not expect_warming
+    assert snapshot["gates"]["history_ready_100"] is True
+    assert snapshot["evidence_accruing"] is True
     assert supervisor._pending_reconnect_recoveries == {0}
     assert supervisor._live_shard_generations == {0: evidence_started_at}
 
