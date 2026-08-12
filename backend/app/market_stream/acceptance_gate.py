@@ -270,7 +270,14 @@ def assess_acceptance(
         for name, passed in checks.items()
         if name not in OBSERVATIONAL_CHECKS | {"resource_budget_reviewed"}
     }
-    failed = [name for name, passed in checks.items() if not passed]
+    blocking_failed_checks = [
+        name for name, passed in checks.items()
+        if not passed and name not in OBSERVATIONAL_CHECKS
+    ]
+    observational_failed_checks = [
+        name for name, passed in checks.items()
+        if not passed and name in OBSERVATIONAL_CHECKS
+    ]
     return {
         "checked_at": checked_at.isoformat(),
         "automated_gates_pass": all(automated_checks.values()),
@@ -283,7 +290,9 @@ def assess_acceptance(
         "required_sample_volume": evidence_target,
         "decision_match_pct": decision_match_pct,
         "checks": checks,
-        "failed_checks": failed,
+        "failed_checks": blocking_failed_checks,
+        "blocking_failed_checks": blocking_failed_checks,
+        "observational_failed_checks": observational_failed_checks,
     }
 
 

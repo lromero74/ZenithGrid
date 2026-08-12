@@ -1050,6 +1050,58 @@ async def test_clean_restart_boundary_falls_forward_to_first_new_trade_bucket():
 
 
 @pytest.mark.asyncio
+async def test_restart_recovery_discards_delayed_non_boundary_startup_trades():
+    requirements = {
+        ("BTC-USD", "ONE_MINUTE"): 1,
+        ("ETH-USD", "ONE_MINUTE"): 1,
+    }
+    original = StreamAcceptanceTracker(continuity_gap_seconds=60)
+    original.configure_series(requirements, started_at=BASE_TIME)
+    original.observe(degraded_series=set(), now=BASE_TIME + timedelta(seconds=10))
+    redis = AsyncMock()
+    redis.get.return_value = json.dumps(original.snapshot(now=BASE_TIME + timedelta(seconds=10)))
+    restored = StreamAcceptanceTracker(continuity_gap_seconds=60)
+
+    assert await restored.restore_snapshot(
+        redis,
+        requirements,
+        now=BASE_TIME + timedelta(seconds=15),
+    ) is True
+    restored.observe(degraded_series=set(), now=BASE_TIME + timedelta(seconds=16))
+
+    boundary_start = BASE_START + 60
+    restored.record_trades((_trade("BTC-USD", boundary_start),))
+    restored.observe(degraded_series=set(), now=BASE_TIME + timedelta(seconds=76))
+    restored.record_candles(
+        (_candle("BTC-USD", boundary_start),),
+        published_at=BASE_TIME + timedelta(seconds=121),
+    )
+    restored.observe(degraded_series=set(), now=BASE_TIME + timedelta(seconds=136))
+    assert restored.snapshot(now=BASE_TIME + timedelta(seconds=121))["restart_recovery_pending"] is False
+
+    assert restored.record_trades((_trade("ETH-USD", boundary_start),)) == 0
+    snapshot = restored.snapshot(now=BASE_TIME + timedelta(seconds=121))
+
+    assert snapshot["expected_closes"] == 0
+    assert snapshot["missing_closes"] == 0
+
+    clean_start = boundary_start + 120
+    assert restored.record_trades((_trade("ETH-USD", clean_start),)) == 1
+    restored.observe(degraded_series=set(), now=BASE_TIME + timedelta(seconds=181))
+    restored.record_candles(
+        (_candle("ETH-USD", clean_start),),
+        published_at=BASE_TIME + timedelta(seconds=241),
+    )
+    restored.observe(degraded_series=set(), now=BASE_TIME + timedelta(seconds=241))
+    restored.observe(degraded_series=set(), now=BASE_TIME + timedelta(seconds=301))
+    resumed = restored.snapshot(now=BASE_TIME + timedelta(seconds=301))
+
+    assert resumed["expected_closes"] == 1
+    assert resumed["emitted_closes"] == 1
+    assert resumed["missing_closes"] == 0
+
+
+@pytest.mark.asyncio
 async def test_restart_recovery_survives_warming_and_requires_a_post_ready_live_candle():
     one_minute = ("BTC-USD", "ONE_MINUTE")
     one_hour = ("BTC-USD", "ONE_HOUR")
@@ -1676,6 +1728,13 @@ def test_acceptance_assessment_requires_all_automated_gates_and_explicit_resourc
     assert unavailable_decision_evidence["checks"]["decision_sample_volume"] is False
     assert unavailable_decision_evidence["automated_gates_pass"] is True
     assert unavailable_decision_evidence["ready_for_phase_4"] is True
+    assert unavailable_decision_evidence["blocking_failed_checks"] == []
+    assert unavailable_decision_evidence["observational_failed_checks"] == [
+        "decision_evidence_generation",
+        "decision_sample_volume",
+        "decision_context_identical",
+        "decision_match_99_9",
+    ]
     health["shadow_evaluation"] = decision_evidence
 
     readiness_at = BASE_TIME + timedelta(seconds=30)

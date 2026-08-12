@@ -73,6 +73,10 @@ def main() -> int:
         status = "PASS" if result["ready_for_phase_4"] else "FAIL"
         print(f"Phase 3 stream acceptance: {status}")
         print(f"Parity match: {result['parity_match_pct']}%")
+        if result["blocking_failed_checks"]:
+            print("Blocking failures: " + ", ".join(result["blocking_failed_checks"]))
+        if result["observational_failed_checks"]:
+            print("Observational diagnostics: " + ", ".join(result["observational_failed_checks"]))
         for name, passed in result["checks"].items():
             print(f"  {'PASS' if passed else 'FAIL'} {name}")
     return 0 if result["ready_for_phase_4"] else 1

@@ -4,6 +4,10 @@
 
 ### Changed
 - **Canonical stream Phase 3 acceptance no longer waits for unavailable strategy decision history.** Candle transport, canonical REST parity, recovery, and resource gates can close independently; shadow decision evidence remains visible and continues to fail closed before any later execution admission.
+- **Phase 3 status now separates blocking transport failures from observational strategy diagnostics.** Missing strategy decision history remains visible without being presented as a canonical-stream promotion blocker.
+
+### Fixed
+- **A completed restart-recovery proof now advances every product to the next full evidence minute.** Delayed startup trades from a partial recovery minute can no longer become permanent missing-close penalties, while the first clean minute continues normal evidence collection.
 
 All notable changes to BTC-Bot will be documented in this file.
 

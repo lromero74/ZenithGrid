@@ -1458,7 +1458,8 @@ required-series validation; zero parity quarantine; and available parity cardina
 and same-generation shadow/REST decision comparisons are operator-visible Phase 4 entry diagnostics, not
 canonical-transport promotion gates: strategy evaluation and trading remain fail-closed until their full inputs
 are available, and any decision input, configuration, prior-indicator, or position drift fails that later
-execution admission closed.
+execution admission closed. The checker reports blocking transport failures separately from these
+observational diagnostics; unavailable strategy history must not delay canonical Phase 3 closure.
 Resource-budget approval remains an
 explicit manual input and cannot be inferred from a stale or partial snapshot.
 
