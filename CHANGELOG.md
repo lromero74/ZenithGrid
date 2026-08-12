@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- **Canonical parity now excludes a source's first partial live minute after startup.** Evidence begins only after full-minute trade coverage, while an already-live alternate source can still cover the bucket.
+- **The startup-parity-contaminated cohort is discarded before Phase 3 evidence resumes.** The corrected startup boundary starts a fresh clean evidence generation.
 - **Delayed startup subscriptions now retain restart recovery identity after the first close sweep.** Initial backfill delays cannot turn earlier startup minutes into ordinary repair-SLA gaps after their temporary quarantine expires.
 - **The invalid startup-gap cohort is discarded before Phase 3 evidence resumes.** The corrected lifecycle starts a fresh clean evidence generation.
 - **Delayed initial stream subscriptions now keep every missed startup minute in restart recovery.** A long initial repair no longer turns the intervening startup buckets into ordinary live gaps, while genuine later gaps remain subject to the repair SLA.
