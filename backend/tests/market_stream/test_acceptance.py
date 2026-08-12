@@ -1600,6 +1600,35 @@ def test_acceptance_assessment_requires_all_automated_gates_and_explicit_resourc
     assert approved["parity_match_pct"] == 100.0
     assert approved["decision_match_pct"] == 100.0
 
+    readiness_at = BASE_TIME + timedelta(seconds=30)
+    acceptance["evidence_started_at"] = readiness_at.isoformat()
+    parity["evidence_started_at"] = readiness_at.isoformat()
+    health["shadow_evaluation"]["decision_evidence_started_at"] = readiness_at.isoformat()
+    post_warmup = assess_acceptance(
+        health,
+        acceptance,
+        parity,
+        now=checked_at,
+        resource_budget_approved=True,
+    )
+
+    assert post_warmup["checks"]["parity_evidence_generation"] is True
+    assert post_warmup["checks"]["decision_evidence_generation"] is True
+    assert post_warmup["ready_for_phase_4"] is True
+
+    health["shadow_evaluation"]["decision_evidence_started_at"] = BASE_TIME.isoformat()
+    cross_generation = assess_acceptance(
+        health,
+        acceptance,
+        parity,
+        now=checked_at,
+        resource_budget_approved=True,
+    )
+
+    assert cross_generation["checks"]["decision_evidence_generation"] is False
+    assert cross_generation["ready_for_phase_4"] is False
+    health["shadow_evaluation"]["decision_evidence_started_at"] = readiness_at.isoformat()
+
     health["shadow_evaluation"]["capture_pending"] = 1
     capture_pending = assess_acceptance(
         health,
