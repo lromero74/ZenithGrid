@@ -554,13 +554,22 @@ async def test_canonical_finalizer_uses_its_dedicated_budget_not_the_parity_lane
         candle_pipeline=AsyncMock(),
         rest_budget=budget,
     )
-    finalizer = AsyncMock()
-    finalizer.finalize_ready_candles.return_value = MagicMock(finalized=(), skipped=())
+    finalizer = MagicMock()
+    finalizer.finalize_ready_candles = AsyncMock(return_value=MagicMock(finalized=(), skipped=()))
+    finalizer.finalization_telemetry.return_value = {
+        "pending": 0,
+        "ready": 0,
+        "attempted": 0,
+        "finalized": 0,
+        "deferred": 0,
+        "requests": 0,
+    }
     supervisor.canonical_close_finalizer = finalizer
 
     await supervisor.finalize_canonical_closes(now=published_at)
 
     finalizer.finalize_ready_candles.assert_awaited_once_with(now=published_at, request_limit=44)
+    finalizer.finalization_telemetry.assert_called_once_with(now=published_at)
 
 
 @pytest.mark.asyncio

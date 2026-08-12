@@ -765,6 +765,7 @@ class CoinbaseStreamSupervisor(
             if isinstance(owner_limit, int) and not isinstance(owner_limit, bool) and owner_limit >= 0:
                 request_limit = owner_limit
         result = await finalizer.finalize_ready_candles(now=now, request_limit=request_limit)
+        self.health.record_canonical_finalizer(finalizer.finalization_telemetry(now=now))
         acceptance_active = self.requirement_loader is None or bool(self._requirements)
         if (
             self.acceptance_tracker is not None

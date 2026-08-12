@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## [v3.39.177] - 2026-08-12
+
+### Fixed
+
+- **Canonical close recovery now prioritizes newly publishable candles over older unavailable history.** Deferred exact-candle retries remain fail-closed, but no longer consume every canonical REST slot before fresh trade-bearing closes can be finalized.
+- **Stream health now reports canonical finalizer queue progress.** Operators can distinguish queued, ready, attempted, finalized, deferred, and REST-requested canonical closes while Phase 3 evidence accrues.
+- **The canonical scheduling correction starts a fresh Phase 3 evidence cohort.** Phase 4 readiness is measured only from the fair, productive canonical finalization path.
+
 ## [v3.39.176] - 2026-08-12
 
 ### Fixed

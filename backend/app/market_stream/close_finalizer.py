@@ -54,6 +54,10 @@ class CanonicalCloseFinalizer:
         self._pending: dict[tuple[str, str, int], _PendingCanonicalClose] = {}
         self._window_minute: int | None = None
         self._window_requests = 0
+        self._attempted_closes = 0
+        self._finalized_closes = 0
+        self._deferred_closes = 0
+        self._request_count = 0
 
     @property
     def pending_series(self) -> set[tuple[str, str]]:
@@ -64,6 +68,19 @@ class CanonicalCloseFinalizer:
         if not self._pending:
             return None
         return min(pending.ready_at for pending in self._pending.values())
+
+    def finalization_telemetry(self, *, now: datetime) -> dict[str, int]:
+        """Return canonical-close queue and outcome counters for stream health."""
+        if now.tzinfo is None or now.utcoffset() is None:
+            raise ValueError("canonical close telemetry time must be timezone-aware")
+        return {
+            "pending": len(self._pending),
+            "ready": sum(pending.ready_at <= now for pending in self._pending.values()),
+            "attempted": self._attempted_closes,
+            "finalized": self._finalized_closes,
+            "deferred": self._deferred_closes,
+            "requests": self._request_count,
+        }
 
     def queue_canonical_closes(
         self,
@@ -113,7 +130,7 @@ class CanonicalCloseFinalizer:
         comparisons: list[tuple[ClosedCandle, ClosedCandle]] = []
         deferred: list[tuple[str, str, int]] = []
         skipped: list[tuple[str, str, int]] = []
-        for end in sorted(by_end):
+        for end in sorted(by_end, reverse=True):
             if available <= 0:
                 break
             candidates = by_end[end]
@@ -134,8 +151,10 @@ class CanonicalCloseFinalizer:
                 request_limit=min(available, backfill_limit),
             )
             self._window_requests += result.request_count
+            self._request_count += result.request_count
             available = max(0, available - result.request_count)
             for candidate in candidates:
+                self._attempted_closes += 1
                 raw = candidate.candle
                 key = (raw.product_id, raw.timeframe)
                 pending_key = (*key, raw.start)
@@ -145,10 +164,12 @@ class CanonicalCloseFinalizer:
                 )
                 if reference is not None:
                     finalized.append(reference)
+                    self._finalized_closes += 1
                     comparisons.append((raw, reference))
                     self._pending.pop(pending_key, None)
                     continue
                 deferred.append(pending_key)
+                self._deferred_closes += 1
                 self._pending[pending_key] = _PendingCanonicalClose(
                     raw,
                     now + timedelta(seconds=self.retry_delay_seconds),

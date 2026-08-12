@@ -72,6 +72,33 @@ def test_health_rejects_malformed_rest_budget_telemetry():
         tracker.record_rest_budget({"rate_limit_events": -1})
 
 
+def test_health_exposes_canonical_finalizer_queue_and_outcomes():
+    tracker = StreamHealthTracker(stale_after_seconds=10, shadow_mode=True)
+    telemetry = {
+        "pending": 17,
+        "ready": 12,
+        "attempted": 50,
+        "finalized": 43,
+        "deferred": 7,
+        "requests": 50,
+    }
+
+    tracker.record_canonical_finalizer(telemetry)
+
+    assert tracker.snapshot(now=BASE_TIME)["canonical_finalizer"] == telemetry
+
+
+@pytest.mark.parametrize("telemetry", (
+    {"pending": 1, "ready": 2, "attempted": 0, "finalized": 0, "deferred": 0, "requests": 0},
+    {"pending": 0, "ready": 0, "attempted": 1, "finalized": 2, "deferred": 0, "requests": 1},
+))
+def test_health_rejects_inconsistent_canonical_finalizer_telemetry(telemetry):
+    tracker = StreamHealthTracker(stale_after_seconds=10, shadow_mode=True)
+
+    with pytest.raises(ValueError, match="canonical finalizer"):
+        tracker.record_canonical_finalizer(telemetry)
+
+
 def test_health_exposes_failed_exchange_trade_replays_as_an_acceptance_alert():
     tracker = StreamHealthTracker(stale_after_seconds=10, shadow_mode=True)
 
