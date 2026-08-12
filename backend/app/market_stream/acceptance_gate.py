@@ -67,6 +67,40 @@ def _acceptance_schema_check(acceptance: dict[str, Any]) -> tuple[str, bool]:
     )
 
 
+def _acceptance_targets(
+    acceptance: dict[str, Any],
+    *,
+    canonical_requests_per_minute: int,
+) -> tuple[int | None, int | None]:
+    eligible_one_minute_series = acceptance.get("eligible_one_minute_series")
+    published_evidence_target = acceptance.get("required_sample_volume")
+    evidence_target = (
+        published_evidence_target
+        if isinstance(published_evidence_target, int)
+        and not isinstance(published_evidence_target, bool)
+        and published_evidence_target > 0
+        else (
+            required_evidence_closes(eligible_one_minute_series, canonical_requests_per_minute)
+            if isinstance(eligible_one_minute_series, int)
+            and not isinstance(eligible_one_minute_series, bool)
+            and eligible_one_minute_series > 0
+            else None
+        )
+    )
+    published_decision_target = acceptance.get("required_decision_comparisons")
+    decision_target = (
+        published_decision_target
+        if isinstance(published_decision_target, int)
+        and not isinstance(published_decision_target, bool)
+        and published_decision_target > 0
+        else (
+            required_decision_comparisons(eligible_one_minute_series, canonical_requests_per_minute)
+            if evidence_target is not None else None
+        )
+    )
+    return evidence_target, decision_target
+
+
 def assess_acceptance(
     health: dict[str, Any],
     acceptance: dict[str, Any],
@@ -105,17 +139,9 @@ def assess_acceptance(
     canonical_parity = canonical_parity_snapshot(parity)
     canonical_parity_series = canonical_parity["required"]
     canonical_parity_states = canonical_parity["states"]
-    eligible_one_minute_series = acceptance.get("eligible_one_minute_series")
-    evidence_target = (
-        required_evidence_closes(eligible_one_minute_series, canonical_requests_per_minute)
-        if isinstance(eligible_one_minute_series, int)
-        and not isinstance(eligible_one_minute_series, bool)
-        and eligible_one_minute_series > 0
-        else None
-    )
-    decision_target = (
-        required_decision_comparisons(eligible_one_minute_series, canonical_requests_per_minute)
-        if evidence_target is not None else None
+    evidence_target, decision_target = _acceptance_targets(
+        acceptance,
+        canonical_requests_per_minute=canonical_requests_per_minute,
     )
     try:
         parity_target = (

@@ -55,6 +55,30 @@ def test_cohort_evidence_targets_respect_canonical_rest_capacity():
     assert required_parity_comparisons(one_minute_series, canonical_requests_per_minute=43) == 15_480
 
 
+def test_acceptance_assessment_uses_tracker_published_canonical_targets():
+    """The gate must not convert shared repair capacity into canonical evidence demand."""
+    checked_at = BASE_TIME + timedelta(hours=6)
+
+    result = assess_acceptance(
+        {
+            "rest_budget": {
+                "max_requests_per_minute": 48,
+                "owner_limits": {"canonical": 43},
+            },
+        },
+        {
+            "eligible_one_minute_series": 150,
+            "required_sample_volume": 15_480,
+            "required_decision_comparisons": 15_480,
+        },
+        {},
+        now=checked_at,
+    )
+
+    assert result["required_sample_volume"] == 15_480
+    assert result["required_decision_comparisons"] == 15_480
+
+
 @pytest.mark.parametrize("count", (0, -1, True))
 def test_cohort_evidence_thresholds_reject_invalid_cardinality(count):
     with pytest.raises(ValueError, match="positive integer"):

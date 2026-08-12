@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+## [v3.39.171] - 2026-08-12
+
+### Fixed
+- **Phase 3 acceptance now uses the canonical stream tracker’s published evidence targets.** Shared REST repair capacity can no longer inflate the finalization, parity, and decision sample requirements beyond the canonical lane’s achievable six-hour capacity.
+
 ## [v3.39.170] - 2026-08-12
 
 ### Fixed

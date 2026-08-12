@@ -1,11 +1,23 @@
 """Durable production-acceptance accounting for shadow stream ingestion."""
 
-import json
 import math
 from datetime import datetime, timezone
 from typing import Any, Iterable
 
 from app.market_stream.models import ClosedCandle, RestartGapBuckets, TradeEvent
+from app.market_stream import acceptance_support
+from app.market_stream.acceptance_persistence import StreamAcceptancePersistenceMixin
+from app.market_stream.acceptance_support import (
+    ACCEPTANCE_SCHEMA_VERSION,
+    deserialize_bucket as _deserialize_bucket,
+    deserialize_series as _deserialize_series,
+    next_full_bucket as _next_full_bucket,
+    parse_aware as _parse_aware,
+    ratio_pct as _ratio_pct,
+    require_aware as _require_aware,
+    serialize_bucket as _serialize_bucket,
+    serialize_series as _serialize_series,
+)
 from app.market_stream.acceptance_targets import (
     MIN_EVIDENCE_WINDOW_SECONDS,
     ONE_MINUTE_SECONDS,
@@ -14,14 +26,13 @@ from app.market_stream.acceptance_targets import (
 )
 
 
-ACCEPTANCE_REDIS_KEY = "zenith:market-stream:acceptance"
-ACCEPTANCE_SCHEMA_VERSION = 15
-ACCEPTANCE_TTL_SECONDS = 15 * 24 * 60 * 60
 MIN_PRODUCT_EXPECTED_CLOSES = 30
 MIN_PRODUCT_SAMPLE_COVERAGE_PCT = 95.0
+ACCEPTANCE_REDIS_KEY = acceptance_support.ACCEPTANCE_REDIS_KEY
+ACCEPTANCE_TTL_SECONDS = acceptance_support.ACCEPTANCE_TTL_SECONDS
 
 
-class StreamAcceptanceTracker:
+class StreamAcceptanceTracker(StreamAcceptancePersistenceMixin):
     def __init__(
         self,
         *,
@@ -756,71 +767,6 @@ class StreamAcceptanceTracker:
             "gates": gates,
         }
 
-    async def publish(self, redis: Any, *, ttl_seconds: int, now: datetime | None = None) -> None:
-        if ttl_seconds <= 0:
-            raise ValueError("acceptance snapshot TTL must be positive")
-        payload = json.dumps(self.snapshot(now=now), separators=(",", ":"))
-        await redis.set(ACCEPTANCE_REDIS_KEY, payload, ex=ttl_seconds)
-
-    async def restore_snapshot(
-        self,
-        redis: Any,
-        requirements: dict[tuple[str, str], int],
-        *,
-        now: datetime | None = None,
-    ) -> bool:
-        checked_at = _require_aware(now or datetime.now(timezone.utc), "acceptance restore time")
-        raw = await redis.get(ACCEPTANCE_REDIS_KEY)
-        if not raw:
-            self.configure_series(
-                requirements, started_at=checked_at, reset_reason="snapshot_missing",
-            )
-            return False
-        payload = json.loads(raw)
-        expected_series = [_serialize_series(key) for key in sorted(requirements)]
-        last_observed_at = _parse_aware(payload.get("last_observed_at"), "last_observed_at")
-        if payload.get("version") != ACCEPTANCE_SCHEMA_VERSION or not isinstance(payload.get("series"), list):
-            self.configure_series(
-                requirements, started_at=checked_at, reset_reason="snapshot_incompatible",
-            )
-            return False
-        if not set(expected_series) & set(payload["series"]):
-            self.configure_series(
-                requirements, started_at=checked_at, reset_reason="snapshot_incompatible",
-            )
-            return False
-        observation_gap = (checked_at - last_observed_at).total_seconds() if last_observed_at else None
-        if observation_gap is None or not 0 <= observation_gap <= self.restart_restore_max_age_seconds:
-            self.configure_series(
-                requirements, started_at=checked_at, reset_reason="snapshot_stale",
-            )
-            return False
-        self.configure_series(
-            requirements, started_at=checked_at, reset_reason="restart_restore_prepare",
-        )
-        payload = self._retained_snapshot_payload(payload, checked_at=checked_at)
-        self._restore_state(payload, checked_at=checked_at, last_observed_at=last_observed_at)
-        self._last_observed_at = None
-        self._last_trade_at = None
-        self._pending_latency.clear()
-        first_bucket = _next_full_bucket(checked_at)
-        self._next_bucket = {
-            product_id: max(start, first_bucket)
-            for product_id, start in self._next_bucket.items()
-        }
-        self._gap_started_at.clear()
-        self._active_repair_sla_breaches.clear()
-        self._accrual_resumed_at = None
-        self._restart_recovery_pending = True
-        self._restart_recovery_gap_series.clear()
-        self._restart_recovery_seen_buckets.clear()
-        self._restart_gap_capture_pending = True
-        self._restart_boundary_buckets.clear()
-        self._restart_capture_next_bucket = False
-        self._capture_initial_evidence_restart_gaps = False
-        self._initial_evidence_restart_bucket_ids.clear()
-        return True
-
     def _reset_window(
         self,
         started_at: datetime,
@@ -1080,7 +1026,10 @@ class StreamAcceptanceTracker:
             raise ValueError("acceptance pending latency state is invalid")
         restored = {}
         for serialized, latency in raw_pending.items():
-            key = _deserialize_bucket(serialized)
+            try:
+                key = _deserialize_bucket(serialized)
+            except (TypeError, ValueError) as exc:
+                raise ValueError("acceptance pending latency state is invalid") from exc
             if key[0] not in self._next_bucket or key[1] < self._next_bucket[key[0]]:
                 raise ValueError("acceptance pending latency state is invalid")
             if latency is not None and (not isinstance(latency, (int, float)) or isinstance(latency, bool)):
@@ -1161,55 +1110,3 @@ class StreamAcceptanceTracker:
         if len(restored) > self._repair_sla_breach_count:
             raise ValueError("acceptance repair breach counters are inconsistent")
         return restored
-
-
-def _next_full_bucket(started_at: datetime) -> int:
-    return math.ceil(started_at.timestamp() / ONE_MINUTE_SECONDS) * ONE_MINUTE_SECONDS
-
-
-def _serialize_series(key: tuple[str, str]) -> str:
-    return f"{key[0]}|{key[1]}"
-
-
-def _serialize_bucket(key: tuple[str, int]) -> str:
-    return f"{key[0]}|{key[1]}"
-
-
-def _deserialize_bucket(value: Any) -> tuple[str, int]:
-    if not isinstance(value, str) or "|" not in value:
-        raise ValueError("acceptance pending latency state is invalid")
-    product_id, raw_start = value.rsplit("|", 1)
-    try:
-        start = int(raw_start)
-    except ValueError as exc:
-        raise ValueError("acceptance pending latency state is invalid") from exc
-    if not product_id or start < 0 or start % ONE_MINUTE_SECONDS:
-        raise ValueError("acceptance pending latency state is invalid")
-    return product_id, start
-
-
-def _deserialize_series(value: Any) -> tuple[str, str]:
-    if not isinstance(value, str) or "|" not in value:
-        raise ValueError("acceptance series key is invalid")
-    product_id, timeframe = value.rsplit("|", 1)
-    if not product_id or not timeframe:
-        raise ValueError("acceptance series key is invalid")
-    return product_id, timeframe
-
-
-def _parse_aware(value: Any, field: str) -> datetime | None:
-    if value is None:
-        return None
-    if not isinstance(value, str):
-        raise ValueError(f"acceptance {field} timestamp is invalid")
-    return _require_aware(datetime.fromisoformat(value), f"acceptance {field}")
-
-
-def _require_aware(value: datetime, field: str) -> datetime:
-    if value.tzinfo is None or value.utcoffset() is None:
-        raise ValueError(f"{field} must be timezone-aware")
-    return value
-
-
-def _ratio_pct(numerator: int, denominator: int) -> float | None:
-    return round((numerator / denominator) * 100, 6) if denominator else None
