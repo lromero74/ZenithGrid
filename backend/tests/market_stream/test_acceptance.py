@@ -744,6 +744,40 @@ def test_fresh_evidence_generation_ignores_only_post_restore_restart_backlog():
     assert live["degraded_series_count"] == 1
 
 
+def test_fresh_evidence_generation_collects_startup_backlog_until_sealed():
+    key = ("BTC-USD", "ONE_MINUTE")
+    tracker = StreamAcceptanceTracker()
+    tracker.configure_series(
+        {key: 1},
+        started_at=BASE_TIME,
+        reset_reason="evidence_generation_changed",
+    )
+
+    tracker.set_initial_restart_backlog(({key: frozenset({BASE_START})}, False))
+    tracker.set_initial_restart_backlog(({key: frozenset({BASE_START + 60})}, False))
+    tracker.observe(
+        degraded_series={key},
+        restart_recovery=({key: frozenset({BASE_START, BASE_START + 60})}, False),
+        now=BASE_TIME + timedelta(seconds=2),
+    )
+    startup = tracker.snapshot(now=BASE_TIME + timedelta(seconds=2))
+
+    assert tracker.initial_restart_backlog_pending is True
+    assert startup["degraded_series_count"] == 0
+    assert startup["evidence_started_at"] is None
+
+    tracker.seal_initial_restart_backlog()
+    tracker.observe(
+        degraded_series={key},
+        restart_recovery=({key: frozenset({BASE_START, BASE_START + 60, BASE_START + 120})}, False),
+        now=BASE_TIME + timedelta(seconds=3),
+    )
+    live = tracker.snapshot(now=BASE_TIME + timedelta(seconds=3))
+
+    assert tracker.initial_restart_backlog_pending is False
+    assert live["degraded_series_count"] == 1
+
+
 def test_fresh_evidence_generation_fails_closed_without_post_restore_baseline():
     key = ("BTC-USD", "ONE_MINUTE")
     tracker = StreamAcceptanceTracker()

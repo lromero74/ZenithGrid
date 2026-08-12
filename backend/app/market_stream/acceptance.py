@@ -110,6 +110,11 @@ class StreamAcceptanceTracker:
         """Whether a canonical close can complete the post-restart recovery proof."""
         return bool(self._restart_boundary_buckets)
 
+    @property
+    def initial_restart_backlog_pending(self) -> bool:
+        """Whether a fresh cohort is still collecting bounded startup restart state."""
+        return self._capture_initial_evidence_restart_gaps
+
     def configure_series(
         self,
         requirements: dict[tuple[str, str], int],
@@ -158,16 +163,25 @@ class StreamAcceptanceTracker:
         pipeline. If startup does not provide it, restart gaps remain live and
         block the cohort rather than being inferred from a later observation.
         """
-        if not self._capture_initial_evidence_restart_gaps:
-            return
         restart_buckets, _restart_quarantine_pending = restart_recovery
         configured = set(self._requirements)
-        self._initial_evidence_restart_bucket_ids = {
+        initial_bucket_ids = {
             (product_id, timeframe, bucket_start)
             for (product_id, timeframe), bucket_starts in restart_buckets.items()
             if (product_id, timeframe) in configured
             for bucket_start in bucket_starts
         }
+        if not self._capture_initial_evidence_restart_gaps:
+            return
+        self._initial_evidence_restart_bucket_ids.update(initial_bucket_ids)
+        for product_id, timeframe, _bucket_start in initial_bucket_ids:
+            key = (product_id, timeframe)
+            self._restart_recovery_gap_series.discard(key)
+            self._gap_started_at.pop(key, None)
+            self._active_repair_sla_breaches.discard(key)
+
+    def seal_initial_restart_backlog(self) -> None:
+        """End the bounded startup baseline; later restart gaps remain live."""
         self._capture_initial_evidence_restart_gaps = False
 
     def retain_series(
@@ -539,7 +553,7 @@ class StreamAcceptanceTracker:
         self._readiness_observed = True
         # Evidence accrues only while every series is warmed and no restart
         # challenge blocks; blips pause the clock instead of resetting it.
-        blocked = bool(warming) or restart_blocked
+        blocked = bool(warming) or restart_blocked or self._capture_initial_evidence_restart_gaps
         if blocked and self._accrual_resumed_at is not None:
             if not first_observation:
                 # The span before the very first observation is unproven

@@ -905,31 +905,39 @@ def test_supervisor_holds_watermark_for_raw_exchange_trade_id_gap_until_replay_p
 
 
 @pytest.mark.asyncio
-async def test_fresh_evidence_baseline_waits_for_initial_transport_observation():
+async def test_fresh_evidence_baseline_collects_until_every_initial_socket_is_active():
     acceptance = MagicMock()
     pipeline = AsyncMock()
     pipeline.get_restart_quarantine_state_for.return_value = ({}, False)
     supervisor = CoinbaseStreamSupervisor(
-        StreamMarketDataConfig(enabled=True),
+        StreamMarketDataConfig(enabled=True, market_trade_sources=2),
         redis=AsyncMock(),
         candle_pipeline=pipeline,
         acceptance_tracker=acceptance,
     )
     supervisor._acceptance_requirements = {("BTC-USD", "ONE_MINUTE"): 1}
+    supervisor._shard_products[0].add("BTC-USD")
 
-    await supervisor.capture_initial_evidence_restart_backlog()
-
-    pipeline.get_restart_quarantine_state_for.assert_not_awaited()
-    acceptance.set_initial_restart_backlog.assert_not_called()
-
-    supervisor._transport_observed_products.add("BTC-USD")
     await supervisor.capture_initial_evidence_restart_backlog()
 
     pipeline.get_restart_quarantine_state_for.assert_awaited_once_with(
         {("BTC-USD", "ONE_MINUTE"): 1},
     )
     acceptance.set_initial_restart_backlog.assert_called_once_with(({}, False))
-    assert supervisor._initial_evidence_restart_backlog_captured is True
+    acceptance.seal_initial_restart_backlog.assert_not_called()
+
+    supervisor._active_websockets[(0, 0)] = MagicMock()
+    await supervisor.capture_initial_evidence_restart_backlog()
+
+    assert pipeline.get_restart_quarantine_state_for.await_count == 2
+    acceptance.seal_initial_restart_backlog.assert_not_called()
+
+    supervisor._active_websockets[(0, 1)] = MagicMock()
+    await supervisor.capture_initial_evidence_restart_backlog()
+
+    assert pipeline.get_restart_quarantine_state_for.await_count == 3
+    acceptance.seal_initial_restart_backlog.assert_called_once_with()
+    assert supervisor._initial_evidence_restart_backlog_sealed is True
 
 
 def test_supervisor_ignores_advanced_trade_ids_for_exchange_replay():
