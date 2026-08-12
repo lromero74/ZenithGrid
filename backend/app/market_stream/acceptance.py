@@ -68,6 +68,7 @@ class StreamAcceptanceTracker(StreamAcceptancePersistenceMixin):
         self._one_minute_products: tuple[str, ...] = ()
         self._next_bucket: dict[str, int] = {}
         self._product_expected_closes: dict[str, int] = {}
+        self._product_canonical_finalized_closes: dict[str, int] = {}
         self._pending_latency: dict[tuple[str, int], float | None] = {}
         self._gap_started_at: dict[tuple[str, str], datetime] = {}
         self._active_repair_sla_breaches: set[tuple[str, str]] = set()
@@ -160,6 +161,7 @@ class StreamAcceptanceTracker(StreamAcceptancePersistenceMixin):
         self._requirements = series
         self._one_minute_products = one_minute_products
         self._product_expected_closes = {product_id: 0 for product_id in one_minute_products}
+        self._product_canonical_finalized_closes = {product_id: 0 for product_id in one_minute_products}
         self._reconnect_quarantined_products.clear()
         self._warming_series = set()
         self._readiness_observed = False
@@ -258,7 +260,10 @@ class StreamAcceptanceTracker(StreamAcceptancePersistenceMixin):
             for product_id in one_minute_products
         }
         self._product_expected_closes = {
-            product_id: self._product_expected_closes.get(product_id, 0)
+            product_id: self._product_expected_closes.get(product_id, 0) for product_id in one_minute_products
+        }
+        self._product_canonical_finalized_closes = {
+            product_id: self._product_canonical_finalized_closes.get(product_id, 0)
             for product_id in one_minute_products
         }
         self._pending_latency = {
@@ -286,6 +291,7 @@ class StreamAcceptanceTracker(StreamAcceptancePersistenceMixin):
         self._one_minute_products = ()
         self._next_bucket.clear()
         self._product_expected_closes.clear()
+        self._product_canonical_finalized_closes.clear()
         self._pending_latency.clear()
         self._gap_started_at.clear()
         self._active_repair_sla_breaches.clear()
@@ -467,16 +473,19 @@ class StreamAcceptanceTracker(StreamAcceptancePersistenceMixin):
         if not isinstance(accrue_evidence, bool):
             raise ValueError("canonical close evidence accrual flag must be boolean")
         finalized = tuple(finalized)
-        finalized_count = sum(candle.timeframe == "ONE_MINUTE" for candle in finalized)
+        finalized_one_minute = tuple(candle for candle in finalized if candle.timeframe == "ONE_MINUTE")
         skipped_count = sum(timeframe == "ONE_MINUTE" for _product_id, timeframe, _start in skipped)
         if accrue_evidence:
-            self._canonical_finalized_closes += finalized_count
+            self._canonical_finalized_closes += len(finalized_one_minute)
             self._canonical_skipped_closes += skipped_count
+            for candle in finalized_one_minute:
+                if candle.product_id in self._product_canonical_finalized_closes:
+                    self._product_canonical_finalized_closes[candle.product_id] += 1
         if published_at is not None:
             checked_at = _require_aware(published_at, "canonical close publication time")
             if any(self._settle_restart_boundary(candle) for candle in finalized):
                 self._complete_restart_recovery(checked_at)
-        return finalized_count + skipped_count
+        return len(finalized_one_minute) + skipped_count
 
     def _settle_restart_boundary(self, candle: ClosedCandle) -> bool:
         key = (candle.product_id, candle.start)
@@ -648,7 +657,7 @@ class StreamAcceptanceTracker(StreamAcceptancePersistenceMixin):
         on_time_pct = _ratio_pct(self._on_time_closes, self._emitted_closes)
         sampled_products = sum(
             count >= MIN_PRODUCT_EXPECTED_CLOSES
-            for count in self._product_expected_closes.values()
+            for count in self._product_canonical_finalized_closes.values()
         )
         product_sample_coverage_pct = _ratio_pct(sampled_products, len(self._one_minute_products))
         evidence_accruing = self._accrual_resumed_at is not None
@@ -722,6 +731,7 @@ class StreamAcceptanceTracker(StreamAcceptancePersistenceMixin):
             },
             "expected_closes": self._expected_closes,
             "product_expected_closes": dict(sorted(self._product_expected_closes.items())),
+            "product_canonical_finalized_closes": dict(sorted(self._product_canonical_finalized_closes.items())),
             "sampled_product_count": sampled_products,
             "product_sample_coverage_pct": product_sample_coverage_pct,
             "emitted_closes": self._emitted_closes,
@@ -790,6 +800,7 @@ class StreamAcceptanceTracker(StreamAcceptancePersistenceMixin):
         first_bucket = _next_full_bucket(started_at)
         self._next_bucket = {product_id: first_bucket for product_id in self._one_minute_products}
         self._product_expected_closes = {product_id: 0 for product_id in self._one_minute_products}
+        self._product_canonical_finalized_closes = {product_id: 0 for product_id in self._one_minute_products}
         self._pending_latency.clear()
         self._last_trade_at = None
         self._gap_started_at.clear()
@@ -880,11 +891,12 @@ class StreamAcceptanceTracker(StreamAcceptancePersistenceMixin):
                 product_id: raw_next.get(product_id, first_bucket)
                 for product_id in products
             }
-        raw_product_counts = payload.get("product_expected_closes")
-        if isinstance(raw_product_counts, dict):
-            filtered["product_expected_closes"] = {
-                product_id: raw_product_counts.get(product_id, 0)
-                for product_id in products
+        if isinstance(raw_product_counts := payload.get("product_expected_closes"), dict):
+            filtered["product_expected_closes"] = {product_id: raw_product_counts.get(product_id, 0)
+                                                   for product_id in products}
+        if isinstance(raw_canonical_product_counts := payload.get("product_canonical_finalized_closes"), dict):
+            filtered["product_canonical_finalized_closes"] = {
+                product_id: raw_canonical_product_counts.get(product_id, 0) for product_id in products
             }
 
         def keep_bucket(serialized: Any) -> bool:
@@ -1081,10 +1093,16 @@ class StreamAcceptanceTracker(StreamAcceptancePersistenceMixin):
         if any(not isinstance(value, int) or isinstance(value, bool) or value < 0 for value in product_counts.values()):
             raise ValueError("acceptance product close counters are invalid")
         if sum(product_counts.values()) > self._expected_closes:
-            # Departed products' contributions stay in the aggregate, so the
-            # per-product sum over the current cohort may be smaller — never larger.
             raise ValueError("acceptance product close counters are inconsistent")
         self._product_expected_closes = dict(product_counts)
+        if (not isinstance(canonical_product_counts := payload.get("product_canonical_finalized_closes"), dict)
+                or set(canonical_product_counts) != set(self._one_minute_products)
+                or any(not isinstance(value, int) or isinstance(value, bool) or value < 0
+                       for value in canonical_product_counts.values())):
+            raise ValueError("acceptance canonical product close counters are invalid")
+        if sum(canonical_product_counts.values()) > self._canonical_finalized_closes:
+            raise ValueError("acceptance canonical product close counters are inconsistent")
+        self._product_canonical_finalized_closes = dict(canonical_product_counts)
 
     def _restore_gaps(self, payload: dict[str, Any], *, checked_at: datetime) -> dict[tuple[str, str], datetime]:
         raw_gaps = payload.get("gap_started_at", {})

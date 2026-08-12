@@ -278,8 +278,53 @@ def test_product_sample_coverage_requires_breadth_not_only_aggregate_volume():
 
     assert snapshot["product_expected_closes"]["BTC-USD"] == 30
     assert snapshot["product_expected_closes"]["ETH-USD"] == 0
-    assert snapshot["product_sample_coverage_pct"] == 50.0
+    assert snapshot["product_sample_coverage_pct"] == 0.0
     assert snapshot["gates"]["product_sample_coverage_95"] is False
+
+
+@pytest.mark.asyncio
+async def test_product_sample_coverage_requires_canonical_finalization_and_survives_restore():
+    requirements = {
+        ("BTC-USD", "ONE_MINUTE"): 1,
+        ("ETH-USD", "ONE_MINUTE"): 1,
+    }
+    tracker = StreamAcceptanceTracker()
+    tracker.configure_series(requirements, started_at=BASE_TIME)
+
+    for offset in range(0, 30 * 60, 60):
+        tracker.record_canonical_closes((_candle("BTC-USD", BASE_START + offset),))
+
+    tracker.record_canonical_closes(
+        (_candle("ETH-USD", BASE_START),),
+        accrue_evidence=False,
+    )
+    partial = tracker.snapshot(now=BASE_TIME + timedelta(minutes=30))
+
+    assert partial["product_canonical_finalized_closes"] == {"BTC-USD": 30, "ETH-USD": 0}
+    assert partial["sampled_product_count"] == 1
+    assert partial["product_sample_coverage_pct"] == 50.0
+
+    for offset in range(0, 30 * 60, 60):
+        tracker.record_canonical_closes((_candle("ETH-USD", BASE_START + offset),))
+
+    tracker.observe(degraded_series=set(), now=BASE_TIME + timedelta(minutes=30))
+    snapshot = tracker.snapshot(now=BASE_TIME + timedelta(minutes=30))
+    assert snapshot["product_canonical_finalized_closes"] == {"BTC-USD": 30, "ETH-USD": 30}
+    assert snapshot["sampled_product_count"] == 2
+    assert snapshot["product_sample_coverage_pct"] == 100.0
+
+    redis = AsyncMock()
+    redis.get.return_value = json.dumps(snapshot)
+    restored = StreamAcceptanceTracker()
+
+    assert await restored.restore_snapshot(
+        redis,
+        requirements,
+        now=BASE_TIME + timedelta(minutes=31),
+    ) is True
+    restored_snapshot = restored.snapshot(now=BASE_TIME + timedelta(minutes=31))
+    assert restored_snapshot["product_canonical_finalized_closes"] == {"BTC-USD": 30, "ETH-USD": 30}
+    assert restored_snapshot["product_sample_coverage_pct"] == 100.0
 
 
 def test_cold_history_is_diagnostic_and_does_not_pause_acceptance_clock():
