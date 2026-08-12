@@ -85,6 +85,12 @@ def test_recovery_exercise_telemetry_preflight_is_fail_closed():
 
     assert recovery_exercise_telemetry_rejection_reason(health, acceptance, 0) is None
 
+    acceptance["gates"]["history_ready_100"] = False
+    acceptance["warming_series_count"] = 42
+    assert recovery_exercise_telemetry_rejection_reason(health, acceptance, 0) is None
+    acceptance["gates"]["history_ready_100"] = True
+    acceptance["warming_series_count"] = 0
+
     acceptance["restart_recovery_pending"] = True
     assert recovery_exercise_telemetry_rejection_reason(health, acceptance, 0) == "restart_recovery_pending"
     acceptance["restart_recovery_pending"] = False
