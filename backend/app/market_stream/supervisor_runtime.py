@@ -81,8 +81,6 @@ class StreamSupervisorRuntimeMixin:
         )
         if telemetry_reason is not None:
             return telemetry_reason
-        if self.candle_pipeline.get_warming_requirements():
-            return "history_not_ready"
         if self.candle_pipeline.get_gap_requirements():
             return "existing_gap"
         if not all(
