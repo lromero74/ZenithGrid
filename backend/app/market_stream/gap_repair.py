@@ -76,8 +76,8 @@ class BoundedCandleBackfill:
     ) -> None:
         if max_concurrency <= 0 or max_requests_per_run <= 0:
             raise ValueError("backfill concurrency and request budget must be positive")
-        if request_owner not in {"repair", "parity"}:
-            raise ValueError("backfill request owner must be repair or parity")
+        if request_owner not in {"repair", "canonical", "parity"}:
+            raise ValueError("backfill request owner must be repair, canonical, or parity")
         if priority and request_permit is None:
             raise ValueError("priority backfill requires a request permit")
         self.fetch_candles = fetch_candles or partial(

@@ -76,6 +76,7 @@ class CoinbaseStreamSupervisor(StreamSupervisorRuntimeMixin, ProductUniverseCoor
         acceptance_tracker: StreamAcceptanceTracker | None = None,
         rest_budget: StreamRestRequestBudget | None = None,
         trade_replay: ExchangeTradeReplay | None = None,
+        canonical_backfill: BoundedCandleBackfill | None = None,
         shadow_evaluation_factory: Callable[[StreamSubscriptionIndex, StreamCandlePipeline], Any] | None = None,
         execution_evaluation_factory: Callable[[StreamSubscriptionIndex, StreamCandlePipeline], Any] | None = None,
         route_ownership_controller: Any = None,
@@ -108,6 +109,7 @@ class CoinbaseStreamSupervisor(StreamSupervisorRuntimeMixin, ProductUniverseCoor
         self.parity_service = parity_service
         self.acceptance_tracker = acceptance_tracker
         self.rest_budget = rest_budget
+        self.canonical_backfill = canonical_backfill
         self.trade_replay = trade_replay or (
             ExchangeTradeReplay(rest_budget=rest_budget) if rest_budget is not None else None
         )
@@ -191,11 +193,11 @@ class CoinbaseStreamSupervisor(StreamSupervisorRuntimeMixin, ProductUniverseCoor
         )
         self.canonical_close_finalizer = (
             CanonicalCloseFinalizer(
-                parity_service.canonical_reference_backfill,
+                canonical_backfill or parity_service.canonical_reference_backfill,
                 settle_delay_seconds=CANONICAL_CLOSE_PUBLICATION_GRACE_SECONDS,
                 max_requests_per_minute=config.canonical_close_requests_per_minute,
             )
-            if parity_service is not None and backfill is not None
+            if backfill is not None and (canonical_backfill is not None or parity_service is not None)
             else None
         )
         self._task: asyncio.Task | None = None
@@ -702,7 +704,7 @@ class CoinbaseStreamSupervisor(StreamSupervisorRuntimeMixin, ProductUniverseCoor
             return
         request_limit = None
         if self.rest_budget is not None:
-            owner_limit = self.rest_budget.snapshot().get("owner_limits", {}).get("parity")
+            owner_limit = self.rest_budget.snapshot().get("owner_limits", {}).get("canonical")
             if isinstance(owner_limit, int) and not isinstance(owner_limit, bool) and owner_limit >= 0:
                 request_limit = owner_limit
         result = await finalizer.finalize_ready_candles(now=now, request_limit=request_limit)

@@ -23,7 +23,11 @@ from app.market_stream.parity import CandleParityService
 from app.market_stream.requirements import StreamRequirementLoader
 from app.market_stream.route_ownership import RouteOwnershipStore, StreamOwnershipLease
 from app.market_stream.route_ownership_controller import StreamRouteOwnershipController
-from app.market_stream.rest_budget import StreamRestRequestBudget
+from app.market_stream.rest_budget import (
+    STREAM_PARITY_DIAGNOSTIC_REQUESTS_PER_MINUTE,
+    STREAM_REPLAY_REQUESTS_PER_MINUTE,
+    StreamRestRequestBudget,
+)
 from app.market_stream.shadow_evaluator import ShadowStrategyEvaluator
 from app.market_stream.shadow_state import ShadowStateStore
 from app.market_stream.shadow_work_journal import ShadowWorkJournal
@@ -72,18 +76,32 @@ async def start_market_stream(app: Any, settings: Any, redis: Any, *, rest_monit
     canonical_capacity = getattr(config, "canonical_close_requests_per_minute", 48)
     if not isinstance(canonical_capacity, int) or isinstance(canonical_capacity, bool):
         canonical_capacity = 48
+    replay_capacity = min(STREAM_REPLAY_REQUESTS_PER_MINUTE, canonical_capacity - 1)
+    available_capacity = canonical_capacity - replay_capacity
+    parity_capacity = min(STREAM_PARITY_DIAGNOSTIC_REQUESTS_PER_MINUTE, available_capacity - 1)
+    canonical_owner_capacity = available_capacity - parity_capacity
     rest_budget = StreamRestRequestBudget(
         max_requests_per_minute=canonical_capacity,
-        replay_requests_per_minute=3,
+        repair_requests_per_minute=0,
+        canonical_requests_per_minute=canonical_owner_capacity,
+        parity_requests_per_minute=parity_capacity,
+        replay_requests_per_minute=replay_capacity,
     )
     acceptance_tracker = StreamAcceptanceTracker(
         allowed_lateness_seconds=config.allowed_lateness_seconds,
-        canonical_requests_per_minute=canonical_capacity,
+        canonical_requests_per_minute=canonical_owner_capacity,
     )
     repair = BoundedCandleBackfill(
         max_requests_per_run=rest_budget.max_requests_per_minute,
         request_permit=rest_budget.reserve_request,
         request_owner="repair",
+        priority=True,
+    )
+    canonical_backfill = BoundedCandleBackfill(
+        max_concurrency=1,
+        max_requests_per_run=rest_budget.max_requests_per_minute,
+        request_permit=rest_budget.reserve_request,
+        request_owner="canonical",
         priority=True,
     )
     parity_backfill = (
@@ -94,7 +112,7 @@ async def start_market_stream(app: Any, settings: Any, redis: Any, *, rest_monit
             request_owner="parity",
             priority=True,
         )
-        if config.parity_sample_size > 0
+        if config.parity_sample_size > 0 and parity_capacity > 0
         else None
     )
     parity_service = (
@@ -107,7 +125,7 @@ async def start_market_stream(app: Any, settings: Any, redis: Any, *, rest_monit
             initial_sample_delay_seconds=CANONICAL_CLOSE_PUBLICATION_GRACE_SECONDS,
             publication_lag_seconds=CANONICAL_CLOSE_PUBLICATION_GRACE_SECONDS,
         )
-        if config.parity_sample_size > 0
+        if config.parity_sample_size > 0 and parity_backfill is not None
         else None
     )
     rate_limit_observer = partial(
@@ -117,6 +135,7 @@ async def start_market_stream(app: Any, settings: Any, redis: Any, *, rest_monit
         parity_service,
     )
     repair.rate_limit_observer = rate_limit_observer
+    canonical_backfill.rate_limit_observer = rate_limit_observer
     if parity_backfill is not None:
         parity_backfill.rate_limit_observer = rate_limit_observer
     rate_limit_unsubscribe = None
@@ -177,6 +196,7 @@ async def start_market_stream(app: Any, settings: Any, redis: Any, *, rest_monit
             backfill=repair,
             rest_budget=rest_budget,
             parity_service=parity_service,
+            canonical_backfill=canonical_backfill,
             acceptance_tracker=acceptance_tracker,
             shadow_evaluation_factory=shadow_evaluation_factory,
             execution_evaluation_factory=execution_evaluation_factory,

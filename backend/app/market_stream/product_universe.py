@@ -108,6 +108,8 @@ class ProductUniverseCoordinatorMixin:
         mapping.update(self._product_plan.logical_to_transport)
         if isinstance(self.backfill, BoundedCandleBackfill):
             self.backfill.configure_product_transports(mapping)
+        if isinstance(self.canonical_backfill, BoundedCandleBackfill):
+            self.canonical_backfill.configure_product_transports(mapping)
         if isinstance(self.parity_service, CandleParityService):
             self.parity_service.configure_product_transports(mapping)
 
