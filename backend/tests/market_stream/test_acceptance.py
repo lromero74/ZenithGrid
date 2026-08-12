@@ -193,6 +193,28 @@ def test_quiet_product_interval_is_not_counted_as_a_missing_candle():
     assert snapshot["availability_pct"] == 100.0
 
 
+def test_snapshot_trade_is_not_counted_as_acceptance_evidence():
+    tracker = StreamAcceptanceTracker(allowed_lateness_seconds=2)
+    tracker.configure_series({("BTC-USD", "ONE_MINUTE"): 1}, started_at=BASE_TIME)
+    snapshot_trade = TradeEvent(
+        product_id="BTC-USD",
+        trade_id="snapshot-trade",
+        price=Decimal("100"),
+        size=Decimal("1"),
+        side="BUY",
+        event_time=BASE_TIME + timedelta(seconds=1),
+        sequence_num=1,
+        snapshot=True,
+    )
+
+    assert tracker.record_trades((snapshot_trade,)) == 0
+    tracker.observe(degraded_series=set(), now=BASE_TIME + timedelta(seconds=182))
+    snapshot = tracker.snapshot(now=BASE_TIME + timedelta(seconds=182))
+
+    assert snapshot["expected_closes"] == 0
+    assert snapshot["missing_closes"] == 0
+
+
 def test_zero_close_grace_waits_for_the_close_sla_before_counting_a_missing_candle():
     tracker = StreamAcceptanceTracker(allowed_lateness_seconds=0, close_sla_seconds=2)
     tracker.configure_series({("BTC-USD", "ONE_MINUTE"): 1}, started_at=BASE_TIME)
@@ -1375,7 +1397,7 @@ async def test_snapshot_restore_rejects_malformed_pending_bucket_state():
 
 
 @pytest.mark.asyncio
-async def test_contaminated_current_schema_snapshot_starts_clean_without_granting_restart_recovery():
+async def test_pre_snapshot_filter_schema_starts_clean_without_granting_restart_recovery():
     key = ("BTC-USD", "ONE_MINUTE")
     original = StreamAcceptanceTracker(continuity_gap_seconds=60)
     original.configure_series({key: 1}, started_at=BASE_TIME)

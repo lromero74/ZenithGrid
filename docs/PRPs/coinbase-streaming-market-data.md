@@ -1468,6 +1468,11 @@ the correction is deliberately rejected on restore so pre-fix startup-miss count
 new canonical evidence window; the resulting cohort remains fail-closed until it earns its own recovery,
 availability, parity, duration, volume, reconnect, and resource evidence.
 
+Coinbase subscription snapshots are not live trades and must never create acceptance-close obligations.
+Acceptance now filters them exactly as the candle pipeline does. The correction starts another schema generation
+so snapshot-only misses from the preceding cohort cannot be reused; Phase 3 remains fail-closed until the new
+live-only cohort independently meets every canonical transport gate.
+
 Initial Fedora shadow-acceptance ceilings are intentionally conservative for the
 current production host. Review a representative busy 15-minute interval and the complete
 evidence-collection window before passing `--resource-budget-reviewed`:
