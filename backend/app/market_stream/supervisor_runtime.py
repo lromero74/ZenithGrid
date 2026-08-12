@@ -284,6 +284,11 @@ class StreamSupervisorRuntimeMixin:
                             source_key=source_key,
                             observed_at=received_at,
                         )
+                        await self.quarantine_startup_first_live_buckets(
+                            message,
+                            source_key=source_key,
+                            observed_at=received_at,
+                        )
                         self.record_live_trade_observations(message, source_key)
                         sequence_gaps = self.health.record_message(
                             message,

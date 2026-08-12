@@ -2541,6 +2541,7 @@
         "_stop_execution_components",
         "finalize_canonical_closes",
         "handle_published_candles",
+        "quarantine_startup_first_live_buckets",
         "quarantine_uncovered_snapshot_buckets",
         "reconcile_subscriptions",
         "record_live_trade_observations",

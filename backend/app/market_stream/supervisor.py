@@ -159,6 +159,7 @@ class CoinbaseStreamSupervisor(StreamSupervisorRuntimeMixin, ProductUniverseCoor
             source_key: {}
             for source_key in self._socket_products
         }
+        self._startup_first_live_products: set[str] = set()
         self._source_last_trade_ids = {
             source_key: {}
             for source_key in self._socket_products
@@ -267,6 +268,42 @@ class CoinbaseStreamSupervisor(StreamSupervisorRuntimeMixin, ProductUniverseCoor
             await self.candle_pipeline.quarantine_buckets(
                 {(product_id, bucket_start) for product_id in product_ids},
             )
+
+    async def quarantine_startup_first_live_buckets(
+        self,
+        message: ParsedProtocolMessage,
+        *,
+        source_key: tuple[int, int],
+        observed_at: datetime,
+    ) -> None:
+        """Exclude a startup source's first partial live minute from raw candle evidence."""
+        if observed_at.tzinfo is None or observed_at.utcoffset() is None:
+            raise ValueError("startup live observation time must be timezone-aware")
+        observed_bucket_start = int(observed_at.timestamp() // ONE_MINUTE_SECONDS) * ONE_MINUTE_SECONDS
+        first_live_buckets = self._source_first_live_trade_buckets[source_key]
+        products = {
+            trade.product_id
+            for trade in message.trades
+            if (
+                not trade.snapshot
+                and trade.product_id in self._startup_first_live_products
+                and trade.product_id not in first_live_buckets
+                and int(trade.event_time.timestamp() // ONE_MINUTE_SECONDS) * ONE_MINUTE_SECONDS
+                == observed_bucket_start
+                and not self._has_confirmed_alternate_source(
+                    trade.product_id,
+                    source_key,
+                    observed_bucket_start,
+                )
+            )
+        }
+        if not products:
+            return
+        self._startup_first_live_products.difference_update(products)
+        await self.candle_pipeline.quarantine_buckets(
+            {(product_id, observed_bucket_start) for product_id in products},
+            restart=True,
+        )
 
     def _has_confirmed_alternate_source(
         self,
@@ -421,6 +458,7 @@ class CoinbaseStreamSupervisor(StreamSupervisorRuntimeMixin, ProductUniverseCoor
         )
 
         self.health.register_products(products)
+        self._startup_first_live_products = set(products)
         started_at = datetime.now(timezone.utc)
         await self.candle_pipeline.restore(products, started_at=started_at)
         if self.backfill is not None and self._requirements:
