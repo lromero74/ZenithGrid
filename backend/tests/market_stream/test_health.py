@@ -51,9 +51,9 @@ def test_health_snapshot_exposes_adaptive_rest_budget_and_active_throttle_alert(
         "effective_max_requests_per_minute": 12,
         "min_interval_seconds": 1,
         "window_requests": 7,
-        "owner_limits": {"repair": 12, "parity": 0, "replay": 3},
+        "owner_limits": {"repair": 12, "canonical": 0, "parity": 0, "replay": 3},
         "total_requests": 42,
-        "requests_by_owner": {"repair": 42, "parity": 0, "replay": 1},
+        "requests_by_owner": {"repair": 42, "canonical": 0, "parity": 0, "replay": 1},
         "rate_limit_events": 1,
         "cooldown_remaining_seconds": 45,
     }

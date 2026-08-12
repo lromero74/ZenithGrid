@@ -117,7 +117,7 @@ class StreamHealthTracker:
             for field in numeric
         ):
             raise ValueError("stream REST budget counters must be non-negative")
-        expected_owners = {"repair", "parity", "replay"}
+        expected_owners = {"repair", "canonical", "parity", "replay"}
         if any(
             not isinstance(telemetry[field], dict)
             or set(telemetry[field]) != expected_owners
