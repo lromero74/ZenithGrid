@@ -13,6 +13,8 @@
 - **The snapshot-filter correction begins a fresh Phase 3 evidence generation.** Previously persisted counters cannot carry snapshot-only misses into the corrected cohort.
 - **Partial first-live minutes quarantined by the candle pipeline no longer create acceptance-close obligations.** Phase 3 now counts only trades admitted to raw candle construction, preventing intentionally discarded startup buckets from appearing as missing candles.
 - **The startup-quarantine handoff correction begins a fresh Phase 3 evidence generation.** The corrected live-only cohort does not reuse counters created before the pipeline and acceptance paths were aligned.
+- **A startup bucket quarantined by either duplicate source is now excluded from acceptance across both feeds.** The second feed can no longer reintroduce an intentionally discarded partial minute as a missing-close obligation.
+- **The cross-source startup-quarantine correction begins a fresh Phase 3 evidence generation.** Counters from the preceding duplicate-source cohort are not reused.
 
 All notable changes to BTC-Bot will be documented in this file.
 
