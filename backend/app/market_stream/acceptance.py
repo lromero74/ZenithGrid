@@ -103,6 +103,11 @@ class StreamAcceptanceTracker:
         """Return when this generation first became fully ready to accrue evidence."""
         return self._evidence_started_at
 
+    @property
+    def has_pending_restart_boundary(self) -> bool:
+        """Whether a canonical close can complete the post-restart recovery proof."""
+        return bool(self._restart_boundary_buckets)
+
     def configure_series(
         self,
         requirements: dict[tuple[str, str], int],
@@ -311,21 +316,11 @@ class StreamAcceptanceTracker:
             close_at = datetime.fromtimestamp(candle.start + ONE_MINUTE_SECONDS, tz=timezone.utc)
             self._pending_latency[key] = (checked_at - close_at).total_seconds()
             is_restart_boundary = key in self._restart_boundary_buckets
-            completed_restart_boundary = completed_restart_boundary or is_restart_boundary
-            self._restart_boundary_buckets.discard(key)
             if is_restart_boundary:
-                self._pending_latency.pop(key, None)
-                self._next_bucket[candle.product_id] = max(
-                    self._next_bucket[candle.product_id], candle.start + ONE_MINUTE_SECONDS,
-                )
+                completed_restart_boundary = self._settle_restart_boundary(candle) or completed_restart_boundary
             added += 1
-        if completed_restart_boundary and self._restart_recovery_pending and not self._restart_boundary_buckets:
-            self._restart_recovery_count += 1
-            self._restart_recovery_pending = False
-            self._restart_recovery_gap_series.clear()
-            self._restart_recovery_seen_buckets.clear()
-            self._restart_gap_capture_pending = False
-            self._accrual_resumed_at = checked_at
+        if completed_restart_boundary:
+            self._complete_restart_recovery(checked_at)
         return added
 
     def record_trades(self, trades: Iterable[TradeEvent]) -> int:
@@ -383,15 +378,46 @@ class StreamAcceptanceTracker:
         finalized: Iterable[ClosedCandle],
         *,
         skipped: Iterable[tuple[str, str, int]] = (),
+        published_at: datetime | None = None,
+        accrue_evidence: bool = True,
     ) -> int:
         """Record terminal canonical one-minute finalization outcomes for this cohort."""
         if self._window_started_at is None:
             raise RuntimeError("acceptance series must be configured before canonical close recording")
+        if not isinstance(accrue_evidence, bool):
+            raise ValueError("canonical close evidence accrual flag must be boolean")
+        finalized = tuple(finalized)
         finalized_count = sum(candle.timeframe == "ONE_MINUTE" for candle in finalized)
         skipped_count = sum(timeframe == "ONE_MINUTE" for _product_id, timeframe, _start in skipped)
-        self._canonical_finalized_closes += finalized_count
-        self._canonical_skipped_closes += skipped_count
+        if accrue_evidence:
+            self._canonical_finalized_closes += finalized_count
+            self._canonical_skipped_closes += skipped_count
+        if published_at is not None:
+            checked_at = _require_aware(published_at, "canonical close publication time")
+            if any(self._settle_restart_boundary(candle) for candle in finalized):
+                self._complete_restart_recovery(checked_at)
         return finalized_count + skipped_count
+
+    def _settle_restart_boundary(self, candle: ClosedCandle) -> bool:
+        key = (candle.product_id, candle.start)
+        if candle.timeframe != "ONE_MINUTE" or key not in self._restart_boundary_buckets:
+            return False
+        self._restart_boundary_buckets.discard(key)
+        self._pending_latency.pop(key, None)
+        self._next_bucket[candle.product_id] = max(
+            self._next_bucket[candle.product_id], candle.start + ONE_MINUTE_SECONDS,
+        )
+        return True
+
+    def _complete_restart_recovery(self, checked_at: datetime) -> None:
+        if not self._restart_recovery_pending or self._restart_boundary_buckets:
+            return
+        self._restart_recovery_count += 1
+        self._restart_recovery_pending = False
+        self._restart_recovery_gap_series.clear()
+        self._restart_recovery_seen_buckets.clear()
+        self._restart_gap_capture_pending = False
+        self._accrual_resumed_at = checked_at
 
     def observe(
         self,

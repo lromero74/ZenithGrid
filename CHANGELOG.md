@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+
+- Complete the bounded restart-recovery proof from the authoritative canonical close without
+  crediting normal acceptance evidence before that evidence is ready.
 - **The bounded stream-reconnect exercise no longer waits for unrelated strategy-history warm-up.** It still requires a clean canonical transport baseline, zero repair-SLA breaches, drained shadow capture, full redundant coverage, dedup headroom, and a connected target shard.
 - **Startup parity now quarantines a delayed first live trade in its actual candle minute.** A socket message delivered after the minute rolls over can no longer seed an incomplete canonical candle.
 - **The delayed-first-trade parity cohort is discarded before Phase 3 evidence resumes.** Corrected startup coverage begins a fresh clean evidence generation.

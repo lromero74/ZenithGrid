@@ -699,9 +699,17 @@ class CoinbaseStreamSupervisor(StreamSupervisorRuntimeMixin, ProductUniverseCoor
         if (
             self.acceptance_tracker is not None
             and acceptance_active
-            and self.acceptance_tracker.evidence_started_at is not None
+            and (
+                self.acceptance_tracker.evidence_started_at is not None
+                or self.acceptance_tracker.has_pending_restart_boundary
+            )
         ):
-            self.acceptance_tracker.record_canonical_closes(result.finalized, skipped=result.skipped)
+            self.acceptance_tracker.record_canonical_closes(
+                result.finalized,
+                skipped=result.skipped,
+                published_at=now,
+                accrue_evidence=self.acceptance_tracker.evidence_started_at is not None,
+            )
         if not result.finalized:
             return
         completed: dict[tuple[str, str], list[Any]] = {}
