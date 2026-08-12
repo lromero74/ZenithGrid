@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Phase 3 now judges canonical REST candles against their authoritative REST finalization.** Raw websocket-versus-REST differences remain visible for operations, but can no longer quarantine the canonical transport cohort or block promotion when the candle dispatched to strategies is authoritative.
+- **The corrected canonical parity boundary starts a fresh Phase 3 evidence cohort.** Earlier samples that treated observational raw-feed differences as canonical failures are not reused.
 - Complete the bounded restart-recovery proof from the authoritative canonical close without
   crediting normal acceptance evidence before that evidence is ready.
 - **The bounded stream-reconnect exercise no longer waits for unrelated strategy-history warm-up.** It still requires a clean canonical transport baseline, zero repair-SLA breaches, drained shadow capture, full redundant coverage, dedup headroom, and a connected target shard.
