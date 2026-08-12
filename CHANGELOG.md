@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [v3.39.174] - 2026-08-12
+
+### Fixed
+
+- **Phase 3 restart recovery now preserves canonical close capacity while prioritizing bounded transport repairs.** Fresh one-minute evidence continues during recovery, and unavailable strategy history cannot consume recovery priority or delay transport acceptance.
+
 ## [v3.39.173] - 2026-08-12
 
 ### Fixed
