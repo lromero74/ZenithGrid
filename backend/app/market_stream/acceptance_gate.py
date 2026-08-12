@@ -329,7 +329,10 @@ def _same_evidence_generation(acceptance: dict[str, Any], parity: dict[str, Any]
     if parity.get("evidence_version") != 1 or isinstance(parity.get("evidence_version"), bool):
         return False
     try:
-        acceptance_start = _parse_aware(acceptance.get("window_started_at"), "window_started_at")
+        acceptance_start = _parse_aware(
+            acceptance.get("evidence_started_at", acceptance.get("window_started_at")),
+            "evidence_started_at",
+        )
         parity_start = _parse_aware(parity.get("evidence_started_at"), "evidence_started_at")
     except (TypeError, ValueError):
         return False
