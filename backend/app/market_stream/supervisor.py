@@ -319,6 +319,13 @@ class CoinbaseStreamSupervisor(StreamSupervisorRuntimeMixin, ProductUniverseCoor
             buckets,
             restart=True,
         )
+        if self.acceptance_tracker is not None:
+            self.acceptance_tracker.record_initial_restart_buckets(
+                tuple(
+                    (product_id, "ONE_MINUTE", bucket_start)
+                    for product_id, bucket_start in buckets
+                )
+            )
         return buckets
 
     def _has_confirmed_alternate_source(

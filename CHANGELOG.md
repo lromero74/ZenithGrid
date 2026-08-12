@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [v3.39.167] - 2026-08-12
+
+### Fixed
+- **A delayed first live trade now carries its exact startup-quarantined minute into the fresh Phase 3 baseline.** The intentionally discarded partial startup candle can no longer reappear as a live restart gap after its socket is active; later reconnect gaps remain fail-closed.
+- **The delayed-first-live startup correction starts a new Phase 3 evidence generation.** Samples affected by the prior startup classification are discarded automatically.
+
 ## [v3.39.166] - 2026-08-12
 
 ### Changed

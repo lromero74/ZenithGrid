@@ -1594,6 +1594,7 @@
         "record_candles",
         "record_canonical_closes",
         "record_coinbase_rate_limit",
+        "record_initial_restart_buckets",
         "record_reconnect_recovery",
         "record_trades",
         "restore_snapshot",

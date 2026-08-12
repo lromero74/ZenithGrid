@@ -5618,10 +5618,12 @@ async def test_startup_first_live_trade_quarantines_its_partial_minute():
 @pytest.mark.asyncio
 async def test_startup_first_live_trade_quarantines_its_event_minute_after_delivery_delay():
     pipeline = AsyncMock()
+    acceptance = MagicMock()
     supervisor = CoinbaseStreamSupervisor(
         StreamMarketDataConfig(enabled=True),
         redis=AsyncMock(),
         candle_pipeline=pipeline,
+        acceptance_tracker=acceptance,
     )
     supervisor._startup_first_live_products.add("BTC-USD")
     observed_at = datetime(2026, 8, 9, 14, 2, 5, tzinfo=timezone.utc)
@@ -5653,6 +5655,9 @@ async def test_startup_first_live_trade_quarantines_its_event_minute_after_deliv
         {("BTC-USD", int(event_at.timestamp() // 60) * 60)},
         restart=True,
     )
+    acceptance.record_initial_restart_buckets.assert_called_once_with((
+        ("BTC-USD", "ONE_MINUTE", int(event_at.timestamp() // 60) * 60),
+    ))
     assert supervisor._startup_first_live_products == set()
     assert quarantined == {("BTC-USD", int(event_at.timestamp() // 60) * 60)}
 
