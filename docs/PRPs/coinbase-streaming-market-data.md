@@ -356,6 +356,7 @@ when work is partial or a decision changes.
   - [x] Preserve validated sparse REST coverage when history normalization remains incomplete
   - [x] Plan closed exact-gap proof independently from full strategy-history warm-up
   - [x] Keep unavailable strategy-history readiness observational for canonical Phase 3 promotion
+  - [x] Quarantine delayed startup first-live trades by their event bucket before canonical parity
   - [x] Use one-page leading context for authoritative thin-market exact-gap proof
   - [x] Share aligned multi-timeframe exact-gap proof by unique physical page
   - [x] Prove all bounded same-series gap buckets covered by one validated page
