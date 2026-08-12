@@ -2,61 +2,23 @@
 
 import json
 import math
-from collections.abc import Iterable
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Iterable
 
 from app.market_stream.models import ClosedCandle, RestartGapBuckets, TradeEvent
-from app.utils.candle_utils import TIMEFRAME_MAP
+from app.market_stream.acceptance_targets import (
+    MIN_EVIDENCE_WINDOW_SECONDS,
+    ONE_MINUTE_SECONDS,
+    required_decision_comparisons,
+    required_evidence_closes,
+)
 
 
 ACCEPTANCE_REDIS_KEY = "zenith:market-stream:acceptance"
 ACCEPTANCE_SCHEMA_VERSION = 8
 ACCEPTANCE_TTL_SECONDS = 15 * 24 * 60 * 60
-ONE_MINUTE_SECONDS = 60
-MIN_EVIDENCE_WINDOW_SECONDS = 6 * 60 * 60
-MIN_STATISTICAL_SAMPLES = 3_000
-MIN_COHORT_CAPACITY_FRACTION = 0.35
 MIN_PRODUCT_EXPECTED_CLOSES = 30
 MIN_PRODUCT_SAMPLE_COVERAGE_PCT = 95.0
-SIX_HOUR_ONE_MINUTE_BUCKETS = MIN_EVIDENCE_WINDOW_SECONDS // ONE_MINUTE_SECONDS
-
-
-def required_evidence_closes(eligible_one_minute_series: int) -> int:
-    """Return the minimum trade-bearing candle sample for this exact cohort."""
-    if (
-        not isinstance(eligible_one_minute_series, int)
-        or isinstance(eligible_one_minute_series, bool)
-        or eligible_one_minute_series <= 0
-    ):
-        raise ValueError("eligible one-minute series must be a positive integer")
-    capacity = eligible_one_minute_series * SIX_HOUR_ONE_MINUTE_BUCKETS
-    return max(MIN_STATISTICAL_SAMPLES, math.ceil(capacity * MIN_COHORT_CAPACITY_FRACTION))
-
-
-def required_parity_comparisons(required_series: Iterable[tuple[str, str]]) -> int:
-    """Return the cohort-scaled REST parity target for the six-hour evidence window."""
-    series = tuple(required_series)
-    if not series or len(set(series)) != len(series):
-        raise ValueError("required parity series must be non-empty and unique")
-    if any(
-        not isinstance(product_id, str)
-        or not product_id
-        or not isinstance(timeframe, str)
-        or timeframe not in TIMEFRAME_MAP
-        for product_id, timeframe in series
-    ):
-        raise ValueError("required parity series contains an unsupported timeframe")
-    capacity = sum(
-        MIN_EVIDENCE_WINDOW_SECONDS // TIMEFRAME_MAP[timeframe]
-        for _product_id, timeframe in series
-    )
-    return max(MIN_STATISTICAL_SAMPLES, math.ceil(capacity * MIN_COHORT_CAPACITY_FRACTION))
-
-
-def required_decision_comparisons(eligible_one_minute_series: int) -> int:
-    """Return the context-identical decision sample required for this cohort."""
-    return required_evidence_closes(eligible_one_minute_series)
 
 
 class StreamAcceptanceTracker:
@@ -70,6 +32,7 @@ class StreamAcceptanceTracker:
         restart_restore_max_age_seconds: float = 120,
         max_series: int = 5_000,
         max_pending: int = 25_000,
+        canonical_requests_per_minute: int = 48,
     ) -> None:
         limits = (
             close_sla_seconds,
@@ -78,6 +41,7 @@ class StreamAcceptanceTracker:
             restart_restore_max_age_seconds,
             max_series,
             max_pending,
+            canonical_requests_per_minute,
         )
         if allowed_lateness_seconds < 0 or any(value <= 0 for value in limits):
             raise ValueError("acceptance limits must be positive and allowed lateness cannot be negative")
@@ -88,6 +52,7 @@ class StreamAcceptanceTracker:
         self.restart_restore_max_age_seconds = restart_restore_max_age_seconds
         self.max_series = max_series
         self.max_pending = max_pending
+        self.canonical_requests_per_minute = canonical_requests_per_minute
         self._requirements: tuple[tuple[str, str], ...] = ()
         self._one_minute_products: tuple[str, ...] = ()
         self._next_bucket: dict[str, int] = {}
@@ -568,12 +533,16 @@ class StreamAcceptanceTracker:
             else 0.0
         )
         evidence_target = (
-            required_evidence_closes(len(self._one_minute_products))
+            required_evidence_closes(
+                len(self._one_minute_products), self.canonical_requests_per_minute,
+            )
             if self._one_minute_products
             else None
         )
         decision_target = (
-            required_decision_comparisons(len(self._one_minute_products))
+            required_decision_comparisons(
+                len(self._one_minute_products), self.canonical_requests_per_minute,
+            )
             if self._one_minute_products
             else None
         )
