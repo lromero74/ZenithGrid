@@ -10,6 +10,10 @@ from app.market_stream.evidence_cohort import (
 )
 
 
+def test_evidence_generation_invalidates_pre_two_minute_canonical_references():
+    assert EVIDENCE_GENERATION == "canonical-one-minute-cohort-v5"
+
+
 @pytest.mark.asyncio
 async def test_generation_change_resets_acceptance_and_parity_without_restoring_stale_snapshots():
     requirements = {("BTC-USD", "ONE_MINUTE"): 20}
