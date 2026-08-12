@@ -452,7 +452,7 @@ class StreamSupervisorRuntimeMixin:
                 if self.shadow_evaluation_coordinator is not None:
                     try:
                         evidence_started_at = (
-                            self.acceptance_tracker.window_started_at
+                            self.acceptance_tracker.evidence_started_at
                             if self.acceptance_tracker is not None
                             and self.acceptance_tracker.evidence_started_at is not None
                             else None

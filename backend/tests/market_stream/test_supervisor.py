@@ -1641,7 +1641,7 @@ async def test_decision_evidence_waits_for_initial_acceptance_readiness():
             await supervisor._publish_health()
 
     assert coordinator.telemetry.await_args_list[0].args == (None,)
-    assert coordinator.telemetry.await_args_list[1].args == (generation,)
+    assert coordinator.telemetry.await_args_list[1].args == (ready_at,)
 
 
 @pytest.mark.asyncio
