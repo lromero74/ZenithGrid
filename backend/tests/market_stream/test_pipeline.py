@@ -567,7 +567,7 @@ async def test_planned_subscription_boundary_extends_exact_restart_gap_window():
 
 
 @pytest.mark.asyncio
-async def test_planned_subscription_retry_does_not_exempt_interior_live_gap():
+async def test_delayed_initial_subscription_attributes_all_startup_buckets_to_restart():
     checkpoints = AsyncMock()
     checkpoints.load_checkpoint.return_value = None
     pipeline = StreamCandlePipeline(redis=AsyncMock(), checkpoint_store=checkpoints)
@@ -575,11 +575,11 @@ async def test_planned_subscription_retry_does_not_exempt_interior_live_gap():
     await pipeline.restore(("BTC-USD",), started_at=BASE_TIME + timedelta(seconds=50))
     await pipeline.begin_observation(
         ("BTC-USD",),
-        observed_at=BASE_TIME + timedelta(seconds=125),
+        observed_at=BASE_TIME + timedelta(seconds=185),
         planned_restart=True,
     )
     await pipeline.process_trades(
-        (), received_at=BASE_TIME + timedelta(seconds=182), product_ids=("BTC-USD",),
+        (), received_at=BASE_TIME + timedelta(seconds=242), product_ids=("BTC-USD",),
     )
 
     key = ("BTC-USD", "ONE_MINUTE")
@@ -588,12 +588,14 @@ async def test_planned_subscription_retry_does_not_exempt_interior_live_gap():
     }, set(), ({
         key: frozenset({
             int(BASE_TIME.timestamp()),
+            int(BASE_TIME.timestamp()) + 60,
             int(BASE_TIME.timestamp()) + 120,
+            int(BASE_TIME.timestamp()) + 180,
         }),
     }, False))
 
     pipeline.store.mark_gap(
-        "BTC-USD", "ONE_MINUTE", bucket_start=int(BASE_TIME.timestamp()) + 60,
+        "BTC-USD", "ONE_MINUTE", bucket_start=int(BASE_TIME.timestamp()) + 240,
     )
 
     assert await pipeline.get_acceptance_state() == ({key}, set(), ({}, False))
@@ -625,6 +627,7 @@ async def test_partially_repaired_planned_subscription_gaps_remain_exact_restart
         key
     }, set(), ({
         key: frozenset({
+            int(BASE_TIME.timestamp()) + 60,
             int(BASE_TIME.timestamp()) + 120,
         }),
     }, False))
