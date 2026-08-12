@@ -884,7 +884,7 @@ class CoinbaseStreamSupervisor(StreamSupervisorRuntimeMixin, ProductUniverseCoor
             iteration_started_at = self.monotonic()
             checked_at = datetime.now(timezone.utc)
             pending, gap_windows = {}, {}
-            live_gap_keys = attempted_live_keys = set()
+            live_gap_keys = attempted_live_keys = active_recovery_gap_keys = set()
             backfill_started = backfill_returned = False
             try:
                 pending = self.candle_pipeline.get_repair_requirements(now=checked_at)
@@ -895,6 +895,9 @@ class CoinbaseStreamSupervisor(StreamSupervisorRuntimeMixin, ProductUniverseCoor
                 restart_recovery_pending = bool(
                     self.acceptance_tracker is not None
                     and self.acceptance_tracker.restart_recovery_pending
+                )
+                active_recovery_gap_keys = (
+                    live_gap_keys | restart_gap_keys if restart_recovery_pending else live_gap_keys
                 )
                 self.repair_telemetry.retain(live_gap_keys)
                 pending = {
@@ -939,7 +942,8 @@ class CoinbaseStreamSupervisor(StreamSupervisorRuntimeMixin, ProductUniverseCoor
                         set(result.completed) | set(result.errors), degraded_after_apply,
                         failures=self._repair_failures, not_before=self._repair_not_before,
                         interval_seconds=self.config.repair_interval_seconds,
-                        checked_at=checked_at, live_gap_keys=live_gap_keys | (gap_keys & set(result.completed)),
+                        checked_at=checked_at,
+                        live_gap_keys=active_recovery_gap_keys | (gap_keys & set(result.completed)),
                     )
                     self.repair_telemetry.record_result(
                         live_gap_keys=live_gap_keys, gap_windows=gap_windows,
@@ -952,7 +956,7 @@ class CoinbaseStreamSupervisor(StreamSupervisorRuntimeMixin, ProductUniverseCoor
                 update_repair_backoff(
                     set(pending), pending, failures=self._repair_failures, not_before=self._repair_not_before,
                     interval_seconds=self.config.repair_interval_seconds, checked_at=checked_at,
-                    live_gap_keys=live_gap_keys,
+                    live_gap_keys=active_recovery_gap_keys,
                 )
                 if backfill_started and not backfill_returned:
                     attempted_live_keys = set(live_gap_keys)
