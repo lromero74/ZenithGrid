@@ -3928,6 +3928,14 @@ the supervisor reset parity to the acceptance window start rather than the first
 start only for genuine continuity resets. The prior run is invalid for promotion; deploy this correction and
 collect a new clean cohort before exercising recovery or enabling the paper route.
 
+**Canonical-publication grace correction (2026-08-12):** direct Coinbase public REST probes showed that
+just-closed one-minute candles could change or remain absent through 85 seconds after close, while sampled
+active products were stable at 125 and 185 seconds. `v3.39.135` therefore increases the shared canonical
+publication grace to 120 seconds and advances the evidence marker to
+`canonical-one-minute-cohort-v5`. The deployment must discard every prior acceptance, parity, and decision
+sample collected using the 30-second grace; unavailable higher-timeframe history remains outside the
+one-minute Phase 3 acceptance cohort and must not delay this clean run.
+
 **Canonical trade-feed correction (2026-08-09):** the aligned `v3.39.89` cohort still produced real
 post-readiness OHLCV divergence with no late source arrivals or source reconnects. An isolated Advanced
 Trade `market_trades` capture reproduced the missing-trade candle values, proving the issue was upstream of

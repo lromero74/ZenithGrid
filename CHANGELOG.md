@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - **Canonical stream candles now wait two minutes for Coinbase publication to settle.** This avoids comparing or using provisional one-minute REST candles that Coinbase may still revise shortly after close.
+- **The updated canonical timing starts a fresh Phase 3 evidence cohort.** Earlier parity and decision samples collected against provisional references cannot be reused for promotion.
 
 ## [v3.39.134] - 2026-08-12
 
