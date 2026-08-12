@@ -5575,6 +5575,18 @@ async def test_startup_first_live_trade_keeps_bucket_when_alternate_was_live_bef
 
     pipeline.quarantine_buckets.assert_not_awaited()
     assert quarantined == set()
+    assert supervisor._startup_first_live_products == set()
+
+    supervisor._source_first_live_trade_buckets[(0, 0)].clear()
+
+    quarantined_after_reconnect = await supervisor.quarantine_startup_first_live_buckets(
+        message,
+        source_key=(0, 0),
+        observed_at=observed_at,
+    )
+
+    pipeline.quarantine_buckets.assert_not_awaited()
+    assert quarantined_after_reconnect == set()
 
 
 @pytest.mark.asyncio

@@ -15,6 +15,8 @@
 - **The startup-quarantine handoff correction begins a fresh Phase 3 evidence generation.** The corrected live-only cohort does not reuse counters created before the pipeline and acceptance paths were aligned.
 - **A startup bucket quarantined by either duplicate source is now excluded from acceptance across both feeds.** The second feed can no longer reintroduce an intentionally discarded partial minute as a missing-close obligation.
 - **The cross-source startup-quarantine correction begins a fresh Phase 3 evidence generation.** Counters from the preceding duplicate-source cohort are not reused.
+- **Alternate-covered first live trades now end startup classification immediately.** A later source reconnect can no longer relabel an already-covered product minute as a new startup repair gap.
+- **The alternate-covered startup correction begins a fresh Phase 3 evidence generation.** Existing counters and recovery attribution from the repeated-boundary cohort are rejected automatically.
 
 All notable changes to BTC-Bot will be documented in this file.
 

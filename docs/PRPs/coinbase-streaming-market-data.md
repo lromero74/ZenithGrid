@@ -4020,6 +4020,14 @@ receipt bucket and skipped that partial prior-minute candle, allowing the v10 co
 parity divergences. `v3.39.143` quarantines the trade's exact event bucket before ingestion. The v10 samples
 cannot prove the corrected boundary, so `canonical-one-minute-cohort-v11` starts a fresh clean Phase 3 run.
 
+**Alternate-covered startup lifecycle correction (2026-08-12):** an alternate source can legitimately cover a
+product's first live minute, so that minute must remain eligible. The prior guard retained the product's
+process-start marker in that case; after the source later reconnected, its next first-live trade could be
+misclassified as a fresh startup boundary and create a repeated restart-attributed repair. The lifecycle now
+clears the startup marker whenever the first live trade is observed, while quarantining only an uncovered first
+minute. `canonical-one-minute-cohort-v13` rejects the repeated-boundary cohort and requires a fresh tagged
+production run demonstrating that normal source reconnects do not manufacture restart-recovery gaps.
+
 **History-independent recovery proof (2026-08-12):** `v3.39.147` removes the last stale runtime
 `history_not_ready` rejection from the bounded operator reconnect command. Strategy-specific history remains
 fail-closed for evaluation and trading, but it is not a prerequisite for canonical transport recovery. On

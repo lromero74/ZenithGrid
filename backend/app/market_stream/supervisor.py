@@ -281,13 +281,21 @@ class CoinbaseStreamSupervisor(StreamSupervisorRuntimeMixin, ProductUniverseCoor
         if observed_at.tzinfo is None or observed_at.utcoffset() is None:
             raise ValueError("startup live observation time must be timezone-aware")
         first_live_buckets = self._source_first_live_trade_buckets[source_key]
-        buckets = {
-            (trade.product_id, int(trade.event_time.timestamp() // ONE_MINUTE_SECONDS) * ONE_MINUTE_SECONDS)
+        first_live_products = {
+            trade.product_id
             for trade in message.trades
             if (
                 not trade.snapshot
                 and trade.product_id in self._startup_first_live_products
                 and trade.product_id not in first_live_buckets
+            )
+        }
+        buckets = {
+            (trade.product_id, int(trade.event_time.timestamp() // ONE_MINUTE_SECONDS) * ONE_MINUTE_SECONDS)
+            for trade in message.trades
+            if (
+                not trade.snapshot
+                and trade.product_id in first_live_products
                 and not self._has_confirmed_alternate_source(
                     trade.product_id,
                     source_key,
@@ -295,9 +303,9 @@ class CoinbaseStreamSupervisor(StreamSupervisorRuntimeMixin, ProductUniverseCoor
                 )
             )
         }
+        self._startup_first_live_products.difference_update(first_live_products)
         if not buckets:
             return set()
-        self._startup_first_live_products.difference_update(product_id for product_id, _bucket_start in buckets)
         self._startup_quarantined_acceptance_buckets.update(buckets)
         await self.candle_pipeline.quarantine_buckets(
             buckets,
