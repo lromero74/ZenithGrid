@@ -5,12 +5,19 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from app.market_stream.close_finalizer import CanonicalCloseFinalizer
+from app.market_stream.close_finalizer import (
+    CANONICAL_CLOSE_PUBLICATION_GRACE_SECONDS,
+    CanonicalCloseFinalizer,
+)
 from app.market_stream.gap_repair import RequirementBackfillResult
 from app.market_stream.models import ClosedCandle
 
 
 BASE_TIME = datetime(2026, 8, 9, 17, 20, tzinfo=timezone.utc)
+
+
+def test_canonical_publication_grace_waits_for_coinbase_candle_finalization():
+    assert CANONICAL_CLOSE_PUBLICATION_GRACE_SECONDS == 120
 
 
 def _candle(*, product_id="BTC-USD", start=1786281600, close="100"):
