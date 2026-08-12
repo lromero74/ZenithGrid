@@ -323,17 +323,17 @@ def test_rest_budget_rebalances_for_warming_repairs_and_ready_parity():
 
     supervisor.candle_pipeline.get_warming_requirements.return_value = {("BTC-USD", "ONE_HOUR"): 100}
     supervisor._rebalance_rest_budget()
-    budget.set_owner_limits.assert_called_with(repair=13, parity=4, replay=3)
+    budget.set_owner_limits.assert_called_with(repair=0, canonical=16, parity=1, replay=3)
 
     supervisor.candle_pipeline.get_warming_requirements.return_value = {}
     supervisor.candle_pipeline.get_gap_requirements.return_value = {}
     supervisor.candle_pipeline.get_repair_requirements.return_value = {("BTC-USD", "ONE_HOUR"): 100}
     supervisor._rebalance_rest_budget()
-    budget.set_owner_limits.assert_called_with(repair=9, parity=8, replay=3)
+    budget.set_owner_limits.assert_called_with(repair=0, canonical=16, parity=1, replay=3)
 
     supervisor.candle_pipeline.get_repair_requirements.return_value = {}
     supervisor._rebalance_rest_budget()
-    budget.set_owner_limits.assert_called_with(repair=0, parity=17, replay=3)
+    budget.set_owner_limits.assert_called_with(repair=0, canonical=16, parity=1, replay=3)
 
 
 def test_supervisor_configures_repair_and_parity_with_pinned_product_transports():
@@ -415,7 +415,7 @@ def test_rest_budget_prioritizes_explicit_gap_repair_without_raising_cap():
 
     supervisor._rebalance_rest_budget()
 
-    budget.set_owner_limits.assert_called_once_with(repair=12, parity=0, replay=3)
+    budget.set_owner_limits.assert_called_once_with(repair=12, canonical=0, parity=0, replay=3)
 
 
 def test_rest_budget_ignores_repairs_while_their_backoff_is_active():
@@ -439,10 +439,10 @@ def test_rest_budget_ignores_repairs_while_their_backoff_is_active():
     supervisor._repair_not_before[requirement] = now.timestamp() + 30
 
     supervisor._rebalance_rest_budget(at=now)
-    budget.set_owner_limits.assert_called_once_with(repair=0, parity=12, replay=3)
+    budget.set_owner_limits.assert_called_once_with(repair=0, canonical=11, parity=1, replay=3)
 
     supervisor._rebalance_rest_budget(at=now + timedelta(seconds=31))
-    budget.set_owner_limits.assert_called_with(repair=12, parity=0, replay=3)
+    budget.set_owner_limits.assert_called_with(repair=12, canonical=0, parity=0, replay=3)
 
 
 def test_rest_budget_live_gap_bypasses_inherited_history_backoff():
@@ -470,7 +470,27 @@ def test_rest_budget_live_gap_bypasses_inherited_history_backoff():
 
     supervisor._rebalance_rest_budget(at=now)
 
-    budget.set_owner_limits.assert_called_once_with(repair=12, parity=0, replay=3)
+    budget.set_owner_limits.assert_called_once_with(repair=12, canonical=0, parity=0, replay=3)
+
+
+@pytest.mark.asyncio
+async def test_canonical_finalizer_uses_its_dedicated_budget_not_the_parity_lane():
+    published_at = datetime(2026, 8, 12, 13, 20, tzinfo=timezone.utc)
+    budget = MagicMock(spec=StreamRestRequestBudget)
+    budget.snapshot.return_value = {"owner_limits": {"canonical": 44, "parity": 1}}
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True),
+        redis=AsyncMock(),
+        candle_pipeline=AsyncMock(),
+        rest_budget=budget,
+    )
+    finalizer = AsyncMock()
+    finalizer.finalize_ready_candles.return_value = MagicMock(finalized=(), skipped=())
+    supervisor.canonical_close_finalizer = finalizer
+
+    await supervisor.finalize_canonical_closes(now=published_at)
+
+    finalizer.finalize_ready_candles.assert_awaited_once_with(now=published_at, request_limit=44)
 
 
 @pytest.mark.asyncio
@@ -499,7 +519,7 @@ async def test_parity_runs_ready_series_while_other_history_is_warming():
         await supervisor._run_parity()
 
     parity.run_ready.assert_awaited_once()
-    budget.set_owner_limits.assert_called_once_with(repair=13, parity=4, replay=3)
+    budget.set_owner_limits.assert_called_once_with(repair=0, canonical=16, parity=1, replay=3)
 
 
 @pytest.mark.asyncio

@@ -6,6 +6,11 @@ from collections.abc import Awaitable, Callable
 from datetime import datetime, timezone
 from typing import Any
 
+from app.market_stream.rest_budget import (
+    STREAM_PARITY_DIAGNOSTIC_REQUESTS_PER_MINUTE,
+    STREAM_REPLAY_REQUESTS_PER_MINUTE,
+)
+
 
 class LiveRepairTelemetry:
     """Bounded process-local accounting that cannot affect repair scheduling."""
@@ -145,27 +150,26 @@ def rebalance_rest_budget(
     if rest_budget is None:
         return
     checked_at = at or datetime.now(timezone.utc)
-    warming = bool(candle_pipeline.get_warming_requirements())
     gaps = set(candle_pipeline.get_gap_requirements())
     live_gaps = gaps - set(candle_pipeline.get_gap_requirements(restart_only=True))
     pending = candle_pipeline.get_repair_requirements(now=checked_at)
     repair_pending = any(
-        key in live_gaps or repair_not_before.get(key, 0) <= checked_at.timestamp()
+        key in gaps and (key in live_gaps or repair_not_before.get(key, 0) <= checked_at.timestamp())
         for key in pending
     )
     maximum = rest_budget.max_requests_per_minute
-    replay = min(3, maximum)
+    replay = min(STREAM_REPLAY_REQUESTS_PER_MINUTE, maximum - 1)
     available = maximum - replay
-    if warming:
-        repair = (available * 3 + 3) // 4
-        rest_budget.set_owner_limits(repair=repair, parity=available - repair, replay=replay)
-    elif gaps and repair_pending:
-        rest_budget.set_owner_limits(repair=available, parity=0, replay=replay)
+    if gaps and repair_pending:
+        rest_budget.set_owner_limits(repair=available, canonical=0, parity=0, replay=replay)
     elif repair_pending:
         repair = (available + 1) // 2
-        rest_budget.set_owner_limits(repair=repair, parity=available - repair, replay=replay)
+        remaining = available - repair
+        parity = min(STREAM_PARITY_DIAGNOSTIC_REQUESTS_PER_MINUTE, max(0, remaining - 1))
+        rest_budget.set_owner_limits(repair=repair, canonical=remaining - parity, parity=parity, replay=replay)
     else:
-        rest_budget.set_owner_limits(repair=0, parity=available, replay=replay)
+        parity = min(STREAM_PARITY_DIAGNOSTIC_REQUESTS_PER_MINUTE, max(0, available - 1))
+        rest_budget.set_owner_limits(repair=0, canonical=available - parity, parity=parity, replay=replay)
 
 
 def update_repair_backoff(
