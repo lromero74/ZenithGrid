@@ -4226,6 +4226,7 @@ async def test_successful_restart_gap_confirmation_keeps_repair_cadence():
     pipeline.get_gap_requirements.side_effect = lambda *, restart_only=False: {restart: 1}
     pipeline.get_repair_fences.return_value = {restart: None}
     pipeline.get_repair_gap_windows.return_value = {restart: (60, 120)}
+    pipeline.get_restart_repair_prior_candles.return_value = {}
     pipeline.apply_backfill = AsyncMock(return_value={restart: 1})
     backfill = AsyncMock()
     backfill.backfill_requirements.return_value = RequirementBackfillResult(
@@ -4251,6 +4252,7 @@ async def test_successful_restart_gap_confirmation_keeps_repair_cadence():
 
     assert supervisor._repair_failures[restart] == 7
     assert started_at + 59 <= supervisor._repair_not_before[restart] <= started_at + 61
+    assert backfill.backfill_requirements.await_args.kwargs["prior_candles"] == {}
 
 
 @pytest.mark.asyncio
