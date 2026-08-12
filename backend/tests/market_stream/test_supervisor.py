@@ -234,6 +234,55 @@ def test_supervisor_limits_phase_three_telemetry_to_exact_acceptance_routes():
     }
 
 
+def test_supervisor_phase_three_cohort_excludes_higher_timeframe_history_requirements():
+    subscription = BotStreamSubscription(
+        bot_id=1,
+        category_user_id=100,
+        account_id=10,
+        strategy_type="indicator_based",
+        requirements=(
+            ("GEOD-USD", "ONE_MINUTE", 200),
+            ("GEOD-USD", "ONE_DAY", 100),
+        ),
+        open_position_product_ids=(),
+    )
+    index = StreamSubscriptionIndex((subscription,))
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True, acceptance_routes=((10, 1, 100),)),
+        redis=AsyncMock(),
+    )
+
+    stream_requirements = index.requirements
+
+    assert stream_requirements == {
+        ("GEOD-USD", "ONE_MINUTE"): 200,
+        ("GEOD-USD", "ONE_DAY"): 100,
+    }
+    assert supervisor._acceptance_requirements_for(index, stream_requirements) == {
+        ("GEOD-USD", "ONE_MINUTE"): 200,
+    }
+
+
+def test_supervisor_phase_three_cohort_is_one_minute_without_route_filtering():
+    subscription = BotStreamSubscription(
+        bot_id=1,
+        category_user_id=100,
+        account_id=10,
+        strategy_type="indicator_based",
+        requirements=(
+            ("GEOD-USD", "ONE_MINUTE", 200),
+            ("GEOD-USD", "ONE_DAY", 100),
+        ),
+        open_position_product_ids=(),
+    )
+    index = StreamSubscriptionIndex((subscription,))
+    supervisor = CoinbaseStreamSupervisor(StreamMarketDataConfig(enabled=True), redis=AsyncMock())
+
+    assert supervisor._acceptance_requirements_for(index, index.requirements) == {
+        ("GEOD-USD", "ONE_MINUTE"): 200,
+    }
+
+
 def test_rest_budget_rebalances_for_warming_repairs_and_ready_parity():
     budget = MagicMock(spec=StreamRestRequestBudget)
     budget.max_requests_per_minute = 20
