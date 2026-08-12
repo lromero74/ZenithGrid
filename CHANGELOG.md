@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+## [v3.39.173] - 2026-08-12
+
+### Fixed
+- **Multi-timeframe indicator checks now retain only their own prior values.** Shadow evaluation no longer duplicates every timeframe's cached indicators into each crossing snapshot, preventing bounded decision-state overflows while preserving per-timeframe crossing behavior.
+
 ## [v3.39.172] - 2026-08-12
 
 ### Fixed
