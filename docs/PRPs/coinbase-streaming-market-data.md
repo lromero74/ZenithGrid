@@ -3972,6 +3972,14 @@ first planned-subscription interval from the restart observation through the sub
 and all later gaps remain ordinary SLA-governed gaps. Because the v7 cohort breached the repair SLA during
 this misclassification, `canonical-one-minute-cohort-v8` invalidates it and begins a fresh clean Phase 3 run.
 
+**Restart identity lifetime correction (2026-08-12):** the temporary quarantine for the initial restart bucket
+can expire during a lengthy startup backfill before the first subscription arrives. The pipeline retained the
+durable restart observation timestamp but mistakenly required the expired temporary bucket to extend the
+planned startup interval, so the delayed startup minutes again became ordinary live gaps. `v3.39.141` extends
+only products carrying that durable restart marker; newly added products and reconnects remain ordinary live
+observations. The v8 cohort breached the repair SLA from this defect, so `canonical-one-minute-cohort-v9`
+invalidates it before the next clean Phase 3 evidence run.
+
 **Canonical trade-feed correction (2026-08-09):** the aligned `v3.39.89` cohort still produced real
 post-readiness OHLCV divergence with no late source arrivals or source reconnects. An isolated Advanced
 Trade `market_trades` capture reproduced the missing-trade candle values, proving the issue was upstream of
