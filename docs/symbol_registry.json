@@ -1597,6 +1597,7 @@
         "record_trades",
         "restore_snapshot",
         "retain_series",
+        "set_initial_restart_backlog",
         "snapshot",
         "window_started_at"
       ]
