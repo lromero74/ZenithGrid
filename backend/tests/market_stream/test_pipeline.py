@@ -66,6 +66,29 @@ def test_repair_gap_anchors_are_scoped_to_requested_series():
     }
 
 
+def test_restart_repair_prior_candle_requires_exact_restart_gap_and_authoritative_history():
+    pipeline = StreamCandlePipeline(redis=AsyncMock())
+    key = ("BTC-USD", "ONE_MINUTE")
+    pipeline.configure_requirements({key: 2})
+    prior = _checkpoint()
+    gap_start = prior.start + 60
+    pipeline.store.append(prior)
+    pipeline.store.mark_gap(*key, bucket_start=gap_start)
+    pipeline._restart_gap_buckets[key] = {gap_start}
+
+    assert pipeline.get_restart_repair_prior_candles({key}) == {key: prior}
+
+    pipeline._restart_gap_buckets.clear()
+    assert pipeline.get_restart_repair_prior_candles({key}) == {}
+
+    pipeline._restart_gap_buckets[key] = {gap_start}
+    pipeline.store.replace_history(
+        (ClosedCandle(**{**prior.__dict__, "_synthetic": True}),),
+        repaired_starts=set(),
+    )
+    assert pipeline.get_restart_repair_prior_candles({key}) == {}
+
+
 @pytest.mark.asyncio
 async def test_acceptance_state_uses_explicit_canonical_lookback_not_strategy_history_depth():
     pipeline = StreamCandlePipeline(redis=AsyncMock())

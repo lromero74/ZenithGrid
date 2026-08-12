@@ -798,9 +798,13 @@ class CoinbaseStreamSupervisor(StreamSupervisorRuntimeMixin, ProductUniverseCoor
                     repair_end = int(checked_at.timestamp() // 60) * 60
                     repair_fences = self.candle_pipeline.get_repair_fences(pending)
                     gap_windows = self.candle_pipeline.get_repair_gap_windows(pending)
+                    prior_candles = self.candle_pipeline.get_restart_repair_prior_candles(
+                        restart_gap_keys,
+                    )
                     backfill_started = True
                     result = await self.backfill.backfill_requirements(
                         pending, end=repair_end, gap_windows=gap_windows,
+                        prior_candles=prior_candles,
                         priority_keys=live_gap_keys, secondary_priority_keys=restart_gap_keys,
                         request_limit=request_limit,
                     )
