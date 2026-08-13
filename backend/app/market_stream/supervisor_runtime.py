@@ -151,6 +151,7 @@ class StreamSupervisorRuntimeMixin:
             "baseline_reconnect_recovery_count": acceptance.get("reconnect_recovery_count", 0),
         }
         self._active_recovery_exercise = result
+        self._active_recovery_exercise_disconnected_sources.clear()
         try:
             websockets = tuple(
                 self._active_websockets[(command.shard_id, source_id)]
@@ -167,6 +168,7 @@ class StreamSupervisorRuntimeMixin:
             if self._active_recovery_exercise is None:
                 return True
             self._active_recovery_exercise = None
+            self._active_recovery_exercise_disconnected_sources.clear()
             self._pending_recovery_exercise_completion = None
             logger.warning("Stream recovery exercise could not close shard %s: %s", command.shard_id, exc)
             return await self._reject_recovery_exercise(command, "socket_close_failed", checked_at)
@@ -381,6 +383,9 @@ class StreamSupervisorRuntimeMixin:
                         key for key in self._failed_source_trade_gaps if key[0] != source_key
                     }
                 await self.candle_pipeline.set_close_source_active(source_key, active=False)
+                active_exercise = self._active_recovery_exercise
+                if active_exercise is not None and active_exercise.get("shard_id") == shard_id:
+                    self._active_recovery_exercise_disconnected_sources.add(source_key)
                 if lost_products:
                     self._transport_observed_products.difference_update(lost_products)
                     generation = (
@@ -517,14 +522,31 @@ class StreamSupervisorRuntimeMixin:
         checked_at: datetime | None = None,
     ) -> None:
         await self._publish_pending_recovery_exercise_completion()
-        if not self._pending_reconnect_recoveries or self.acceptance_tracker is None:
+        if self.acceptance_tracker is None:
             return
         subscription = self.health.snapshot().get("subscription", {})
         if subscription.get("coverage_pct") != 100.0 or subscription.get("redundant_coverage_pct") != 100.0:
             return
         unavailable = degraded | warming
+        exercised_shard = (
+            self._active_recovery_exercise.get("shard_id")
+            if self._active_recovery_exercise is not None
+            else None
+        )
+        exercised_recovery_ready = (
+            isinstance(exercised_shard, int)
+            and all(
+                (exercised_shard, source_id) in self._active_recovery_exercise_disconnected_sources
+                for source_id in range(self.config.market_trade_sources)
+            )
+        )
+        recovery_candidates = set(self._pending_reconnect_recoveries)
+        if exercised_recovery_ready:
+            recovery_candidates.add(exercised_shard)
+        if not recovery_candidates:
+            return
         recovered_shards = []
-        for shard_id in sorted(self._pending_reconnect_recoveries):
+        for shard_id in sorted(recovery_candidates):
             shard_requirements = {
                 key for key in self._requirements
                 if key[0] in self._shard_products[shard_id]
@@ -567,3 +589,4 @@ class StreamSupervisorRuntimeMixin:
         active = self._active_recovery_exercise
         if active is not None and active.get("token") == completion["token"]:
             self._active_recovery_exercise = None
+            self._active_recovery_exercise_disconnected_sources.clear()
