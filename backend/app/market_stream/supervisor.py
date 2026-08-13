@@ -141,6 +141,7 @@ class CoinbaseStreamSupervisor(
                 if self.acceptance_tracker is not None
                 else False
             ),
+            recovery_exercise_pending=self._active_recovery_exercise is not None,
         )
         self._parity_ticks = 0
         self._acceptance_ticks = 0
