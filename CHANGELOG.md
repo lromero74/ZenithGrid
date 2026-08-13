@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [v3.39.183] - 2026-08-13
+
+### Fixed
+
+- **The guarded Phase 3 reconnect exercise now waits for proven live transport before closing a shard.** A newly started evidence cohort no longer accepts an unprovable reconnect attempt that would otherwise time out without recovery credit.
+
 ## [v3.39.182] - 2026-08-13
 
 ### Fixed

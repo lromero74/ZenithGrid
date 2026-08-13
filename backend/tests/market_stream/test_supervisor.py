@@ -2773,6 +2773,7 @@ def _ready_recovery_exercise_supervisor(*, redis=None, now=None):
     pipeline.get_warming_requirements.return_value = {}
     pipeline.get_gap_requirements.return_value = {}
     acceptance = MagicMock()
+    acceptance.window_started_at = checked_at
     acceptance.snapshot.return_value = {
         "version": ACCEPTANCE_SCHEMA_VERSION,
         "checked_at": checked_at.isoformat(),
@@ -2802,6 +2803,7 @@ def _ready_recovery_exercise_supervisor(*, redis=None, now=None):
     secondary_websocket.close = AsyncMock()
     supervisor._active_websockets[(0, 0)] = websocket
     supervisor._active_websockets[(0, 1)] = secondary_websocket
+    supervisor._live_shard_generations[0] = checked_at
     supervisor.health.snapshot = MagicMock(return_value={
         "subscription": {"coverage_pct": 100.0, "redundant_coverage_pct": 100.0},
         "candle_builder": {"closed_dedup_capacity_evictions": 0},
@@ -2809,6 +2811,26 @@ def _ready_recovery_exercise_supervisor(*, redis=None, now=None):
         "shards": {0: {"connected": True}},
     })
     return supervisor, websocket, checked_at
+
+
+@pytest.mark.asyncio
+async def test_recovery_exercise_rejects_shard_without_live_evidence_generation():
+    supervisor, websocket, checked_at = _ready_recovery_exercise_supervisor()
+    supervisor._live_shard_generations.clear()
+    command = json.dumps({
+        "version": 1,
+        "action": "reconnect_shard",
+        "token": "c" * 32,
+        "shard_id": 0,
+        "requested_at": checked_at.isoformat(),
+    })
+
+    assert await supervisor._handle_recovery_exercise_message(command, received_at=checked_at) is False
+
+    websocket.close.assert_not_awaited()
+    result = json.loads(supervisor.redis.set.await_args.args[1])
+    assert result["status"] == "rejected"
+    assert result["reason"] == "shard_not_live_in_evidence_generation"
 
 
 @pytest.mark.asyncio
