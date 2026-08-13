@@ -988,6 +988,7 @@ async def test_fresh_evidence_baseline_collects_until_every_initial_socket_is_ac
     acceptance = MagicMock()
     pipeline = AsyncMock()
     pipeline.get_restart_quarantine_state_for.return_value = ({}, True)
+    pipeline.get_initial_evidence_gap_baseline_for.return_value = {("GNO-USD", "ONE_MINUTE")}
     supervisor = CoinbaseStreamSupervisor(
         StreamMarketDataConfig(enabled=True, market_trade_sources=2),
         redis=AsyncMock(),
@@ -1003,6 +1004,7 @@ async def test_fresh_evidence_baseline_collects_until_every_initial_socket_is_ac
         {("BTC-USD", "ONE_MINUTE"): 1},
     )
     acceptance.set_initial_restart_backlog.assert_called_once_with(({}, True))
+    acceptance.set_initial_evidence_gap_baseline.assert_called_once_with({("GNO-USD", "ONE_MINUTE")})
     acceptance.seal_initial_restart_backlog.assert_not_called()
 
     supervisor._active_websockets[(0, 0)] = MagicMock()

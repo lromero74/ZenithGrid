@@ -7,6 +7,7 @@ from typing import Any, Iterable
 from app.market_stream.models import ClosedCandle, RestartGapBuckets, TradeEvent
 from app.market_stream import acceptance_support
 from app.market_stream.acceptance_persistence import StreamAcceptancePersistenceMixin
+from app.market_stream.acceptance_startup import StreamAcceptanceStartupBaselineMixin
 from app.market_stream.acceptance_support import (
     ACCEPTANCE_SCHEMA_VERSION,
     deserialize_bucket as _deserialize_bucket,
@@ -32,7 +33,7 @@ ACCEPTANCE_REDIS_KEY = acceptance_support.ACCEPTANCE_REDIS_KEY
 ACCEPTANCE_TTL_SECONDS = acceptance_support.ACCEPTANCE_TTL_SECONDS
 
 
-class StreamAcceptanceTracker(StreamAcceptancePersistenceMixin):
+class StreamAcceptanceTracker(StreamAcceptanceStartupBaselineMixin, StreamAcceptancePersistenceMixin):
     def __init__(
         self,
         *,
@@ -101,6 +102,7 @@ class StreamAcceptanceTracker(StreamAcceptancePersistenceMixin):
         self._restart_capture_next_bucket = False
         self._capture_initial_evidence_restart_gaps = False
         self._initial_evidence_restart_bucket_ids: set[tuple[str, str, int]] = set()
+        self._initial_evidence_inherited_gap_series: set[tuple[str, str]] = set()
         self._reconnect_quarantined_products: set[str] = set()
         self._evidence_accrued_seconds = 0.0
         self._accrual_resumed_at: datetime | None = None
@@ -171,58 +173,6 @@ class StreamAcceptanceTracker(StreamAcceptancePersistenceMixin):
             self._restart_recovery_gap_series = restart_gap_series
             self._restart_recovery_seen_buckets = restart_seen_buckets
 
-    def set_initial_restart_backlog(
-        self,
-        restart_recovery: tuple[RestartGapBuckets, bool],
-    ) -> None:
-        """Exempt exact restart buckets restored before a fresh cohort begins.
-
-        This is intentionally an explicit post-restore handoff from the candle
-        pipeline. If startup does not provide it, restart gaps remain live and
-        block the cohort rather than being inferred from a later observation.
-        """
-        restart_buckets, _restart_quarantine_pending = restart_recovery
-        configured = set(self._requirements)
-        initial_bucket_ids = {
-            (product_id, timeframe, bucket_start)
-            for (product_id, timeframe), bucket_starts in restart_buckets.items()
-            if (product_id, timeframe) in configured
-            for bucket_start in bucket_starts
-        }
-        self.record_initial_restart_buckets(initial_bucket_ids)
-
-    def record_initial_restart_buckets(
-        self,
-        bucket_ids: Iterable[tuple[str, str, int]],
-    ) -> None:
-        """Record exact first-live startup buckets excluded from fresh evidence.
-
-        The first non-snapshot trade for a newly started product can arrive after
-        its socket becomes active. Its partial minute is intentionally quarantined
-        by the supervisor, so it must retain the same startup exemption as the
-        restored restart backlog even when the socket baseline has already sealed.
-        Only that explicit startup handoff may call this method; reconnect gaps
-        continue through normal fail-closed recovery accounting.
-        """
-        configured = set(self._requirements)
-        initial_bucket_ids = {
-            (product_id, timeframe, bucket_start)
-            for product_id, timeframe, bucket_start in bucket_ids
-            if (product_id, timeframe) in configured
-        }
-        if not initial_bucket_ids:
-            return
-        self._initial_evidence_restart_bucket_ids.update(initial_bucket_ids)
-        for product_id, timeframe, _bucket_start in initial_bucket_ids:
-            key = (product_id, timeframe)
-            self._restart_recovery_gap_series.discard(key)
-            self._gap_started_at.pop(key, None)
-            self._active_repair_sla_breaches.discard(key)
-
-    def seal_initial_restart_backlog(self) -> None:
-        """End the bounded startup baseline; later restart gaps remain live."""
-        self._capture_initial_evidence_restart_gaps = False
-
     def retain_series(
         self,
         requirements: dict[tuple[str, str], int],
@@ -280,6 +230,7 @@ class StreamAcceptanceTracker(StreamAcceptancePersistenceMixin):
         self._warming_series &= configured
         self._reconnect_quarantined_products &= products
         self._restart_recovery_gap_series &= configured
+        self._initial_evidence_inherited_gap_series &= configured
         self._restart_recovery_seen_buckets = {
             bucket_id for bucket_id in self._restart_recovery_seen_buckets
             if bucket_id[:2] in configured
@@ -324,6 +275,7 @@ class StreamAcceptanceTracker(StreamAcceptancePersistenceMixin):
         self._restart_capture_next_bucket = False
         self._capture_initial_evidence_restart_gaps = False
         self._initial_evidence_restart_bucket_ids.clear()
+        self._initial_evidence_inherited_gap_series.clear()
         self._reconnect_quarantined_products.clear()
         self._evidence_accrued_seconds = 0.0
         self._accrual_resumed_at = None
@@ -574,6 +526,8 @@ class StreamAcceptanceTracker(StreamAcceptancePersistenceMixin):
         )
         self._restart_recovery_seen_buckets.update(restart_bucket_ids)
         degraded -= settled_restart_degraded | initial_evidence_restart_degraded
+        self._initial_evidence_inherited_gap_series &= degraded
+        degraded -= self._initial_evidence_inherited_gap_series
         if self._restart_recovery_pending:
             if self._restart_gap_capture_pending and not restart_quarantine_pending:
                 self._restart_gap_capture_pending = False
@@ -765,6 +719,10 @@ class StreamAcceptanceTracker(StreamAcceptancePersistenceMixin):
             "restart_gap_capture_pending": self._restart_gap_capture_pending,
             "restart_recovery_boundary_pending_count": len(self._restart_boundary_buckets),
             "restart_capture_next_bucket": self._restart_capture_next_bucket,
+            "inherited_startup_gap_count": len(self._initial_evidence_inherited_gap_series),
+            "inherited_startup_gaps": [
+                _serialize_series(key) for key in sorted(self._initial_evidence_inherited_gap_series)
+            ],
             "active_repair_sla_breach_count": len(self._active_repair_sla_breaches),
             "degraded_series": dict(sorted(gap_ages.items())[:100]),
             "gap_started_at": {
@@ -823,6 +781,7 @@ class StreamAcceptanceTracker(StreamAcceptancePersistenceMixin):
         self._restart_capture_next_bucket = False
         self._capture_initial_evidence_restart_gaps = False
         self._initial_evidence_restart_bucket_ids.clear()
+        self._initial_evidence_inherited_gap_series.clear()
         self._reconnect_quarantined_products.clear()
         self._evidence_accrued_seconds = 0.0
         # Accrual starts with the window; the first warming/blocked observation

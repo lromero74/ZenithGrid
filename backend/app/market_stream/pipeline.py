@@ -445,6 +445,26 @@ class StreamCandlePipeline(StreamCheckpointWriterMixin):
             )
             return restart_buckets, restart_quarantine_pending
 
+    async def get_initial_evidence_gap_baseline_for(
+        self,
+        requirements: Mapping[tuple[str, str], int],
+    ) -> set[tuple[str, str]]:
+        """Return gaps already present before fresh evidence sockets are ready."""
+        required = dict(requirements)
+        if any(
+            key not in self._requirements
+            or not isinstance(lookback, int)
+            or isinstance(lookback, bool)
+            or lookback <= 0
+            for key, lookback in required.items()
+        ):
+            raise ValueError("acceptance requirements must be subscribed positive lookbacks")
+        async with self._mutation_lock:
+            return {
+                key for key in required
+                if self.store.get_health(*key, include_parity_quarantine=False) is ProductStreamState.GAP
+            }
+
     async def snapshot_as_of(
         self,
         product_id: str,

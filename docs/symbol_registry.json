@@ -1593,13 +1593,10 @@
         "record_candles",
         "record_canonical_closes",
         "record_coinbase_rate_limit",
-        "record_initial_restart_buckets",
         "record_reconnect_recovery",
         "record_trades",
         "restart_recovery_pending",
         "retain_series",
-        "seal_initial_restart_backlog",
-        "set_initial_restart_backlog",
         "snapshot",
         "window_started_at"
       ]
@@ -1631,6 +1628,17 @@
       "StreamAcceptancePersistenceMixin": [
         "publish",
         "restore_snapshot"
+      ]
+    },
+    "functions": []
+  },
+  "backend/app/market_stream/acceptance_startup.py": {
+    "classes": {
+      "StreamAcceptanceStartupBaselineMixin": [
+        "record_initial_restart_buckets",
+        "seal_initial_restart_backlog",
+        "set_initial_evidence_gap_baseline",
+        "set_initial_restart_backlog"
       ]
     },
     "functions": []
@@ -2229,6 +2237,7 @@
         "get_acceptance_state",
         "get_acceptance_state_for",
         "get_gap_requirements",
+        "get_initial_evidence_gap_baseline_for",
         "get_repair_fences",
         "get_repair_gap_anchors",
         "get_repair_gap_windows",

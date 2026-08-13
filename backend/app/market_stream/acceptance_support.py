@@ -8,7 +8,7 @@ from app.market_stream.acceptance_targets import ONE_MINUTE_SECONDS
 
 
 ACCEPTANCE_REDIS_KEY = "zenith:market-stream:acceptance"
-ACCEPTANCE_SCHEMA_VERSION = 16
+ACCEPTANCE_SCHEMA_VERSION = 17
 ACCEPTANCE_TTL_SECONDS = 15 * 24 * 60 * 60
 
 
