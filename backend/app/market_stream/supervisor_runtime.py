@@ -86,6 +86,9 @@ class StreamSupervisorRuntimeMixin:
             for source_id in range(self.config.market_trade_sources)
         ):
             return "shard_not_connected"
+        generation = self.acceptance_tracker.window_started_at if self.acceptance_tracker is not None else None
+        if not isinstance(generation, datetime) or self._live_shard_generations.get(command.shard_id) != generation:
+            return "shard_not_live_in_evidence_generation"
         if self._pending_reconnect_recoveries or self._active_recovery_exercise is not None:
             return "recovery_already_pending"
         if checked_at.second > 15:
