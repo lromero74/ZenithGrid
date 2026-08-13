@@ -9,6 +9,7 @@ from typing import Any
 from app.market_stream.rest_budget import (
     STREAM_HISTORY_REPAIR_REQUESTS_PER_MINUTE,
     STREAM_PARITY_DIAGNOSTIC_REQUESTS_PER_MINUTE,
+    STREAM_RECOVERY_EXERCISE_REPAIR_REQUESTS_PER_MINUTE,
     STREAM_REPLAY_REQUESTS_PER_MINUTE,
     STREAM_RESTART_RECOVERY_CANONICAL_REQUESTS_PER_MINUTE,
 )
@@ -149,6 +150,7 @@ def rebalance_rest_budget(
     *,
     at: datetime | None = None,
     restart_recovery_pending: bool = False,
+    recovery_exercise_pending: bool = False,
 ) -> None:
     if rest_budget is None:
         return
@@ -171,7 +173,10 @@ def rebalance_rest_budget(
     maximum = rest_budget.max_requests_per_minute
     replay = min(STREAM_REPLAY_REQUESTS_PER_MINUTE, maximum - 1)
     available = maximum - replay
-    if live_repair_pending:
+    if recovery_exercise_pending and live_repair_pending:
+        repair = min(STREAM_RECOVERY_EXERCISE_REPAIR_REQUESTS_PER_MINUTE, available - 1)
+        rest_budget.set_owner_limits(repair=repair, canonical=available - repair, parity=0, replay=replay)
+    elif live_repair_pending:
         repair = min(STREAM_HISTORY_REPAIR_REQUESTS_PER_MINUTE, available - 1)
         rest_budget.set_owner_limits(repair=repair, canonical=available - repair, parity=0, replay=replay)
     elif restart_recovery_pending and restart_repair_pending:

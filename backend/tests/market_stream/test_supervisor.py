@@ -488,6 +488,27 @@ def test_rest_budget_prioritizes_explicit_gap_repair_without_starving_canonical_
     budget.set_owner_limits.assert_called_once_with(repair=1, canonical=11, parity=0, replay=3)
 
 
+def test_rest_budget_reserves_bounded_repair_capacity_for_an_active_reconnect_exercise():
+    budget = MagicMock(spec=StreamRestRequestBudget)
+    budget.max_requests_per_minute = 48
+    key = ("BTC-USD", "ONE_MINUTE")
+    pipeline = MagicMock()
+    pipeline.get_warming_requirements.return_value = {}
+    pipeline.get_gap_requirements.side_effect = lambda *, restart_only=False: set() if restart_only else {key}
+    pipeline.get_repair_requirements.return_value = {key: 2}
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True),
+        redis=AsyncMock(),
+        candle_pipeline=pipeline,
+        rest_budget=budget,
+    )
+    supervisor._active_recovery_exercise = {"shard_id": 0}
+
+    supervisor._rebalance_rest_budget()
+
+    budget.set_owner_limits.assert_called_once_with(repair=12, canonical=33, parity=0, replay=3)
+
+
 def test_rest_budget_keeps_restart_repairs_in_the_background_after_backoff():
     now = datetime(2026, 7, 17, 12, 0, tzinfo=timezone.utc)
     requirement = ("BTC-USD", "ONE_HOUR")
