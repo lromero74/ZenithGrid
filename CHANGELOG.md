@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [v3.39.187] - 2026-08-13
+
+### Fixed
+
+- **Repeatedly unavailable canonical Coinbase candles now become visible terminal skips after bounded retries.** A confirmed empty authoritative response can no longer consume canonical-reference capacity forever; the skipped close remains fail-closed and blocks Phase 3 promotion until the discrepancy is resolved.
+- **The canonical-reference correction starts a fresh Phase 3 evidence cohort.** Phase 4 readiness is measured only after the corrected fail-closed handling has accrued fresh transport evidence.
+
 ## [v3.39.186] - 2026-08-13
 
 ### Fixed
