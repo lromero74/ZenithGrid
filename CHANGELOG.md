@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## [v3.39.185] - 2026-08-13
+
+### Fixed
+
+- **Reconnect recovery now separates new transport gaps from unavailable historical candles.** A reconnect repairs and proves its own exact live candle buckets without merging them into older delisted or unavailable history that Coinbase cannot return.
+- **A second reconnect cannot hide an earlier live repair gap.** Only gaps that existed before the reconnect are diagnostic-only; a genuine unresolved live gap remains repair-SLA tracked until it clears.
+- **The reconnect-gap attribution correction starts a fresh Phase 3 evidence cohort.** Phase 4 readiness is measured only after the corrected recovery path completes without an SLA breach.
+
 ## [v3.39.184] - 2026-08-13
 
 ### Fixed
