@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [v3.39.180] - 2026-08-13
+
+### Fixed
+
+- **Phase 3 canonical close confirmation no longer requires an unrelated prior quiet minute.** When Coinbase returns the exact requested one-minute candle, it now finalizes normally instead of being rejected because unavailable historical continuity could not be synthesized.
+- **The confirmation-path correction starts a fresh Phase 3 evidence cohort.** Phase 4 readiness is measured only after exact canonical confirmation works independently of unavailable prior history.
+
 ## [v3.39.179] - 2026-08-12
 
 ### Changed
