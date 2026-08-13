@@ -6,11 +6,11 @@ from unittest.mock import AsyncMock
 import pytest
 
 from app.market_stream.close_finalizer import (
-    CANONICAL_CLOSE_LOOKBACK,
+    CANONICAL_CLOSE_CONFIRMATION_LOOKBACK,
     CANONICAL_CLOSE_PUBLICATION_GRACE_SECONDS,
     CanonicalCloseFinalizer,
 )
-from app.market_stream.gap_repair import RequirementBackfillResult
+from app.market_stream.gap_repair import BoundedCandleBackfill, RequirementBackfillResult
 from app.market_stream.models import ClosedCandle
 
 
@@ -19,6 +19,10 @@ BASE_TIME = datetime(2026, 8, 9, 17, 20, tzinfo=timezone.utc)
 
 def test_canonical_publication_grace_waits_for_coinbase_candle_finalization():
     assert CANONICAL_CLOSE_PUBLICATION_GRACE_SECONDS == 120
+
+
+def test_canonical_confirmation_requests_only_the_exact_target_minute():
+    assert CANONICAL_CLOSE_CONFIRMATION_LOOKBACK == 1
 
 
 def _candle(*, product_id="BTC-USD", start=1786281600, close="100"):
@@ -33,6 +37,31 @@ def _candle(*, product_id="BTC-USD", start=1786281600, close="100"):
         volume=Decimal("2"),
         trade_count=1,
     )
+
+
+@pytest.mark.asyncio
+async def test_finalizer_accepts_exact_canonical_candle_without_a_quiet_prior_minute():
+    raw = _candle(start=120)
+    fetch = AsyncMock(return_value=[{
+        "start": "120",
+        "open": "99",
+        "high": "101",
+        "low": "98",
+        "close": "100.5",
+        "volume": "2",
+    }])
+    finalizer = CanonicalCloseFinalizer(
+        BoundedCandleBackfill(fetch_candles=fetch, max_requests_per_run=1),
+        settle_delay_seconds=0,
+    )
+    finalizer.queue_canonical_closes((raw,), queued_at=BASE_TIME)
+
+    result = await finalizer.finalize_ready_candles(now=BASE_TIME)
+
+    assert result.finalized[0].start == raw.start
+    assert result.finalized[0].close == Decimal("100.5")
+    assert result.deferred == ()
+    fetch.assert_awaited_once_with("BTC-USD", 120, 180, "ONE_MINUTE")
 
 
 @pytest.mark.asyncio
@@ -88,7 +117,7 @@ async def test_finalizer_canonicalizes_only_one_minute_source_candles():
     assert result.comparisons == ((raw, canonical),)
     assert finalizer.pending_series == set()
     backfill.backfill_requirements.assert_awaited_once_with(
-        {("BTC-USD", "ONE_MINUTE"): 2},
+        {("BTC-USD", "ONE_MINUTE"): CANONICAL_CLOSE_CONFIRMATION_LOOKBACK},
         end=raw.start + 60,
         request_limit=20,
     )
@@ -133,7 +162,7 @@ async def test_finalizer_does_not_block_newer_ready_candles_behind_unavailable_o
     canonical_newer = _candle(product_id="ETH-USD", start=newer.start, close="100.5")
 
     async def backfill_requirements(requirements, *, end, request_limit):
-        if requirements == {("ETH-USD", "ONE_MINUTE"): CANONICAL_CLOSE_LOOKBACK}:
+        if requirements == {("ETH-USD", "ONE_MINUTE"): CANONICAL_CLOSE_CONFIRMATION_LOOKBACK}:
             assert end == newer.start + 60
             assert request_limit == 2
             return RequirementBackfillResult(
@@ -142,7 +171,7 @@ async def test_finalizer_does_not_block_newer_ready_candles_behind_unavailable_o
                 errors={},
                 request_count=1,
             )
-        assert requirements == {("BTC-USD", "ONE_MINUTE"): CANONICAL_CLOSE_LOOKBACK}
+        assert requirements == {("BTC-USD", "ONE_MINUTE"): CANONICAL_CLOSE_CONFIRMATION_LOOKBACK}
         assert end == oldest.start + 60
         assert request_limit == 1
         return RequirementBackfillResult(
@@ -175,7 +204,7 @@ async def test_finalizer_prioritizes_newest_ready_close_when_canonical_capacity_
     canonical_newest = _candle(product_id="ETH-USD", start=newest.start, close="100.5")
 
     async def backfill_requirements(requirements, *, end, request_limit):
-        assert requirements == {("ETH-USD", "ONE_MINUTE"): CANONICAL_CLOSE_LOOKBACK}
+        assert requirements == {("ETH-USD", "ONE_MINUTE"): CANONICAL_CLOSE_CONFIRMATION_LOOKBACK}
         assert end == newest.start + 60
         assert request_limit == 1
         return RequirementBackfillResult(
@@ -233,12 +262,15 @@ async def test_finalizer_retries_capacity_deferred_candidates_after_the_shared_r
     assert second_result.skipped == ()
     assert finalizer.pending_series == set()
     backfill.backfill_requirements.assert_any_await(
-        {("BTC-USD", "ONE_MINUTE"): 2, ("ETH-USD", "ONE_MINUTE"): 2},
+        {
+            ("BTC-USD", "ONE_MINUTE"): CANONICAL_CLOSE_CONFIRMATION_LOOKBACK,
+            ("ETH-USD", "ONE_MINUTE"): CANONICAL_CLOSE_CONFIRMATION_LOOKBACK,
+        },
         end=first.start + 60,
         request_limit=1,
     )
     backfill.backfill_requirements.assert_any_await(
-        {("ETH-USD", "ONE_MINUTE"): 2},
+        {("ETH-USD", "ONE_MINUTE"): CANONICAL_CLOSE_CONFIRMATION_LOOKBACK},
         end=second.start + 60,
         request_limit=1,
     )
@@ -293,7 +325,7 @@ async def test_finalizer_respects_the_live_owner_allocation_before_backfill_sele
     await finalizer.finalize_ready_candles(now=BASE_TIME, request_limit=3)
 
     backfill.backfill_requirements.assert_awaited_once_with(
-        {("BTC-USD", "ONE_MINUTE"): 2},
+        {("BTC-USD", "ONE_MINUTE"): CANONICAL_CLOSE_CONFIRMATION_LOOKBACK},
         end=raw.start + 60,
         request_limit=3,
     )

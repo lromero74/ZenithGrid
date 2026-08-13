@@ -10,6 +10,7 @@ from app.utils.candle_utils import TIMEFRAME_MAP
 
 CANONICAL_CLOSE_PUBLICATION_GRACE_SECONDS = 120
 CANONICAL_CLOSE_LOOKBACK = 2
+CANONICAL_CLOSE_CONFIRMATION_LOOKBACK = 1
 
 
 @dataclass(frozen=True)
@@ -141,7 +142,7 @@ class CanonicalCloseFinalizer:
                 break
             candidates = by_end[end]
             requirements = {
-                (candidate.candle.product_id, candidate.candle.timeframe): CANONICAL_CLOSE_LOOKBACK
+                (candidate.candle.product_id, candidate.candle.timeframe): CANONICAL_CLOSE_CONFIRMATION_LOOKBACK
                 for candidate in candidates
             }
             backfill_limit = getattr(self.backfill, "max_requests_per_run", available)
