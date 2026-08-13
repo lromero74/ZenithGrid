@@ -80,6 +80,9 @@ def test_health_exposes_canonical_finalizer_queue_and_outcomes():
         "attempted": 50,
         "finalized": 43,
         "deferred": 7,
+        "capacity_deferred": 2,
+        "rest_errors": 3,
+        "exact_candle_missing": 2,
         "requests": 50,
     }
 
@@ -89,8 +92,14 @@ def test_health_exposes_canonical_finalizer_queue_and_outcomes():
 
 
 @pytest.mark.parametrize("telemetry", (
-    {"pending": 1, "ready": 2, "attempted": 0, "finalized": 0, "deferred": 0, "requests": 0},
-    {"pending": 0, "ready": 0, "attempted": 1, "finalized": 2, "deferred": 0, "requests": 1},
+    {
+        "pending": 1, "ready": 2, "attempted": 0, "finalized": 0, "deferred": 0,
+        "capacity_deferred": 0, "rest_errors": 0, "exact_candle_missing": 0, "requests": 0,
+    },
+    {
+        "pending": 0, "ready": 0, "attempted": 1, "finalized": 2, "deferred": 0,
+        "capacity_deferred": 0, "rest_errors": 0, "exact_candle_missing": 0, "requests": 1,
+    },
 ))
 def test_health_rejects_inconsistent_canonical_finalizer_telemetry(telemetry):
     tracker = StreamHealthTracker(stale_after_seconds=10, shadow_mode=True)

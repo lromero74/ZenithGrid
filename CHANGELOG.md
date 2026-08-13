@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [v3.39.179] - 2026-08-12
+
+### Changed
+
+- **Phase 3 stream health now separates canonical close deferrals by cause.** Operators can distinguish bounded-capacity selection, REST failures, and canonical responses missing the exact requested candle without changing evidence requirements or resetting the active cohort.
+
 ## [v3.39.178] - 2026-08-12
 
 ### Fixed

@@ -61,6 +61,9 @@ async def test_finalizer_returns_canonical_candle_and_raw_comparison_pair():
         "attempted": 1,
         "finalized": 1,
         "deferred": 0,
+        "capacity_deferred": 0,
+        "rest_errors": 0,
+        "exact_candle_missing": 0,
         "requests": 1,
     }
 
@@ -110,6 +113,17 @@ async def test_finalizer_defers_unavailable_reference_without_dispatching_raw_ca
     assert result.deferred == (("BTC-USD", "ONE_MINUTE", raw.start),)
     assert result.skipped == ()
     assert finalizer.ready_at == BASE_TIME + timedelta(seconds=5)
+    assert finalizer.finalization_telemetry(now=BASE_TIME) == {
+        "pending": 1,
+        "ready": 0,
+        "attempted": 1,
+        "finalized": 0,
+        "deferred": 1,
+        "capacity_deferred": 0,
+        "rest_errors": 1,
+        "exact_candle_missing": 0,
+        "requests": 1,
+    }
 
 
 @pytest.mark.asyncio
@@ -228,6 +242,37 @@ async def test_finalizer_retries_capacity_deferred_candidates_after_the_shared_r
         end=second.start + 60,
         request_limit=1,
     )
+
+
+@pytest.mark.asyncio
+async def test_finalizer_tracks_capacity_and_exact_candle_deferrals_separately():
+    capacity_deferred = _candle(product_id="BTC-USD")
+    exact_missing = _candle(product_id="ETH-USD")
+    backfill = SimpleNamespace(
+        max_requests_per_run=1,
+        backfill_requirements=AsyncMock(return_value=RequirementBackfillResult(
+            completed={("ETH-USD", "ONE_MINUTE"): ()},
+            deferred=(("BTC-USD", "ONE_MINUTE"),),
+            errors={},
+            request_count=1,
+        )),
+    )
+    finalizer = CanonicalCloseFinalizer(backfill, settle_delay_seconds=0)
+    finalizer.queue_canonical_closes((capacity_deferred, exact_missing), queued_at=BASE_TIME)
+
+    await finalizer.finalize_ready_candles(now=BASE_TIME)
+
+    assert finalizer.finalization_telemetry(now=BASE_TIME) == {
+        "pending": 2,
+        "ready": 0,
+        "attempted": 2,
+        "finalized": 0,
+        "deferred": 2,
+        "capacity_deferred": 1,
+        "rest_errors": 0,
+        "exact_candle_missing": 1,
+        "requests": 1,
+    }
 
 
 @pytest.mark.asyncio

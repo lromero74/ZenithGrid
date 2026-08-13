@@ -562,6 +562,9 @@ async def test_canonical_finalizer_uses_its_dedicated_budget_not_the_parity_lane
         "attempted": 0,
         "finalized": 0,
         "deferred": 0,
+        "capacity_deferred": 0,
+        "rest_errors": 0,
+        "exact_candle_missing": 0,
         "requests": 0,
     }
     supervisor.canonical_close_finalizer = finalizer

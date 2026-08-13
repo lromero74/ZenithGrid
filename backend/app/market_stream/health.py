@@ -137,7 +137,10 @@ class StreamHealthTracker:
 
     def record_canonical_finalizer(self, telemetry: dict[str, int]) -> None:
         """Record canonical close queue and result counters for stream health."""
-        required = {"pending", "ready", "attempted", "finalized", "deferred", "requests"}
+        required = {
+            "pending", "ready", "attempted", "finalized", "deferred",
+            "capacity_deferred", "rest_errors", "exact_candle_missing", "requests",
+        }
         if (
             not isinstance(telemetry, dict)
             or set(telemetry) != required
@@ -146,6 +149,8 @@ class StreamHealthTracker:
             or telemetry["ready"] > telemetry["pending"]
             or telemetry["finalized"] > telemetry["attempted"]
             or telemetry["deferred"] > telemetry["attempted"]
+            or telemetry["capacity_deferred"] + telemetry["rest_errors"]
+            + telemetry["exact_candle_missing"] != telemetry["deferred"]
         ):
             raise ValueError("canonical finalizer telemetry is invalid")
         self._canonical_finalizer = dict(telemetry)
