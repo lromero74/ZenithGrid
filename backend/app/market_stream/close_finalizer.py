@@ -151,74 +151,86 @@ class CanonicalCloseFinalizer:
                 -end,
             ),
         )
+        stop_finalization = False
         for end in ordered_ends:
             if available <= 0:
                 break
-            candidates = by_end[end]
-            requirements = {
-                (candidate.candle.product_id, candidate.candle.timeframe): CANONICAL_CLOSE_CONFIRMATION_LOOKBACK
-                for candidate in candidates
-            }
-            backfill_limit = getattr(self.backfill, "max_requests_per_run", available)
-            if (
-                not isinstance(backfill_limit, int)
-                or isinstance(backfill_limit, bool)
-                or backfill_limit <= 0
-            ):
-                backfill_limit = available
-            result = await self.backfill.backfill_requirements(
-                requirements,
-                end=end,
-                request_limit=min(available, backfill_limit),
-            )
-            self._window_requests += result.request_count
-            self._request_count += result.request_count
-            available = max(0, available - result.request_count)
-            capacity_deferred = set(result.deferred)
-            for candidate in candidates:
-                self._attempted_closes += 1
-                raw = candidate.candle
-                key = (raw.product_id, raw.timeframe)
-                pending_key = (*key, raw.start)
-                reference = next(
-                    (candle for candle in result.completed.get(key, ()) if candle.start == raw.start),
-                    None,
-                )
-                if reference is not None:
-                    finalized.append(reference)
-                    self._finalized_closes += 1
-                    comparisons.append((raw, reference))
-                    self._pending.pop(pending_key, None)
+            priority_candidates = [
+                candidate for candidate in by_end[end] if candidate.authoritative_empty_reference
+            ]
+            fresh_candidates = [
+                candidate for candidate in by_end[end] if not candidate.authoritative_empty_reference
+            ]
+            for candidates in (priority_candidates, fresh_candidates):
+                if not candidates or available <= 0:
                     continue
-                error = result.errors.get(key)
-                authoritative_empty_reference = (
-                    error is not None and error.startswith("REST backfill returned no candles")
-                )
-                reference_attempts = candidate.reference_attempts + int(authoritative_empty_reference)
+                requirements = {
+                    (candidate.candle.product_id, candidate.candle.timeframe): CANONICAL_CLOSE_CONFIRMATION_LOOKBACK
+                    for candidate in candidates
+                }
+                backfill_limit = getattr(self.backfill, "max_requests_per_run", available)
                 if (
-                    authoritative_empty_reference
-                    and reference_attempts >= self.max_reference_attempts
+                    not isinstance(backfill_limit, int)
+                    or isinstance(backfill_limit, bool)
+                    or backfill_limit <= 0
                 ):
-                    skipped.append(pending_key)
-                    self._pending.pop(pending_key, None)
-                    continue
-                deferred.append(pending_key)
-                self._deferred_closes += 1
-                if key in capacity_deferred:
-                    self._capacity_deferred_closes += 1
-                elif error is not None:
-                    self._rest_error_closes += 1
-                else:
-                    self._exact_candle_missing_closes += 1
-                self._pending[pending_key] = _PendingCanonicalClose(
-                    raw,
-                    now + timedelta(seconds=self.retry_delay_seconds),
-                    reference_attempts=reference_attempts,
-                    authoritative_empty_reference=(
-                        candidate.authoritative_empty_reference or authoritative_empty_reference
-                    ),
+                    backfill_limit = available
+                result = await self.backfill.backfill_requirements(
+                    requirements,
+                    end=end,
+                    request_limit=min(available, backfill_limit),
                 )
-            if result.request_count == 0:
+                self._window_requests += result.request_count
+                self._request_count += result.request_count
+                available = max(0, available - result.request_count)
+                capacity_deferred = set(result.deferred)
+                for candidate in candidates:
+                    self._attempted_closes += 1
+                    raw = candidate.candle
+                    key = (raw.product_id, raw.timeframe)
+                    pending_key = (*key, raw.start)
+                    reference = next(
+                        (candle for candle in result.completed.get(key, ()) if candle.start == raw.start),
+                        None,
+                    )
+                    if reference is not None:
+                        finalized.append(reference)
+                        self._finalized_closes += 1
+                        comparisons.append((raw, reference))
+                        self._pending.pop(pending_key, None)
+                        continue
+                    error = result.errors.get(key)
+                    authoritative_empty_reference = (
+                        error is not None and error.startswith("REST backfill returned no candles")
+                    )
+                    reference_attempts = candidate.reference_attempts + int(authoritative_empty_reference)
+                    if (
+                        authoritative_empty_reference
+                        and reference_attempts >= self.max_reference_attempts
+                    ):
+                        skipped.append(pending_key)
+                        self._pending.pop(pending_key, None)
+                        continue
+                    deferred.append(pending_key)
+                    self._deferred_closes += 1
+                    if key in capacity_deferred:
+                        self._capacity_deferred_closes += 1
+                    elif error is not None:
+                        self._rest_error_closes += 1
+                    else:
+                        self._exact_candle_missing_closes += 1
+                    self._pending[pending_key] = _PendingCanonicalClose(
+                        raw,
+                        now + timedelta(seconds=self.retry_delay_seconds),
+                        reference_attempts=reference_attempts,
+                        authoritative_empty_reference=(
+                            candidate.authoritative_empty_reference or authoritative_empty_reference
+                        ),
+                    )
+                if result.request_count == 0:
+                    stop_finalization = True
+                    break
+            if stop_finalization:
                 break
 
         def order_key(candle: ClosedCandle) -> tuple[int, str, int]:
