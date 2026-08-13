@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [v3.39.184] - 2026-08-13
+
+### Fixed
+
+- **Live stream gaps now retain enough bounded repair capacity to meet the repair SLA.** Several one-, three-, and five-minute repair plans from a real reconnect no longer queue behind a one-request-per-minute lane while canonical confirmation keeps a protected reserve.
+- **The live-gap repair-capacity correction starts a fresh Phase 3 evidence cohort.** Phase 4 readiness is measured only after the corrected live recovery path runs without an SLA breach.
+
 ## [v3.39.183] - 2026-08-13
 
 ### Fixed

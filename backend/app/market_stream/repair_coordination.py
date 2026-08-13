@@ -8,6 +8,7 @@ from typing import Any
 
 from app.market_stream.rest_budget import (
     STREAM_HISTORY_REPAIR_REQUESTS_PER_MINUTE,
+    STREAM_LIVE_GAP_REPAIR_REQUESTS_PER_MINUTE,
     STREAM_PARITY_DIAGNOSTIC_REQUESTS_PER_MINUTE,
     STREAM_RECOVERY_EXERCISE_REPAIR_REQUESTS_PER_MINUTE,
     STREAM_REPLAY_REQUESTS_PER_MINUTE,
@@ -170,14 +171,20 @@ def rebalance_rest_budget(
         warming and key not in gaps and repair_not_before.get(key, 0) <= checked_at.timestamp()
         for key in pending
     )
-    maximum = rest_budget.max_requests_per_minute
+    budget_snapshot = rest_budget.snapshot()
+    effective_maximum = budget_snapshot.get("effective_max_requests_per_minute")
+    maximum = (
+        effective_maximum
+        if isinstance(effective_maximum, int) and not isinstance(effective_maximum, bool) and effective_maximum > 0
+        else rest_budget.max_requests_per_minute
+    )
     replay = min(STREAM_REPLAY_REQUESTS_PER_MINUTE, maximum - 1)
     available = maximum - replay
     if recovery_exercise_pending and live_repair_pending:
         repair = min(STREAM_RECOVERY_EXERCISE_REPAIR_REQUESTS_PER_MINUTE, available - 1)
         rest_budget.set_owner_limits(repair=repair, canonical=available - repair, parity=0, replay=replay)
     elif live_repair_pending:
-        repair = min(STREAM_HISTORY_REPAIR_REQUESTS_PER_MINUTE, available - 1)
+        repair = min(STREAM_LIVE_GAP_REPAIR_REQUESTS_PER_MINUTE, available - 1)
         rest_budget.set_owner_limits(repair=repair, canonical=available - repair, parity=0, replay=replay)
     elif restart_recovery_pending and restart_repair_pending:
         canonical = min(STREAM_RESTART_RECOVERY_CANONICAL_REQUESTS_PER_MINUTE, max(0, available - 1))

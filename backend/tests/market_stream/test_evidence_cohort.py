@@ -11,7 +11,7 @@ from app.market_stream.evidence_cohort import (
 
 
 def test_evidence_generation_invalidates_raw_stream_parity_contaminated_cohorts():
-    assert EVIDENCE_GENERATION == "canonical-one-minute-cohort-v33"
+    assert EVIDENCE_GENERATION == "canonical-one-minute-cohort-v34"
 
 
 @pytest.mark.asyncio
