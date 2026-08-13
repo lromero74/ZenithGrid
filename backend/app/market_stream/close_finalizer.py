@@ -27,6 +27,7 @@ class CanonicalCloseFinalization:
 class _PendingCanonicalClose:
     candle: ClosedCandle
     ready_at: datetime
+    reference_attempts: int = 0
 
 
 class CanonicalCloseFinalizer:
@@ -39,6 +40,7 @@ class CanonicalCloseFinalizer:
         settle_delay_seconds: float = 5,
         retry_delay_seconds: float = 5,
         max_requests_per_minute: int = 20,
+        max_reference_attempts: int = 3,
     ) -> None:
         if (
             settle_delay_seconds < 0
@@ -46,12 +48,16 @@ class CanonicalCloseFinalizer:
             or not isinstance(max_requests_per_minute, int)
             or isinstance(max_requests_per_minute, bool)
             or max_requests_per_minute <= 0
+            or not isinstance(max_reference_attempts, int)
+            or isinstance(max_reference_attempts, bool)
+            or max_reference_attempts <= 0
         ):
             raise ValueError("canonical close delays must be positive")
         self.backfill = backfill
         self.settle_delay_seconds = settle_delay_seconds
         self.retry_delay_seconds = retry_delay_seconds
         self.max_requests_per_minute = max_requests_per_minute
+        self.max_reference_attempts = max_reference_attempts
         self._pending: dict[tuple[str, str, int], _PendingCanonicalClose] = {}
         self._window_minute: int | None = None
         self._window_requests = 0
@@ -176,17 +182,28 @@ class CanonicalCloseFinalizer:
                     comparisons.append((raw, reference))
                     self._pending.pop(pending_key, None)
                     continue
+                error = result.errors.get(key)
+                reference_attempts = candidate.reference_attempts + 1
+                if (
+                    error is not None
+                    and error.startswith("REST backfill returned no candles")
+                    and reference_attempts >= self.max_reference_attempts
+                ):
+                    skipped.append(pending_key)
+                    self._pending.pop(pending_key, None)
+                    continue
                 deferred.append(pending_key)
                 self._deferred_closes += 1
                 if key in capacity_deferred:
                     self._capacity_deferred_closes += 1
-                elif key in result.errors:
+                elif error is not None:
                     self._rest_error_closes += 1
                 else:
                     self._exact_candle_missing_closes += 1
                 self._pending[pending_key] = _PendingCanonicalClose(
                     raw,
                     now + timedelta(seconds=self.retry_delay_seconds),
+                    reference_attempts=reference_attempts,
                 )
             if result.request_count == 0:
                 break
