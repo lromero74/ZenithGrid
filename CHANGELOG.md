@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [v3.39.181] - 2026-08-13
+
+### Fixed
+
+- **The guarded Phase 3 reconnect exercise now receives bounded repair capacity without starving fresh canonical confirmation.** Its temporary repair reserve clears the exercised shard’s live gaps within the repair SLA while the canonical lane retains the remaining coordinated REST capacity.
+- **The reconnect-recovery correction starts a fresh Phase 3 evidence cohort.** Phase 4 readiness is measured only after the corrected recovery path completes without an SLA breach.
+
 ## [v3.39.180] - 2026-08-13
 
 ### Fixed
