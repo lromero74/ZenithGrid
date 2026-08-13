@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [v3.39.189] - 2026-08-13
+
+### Fixed
+
+- **Confirmed-empty canonical retries now run in their own priority batch.** A fresh candle sharing the same close minute can no longer consume the retry's final request slot; Coinbase REST omissions reach an explicit terminal skip after three confirmed empty responses.
+- **The same-minute retry-selection correction starts a fresh Phase 3 evidence cohort.** Phase 4 readiness is measured only after the corrected canonical-reference queue has accrued fresh transport evidence.
+
 ## [v3.39.188] - 2026-08-13
 
 ### Fixed

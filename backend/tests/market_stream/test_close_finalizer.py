@@ -215,6 +215,44 @@ async def test_finalizer_retries_confirmed_empty_reference_before_newer_close_un
 
 
 @pytest.mark.asyncio
+async def test_finalizer_retries_confirmed_empty_reference_before_fresh_candidate_in_same_close_batch():
+    retry = _candle(product_id="BTC-USD")
+    fresh = _candle(product_id="ETH-USD")
+    backfill = SimpleNamespace(backfill_requirements=AsyncMock(side_effect=(
+        RequirementBackfillResult(
+            completed={},
+            deferred=(),
+            errors={("BTC-USD", "ONE_MINUTE"): "REST backfill returned no candles for BTC-USD ONE_MINUTE"},
+            request_count=1,
+        ),
+        RequirementBackfillResult(
+            completed={},
+            deferred=(),
+            errors={("BTC-USD", "ONE_MINUTE"): "REST backfill returned no candles for BTC-USD ONE_MINUTE"},
+            request_count=1,
+        ),
+    )))
+    finalizer = CanonicalCloseFinalizer(
+        backfill,
+        settle_delay_seconds=0,
+        retry_delay_seconds=5,
+        max_requests_per_minute=1,
+        max_reference_attempts=2,
+    )
+    finalizer.queue_canonical_closes((retry,), queued_at=BASE_TIME)
+
+    await finalizer.finalize_ready_candles(now=BASE_TIME)
+    finalizer.queue_canonical_closes((fresh,), queued_at=BASE_TIME + timedelta(seconds=5))
+    second = await finalizer.finalize_ready_candles(now=BASE_TIME + timedelta(minutes=1))
+
+    assert second.skipped == (("BTC-USD", "ONE_MINUTE", retry.start),)
+    assert finalizer.pending_series == {("ETH-USD", "ONE_MINUTE")}
+    assert backfill.backfill_requirements.await_args_list[1].args[0] == {
+        ("BTC-USD", "ONE_MINUTE"): CANONICAL_CLOSE_CONFIRMATION_LOOKBACK,
+    }
+
+
+@pytest.mark.asyncio
 async def test_finalizer_counts_only_confirmed_empty_references_toward_terminal_skip():
     raw = _candle()
     backfill = SimpleNamespace(backfill_requirements=AsyncMock(side_effect=(
