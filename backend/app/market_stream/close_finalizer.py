@@ -57,6 +57,9 @@ class CanonicalCloseFinalizer:
         self._attempted_closes = 0
         self._finalized_closes = 0
         self._deferred_closes = 0
+        self._capacity_deferred_closes = 0
+        self._rest_error_closes = 0
+        self._exact_candle_missing_closes = 0
         self._request_count = 0
 
     @property
@@ -79,6 +82,9 @@ class CanonicalCloseFinalizer:
             "attempted": self._attempted_closes,
             "finalized": self._finalized_closes,
             "deferred": self._deferred_closes,
+            "capacity_deferred": self._capacity_deferred_closes,
+            "rest_errors": self._rest_error_closes,
+            "exact_candle_missing": self._exact_candle_missing_closes,
             "requests": self._request_count,
         }
 
@@ -153,6 +159,7 @@ class CanonicalCloseFinalizer:
             self._window_requests += result.request_count
             self._request_count += result.request_count
             available = max(0, available - result.request_count)
+            capacity_deferred = set(result.deferred)
             for candidate in candidates:
                 self._attempted_closes += 1
                 raw = candidate.candle
@@ -170,6 +177,12 @@ class CanonicalCloseFinalizer:
                     continue
                 deferred.append(pending_key)
                 self._deferred_closes += 1
+                if key in capacity_deferred:
+                    self._capacity_deferred_closes += 1
+                elif key in result.errors:
+                    self._rest_error_closes += 1
+                else:
+                    self._exact_candle_missing_closes += 1
                 self._pending[pending_key] = _PendingCanonicalClose(
                     raw,
                     now + timedelta(seconds=self.retry_delay_seconds),
