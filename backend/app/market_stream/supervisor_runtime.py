@@ -401,6 +401,7 @@ class StreamSupervisorRuntimeMixin:
                         dropped = await self.candle_pipeline.quarantine_products(
                             lost_products,
                             observed_at=datetime.now(timezone.utc),
+                            reconnect_recovery=True,
                         )
                     if isinstance(dropped, int) and dropped:
                         logger.warning(
