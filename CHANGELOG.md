@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [v3.39.186] - 2026-08-13
+
+### Fixed
+
+- **The guarded reconnect exercise now receives recovery credit after both targeted stream sources reconnect.** Recovery proof no longer depends on a transient per-source loss marker surviving the two-source disconnect race.
+- **The recovery-credit correction starts a fresh Phase 3 evidence cohort.** Phase 4 readiness is measured only after a guarded reconnect completes with the corrected proof accounting.
+
 ## [v3.39.185] - 2026-08-13
 
 ### Fixed
