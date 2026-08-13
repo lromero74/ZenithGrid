@@ -467,7 +467,7 @@ def test_ensure_product_plan_recovers_known_alias_from_generation_pinned_transpo
     assert parity_backfill._product_transports["BTC-USDC"] == "BTC-USD"
 
 
-def test_rest_budget_prioritizes_explicit_gap_repair_without_starving_canonical_closes():
+def test_rest_budget_reserves_bounded_live_gap_repair_capacity_without_starving_canonical_closes():
     pipeline = MagicMock()
     pipeline.get_warming_requirements.return_value = {}
     pipeline.get_gap_requirements.side_effect = lambda *, restart_only=False: (
@@ -485,7 +485,7 @@ def test_rest_budget_prioritizes_explicit_gap_repair_without_starving_canonical_
 
     supervisor._rebalance_rest_budget()
 
-    budget.set_owner_limits.assert_called_once_with(repair=1, canonical=11, parity=0, replay=3)
+    budget.set_owner_limits.assert_called_once_with(repair=11, canonical=1, parity=0, replay=3)
 
 
 def test_rest_budget_reserves_bounded_repair_capacity_for_an_active_reconnect_exercise():
@@ -561,7 +561,7 @@ def test_rest_budget_live_gap_bypasses_inherited_history_backoff_without_starvin
 
     supervisor._rebalance_rest_budget(at=now)
 
-    budget.set_owner_limits.assert_called_once_with(repair=1, canonical=11, parity=0, replay=3)
+    budget.set_owner_limits.assert_called_once_with(repair=11, canonical=1, parity=0, replay=3)
 
 
 @pytest.mark.asyncio
