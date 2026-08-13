@@ -889,6 +889,34 @@ def test_fresh_evidence_generation_fails_closed_without_post_restore_baseline():
     assert snapshot["restart_recovery_gap_count"] == 1
 
 
+def test_initial_inherited_gap_is_diagnostic_only_until_it_clears_and_recurs():
+    key = ("GNO-USD", "ONE_MINUTE")
+    tracker = StreamAcceptanceTracker(repair_sla_seconds=300)
+    tracker.configure_series(
+        {key: 1},
+        started_at=BASE_TIME,
+        reset_reason="evidence_generation_changed",
+    )
+    tracker.set_initial_evidence_gap_baseline({key})
+    tracker.seal_initial_restart_backlog()
+
+    tracker.observe(degraded_series={key}, now=BASE_TIME + timedelta(seconds=1))
+    inherited = tracker.snapshot(now=BASE_TIME + timedelta(seconds=302))
+
+    assert inherited["degraded_series_count"] == 0
+    assert inherited["inherited_startup_gap_count"] == 1
+    assert inherited["inherited_startup_gaps"] == ["GNO-USD|ONE_MINUTE"]
+    assert inherited["repair_sla_breach_count"] == 0
+
+    tracker.observe(degraded_series=set(), now=BASE_TIME + timedelta(seconds=303))
+    tracker.observe(degraded_series={key}, now=BASE_TIME + timedelta(seconds=304))
+    recurring = tracker.snapshot(now=BASE_TIME + timedelta(seconds=605))
+
+    assert recurring["inherited_startup_gap_count"] == 0
+    assert recurring["repair_sla_breach_count"] == 1
+    assert recurring["active_repair_sla_breaches"] == ["GNO-USD|ONE_MINUTE"]
+
+
 @pytest.mark.asyncio
 async def test_repaired_restart_gap_does_not_breach_while_warming_still_blocks_recovery():
     gap_key = ("BTC-USD", "ONE_MINUTE")

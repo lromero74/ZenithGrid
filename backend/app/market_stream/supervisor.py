@@ -596,8 +596,9 @@ class CoinbaseStreamSupervisor(
     async def capture_initial_evidence_restart_backlog(
         self,
         restart_recovery: tuple[dict[tuple[str, str], frozenset[int]], bool] | None = None,
+        initial_gap_baseline: set[tuple[str, str]] | None = None,
     ) -> None:
-        """Collect exact startup restart buckets and seal after they materialize."""
+        """Collect bounded startup exclusions and seal after sockets are ready."""
         if (
             self._initial_evidence_restart_backlog_sealed
             or self.acceptance_tracker is None
@@ -608,7 +609,12 @@ class CoinbaseStreamSupervisor(
             restart_recovery = await self.candle_pipeline.get_restart_quarantine_state_for(
                 self._acceptance_requirements,
             )
+        if initial_gap_baseline is None:
+            initial_gap_baseline = await self.candle_pipeline.get_initial_evidence_gap_baseline_for(
+                self._acceptance_requirements,
+            )
         self.acceptance_tracker.set_initial_restart_backlog(restart_recovery)
+        self.acceptance_tracker.set_initial_evidence_gap_baseline(initial_gap_baseline)
         expected_sources = {
             (shard_id, source_id)
             for shard_id, products in self._shard_products.items()

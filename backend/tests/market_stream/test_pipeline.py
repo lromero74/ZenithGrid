@@ -104,6 +104,17 @@ async def test_acceptance_state_uses_explicit_canonical_lookback_not_strategy_hi
 
 
 @pytest.mark.asyncio
+async def test_initial_evidence_gap_baseline_returns_only_current_gap_series():
+    pipeline = StreamCandlePipeline(redis=AsyncMock())
+    gap_key = ("GNO-USD", "ONE_MINUTE")
+    healthy_key = ("BTC-USD", "ONE_MINUTE")
+    pipeline.configure_requirements({gap_key: 1, healthy_key: 1})
+    pipeline.store.mark_gap(*gap_key, bucket_start=int(BASE_TIME.timestamp()))
+
+    assert await pipeline.get_initial_evidence_gap_baseline_for({gap_key: 1, healthy_key: 1}) == {gap_key}
+
+
+@pytest.mark.asyncio
 async def test_rest_confirmed_empty_backfill_settles_only_synthetic_gap_baseline():
     pipeline = StreamCandlePipeline(redis=AsyncMock())
     key = ("BTC-USD", "ONE_MINUTE")

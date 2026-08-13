@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## [v3.39.182] - 2026-08-13
+
+### Fixed
+
+- **Unavailable historical candles no longer block Phase 3 transport recovery proof.** Gaps that already exist before a fresh evidence cohort's sockets are ready remain visible for diagnostics and repair, but do not receive a new repair-SLA clock.
+- **A repaired-and-recurring gap still fails closed.** Once an inherited gap clears, any later recurrence is treated as a new live transport failure and is subject to the normal repair SLA.
+- **The inherited-gap accounting correction starts a fresh Phase 3 evidence cohort.** Phase 4 readiness is measured only after the corrected recovery proof completes without an SLA breach.
+
 ## [v3.39.181] - 2026-08-13
 
 ### Fixed
