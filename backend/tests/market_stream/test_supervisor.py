@@ -6022,6 +6022,36 @@ async def test_reconnect_recovery_waits_for_both_physical_sources():
 
 
 @pytest.mark.asyncio
+async def test_exercised_reconnect_recovers_after_both_sources_disconnect_without_pending_marker():
+    acceptance = MagicMock()
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True, connection_shards=1),
+        redis=AsyncMock(),
+        acceptance_tracker=acceptance,
+    )
+    supervisor._requirements = {("BTC-USD", "ONE_MINUTE"): 100}
+    supervisor._shard_products[0].add("BTC-USD")
+    supervisor._active_recovery_exercise = {"token": "a" * 32, "shard_id": 0}
+    supervisor._active_recovery_exercise_disconnected_sources = {(0, 0), (0, 1)}
+    supervisor._active_websockets[(0, 0)] = MagicMock()
+    supervisor._active_websockets[(0, 1)] = MagicMock()
+    supervisor.health.snapshot = MagicMock(return_value={
+        "subscription": {"coverage_pct": 100.0, "redundant_coverage_pct": 100.0},
+    })
+
+    await supervisor._record_recovered_reconnects(set(), set())
+
+    acceptance.record_reconnect_recovery.assert_called_once_with({"BTC-USD"}, observed_at=ANY)
+    result = json.loads(supervisor.redis.set.await_args.args[1])
+    assert result == {
+        "token": "a" * 32,
+        "shard_id": 0,
+        "status": "completed",
+        "completed_at": ANY,
+    }
+
+
+@pytest.mark.asyncio
 async def test_stop_contains_unexpected_supervisor_task_failure():
     supervisor = CoinbaseStreamSupervisor(
         StreamMarketDataConfig(enabled=True),

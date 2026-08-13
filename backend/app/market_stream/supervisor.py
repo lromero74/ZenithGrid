@@ -148,6 +148,7 @@ class CoinbaseStreamSupervisor(
         self.shadow_evaluation_telemetry_failures = 0
         self._pending_reconnect_recoveries: set[int] = set()
         self._active_recovery_exercise: dict[str, Any] | None = None
+        self._active_recovery_exercise_disconnected_sources: set[tuple[int, int]] = set()
         self._pending_recovery_exercise_completion: dict[str, Any] | None = None
         self._live_shard_generations: dict[int, datetime] = {}
         self._eligible_products: tuple[str, ...] = ()
