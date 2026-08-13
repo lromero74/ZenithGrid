@@ -5604,7 +5604,9 @@ async def test_last_confirmed_source_disconnect_quarantines_exactly_once():
     with pytest.raises(asyncio.CancelledError):
         await supervisor._run_shard(0, ("BTC-USD",), source_id=0)
 
-    pipeline.quarantine_products.assert_awaited_once_with(("BTC-USD",), observed_at=ANY)
+    pipeline.quarantine_products.assert_awaited_once_with(
+        ("BTC-USD",), observed_at=ANY, reconnect_recovery=True,
+    )
 
 
 @pytest.mark.asyncio

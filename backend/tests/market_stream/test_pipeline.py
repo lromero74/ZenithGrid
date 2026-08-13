@@ -66,6 +66,61 @@ def test_repair_gap_anchors_are_scoped_to_requested_series():
     }
 
 
+@pytest.mark.asyncio
+async def test_reconnect_repair_keeps_inherited_gap_diagnostic_after_current_bucket_clears():
+    pipeline = StreamCandlePipeline(redis=AsyncMock())
+    key = ("BTC-USD", "ONE_MINUTE")
+    pipeline.configure_requirements({key: 1})
+    old_bucket = int(BASE_TIME.timestamp()) - 3_600
+    current_bucket = int(BASE_TIME.timestamp())
+    pipeline.store.mark_gap(*key, bucket_start=old_bucket)
+
+    await pipeline.quarantine_products(
+        ("BTC-USD",), observed_at=BASE_TIME + timedelta(seconds=10), reconnect_recovery=True,
+    )
+    await pipeline.process_trades(
+        (), received_at=BASE_TIME + timedelta(seconds=63), product_ids=("BTC-USD",),
+    )
+
+    assert pipeline.store.get_gap_bucket_starts(*key) == frozenset({old_bucket, current_bucket})
+    assert pipeline.get_repair_gap_windows({key: 1}) == {key: (current_bucket, current_bucket + 60)}
+    assert (await pipeline.get_acceptance_state())[0] == {key}
+
+    repaired = ClosedCandle(**{**_checkpoint().__dict__, "start": current_bucket})
+    await pipeline.apply_backfill(
+        {key: (repaired,)},
+        recorded_at=BASE_TIME + timedelta(seconds=63),
+        repair_fences={key: None},
+        repair_windows={key: (current_bucket, current_bucket + 60)},
+    )
+
+    assert pipeline.store.get_gap_bucket_starts(*key) == frozenset({old_bucket})
+    assert (await pipeline.get_acceptance_state())[0] == set()
+
+
+@pytest.mark.asyncio
+async def test_second_reconnect_keeps_prior_live_gap_under_acceptance_sla():
+    pipeline = StreamCandlePipeline(redis=AsyncMock())
+    key = ("BTC-USD", "ONE_MINUTE")
+    pipeline.configure_requirements({key: 1})
+    first_bucket = int(BASE_TIME.timestamp())
+
+    await pipeline.quarantine_products(
+        ("BTC-USD",), observed_at=BASE_TIME + timedelta(seconds=10), reconnect_recovery=True,
+    )
+    await pipeline.process_trades(
+        (), received_at=BASE_TIME + timedelta(seconds=63), product_ids=("BTC-USD",),
+    )
+    assert pipeline.store.get_gap_bucket_starts(*key) == frozenset({first_bucket})
+
+    await pipeline.quarantine_products(
+        ("BTC-USD",), observed_at=BASE_TIME + timedelta(seconds=70), reconnect_recovery=True,
+    )
+
+    assert pipeline.get_repair_gap_windows({key: 1}) == {key: (first_bucket, first_bucket + 60)}
+    assert (await pipeline.get_acceptance_state())[0] == {key}
+
+
 def test_restart_repair_prior_candle_requires_exact_restart_gap_and_authoritative_history():
     pipeline = StreamCandlePipeline(redis=AsyncMock())
     key = ("BTC-USD", "ONE_MINUTE")
