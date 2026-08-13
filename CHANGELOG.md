@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## [v3.39.188] - 2026-08-13
+
+### Fixed
+
+- **Confirmed-empty canonical references now receive their bounded retries before newer closes.** Coinbase REST omissions can no longer remain behind a continuous stream of fresh candles; after three confirmed empty responses they become visible terminal skips that block Phase 3 promotion.
+- **Transient canonical REST failures no longer consume the confirmed-empty retry budget.** Only authoritative empty responses can create a terminal skip.
+- **The retry-priority correction starts a fresh Phase 3 evidence cohort.** Phase 4 readiness is measured only after the corrected canonical-reference queue has accrued fresh transport evidence.
+
 ## [v3.39.187] - 2026-08-13
 
 ### Fixed

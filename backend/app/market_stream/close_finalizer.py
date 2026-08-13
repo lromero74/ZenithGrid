@@ -28,6 +28,7 @@ class _PendingCanonicalClose:
     candle: ClosedCandle
     ready_at: datetime
     reference_attempts: int = 0
+    authoritative_empty_reference: bool = False
 
 
 class CanonicalCloseFinalizer:
@@ -143,7 +144,14 @@ class CanonicalCloseFinalizer:
         comparisons: list[tuple[ClosedCandle, ClosedCandle]] = []
         deferred: list[tuple[str, str, int]] = []
         skipped: list[tuple[str, str, int]] = []
-        for end in sorted(by_end, reverse=True):
+        ordered_ends = sorted(
+            by_end,
+            key=lambda end: (
+                not any(candidate.authoritative_empty_reference for candidate in by_end[end]),
+                -end,
+            ),
+        )
+        for end in ordered_ends:
             if available <= 0:
                 break
             candidates = by_end[end]
@@ -183,10 +191,12 @@ class CanonicalCloseFinalizer:
                     self._pending.pop(pending_key, None)
                     continue
                 error = result.errors.get(key)
-                reference_attempts = candidate.reference_attempts + 1
+                authoritative_empty_reference = (
+                    error is not None and error.startswith("REST backfill returned no candles")
+                )
+                reference_attempts = candidate.reference_attempts + int(authoritative_empty_reference)
                 if (
-                    error is not None
-                    and error.startswith("REST backfill returned no candles")
+                    authoritative_empty_reference
                     and reference_attempts >= self.max_reference_attempts
                 ):
                     skipped.append(pending_key)
@@ -204,6 +214,9 @@ class CanonicalCloseFinalizer:
                     raw,
                     now + timedelta(seconds=self.retry_delay_seconds),
                     reference_attempts=reference_attempts,
+                    authoritative_empty_reference=(
+                        candidate.authoritative_empty_reference or authoritative_empty_reference
+                    ),
                 )
             if result.request_count == 0:
                 break
