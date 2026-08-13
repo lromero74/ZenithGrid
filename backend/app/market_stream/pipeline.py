@@ -94,6 +94,9 @@ class StreamCandlePipeline(StreamCheckpointWriterMixin):
         self._checkpoint_flush_task: asyncio.Task | None = None
         self._quarantined_buckets: set[tuple[str, int]] = set()
         self._restart_quarantined_buckets: set[tuple[str, int]] = set()
+        self._reconnect_inherited_gap_buckets: dict[tuple[str, str], set[int]] = {}
+        self._reconnect_live_gap_buckets: dict[tuple[str, str], set[int]] = {}
+        self._reconnect_quarantined_buckets: set[tuple[str, int]] = set()
         self._restart_gap_buckets: dict[tuple[str, str], set[int]] = {}
         self._settled_restart_gap_buckets: set[tuple[str, str, int]] = set()
         self._restart_gap_capacity_exhausted = False
@@ -198,6 +201,17 @@ class StreamCandlePipeline(StreamCheckpointWriterMixin):
             key: buckets for key, buckets in self._restart_gap_buckets.items()
             if key in self._requirements
         }
+        self._reconnect_inherited_gap_buckets = {
+            key: buckets for key, buckets in self._reconnect_inherited_gap_buckets.items()
+            if key in self._requirements
+        }
+        self._reconnect_live_gap_buckets = {
+            key: buckets for key, buckets in self._reconnect_live_gap_buckets.items()
+            if key in self._requirements
+        }
+        self._reconnect_quarantined_buckets = {
+            key for key in self._reconnect_quarantined_buckets if key[0] not in removed_products
+        }
         self._settled_restart_gap_buckets = {
             bucket for bucket in self._settled_restart_gap_buckets
             if bucket[:2] in self._requirements
@@ -228,25 +242,23 @@ class StreamCandlePipeline(StreamCheckpointWriterMixin):
             for key in requirements
         }
 
-    def get_repair_gap_anchors(
-        self,
-        requirements: dict[tuple[str, str], int],
-    ) -> dict[tuple[str, str], int]:
+    def get_repair_gap_anchors(self, requirements: dict[tuple[str, str], int]) -> dict[tuple[str, str], int]:
         return {
-            key: anchor
-            for key in requirements
-            if (anchor := self.store.get_gap_bucket_start(*key)) is not None
+            key: min(buckets) for key in requirements if (buckets := self._repair_gap_buckets(key))
         }
 
     def get_repair_gap_windows(
-        self,
-        requirements: dict[tuple[str, str], int],
+        self, requirements: dict[tuple[str, str], int],
     ) -> dict[tuple[str, str], tuple[int, int]]:
         return {
-            key: window
-            for key in requirements
-            if (window := self.store.get_gap_bucket_window(*key)) is not None
+            key: (min(buckets), max(buckets) + TIMEFRAME_MAP[key[1]])
+            for key in requirements if (buckets := self._repair_gap_buckets(key))
         }
+
+    def _repair_gap_buckets(self, key: tuple[str, str]) -> frozenset[int] | None:
+        if not (gap_buckets := self.store.get_gap_bucket_starts(*key)):
+            return None
+        return gap_buckets - self._reconnect_inherited_gap_buckets.get(key, set()) or gap_buckets
 
     def get_restart_repair_prior_candles(
         self,
@@ -351,7 +363,11 @@ class StreamCandlePipeline(StreamCheckpointWriterMixin):
         tuple[RestartGapBuckets, bool],
     ]:
         async with self._mutation_lock:
-            current_gaps = set(self.get_gap_requirements())
+            current_gaps = {
+                key for key in self.get_gap_requirements()
+                if (gap_buckets := self.store.get_gap_bucket_starts(*key)) is None
+                or not gap_buckets.issubset(self._reconnect_inherited_gap_buckets.get(key, set()))
+            }
             warming = set(self.get_warming_requirements())
             exact_restart_gaps = self.get_gap_requirements(restart_only=True)
             restart_buckets = {
@@ -385,6 +401,10 @@ class StreamCandlePipeline(StreamCheckpointWriterMixin):
             current_gaps = {
                 key for key in required
                 if self.store.get_health(*key, include_parity_quarantine=False) is ProductStreamState.GAP
+                and (
+                    (gap_buckets := self.store.get_gap_bucket_starts(*key)) is None
+                    or not gap_buckets.issubset(self._reconnect_inherited_gap_buckets.get(key, set()))
+                )
             }
             warming = {
                 key for key, lookback in required.items()
@@ -551,6 +571,16 @@ class StreamCandlePipeline(StreamCheckpointWriterMixin):
                     repaired_window=repair_windows.get(key),
                     authoritative_empty_starts=authoritative_empty_starts.get(key),
                 )
+                unresolved_gap_buckets = set(self.store.get_gap_bucket_starts(*key) or ())
+                for attributed_buckets in (
+                    self._reconnect_inherited_gap_buckets,
+                    self._reconnect_live_gap_buckets,
+                ):
+                    remaining = attributed_buckets.get(key, set()) & unresolved_gap_buckets
+                    if remaining:
+                        attributed_buckets[key] = remaining
+                    else:
+                        attributed_buckets.pop(key, None)
                 if key[1] == "ONE_MINUTE":
                     watermark_known = bool(self._close_source_watermarks) or key[0] in self._product_close_watermarks
                     close_watermark = self._product_close_watermarks.get(key[0])
@@ -981,10 +1011,28 @@ class StreamCandlePipeline(StreamCheckpointWriterMixin):
                 self._quarantined_buckets.update(planned_restart_buckets)
                 self._restart_quarantined_buckets.update(planned_restart_buckets)
 
-    async def quarantine_products(self, product_ids: Iterable[str], *, observed_at: datetime) -> int:
+    async def quarantine_products(
+        self,
+        product_ids: Iterable[str],
+        *,
+        observed_at: datetime,
+        reconnect_recovery: bool = False,
+    ) -> int:
         products = tuple(product_ids)
+        inherited_gap_buckets = {
+            key: set(self.store.get_gap_bucket_starts(*key) or ())
+            - self._reconnect_live_gap_buckets.get(key, set())
+            for key in self._requirements
+            if reconnect_recovery and key[0] in products
+        }
         await self.begin_observation(products, observed_at=observed_at)
         async with self._mutation_lock:
+            for key, bucket_starts in inherited_gap_buckets.items():
+                if bucket_starts:
+                    self._reconnect_inherited_gap_buckets.setdefault(key, set()).update(bucket_starts)
+            if reconnect_recovery:
+                bucket_start = int(observed_at.timestamp() // ONE_MINUTE_SECONDS) * ONE_MINUTE_SECONDS
+                self._reconnect_quarantined_buckets.update((product_id, bucket_start) for product_id in products)
             dropped = self.builder.quarantine_open(products)
             self._quarantined_buckets.update(dropped)
             return len(dropped)
@@ -1014,11 +1062,14 @@ class StreamCandlePipeline(StreamCheckpointWriterMixin):
         }
         for product_id, bucket_start in expired:
             restart_bucket = (product_id, bucket_start) in self._restart_quarantined_buckets
+            reconnect_bucket = (product_id, bucket_start) in self._reconnect_quarantined_buckets
             for timeframe in self._required_timeframes.get(product_id, {"ONE_MINUTE"}):
                 interval = TIMEFRAME_MAP[timeframe]
                 if timeframe == "ONE_MINUTE" or (bucket_start + ONE_MINUTE_SECONDS) % interval == 0:
                     affected_start = (bucket_start // interval) * interval
                     self.store.mark_gap(product_id, timeframe, bucket_start=affected_start)
+                    if reconnect_bucket:
+                        self._reconnect_live_gap_buckets.setdefault((product_id, timeframe), set()).add(affected_start)
                     if restart_bucket:
                         self._record_restart_gap_bucket(
                             (product_id, timeframe),
@@ -1029,6 +1080,7 @@ class StreamCandlePipeline(StreamCheckpointWriterMixin):
             if key[0] not in permitted or self.builder.final_close_deadline(key[1]) > now.timestamp()
         }
         self._restart_quarantined_buckets &= self._quarantined_buckets
+        self._reconnect_quarantined_buckets &= self._quarantined_buckets
 
     def _record_restart_gap_bucket(
         self,

@@ -2225,6 +2225,7 @@
         "_load_checkpoint",
         "_load_history",
         "_record_restart_gap_bucket",
+        "_repair_gap_buckets",
         "_rollup_ready_candles",
         "_settle_repaired_restart_gaps",
         "apply_backfill",
