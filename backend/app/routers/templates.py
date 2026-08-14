@@ -296,7 +296,8 @@ async def seed_default_templates(
                 "safety_order_type": "percentage_of_base",
                 "safety_order_percentage": 50.0,  # 50% of base order
                 "max_safety_orders": 3,
-                "price_deviation": 2.0,  # Start SO at -2%
+                "price_deviation": 2.0,  # Fallback if ATR unavailable
+                "volatility_multiplier": 0.5,  # SO1 = half of 14-day ATR%
                 "safety_order_step_scale": 1.0,  # Linear
                 "safety_order_volume_scale": 1.0,  # Same size
                 "take_profit_percentage": 1.5,  # 1.5% profit target
@@ -322,7 +323,8 @@ async def seed_default_templates(
                 "safety_order_type": "percentage_of_base",
                 "safety_order_percentage": 100.0,  # 100% of base order (doubling)
                 "max_safety_orders": 4,
-                "price_deviation": 3.0,  # Start SO at -3%
+                "price_deviation": 3.0,  # Fallback if ATR unavailable
+                "volatility_multiplier": 0.5,
                 "safety_order_step_scale": 1.2,  # Slightly increasing gaps
                 "safety_order_volume_scale": 1.5,  # Martingale scaling
                 "take_profit_percentage": 2.0,  # 2% profit target
@@ -348,7 +350,8 @@ async def seed_default_templates(
                 "safety_order_type": "percentage_of_base",
                 "safety_order_percentage": 150.0,  # 150% of base order
                 "max_safety_orders": 5,
-                "price_deviation": 5.0,  # Start SO at -5%
+                "price_deviation": 5.0,  # Fallback if ATR unavailable
+                "volatility_multiplier": 0.5,
                 "safety_order_step_scale": 1.5,  # Increasing gaps
                 "safety_order_volume_scale": 2.0,  # Aggressive martingale
                 "take_profit_percentage": 3.0,  # 3% profit target

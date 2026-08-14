@@ -23,6 +23,7 @@ The first and only DCA bot platform with built-in AI decision-making:
 - **Budget Splitting**: Optional budget division across pairs for safer allocation
 - **Category Filtering**: Filter trading pairs by APPROVED, BORDERLINE, QUESTIONABLE, MEME, BLACKLISTED
 - **Conditional DCA**: Custom conditions per phase (base order, safety orders, take profit)
+- **ATR Safety-Order Spacing**: Optional Volatility Multiplier sizes the first safety order from the pair's 14-day daily ATR and locks those target prices when the base order fills
 - **Slippage Guard**: Order book depth protection ensures market orders don't execute at unfavorable prices
 - **Multi-Timeframe**: Different timeframes per indicator (5m, 15m, 30m, 1h, 4h, 1d)
 - **Streaming Market-Data Foundation**: Shared Coinbase public WebSocket candles provide measurable per-bot evaluation coverage, bounded REST repair, and disabled-by-default exact-route canaries while existing-position management remains REST-owned

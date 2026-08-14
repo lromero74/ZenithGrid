@@ -777,6 +777,8 @@ async def _create_position_for_buy(
         pattern_data=pattern_data,
         direction=direction  # Pass direction to position
     )
+    from app.strategies.safety_order_spacing import seed_safety_order_plan
+    seed_safety_order_plan(position, signal_data, bot.strategy_config)
     logger.info(f"  ✅ Position created: ID={position.id} direction={direction} (pending trade execution)")
     await _commit_sqlite_live_position_before_order(db, exchange, position)
     return position

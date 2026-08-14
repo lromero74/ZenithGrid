@@ -40,6 +40,35 @@ describe('PriceBar safety-order labels', () => {
   })
 })
 
+describe('PriceBar locked ATR plan', () => {
+  test('renders locked ATR target prices instead of static deviation', () => {
+    const position = {
+      ...makePosition(0),
+      safety_order_plan: {
+        locked: true,
+        targets: [
+          { order_number: 1, deviation_pct: 5, price: 95 },
+          { order_number: 2, deviation_pct: 10, price: 90 },
+        ],
+      },
+    } as never
+    render(
+      <PriceBar
+        position={position}
+        currentPrice={99}
+        pnl={{ currentPrice: 99, percent: -1 } as never}
+        strategyConfig={strategyConfig}
+        fundsUsedPercent={0}
+      />
+    )
+    expect(screen.getByText('SO1')).toBeTruthy()
+    expect(screen.getByText('SO2')).toBeTruthy()
+    // Static config has 4 SOs; locked plan only has two targets.
+    expect(screen.queryByText('SO3')).toBeNull()
+    expect(screen.queryByText('SO4')).toBeNull()
+  })
+})
+
 describe('PriceBar grace safety orders', () => {
   const graceConfig = {
     max_safety_orders: 3,

@@ -243,6 +243,11 @@ async def _create_buy_trade_record(
         position.user_deal_number = await get_next_user_deal_number(db, position.user_id)
         logger.info(f"  Assigned deal #{position.user_deal_number} (attempt #{position.user_attempt_number})")
 
+    # Lock ATR SO targets at the exact moment the base order fills.
+    if trade_type == "initial":
+        from app.strategies.safety_order_spacing import lock_safety_order_plan
+        lock_safety_order_plan(position, actual_price, signal_data)
+
     # CRITICAL: Commit trade and position update IMMEDIATELY
     # This ensures we never lose a trade record even if subsequent operations fail
     await db.commit()
