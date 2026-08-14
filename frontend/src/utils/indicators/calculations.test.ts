@@ -8,6 +8,7 @@ import {
   calculateBollingerBands,
   calculateStochastic,
   calculateHeikinAshi,
+  calculateATR,
 } from './calculations'
 
 // ── SMA ──────────────────────────────────────────────────────────────
@@ -259,6 +260,41 @@ describe('calculateStochastic', () => {
     for (let i = 0; i < 13; i++) {
       expect(result.k[i]).toBeNull()
     }
+  })
+})
+
+// ── ATR (Wilder) ─────────────────────────────────────────────────────
+
+describe('calculateATR', () => {
+  test('returns Wilder ATR matching the engine formula', () => {
+    const highs = [48, 49, 51, 50, 52]
+    const lows = [47, 47, 48, 48, 49]
+    const closes = [47.5, 48.5, 50, 49, 51]
+    const result = calculateATR(highs, lows, closes, 3)
+
+    expect(result.slice(0, 3)).toEqual([null, null, null])
+    // First ATR is SMA of first 3 true ranges: (2 + 3 + 2) / 3
+    expect(result[3]).toBeCloseTo(7 / 3)
+    // Next is Wilder: (prev * 2 + 3) / 3
+    expect(result[4]).toBeCloseTo(23 / 9)
+  })
+
+  test('insufficient candles return all nulls', () => {
+    expect(calculateATR([1, 2], [1, 2], [1, 2], 14)).toEqual([null, null])
+  })
+
+  test('empty input returns empty array', () => {
+    expect(calculateATR([], [], [], 14)).toEqual([])
+  })
+
+  test('period 1 uses each true range as ATR after the first bar', () => {
+    const highs = [10, 12, 11]
+    const lows = [8, 9, 8]
+    const closes = [9, 11, 10]
+    const result = calculateATR(highs, lows, closes, 1)
+    expect(result[0]).toBeNull()
+    expect(result[1]).toBe(3)
+    expect(result[2]).toBe(3)
   })
 })
 

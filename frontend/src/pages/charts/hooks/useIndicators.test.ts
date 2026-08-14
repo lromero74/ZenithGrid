@@ -31,6 +31,8 @@ vi.mock('../../../utils/indicators', () => ({
   calculateMACD: vi.fn(() => ({ macd: [], signal: [], histogram: [] })),
   calculateBollingerBands: vi.fn(() => ({ upper: [], middle: [], lower: [] })),
   calculateStochastic: vi.fn(() => ({ k: [], d: [] })),
+  calculateATR: vi.fn(() => []),
+  isOscillatorIndicator: (type: string) => ['rsi', 'macd', 'stochastic', 'atr'].includes(type),
   AVAILABLE_INDICATORS: [
     {
       id: 'sma',

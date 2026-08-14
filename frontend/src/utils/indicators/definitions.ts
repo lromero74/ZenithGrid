@@ -61,8 +61,21 @@ export const AVAILABLE_INDICATORS: IndicatorDefinition[] = [
       kColor: '#2196F3',
       dColor: '#FF5722'
     }
+  },
+  {
+    id: 'atr',
+    name: 'Average True Range (ATR)',
+    description: 'Wilder volatility measure of typical bar range. Same 14-period formula used for safety-order spacing.',
+    category: 'Volatility',
+    defaultSettings: { period: 14, color: '#F59E0B' }
   }
 ]
+
+export const OSCILLATOR_TYPES = ['rsi', 'macd', 'stochastic', 'atr'] as const
+
+export function isOscillatorIndicator(type: string): boolean {
+  return (OSCILLATOR_TYPES as readonly string[]).includes(type)
+}
 
 export const TIME_INTERVALS = [
   { value: 'ONE_MINUTE', label: '1m' },

@@ -18,11 +18,13 @@ export {
   calculateMACD,
   calculateBollingerBands,
   calculateStochastic,
-  calculateHeikinAshi
+  calculateHeikinAshi,
+  calculateATR,
 } from './calculations'
 
 // Indicator definitions and constants
 export {
   AVAILABLE_INDICATORS,
-  TIME_INTERVALS
+  TIME_INTERVALS,
+  isOscillatorIndicator,
 } from './definitions'
