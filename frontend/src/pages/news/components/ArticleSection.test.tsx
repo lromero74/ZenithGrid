@@ -1,17 +1,22 @@
-import { describe, test, expect, vi } from 'vitest'
+import { beforeEach, describe, test, expect, vi } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { ArticleSection } from './ArticleSection'
 import type { NewsItem, NewsResponse } from '../../../types/newsTypes'
 
+const readerState = vi.hoisted(() => ({
+  isPlaying: false,
+  currentArticle: null as { url: string; title: string } | null,
+}))
+
 vi.mock('../../../contexts/ArticleReaderContext', () => ({
   useArticleReader: () => ({
     openArticle: vi.fn(),
     startPlaylist: vi.fn(),
-    isPlaying: false,
+    isPlaying: readerState.isPlaying,
     currentIndex: 0,
     playlist: [],
-    currentArticle: null,
+    currentArticle: readerState.currentArticle,
   }),
 }))
 
@@ -66,6 +71,11 @@ function renderSection() {
 }
 
 describe('ArticleSection mobile targets', () => {
+  beforeEach(() => {
+    readerState.isPlaying = false
+    readerState.currentArticle = null
+  })
+
   test('gives mark-as-read and open-in-new-tab 44px targets', () => {
     renderSection()
 
@@ -83,4 +93,12 @@ describe('ArticleSection mobile targets', () => {
     const panel = screen.getByText(/click to start reading from article/i).parentElement?.parentElement
     expect(panel?.className).toContain('min(20rem')
   })
+
+  test('gives Find Reading a 44px target', () => {
+    readerState.isPlaying = true
+    readerState.currentArticle = { url: article.url, title: article.title }
+    renderSection()
+    expect(screen.getByTitle('Scroll to currently reading article').className).toContain('min-h-11')
+  })
 })
+

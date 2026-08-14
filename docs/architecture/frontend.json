@@ -28,7 +28,7 @@
     {
       "file": "pages/News.tsx",
       "route": "/news",
-      "purpose": "Aggregated news, video player, article reader with TTS, sentiment cards. v3.40.4: header and Articles/Videos tabs stay visible during load and error so a slow or failed feed does not trap the other tab; leftover All News heading removed."
+      "purpose": "Aggregated news, video player, article reader with TTS, sentiment cards. v3.40.4: header and Articles/Videos tabs stay visible during load and error so a slow or failed feed does not trap the other tab; leftover All News heading removed. v3.40.5: Sources button has aria-label 'Manage news sources'."
     },
     {
       "file": "pages/Charts.tsx",
@@ -281,11 +281,11 @@
       },
       {
         "file": "pages/news/components/ArticlePreviewModal.tsx",
-        "purpose": "Full-screen modal for article preview with reader mode and TTS. v3.39.48: when the article's content_scrape_allowed is false, the Reader Mode toggle is hidden entirely (the backend refuses extraction anyway) and an amber publisher-policy notice explains that the source's terms don't permit article extraction, showing the publisher's summary and link instead. v3.40.4: close button has aria-label 'Close preview' and a 44px tap target."
+        "purpose": "Full-screen modal for article preview with reader mode and TTS. v3.39.48: when the article's content_scrape_allowed is false, the Reader Mode toggle is hidden entirely (the backend refuses extraction anyway) and an amber publisher-policy notice explains that the source's terms don't permit article extraction, showing the publisher's summary and link instead. v3.40.4: close button has aria-label 'Close preview' and a 44px tap target. v3.40.5: Reader Mode toggle uses a 44px tap target (min-h-11)."
       },
       {
         "file": "pages/news/components/ArticleSection.tsx",
-        "purpose": "Articles tab: Read All controls, category/source filters, article grid, pagination. v3.39.48: the Summary-only badge (shown for articles whose source disallows scraping) has a tooltip explaining why reader mode/full content isn't available. v3.40.4: mark-as-read and open-in-new-tab use 44px tap targets; start-from dropdown width is min(20rem, calc(100vw-2rem))."
+        "purpose": "Articles tab: Read All controls, category/source filters, article grid, pagination. v3.39.48: the Summary-only badge (shown for articles whose source disallows scraping) has a tooltip explaining why reader mode/full content isn't available. v3.40.4: mark-as-read and open-in-new-tab use 44px tap targets; start-from dropdown width is min(20rem, calc(100vw-2rem)). v3.40.5: Find Reading uses a 44px tap target (min-h-11)."
       },
       {
         "file": "pages/news/components/NewsFilterBar.tsx",
@@ -293,11 +293,11 @@
       },
       {
         "file": "pages/news/components/VideoSection.tsx",
-        "purpose": "Videos tab: category/source filters, Play All controls, video grid, pagination. v3.40.4: mark-as-watched and open-on-YouTube use 44px tap targets; start-from dropdown width is min(20rem, calc(100vw-2rem))."
+        "purpose": "Videos tab: category/source filters, Play All controls, video grid, pagination. v3.40.4: mark-as-watched and open-on-YouTube use 44px tap targets; start-from dropdown width is min(20rem, calc(100vw-2rem)). v3.40.5: Find Playing uses a 44px tap target (min-h-11)."
       },
       {
         "file": "pages/news/components/TTSControls.tsx",
-        "purpose": "Text-to-speech playback controls. v3.40.3: voice/speed dropdowns come from shared TTSVoiceSpeedSelects."
+        "purpose": "Text-to-speech playback controls. v3.40.3: voice/speed dropdowns come from shared TTSVoiceSpeedSelects. v3.40.5: skip/restart/stop buttons use 44px tap targets (min-h-11 min-w-11) with aria-labels."
       },
       {
         "file": "components/news/TTSResumeBanner.tsx",
@@ -309,7 +309,7 @@
       },
       {
         "file": "components/news/SourceSubscriptionsModal.tsx",
-        "purpose": "Subscribe/unsubscribe from news sources"
+        "purpose": "Subscribe/unsubscribe from news sources. v3.40.5: close button has aria-label 'Close sources' and a 44px tap target."
       },
       {
         "file": "pages/news/types.ts",
@@ -471,7 +471,7 @@
     "account_and_settings": [
       {
         "file": "components/AccountSwitcher.tsx",
-        "purpose": "Header dropdown for switching accounts"
+        "purpose": "Header dropdown for switching accounts. v3.40.5: dropdown width is min(20rem, calc(100vw-2rem)) so it stays on-screen on phones."
       },
       {
         "file": "components/account/AccountsManagement.tsx",

@@ -187,4 +187,14 @@ describe('News page chrome', () => {
     expect(screen.getByText('Filter bar')).toBeInTheDocument()
     expect(screen.getByText('Article section')).toBeInTheDocument()
   })
+
+  test('names the icon-only Sources button', () => {
+    mockedUseNewsData.mockReturnValue(newsDataState() as ReturnType<typeof useNewsData>)
+
+    render(<News />)
+
+    const sources = screen.getByRole('button', { name: 'Manage news sources' })
+    expect(sources).toHaveAttribute('aria-label', 'Manage news sources')
+  })
 })
+

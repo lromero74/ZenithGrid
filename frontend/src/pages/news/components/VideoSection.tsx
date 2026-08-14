@@ -174,7 +174,7 @@ export function VideoSection({
             </div>
             <button
               onClick={scrollToPlayingVideo}
-              className="flex items-center space-x-1.5 px-3 py-1.5 bg-red-600/20 hover:bg-red-600/30 border border-red-500/30 rounded-lg text-red-400 text-sm transition-colors"
+              className="min-h-11 flex items-center space-x-1.5 px-3 py-1.5 bg-red-600/20 hover:bg-red-600/30 border border-red-500/30 rounded-lg text-red-400 text-sm transition-colors"
               title="Scroll to currently playing video"
             >
               <Crosshair className="w-4 h-4" />

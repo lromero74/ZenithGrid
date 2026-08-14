@@ -145,7 +145,7 @@ export function AccountSwitcher({ onAddAccount, onManageAccounts }: AccountSwitc
 
       {/* Dropdown Menu */}
       {isOpen && (
-        <div className="absolute right-0 mt-10 w-80 bg-slate-800 rounded-lg shadow-xl border border-slate-700 z-50 overflow-hidden">
+        <div className="absolute right-0 mt-10 w-[min(20rem,calc(100vw-2rem))] bg-slate-800 rounded-lg shadow-xl border border-slate-700 z-50 overflow-hidden">
           <div className="max-h-[480px] overflow-y-auto">
 
             {/* Your Accounts */}
