@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
-import { X, BarChart2, Search } from 'lucide-react'
+import { BarChart2, Search } from 'lucide-react'
+import { ModalClose } from '../shared/ModalClose'
 import type { Position } from '../../types'
 import type { IndicatorConfig } from '../../utils/indicators/types'
 import { AVAILABLE_INDICATORS } from '../../utils/indicators/definitions'
@@ -146,12 +147,7 @@ export default function LightweightChartModal({
               )
             })()}
           </div>
-          <button
-            onClick={onClose}
-            className="text-slate-400 hover:text-white transition-colors p-2"
-          >
-            <X size={24} />
-          </button>
+          <ModalClose onClose={onClose} label="Close chart" />
         </div>
 
         {/* Chart Controls */}
@@ -256,12 +252,7 @@ export default function LightweightChartModal({
           <div className="bg-slate-800 rounded-lg p-6 max-w-2xl w-full mx-4 max-h-[80vh] overflow-y-auto">
             <div className="flex items-center justify-between mb-4">
               <h2 className="text-xl font-bold text-white">Add Indicator</h2>
-              <button
-                onClick={() => setShowIndicatorModal(false)}
-                className="text-slate-400 hover:text-white"
-              >
-                <X size={24} />
-              </button>
+              <ModalClose onClose={() => setShowIndicatorModal(false)} label="Close indicators" />
             </div>
 
             <div className="mb-4 relative">

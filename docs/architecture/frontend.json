@@ -143,7 +143,7 @@
       },
       {
         "file": "components/AddFundsModal.tsx",
-        "purpose": "Add funds to existing positions. v2.167.9: the aggregate-value query is scoped to position.account_id so the budget calculation reflects only the owning account."
+        "purpose": "Add funds to existing positions. v2.167.9: the aggregate-value query is scoped to position.account_id so the budget calculation reflects only the owning account. v3.40.7: header close uses shared ModalClose."
       },
       {
         "file": "components/LimitCloseModal.tsx",
@@ -213,11 +213,11 @@
     "charts": [
       {
         "file": "components/TradingViewChartModal.tsx",
-        "purpose": "TradingView integration for technical analysis"
+        "purpose": "TradingView integration for technical analysis. v3.40.7: header close uses shared ModalClose."
       },
       {
         "file": "components/LightweightChartModal.tsx",
-        "purpose": "Full-featured chart modal with indicators and oscillators"
+        "purpose": "Full-featured chart modal with indicators and oscillators. v3.40.7: header close uses shared ModalClose."
       },
       {
         "file": "components/DepthChart.tsx",
@@ -241,7 +241,7 @@
       },
       {
         "file": "components/charts/IndicatorSettingsModal.tsx",
-        "purpose": "Indicator parameter configuration"
+        "purpose": "Indicator parameter configuration. v3.40.7: header close uses shared ModalClose."
       },
       {
         "file": "pages/charts/helpers.ts",
@@ -249,27 +249,27 @@
       },
       {
         "file": "pages/portfolio/PortfolioChartModal.tsx",
-        "purpose": "v2.166.16: per-asset candlestick+volume chart modal extracted from Portfolio.tsx; statically imports lightweight-charts but is itself loaded via React.lazy so the library stays out of the Portfolio chunk"
+        "purpose": "v2.166.16: per-asset candlestick+volume chart modal extracted from Portfolio.tsx; statically imports lightweight-charts but is itself loaded via React.lazy so the library stays out of the Portfolio chunk. v3.40.7: header close uses shared ModalClose."
       }
     ],
     "logs_and_analysis": [
       {
         "file": "components/AIBotLogs.tsx",
-        "purpose": "AI bot decision logs with filtering"
+        "purpose": "AI bot decision logs with filtering. v3.40.7: header close uses shared ModalClose."
       },
       {
         "file": "components/ScannerLogs.tsx",
-        "purpose": "Scanner logs for pair scanning decisions"
+        "purpose": "Scanner logs for pair scanning decisions. v3.40.7: header close uses shared ModalClose."
       },
       {
         "file": "components/IndicatorLogs.tsx",
-        "purpose": "Indicator calculation logs with search. Polls latest bot scan telemetry alongside retained logs and shows configured, eligible, selected, completed, timed-out, error, not-completed, deferred, and saved-detail coverage for the latest REST pass; uses parseUtcDate for telemetry/log pass-window comparisons so timezone-less backend timestamps are interpreted as UTC, and clarifies that routine no-signal evaluations are not persisted as diagnostic log rows. Phase 6 preserves the operator-configured base-entry owner as REST or Streaming, displays non-executing shadow comparison separately, keeps DCA/exits REST-owned, and does not treat the ownership badge as live lease health. When exact-account stream telemetry is present, a separate Streaming candle coverage panel shows the latest close's eligible, evaluated, suppressed, pending, and failed pair counts; completed/latest and rolling coverage; p95 evaluation latency; rolling pass count; and human-readable bounded degraded reasons such as warming, gap repair, product offline, category exclusion, capacity gating, or evaluation failure. Suppressed pairs are explicitly described as observed but intentionally blocked by policy/readiness checks. v3.39.29 uses a labeled near-full-viewport dialog with denser telemetry, ownership, filter, log-card, and footer chrome; the condition-history list consumes the remaining height with a mobile minimum and independent scrolling, while short viewports give the still-visible summary telemetry its own bounded fallback scroller."
+        "purpose": "Indicator calculation logs with search. Polls latest bot scan telemetry alongside retained logs and shows configured, eligible, selected, completed, timed-out, error, not-completed, deferred, and saved-detail coverage for the latest REST pass; uses parseUtcDate for telemetry/log pass-window comparisons so timezone-less backend timestamps are interpreted as UTC, and clarifies that routine no-signal evaluations are not persisted as diagnostic log rows. Phase 6 preserves the operator-configured base-entry owner as REST or Streaming, displays non-executing shadow comparison separately, keeps DCA/exits REST-owned, and does not treat the ownership badge as live lease health. When exact-account stream telemetry is present, a separate Streaming candle coverage panel shows the latest close's eligible, evaluated, suppressed, pending, and failed pair counts; completed/latest and rolling coverage; p95 evaluation latency; rolling pass count; and human-readable bounded degraded reasons such as warming, gap repair, product offline, category exclusion, capacity gating, or evaluation failure. Suppressed pairs are explicitly described as observed but intentionally blocked by policy/readiness checks. v3.39.29 uses a labeled near-full-viewport dialog with denser telemetry, ownership, filter, log-card, and footer chrome; the condition-history list consumes the remaining height with a mobile minimum and independent scrolling, while short viewports give the still-visible summary telemetry its own bounded fallback scroller. v3.40.7: header close uses shared ModalClose."
       }
     ],
     "news_and_media": [
       {
         "file": "components/MiniPlayer.tsx",
-        "purpose": "Persistent minimizable video player. v3.40.6: playlist menu width is min(20rem, calc(100vw-2rem)); YouTube iframe uses the valid React playsInline prop."
+        "purpose": "Persistent minimizable video player. v3.40.6: playlist menu width is min(20rem, calc(100vw-2rem)); YouTube iframe uses the valid React playsInline prop. v3.40.7: Space toggles video play/pause when the mini player is up, ignoring inputs via mediaHotkeys; removed the invalid playsInline iframe prop (embed URL already has playsinline=1)."
       },
       {
         "file": "components/news/ArticleReaderMiniPlayer.tsx",
@@ -281,7 +281,7 @@
       },
       {
         "file": "pages/news/components/ArticlePreviewModal.tsx",
-        "purpose": "Full-screen modal for article preview with reader mode and TTS. v3.39.48: when the article's content_scrape_allowed is false, the Reader Mode toggle is hidden entirely (the backend refuses extraction anyway) and an amber publisher-policy notice explains that the source's terms don't permit article extraction, showing the publisher's summary and link instead. v3.40.4: close button has aria-label 'Close preview' and a 44px tap target. v3.40.5: Reader Mode toggle uses a 44px tap target (min-h-11)."
+        "purpose": "Full-screen modal for article preview with reader mode and TTS. v3.39.48: when the article's content_scrape_allowed is false, the Reader Mode toggle is hidden entirely (the backend refuses extraction anyway) and an amber publisher-policy notice explains that the source's terms don't permit article extraction, showing the publisher's summary and link instead. v3.40.4: close button has aria-label 'Close preview' and a 44px tap target. v3.40.5: Reader Mode toggle uses a 44px tap target (min-h-11). v3.40.7: header close uses shared ModalClose."
       },
       {
         "file": "pages/news/components/ArticleSection.tsx",
@@ -309,7 +309,7 @@
       },
       {
         "file": "components/news/SourceSubscriptionsModal.tsx",
-        "purpose": "Subscribe/unsubscribe from news sources. v3.40.5: close button has aria-label 'Close sources' and a 44px tap target."
+        "purpose": "Subscribe/unsubscribe from news sources. v3.40.5: close button has aria-label 'Close sources' and a 44px tap target. v3.40.7: header close uses shared ModalClose."
       },
       {
         "file": "pages/news/types.ts",
@@ -391,7 +391,7 @@
       },
       {
         "file": "components/DebtCeilingModal.tsx",
-        "purpose": "Debt ceiling detail modal"
+        "purpose": "Debt ceiling detail modal. v3.40.7: header close uses shared ModalClose."
       }
     ],
     "reports": [
@@ -409,7 +409,7 @@
       },
       {
         "file": "components/reports/ReportViewModal.tsx",
-        "purpose": "Modal for viewing generated report details"
+        "purpose": "Modal for viewing generated report details. v3.40.7: header close uses shared ModalClose."
       },
       {
         "file": "components/reports/ExpenseItemsEditor.tsx",
@@ -433,7 +433,7 @@
     "auth_and_security": [
       {
         "file": "components/ForgotPassword.tsx",
-        "purpose": "Password reset request form"
+        "purpose": "Password reset request form. v3.40.7: header close uses shared ModalClose."
       },
       {
         "file": "components/ResetPassword.tsx",
@@ -479,7 +479,7 @@
       },
       {
         "file": "components/AddAccountModal.tsx",
-        "purpose": "Add new account with credentials. v3.40.6: close button has aria-label 'Close add account' and a 44px tap target."
+        "purpose": "Add new account with credentials. v3.40.6: close button has aria-label 'Close add account' and a 44px tap target. v3.40.7: header close uses shared ModalClose."
       },
       {
         "file": "components/AIProvidersManager.tsx",
@@ -534,6 +534,10 @@
         "purpose": "Header bell popover listing inbound account invitations with Review/Decline. v3.40.6: popover width is min(20rem, calc(100vw-2rem)); bell has aria-label 'Account invitations' and a 44px tap target (min-h-11); close button has aria-label 'Close invitations'."
       },
       {
+        "file": "components/sharing/InviteMemberModal.tsx",
+        "purpose": "Invite a user to co-manage or observe an exchange account (manager or shadow role); sends a 7-day invitation email. v3.40.7: header close uses shared ModalClose."
+      },
+      {
         "file": "components/settings/ActiveSessions.tsx",
         "purpose": "Settings panel listing other active sessions for the current user with multi-select terminate and 'Terminate all' action; uses useOtherSessions/useTerminateSessions/useTerminateAllOtherSessions from hooks/useSessions. Extracted from Settings.tsx in Phase 5."
       },
@@ -569,7 +573,7 @@
     "layout_and_common": [
       {
         "file": "components/AboutModal.tsx",
-        "purpose": "App version, changelog, update availability"
+        "purpose": "App version, changelog, update availability. v3.40.7: header close uses shared ModalClose."
       },
       {
         "file": "components/CoinIcon.tsx",
@@ -597,6 +601,33 @@
         "used_by": [
           "App.tsx"
         ]
+      },
+      {
+        "file": "components/shared/ModalClose.tsx",
+        "purpose": "Named 44px header X close used by app modals. Accepts onClose and optional aria-label (default 'Close'). Added in v3.40.7.",
+        "used_by": [
+          "components/AboutModal.tsx",
+          "components/auth/ForgotPassword.tsx",
+          "components/sharing/InviteMemberModal.tsx",
+          "components/positions/AddFundsModal.tsx",
+          "components/account/AddAccountModal.tsx",
+          "components/trading/LightweightChartModal.tsx",
+          "components/trading/TradingViewChartModal.tsx",
+          "pages/portfolio/PortfolioChartModal.tsx",
+          "components/charts/IndicatorSettingsModal.tsx",
+          "components/ScannerLogs.tsx",
+          "components/settings/AIBotLogs.tsx",
+          "components/IndicatorLogs.tsx",
+          "components/reports/ReportViewModal.tsx",
+          "components/account/DebtCeilingModal.tsx",
+          "components/DonationModal.tsx",
+          "pages/news/components/ArticlePreviewModal.tsx",
+          "components/news/SourceSubscriptionsModal.tsx"
+        ]
+      },
+      {
+        "file": "components/DonationModal.tsx",
+        "purpose": "Quarterly donation prompt with crypto/app payment methods, QR codes, and self-report form. v3.40.7: header close uses shared ModalClose."
       }
     ],
     "sub_components": {
@@ -793,7 +824,7 @@
         "ArticleReaderProvider",
         "useArticleReader"
       ],
-      "purpose": "Persistent article reader with TTS playback"
+      "purpose": "Persistent article reader with TTS playback. v3.40.7: Space toggles TTS pause/resume/play when the mini player is up, ignoring inputs via mediaHotkeys."
     },
     {
       "file": "contexts/ConfirmContext.tsx",
@@ -1222,6 +1253,10 @@
     {
       "file": "utils/apiError.ts",
       "purpose": "Single source of truth for API error handling. getApiErrorMessage(err, fallback) safely extracts err.response?.data?.detail without an any cast; isCanceledRequest(err) detects axios aborts (ERR_CANCELED/ECONNABORTED/CanceledError). Replaced all 33 catch(err: any) sites repo-wide. Added in v3.14.1. v3.33.31 adds an optional includeErrorMessage opts flag so callers can also surface err.response?.data?.error when detail is absent."
+    },
+    {
+      "file": "utils/mediaHotkeys.ts",
+      "purpose": "Shared media keyboard helpers. isEditableHotkeyTarget(target) is true when Space would type into input/textarea/select/contenteditable; isMediaSpaceKey(event) matches key ' ' or code 'Space'. Used by ArticleReaderContext and MiniPlayer so Space toggles playback without stealing focus from form fields. Added in v3.40.7."
     }
   ]
 }

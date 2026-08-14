@@ -1,5 +1,6 @@
 import { useEffect, useState, useCallback } from 'react'
-import { X, RefreshCw, Check, ArrowUp, ChevronDown } from 'lucide-react'
+import { RefreshCw, Check, ArrowUp, ChevronDown } from 'lucide-react'
+import { ModalClose } from './shared/ModalClose'
 import { api } from '../services/api'
 import { useBrand } from '../contexts/BrandContext'
 
@@ -96,12 +97,7 @@ export function AboutModal({ isOpen, onClose }: AboutModalProps) {
             <h2 className="text-xl font-bold text-white">About {brand.shortName}</h2>
             <p className="text-sm text-slate-400 mt-1">{brand.tagline}</p>
           </div>
-          <button
-            onClick={onClose}
-            className="text-slate-400 hover:text-white transition-colors"
-          >
-            <X className="w-6 h-6" />
-          </button>
+          <ModalClose onClose={onClose} label="Close about" />
         </div>
 
         {/* Content */}

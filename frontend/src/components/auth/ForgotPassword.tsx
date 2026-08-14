@@ -5,7 +5,8 @@
  */
 
 import { useState, FormEvent } from 'react'
-import { Mail, ArrowLeft, AlertCircle, CheckCircle, X } from 'lucide-react'
+import { Mail, ArrowLeft, AlertCircle, CheckCircle } from 'lucide-react'
+import { ModalClose } from '../shared/ModalClose'
 import { useAuth } from '../../contexts/AuthContext'
 
 interface ForgotPasswordProps {
@@ -40,12 +41,7 @@ export function ForgotPassword({ onClose }: ForgotPasswordProps) {
         {/* Header */}
         <div className="flex items-center justify-between p-6 border-b border-slate-700">
           <h3 className="text-xl font-semibold text-white">Reset Password</h3>
-          <button
-            onClick={onClose}
-            className="text-slate-400 hover:text-white transition-colors"
-          >
-            <X className="w-6 h-6" />
-          </button>
+          <ModalClose onClose={onClose} label="Close reset password" />
         </div>
 
         {/* Body */}

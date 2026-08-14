@@ -6,7 +6,8 @@
 
 import { useState, useEffect, useMemo } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { X, AlertTriangle, Info } from 'lucide-react'
+import { AlertTriangle, Info } from 'lucide-react'
+import { ModalClose } from '../shared/ModalClose'
 import { accountApi, positionsApi } from '../../services/api'
 import { getApiErrorMessage } from '../../utils/apiError'
 import type { Position } from '../../types'
@@ -167,12 +168,7 @@ export function AddFundsModal({ position, isOpen, onClose, onSuccess, readOnly =
               <h3 className="text-xl font-bold text-white">Add Funds to Position</h3>
               <p className="text-sm text-slate-400 mt-1">{position.product_id}</p>
             </div>
-            <button
-              onClick={onClose}
-              className="text-slate-400 hover:text-white transition-colors"
-            >
-              <X size={24} />
-            </button>
+            <ModalClose onClose={onClose} label="Close add funds" />
           </div>
         </div>
 

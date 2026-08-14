@@ -7,7 +7,8 @@
  */
 
 import { useEffect, useState } from 'react'
-import { X, Building2, Wallet, Eye, EyeOff, AlertCircle, Shield } from 'lucide-react'
+import { Building2, Wallet, Eye, EyeOff, AlertCircle, Shield } from 'lucide-react'
+import { ModalClose } from '../shared/ModalClose'
 import { useAccount, CreateAccountDto, SUPPORTED_CHAINS } from '../../contexts/AccountContext'
 
 interface AddAccountModalProps {
@@ -171,13 +172,7 @@ export function AddAccountModal({ isOpen, onClose, onSuccess }: AddAccountModalP
         {/* Header */}
         <div className="flex items-center justify-between p-6 border-b border-slate-700">
           <h2 className="text-xl font-bold text-white">Add Account</h2>
-          <button
-            onClick={onClose}
-            aria-label="Close add account"
-            className="min-h-11 min-w-11 p-2 hover:bg-slate-700 rounded-lg transition-colors"
-          >
-            <X className="w-5 h-5 text-slate-400" />
-          </button>
+          <ModalClose onClose={onClose} label="Close add account" />
         </div>
 
         <form onSubmit={handleSubmit} className="p-6 space-y-6">
