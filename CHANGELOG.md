@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [v3.40.1] - 2026-08-13
+
+### Changed
+
+- **English news articles no longer cycle onto native-language TTS voices.** Auto-play and the article voice picker now use only Edge voices trained for English (`en-*`, including Indian English) or Multilingual Neural models. Japanese, Mandarin, Korean (non-multilingual), Arabic, Spanish, Hindi, and other language-specific Neural voices stay in the catalog but will not read English articles.
+
 ## [v3.40.0] - 2026-08-13
 
 ### Added
