@@ -207,6 +207,31 @@ export function isEnglishCapableVoiceId(voiceId: string): boolean {
   return Boolean(engine && isEnglishCapableEngine(engine))
 }
 
+/**
+ * Pick a voice for an English article.
+ *
+ * Resume/history can still hold a native-language Neural id from before the
+ * English-capable filter. Those must not win over the cycle.
+ */
+export function resolveEnglishArticleVoice(
+  preferred: string | undefined,
+  articleIndex: number,
+  cycleEnabled: boolean,
+): string | undefined {
+  if (preferred && isEnglishCapableVoiceId(preferred)) {
+    return preferred
+  }
+  if (cycleEnabled && VOICE_CYCLE_IDS.length > 0) {
+    const index = ((articleIndex % VOICE_CYCLE_IDS.length) + VOICE_CYCLE_IDS.length)
+      % VOICE_CYCLE_IDS.length
+    return VOICE_CYCLE_IDS[index]
+  }
+  if (preferred) {
+    return 'aria'
+  }
+  return undefined
+}
+
 /** Voices allowed to auto-read or be picked for English news articles. */
 export const ENGLISH_ARTICLE_VOICES: TTSVoice[] = TTS_VOICES.filter(
   (v) => isEnglishCapableVoiceId(v.id),
