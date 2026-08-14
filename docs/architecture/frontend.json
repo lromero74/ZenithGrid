@@ -272,8 +272,8 @@
         "purpose": "Persistent minimizable video player"
       },
       {
-        "file": "components/ArticleReaderMiniPlayer.tsx",
-        "purpose": "Persistent TTS article reader"
+        "file": "components/news/ArticleReaderMiniPlayer.tsx",
+        "purpose": "Persistent TTS article reader. v3.40.3: uses TTSResumeBanner and TTSVoiceSpeedSelects; expanded player can opt voices out of the English auto-play cycle."
       },
       {
         "file": "pages/news/components/ArticleContent.tsx",
@@ -297,7 +297,15 @@
       },
       {
         "file": "pages/news/components/TTSControls.tsx",
-        "purpose": "Text-to-speech playback controls"
+        "purpose": "Text-to-speech playback controls. v3.40.3: voice/speed dropdowns come from shared TTSVoiceSpeedSelects."
+      },
+      {
+        "file": "components/news/TTSResumeBanner.tsx",
+        "purpose": "v3.40.3: mobile-first resume prompt; actions stack and stay 44px tall on phones."
+      },
+      {
+        "file": "components/news/TTSVoiceSpeedSelects.tsx",
+        "purpose": "v3.40.3: shared voice + playback-rate selects for the article preview bar and mini-player."
       },
       {
         "file": "components/news/SourceSubscriptionsModal.tsx",
@@ -1182,7 +1190,7 @@
     },
     {
       "file": "constants/voices.ts",
-      "purpose": "TTS voice definitions for the article reader, including Microsoft Edge TTS Neural/Multilingual Neural voices, higher-fidelity US multilingual voices, and curated global accented news-reader voices. v3.40.1: isEnglishCapableEngine / ENGLISH_ARTICLE_VOICES / VOICE_CYCLE_IDS restrict English article auto-play and pickers to en-* plus MultilingualNeural engines so native-language Neural voices (ja-JP, zh-CN, ko-KR-SunHi, es-*, ar-SA, hi-IN, etc.) no longer read English news. CHILD_VOICE_IDS remains available for adult-content filtering. v3.40.2: resolveEnglishArticleVoice replaces a saved native-language resume voice with the cycle/Aria fallback."
+      "purpose": "TTS voice definitions for the article reader, including Microsoft Edge TTS Neural/Multilingual Neural voices, higher-fidelity US multilingual voices, and curated global accented news-reader voices. v3.40.1: isEnglishCapableEngine / ENGLISH_ARTICLE_VOICES / VOICE_CYCLE_IDS restrict English article auto-play and pickers to en-* plus MultilingualNeural engines so native-language Neural voices (ja-JP, zh-CN, ko-KR-SunHi, es-*, ar-SA, hi-IN, etc.) no longer read English news. CHILD_VOICE_IDS remains available for adult-content filtering. v3.40.2: resolveEnglishArticleVoice replaces a saved native-language resume voice with the cycle/Aria fallback. v3.40.3: sanitizeVoiceCache, articlePickerVoices, cycleIdsForSubscriptions; Davis/Nancy/Tony added to the US catalog."
     },
     {
       "file": "utils/chartLib.ts",

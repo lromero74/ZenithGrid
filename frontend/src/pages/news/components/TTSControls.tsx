@@ -4,7 +4,8 @@
  */
 
 import { Play, Pause, Square, Loader2, Volume2, RotateCcw, SkipBack, SkipForward } from 'lucide-react'
-import { ENGLISH_ARTICLE_VOICES } from '../../../constants/voices'
+import { articlePickerVoices } from '../../../constants/voices'
+import { TTSVoiceSpeedSelects } from '../../../components/news/TTSVoiceSpeedSelects'
 
 // Number of words to skip with back/forward buttons
 const SKIP_WORD_COUNT = 10
@@ -187,38 +188,14 @@ export function TTSControls({
         </div>
       )}
 
-      {/* Voice selector */}
-      <div className="flex items-center space-x-2">
-        <label className="text-xs text-slate-400">Voice:</label>
-        <select
-          value={currentVoice}
-          onChange={(e) => onSetVoice(e.target.value)}
-          disabled={isPlaying || isPaused}
-          className="bg-slate-800 border border-slate-600 rounded px-2 py-1 text-sm text-white disabled:opacity-50"
-        >
-          {ENGLISH_ARTICLE_VOICES.map((v) => (
-            <option key={v.id} value={v.id}>
-              {v.name} ({v.gender}, {v.locale})
-            </option>
-          ))}
-        </select>
-      </div>
-
-      {/* Speed control */}
-      <div className="flex items-center space-x-2">
-        <label className="text-xs text-slate-400">Speed:</label>
-        <select
-          value={playbackRate}
-          onChange={(e) => onSetRate(parseFloat(e.target.value))}
-          className="bg-slate-800 border border-slate-600 rounded px-2 py-1 text-sm text-white"
-        >
-          <option value="0.75">0.75x</option>
-          <option value="1">1x</option>
-          <option value="1.25">1.25x</option>
-          <option value="1.5">1.5x</option>
-          <option value="2">2x</option>
-        </select>
-      </div>
+      <TTSVoiceSpeedSelects
+        voices={articlePickerVoices(false)}
+        currentVoice={currentVoice}
+        playbackRate={playbackRate}
+        voiceDisabled={isPlaying || isPaused}
+        onSetVoice={onSetVoice}
+        onSetRate={onSetRate}
+      />
 
       {/* Error display */}
       {error && (

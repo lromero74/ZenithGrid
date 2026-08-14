@@ -8,7 +8,14 @@ import { authFetch } from '../services/api'
 import { useTTSSync, WordTiming } from '../hooks/useTTSSync'
 import { markdownToPlainText } from '../utils/newsHelpers'
 import { registerArticleReader, stopVideoPlayer } from './mediaCoordinator'
-import { VOICE_CYCLE_IDS, CHILD_VOICE_IDS, containsAdultContent, resolveEnglishArticleVoice } from '../constants/voices'
+import {
+  CHILD_VOICE_IDS,
+  containsAdultContent,
+  cycleIdsForSubscriptions,
+  isEnglishCapableVoiceId,
+  resolveEnglishArticleVoice,
+  sanitizeVoiceCache,
+} from '../constants/voices'
 
 export interface ArticleItem {
   id?: number  // DB article ID (for TTS caching)
@@ -59,6 +66,8 @@ interface ArticleReaderContextType {
   // Voice cycling
   voiceCycleEnabled: boolean
   toggleVoiceCycle: () => void
+  voiceEnabled: Record<string, boolean>
+  setVoiceSubscription: (voiceId: string, enabled: boolean) => void
 
   // Continuous play
   continuousPlay: boolean
@@ -143,6 +152,11 @@ export function ArticleReaderProvider({ children }: ArticleReaderProviderProps) 
   const [isSummaryOnly, setIsSummaryOnly] = useState(false)
   const [voiceCache, setVoiceCache] = useState<ArticleVoiceCache>({})
   const [voiceCycleEnabled, setVoiceCycleEnabled] = useState(true)
+  const [voiceEnabled, setVoiceEnabled] = useState<Record<string, boolean>>({})
+  const activeCycleIds = useMemo(
+    () => cycleIdsForSubscriptions(voiceEnabled),
+    [voiceEnabled],
+  )
   const [continuousPlay, setContinuousPlay] = useState(true)
   const [pendingResume, setPendingResume] = useState<TTSSession | null>(null)
 
@@ -177,7 +191,9 @@ export function ArticleReaderProvider({ children }: ArticleReaderProviderProps) 
     try {
       const savedCache = localStorage.getItem(VOICE_CACHE_KEY)
       if (savedCache) {
-        setVoiceCache(JSON.parse(savedCache))
+        const sanitized = sanitizeVoiceCache(JSON.parse(savedCache) || {})
+        setVoiceCache(sanitized)
+        localStorage.setItem(VOICE_CACHE_KEY, JSON.stringify(sanitized))
       }
       // Check if we've migrated the voice cycling setting (v1.20.6 fix)
       const migrated = localStorage.getItem('voice-cycle-migrated-v1206')
@@ -211,6 +227,26 @@ export function ArticleReaderProvider({ children }: ArticleReaderProviderProps) 
     })
   }, [])
 
+  useEffect(() => {
+    authFetch('/api/news/tts/voice-subscriptions')
+      .then((response) => (response.ok ? response.json() : null))
+      .then((data) => {
+        if (data?.voices && typeof data.voices === 'object') {
+          setVoiceEnabled(data.voices)
+        }
+      })
+      .catch(() => {})
+  }, [])
+
+  const setVoiceSubscription = useCallback((voiceId: string, enabled: boolean) => {
+    setVoiceEnabled((prev) => ({ ...prev, [voiceId]: enabled }))
+    authFetch('/api/news/tts/voice-subscriptions', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ voices: { [voiceId]: enabled } }),
+    }).catch(() => {})
+  }, [])
+
   // Save voice cache to localStorage
   const saveVoiceCache = useCallback((cache: ArticleVoiceCache) => {
     // Cap voice cache at 200 entries to prevent unbounded growth
@@ -232,7 +268,8 @@ export function ArticleReaderProvider({ children }: ArticleReaderProviderProps) 
 
   // Get voice for an article (from cache for display purposes)
   const getVoiceForArticle = useCallback((articleUrl: string): string | null => {
-    return voiceCache[articleUrl] || null
+    const cached = voiceCache[articleUrl]
+    return cached && isEnglishCapableVoiceId(cached) ? cached : null
   }, [voiceCache])
 
   // Get current article
@@ -308,7 +345,7 @@ export function ArticleReaderProvider({ children }: ArticleReaderProviderProps) 
     // Determine voice: English-capable override (resume) > cycle > current voice.
     // A saved Nanami/Xiaoxiao id must not keep reading English articles.
     let voiceToUse = resolveEnglishArticleVoice(
-      overrideVoice, articleIndex, voiceCycleEnabled,
+      overrideVoice, articleIndex, voiceCycleEnabled, activeCycleIds,
     )
 
     // Single fetch — backend persists failures so we never re-fetch a failed URL
@@ -355,8 +392,8 @@ export function ArticleReaderProvider({ children }: ArticleReaderProviderProps) 
     if (CHILD_VOICE_IDS.has(currentVoiceId) && containsAdultContent(textToCheck)) {
       if (voiceCycleEnabled) {
         // Find the next non-child voice in the cycle after this index
-        for (let offset = 1; offset < VOICE_CYCLE_IDS.length; offset++) {
-          const candidate = VOICE_CYCLE_IDS[(articleIndex + offset) % VOICE_CYCLE_IDS.length]
+        for (let offset = 1; offset < activeCycleIds.length; offset++) {
+          const candidate = activeCycleIds[(articleIndex + offset) % activeCycleIds.length]
           if (!CHILD_VOICE_IDS.has(candidate)) {
             voiceToUse = candidate
             break
@@ -395,7 +432,7 @@ export function ArticleReaderProvider({ children }: ArticleReaderProviderProps) 
       article.has_issue = true
       await tts.loadAndPlay(article.summary, voiceToUse, article.id)
     }
-  }, [voiceCycleEnabled, voiceCache, saveVoiceCache, fetchArticleContent, tts, flagArticleIssue])
+  }, [voiceCycleEnabled, activeCycleIds, voiceCache, saveVoiceCache, fetchArticleContent, tts, flagArticleIssue])
 
   // Keep loadAndPlayRef in sync so timeout callbacks always get the latest version
   useEffect(() => {
@@ -816,7 +853,7 @@ export function ArticleReaderProvider({ children }: ArticleReaderProviderProps) 
     // Wait 5s so we don't compete with current article's load
     const timer = setTimeout(async () => {
       const nextVoice = resolveEnglishArticleVoice(
-        undefined, nextIdx, voiceCycleEnabled,
+        undefined, nextIdx, voiceCycleEnabled, activeCycleIds,
       )
 
       try {
@@ -937,12 +974,12 @@ export function ArticleReaderProvider({ children }: ArticleReaderProviderProps) 
     setIsPlaying(true)
 
     const voiceToUse = resolveEnglishArticleVoice(
-      undefined, currentIndex, voiceCycleEnabled,
+      undefined, currentIndex, voiceCycleEnabled, activeCycleIds,
     )
 
     const plainText = markdownToPlainText(text)
     tts.loadAndPlay(plainText, voiceToUse, article.id)
-  }, [currentIndex, articleContent, voiceCycleEnabled, tts])
+  }, [currentIndex, articleContent, voiceCycleEnabled, activeCycleIds, tts])
 
   const value: ArticleReaderContextType = useMemo(() => ({
     // Playlist state
@@ -974,6 +1011,8 @@ export function ArticleReaderProvider({ children }: ArticleReaderProviderProps) 
     // Voice cycling
     voiceCycleEnabled,
     toggleVoiceCycle,
+    voiceEnabled,
+    setVoiceSubscription,
 
     // Continuous play
     continuousPlay,
@@ -1028,6 +1067,7 @@ export function ArticleReaderProvider({ children }: ArticleReaderProviderProps) 
     // Note: tts.currentTime and tts.duration intentionally excluded — they update at 4Hz during
     // playback. Consumers needing real-time playback state should use tts.getPlaybackState() instead.
     articleContent, articleContentLoading, isSummaryOnly, voiceCycleEnabled, toggleVoiceCycle,
+    voiceEnabled, setVoiceSubscription,
     continuousPlay, pendingResume, resumeSession, dismissResume,
     openArticle, startPlaylist, stopPlaylist, playArticle, nextArticle, previousArticle, retryArticle,
     toggleExpanded, closeMiniPlayer,
