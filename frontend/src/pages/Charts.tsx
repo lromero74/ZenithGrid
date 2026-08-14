@@ -5,6 +5,7 @@ import type { IChartApi } from 'lightweight-charts'
 import {
   calculateHeikinAshi,
   TIME_INTERVALS,
+  isOscillatorIndicator,
 } from '../utils/indicators'
 import { IndicatorSettingsModal } from '../components/charts'
 import { useChartsData } from './charts/hooks/useChartsData'
@@ -316,7 +317,7 @@ function Charts() {
       </div>
 
       {/* Oscillator Indicator Panels */}
-      {indicators.filter(i => ['rsi', 'macd', 'stochastic'].includes(i.type)).map((indicator) => (
+      {indicators.filter(i => isOscillatorIndicator(i.type)).map((indicator) => (
         <div key={indicator.id} className="bg-slate-800 rounded-lg p-4">
           <div className="flex items-center justify-between mb-2">
             <h3 className="text-sm font-semibold text-slate-300">{indicator.name}</h3>

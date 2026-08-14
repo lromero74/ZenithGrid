@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [v3.41.0] - 2026-08-13
+
+### Added
+
+- **ATR on Charts and deal charts.** Add Average True Range from the indicator picker (14-period Wilder default, same formula as safety-order spacing). It draws in its own pane under price on /charts, the expanded deal card, and the lightweight chart modal. TradingView deal charts also list ATR.
+
 ## [v3.40.7] - 2026-08-13
 
 ### Added

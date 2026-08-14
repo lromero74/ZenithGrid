@@ -16,7 +16,9 @@ import {
   calculateEMA,
   calculateBollingerBands,
   calculateHeikinAshi,
+  calculateATR,
   AVAILABLE_INDICATORS,
+  isOscillatorIndicator,
   TIME_INTERVALS,
   type CandleData
 } from '../../utils/indicators'
@@ -384,7 +386,7 @@ export function DealChart({ position, productId: initialProductId, currentPrice,
       if (oldSeries) {
         oldSeries.forEach(series => {
           try {
-            if (indicator.type === 'rsi' || indicator.type === 'macd' || indicator.type === 'stochastic') {
+            if (isOscillatorIndicator(indicator.type)) {
               const indicatorChart = indicatorChartsRef.current.get(indicator.id)
               if (indicatorChart) {
                 indicatorChart.removeSeries(series)
@@ -485,6 +487,29 @@ export function DealChart({ position, productId: initialProductId, currentPrice,
         lowerLineSeries.setData(lowerLineData)
 
         newSeries.push(upperLineSeries, middleLineSeries, lowerLineSeries)
+      }
+
+      if (indicator.type === 'atr') {
+        const indicatorChart = indicatorChartsRef.current.get(indicator.id)
+        if (!indicatorChart) return
+
+        const period = indicator.settings.period as number || 14
+        const highs = candles.map(c => c.high)
+        const lows = candles.map(c => c.low)
+        const atrValues = calculateATR(highs, lows, closes, period)
+        const atrData: LineData[] = []
+        candles.forEach((c, i) => {
+          if (atrValues[i] !== null) {
+            atrData.push({ time: c.time as Time, value: atrValues[i]! })
+          }
+        })
+        const series = indicatorChart.addLineSeries({
+          color: (indicator.settings.color as string) || '#F59E0B',
+          lineWidth: 2,
+          title: `ATR(${period})`,
+        })
+        series.setData(atrData)
+        newSeries.push(series)
       }
 
       // Save series to ref
@@ -783,7 +808,7 @@ export function DealChart({ position, productId: initialProductId, currentPrice,
 
   // Create oscillator indicator charts
   useEffect(() => {
-    const oscillators = indicators.filter(i => ['rsi', 'macd', 'stochastic'].includes(i.type))
+    const oscillators = indicators.filter(i => isOscillatorIndicator(i.type))
 
     oscillators.forEach(indicator => {
       if (indicatorChartsRef.current.has(indicator.id)) return
@@ -823,7 +848,11 @@ export function DealChart({ position, productId: initialProductId, currentPrice,
         indicatorChartsRef.current.delete(id)
       }
     })
-  }, [indicators])
+
+    if (chartData.length > 0) {
+      renderIndicators(chartData)
+    }
+  }, [indicators, chartData, renderIndicators])
 
 
   // Calculate gain/loss info (matches the main position P&L calculation)
@@ -1047,7 +1076,7 @@ export function DealChart({ position, productId: initialProductId, currentPrice,
       </div>
 
       {/* Oscillator Indicator Panels */}
-      {indicators.filter(i => ['rsi', 'macd', 'stochastic'].includes(i.type)).map((indicator) => (
+      {indicators.filter(i => isOscillatorIndicator(i.type)).map((indicator) => (
         <div key={indicator.id} className="bg-slate-900 rounded-lg border border-slate-700 p-2">
           <div className="flex items-center justify-between mb-2 px-2">
             <h5 className="text-xs font-semibold text-slate-300">{indicator.name}</h5>

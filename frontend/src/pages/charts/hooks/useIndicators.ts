@@ -8,7 +8,9 @@ import {
   calculateMACD,
   calculateBollingerBands,
   calculateStochastic,
+  calculateATR,
   AVAILABLE_INDICATORS,
+  isOscillatorIndicator,
   type CandleData,
   type IndicatorSettings
 } from '../../../utils/indicators'
@@ -143,7 +145,7 @@ export function useIndicators({
           if (!series) return
 
           try {
-            if (indicator.type === 'rsi' || indicator.type === 'macd' || indicator.type === 'stochastic') {
+            if (isOscillatorIndicator(indicator.type)) {
               // Remove from indicator's specific chart
               const indicatorChart = indicatorChartsRef.current.get(indicator.id)
               if (indicatorChart) {
@@ -428,6 +430,28 @@ export function useIndicators({
         newSeries.push(kSeries, dSeries)
       }
 
+      if (indicator.type === 'atr') {
+        const indicatorChart = indicatorChartsRef.current.get(indicator.id)
+        if (!indicatorChart) return
+
+        const period = indicator.settings.period ?? 14
+        const atrValues = calculateATR(highs, lows, closes, period)
+        const atrData: LineData<Time>[] = []
+        candles.forEach((c, i) => {
+          if (atrValues[i] !== null) {
+            atrData.push({ time: c.time as Time, value: atrValues[i]! })
+          }
+        })
+
+        const atrSeries = indicatorChart.addLineSeries({
+          color: indicator.settings.color || '#F59E0B',
+          lineWidth: 2,
+          title: `ATR(${period})`,
+        })
+        atrSeries.setData(atrData)
+        newSeries.push(atrSeries)
+      }
+
       // Save series to ref
       if (newSeries.length > 0) {
         indicatorSeriesRef.current.set(indicator.id, newSeries)
@@ -438,7 +462,7 @@ export function useIndicators({
 
   // Create and manage charts for oscillator indicators
   useEffect(() => {
-    const oscillators = indicators.filter(i => ['rsi', 'macd', 'stochastic'].includes(i.type))
+    const oscillators = indicators.filter(i => isOscillatorIndicator(i.type))
     let cancelled = false
 
     // lightweight-charts is imported lazily; by the time oscillators are

@@ -140,6 +140,35 @@ export function IndicatorSettingsModal({
             </>
           )}
 
+          {indicator.type === 'atr' && (
+            <>
+              <div>
+                <label className="block text-sm font-medium text-slate-300 mb-1">
+                  Period
+                </label>
+                <input
+                  type="number"
+                  value={indicator.settings.period}
+                  onChange={(e) =>
+                    handleUpdate({ period: parseInt(e.target.value) })
+                  }
+                  className="w-full bg-slate-700 text-white px-3 py-2 rounded border border-slate-600"
+                />
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-slate-300 mb-1">
+                  Color
+                </label>
+                <input
+                  type="color"
+                  value={indicator.settings.color}
+                  onChange={(e) => handleUpdate({ color: e.target.value })}
+                  className="w-full h-10 bg-slate-700 rounded border border-slate-600"
+                />
+              </div>
+            </>
+          )}
+
           {indicator.type === 'bollinger' && (
             <>
               <div>
