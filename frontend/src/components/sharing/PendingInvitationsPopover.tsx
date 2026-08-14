@@ -58,8 +58,9 @@ export function PendingInvitationsPopover({ onNavigate }: PendingInvitationsPopo
     <div className="relative" ref={popoverRef}>
       <button
         onClick={() => setIsOpen((o) => !o)}
-        className="relative p-2 text-slate-400 hover:text-slate-200 hover:bg-slate-700 rounded-lg transition-colors"
+        className="relative min-h-11 min-w-11 p-2 text-slate-400 hover:text-slate-200 hover:bg-slate-700 rounded-lg transition-colors"
         title="Account invitations"
+        aria-label="Account invitations"
       >
         <Bell className="w-5 h-5" />
         <span className="absolute -top-1 -right-1 bg-violet-500 text-white text-[10px] font-bold rounded-full w-4 h-4 flex items-center justify-center leading-none">
@@ -68,7 +69,7 @@ export function PendingInvitationsPopover({ onNavigate }: PendingInvitationsPopo
       </button>
 
       {isOpen && (
-        <div className="absolute right-0 mt-2 w-80 bg-slate-800 rounded-xl border border-slate-700 shadow-2xl z-50 overflow-hidden">
+        <div className="absolute right-0 mt-2 w-[min(20rem,calc(100vw-2rem))] bg-slate-800 rounded-xl border border-slate-700 shadow-2xl z-50 overflow-hidden">
           <div className="flex items-center justify-between px-4 py-3 border-b border-slate-700">
             <div className="flex items-center gap-2">
               <Users className="w-4 h-4 text-violet-400" />
@@ -79,7 +80,8 @@ export function PendingInvitationsPopover({ onNavigate }: PendingInvitationsPopo
             </div>
             <button
               onClick={() => setIsOpen(false)}
-              className="p-1 text-slate-500 hover:text-slate-300 rounded"
+              aria-label="Close invitations"
+              className="min-h-11 min-w-11 p-1 text-slate-500 hover:text-slate-300 rounded"
             >
               <X className="w-4 h-4" />
             </button>
