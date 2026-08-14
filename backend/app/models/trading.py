@@ -500,6 +500,10 @@ class Position(Base):
     # Strategy config snapshot (frozen at position creation)
     strategy_config_snapshot = Column(JSON, nullable=True)  # Bot's strategy_config at time of position creation
 
+    # ATR safety-order ladder, hard-locked at base-order fill. Never updated
+    # while the deal is open. See safety_order_spacing.lock_safety_order_plan.
+    safety_order_plan = Column(JSON, nullable=True)
+
     # Per-deal execution override. NULL = use the frozen snapshot's execution
     # types. "market" or "post_only_limit" overrides ALL legs of this one deal
     # (entry/safety/exit) — set via the per-deal toggle. See execution_mode.py.

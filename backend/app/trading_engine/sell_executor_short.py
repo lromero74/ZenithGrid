@@ -92,6 +92,7 @@ async def _create_short_sell_trade_record(
     trade_type: str,
     fee_quote: float = 0.0,
     trigger_reason: Optional[str] = None,
+    signal_data: Optional[Dict[str, Any]] = None,
 ) -> Trade:
     """
     Create Trade record and update position's short tracking fields.
@@ -135,6 +136,8 @@ async def _create_short_sell_trade_record(
         position.short_average_sell_price = actual_price
         position.short_total_sold_base = actual_base_sold
         position.short_total_sold_quote = quote_received
+        from app.strategies.safety_order_spacing import lock_safety_order_plan
+        lock_safety_order_plan(position, actual_price, signal_data)
         logger.info(
             f"  SHORT POSITION OPENED: Entry={actual_price:.8f}, "
             f"BTC sold={actual_base_sold:.8f}, USD received={quote_received:.2f}"
@@ -442,6 +445,7 @@ async def execute_sell_short(
             trade_type=trade_type,
             fee_quote=fee_quote,
             trigger_reason=signal_data.get("trigger_reason") if signal_data else None,
+            signal_data=signal_data,
         )
         return booked, order_id, actual_base_sold, quote_received, actual_price
 

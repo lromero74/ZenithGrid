@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [v3.40.0] - 2026-08-13
+
+### Added
+
+- **Volatility-adjusted safety-order spacing.** A new **Volatility Multiplier** (default 0.5) sizes the first safety order as a fraction of the pair's 14-day daily ATR. Later SOs still use Safety Order Step Scale. Targets are calculated and locked when the base order fills, so an open deal does not chase changing volatility. Price Deviation % remains the fallback when the multiplier is 0 or daily ATR is unavailable. Existing open deals keep their original static spacing. MACD / other safety-order conditions still have to fire after the price target is reached.
+
 ## [v3.39.189] - 2026-08-13
 
 ### Fixed

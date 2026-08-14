@@ -146,6 +146,12 @@ class IndicatorCalculator:
                 if value is not None:
                     indicators[indicator_key] = value
 
+            elif indicator_key.startswith("atr_"):
+                period = int(indicator_key.split("_")[1])
+                value = self.calculate_atr(highs, lows, closes, period)
+                if value is not None:
+                    indicators[indicator_key] = value
+
             elif indicator_key == "vwap":
                 value = self.calculate_vwap(highs, lows, closes, volumes)
                 if value is not None:
@@ -193,6 +199,17 @@ class IndicatorCalculator:
                     indicators[f"prev_{key}"] = value
 
         return indicators
+
+    def calculate_atr(
+        self,
+        highs: List[float],
+        lows: List[float],
+        closes: List[float],
+        period: int = 14,
+    ) -> float | None:
+        """Wilder Average True Range. Delegates to the shared spacing helper."""
+        from app.strategies.safety_order_spacing import calculate_atr
+        return calculate_atr(highs, lows, closes, period)
 
     def calculate_rsi(self, prices: List[float], period: int = 14) -> float | None:
         """Calculate RSI (Relative Strength Index)"""

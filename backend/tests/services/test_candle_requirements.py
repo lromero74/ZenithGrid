@@ -107,6 +107,28 @@ def test_merge_requirements_keeps_largest_multi_bot_lookback():
     }
 
 
+def test_volatility_multiplier_adds_daily_atr_candles():
+    bot = _bot(config={
+        "base_order_conditions": [{"indicator": "macd", "timeframe": "FIFTEEN_MINUTE"}],
+        "volatility_multiplier": 0.5,
+    })
+
+    requirements = build_phase_candle_requirements(bot, "BTC-USD", [])
+
+    assert requirements[("BTC-USD", "FIFTEEN_MINUTE")] == 150
+    assert requirements[("BTC-USD", "ONE_DAY")] == 100
+
+
+def test_missing_volatility_multiplier_does_not_fetch_daily_candles():
+    bot = _bot(config={
+        "base_order_conditions": [{"indicator": "macd", "timeframe": "FIFTEEN_MINUTE"}],
+    })
+
+    requirements = build_phase_candle_requirements(bot, "BTC-USD", [])
+
+    assert ("BTC-USD", "ONE_DAY") not in requirements
+
+
 def test_bull_flag_remains_explicitly_rest_only():
     bot = _bot(config={}, strategy_type="bull_flag")
 

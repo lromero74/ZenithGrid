@@ -653,7 +653,22 @@ export function DealChart({ position, productId: initialProductId, currentPrice,
           ?? Math.max(0, (position.trade_count || 1) - 1)
         const soRemaining = effectiveMaxSO - soTriggered
 
-        if (priceDeviation > 0 && soRemaining > 0) {
+        const lockedTargets = position.safety_order_plan?.targets
+        if (lockedTargets && lockedTargets.length > 0) {
+          for (const target of lockedTargets) {
+            if (target.order_number <= soTriggered) continue
+            const isGrace = target.order_number > maxSafetyOrders
+            const priceLine = mainSeriesRef.current.createPriceLine({
+              price: target.price,
+              color: isGrace ? GRACE_SO_COLOR : STANDARD_SO_COLOR,
+              lineWidth: 1,
+              lineStyle: LineStyle.Dashed,
+              axisLabelVisible: true,
+              title: isGrace ? `G${target.order_number - maxSafetyOrders}` : `SO${target.order_number}`,
+            })
+            soPriceLinesRef.current.push(priceLine)
+          }
+        } else if (priceDeviation > 0 && soRemaining > 0) {
           if (dcaReference === 'base_order') {
             // All future SO prices are fixed from the initial entry — draw all remaining.
             const basePrice = position.first_buy_price || position.average_buy_price

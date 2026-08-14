@@ -716,6 +716,23 @@ function DCABudgetConfigForm({
 
           <div>
             <label className="block text-sm font-medium text-slate-300 mb-1">
+              Volatility Multiplier
+            </label>
+            <input
+              type="number"
+              {...numericProps(config.volatility_multiplier, 0.5, v => updateConfig('volatility_multiplier', v))}
+              min="0"
+              max="5"
+              step="0.05"
+              className="w-full bg-slate-700 text-white px-3 py-2 rounded border border-slate-600"
+            />
+            <p className="text-xs text-slate-400 mt-1">
+              First SO = 14-day ATR% × this value (0.5 recommended). 0 = use Price Deviation % instead. Locked at base-order fill.
+            </p>
+          </div>
+
+          <div>
+            <label className="block text-sm font-medium text-slate-300 mb-1">
               Price Deviation %
             </label>
             <input
@@ -727,7 +744,7 @@ function DCABudgetConfigForm({
               className="w-full bg-slate-700 text-white px-3 py-2 rounded border border-slate-600"
             />
             <p className="text-xs text-slate-400 mt-1">
-              Minimum price drop for first DCA
+              Fallback first-SO drop when Volatility Multiplier is 0 or daily ATR is unavailable
             </p>
           </div>
 

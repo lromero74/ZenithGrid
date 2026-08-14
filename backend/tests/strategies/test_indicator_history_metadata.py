@@ -3,6 +3,8 @@
 import json
 from unittest.mock import MagicMock
 
+import pytest
+
 from app.market_stream.shadow_state import MAX_INDICATOR_STATE_BYTES
 from app.strategies.indicator_based_indicators import IndicatorCalculationMixin
 
@@ -88,3 +90,26 @@ def test_traditional_indicators_projects_prior_state_per_timeframe():
     assert "prev_ONE_MINUTE_rsi_14" in indicators
     assert "prev_THREE_MINUTE_rsi_14" in indicators
     assert len(json.dumps(indicators, separators=(",", ":")).encode()) <= MAX_INDICATOR_STATE_BYTES
+
+
+def test_attach_daily_atr_writes_prefixed_indicator():
+    harness = IndicatorHarness()
+    daily = []
+    for i in range(20):
+        close = 100.0 + i
+        daily.append({"open": close, "high": close + 2, "low": close - 2, "close": close, "volume": 1})
+    harness.indicator_calculator.calculate_all_indicators.return_value = {"atr_14": 4.0}
+
+    indicators = {"price": 200.0}
+    harness._attach_daily_atr({"ONE_DAY": daily}, indicators, current_price=200.0)
+
+    assert indicators["ONE_DAY_atr_14"] == 4.0
+    assert indicators["ONE_DAY_atr_pct"] == pytest.approx(2.0)
+
+
+def test_attach_daily_atr_skips_when_no_daily_candles():
+    harness = IndicatorHarness()
+    indicators = {"price": 100.0}
+    harness._attach_daily_atr({"FIFTEEN_MINUTE": [{}] * 30}, indicators, current_price=100.0)
+    assert "ONE_DAY_atr_14" not in indicators
+    harness.indicator_calculator.calculate_all_indicators.assert_not_called()

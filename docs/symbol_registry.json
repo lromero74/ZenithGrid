@@ -1452,6 +1452,7 @@
         "__init__",
         "_get_indicator_key",
         "calculate_all_indicators",
+        "calculate_atr",
         "calculate_bollinger_bands",
         "calculate_ema",
         "calculate_macd",
@@ -3895,6 +3896,7 @@
   "backend/app/services/candle_requirements.py": {
     "classes": {},
     "functions": [
+      "_add_atr_daily_requirement",
       "base_order_phase_is_applicable",
       "build_bot_candle_requirements",
       "build_phase_candle_requirements",
@@ -5359,6 +5361,7 @@
   "backend/app/strategies/indicator_based_indicators.py": {
     "classes": {
       "IndicatorCalculationMixin": [
+        "_attach_daily_atr",
         "_calculate_ai_indicators",
         "_calculate_bull_flag_indicators",
         "_calculate_fear_greed_indicators",
@@ -5398,6 +5401,23 @@
       "entry_trades_for_position",
       "get_total_multiplier",
       "resolve_fixed_base_order_size"
+    ]
+  },
+  "backend/app/strategies/safety_order_spacing.py": {
+    "classes": {},
+    "functions": [
+      "atr_pct",
+      "atr_spacing_enabled",
+      "base_deviation_pct",
+      "build_safety_order_plan",
+      "calculate_atr",
+      "cumulative_so_deviation_pct",
+      "extract_daily_atr",
+      "lock_safety_order_plan",
+      "resolve_volatility_multiplier",
+      "safety_order_price_from_deviation",
+      "seed_safety_order_plan",
+      "target_price_from_plan"
     ]
   },
   "backend/app/strategies/spatial_arbitrage.py": {
