@@ -10,7 +10,7 @@ import { useNavigate, useLocation } from 'react-router-dom'
 import { useArticleReader } from '../../contexts/ArticleReaderContext'
 import { markdownToPlainText, scrollToArticle } from '../../utils/newsHelpers'
 import { CATEGORY_COLORS } from '../../types/newsTypes'
-import { TTS_VOICES, TTS_VOICES_BY_ID } from '../../constants/voices'
+import { ENGLISH_ARTICLE_VOICES, TTS_VOICES_BY_ID } from '../../constants/voices'
 
 // Format seconds to MM:SS
 function formatTime(seconds: number): string {
@@ -768,7 +768,7 @@ export function ArticleReaderMiniPlayer() {
                             disabled={voiceCycleEnabled || (!isPaused && !isReady)}
                             className="w-full bg-slate-700 border border-slate-600 rounded px-2 py-1.5 text-sm text-white disabled:opacity-50"
                           >
-                            {TTS_VOICES.map((v) => (
+                            {ENGLISH_ARTICLE_VOICES.map((v) => (
                               <option key={v.id} value={v.id}>
                                 {v.name} ({v.gender}{v.locale ? `, ${v.locale}` : ''})
                               </option>
