@@ -28,7 +28,7 @@
     {
       "file": "pages/News.tsx",
       "route": "/news",
-      "purpose": "Aggregated news, video player, article reader with TTS, sentiment cards"
+      "purpose": "Aggregated news, video player, article reader with TTS, sentiment cards. v3.40.4: header and Articles/Videos tabs stay visible during load and error so a slow or failed feed does not trap the other tab; leftover All News heading removed."
     },
     {
       "file": "pages/Charts.tsx",
@@ -281,19 +281,19 @@
       },
       {
         "file": "pages/news/components/ArticlePreviewModal.tsx",
-        "purpose": "Full-screen modal for article preview with reader mode and TTS. v3.39.48: when the article's content_scrape_allowed is false, the Reader Mode toggle is hidden entirely (the backend refuses extraction anyway) and an amber publisher-policy notice explains that the source's terms don't permit article extraction, showing the publisher's summary and link instead."
+        "purpose": "Full-screen modal for article preview with reader mode and TTS. v3.39.48: when the article's content_scrape_allowed is false, the Reader Mode toggle is hidden entirely (the backend refuses extraction anyway) and an amber publisher-policy notice explains that the source's terms don't permit article extraction, showing the publisher's summary and link instead. v3.40.4: close button has aria-label 'Close preview' and a 44px tap target."
       },
       {
         "file": "pages/news/components/ArticleSection.tsx",
-        "purpose": "Articles tab: Read All controls, category/source filters, article grid, pagination. v3.39.48: the Summary-only badge (shown for articles whose source disallows scraping) has a tooltip explaining why reader mode/full content isn't available."
+        "purpose": "Articles tab: Read All controls, category/source filters, article grid, pagination. v3.39.48: the Summary-only badge (shown for articles whose source disallows scraping) has a tooltip explaining why reader mode/full content isn't available. v3.40.4: mark-as-read and open-in-new-tab use 44px tap targets; start-from dropdown width is min(20rem, calc(100vw-2rem))."
       },
       {
         "file": "pages/news/components/NewsFilterBar.tsx",
-        "purpose": "Seen/unseen filter pills, full-articles-only toggle, bulk mark buttons for articles and videos"
+        "purpose": "Seen/unseen filter pills, full-articles-only toggle, bulk mark buttons for articles and videos. v3.40.4: filter and bulk-action buttons use 44px tap targets (min-h-11)."
       },
       {
         "file": "pages/news/components/VideoSection.tsx",
-        "purpose": "Videos tab: category/source filters, Play All controls, video grid, pagination"
+        "purpose": "Videos tab: category/source filters, Play All controls, video grid, pagination. v3.40.4: mark-as-watched and open-on-YouTube use 44px tap targets; start-from dropdown width is min(20rem, calc(100vw-2rem))."
       },
       {
         "file": "pages/news/components/TTSControls.tsx",
@@ -582,6 +582,13 @@
       {
         "file": "components/SeasonalityToggle.tsx",
         "purpose": "Seasonality/market phase display toggle"
+      },
+      {
+        "file": "components/shared/AppNavLink.tsx",
+        "purpose": "Thin react-router Link wrapper that always sets title and aria-label so icon-only top-nav items keep an accessible name. Added in v3.40.4.",
+        "used_by": [
+          "App.tsx"
+        ]
       }
     ],
     "sub_components": {

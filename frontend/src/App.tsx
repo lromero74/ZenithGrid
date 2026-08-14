@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Routes, Route, Link, useLocation, Navigate, useNavigate, useSearchParams } from 'react-router-dom'
+import { Routes, Route, useLocation, Navigate, useNavigate, useSearchParams } from 'react-router-dom'
 import { Activity, Settings as SettingsIcon, TrendingUp, DollarSign, Bot, BarChart3, Wallet, History, Newspaper, LogOut, AlertTriangle, X, Sun, Snowflake, Leaf, Sprout, Truck, FileText, Gamepad2, MessageSquare, Users, Shield, FlaskConical } from 'lucide-react'
 import { useMarketSeason } from './hooks/useMarketSeason'
 import { useAccountValueSummary } from './hooks/useAccountValueSummary'
@@ -13,6 +13,7 @@ import { ShadowModeBanner } from './components/sharing/ShadowModeBanner'
 import { PaperTradingToggle } from './components/account/PaperTradingToggle'
 import { AddAccountModal } from './components/account/AddAccountModal'
 import { LoadingSpinner } from './components/shared/LoadingSpinner'
+import { AppNavLink } from './components/shared/AppNavLink'
 import { NotificationProvider } from './contexts/NotificationProvider'
 import { useNotificationsOptional } from './contexts/NotificationContext'
 import { ConfirmProvider } from './contexts/ConfirmProvider'
@@ -445,8 +446,9 @@ function AppContent() {
         <div className="container mx-auto px-4 sm:px-6">
           <div className="flex justify-around 2xl:justify-start 2xl:space-x-1 2xl:min-w-0">
             {/* Account-Specific Pages */}
-            <Link
+            <AppNavLink
               to="/"
+              label="Dashboard"
               className={`px-0 2xl:px-3 py-3 font-medium transition-colors text-sm 2xl:text-base ${
                 location.pathname === '/'
                   ? 'text-blue-400 border-b-2 border-blue-400'
@@ -457,9 +459,10 @@ function AppContent() {
                 <Activity className="w-4 h-4" />
                 <span className="hidden 2xl:inline">Dashboard</span>
               </div>
-            </Link>
-            <Link
+            </AppNavLink>
+            <AppNavLink
               to="/bots"
+              label="Bots"
               className={`px-0 2xl:px-3 py-3 font-medium transition-colors text-sm 2xl:text-base ${
                 location.pathname === '/bots'
                   ? 'text-blue-400 border-b-2 border-blue-400'
@@ -470,9 +473,10 @@ function AppContent() {
                 <Bot className="w-4 h-4" />
                 <span className="hidden 2xl:inline">Bots</span>
               </div>
-            </Link>
-            <Link
+            </AppNavLink>
+            <AppNavLink
               to="/positions"
+              label="Positions"
               className={`px-0 2xl:px-3 py-3 font-medium transition-colors text-sm 2xl:text-base ${
                 location.pathname === '/positions'
                   ? 'text-blue-400 border-b-2 border-blue-400'
@@ -483,9 +487,10 @@ function AppContent() {
                 <TrendingUp className="w-4 h-4" />
                 <span className="hidden 2xl:inline">Positions</span>
               </div>
-            </Link>
-            <Link
+            </AppNavLink>
+            <AppNavLink
               to="/history"
+              label="History"
               className={`px-0 2xl:px-3 py-3 font-medium transition-colors text-sm 2xl:text-base relative ${
                 location.pathname === '/history'
                   ? 'text-blue-400 border-b-2 border-blue-400'
@@ -501,9 +506,10 @@ function AppContent() {
                   </span>
                 )}
               </div>
-            </Link>
-            <Link
+            </AppNavLink>
+            <AppNavLink
               to="/portfolio"
+              label="Portfolio"
               className={`px-0 2xl:px-3 py-3 font-medium transition-colors text-sm 2xl:text-base ${
                 location.pathname === '/portfolio'
                   ? 'text-blue-400 border-b-2 border-blue-400'
@@ -514,7 +520,7 @@ function AppContent() {
                 <Wallet className="w-4 h-4" />
                 <span className="hidden 2xl:inline">Portfolio</span>
               </div>
-            </Link>
+            </AppNavLink>
 
             {/* Separator */}
             <div className="hidden 2xl:flex items-center px-1">
@@ -522,8 +528,9 @@ function AppContent() {
             </div>
 
             {/* General Pages */}
-            <Link
+            <AppNavLink
               to="/news"
+              label="News"
               className={`px-0 2xl:px-3 py-3 font-medium transition-colors text-sm 2xl:text-base ${
                 location.pathname === '/news'
                   ? 'text-blue-400 border-b-2 border-blue-400'
@@ -534,9 +541,10 @@ function AppContent() {
                 <Newspaper className="w-4 h-4" />
                 <span className="hidden 2xl:inline">News</span>
               </div>
-            </Link>
-            <Link
+            </AppNavLink>
+            <AppNavLink
               to="/charts"
+              label="Charts"
               className={`px-0 2xl:px-3 py-3 font-medium transition-colors text-sm 2xl:text-base ${
                 location.pathname === '/charts'
                   ? 'text-blue-400 border-b-2 border-blue-400'
@@ -547,9 +555,10 @@ function AppContent() {
                 <BarChart3 className="w-4 h-4" />
                 <span className="hidden 2xl:inline">Charts</span>
               </div>
-            </Link>
-            <Link
+            </AppNavLink>
+            <AppNavLink
               to="/reports"
+              label="Reports"
               className={`px-0 2xl:px-3 py-3 font-medium transition-colors text-sm 2xl:text-base ${
                 location.pathname === '/reports'
                   ? 'text-blue-400 border-b-2 border-blue-400'
@@ -560,9 +569,10 @@ function AppContent() {
                 <FileText className="w-4 h-4" />
                 <span className="hidden 2xl:inline">Reports</span>
               </div>
-            </Link>
-            <Link
+            </AppNavLink>
+            <AppNavLink
               to="/perps-backtest"
+              label="Backtest"
               className={`px-0 2xl:px-3 py-3 font-medium transition-colors text-sm 2xl:text-base ${
                 location.pathname === '/perps-backtest'
                   ? 'text-blue-400 border-b-2 border-blue-400'
@@ -573,7 +583,7 @@ function AppContent() {
                 <FlaskConical className="w-4 h-4" />
                 <span className="hidden 2xl:inline">Backtest</span>
               </div>
-            </Link>
+            </AppNavLink>
 
             {/* Separator */}
             <div className="hidden 2xl:flex items-center px-1">
@@ -582,8 +592,9 @@ function AppContent() {
 
             {!singleUserMode && (
               <>
-                <Link
+                <AppNavLink
                   to="/games"
+                  label="Games"
                   className={`px-0 2xl:px-3 py-3 font-medium transition-colors text-sm 2xl:text-base ${
                     location.pathname.startsWith('/games')
                       ? 'text-blue-400 border-b-2 border-blue-400'
@@ -594,9 +605,10 @@ function AppContent() {
                     <Gamepad2 className="w-4 h-4" />
                     <span className="hidden 2xl:inline">Games</span>
                   </div>
-                </Link>
-                <Link
+                </AppNavLink>
+                <AppNavLink
                   to="/chat"
+                  label="Chat"
                   className={`px-0 2xl:px-3 py-3 font-medium transition-colors text-sm 2xl:text-base ${
                     location.pathname === '/chat'
                       ? 'text-blue-400 border-b-2 border-blue-400'
@@ -612,9 +624,10 @@ function AppContent() {
                       </span>
                     )}
                   </div>
-                </Link>
-                <Link
+                </AppNavLink>
+                <AppNavLink
                   to="/social"
+                  label="Social"
                   className={`px-0 2xl:px-3 py-3 font-medium transition-colors text-sm 2xl:text-base ${
                     location.pathname === '/social'
                       ? 'text-blue-400 border-b-2 border-blue-400'
@@ -625,7 +638,7 @@ function AppContent() {
                     <Users className="w-4 h-4" />
                     <span className="hidden 2xl:inline">Social</span>
                   </div>
-                </Link>
+                </AppNavLink>
               </>
             )}
 
@@ -634,8 +647,9 @@ function AppContent() {
               <div className="h-6 w-px bg-slate-600" />
             </div>
 
-            <Link
+            <AppNavLink
               to="/settings"
+              label="Settings"
               className={`px-0 2xl:px-3 py-3 font-medium transition-colors text-sm 2xl:text-base ${
                 location.pathname === '/settings'
                   ? 'text-blue-400 border-b-2 border-blue-400'
@@ -646,10 +660,11 @@ function AppContent() {
                 <SettingsIcon className="w-4 h-4" />
                 <span className="hidden 2xl:inline">Settings</span>
               </div>
-            </Link>
+            </AppNavLink>
             {isAdmin && (
-              <Link
+              <AppNavLink
                 to="/admin"
+                label="Admin"
                 className={`px-0 2xl:px-3 py-3 font-medium transition-colors text-sm 2xl:text-base ${
                   location.pathname === '/admin'
                     ? 'text-yellow-400 border-b-2 border-yellow-400'
@@ -660,7 +675,7 @@ function AppContent() {
                   <Shield className="w-4 h-4" />
                   <span className="hidden 2xl:inline">Admin</span>
                 </div>
-              </Link>
+              </AppNavLink>
             )}
           </div>
         </div>
