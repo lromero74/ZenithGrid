@@ -84,4 +84,11 @@ describe('ArticlePreviewModal scrape policy', () => {
       'https://example.com/article'
     )
   })
+
+  it('names the close button and gives it a 44px target', () => {
+    renderModal(baseArticle)
+    const close = screen.getByRole('button', { name: 'Close preview' })
+    expect(close.className).toMatch(/min-h-11/)
+    expect(close.className).toMatch(/min-w-11/)
+  })
 })
