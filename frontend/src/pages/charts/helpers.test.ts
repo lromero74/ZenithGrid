@@ -169,6 +169,12 @@ describe('filterIndicators', () => {
     expect(result.some(ind => ind.id === 'rsi')).toBe(true)
   })
 
+  test('includes ATR in the catalog', () => {
+    const result = filterIndicators('atr')
+    expect(result.some(ind => ind.id === 'atr')).toBe(true)
+    expect(result.find(ind => ind.id === 'atr')?.category).toBe('Volatility')
+  })
+
   test('filters by category', () => {
     const result = filterIndicators('oscillator')
     expect(result.length).toBeGreaterThanOrEqual(1)

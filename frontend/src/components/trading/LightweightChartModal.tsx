@@ -85,9 +85,11 @@ export default function LightweightChartModal({
     rsiContainerRef,
     macdContainerRef,
     stochasticContainerRef,
+    atrContainerRef,
     hasRSI,
     hasMACD,
     hasStochastic,
+    hasATR,
   } = useOscillators(chartRef, indicators, chartData, isCleanedUpRef)
 
   // Filter indicators by search
@@ -234,6 +236,12 @@ export default function LightweightChartModal({
           {hasStochastic && (
             <div className="w-full h-[120px] border-t border-slate-700">
               <div ref={stochasticContainerRef} className="w-full h-full" />
+            </div>
+          )}
+
+          {hasATR && (
+            <div className="w-full h-[120px] border-t border-slate-700">
+              <div ref={atrContainerRef} className="w-full h-full" />
             </div>
           )}
         </div>

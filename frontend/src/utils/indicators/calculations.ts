@@ -266,6 +266,45 @@ export function calculateStochastic(
 }
 
 /**
+ * Wilder Average True Range. Same formula as the backend safety-order ATR.
+ * First ATR is the SMA of the first `period` true ranges (needs period+1 candles).
+ */
+export function calculateATR(
+  highs: number[],
+  lows: number[],
+  closes: number[],
+  period: number = 14
+): (number | null)[] {
+  const n = Math.min(highs.length, lows.length, closes.length)
+  const result: (number | null)[] = Array(n).fill(null)
+  if (period <= 0 || n === 0) return result
+
+  const trueRanges: number[] = []
+  for (let i = 1; i < n; i++) {
+    const high = highs[i]
+    const low = lows[i]
+    const prevClose = closes[i - 1]
+    trueRanges.push(Math.max(high - low, Math.abs(high - prevClose), Math.abs(low - prevClose)))
+  }
+
+  if (trueRanges.length < period) return result
+
+  let atr = 0
+  for (let i = 0; i < period; i++) {
+    atr += trueRanges[i]
+  }
+  atr /= period
+  result[period] = atr
+
+  for (let i = period; i < trueRanges.length; i++) {
+    atr = (atr * (period - 1) + trueRanges[i]) / period
+    result[i + 1] = atr
+  }
+
+  return result
+}
+
+/**
  * Calculate Heikin-Ashi candles from regular candles
  * @param candles Array of regular candlestick data
  * @returns Array of Heikin-Ashi candlestick data

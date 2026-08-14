@@ -4,6 +4,7 @@ import {
   calculateRSI,
   calculateMACD,
   calculateStochastic,
+  calculateATR,
 } from '../../../utils/indicators/calculations'
 import type { CandleData, IndicatorConfig } from '../../../utils/indicators/types'
 import { createOscillatorChart } from '../utils/oscillatorChartFactory'
@@ -24,16 +25,19 @@ export function useOscillators(
   const rsiContainerRef = useRef<HTMLDivElement>(null)
   const macdContainerRef = useRef<HTMLDivElement>(null)
   const stochasticContainerRef = useRef<HTMLDivElement>(null)
+  const atrContainerRef = useRef<HTMLDivElement>(null)
 
   // Chart instance refs
   const rsiChartRef = useRef<IChartApi | null>(null)
   const macdChartRef = useRef<IChartApi | null>(null)
   const stochasticChartRef = useRef<IChartApi | null>(null)
+  const atrChartRef = useRef<IChartApi | null>(null)
 
   // Check which indicators are enabled
   const hasRSI = useMemo(() => indicators.some(ind => ind.type === 'rsi'), [indicators])
   const hasMACD = useMemo(() => indicators.some(ind => ind.type === 'macd'), [indicators])
   const hasStochastic = useMemo(() => indicators.some(ind => ind.type === 'stochastic'), [indicators])
+  const hasATR = useMemo(() => indicators.some(ind => ind.type === 'atr'), [indicators])
 
   // RSI Oscillator Chart
   useEffect(() => {
@@ -276,12 +280,63 @@ export function useOscillators(
     }
   }, [indicators, chartData, mainChartRef, isCleanedUpRef])
 
+  // ATR Volatility Chart
+  useEffect(() => {
+    const atrIndicator = indicators.find(ind => ind.type === 'atr')
+    if (!atrIndicator || !atrContainerRef.current || chartData.length === 0) {
+      if (atrChartRef.current) {
+        atrChartRef.current.remove()
+        atrChartRef.current = null
+      }
+      return
+    }
+
+    if (!atrChartRef.current) {
+      const { chartInstance, syncTimeScale } = createOscillatorChart(
+        atrContainerRef,
+        mainChartRef,
+        isCleanedUpRef
+      )
+      if (chartInstance) {
+        atrChartRef.current = chartInstance
+        syncTimeScale()
+      }
+    }
+
+    if (!atrChartRef.current) return
+
+    const period = atrIndicator.settings.period || 14
+    const highs = chartData.map(c => c.high)
+    const lows = chartData.map(c => c.low)
+    const closes = chartData.map(c => c.close)
+    const atrValues = calculateATR(highs, lows, closes, period)
+    const atrData = chartData
+      .map((c, i) => ({ time: c.time as Time, value: atrValues[i] ?? 0 }))
+      .filter((_d, i) => atrValues[i] !== null)
+
+    const atrSeries = atrChartRef.current.addLineSeries({
+      color: atrIndicator.settings.color || '#F59E0B',
+      lineWidth: 2,
+      title: `ATR(${period})`,
+    })
+    atrSeries.setData(atrData)
+    atrChartRef.current.timeScale().fitContent()
+
+    return () => {
+      if (atrChartRef.current) {
+        atrChartRef.current.removeSeries(atrSeries)
+      }
+    }
+  }, [indicators, chartData, mainChartRef, isCleanedUpRef])
+
   return {
     rsiContainerRef,
     macdContainerRef,
     stochasticContainerRef,
+    atrContainerRef,
     hasRSI,
     hasMACD,
     hasStochastic,
+    hasATR,
   }
 }
