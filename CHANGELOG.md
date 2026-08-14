@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+## [v3.40.7] - 2026-08-13
+
+### Added
+
+- **Spacebar pauses and resumes news audio and video** when you are not typing in a field.
+
+### Changed
+
+- **High-traffic modals share one close control.** About, password reset, invite, add funds, charts, logs, reports, debt ceiling, donations, add account, article preview, and news sources now use a named 44px close.
+
 ## [v3.40.6] - 2026-08-13
 
 ### Changed

@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { botsApi, type ScannerLogEntry } from '../services/api'
 import { ScanLine, TrendingUp, TrendingDown, Clock, Target, Activity, AlertTriangle, CheckCircle, XCircle, Pause } from 'lucide-react'
 import { formatDateTime } from '../utils/dateFormat'
+import { ModalClose } from './shared/ModalClose'
 
 interface ScannerLogsProps {
   botId: number
@@ -142,12 +143,7 @@ function ScannerLogs({ botId, isOpen, onClose }: ScannerLogsProps) {
               <p className="text-sm text-slate-400">Bot #{botId} - Scan Decision History</p>
             </div>
           </div>
-          <button
-            onClick={onClose}
-            className="text-slate-400 hover:text-white transition-colors"
-          >
-            ✕
-          </button>
+          <ModalClose onClose={onClose} label="Close scanner log" />
         </div>
 
         {/* Filters */}

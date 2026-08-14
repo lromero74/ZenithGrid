@@ -1,4 +1,5 @@
-import { X, Download } from 'lucide-react'
+import { Download } from 'lucide-react'
+import { ModalClose } from '../shared/ModalClose'
 
 interface ReportViewModalProps {
   isOpen: boolean
@@ -30,9 +31,7 @@ export function ReportViewModal({
                 PDF
               </button>
             )}
-            <button onClick={onClose} className="text-slate-400 hover:text-white transition-colors">
-              <X className="w-5 h-5" />
-            </button>
+            <ModalClose onClose={onClose} label="Close report" />
           </div>
         </div>
 

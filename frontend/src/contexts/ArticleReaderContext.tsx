@@ -7,6 +7,7 @@ import { createContext, useContext, useState, useCallback, useRef, useEffect, us
 import { authFetch } from '../services/api'
 import { useTTSSync, WordTiming } from '../hooks/useTTSSync'
 import { markdownToPlainText } from '../utils/newsHelpers'
+import { isEditableHotkeyTarget, isMediaSpaceKey } from '../utils/mediaHotkeys'
 import { registerArticleReader, stopVideoPlayer } from './mediaCoordinator'
 import {
   CHILD_VOICE_IDS,
@@ -908,16 +909,22 @@ export function ArticleReaderProvider({ children }: ArticleReaderProviderProps) 
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tts.isPlaying, isPlaying, currentIndex])
 
-  // ESC to collapse
+  // ESC to collapse; Space toggles listen when the reader is up
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && isExpanded) {
         setIsExpanded(false)
+        return
       }
+      if (!showMiniPlayer || !isMediaSpaceKey(e) || isEditableHotkeyTarget(e.target)) return
+      e.preventDefault()
+      if (tts.isPlaying) tts.pause()
+      else if (tts.isPaused) tts.resume()
+      else if (tts.isReady) tts.play()
     }
     document.addEventListener('keydown', handleKeyDown)
     return () => document.removeEventListener('keydown', handleKeyDown)
-  }, [isExpanded])
+  }, [isExpanded, showMiniPlayer, tts.isPlaying, tts.isPaused, tts.isReady, tts.pause, tts.resume, tts.play])
 
   // Resume a previously saved session (from pendingResume prompt)
   const resumeSession = useCallback(() => {

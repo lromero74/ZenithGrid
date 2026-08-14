@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, useCallback } from 'react'
-import { X, ChevronDown } from 'lucide-react'
+import { ChevronDown } from 'lucide-react'
+import { ModalClose } from '../shared/ModalClose'
 import { calculateSOLevels, getFeeAdjustedProfitMultiplier, getTakeProfitPercent } from '../positions/positionUtils'
 import type { Position } from '../../types'
 
@@ -255,9 +256,7 @@ export default function TradingViewChartModal({
               </div>
             )}
           </div>
-          <button onClick={onClose} className="text-slate-400 hover:text-white transition-colors p-2">
-            <X size={24} />
-          </button>
+          <ModalClose onClose={onClose} label="Close chart" />
         </div>
 
         {/* Controls */}

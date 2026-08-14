@@ -7,6 +7,7 @@
 import { useState, useRef, useEffect, useCallback } from 'react'
 import { Play, Pause, SkipBack, SkipForward, X, Maximize2, Minimize2, ListVideo, ExternalLink, Volume2, VolumeX } from 'lucide-react'
 import { useVideoPlayer } from '../../contexts/VideoPlayerContext'
+import { isEditableHotkeyTarget, isMediaSpaceKey } from '../../utils/mediaHotkeys'
 import { CATEGORY_COLORS } from '../../types/newsTypes'
 
 // Format seconds to MM:SS or HH:MM:SS
@@ -206,16 +207,20 @@ export function MiniPlayer() {
     return () => window.removeEventListener('message', handleMessage)
   }, [])
 
-  // ESC key to collapse (not close)
+  // ESC collapses; Space toggles play when the mini-player is up
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && isExpanded) {
         setExpanded(false)
+        return
       }
+      if (!showMiniPlayer || !isMediaSpaceKey(e) || isEditableHotkeyTarget(e.target)) return
+      e.preventDefault()
+      togglePlayPause()
     }
     document.addEventListener('keydown', handleKeyDown)
     return () => document.removeEventListener('keydown', handleKeyDown)
-  }, [isExpanded, setExpanded])
+  }, [isExpanded, setExpanded, showMiniPlayer, togglePlayPause])
 
   // Reset state when video changes
   useEffect(() => {
@@ -308,7 +313,6 @@ export function MiniPlayer() {
                 title={currentVideo.title}
                 className="w-full h-full rounded"
                 allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                playsInline
                 allowFullScreen
               />
             </div>

@@ -7,7 +7,8 @@
  */
 
 import { useState } from 'react'
-import { X, Mail, UserCheck, Eye } from 'lucide-react'
+import { Mail, UserCheck, Eye } from 'lucide-react'
+import { ModalClose } from '../shared/ModalClose'
 import { authFetch } from '../../services/api'
 
 interface InviteMemberModalProps {
@@ -77,12 +78,7 @@ export function InviteMemberModal({ accountId, accountName, onClose, onSuccess }
             <h2 className="text-lg font-semibold text-slate-100">Invite to Account</h2>
             <p className="text-sm text-slate-400 mt-0.5">{accountName}</p>
           </div>
-          <button
-            onClick={onClose}
-            className="p-1.5 text-slate-400 hover:text-slate-200 hover:bg-slate-700 rounded-lg transition-colors"
-          >
-            <X className="w-5 h-5" />
-          </button>
+          <ModalClose onClose={onClose} label="Close invite" />
         </div>
 
         <form onSubmit={handleSubmit} className="p-5 space-y-5">

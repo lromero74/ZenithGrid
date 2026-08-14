@@ -1,5 +1,6 @@
 import { useState, useEffect, useMemo } from 'react'
-import { X, Newspaper, Video, Check, Loader2, ExternalLink, ChevronDown, ChevronRight, Plus, Trash2, Clock, Search, CheckCircle, XCircle, AlertTriangle } from 'lucide-react'
+import { Newspaper, Video, Check, Loader2, ExternalLink, ChevronDown, ChevronRight, Plus, Trash2, Clock, Search, CheckCircle, XCircle, AlertTriangle } from 'lucide-react'
+import { ModalClose } from '../shared/ModalClose'
 import { authFetch } from '../../services/api'
 import { CATEGORY_COLORS, NEWS_CATEGORIES } from '../../types/newsTypes'
 
@@ -318,13 +319,7 @@ export function SourceSubscriptionsModal({ isOpen, onClose }: SourceSubscription
               <Plus className="w-3.5 h-3.5" />
               <span>Add Source</span>
             </button>
-            <button
-              onClick={onClose}
-              aria-label="Close sources"
-              className="min-h-11 min-w-11 p-2 hover:bg-slate-700 rounded-lg transition-colors"
-            >
-              <X className="w-5 h-5 text-slate-400" />
-            </button>
+            <ModalClose onClose={onClose} label="Close sources" />
           </div>
         </div>
 

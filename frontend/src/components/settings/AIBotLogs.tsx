@@ -4,6 +4,7 @@ import { botsApi, type BotLogEntry, type IndicatorConditionDetail } from '../../
 import { Brain, TrendingUp, TrendingDown, Clock, Target, CircleDot } from 'lucide-react'
 import { formatDateTime } from '../../utils/dateFormat'
 import { formatConditionTimeframe } from '../../utils/indicatorConditions'
+import { ModalClose } from '../shared/ModalClose'
 
 interface AIBotLogsProps {
   botId: number
@@ -108,12 +109,7 @@ function AIBotLogs({ botId, isOpen, onClose }: AIBotLogsProps) {
               <p className="text-sm text-slate-400">Bot #{botId} - Decision History</p>
             </div>
           </div>
-          <button
-            onClick={onClose}
-            className="text-slate-400 hover:text-white transition-colors"
-          >
-            ✕
-          </button>
+          <ModalClose onClose={onClose} label="Close AI bot log" />
         </div>
 
         {/* Filter */}
