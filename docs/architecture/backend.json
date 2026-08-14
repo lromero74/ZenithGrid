@@ -549,12 +549,13 @@
         "exit_process_role",
         "exit_hostname",
         "exit_order_id",
-        "execution_override"
+        "execution_override",
+        "safety_order_plan"
       ],
       "indexes": [
         "ix_positions_account_status_closed \u2014 compound on (account_id, status, closed_at); declared in __table_args__ and backfilled by migration 087; supports range-scan in _query_closed_pnl"
       ],
-      "purpose": "v3.27.0: execution_override (String(32), nullable; VARCHAR32 in migration 099) is the per-deal execution-mode override (market | post_only_limit) resolved by trading_engine.execution_mode.resolve_execution_type with the highest precedence \u2014 set via POST /api/positions/{id}/execution-mode."
+      "purpose": "v3.27.0: execution_override (String(32), nullable; VARCHAR32 in migration 099) is the per-deal execution-mode override (market | post_only_limit) resolved by trading_engine.execution_mode.resolve_execution_type with the highest precedence \u2014 set via POST /api/positions/{id}/execution-mode. v3.40.0: safety_order_plan (JSON/JSONB, nullable; migration 101) stores the ATR-based safety-order ladder hard-locked at base-order fill (atr, atr_pct, base_deviation_pct, and physical target prices). Open deals never recompute ATR; NULL keeps static price_deviation spacing."
     },
     {
       "name": "Trade",
@@ -1403,7 +1404,7 @@
     },
     {
       "file": "services/candle_requirements.py",
-      "purpose": "Authoritative candle-history and base-order applicability calculation shared by REST monitoring and streaming. Defines the single batch timeframe/lookback set and indicator warm-up lookbacks; synthetic batch, static-retention, and phase-applicable requirements clamp to utils.candle_utils.SYNTHETIC_LOOKBACK_LIMITS, the truthful number of closed aligned target candles derivable from one 300-base-row Coinbase request including alignment headroom. build_bot_candle_requirements derives static retention, build_phase_candle_requirements derives exact currently applicable entry/DCA/exit inputs, and merge_candle_requirements validates series then takes the maximum lookback across bots. Sharing the derived cap with the monitor cache prevents requirements from promising unavailable history and does not add Coinbase requests. base_order_phase_is_applicable is the single grace-inclusive max-simultaneous/exhausted-safety-order gate used by candle planning, REST simultaneous entry execution, and stream base-order execution, preventing those paths from disagreeing about whether another same-pair deal is eligible. For a base-order-capable bot with open positions, the stream requirement loader unions current-config base-order inputs with each position's frozen-config safety-order/take-profit inputs rather than replacing either phase family.",
+      "purpose": "Authoritative candle-history and base-order applicability calculation shared by REST monitoring and streaming. Defines the single batch timeframe/lookback set and indicator warm-up lookbacks; synthetic batch, static-retention, and phase-applicable requirements clamp to utils.candle_utils.SYNTHETIC_LOOKBACK_LIMITS, the truthful number of closed aligned target candles derivable from one 300-base-row Coinbase request including alignment headroom. build_bot_candle_requirements derives static retention, build_phase_candle_requirements derives exact currently applicable entry/DCA/exit inputs, and merge_candle_requirements validates series then takes the maximum lookback across bots. Sharing the derived cap with the monitor cache prevents requirements from promising unavailable history and does not add Coinbase requests. base_order_phase_is_applicable is the single grace-inclusive max-simultaneous/exhausted-safety-order gate used by candle planning, REST simultaneous entry execution, and stream base-order execution, preventing those paths from disagreeing about whether another same-pair deal is eligible. For a base-order-capable bot with open positions, the stream requirement loader unions current-config base-order inputs with each position's frozen-config safety-order/take-profit inputs rather than replacing either phase family. v3.40.0: when stored strategy_config.volatility_multiplier > 0, both builders also request ONE_DAY candles so 14-day ATR can be computed for safety-order spacing.",
       "type": "trading"
     },
     {
@@ -2051,7 +2052,7 @@
     {
       "file": "strategies/indicator_based.py",
       "class": "IndicatorBasedStrategy",
-      "purpose": "Unified condition-based strategy with configurable indicators for entry/DCA/exit. Pure helpers (flatten_conditions, needs_aggregate_indicators, build_ai_params, build_bull_flag_params) extracted to strategies/indicator_based_helpers.py in Phase 5 to stay under the 1200-LOC cap. v2.165.0 adds a time-based max-hold exit: when speculative_max_hold_hours is set in the strategy config, positions older than the threshold are force-exited regardless of take-profit/stop-loss (used by the 'speculative' risk preset for catalyst trades). v2.167.11: _calculate_bidirectional_order_amount now accepts an effective_max_deals kwarg; when soft ceiling is enabled, it divides the per-direction budget by effective_max_deals (the soft ceiling value persisted by the preflight) rather than the raw configured max_concurrent_deals, matching how batch_analyzer.py sizes the long-only path. Falls back to max_concurrent_deals when the soft ceiling is disabled or effective_max_deals is not supplied. should_buy and _check_base_order_conditions forward the kwarg via **kwargs. v3.11.0: safety-order placement gate and cascade use the effective ceiling from safety_order_calculator.effective_max_safety_orders(config) (max_safety_orders + grace_safety_orders) instead of the raw max_safety_orders."
+      "purpose": "Unified condition-based strategy with configurable indicators for entry/DCA/exit. Pure helpers (flatten_conditions, needs_aggregate_indicators, build_ai_params, build_bull_flag_params) extracted to strategies/indicator_based_helpers.py in Phase 5 to stay under the 1200-LOC cap. v2.165.0 adds a time-based max-hold exit: when speculative_max_hold_hours is set in the strategy config, positions older than the threshold are force-exited regardless of take-profit/stop-loss (used by the 'speculative' risk preset for catalyst trades). v2.167.11: _calculate_bidirectional_order_amount now accepts an effective_max_deals kwarg; when soft ceiling is enabled, it divides the per-direction budget by effective_max_deals (the soft ceiling value persisted by the preflight) rather than the raw configured max_concurrent_deals, matching how batch_analyzer.py sizes the long-only path. Falls back to max_concurrent_deals when the soft ceiling is disabled or effective_max_deals is not supplied. should_buy and _check_base_order_conditions forward the kwarg via **kwargs. v3.11.0: safety-order placement gate and cascade use the effective ceiling from safety_order_calculator.effective_max_safety_orders(config) (max_safety_orders + grace_safety_orders) instead of the raw max_safety_orders. v3.40.0: calculate_safety_order_price prefers a position's locked safety_order_plan (ATR targets frozen at base-order fill) over live price_deviation; MACD/other safety-order conditions still gate after the price target."
     },
     {
       "file": "strategies/indicator_based_helpers.py",
@@ -2061,7 +2062,7 @@
     {
       "file": "strategies/indicator_based_indicators.py",
       "class": "IndicatorCalculationMixin",
-      "purpose": "Per-cycle indicator snapshot methods extracted from indicator_based.py. IndicatorCalculationMixin provides the methods that compute and cache indicator values (RSI, MACD, Bollinger Bands, EMA, etc.) for a single candle window; IndicatorBasedStrategy composes this mixin rather than inheriting a bloated base class. Extracted to keep indicator_based.py under the 1200-LOC cap. v3.13.24 records missing timeframe-history reasons such as not enough ONE_DAY candles so evaluation logs explain sparse/new products."
+      "purpose": "Per-cycle indicator snapshot methods extracted from indicator_based.py. IndicatorCalculationMixin provides the methods that compute and cache indicator values (RSI, MACD, Bollinger Bands, EMA, etc.) for a single candle window; IndicatorBasedStrategy composes this mixin rather than inheriting a bloated base class. Extracted to keep indicator_based.py under the 1200-LOC cap. v3.13.24 records missing timeframe-history reasons such as not enough ONE_DAY candles so evaluation logs explain sparse/new products. v3.40.0: _attach_daily_atr writes ONE_DAY_atr_14 / ONE_DAY_atr_pct from daily candles when the pipeline fetched ONE_DAY."
     },
     {
       "file": "strategies/spatial_arbitrage.py",
@@ -2094,9 +2095,14 @@
       "purpose": "Safety order placement math. v3.11.0: effective_max_safety_orders(config) returns max_safety_orders + grace_safety_orders as the placement ceiling, allowing deals to absorb extra DCA layers beyond the configured max without a manual bot edit."
     },
     {
+      "file": "strategies/safety_order_spacing.py",
+      "class": "N/A (module-level helpers)",
+      "purpose": "v3.40.0 single source of truth for ATR-based safety-order spacing. resolve_volatility_multiplier / atr_spacing_enabled treat a missing or <=0 multiplier as static price_deviation. calculate_atr is Wilder 14-period ATR; build_safety_order_plan / lock_safety_order_plan freeze ATR% and physical SO prices at base-order fill; target_price_from_plan reads locked targets (and derives extra levels from the locked base deviation without recomputing ATR)."
+    },
+    {
       "file": "strategies/indicator_params.py",
       "class": "N/A (config schema)",
-      "purpose": "Strategy parameter schema for indicator-based bots. v3.11.0: adds grace_safety_orders (int, default 0) \u2014 the number of additional safety orders permitted beyond max_safety_orders when a deal crosses into grace territory. v3.27.0 adds post_only_timeout_seconds and post_only_max_reprices \u2014 govern how long a resting post-only limit order waits before services.monitors.limit_order_monitor._check_post_only_reprice cancels and reprices it at the fresh touch, and the cap on reprice attempts before the order is left resting."
+      "purpose": "Strategy parameter schema for indicator-based bots. v3.11.0: adds grace_safety_orders (int, default 0) \u2014 the number of additional safety orders permitted beyond max_safety_orders when a deal crosses into grace territory. v3.27.0 adds post_only_timeout_seconds and post_only_max_reprices \u2014 govern how long a resting post-only limit order waits before services.monitors.limit_order_monitor._check_post_only_reprice cancels and reprices it at the fresh touch, and the cap on reprice attempts before the order is left resting. v3.40.0 adds volatility_multiplier (float, default 0.5, 0-5) for ATR-based first-SO spacing; 0 keeps static Price Deviation %."
     }
   ],
   "backtesting": [
@@ -2533,7 +2539,7 @@
     },
     {
       "file": "indicators/indicator_calculator.py",
-      "purpose": "Calculates all technical indicators from candle data for conditions. Moved from app/ root into indicators/ during the package-reorganization refactor. The former app/indicators.py (a separate, shadowed single-file module) was deleted as dead code — indicators/ (this package) was already the live implementation."
+      "purpose": "Calculates all technical indicators from candle data for conditions. Moved from app/ root into indicators/ during the package-reorganization refactor. The former app/indicators.py (a separate, shadowed single-file module) was deleted as dead code — indicators/ (this package) was already the live implementation. v3.40.0: calculate_atr / atr_14 routing delegates to strategies.safety_order_spacing.calculate_atr so daily ATR used for SO spacing has one implementation."
     }
   ],
   "ai_tools": {
@@ -2961,7 +2967,7 @@
     }
   ],
   "migrations": {
-    "count": 113,
+    "count": 114,
     "naming_pattern": "snake_case descriptive names (e.g., add_account_value_snapshots.py)",
     "directory": "backend/migrations/",
     "discovery": "Auto-discovered by update.py",
@@ -3079,7 +3085,8 @@
       "097_add_alert_rules.py",
       "098_add_tp_condition_armed.py",
       "099_add_position_execution_override.py",
-      "100_bots_seasonality_paused.py"
+      "100_bots_seasonality_paused.py",
+      "101_add_safety_order_plan.py"
     ]
   },
   "deployment_tooling": {

@@ -4,6 +4,7 @@ from collections.abc import Iterable, Mapping
 from typing import Any
 
 from app.strategies import StrategyRegistry
+from app.strategies.safety_order_spacing import atr_spacing_enabled
 from app.utils.candle_utils import SYNTHETIC_LOOKBACK_LIMITS, TIMEFRAME_MAP, get_timeframes_for_phases
 
 
@@ -63,6 +64,7 @@ def build_bot_candle_requirements(
         else:
             timeframe = config.get("timeframe", "FIVE_MINUTE")
             timeframe_lookbacks = {timeframe: min(100, SYNTHETIC_LOOKBACK_LIMITS.get(timeframe, 100))}
+    _add_atr_daily_requirement(timeframe_lookbacks, config)
     return {
         (product_id, timeframe): lookback
         for product_id in pairs
@@ -89,13 +91,31 @@ def build_phase_candle_requirements(
     timeframes = get_timeframes_for_phases(config, phases)
     if not timeframes and config.get("timeframe"):
         timeframes = {config["timeframe"]}
-    return {
-        (product_id, timeframe): min(
+    timeframe_lookbacks = {
+        timeframe: min(
             INDICATOR_WARMUP_LOOKBACKS.get(timeframe, 100),
             SYNTHETIC_LOOKBACK_LIMITS.get(timeframe, INDICATOR_WARMUP_LOOKBACKS.get(timeframe, 100)),
         )
         for timeframe in timeframes
     }
+    _add_atr_daily_requirement(timeframe_lookbacks, config)
+    return {
+        (product_id, timeframe): lookback
+        for timeframe, lookback in timeframe_lookbacks.items()
+    }
+
+
+def _add_atr_daily_requirement(timeframe_lookbacks: dict[str, int], config: Mapping[str, Any]) -> None:
+    """ATR SO spacing needs 14-day daily ATR, independent of condition timeframes."""
+    if not atr_spacing_enabled(config):
+        return
+    timeframe_lookbacks["ONE_DAY"] = max(
+        timeframe_lookbacks.get("ONE_DAY", 0),
+        min(
+            INDICATOR_WARMUP_LOOKBACKS.get("ONE_DAY", 100),
+            SYNTHETIC_LOOKBACK_LIMITS.get("ONE_DAY", INDICATOR_WARMUP_LOOKBACKS.get("ONE_DAY", 100)),
+        ),
+    )
 
 
 def base_order_phase_is_applicable(

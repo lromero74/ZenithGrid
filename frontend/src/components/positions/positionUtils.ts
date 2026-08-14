@@ -113,6 +113,18 @@ export interface SOLevel {
  */
 export function calculateSOLevels(position: Position): SOLevel[] {
   const cfg = position.strategy_config_snapshot
+  const lockedTargets = position.safety_order_plan?.targets
+  if (lockedTargets && lockedTargets.length > 0) {
+    const maxSafetyOrders = position.safety_order_plan?.max_safety_orders
+      ?? cfg?.max_safety_orders
+      ?? lockedTargets.length
+    const safetyOrdersFilled = position.safety_orders_deployed
+      ?? Math.max(0, (position.trade_count ?? 1) - 1)
+    return lockedTargets
+      .filter((target) => target.order_number > safetyOrdersFilled && target.order_number <= maxSafetyOrders)
+      .map((target) => ({ soNumber: target.order_number, triggerPrice: target.price }))
+  }
+
   if (!cfg) return []
 
   const priceDeviation: number = cfg.price_deviation ?? 0

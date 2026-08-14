@@ -26,6 +26,7 @@ export interface StrategyConfig {
   safety_order_btc?: number;
   safety_order_type?: string;
   price_deviation?: number;
+  volatility_multiplier?: number;
   dca_target_reference?: string;
   initial_budget_percentage?: number;
   use_manual_sizing?: boolean;
@@ -94,6 +95,27 @@ export interface PerpsSummary {
   [key: string]: unknown;
 }
 
+export interface SafetyOrderTarget {
+  order_number: number
+  deviation_pct: number
+  price: number
+}
+
+export interface SafetyOrderPlan {
+  locked?: boolean
+  atr?: number
+  atr_pct?: number
+  close_price?: number
+  entry_price?: number
+  volatility_multiplier?: number
+  base_deviation_pct?: number
+  step_scale?: number
+  direction?: string
+  max_safety_orders?: number
+  targets?: SafetyOrderTarget[]
+  locked_at?: string
+}
+
 export interface Position {
   id: number;
   user_id?: number | null;  // Owner (for user-specific deal numbers)
@@ -148,6 +170,7 @@ export interface Position {
   limit_close_order_id?: string | null;  // Coinbase order ID for limit close
   limit_order_details?: LimitOrderDetails | null;  // Details of the limit close order
   execution_override?: string | null;  // Per-deal execution mode ("market" | "post_only_limit" | null=bot default)
+  safety_order_plan?: SafetyOrderPlan | null;  // ATR SO targets locked at base-order fill
   live_orders?: PendingOrderSummary[];  // Live limit orders (entry/safety/exit) with partial-fill info
   is_blacklisted?: boolean;  // Whether the coin is on the blacklist
   blacklist_reason?: string | null;  // Reason the coin is blacklisted

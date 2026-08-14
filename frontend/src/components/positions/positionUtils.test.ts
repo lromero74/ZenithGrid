@@ -214,6 +214,42 @@ describe('calculateSOLevels', () => {
     expect(calculateSOLevels(pos)).toEqual([])
   })
 
+  test('uses locked ATR plan targets instead of live price_deviation', () => {
+    const pos = {
+      ...basePosition,
+      safety_order_plan: {
+        locked: true,
+        targets: [
+          { order_number: 1, deviation_pct: 5, price: 95 },
+          { order_number: 2, deviation_pct: 10, price: 90 },
+          { order_number: 3, deviation_pct: 15, price: 85 },
+        ],
+      },
+    }
+    const levels = calculateSOLevels(pos)
+    expect(levels).toEqual([
+      { soNumber: 1, triggerPrice: 95 },
+      { soNumber: 2, triggerPrice: 90 },
+      { soNumber: 3, triggerPrice: 85 },
+    ])
+  })
+
+  test('locked ATR plan skips already-filled safety orders', () => {
+    const pos = {
+      ...basePosition,
+      trade_count: 2,
+      safety_order_plan: {
+        locked: true,
+        targets: [
+          { order_number: 1, deviation_pct: 5, price: 95 },
+          { order_number: 2, deviation_pct: 10, price: 90 },
+        ],
+      },
+    }
+    const levels = calculateSOLevels(pos)
+    expect(levels).toEqual([{ soNumber: 2, triggerPrice: 90 }])
+  })
+
   test('returns empty array when no price_deviation configured', () => {
     const pos = { ...basePosition, strategy_config_snapshot: { max_safety_orders: 3 } }
     expect(calculateSOLevels(pos)).toEqual([])

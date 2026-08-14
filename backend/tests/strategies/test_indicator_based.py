@@ -106,6 +106,7 @@ def _make_mock_position(
     pos.trailing_tp_active = False
     pos.highest_price_since_tp = None
     pos.previous_indicators = None
+    pos.safety_order_plan = None
     pos.id = 1
 
     if trades is None:
@@ -357,6 +358,28 @@ class TestCalculateSafetyOrderPrice:
         strategy = _make_strategy({"price_deviation": 0.0, "safety_order_step_scale": 1.0})
         result = strategy.calculate_safety_order_price(100.0, order_number=1, direction="long")
         assert pytest.approx(result) == 100.0
+
+    def test_locked_atr_plan_overrides_static_deviation(self):
+        """A locked ATR plan is the deal's SO ladder, not live price_deviation."""
+        strategy = _make_strategy({"price_deviation": 2.0, "safety_order_step_scale": 1.0})
+        position = _make_mock_position(avg_price=100.0)
+        position.safety_order_plan = {
+            "locked": True,
+            "base_deviation_pct": 5.0,
+            "step_scale": 1.0,
+            "direction": "long",
+            "entry_price": 100.0,
+            "targets": [
+                {"order_number": 1, "deviation_pct": 5.0, "price": 95.0},
+                {"order_number": 2, "deviation_pct": 10.0, "price": 90.0},
+            ],
+        }
+        assert strategy.calculate_safety_order_price(
+            100.0, 1, "long", position=position,
+        ) == pytest.approx(95.0)
+        assert strategy.calculate_safety_order_price(
+            100.0, 2, "long", position=position,
+        ) == pytest.approx(90.0)
 
 
 # =====================================================================
@@ -691,6 +714,50 @@ class TestShouldBuy:
         assert should is True
         assert amount > 0
         assert "Safety order #1" in reason
+
+    @pytest.mark.asyncio
+    async def test_locked_atr_target_is_wider_than_static_deviation(self):
+        """Price past static 2% but not yet at locked ATR 5% must not fire SO1."""
+        strategy = _make_strategy({
+            "max_safety_orders": 5,
+            "price_deviation": 2.0,
+            "safety_order_step_scale": 1.0,
+            "safety_order_conditions": [],
+        })
+        position = _make_mock_position(avg_price=100.0)
+        position.safety_order_plan = {
+            "locked": True,
+            "targets": [{"order_number": 1, "deviation_pct": 5.0, "price": 95.0}],
+        }
+        signal = {"price": 97.0, "base_order_signal": False, "safety_order_signal": False}
+
+        should, amount, reason = await strategy.should_buy(signal, position=position, balance=1.0)
+
+        assert should is False
+        assert "not low enough" in reason.lower()
+        assert "95" in reason
+
+    @pytest.mark.asyncio
+    async def test_atr_price_target_still_requires_safety_conditions(self):
+        """ATR target is a minimum; MACD/other SO conditions still gate execution."""
+        strategy = _make_strategy({
+            "max_safety_orders": 5,
+            "price_deviation": 2.0,
+            "safety_order_step_scale": 1.0,
+            "safety_order_conditions": [{"type": "macd", "timeframe": "FIFTEEN_MINUTE"}],
+        })
+        position = _make_mock_position(avg_price=100.0)
+        position.safety_order_plan = {
+            "locked": True,
+            "targets": [{"order_number": 1, "deviation_pct": 5.0, "price": 95.0}],
+        }
+        # Price is through the locked ATR target, but the MACD gate is false.
+        signal = {"price": 90.0, "base_order_signal": False, "safety_order_signal": False}
+
+        should, amount, reason = await strategy.should_buy(signal, position=position, balance=1.0)
+
+        assert should is False
+        assert "conditions not met" in reason.lower()
 
     @pytest.mark.asyncio
     async def test_final_safety_order_uses_remaining_budget_when_shortfall_is_rounding_drift(self):
