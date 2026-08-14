@@ -68,7 +68,7 @@ export function ArticlePreviewModal({
             {scrapeAllowed && (
             <button
               onClick={() => setReaderModeEnabled(!readerModeEnabled)}
-              className={`flex items-center space-x-2 px-3 py-1.5 rounded-lg text-sm transition-colors ${
+              className={`min-h-11 flex items-center space-x-2 px-3 py-1.5 rounded-lg text-sm transition-colors ${
                 readerModeEnabled
                   ? 'bg-blue-500/20 text-blue-400 border border-blue-500/30'
                   : 'bg-slate-700 text-slate-400 hover:text-white hover:bg-slate-600'

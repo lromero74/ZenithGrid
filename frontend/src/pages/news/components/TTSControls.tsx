@@ -9,6 +9,8 @@ import { TTSVoiceSpeedSelects } from '../../../components/news/TTSVoiceSpeedSele
 
 // Number of words to skip with back/forward buttons
 const SKIP_WORD_COUNT = 10
+const ICON_BTN = 'min-h-11 min-w-11 p-2 bg-slate-600 hover:bg-slate-500 rounded-lg text-white transition-colors'
+const STOP_BTN = 'min-h-11 min-w-11 p-2 bg-red-600 hover:bg-red-500 rounded-lg text-white transition-colors'
 
 interface TTSControlsProps {
   isLoading: boolean
@@ -74,15 +76,17 @@ export function TTSControls({
           <>
             <button
               onClick={onReplay}
-              className="p-2 bg-slate-600 hover:bg-slate-500 rounded-lg text-white transition-colors"
+              className={ICON_BTN}
               title="Restart"
+              aria-label="Restart"
             >
               <RotateCcw className="w-4 h-4" />
             </button>
             <button
               onClick={() => onSkipWords(-SKIP_WORD_COUNT)}
-              className="p-2 bg-slate-600 hover:bg-slate-500 rounded-lg text-white transition-colors"
+              className={ICON_BTN}
               title={`Back ${SKIP_WORD_COUNT} words`}
+              aria-label={`Back ${SKIP_WORD_COUNT} words`}
             >
               <SkipBack className="w-4 h-4" />
             </button>
@@ -95,15 +99,17 @@ export function TTSControls({
             </button>
             <button
               onClick={() => onSkipWords(SKIP_WORD_COUNT)}
-              className="p-2 bg-slate-600 hover:bg-slate-500 rounded-lg text-white transition-colors"
+              className={ICON_BTN}
               title={`Forward ${SKIP_WORD_COUNT} words`}
+              aria-label={`Forward ${SKIP_WORD_COUNT} words`}
             >
               <SkipForward className="w-4 h-4" />
             </button>
             <button
               onClick={onStop}
-              className="p-2 bg-red-600 hover:bg-red-500 rounded-lg text-white transition-colors"
+              className={STOP_BTN}
               title="Stop"
+              aria-label="Stop"
             >
               <Square className="w-4 h-4" />
             </button>
@@ -112,15 +118,17 @@ export function TTSControls({
           <>
             <button
               onClick={onReplay}
-              className="p-2 bg-slate-600 hover:bg-slate-500 rounded-lg text-white transition-colors"
+              className={ICON_BTN}
               title="Restart"
+              aria-label="Restart"
             >
               <RotateCcw className="w-4 h-4" />
             </button>
             <button
               onClick={() => onSkipWords(-SKIP_WORD_COUNT)}
-              className="p-2 bg-slate-600 hover:bg-slate-500 rounded-lg text-white transition-colors"
+              className={ICON_BTN}
               title={`Back ${SKIP_WORD_COUNT} words`}
+              aria-label={`Back ${SKIP_WORD_COUNT} words`}
             >
               <SkipBack className="w-4 h-4" />
             </button>
@@ -133,15 +141,17 @@ export function TTSControls({
             </button>
             <button
               onClick={() => onSkipWords(SKIP_WORD_COUNT)}
-              className="p-2 bg-slate-600 hover:bg-slate-500 rounded-lg text-white transition-colors"
+              className={ICON_BTN}
               title={`Forward ${SKIP_WORD_COUNT} words`}
+              aria-label={`Forward ${SKIP_WORD_COUNT} words`}
             >
               <SkipForward className="w-4 h-4" />
             </button>
             <button
               onClick={onStop}
-              className="p-2 bg-red-600 hover:bg-red-500 rounded-lg text-white transition-colors"
+              className={STOP_BTN}
               title="Stop"
+              aria-label="Stop"
             >
               <Square className="w-4 h-4" />
             </button>
@@ -157,8 +167,9 @@ export function TTSControls({
             </button>
             <button
               onClick={onStop}
-              className="p-2 bg-red-600 hover:bg-red-500 rounded-lg text-white transition-colors"
+              className={STOP_BTN}
               title="Cancel"
+              aria-label="Cancel"
             >
               <Square className="w-4 h-4" />
             </button>
