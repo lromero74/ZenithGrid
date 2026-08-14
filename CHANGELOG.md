@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## [v3.40.6] - 2026-08-13
+
+### Changed
+
+- **More menus stay on a phone screen.** The video playlist, article reading queue, and account-invitations popover use the same max-width as the account switcher.
+- **Invitation and Add Account close controls are labeled and easier to tap.** The header invitations bell is named too.
+- **Settings theme switch no longer overflows on phones.** The row stacks, and the labels shorten to Neon / Classic on small screens.
+
 ## [v3.40.5] - 2026-08-13
 
 ### Changed

@@ -173,7 +173,8 @@ export function AddAccountModal({ isOpen, onClose, onSuccess }: AddAccountModalP
           <h2 className="text-xl font-bold text-white">Add Account</h2>
           <button
             onClick={onClose}
-            className="p-2 hover:bg-slate-700 rounded-lg transition-colors"
+            aria-label="Close add account"
+            className="min-h-11 min-w-11 p-2 hover:bg-slate-700 rounded-lg transition-colors"
           >
             <X className="w-5 h-5 text-slate-400" />
           </button>
