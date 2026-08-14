@@ -254,6 +254,7 @@ export default function News() {
             onClick={() => setShowSourceSettings(true)}
             className="flex items-center space-x-2 px-3 py-2 bg-slate-700 hover:bg-slate-600 rounded-lg transition-colors"
             title="Manage news sources"
+            aria-label="Manage news sources"
           >
             <Settings className="w-4 h-4" />
             <span className="text-sm hidden sm:inline">Sources</span>
