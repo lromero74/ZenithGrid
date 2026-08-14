@@ -18,6 +18,7 @@ import {
   containsAdultContent,
   isEnglishCapableEngine,
   isEnglishCapableVoiceId,
+  resolveEnglishArticleVoice,
 } from './voices'
 
 describe('TTS_VOICES data integrity', () => {
@@ -113,6 +114,31 @@ describe('English-capable engine metric', () => {
     expect(isEnglishCapableVoiceId('nanami')).toBe(false)
     expect(isEnglishCapableVoiceId('xiaoxiao')).toBe(false)
     expect(isEnglishCapableVoiceId('hyunsu')).toBe(true)
+  })
+})
+
+describe('resolveEnglishArticleVoice', () => {
+  test('keeps an English-capable preferred voice, including resume overrides', () => {
+    expect(resolveEnglishArticleVoice('neerja', 0, true)).toBe('neerja')
+    expect(resolveEnglishArticleVoice('aria', 3, false)).toBe('aria')
+  })
+
+  test('replaces a native-language resume voice when cycling', () => {
+    const resolved = resolveEnglishArticleVoice('nanami', 0, true)
+    expect(resolved).toBe(VOICE_CYCLE_IDS[0])
+    expect(isEnglishCapableVoiceId(resolved!)).toBe(true)
+  })
+
+  test('replaces a native-language resume voice with aria when cycling is off', () => {
+    expect(resolveEnglishArticleVoice('xiaoxiao', 2, false)).toBe('aria')
+  })
+
+  test('uses the cycle slot when no preferred voice is given and cycling is on', () => {
+    expect(resolveEnglishArticleVoice(undefined, 1, true)).toBe(VOICE_CYCLE_IDS[1])
+  })
+
+  test('leaves voice unset when cycling is off and nothing was preferred', () => {
+    expect(resolveEnglishArticleVoice(undefined, 0, false)).toBeUndefined()
   })
 })
 

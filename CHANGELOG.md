@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [v3.40.2] - 2026-08-13
+
+### Fixed
+
+- **Resuming an English article no longer keeps a native-language TTS voice.** A saved Nanami/Xiaoxiao/etc. session now falls back to an English-capable voice instead of replaying the hard-to-understand model.
+
 ## [v3.40.1] - 2026-08-13
 
 ### Changed

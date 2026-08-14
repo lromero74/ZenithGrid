@@ -8,7 +8,7 @@ import { authFetch } from '../services/api'
 import { useTTSSync, WordTiming } from '../hooks/useTTSSync'
 import { markdownToPlainText } from '../utils/newsHelpers'
 import { registerArticleReader, stopVideoPlayer } from './mediaCoordinator'
-import { VOICE_CYCLE_IDS, CHILD_VOICE_IDS, containsAdultContent } from '../constants/voices'
+import { VOICE_CYCLE_IDS, CHILD_VOICE_IDS, containsAdultContent, resolveEnglishArticleVoice } from '../constants/voices'
 
 export interface ArticleItem {
   id?: number  // DB article ID (for TTS caching)
@@ -305,11 +305,11 @@ export function ArticleReaderProvider({ children }: ArticleReaderProviderProps) 
     hasPlaybackStartedRef.current = false
     setIsSummaryOnly(false)
 
-    // Determine voice: override (for resume) > cycling > current voice
-    let voiceToUse: string | undefined = overrideVoice
-    if (!voiceToUse && voiceCycleEnabled) {
-      voiceToUse = VOICE_CYCLE_IDS[articleIndex % VOICE_CYCLE_IDS.length]
-    }
+    // Determine voice: English-capable override (resume) > cycle > current voice.
+    // A saved Nanami/Xiaoxiao id must not keep reading English articles.
+    let voiceToUse = resolveEnglishArticleVoice(
+      overrideVoice, articleIndex, voiceCycleEnabled,
+    )
 
     // Single fetch — backend persists failures so we never re-fetch a failed URL
     let content = article.content
@@ -815,11 +815,9 @@ export function ArticleReaderProvider({ children }: ArticleReaderProviderProps) 
 
     // Wait 5s so we don't compete with current article's load
     const timer = setTimeout(async () => {
-      // Determine the voice that will be used for the next article
-      let nextVoice: string | undefined
-      if (voiceCycleEnabled) {
-        nextVoice = VOICE_CYCLE_IDS[nextIdx % VOICE_CYCLE_IDS.length]
-      }
+      const nextVoice = resolveEnglishArticleVoice(
+        undefined, nextIdx, voiceCycleEnabled,
+      )
 
       try {
         prefetchAbortRef.current = new AbortController()
@@ -938,11 +936,9 @@ export function ArticleReaderProvider({ children }: ArticleReaderProviderProps) 
 
     setIsPlaying(true)
 
-    // Determine current voice for this article
-    let voiceToUse: string | undefined
-    if (voiceCycleEnabled) {
-      voiceToUse = VOICE_CYCLE_IDS[currentIndex % VOICE_CYCLE_IDS.length]
-    }
+    const voiceToUse = resolveEnglishArticleVoice(
+      undefined, currentIndex, voiceCycleEnabled,
+    )
 
     const plainText = markdownToPlainText(text)
     tts.loadAndPlay(plainText, voiceToUse, article.id)
