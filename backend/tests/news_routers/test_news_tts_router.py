@@ -114,13 +114,20 @@ class TestTTSVoices:
 
     @pytest.mark.asyncio
     async def test_voices_have_required_fields(self, test_user):
-        """Edge case: each voice has id, name, gender, style, desc."""
-        from app.news_routers.news_tts_router import get_tts_voices
+        """Each catalog voice exposes identity plus the English-capable metric."""
+        from app.news_routers.news_tts_router import TTS_VOICES, get_tts_voices
         result = await get_tts_voices(current_user=test_user)
+        assert len(result["voices"]) == len(TTS_VOICES)
+        by_id = {voice["id"]: voice for voice in result["voices"]}
+        assert by_id["aria"]["english_capable"] is True
+        assert by_id["nanami"]["english_capable"] is False
+        assert by_id["hyunsu"]["english_capable"] is True
+        assert by_id["ana"]["child"] is True
         for voice in result["voices"]:
             assert "id" in voice
             assert "name" in voice
             assert "gender" in voice
+            assert "engine" in voice
 
     def test_tts_voice_map_includes_global_news_anchors(self):
         """Happy path: curated global article voices map to live Edge neural voice names."""

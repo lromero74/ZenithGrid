@@ -93,7 +93,7 @@
     {
       "file": "news_routers/news_tts_router.py",
       "prefix": "/api/news",
-      "purpose": "Text-to-speech generation, audio caching, voice subscriptions; voices include Microsoft Edge TTS Neural/Multilingual Neural readers plus curated global accented voices for article narration"
+      "purpose": "Text-to-speech generation, audio caching, voice subscriptions. v3.40.3: GET /tts/voices returns the full catalog via build_tts_voice_catalog (engine, english_capable, child) instead of a six-voice stub."
     },
     {
       "file": "routers/order_history.py",

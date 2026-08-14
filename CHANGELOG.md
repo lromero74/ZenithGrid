@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+## [v3.40.3] - 2026-08-13
+
+### Changed
+
+- **News TTS polish.** The resume bar stacks on phones with full-width 44px actions. Voice and speed controls are shared between the preview bar and mini-player. Child voices stay out of the cycling picker. Davis, Nancy, and Tony join the US catalog. `GET /api/news/tts/voices` now returns the full catalog with an English-capable flag. Auto-play honors your enabled-voice checkboxes in the expanded player (unchecked voices are skipped; leaving them all on keeps the full English cycle).
+
+### Fixed
+
+- **Cached Nanami/Xiaoxiao names no longer show on English articles.** The local voice cache is sanitized on load.
+
 ## [v3.40.2] - 2026-08-13
 
 ### Fixed
