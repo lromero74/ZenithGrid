@@ -4,6 +4,7 @@ import { botsApi } from '../services/api'
 import { BarChart2, Check, X, Clock, Target, TrendingUp, TrendingDown, Minus } from 'lucide-react'
 import { formatDateTime, parseUtcDate } from '../utils/dateFormat'
 import { formatConditionTimeframe } from '../utils/indicatorConditions'
+import { ModalClose } from './shared/ModalClose'
 
 interface IndicatorLogsProps {
   botId: number
@@ -220,13 +221,7 @@ function IndicatorLogs({ botId, isOpen, onClose }: IndicatorLogsProps) {
               <p className="text-xs text-slate-400">Bot #{botId} - Condition History</p>
             </div>
           </div>
-          <button
-            onClick={onClose}
-            aria-label="Close indicator evaluation log"
-            className="flex min-h-11 min-w-11 items-center justify-center text-slate-400 hover:text-white transition-colors"
-          >
-            ✕
-          </button>
+          <ModalClose onClose={onClose} label="Close indicator evaluation log" />
         </div>
 
         <div

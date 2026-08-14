@@ -4,7 +4,8 @@
  * Full-screen modal for previewing articles with optional reader mode and TTS.
  */
 
-import { X, ExternalLink, BookOpen, AlertCircle } from 'lucide-react'
+import { ExternalLink, BookOpen, AlertCircle } from 'lucide-react'
+import { ModalClose } from '../../../components/shared/ModalClose'
 import { LoadingSpinner } from '../../../components/shared/LoadingSpinner'
 import { formatRelativeTime } from '../../../components/news'
 import { NewsItem, CATEGORY_COLORS, ArticleContentResponse } from '../../../types/newsTypes'
@@ -79,13 +80,7 @@ export function ArticlePreviewModal({
               <span className="hidden sm:inline">Reader Mode</span>
             </button>
             )}
-            <button
-              onClick={onClose}
-              aria-label="Close preview"
-              className="min-h-11 min-w-11 w-11 h-11 bg-slate-700 hover:bg-slate-600 rounded-full flex items-center justify-center transition-colors"
-            >
-              <X className="w-5 h-5 text-slate-400" />
-            </button>
+            <ModalClose onClose={onClose} label="Close preview" />
           </div>
         </div>
 

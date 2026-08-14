@@ -1,4 +1,4 @@
-import { X } from 'lucide-react'
+import { ModalClose } from '../shared/ModalClose'
 import type { ISeriesApi, SeriesType } from 'lightweight-charts'
 import type { IndicatorSettings } from '../../utils/indicators/types'
 
@@ -34,12 +34,7 @@ export function IndicatorSettingsModal({
           <h2 className="text-xl font-bold text-white">
             {indicator.name} Settings
           </h2>
-          <button
-            onClick={onClose}
-            className="text-slate-400 hover:text-white"
-          >
-            <X size={24} />
-          </button>
+          <ModalClose onClose={onClose} label="Close indicator settings" />
         </div>
 
         <div className="space-y-4">

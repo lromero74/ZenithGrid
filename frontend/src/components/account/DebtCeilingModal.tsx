@@ -5,7 +5,8 @@
  */
 
 import { useEffect } from 'react'
-import { DollarSign, X, ExternalLink } from 'lucide-react'
+import { DollarSign, ExternalLink } from 'lucide-react'
+import { ModalClose } from '../shared/ModalClose'
 import { LoadingSpinner } from '../shared/LoadingSpinner'
 import type { DebtCeilingHistoryResponse } from '../../types'
 import { formatShortDate } from '../../utils/dateFormat'
@@ -38,9 +39,7 @@ export function DebtCeilingModal({ debtCeilingHistory, onClose }: DebtCeilingMod
               )}
             </div>
           </div>
-          <button onClick={onClose} className="w-8 h-8 bg-slate-700 hover:bg-slate-600 rounded-full flex items-center justify-center transition-colors">
-            <X className="w-5 h-5 text-slate-400" />
-          </button>
+          <ModalClose onClose={onClose} label="Close debt ceiling" />
         </div>
 
         <div className="p-4 overflow-y-auto max-h-[calc(90vh-140px)]">
