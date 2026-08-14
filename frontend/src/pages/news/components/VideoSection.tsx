@@ -211,7 +211,7 @@ export function VideoSection({
 
           {showPlaylistDropdown && dropdownPosition && (
             <div
-              className="fixed w-80 max-h-[60vh] overflow-y-auto bg-slate-800 border border-slate-600 rounded-lg shadow-xl z-50"
+              className="fixed w-[min(20rem,calc(100vw-2rem))] max-h-[60vh] overflow-y-auto bg-slate-800 border border-slate-600 rounded-lg shadow-xl z-50"
               style={{ top: dropdownPosition.top, right: dropdownPosition.right }}
             >
               <div className="p-2 border-b border-slate-700 sticky top-0 bg-slate-800 z-10">
@@ -322,7 +322,7 @@ export function VideoSection({
                   target="_blank"
                   rel="noopener noreferrer"
                   onClick={(e) => e.stopPropagation()}
-                  className="absolute top-2 right-2 w-8 h-8 bg-black/70 hover:bg-black/90 rounded-full flex items-center justify-center transition-colors z-10"
+                  className="absolute top-2 right-2 min-h-11 min-w-11 w-11 h-11 bg-black/70 hover:bg-black/90 rounded-full flex items-center justify-center transition-colors z-10"
                   title="Open on YouTube"
                 >
                   <ExternalLink className="w-4 h-4 text-white" />
@@ -373,7 +373,7 @@ export function VideoSection({
                         e.stopPropagation()
                         markSeen('video', video.id!, !video.is_seen)
                       }}
-                      className="w-7 h-7 rounded-full flex items-center justify-center bg-slate-700/80 hover:bg-slate-600 transition-colors"
+                      className="min-h-11 min-w-11 w-11 h-11 rounded-full flex items-center justify-center bg-slate-700/80 hover:bg-slate-600 transition-colors"
                       title={video.is_seen ? 'Mark as unwatched' : 'Mark as watched'}
                     >
                       {video.is_seen

@@ -219,32 +219,10 @@ export default function News() {
   const availableSources = newsData?.sources || []
   const availableVideoSources = videoData?.sources || []
 
-  const isLoading = activeTab === 'articles' ? newsLoading : videosLoading
-  const error = activeTab === 'articles' ? newsError : videosError
+  const tabLoading = activeTab === 'articles' ? newsLoading : videosLoading
+  const tabError = activeTab === 'articles' ? newsError : videosError
   const isFetching = activeTab === 'articles' ? newsFetching : videosFetching
   const cacheData = activeTab === 'articles' ? newsData : videoData
-
-  if (isLoading) {
-    return (
-      <div className="flex items-center justify-center min-h-[400px]">
-        <LoadingSpinner size="lg" text={activeTab === 'articles' ? 'Loading crypto news...' : 'Loading crypto videos...'} />
-      </div>
-    )
-  }
-
-  if (error) {
-    return (
-      <div className="bg-red-500/10 border border-red-500/30 rounded-lg p-6 text-center">
-        <p className="text-red-400">Failed to load {activeTab}. Please try again later.</p>
-        <button
-          onClick={() => activeTab === 'articles' ? refetchNews() : refetchVideos()}
-          className="mt-4 px-4 py-2 bg-red-500/20 hover:bg-red-500/30 rounded-lg text-red-400 transition-colors"
-        >
-          Retry
-        </button>
-      </div>
-    )
-  }
 
   return (
     <div className="space-y-6">
@@ -293,22 +271,7 @@ export default function News() {
         </div>
       </div>
 
-      {/* News Section */}
-      <div className="space-y-4">
-        <div className="flex items-center space-x-3">
-          <Newspaper className="w-6 h-6 text-blue-400" />
-          <h2 className="text-xl font-bold text-white">
-            {allCategoriesSelected
-              ? 'All'
-              : selectedCategories.size === 1
-                ? Array.from(selectedCategories)[0]
-                : `${selectedCategories.size} Categories`
-            } News
-          </h2>
-        </div>
-      </div>
-
-      {/* Tab switcher */}
+      {/* Tab switcher stays up so a slow or failed feed does not trap the other tab */}
       <div className="flex space-x-1 bg-slate-800 rounded-lg p-1 w-fit">
         <button
           onClick={() => setActiveTab('articles')}
@@ -340,107 +303,125 @@ export default function News() {
         </button>
       </div>
 
-      {/* Seen filter + bulk actions */}
-      <NewsFilterBar
-        activeTab={activeTab}
-        seenFilter={seenFilter}
-        setSeenFilter={setSeenFilter}
-        seenVideoFilter={seenVideoFilter}
-        setSeenVideoFilter={setSeenVideoFilter}
-        setCurrentPage={setCurrentPage}
-        setVideoPage={setVideoPage}
-        fullArticlesOnly={fullArticlesOnly}
-        setFullArticlesOnly={setFullArticlesOnly}
-        filteredNews={filteredNews}
-        filteredVideos={filteredVideos}
-        bulkMarkSeen={bulkMarkSeen}
-      />
-
-      {/* Articles Tab */}
-      {activeTab === 'articles' && (
-        <ArticleSection
-          newsData={newsData}
-          filteredNews={filteredNews}
-          paginatedNews={paginatedNews}
-          selectedCategories={selectedCategories}
-          toggleCategory={toggleCategory}
-          toggleAllCategories={toggleAllCategories}
-          allCategoriesSelected={allCategoriesSelected}
-          selectedSources={selectedSources}
-          toggleSource={toggleSource}
-          toggleAllSources={toggleAllSources}
-          allSourcesSelected={allSourcesSelected}
-          seenFilter={seenFilter}
-          currentPage={currentPage}
-          setCurrentPage={setCurrentPage}
-          totalPages={totalPages}
-          totalFilteredItems={totalFilteredItems}
-          pageSize={PAGE_SIZE}
-          markSeen={markSeen}
-          findArticle={findArticle}
-        />
-      )}
-
-      {/* Videos Tab */}
-      {activeTab === 'videos' && (
-        <VideoSection
-          videoData={videoData}
-          filteredVideos={filteredVideos}
-          paginatedVideos={paginatedVideos}
-          selectedVideoCategories={selectedVideoCategories}
-          toggleVideoCategory={toggleVideoCategory}
-          toggleAllVideoCategories={toggleAllVideoCategories}
-          allVideoCategoriesSelected={allVideoCategoriesSelected}
-          selectedVideoSources={selectedVideoSources}
-          toggleVideoSource={toggleVideoSource}
-          toggleAllVideoSources={toggleAllVideoSources}
-          allVideoSourcesSelected={allVideoSourcesSelected}
-          videoPage={videoPage}
-          setVideoPage={setVideoPage}
-          videoTotalPages={videoTotalPages}
-          pageSize={PAGE_SIZE}
-          markSeen={markSeen}
-          findVideo={findVideo}
-        />
-      )}
-
-      {/* Sources footer */}
-      <div className="border-t border-slate-700 pt-6">
-        <h3 className="text-sm font-medium text-slate-400 mb-3">
-          {activeTab === 'articles' ? 'News Sources' : 'Video Channels'}
-        </h3>
-        <div className="flex flex-wrap gap-3">
-          {activeTab === 'articles' ? (
-            availableSources.map((source) => (
-              <a
-                key={source.id}
-                href={source.website}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-xs text-slate-500 hover:text-blue-400 transition-colors"
-              >
-                {source.name} ↗
-              </a>
-            ))
-          ) : (
-            availableVideoSources.map((source) => (
-              <a
-                key={source.id}
-                href={source.website}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-xs text-slate-500 hover:text-red-400 transition-colors"
-                title={source.description}
-              >
-                {source.name} ↗
-              </a>
-            ))
-          )}
+      {tabLoading ? (
+        <div className="flex items-center justify-center min-h-[400px]">
+          <LoadingSpinner size="lg" text={activeTab === 'articles' ? 'Loading crypto news...' : 'Loading crypto videos...'} />
         </div>
-        <p className="mt-3 text-xs text-slate-600">
-          Auto-refreshes every 15 minutes. Click refresh to fetch immediately.
-        </p>
-      </div>
+      ) : tabError ? (
+        <div className="bg-red-500/10 border border-red-500/30 rounded-lg p-6 text-center">
+          <p className="text-red-400">Failed to load {activeTab}. Please try again later.</p>
+          <button
+            onClick={() => activeTab === 'articles' ? refetchNews() : refetchVideos()}
+            className="mt-4 px-4 py-2 bg-red-500/20 hover:bg-red-500/30 rounded-lg text-red-400 transition-colors"
+          >
+            Retry
+          </button>
+        </div>
+      ) : (
+        <>
+          {/* Seen filter + bulk actions */}
+          <NewsFilterBar
+            activeTab={activeTab}
+            seenFilter={seenFilter}
+            setSeenFilter={setSeenFilter}
+            seenVideoFilter={seenVideoFilter}
+            setSeenVideoFilter={setSeenVideoFilter}
+            setCurrentPage={setCurrentPage}
+            setVideoPage={setVideoPage}
+            fullArticlesOnly={fullArticlesOnly}
+            setFullArticlesOnly={setFullArticlesOnly}
+            filteredNews={filteredNews}
+            filteredVideos={filteredVideos}
+            bulkMarkSeen={bulkMarkSeen}
+          />
+
+          {/* Articles Tab */}
+          {activeTab === 'articles' && (
+            <ArticleSection
+              newsData={newsData}
+              filteredNews={filteredNews}
+              paginatedNews={paginatedNews}
+              selectedCategories={selectedCategories}
+              toggleCategory={toggleCategory}
+              toggleAllCategories={toggleAllCategories}
+              allCategoriesSelected={allCategoriesSelected}
+              selectedSources={selectedSources}
+              toggleSource={toggleSource}
+              toggleAllSources={toggleAllSources}
+              allSourcesSelected={allSourcesSelected}
+              seenFilter={seenFilter}
+              currentPage={currentPage}
+              setCurrentPage={setCurrentPage}
+              totalPages={totalPages}
+              totalFilteredItems={totalFilteredItems}
+              pageSize={PAGE_SIZE}
+              markSeen={markSeen}
+              findArticle={findArticle}
+            />
+          )}
+
+          {/* Videos Tab */}
+          {activeTab === 'videos' && (
+            <VideoSection
+              videoData={videoData}
+              filteredVideos={filteredVideos}
+              paginatedVideos={paginatedVideos}
+              selectedVideoCategories={selectedVideoCategories}
+              toggleVideoCategory={toggleVideoCategory}
+              toggleAllVideoCategories={toggleAllVideoCategories}
+              allVideoCategoriesSelected={allVideoCategoriesSelected}
+              selectedVideoSources={selectedVideoSources}
+              toggleVideoSource={toggleVideoSource}
+              toggleAllVideoSources={toggleAllVideoSources}
+              allVideoSourcesSelected={allVideoSourcesSelected}
+              videoPage={videoPage}
+              setVideoPage={setVideoPage}
+              videoTotalPages={videoTotalPages}
+              pageSize={PAGE_SIZE}
+              markSeen={markSeen}
+              findVideo={findVideo}
+            />
+          )}
+
+          {/* Sources footer */}
+          <div className="border-t border-slate-700 pt-6">
+            <h3 className="text-sm font-medium text-slate-400 mb-3">
+              {activeTab === 'articles' ? 'News Sources' : 'Video Channels'}
+            </h3>
+            <div className="flex flex-wrap gap-3">
+              {activeTab === 'articles' ? (
+                availableSources.map((source) => (
+                  <a
+                    key={source.id}
+                    href={source.website}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-xs text-slate-500 hover:text-blue-400 transition-colors"
+                  >
+                    {source.name} ↗
+                  </a>
+                ))
+              ) : (
+                availableVideoSources.map((source) => (
+                  <a
+                    key={source.id}
+                    href={source.website}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-xs text-slate-500 hover:text-red-400 transition-colors"
+                    title={source.description}
+                  >
+                    {source.name} ↗
+                  </a>
+                ))
+              )}
+            </div>
+            <p className="mt-3 text-xs text-slate-600">
+              Auto-refreshes every 15 minutes. Click refresh to fetch immediately.
+            </p>
+          </div>
+        </>
+      )}
 
       {/* Article Preview Modal */}
       {previewArticle && (

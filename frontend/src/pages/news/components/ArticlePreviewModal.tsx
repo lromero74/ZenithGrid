@@ -81,7 +81,8 @@ export function ArticlePreviewModal({
             )}
             <button
               onClick={onClose}
-              className="w-8 h-8 bg-slate-700 hover:bg-slate-600 rounded-full flex items-center justify-center transition-colors"
+              aria-label="Close preview"
+              className="min-h-11 min-w-11 w-11 h-11 bg-slate-700 hover:bg-slate-600 rounded-full flex items-center justify-center transition-colors"
             >
               <X className="w-5 h-5 text-slate-400" />
             </button>

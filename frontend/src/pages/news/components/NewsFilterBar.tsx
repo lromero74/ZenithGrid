@@ -63,7 +63,7 @@ export function NewsFilterBar({
                   setVideoPage(1)
                 }
               }}
-              className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors ${
+              className={`min-h-11 px-3 py-1.5 rounded-md text-xs font-medium transition-colors ${
                 active
                   ? f === 'broken' ? 'bg-amber-700/60 text-amber-200' : 'bg-slate-600 text-white'
                   : 'text-slate-400 hover:text-white hover:bg-slate-700'
@@ -82,7 +82,7 @@ export function NewsFilterBar({
             setFullArticlesOnly(!fullArticlesOnly)
             setCurrentPage(1)
           }}
-          className={`flex items-center space-x-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors border ${
+          className={`min-h-11 flex items-center space-x-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors border ${
             fullArticlesOnly
               ? 'bg-blue-500/20 text-blue-400 border-blue-500/30'
               : 'bg-slate-800 text-slate-400 hover:text-white hover:bg-slate-700 border-slate-700'
@@ -112,7 +112,7 @@ export function NewsFilterBar({
         return ids.length > 0 ? (
           <button
             onClick={() => bulkMarkSeen(contentType, ids, markAsRead)}
-            className="flex items-center space-x-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-800 text-slate-400 hover:text-white hover:bg-slate-700 transition-colors border border-slate-700"
+            className="min-h-11 flex items-center space-x-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-800 text-slate-400 hover:text-white hover:bg-slate-700 transition-colors border border-slate-700"
             title={seenTitle}
           >
             <CheckCheck className="w-3.5 h-3.5" />

@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+## [v3.40.4] - 2026-08-13
+
+### Changed
+
+- **News stays usable when one feed is slow or down.** The header and Articles/Videos tabs stay on screen while a tab loads or fails, so a stuck article fetch no longer blocks videos (and the other way around).
+- **News filter and card actions are easier to tap on phones.** All / Unread / Read / Broken, Full articles, Mark all read, mark-as-read, and the open-on-source buttons are 44px. Start-from dropdowns stay inside a phone-width screen. The leftover “All News” heading under the page title is gone.
+- **Icon-only top navigation now has names.** Below the 2xl breakpoint the nav is icons only; each link now has a title and accessible name (Dashboard, Bots, Positions, and the rest).
+
+### Fixed
+
+- **Article preview close control is labeled and large enough to tap.** The header X is named “Close preview” and matches the 44px target used elsewhere on News.
+
 ## [v3.40.3] - 2026-08-13
 
 ### Changed

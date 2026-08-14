@@ -184,7 +184,7 @@ export function ArticleSection({
 
           {showArticleDropdown && articleDropdownPosition && (
             <div
-              className="fixed w-80 max-h-[60vh] overflow-y-auto bg-slate-800 border border-slate-600 rounded-lg shadow-xl z-50"
+              className="fixed w-[min(20rem,calc(100vw-2rem))] max-h-[60vh] overflow-y-auto bg-slate-800 border border-slate-600 rounded-lg shadow-xl z-50"
               style={{ top: articleDropdownPosition.top, right: articleDropdownPosition.right }}
             >
               <div className="p-2 border-b border-slate-700 sticky top-0 bg-slate-800 z-10">
@@ -358,7 +358,7 @@ export function ArticleSection({
                 target="_blank"
                 rel="noopener noreferrer"
                 onClick={(e) => e.stopPropagation()}
-                className="absolute top-2 right-2 w-8 h-8 bg-black/70 hover:bg-black/90 rounded-full flex items-center justify-center transition-colors z-10"
+                className="absolute top-2 right-2 min-h-11 min-w-11 w-11 h-11 bg-black/70 hover:bg-black/90 rounded-full flex items-center justify-center transition-colors z-10"
                 title="Open on website"
               >
                 <ExternalLink className="w-4 h-4 text-white" />
@@ -422,7 +422,7 @@ export function ArticleSection({
                   e.stopPropagation()
                   markSeen('article', item.id!, !item.is_seen)
                 }}
-                className="absolute bottom-3 right-3 w-7 h-7 rounded-full flex items-center justify-center bg-slate-700/80 hover:bg-slate-600 transition-colors z-10"
+                className="absolute bottom-3 right-3 min-h-11 min-w-11 w-11 h-11 rounded-full flex items-center justify-center bg-slate-700/80 hover:bg-slate-600 transition-colors z-10"
                 title={item.is_seen ? 'Mark as unread' : 'Mark as read'}
               >
                 {item.is_seen
