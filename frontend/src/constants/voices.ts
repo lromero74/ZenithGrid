@@ -39,6 +39,9 @@ export const TTS_VOICES: TTSVoice[] = [
   { id: 'michelle', name: 'Michelle', gender: 'Female', locale: 'US' },
   { id: 'roger', name: 'Roger', gender: 'Male', locale: 'US' },
   { id: 'steffan', name: 'Steffan', gender: 'Male', locale: 'US' },
+  { id: 'davis', name: 'Davis', gender: 'Male', locale: 'US' },
+  { id: 'nancy', name: 'Nancy', gender: 'Female', locale: 'US' },
+  { id: 'tony', name: 'Tony', gender: 'Male', locale: 'US' },
   // British voices
   { id: 'libby', name: 'Libby', gender: 'Female', locale: 'UK' },
   { id: 'sonia', name: 'Sonia', gender: 'Female', locale: 'UK' },
@@ -143,6 +146,9 @@ export const TTS_VOICE_ENGINES: Record<string, string> = {
   michelle: 'en-US-MichelleNeural',
   roger: 'en-US-RogerNeural',
   steffan: 'en-US-SteffanNeural',
+  davis: 'en-US-DavisNeural',
+  nancy: 'en-US-NancyNeural',
+  tony: 'en-US-TonyNeural',
   libby: 'en-GB-LibbyNeural',
   sonia: 'en-GB-SoniaNeural',
   ryan: 'en-GB-RyanNeural',
@@ -217,19 +223,45 @@ export function resolveEnglishArticleVoice(
   preferred: string | undefined,
   articleIndex: number,
   cycleEnabled: boolean,
+  cycleIds: string[] = VOICE_CYCLE_IDS,
 ): string | undefined {
   if (preferred && isEnglishCapableVoiceId(preferred)) {
     return preferred
   }
-  if (cycleEnabled && VOICE_CYCLE_IDS.length > 0) {
-    const index = ((articleIndex % VOICE_CYCLE_IDS.length) + VOICE_CYCLE_IDS.length)
-      % VOICE_CYCLE_IDS.length
-    return VOICE_CYCLE_IDS[index]
+  if (cycleEnabled && cycleIds.length > 0) {
+    const index = ((articleIndex % cycleIds.length) + cycleIds.length) % cycleIds.length
+    return cycleIds[index]
   }
   if (preferred) {
     return 'aria'
   }
   return undefined
+}
+
+export function sanitizeVoiceCache(
+  cache: Record<string, string>,
+): Record<string, string> {
+  const next: Record<string, string> = {}
+  for (const [url, voiceId] of Object.entries(cache)) {
+    if (isEnglishCapableVoiceId(voiceId)) {
+      next[url] = voiceId
+    }
+  }
+  return next
+}
+
+export function articlePickerVoices(includeChildren: boolean): TTSVoice[] {
+  return ENGLISH_ARTICLE_VOICES.filter((voice) => includeChildren || !voice.child)
+}
+
+export function cycleIdsForSubscriptions(
+  enabled: Record<string, boolean> | null | undefined,
+): string[] {
+  if (!enabled || Object.keys(enabled).length === 0) {
+    return VOICE_CYCLE_IDS
+  }
+  const selected = VOICE_CYCLE_IDS.filter((id) => enabled[id] !== false)
+  return selected.length > 0 ? selected : VOICE_CYCLE_IDS
 }
 
 /** Voices allowed to auto-read or be picked for English news articles. */
