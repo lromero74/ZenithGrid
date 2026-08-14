@@ -19,6 +19,9 @@ import {
   isEnglishCapableEngine,
   isEnglishCapableVoiceId,
   resolveEnglishArticleVoice,
+  sanitizeVoiceCache,
+  articlePickerVoices,
+  cycleIdsForSubscriptions,
 } from './voices'
 
 describe('TTS_VOICES data integrity', () => {
@@ -140,6 +143,48 @@ describe('resolveEnglishArticleVoice', () => {
   test('leaves voice unset when cycling is off and nothing was preferred', () => {
     expect(resolveEnglishArticleVoice(undefined, 0, false)).toBeUndefined()
   })
+
+  test('uses a caller-supplied cycle list', () => {
+    expect(resolveEnglishArticleVoice(undefined, 1, true, ['aria', 'neerja'])).toBe('neerja')
+  })
+})
+
+describe('sanitizeVoiceCache', () => {
+  test('drops native-language Neural ids and keeps English-capable ones', () => {
+    expect(sanitizeVoiceCache({
+      '/a': 'aria',
+      '/b': 'nanami',
+      '/c': 'neerja',
+      '/d': 'xiaoxiao',
+    })).toEqual({ '/a': 'aria', '/c': 'neerja' })
+  })
+
+  test('returns an empty object for an empty cache', () => {
+    expect(sanitizeVoiceCache({})).toEqual({})
+  })
+})
+
+describe('articlePickerVoices', () => {
+  test('hides child voices unless they are explicitly requested', () => {
+    const adult = articlePickerVoices(false)
+    expect(adult.some(v => v.id === 'ana')).toBe(false)
+    expect(adult.some(v => v.id === 'aria')).toBe(true)
+    expect(articlePickerVoices(true).some(v => v.id === 'ana')).toBe(true)
+  })
+})
+
+describe('cycleIdsForSubscriptions', () => {
+  test('uses the full English cycle when nothing is stored', () => {
+    expect(cycleIdsForSubscriptions(null)).toEqual(VOICE_CYCLE_IDS)
+    expect(cycleIdsForSubscriptions({})).toEqual(VOICE_CYCLE_IDS)
+  })
+
+  test('treats missing voices as enabled and drops explicit offs', () => {
+    const ids = cycleIdsForSubscriptions({ neerja: false, nanami: true })
+    expect(ids).not.toContain('neerja')
+    expect(ids).toContain('aria')
+    expect(ids).not.toContain('nanami')
+  })
 })
 
 describe('VOICE_CYCLE_IDS', () => {
@@ -162,6 +207,9 @@ describe('VOICE_CYCLE_IDS', () => {
     expect(VOICE_CYCLE_IDS).toContain('vivienne')
     expect(VOICE_CYCLE_IDS).toContain('seraphina')
     expect(VOICE_CYCLE_IDS).toContain('hyunsu')
+    expect(VOICE_CYCLE_IDS).toContain('davis')
+    expect(VOICE_CYCLE_IDS).toContain('nancy')
+    expect(VOICE_CYCLE_IDS).toContain('tony')
   })
 
   test('excludes native-language Neural voices that mangle English', () => {

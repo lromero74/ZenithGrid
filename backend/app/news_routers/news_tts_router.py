@@ -233,6 +233,38 @@ TTS_VOICES = {
 
 DEFAULT_VOICE = "aria"
 
+_CHILD_VOICE_IDS = frozenset({"ana", "maisie"})
+_MALE_VOICE_IDS = frozenset({
+    "guy", "brian", "andrew", "christopher", "davis", "eric", "roger", "steffan",
+    "tony", "ryan", "thomas", "william", "liam", "connor", "prabhat", "mitchell",
+    "luke", "wayne", "sam", "chilemba", "abeo", "james", "elimu", "jorge",
+    "alvaro", "remy", "florian", "giuseppe", "madhur", "keita", "hyunsu",
+    "hamed", "yunyang",
+})
+
+
+def is_english_capable_engine(engine: str) -> bool:
+    """True when the Edge voice is trained to speak English."""
+    return engine.startswith("en-") or "MultilingualNeural" in engine
+
+
+def build_tts_voice_catalog() -> list:
+    """Full TTS catalog for /tts/voices — one entry per TTS_VOICES engine."""
+    catalog = []
+    for voice_id, engine in TTS_VOICES.items():
+        parts = engine.split("-")
+        locale = f"{parts[0]}-{parts[1]}" if len(parts) >= 2 else engine
+        catalog.append({
+            "id": voice_id,
+            "name": voice_id.replace("-", " ").title(),
+            "gender": "Male" if voice_id in _MALE_VOICE_IDS else "Female",
+            "locale": locale,
+            "engine": engine,
+            "english_capable": is_english_capable_engine(engine),
+            "child": voice_id in _CHILD_VOICE_IDS,
+        })
+    return catalog
+
 
 # =============================================================================
 # Request Models
@@ -442,38 +474,9 @@ async def _update_tts_history(
 
 @router.get("/tts/voices")
 async def get_tts_voices(current_user: User = Depends(get_current_user)):
-    """Get available TTS voices."""
+    """Get the full TTS catalog, including English-capability flags."""
     return {
-        "voices": [
-            {
-                "id": "aria", "name": "Aria",
-                "gender": "Female", "style": "News", "desc": "Clear",
-            },
-            {
-                "id": "guy", "name": "Guy",
-                "gender": "Male", "style": "News",
-                "desc": "Authoritative",
-            },
-            {
-                "id": "jenny", "name": "Jenny",
-                "gender": "Female", "style": "General",
-                "desc": "Friendly",
-            },
-            {
-                "id": "brian", "name": "Brian",
-                "gender": "Male", "style": "Casual",
-                "desc": "Approachable",
-            },
-            {
-                "id": "emma", "name": "Emma",
-                "gender": "Female", "style": "Casual",
-                "desc": "Cheerful",
-            },
-            {
-                "id": "andrew", "name": "Andrew",
-                "gender": "Male", "style": "Casual", "desc": "Warm",
-            },
-        ],
+        "voices": build_tts_voice_catalog(),
         "default": DEFAULT_VOICE,
     }
 

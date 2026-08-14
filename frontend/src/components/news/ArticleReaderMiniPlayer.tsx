@@ -10,7 +10,9 @@ import { useNavigate, useLocation } from 'react-router-dom'
 import { useArticleReader } from '../../contexts/ArticleReaderContext'
 import { markdownToPlainText, scrollToArticle } from '../../utils/newsHelpers'
 import { CATEGORY_COLORS } from '../../types/newsTypes'
-import { ENGLISH_ARTICLE_VOICES, TTS_VOICES_BY_ID } from '../../constants/voices'
+import { articlePickerVoices, TTS_VOICES_BY_ID, VOICE_CYCLE_IDS } from '../../constants/voices'
+import { TTSResumeBanner } from './TTSResumeBanner'
+import { TTSVoiceSpeedSelects } from './TTSVoiceSpeedSelects'
 
 // Format seconds to MM:SS
 function formatTime(seconds: number): string {
@@ -127,6 +129,8 @@ export function ArticleReaderMiniPlayer() {
     isSummaryOnly,
     voiceCycleEnabled,
     toggleVoiceCycle,
+    voiceEnabled,
+    setVoiceSubscription,
     continuousPlay,
     setContinuousPlay,
     pendingResume,
@@ -480,31 +484,12 @@ export function ArticleReaderMiniPlayer() {
   if (pendingResume && !showMiniPlayer) {
     const resumeArticle = pendingResume.playlist[Math.min(pendingResume.currentIndex, pendingResume.playlist.length - 1)]
     return (
-      <>
-        <div className="fixed bottom-0 left-0 right-0 z-50 bg-slate-800 border-t border-slate-700 shadow-2xl">
-          <div className="flex items-center gap-3 px-4 py-3">
-            <div className="flex-1 min-w-0">
-              <p className="text-sm text-slate-300">Continue where you left off?</p>
-              <p className="text-xs text-slate-500 truncate">
-                {resumeArticle?.title} ({pendingResume.currentIndex + 1}/{pendingResume.playlist.length})
-              </p>
-            </div>
-            <button
-              onClick={resumeSession}
-              className="px-4 py-2 bg-green-600 hover:bg-green-500 text-white text-sm font-medium rounded-lg transition-colors flex-shrink-0"
-            >
-              Resume
-            </button>
-            <button
-              onClick={dismissResume}
-              className="px-4 py-2 bg-slate-700 hover:bg-slate-600 text-slate-300 text-sm font-medium rounded-lg transition-colors flex-shrink-0"
-            >
-              Dismiss
-            </button>
-          </div>
-        </div>
-        <div className="h-16" />
-      </>
+      <TTSResumeBanner
+        title={resumeArticle?.title || 'Untitled article'}
+        positionLabel={`${pendingResume.currentIndex + 1}/${pendingResume.playlist.length}`}
+        onResume={resumeSession}
+        onDismiss={dismissResume}
+      />
     )
   }
 
@@ -759,42 +744,41 @@ export function ArticleReaderMiniPlayer() {
                           </p>
                         </div>
 
-                        {/* Voice selector */}
-                        <div>
-                          <label className="text-xs text-slate-400 block mb-1">Voice</label>
-                          <select
-                            value={currentVoice}
-                            onChange={(e) => setVoice(e.target.value)}
-                            disabled={voiceCycleEnabled || (!isPaused && !isReady)}
-                            className="w-full bg-slate-700 border border-slate-600 rounded px-2 py-1.5 text-sm text-white disabled:opacity-50"
-                          >
-                            {ENGLISH_ARTICLE_VOICES.map((v) => (
-                              <option key={v.id} value={v.id}>
-                                {v.name} ({v.gender}{v.locale ? `, ${v.locale}` : ''})
-                              </option>
-                            ))}
-                          </select>
-                          <p className="text-xs text-slate-500 mt-1">
-                            {voiceCycleEnabled
-                              ? 'Disable cycling to choose voice'
-                              : 'Change voice while paused'}
-                          </p>
-                        </div>
+                        <TTSVoiceSpeedSelects
+                          voices={articlePickerVoices(!voiceCycleEnabled)}
+                          currentVoice={currentVoice}
+                          playbackRate={playbackRate}
+                          voiceDisabled={voiceCycleEnabled || (!isPaused && !isReady)}
+                          onSetVoice={setVoice}
+                          onSetRate={setRate}
+                          layout="stacked"
+                          voiceHint={voiceCycleEnabled
+                            ? 'Disable cycling to choose voice'
+                            : 'Change voice while paused'}
+                        />
 
-                        {/* Speed selector */}
                         <div>
-                          <label className="text-xs text-slate-400 block mb-1">Speed</label>
-                          <select
-                            value={playbackRate}
-                            onChange={(e) => setRate(parseFloat(e.target.value))}
-                            className="w-full bg-slate-700 border border-slate-600 rounded px-2 py-1.5 text-sm text-white"
-                          >
-                            <option value="0.75">0.75x</option>
-                            <option value="1">1x</option>
-                            <option value="1.25">1.25x</option>
-                            <option value="1.5">1.5x</option>
-                            <option value="2">2x</option>
-                          </select>
+                          <p className="mb-2 text-xs text-slate-400">Cycle these voices</p>
+                          <div className="grid max-h-40 grid-cols-2 gap-2 overflow-y-auto sm:grid-cols-3">
+                            {VOICE_CYCLE_IDS.map((id) => {
+                              const voice = TTS_VOICES_BY_ID[id]
+                              const checked = voiceEnabled[id] !== false
+                              return (
+                                <label key={id} className="flex min-h-11 items-center gap-2 text-xs text-slate-300">
+                                  <input
+                                    type="checkbox"
+                                    checked={checked}
+                                    onChange={(event) => setVoiceSubscription(id, event.target.checked)}
+                                    className="h-4 w-4 accent-green-500"
+                                  />
+                                  <span className="truncate">{voice?.name || id}</span>
+                                </label>
+                              )
+                            })}
+                          </div>
+                          <p className="mt-1 text-xs text-slate-500">
+                            Uncheck voices you do not want in auto-play. Leave all on to use the full English cycle.
+                          </p>
                         </div>
 
                         {/* Volume slider — hidden on iOS (hardware volume only, audio.volume is ignored by WebKit) */}
