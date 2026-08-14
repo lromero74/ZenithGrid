@@ -4,7 +4,8 @@
  */
 
 import { useState, useEffect, useCallback } from 'react'
-import { Heart, X, Copy, Check, ExternalLink, ChevronDown, ChevronUp } from 'lucide-react'
+import { Heart, Copy, Check, ExternalLink, ChevronDown, ChevronUp } from 'lucide-react'
+import { ModalClose } from './shared/ModalClose'
 import { QRCodeSVG } from 'qrcode.react'
 import { donationsApi, type DonationGoal } from '../services/api'
 
@@ -130,9 +131,7 @@ export function DonationModal({ isOpen, onClose }: DonationModalProps) {
             <Heart className="w-5 h-5 text-rose-400" />
             <h2 className="text-lg font-bold text-white">Help Keep This Free</h2>
           </div>
-          <button onClick={handleDismiss} className="text-slate-400 hover:text-white p-1">
-            <X className="w-5 h-5" />
-          </button>
+          <ModalClose onClose={handleDismiss} label="Close donation" />
         </div>
 
         {/* Content */}

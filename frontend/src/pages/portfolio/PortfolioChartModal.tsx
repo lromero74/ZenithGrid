@@ -7,7 +7,8 @@
  */
 
 import { useState, useEffect, useRef } from 'react'
-import { BarChart3, X } from 'lucide-react'
+import { BarChart3 } from 'lucide-react'
+import { ModalClose } from '../../components/shared/ModalClose'
 import { isCanceledRequest } from '../../utils/apiError'
 import { createChart, ColorType } from 'lightweight-charts'
 import type { IChartApi, ISeriesApi, Time } from 'lightweight-charts'
@@ -209,13 +210,7 @@ function PortfolioChartModal({ asset, onClose }: PortfolioChartModalProps) {
               {asset} Chart
             </h2>
           </div>
-          <button
-            onClick={onClose}
-            aria-label="Close chart"
-            className="text-slate-400 hover:text-white transition-colors"
-          >
-            <X size={24} />
-          </button>
+          <ModalClose onClose={onClose} label="Close chart" />
         </div>
 
         <div className="p-4 space-y-4">
