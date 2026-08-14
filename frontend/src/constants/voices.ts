@@ -115,7 +115,104 @@ export const TTS_VOICES_BY_ID: Record<string, TTSVoice> = Object.fromEntries(
   TTS_VOICES.map(v => [v.id, v])
 )
 
-export const VOICE_CYCLE_IDS: string[] = TTS_VOICES
+/**
+ * Edge TTS engine names. Keep in sync with backend
+ * ``app.news_routers.news_tts_router.TTS_VOICES``.
+ *
+ * The locale prefix is the intelligibility metric for English articles:
+ * ``en-*`` models are trained on English; ``*MultilingualNeural`` models are
+ * trained to speak English plus other languages. Language-specific Neural
+ * voices (ja-JP, zh-CN, ko-KR-SunHi, es-*, ar-SA, hi-IN, …) map English
+ * through a non-English phoneme set and are hard to understand.
+ */
+export const TTS_VOICE_ENGINES: Record<string, string> = {
+  aria: 'en-US-AriaNeural',
+  guy: 'en-US-GuyNeural',
+  jenny: 'en-US-JennyNeural',
+  brian: 'en-US-BrianNeural',
+  emma: 'en-US-EmmaNeural',
+  andrew: 'en-US-AndrewNeural',
+  ava: 'en-US-AvaNeural',
+  ana: 'en-US-AnaNeural',
+  christopher: 'en-US-ChristopherNeural',
+  'ava-multi': 'en-US-AvaMultilingualNeural',
+  'emma-multi': 'en-US-EmmaMultilingualNeural',
+  'brian-multi': 'en-US-BrianMultilingualNeural',
+  'andrew-multi': 'en-US-AndrewMultilingualNeural',
+  eric: 'en-US-EricNeural',
+  michelle: 'en-US-MichelleNeural',
+  roger: 'en-US-RogerNeural',
+  steffan: 'en-US-SteffanNeural',
+  libby: 'en-GB-LibbyNeural',
+  sonia: 'en-GB-SoniaNeural',
+  ryan: 'en-GB-RyanNeural',
+  thomas: 'en-GB-ThomasNeural',
+  maisie: 'en-GB-MaisieNeural',
+  natasha: 'en-AU-NatashaNeural',
+  william: 'en-AU-WilliamMultilingualNeural',
+  clara: 'en-CA-ClaraNeural',
+  liam: 'en-CA-LiamNeural',
+  connor: 'en-IE-ConnorNeural',
+  emily: 'en-IE-EmilyNeural',
+  neerja: 'en-IN-NeerjaNeural',
+  'neerja-expressive': 'en-IN-NeerjaExpressiveNeural',
+  prabhat: 'en-IN-PrabhatNeural',
+  mitchell: 'en-NZ-MitchellNeural',
+  molly: 'en-NZ-MollyNeural',
+  leah: 'en-ZA-LeahNeural',
+  luke: 'en-ZA-LukeNeural',
+  luna: 'en-SG-LunaNeural',
+  wayne: 'en-SG-WayneNeural',
+  sam: 'en-HK-SamNeural',
+  yan: 'en-HK-YanNeural',
+  asilia: 'en-KE-AsiliaNeural',
+  chilemba: 'en-KE-ChilembaNeural',
+  abeo: 'en-NG-AbeoNeural',
+  ezinne: 'en-NG-EzinneNeural',
+  james: 'en-PH-JamesNeural',
+  rosa: 'en-PH-RosaNeural',
+  elimu: 'en-TZ-ElimuNeural',
+  imani: 'en-TZ-ImaniNeural',
+  dalia: 'es-MX-DaliaNeural',
+  jorge: 'es-MX-JorgeNeural',
+  elvira: 'es-ES-ElviraNeural',
+  ximena: 'es-ES-XimenaNeural',
+  alvaro: 'es-ES-AlvaroNeural',
+  vivienne: 'fr-FR-VivienneMultilingualNeural',
+  remy: 'fr-FR-RemyMultilingualNeural',
+  seraphina: 'de-DE-SeraphinaMultilingualNeural',
+  florian: 'de-DE-FlorianMultilingualNeural',
+  isabella: 'it-IT-IsabellaNeural',
+  giuseppe: 'it-IT-GiuseppeMultilingualNeural',
+  francisca: 'pt-BR-FranciscaNeural',
+  thalita: 'pt-BR-ThalitaMultilingualNeural',
+  swara: 'hi-IN-SwaraNeural',
+  madhur: 'hi-IN-MadhurNeural',
+  nanami: 'ja-JP-NanamiNeural',
+  keita: 'ja-JP-KeitaNeural',
+  sunhi: 'ko-KR-SunHiNeural',
+  hyunsu: 'ko-KR-HyunsuMultilingualNeural',
+  zariyah: 'ar-SA-ZariyahNeural',
+  hamed: 'ar-SA-HamedNeural',
+  xiaoxiao: 'zh-CN-XiaoxiaoNeural',
+  yunyang: 'zh-CN-YunyangNeural',
+}
+
+export function isEnglishCapableEngine(engine: string): boolean {
+  return engine.startsWith('en-') || engine.includes('MultilingualNeural')
+}
+
+export function isEnglishCapableVoiceId(voiceId: string): boolean {
+  const engine = TTS_VOICE_ENGINES[voiceId]
+  return Boolean(engine && isEnglishCapableEngine(engine))
+}
+
+/** Voices allowed to auto-read or be picked for English news articles. */
+export const ENGLISH_ARTICLE_VOICES: TTSVoice[] = TTS_VOICES.filter(
+  (v) => isEnglishCapableVoiceId(v.id),
+)
+
+export const VOICE_CYCLE_IDS: string[] = ENGLISH_ARTICLE_VOICES
   .filter(v => !v.child)
   .map(v => v.id)
 
