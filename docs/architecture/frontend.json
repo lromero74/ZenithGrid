@@ -1182,7 +1182,7 @@
     },
     {
       "file": "constants/voices.ts",
-      "purpose": "TTS voice definitions for the article reader, including Microsoft Edge TTS Neural/Multilingual Neural voices, higher-fidelity US multilingual voices, and curated global accented news-reader voices. v3.40.1: isEnglishCapableEngine / ENGLISH_ARTICLE_VOICES / VOICE_CYCLE_IDS restrict English article auto-play and pickers to en-* plus MultilingualNeural engines so native-language Neural voices (ja-JP, zh-CN, ko-KR-SunHi, es-*, ar-SA, hi-IN, etc.) no longer read English news. CHILD_VOICE_IDS remains available for adult-content filtering."
+      "purpose": "TTS voice definitions for the article reader, including Microsoft Edge TTS Neural/Multilingual Neural voices, higher-fidelity US multilingual voices, and curated global accented news-reader voices. v3.40.1: isEnglishCapableEngine / ENGLISH_ARTICLE_VOICES / VOICE_CYCLE_IDS restrict English article auto-play and pickers to en-* plus MultilingualNeural engines so native-language Neural voices (ja-JP, zh-CN, ko-KR-SunHi, es-*, ar-SA, hi-IN, etc.) no longer read English news. CHILD_VOICE_IDS remains available for adult-content filtering. v3.40.2: resolveEnglishArticleVoice replaces a saved native-language resume voice with the cycle/Aria fallback."
     },
     {
       "file": "utils/chartLib.ts",

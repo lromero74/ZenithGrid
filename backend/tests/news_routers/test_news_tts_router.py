@@ -132,6 +132,23 @@ class TestTTSVoices:
         assert TTS_VOICES["seraphina"] == "de-DE-SeraphinaMultilingualNeural"
         assert TTS_VOICES["xiaoxiao"] == "zh-CN-XiaoxiaoNeural"
 
+    def test_frontend_engine_map_matches_backend_for_shared_ids(self):
+        """Frontend TTS_VOICE_ENGINES must not drift from the backend map."""
+        import re
+        from pathlib import Path
+
+        from app.news_routers.news_tts_router import TTS_VOICES
+
+        voices_ts = Path(__file__).resolve().parents[3] / "frontend" / "src" / "constants" / "voices.ts"
+        text = voices_ts.read_text(encoding="utf-8")
+        start = text.index("export const TTS_VOICE_ENGINES")
+        block = text[start:text.index("\n}", start) + 2]
+        frontend_engines = dict(re.findall(r"['\"]?([A-Za-z0-9-]+)['\"]?:\s*'([^']+)'", block))
+        assert frontend_engines
+        for voice_id, engine in frontend_engines.items():
+            assert voice_id in TTS_VOICES, f"{voice_id} missing from backend TTS_VOICES"
+            assert TTS_VOICES[voice_id] == engine, f"{voice_id} engine drifted"
+
 
 # =============================================================================
 # text_to_speech_with_sync
