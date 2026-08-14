@@ -38,7 +38,7 @@
     {
       "file": "pages/Settings.tsx",
       "route": "/settings",
-      "purpose": "User settings, password, accounts, AI credentials, blacklist config. v2.165.0 renders SpeculativeAllocationSection for the per-account speculative bucket cap (0-50%) and adds a mount-time effect that detects ?dismiss_token=&account_id= on the URL (deep link from the calibration alert email) and POSTs to speculativeBucketApi.dismissCalibrationAlert to stamp the 30-day cooldown. v2.166.0 extends the same mount-time effect to also recognize ?apply_token=&account_id=&proposal_id= URLs (the one-click apply link from the calibration alert email) and POSTs to speculativeBucketApi.applyWeightsProposal, and renders <SpeculativeWeightsHistory accountId={a.id}/> inside the Speculative Bucket card below each account's allocation section. v3.17.0 renders <RiskAlertsManager/> for user-configured risk-alert rules. v3.39.25 PortfolioManagement loads its configuration independently from expensive full bot portfolio statistics."
+      "purpose": "User settings, password, accounts, AI credentials, blacklist config. v2.165.0 renders SpeculativeAllocationSection for the per-account speculative bucket cap (0-50%) and adds a mount-time effect that detects ?dismiss_token=&account_id= on the URL (deep link from the calibration alert email) and POSTs to speculativeBucketApi.dismissCalibrationAlert to stamp the 30-day cooldown. v2.166.0 extends the same mount-time effect to also recognize ?apply_token=&account_id=&proposal_id= URLs (the one-click apply link from the calibration alert email) and POSTs to speculativeBucketApi.applyWeightsProposal, and renders <SpeculativeWeightsHistory accountId={a.id}/> inside the Speculative Bucket card below each account's allocation section. v3.17.0 renders <RiskAlertsManager/> for user-configured risk-alert rules. v3.39.25 PortfolioManagement loads its configuration independently from expensive full bot portfolio statistics. v3.40.6 Appearance section uses ThemeToggle, which stacks on phones and shortens Neon/Classic labels below sm."
     },
     {
       "file": "pages/Login.tsx",
@@ -269,11 +269,11 @@
     "news_and_media": [
       {
         "file": "components/MiniPlayer.tsx",
-        "purpose": "Persistent minimizable video player"
+        "purpose": "Persistent minimizable video player. v3.40.6: playlist menu width is min(20rem, calc(100vw-2rem)); YouTube iframe uses the valid React playsInline prop."
       },
       {
         "file": "components/news/ArticleReaderMiniPlayer.tsx",
-        "purpose": "Persistent TTS article reader. v3.40.3: uses TTSResumeBanner and TTSVoiceSpeedSelects; expanded player can opt voices out of the English auto-play cycle."
+        "purpose": "Persistent TTS article reader. v3.40.3: uses TTSResumeBanner and TTSVoiceSpeedSelects; expanded player can opt voices out of the English auto-play cycle. v3.40.6: reading-queue menu width is min(20rem, calc(100vw-2rem))."
       },
       {
         "file": "pages/news/components/ArticleContent.tsx",
@@ -479,7 +479,7 @@
       },
       {
         "file": "components/AddAccountModal.tsx",
-        "purpose": "Add new account with credentials"
+        "purpose": "Add new account with credentials. v3.40.6: close button has aria-label 'Close add account' and a 44px tap target."
       },
       {
         "file": "components/AIProvidersManager.tsx",
@@ -530,6 +530,10 @@
         "purpose": "Sticky read-only banner displayed when the active account is a shared account observed by the current user; shows the owner's display name and account name, e.g. 'Observer Mode \u2014 Viewing Louis's account Main Trading (Read-Only)'; receives ownerName from App.tsx via selectedAccount.shared_by"
       },
       {
+        "file": "components/sharing/PendingInvitationsPopover.tsx",
+        "purpose": "Header bell popover listing inbound account invitations with Review/Decline. v3.40.6: popover width is min(20rem, calc(100vw-2rem)); bell has aria-label 'Account invitations' and a 44px tap target (min-h-11); close button has aria-label 'Close invitations'."
+      },
+      {
         "file": "components/settings/ActiveSessions.tsx",
         "purpose": "Settings panel listing other active sessions for the current user with multi-select terminate and 'Terminate all' action; uses useOtherSessions/useTerminateSessions/useTerminateAllOtherSessions from hooks/useSessions. Extracted from Settings.tsx in Phase 5."
       },
@@ -540,6 +544,10 @@
       {
         "file": "components/settings/SettingsHelpers.ts",
         "purpose": "Shared utilities for settings components: parseDevice(ua) returns browser+OS from a user-agent string; timeAgo(dateStr) returns a relative-time label. Extracted from Settings.tsx in Phase 5."
+      },
+      {
+        "file": "components/settings/ThemeToggle.tsx",
+        "purpose": "Settings appearance switcher for neon vs classic themes. Stacks on phones (flex-col below sm) so long labels do not overflow; short Neon/Classic labels below sm, Electric Blue Neon / Classic Blue from sm up. Used by Settings.tsx. Added in v3.40.6."
       },
       {
         "file": "components/account/PortfolioManagement.tsx",
