@@ -22,6 +22,7 @@ import { PasswordStrengthMeter, CapsLockWarning } from '../components/auth/Passw
 import { isPasswordValid } from '../components/auth/passwordValidation'
 import { useCapsLock } from '../hooks/useCapsLock'
 import { formatShortDate } from '../utils/dateFormat'
+import { ThemeToggle } from '../components/settings/ThemeToggle'
 
 
 export default function Settings() {
@@ -444,35 +445,7 @@ export default function Settings() {
           <h3 className="text-xl font-semibold">Appearance</h3>
         </div>
 
-        <div className="flex items-center justify-between">
-          <div>
-            <p className="text-sm font-medium text-white">Theme</p>
-            <p className="text-xs text-slate-400 mt-0.5">Switch between neon and classic color schemes</p>
-          </div>
-          <button
-            onClick={toggleTheme}
-            className="flex items-center rounded-full bg-slate-700 p-1 border border-slate-600"
-          >
-            <span
-              className={`px-3 py-1.5 rounded-full text-sm font-medium transition-colors ${
-                theme === 'neon'
-                  ? 'bg-cyan-600 text-white'
-                  : 'text-slate-400'
-              }`}
-            >
-              Electric Blue Neon
-            </span>
-            <span
-              className={`px-3 py-1.5 rounded-full text-sm font-medium transition-colors ${
-                theme === 'classic'
-                  ? 'bg-blue-600 text-white'
-                  : 'text-slate-400'
-              }`}
-            >
-              Classic Blue
-            </span>
-          </button>
-        </div>
+        <ThemeToggle theme={theme} onToggle={toggleTheme} />
       </div>
 
       {/* Notifications Section */}

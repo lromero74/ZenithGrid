@@ -927,7 +927,7 @@ export function ArticleReaderMiniPlayer() {
                   </button>
 
                   {showPlaylistDropdown && (
-                    <div className="fixed bottom-24 right-4 w-80 max-h-96 overflow-y-auto bg-slate-800 border border-slate-600 rounded-lg shadow-xl z-[60]">
+                    <div className="fixed bottom-24 right-4 w-[min(20rem,calc(100vw-2rem))] max-h-96 overflow-y-auto bg-slate-800 border border-slate-600 rounded-lg shadow-xl z-[60]">
                       <div className="p-2 border-b border-slate-700 sticky top-0 bg-slate-800 z-10">
                         <p className="text-xs text-slate-400">Reading queue ({playlist.length} articles) - Hover to scroll</p>
                       </div>
