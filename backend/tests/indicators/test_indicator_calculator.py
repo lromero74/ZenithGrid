@@ -669,3 +669,21 @@ class TestOHLCVExtraction:
         assert "sma_10" in result
         assert "stoch_k_14_3" in result
         assert "volume_rsi_14" in result
+
+
+class TestCalculateAtr:
+    def test_atr_routes_from_calculate_all_indicators(self, calc, sample_candle_list):
+        result = calc.calculate_all_indicators(sample_candle_list, {"atr_14"})
+        assert "atr_14" in result
+        assert result["atr_14"] > 0
+
+    def test_wider_range_bars_increase_atr(self, calc):
+        quiet = []
+        wild = []
+        for i in range(30):
+            close = 100.0 + i * 0.1
+            quiet.append({"open": close, "high": close + 0.2, "low": close - 0.2, "close": close, "volume": 1})
+            wild.append({"open": close, "high": close + 5.0, "low": close - 5.0, "close": close, "volume": 1})
+        quiet_atr = calc.calculate_all_indicators(quiet, {"atr_14"})["atr_14"]
+        wild_atr = calc.calculate_all_indicators(wild, {"atr_14"})["atr_14"]
+        assert wild_atr > quiet_atr * 5

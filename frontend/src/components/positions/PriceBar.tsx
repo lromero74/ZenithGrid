@@ -64,8 +64,13 @@ export const PriceBar = memo(({ position, currentPrice: _currentPrice, pnl, stra
     }
     // For average_price or if first/last prices not available, use entryPrice (average)
 
-    // Calculate all remaining DCA prices — O(d) closed-form formula
-    const dcaPrices = calculateDCAPrices(completedDCAs, maxDCAOrders, priceDeviation, stepScale, referencePrice)
+    // Locked ATR targets (frozen at base-order fill) win over live deviation math.
+    const lockedTargets = position.safety_order_plan?.targets
+    const dcaPrices = lockedTargets && lockedTargets.length > 0
+      ? lockedTargets
+        .filter((target) => target.order_number > completedDCAs)
+        .map((target) => ({ level: target.order_number, price: target.price }))
+      : calculateDCAPrices(completedDCAs, maxDCAOrders, priceDeviation, stepScale, referencePrice)
 
     // Get lowest DCA price for range calculation
     const lowestDCAPrice = dcaPrices.length > 0 ? dcaPrices[dcaPrices.length - 1].price : null

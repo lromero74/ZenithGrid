@@ -125,6 +125,30 @@ class IndicatorCalculationMixin:
 
         return current_indicators
 
+    def _attach_daily_atr(
+        self,
+        candles_by_timeframe: Dict[str, List[Dict[str, Any]]],
+        current_indicators: Dict[str, Any],
+        current_price: float,
+    ) -> None:
+        """Compute 14-day ATR when the candle pipeline fetched daily bars."""
+        daily = candles_by_timeframe.get("ONE_DAY") or []
+        if not daily:
+            return
+        if len(daily) < 16:
+            current_indicators["ONE_DAY_atr_missing_reason"] = (
+                f"not enough ONE_DAY candles for ATR: {len(daily)}/16"
+            )
+            return
+        atr_values = self.indicator_calculator.calculate_all_indicators(daily, {"atr_14"})
+        atr = atr_values.get("atr_14")
+        if atr is None:
+            current_indicators["ONE_DAY_atr_missing_reason"] = "ATR not computable from daily candles"
+            return
+        current_indicators["ONE_DAY_atr_14"] = atr
+        if current_price and current_price > 0:
+            current_indicators["ONE_DAY_atr_pct"] = (atr / current_price) * 100.0
+
     async def _calculate_ai_indicators(
         self,
         needs: Dict[str, Any],

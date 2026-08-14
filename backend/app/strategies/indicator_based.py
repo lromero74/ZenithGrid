@@ -51,6 +51,7 @@ from app.strategies.safety_order_calculator import (
     effective_max_safety_orders,
     entry_trades_for_position,
 )
+from app.strategies.safety_order_spacing import target_price_from_plan
 
 logger = logging.getLogger(__name__)
 
@@ -172,7 +173,9 @@ class IndicatorBasedStrategy(IndicatorCalculationMixin, TradingStrategy):
 
         # Calculate trigger price using the existing method (direction-aware)
         direction = getattr(position, "direction", "long")
-        trigger_price = self.calculate_safety_order_price(reference_price, next_order_number, direction)
+        trigger_price = self.calculate_safety_order_price(
+            reference_price, next_order_number, direction, position=position,
+        )
 
         # Check if price target met (direction-specific)
         if direction == "long":
@@ -368,6 +371,8 @@ class IndicatorBasedStrategy(IndicatorCalculationMixin, TradingStrategy):
         # Add current price
         current_indicators["price"] = current_price
 
+        self._attach_daily_atr(candles_by_timeframe, current_indicators, current_price)
+
         # Inject live spread_pct from kwargs (fetched by the caller from the ticker)
         spread_pct = kwargs.get("spread_pct")
         if spread_pct is not None:
@@ -399,15 +404,20 @@ class IndicatorBasedStrategy(IndicatorCalculationMixin, TradingStrategy):
         return _calc_safety_order_size(self.config, base_order_size, order_number)
 
     def calculate_safety_order_price(
-        self, entry_price: float, order_number: int, direction: str = "long"
+        self, entry_price: float, order_number: int, direction: str = "long",
+        position: Optional[Any] = None,
     ) -> float:
         """
         Calculate trigger price for safety order with step scaling.
+
+        A locked ATR plan on the position wins (frozen at base-order fill).
+        Otherwise falls back to static ``price_deviation``.
 
         Args:
             entry_price: Reference price (entry or average)
             order_number: Safety order number (1, 2, 3, ...)
             direction: "long" or "short"
+            position: Open deal; when it has a locked plan, those prices are used
 
         Returns:
             Trigger price for the safety order
@@ -415,6 +425,16 @@ class IndicatorBasedStrategy(IndicatorCalculationMixin, TradingStrategy):
         For LONG: SO prices go DOWN (buy dips)
         For SHORT: SO prices go UP (short into pumps)
         """
+        if position is not None:
+            locked = target_price_from_plan(
+                getattr(position, "safety_order_plan", None),
+                order_number,
+                entry_price,
+                direction,
+            )
+            if locked is not None:
+                return locked
+
         deviation = self.config.get("price_deviation", 2.0)
         step_scale = self.config.get("safety_order_step_scale", 1.0)
 
@@ -648,7 +668,9 @@ class IndicatorBasedStrategy(IndicatorCalculationMixin, TradingStrategy):
 
         # Check if at least the next SO trigger is met
         first_so = safety_orders_count + 1
-        first_trigger = self.calculate_safety_order_price(reference_price, first_so, direction)
+        first_trigger = self.calculate_safety_order_price(
+            reference_price, first_so, direction, position=position,
+        )
 
         if direction == "long":
             price_target_met = current_price <= first_trigger
@@ -673,7 +695,9 @@ class IndicatorBasedStrategy(IndicatorCalculationMixin, TradingStrategy):
         rounding_adjusted = False
 
         for so_num in range(first_so, effective_max + 1):
-            trigger = self.calculate_safety_order_price(reference_price, so_num, direction)
+            trigger = self.calculate_safety_order_price(
+                reference_price, so_num, direction, position=position,
+            )
 
             if direction == "long" and current_price > trigger:
                 break  # Price hasn't reached this level

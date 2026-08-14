@@ -49,6 +49,7 @@ class PositionResponse(BaseModel):
     limit_close_order_id: Optional[str] = None  # Coinbase order ID for limit close
     limit_order_details: Optional["LimitOrderDetails"] = None  # Details of limit close order
     execution_override: Optional[str] = None  # Per-deal execution mode (None = bot default)
+    safety_order_plan: Optional[Dict[str, Any]] = None  # ATR SO targets locked at base-order fill
     live_orders: List["PendingOrderSummary"] = []  # Live limit orders (entry/safety/exit) w/ partial fills
     is_blacklisted: bool = False  # Whether the coin is in the blacklist
     blacklist_reason: Optional[str] = None  # Reason the coin is blacklisted (if applicable)
