@@ -91,4 +91,10 @@ describe('ArticlePreviewModal scrape policy', () => {
     expect(close.className).toMatch(/min-h-11/)
     expect(close.className).toMatch(/min-w-11/)
   })
+
+  it('gives Reader Mode a 44px target', () => {
+    renderModal({ ...baseArticle, content_scrape_allowed: true })
+    expect(screen.getByRole('button', { name: /reader mode/i }).className).toContain('min-h-11')
+  })
 })
+

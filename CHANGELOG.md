@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [v3.40.5] - 2026-08-13
+
+### Changed
+
+- **Account switcher menu stays on a phone screen.** The dropdown uses the same max-width as the News start-from lists.
+- **News listen and source controls are easier to tap.** Skip / restart / stop in the preview TTS bar are 44px and labeled. Find Reading, Find Playing, and Reader Mode match. The Sources header button and the sources-modal close control have accessible names.
+
 ## [v3.40.4] - 2026-08-13
 
 ### Changed

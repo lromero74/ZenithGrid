@@ -1,16 +1,21 @@
-import { describe, test, expect, vi } from 'vitest'
+import { beforeEach, describe, test, expect, vi } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { VideoSection } from './VideoSection'
 import type { VideoItem, VideoResponse } from '../../../types/newsTypes'
 
+const playerState = vi.hoisted(() => ({
+  isPlaying: false,
+  currentVideo: null as { video_id: string } | null,
+}))
+
 vi.mock('../../../contexts/VideoPlayerContext', () => ({
   useVideoPlayer: () => ({
     startPlaylist: vi.fn(),
-    isPlaying: false,
+    isPlaying: playerState.isPlaying,
     currentIndex: 0,
     playlist: [],
-    currentVideo: null,
+    currentVideo: playerState.currentVideo,
   }),
 }))
 
@@ -68,6 +73,11 @@ function renderSection() {
 }
 
 describe('VideoSection mobile targets', () => {
+  beforeEach(() => {
+    playerState.isPlaying = false
+    playerState.currentVideo = null
+  })
+
   test('gives mark-as-watched and open-on-YouTube 44px targets', () => {
     renderSection()
 
@@ -85,4 +95,12 @@ describe('VideoSection mobile targets', () => {
     const panel = screen.getByText(/hover to preview/i).parentElement?.parentElement
     expect(panel?.className).toContain('min(20rem')
   })
+
+  test('gives Find Playing a 44px target', () => {
+    playerState.isPlaying = true
+    playerState.currentVideo = { video_id: video.video_id }
+    renderSection()
+    expect(screen.getByTitle('Scroll to currently playing video').className).toContain('min-h-11')
+  })
 })
+

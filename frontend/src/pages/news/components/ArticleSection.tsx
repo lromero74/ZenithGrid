@@ -145,7 +145,7 @@ export function ArticleSection({
                 </span>
                 <button
                   onClick={() => findArticle(currentArticle.url, true)}
-                  className="flex items-center space-x-1.5 px-3 py-1.5 bg-green-600/20 hover:bg-green-600/30 border border-green-500/30 rounded-lg text-green-400 text-sm transition-colors"
+                  className="min-h-11 flex items-center space-x-1.5 px-3 py-1.5 bg-green-600/20 hover:bg-green-600/30 border border-green-500/30 rounded-lg text-green-400 text-sm transition-colors"
                   title="Scroll to currently reading article"
                 >
                   <Crosshair className="w-4 h-4" />

@@ -318,7 +318,11 @@ export function SourceSubscriptionsModal({ isOpen, onClose }: SourceSubscription
               <Plus className="w-3.5 h-3.5" />
               <span>Add Source</span>
             </button>
-            <button onClick={onClose} className="p-2 hover:bg-slate-700 rounded-lg transition-colors">
+            <button
+              onClick={onClose}
+              aria-label="Close sources"
+              className="min-h-11 min-w-11 p-2 hover:bg-slate-700 rounded-lg transition-colors"
+            >
               <X className="w-5 h-5 text-slate-400" />
             </button>
           </div>
