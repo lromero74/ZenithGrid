@@ -33,7 +33,7 @@
     {
       "file": "pages/Charts.tsx",
       "route": "/charts",
-      "purpose": "Technical analysis with multiple indicators, timeframes, chart types v2.166.16: useChartManagement/useIndicators import lightweight-charts lazily through utils/chartLib.loadChartLib(); useChartManagement exposes chartReady, which gates the series/data effects (the chart is now created asynchronously)."
+      "purpose": "Technical analysis with multiple indicators, timeframes, chart types v2.166.16: useChartManagement/useIndicators import lightweight-charts lazily through utils/chartLib.loadChartLib(); useChartManagement exposes chartReady, which gates the series/data effects (the chart is now created asynchronously). v3.41.0: ATR (id 'atr') is a separate oscillator pane via useIndicators + isOscillatorIndicator; IndicatorSettingsModal edits period and color."
     },
     {
       "file": "pages/Settings.tsx",
@@ -213,11 +213,11 @@
     "charts": [
       {
         "file": "components/TradingViewChartModal.tsx",
-        "purpose": "TradingView integration for technical analysis. v3.40.7: header close uses shared ModalClose."
+        "purpose": "TradingView integration for technical analysis. v3.40.7: header close uses shared ModalClose. v3.41.0: studies catalog includes ATR@tv-basicstudies under Volatility."
       },
       {
         "file": "components/LightweightChartModal.tsx",
-        "purpose": "Full-featured chart modal with indicators and oscillators. v3.40.7: header close uses shared ModalClose."
+        "purpose": "Full-featured chart modal with indicators and oscillators. v3.40.7: header close uses shared ModalClose. v3.41.0: ATR is a separate oscillator pane via useOscillators (hasATR + atrContainerRef, calculateATR)."
       },
       {
         "file": "components/DepthChart.tsx",
@@ -241,7 +241,7 @@
       },
       {
         "file": "components/charts/IndicatorSettingsModal.tsx",
-        "purpose": "Indicator parameter configuration. v3.40.7: header close uses shared ModalClose."
+        "purpose": "Indicator parameter configuration. v3.40.7: header close uses shared ModalClose. v3.41.0: ATR settings expose period and color."
       },
       {
         "file": "pages/charts/helpers.ts",
@@ -658,11 +658,11 @@
         },
         {
           "file": "components/positions/DealChart.tsx",
-          "purpose": "Buy/sell history visualization within position; safety order price lines rendered via createPriceLine O(d) instead of addLineSeries+setData O(d\u00d7n); tracks active lines in soPriceLinesRef; imports LineStyle from lightweight-charts. v3.11.0: draws grace SO trigger lines and markers in amber to distinguish them from standard safety order levels. v3.40.0: draws locked ATR safety_order_plan.targets when present."
+          "purpose": "Buy/sell history visualization within position; safety order price lines rendered via createPriceLine O(d) instead of addLineSeries+setData O(d\u00d7n); tracks active lines in soPriceLinesRef; imports LineStyle from lightweight-charts. v3.11.0: draws grace SO trigger lines and markers in amber to distinguish them from standard safety order levels. v3.40.0: draws locked ATR safety_order_plan.targets when present. v3.41.0: chart ATR indicator is a separate pane (calculateATR + isOscillatorIndicator); period + color settings via positions/IndicatorModals."
         },
         {
           "file": "components/positions/IndicatorModals.tsx",
-          "purpose": "Indicator information modal dialogs"
+          "purpose": "Indicator information modal dialogs. v3.41.0: IndicatorSettingsModal ATR settings expose period and color."
         },
         {
           "file": "components/positions/PriceBar.tsx",
@@ -706,7 +706,7 @@
         },
         {
           "file": "components/LightweightChartModal/hooks/useOscillators.ts",
-          "purpose": "Manage oscillator sub-charts (RSI, MACD)"
+          "purpose": "Manage oscillator sub-charts (RSI, MACD, Stochastic, ATR). v3.41.0: ATR pane uses calculateATR (Wilder, period 14 default) with period + color from indicator settings."
         },
         {
           "file": "components/LightweightChartModal/utils/chartMarkers.ts",
@@ -938,7 +938,7 @@
         },
         {
           "file": "pages/charts/hooks/useIndicators.ts",
-          "purpose": "Indicator state, rendering, and settings"
+          "purpose": "Indicator state, rendering, and settings. v3.41.0: renders ATR as a separate pane via isOscillatorIndicator; calculateATR (Wilder) with period + color settings."
         }
       ],
       "positions": [
@@ -1220,11 +1220,11 @@
     },
     {
       "file": "utils/indicators/calculations.ts",
-      "purpose": "MACD, RSI, Bollinger Bands, EMA, SMA calculations"
+      "purpose": "MACD, RSI, Bollinger Bands, EMA, SMA, Stochastic, Heikin-Ashi, and ATR calculations. v3.41.0: calculateATR is Wilder ATR (same formula as backend safety-order spacing)."
     },
     {
       "file": "utils/indicators/definitions.ts",
-      "purpose": "Indicator metadata and default settings"
+      "purpose": "Indicator metadata and default settings. v3.41.0: AVAILABLE_INDICATORS includes atr (Volatility, period 14, color #F59E0B); isOscillatorIndicator / OSCILLATOR_TYPES include 'atr'."
     },
     {
       "file": "utils/indicators/types.ts",

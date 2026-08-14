@@ -40,6 +40,7 @@ const TV_STYLES = [
 ]
 
 const TV_STUDIES = [
+  { id: 'ATR@tv-basicstudies',          label: 'ATR',              category: 'Volatility' },
   { id: 'BB@tv-basicstudies',           label: 'Bollinger Bands',  category: 'Trend' },
   { id: 'MASimple@tv-basicstudies',     label: 'MA (SMA)',         category: 'Trend' },
   { id: 'MAExp@tv-basicstudies',        label: 'EMA',              category: 'Trend' },
@@ -60,7 +61,7 @@ const TV_STUDIES = [
   { id: 'CMF@tv-basicstudies',          label: 'CMF',              category: 'Volume' },
 ]
 
-const CATEGORIES = ['Trend', 'Momentum', 'Volume'] as const
+const CATEGORIES = ['Trend', 'Momentum', 'Volatility', 'Volume'] as const
 
 function loadLS<T>(key: string, fallback: T): T {
   try {
