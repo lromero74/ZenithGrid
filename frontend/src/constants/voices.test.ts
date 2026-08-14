@@ -10,10 +10,14 @@ import { describe, test, expect } from 'vitest'
 import {
   TTS_VOICES,
   TTS_VOICES_BY_ID,
+  TTS_VOICE_ENGINES,
   VOICE_CYCLE_IDS,
   CHILD_VOICE_IDS,
+  ENGLISH_ARTICLE_VOICES,
   ADULT_CONTENT_KEYWORDS,
   containsAdultContent,
+  isEnglishCapableEngine,
+  isEnglishCapableVoiceId,
 } from './voices'
 
 describe('TTS_VOICES data integrity', () => {
@@ -80,18 +84,43 @@ describe('TTS_VOICES_BY_ID lookup', () => {
   })
 })
 
-describe('VOICE_CYCLE_IDS', () => {
-  test('only includes voices from allowed news-reader locales', () => {
-    const allowedLocales = new Set([
-      'US', 'UK', 'AU', 'CA', 'IE', 'IN', 'NZ', 'ZA',
-      'SG', 'HK', 'KE', 'NG', 'PH', 'TZ',
-      'MX', 'ES', 'FR', 'DE', 'IT', 'BR', 'JP', 'KR', 'SA', 'CN',
-    ])
+describe('English-capable engine metric', () => {
+  test('every catalog voice has an engine name', () => {
+    for (const voice of TTS_VOICES) {
+      expect(TTS_VOICE_ENGINES[voice.id]).toBeTruthy()
+    }
+  })
 
+  test('en-* and MultilingualNeural engines are English-capable', () => {
+    expect(isEnglishCapableEngine('en-US-AriaNeural')).toBe(true)
+    expect(isEnglishCapableEngine('en-IN-NeerjaNeural')).toBe(true)
+    expect(isEnglishCapableEngine('en-HK-YanNeural')).toBe(true)
+    expect(isEnglishCapableEngine('fr-FR-VivienneMultilingualNeural')).toBe(true)
+    expect(isEnglishCapableEngine('ko-KR-HyunsuMultilingualNeural')).toBe(true)
+  })
+
+  test('language-specific Neural engines are not English-capable', () => {
+    expect(isEnglishCapableEngine('ja-JP-NanamiNeural')).toBe(false)
+    expect(isEnglishCapableEngine('zh-CN-XiaoxiaoNeural')).toBe(false)
+    expect(isEnglishCapableEngine('ko-KR-SunHiNeural')).toBe(false)
+    expect(isEnglishCapableEngine('es-MX-DaliaNeural')).toBe(false)
+    expect(isEnglishCapableEngine('ar-SA-ZariyahNeural')).toBe(false)
+    expect(isEnglishCapableEngine('hi-IN-SwaraNeural')).toBe(false)
+  })
+
+  test('voice IDs follow the engine metric', () => {
+    expect(isEnglishCapableVoiceId('neerja')).toBe(true)
+    expect(isEnglishCapableVoiceId('nanami')).toBe(false)
+    expect(isEnglishCapableVoiceId('xiaoxiao')).toBe(false)
+    expect(isEnglishCapableVoiceId('hyunsu')).toBe(true)
+  })
+})
+
+describe('VOICE_CYCLE_IDS', () => {
+  test('only cycles English-capable adult voices', () => {
     for (const id of VOICE_CYCLE_IDS) {
-      const voice = TTS_VOICES_BY_ID[id]
-      expect(voice).toBeDefined()
-      expect(allowedLocales.has(voice.locale)).toBe(true)
+      expect(isEnglishCapableVoiceId(id)).toBe(true)
+      expect(CHILD_VOICE_IDS.has(id)).toBe(false)
     }
   })
 
@@ -100,15 +129,24 @@ describe('VOICE_CYCLE_IDS', () => {
     expect(VOICE_CYCLE_IDS).not.toContain('maisie')
   })
 
-  test('has more than 60 voices in the cycle', () => {
-    expect(VOICE_CYCLE_IDS.length).toBeGreaterThan(60)
-  })
-
-  test('includes accented global voices in automatic article cycling', () => {
+  test('keeps English-locale and multilingual voices', () => {
+    expect(VOICE_CYCLE_IDS).toContain('aria')
+    expect(VOICE_CYCLE_IDS).toContain('neerja')
+    expect(VOICE_CYCLE_IDS).toContain('luna')
     expect(VOICE_CYCLE_IDS).toContain('vivienne')
     expect(VOICE_CYCLE_IDS).toContain('seraphina')
-    expect(VOICE_CYCLE_IDS).toContain('nanami')
-    expect(VOICE_CYCLE_IDS).toContain('yunyang')
+    expect(VOICE_CYCLE_IDS).toContain('hyunsu')
+  })
+
+  test('excludes native-language Neural voices that mangle English', () => {
+    for (const id of [
+      'nanami', 'keita', 'sunhi', 'xiaoxiao', 'yunyang',
+      'zariyah', 'hamed', 'dalia', 'jorge', 'elvira',
+      'isabella', 'francisca', 'swara', 'madhur',
+    ]) {
+      expect(VOICE_CYCLE_IDS).not.toContain(id)
+      expect(ENGLISH_ARTICLE_VOICES.some(v => v.id === id)).toBe(false)
+    }
   })
 
   test('all cycle IDs exist in the main voices list', () => {
