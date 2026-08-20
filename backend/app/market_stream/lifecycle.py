@@ -33,7 +33,10 @@ from app.market_stream.shadow_evaluator import ShadowStrategyEvaluator
 from app.market_stream.shadow_state import ShadowStateStore
 from app.market_stream.shadow_work_journal import ShadowWorkJournal
 from app.market_stream.stream_base_order_handler import StreamBaseOrderHandler
-from app.market_stream.supervisor import CoinbaseStreamSupervisor
+from app.market_stream.supervisor import (
+    CANONICAL_RAW_CLOSE_SETTLE_SECONDS,
+    CoinbaseStreamSupervisor,
+)
 
 
 REST_COMPARISON_DRAIN_TIMEOUT_SECONDS = 5.0
@@ -91,6 +94,7 @@ async def start_market_stream(app: Any, settings: Any, redis: Any, *, rest_monit
     )
     acceptance_tracker = StreamAcceptanceTracker(
         allowed_lateness_seconds=config.allowed_lateness_seconds,
+        close_settle_delay_seconds=CANONICAL_RAW_CLOSE_SETTLE_SECONDS,
         canonical_requests_per_minute=canonical_owner_capacity,
     )
     repair = BoundedCandleBackfill(

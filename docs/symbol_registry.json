@@ -1575,6 +1575,7 @@
         "__init__",
         "_audit_closed_buckets",
         "_complete_restart_recovery",
+        "_on_time_deadline_seconds",
         "_reset_window",
         "_restore_active_breaches",
         "_restore_counters",
