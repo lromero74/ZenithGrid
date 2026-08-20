@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [v3.41.1] - 2026-08-20
+
+### Fixed
+
+- **News listen recovers from a brief Microsoft speech outage.** If Edge TTS returns no audio or the service is busy, generation retries once and the player shows a recoverable error instead of sitting on a spinner. Temporary failures no longer mark articles as Broken, so you do not need a hard refresh after the service comes back. Empty articles are skipped instead of sending invalid speech requests.
+
 ## [v3.41.0] - 2026-08-13
 
 ### Added

@@ -6,6 +6,11 @@
 
 import { useState, useRef, useCallback, useEffect } from 'react'
 import { authFetch } from '../services/api'
+import {
+  isRetryableTtsStatus,
+  isTransientTtsError,
+  ttsErrorMessageForStatus,
+} from '../utils/ttsRetry'
 
 export interface WordTiming {
   text: string
@@ -391,13 +396,19 @@ export function useTTSSync(options: UseTTSSyncOptions = {}): UseTTSSyncReturn {
       return
     }
 
+    if (!text.trim()) {
+      setError('This article has no readable text.')
+      setIsLoading(false)
+      return
+    }
+
     // Need to fetch new audio - with retry logic
     setIsLoading(true)
 
-    const MAX_RETRIES = 2
-    const BACKOFF_BASE_MS = 1000  // 1s, 2s, 4s backoff
+    const MAX_ATTEMPTS = 2
+    const BACKOFF_BASE_MS = 1000  // 1s, 2s backoff for 503/500
 
-    for (let attempt = 0; attempt < MAX_RETRIES; attempt++) {
+    for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
       // Check if a newer request has started - if so, exit silently
       if (thisRequestId !== requestIdRef.current) {
         return  // Don't update any state - newer request owns it now
@@ -425,7 +436,20 @@ export function useTTSSync(options: UseTTSSyncOptions = {}): UseTTSSyncReturn {
         if (thisRequestId !== requestIdRef.current) return
 
         if (!response.ok) {
-          throw new Error(`TTS request failed: ${response.status}`)
+          const message = ttsErrorMessageForStatus(response.status)
+          const canRetry = isRetryableTtsStatus(response.status) && attempt < MAX_ATTEMPTS - 1
+          if (!canRetry) {
+            throw new Error(message)
+          }
+          const retryAfter = Number(response.headers.get('Retry-After'))
+          const backoffMs = Number.isFinite(retryAfter) && retryAfter > 0
+            ? retryAfter * 1000
+            : BACKOFF_BASE_MS * Math.pow(2, attempt) + Math.random() * 500
+          console.log(
+            `TTS attempt ${attempt + 1} failed (${response.status}), retrying in ${Math.round(backoffMs)}ms...`,
+          )
+          await new Promise(resolve => setTimeout(resolve, backoffMs))
+          continue
         }
 
         const data: TTSSyncResponse = await response.json()
@@ -533,20 +557,23 @@ export function useTTSSync(options: UseTTSSyncOptions = {}): UseTTSSyncReturn {
         }
 
         const isAbort = (err as Error).name === 'AbortError'
+        const message = (err as Error).message || 'Failed to generate speech'
+        const canRetry = !isAbort && isTransientTtsError(message) && attempt < MAX_ATTEMPTS - 1
 
-        // If this was the last attempt, show error
-        if (attempt === MAX_RETRIES - 1) {
+        if (!canRetry) {
           console.error('TTS sync error after retries:', err)
-          setError(isAbort ? 'TTS request timed out' : ((err as Error).message || 'Failed to generate speech'))
+          setError(isAbort ? 'TTS request timed out' : message)
           setIsLoading(false)
           return
         }
 
-        // Otherwise, wait with exponential backoff before retrying
         const backoffMs = BACKOFF_BASE_MS * Math.pow(2, attempt) + Math.random() * 500
         console.log(`TTS attempt ${attempt + 1} failed, retrying in ${Math.round(backoffMs)}ms...`)
         await new Promise(resolve => setTimeout(resolve, backoffMs))
       }
+    }
+    if (thisRequestId === requestIdRef.current) {
+      setIsLoading(false)
     }
   }, [currentVoice, playbackRate, stopAnimationLoop])
 

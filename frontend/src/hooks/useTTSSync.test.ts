@@ -9,10 +9,13 @@
 import { describe, test, expect, beforeEach, vi, afterEach } from 'vitest'
 import { renderHook, act } from '@testing-library/react'
 import { useTTSSync } from './useTTSSync'
+import { authFetch } from '../services/api'
 
 vi.mock('../services/api', () => ({
   authFetch: vi.fn(),
 }))
+
+const mockedAuthFetch = vi.mocked(authFetch)
 
 interface MockAudio {
   volume: number
@@ -469,5 +472,40 @@ describe('useTTSSync seekToWord', () => {
 
     // Should not throw
     act(() => { result.current.seekToWord(3) })
+  })
+})
+
+describe('useTTSSync loadAndPlay errors', () => {
+  test('empty text does not hit the API and clears loading', async () => {
+    const { result } = renderHook(() => useTTSSync())
+
+    await act(async () => {
+      await result.current.loadAndPlay('   ')
+    })
+
+    expect(mockedAuthFetch).not.toHaveBeenCalled()
+    expect(result.current.isLoading).toBe(false)
+    expect(result.current.error).toMatch(/readable text/i)
+  })
+
+  test('422 is not retried', async () => {
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    mockedAuthFetch.mockResolvedValue({
+      ok: false,
+      status: 422,
+      headers: { get: () => null },
+      json: async () => ({ detail: 'unprocessable' }),
+    } as unknown as Response)
+
+    const { result } = renderHook(() => useTTSSync())
+
+    await act(async () => {
+      await result.current.loadAndPlay('Hello world', 'aria', 1)
+    })
+
+    expect(mockedAuthFetch).toHaveBeenCalledTimes(1)
+    expect(result.current.isLoading).toBe(false)
+    expect(result.current.error).toMatch(/readable text/i)
+    errSpy.mockRestore()
   })
 })
