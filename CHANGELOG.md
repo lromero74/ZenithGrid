@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [v3.41.2] - 2026-08-20
+
+### Fixed
+
+- **Stream close timing now matches the configured settle window.** Late Coinbase trades may arrive for 5 seconds after a minute closes; those closes no longer fail the 2-second live SLA. Reconnect repairs also no longer burn the 5-minute repair clock while a source is still reconnecting. This starts a fresh Phase 3 evidence cohort.
+
 ## [v3.41.1] - 2026-08-20
 
 ### Fixed

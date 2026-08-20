@@ -428,6 +428,77 @@ def test_first_warming_observation_preserves_requirement_change_reset_attributio
     assert snapshot["gates"]["history_ready_100"] is False
 
 
+def test_configured_settle_close_within_deadline_counts_on_time():
+    """Happy path: a close published at the raw-settle deadline is on time."""
+    tracker = StreamAcceptanceTracker(
+        allowed_lateness_seconds=1.5,
+        close_sla_seconds=2,
+        close_settle_delay_seconds=3.5,
+    )
+    tracker.configure_series({("BTC-USD", "ONE_MINUTE"): 1}, started_at=BASE_TIME)
+    tracker.record_trades((_trade("BTC-USD", BASE_START),))
+    tracker.record_candles(
+        (_candle("BTC-USD", BASE_START),),
+        published_at=BASE_TIME + timedelta(seconds=65),
+    )
+    tracker.observe(degraded_series=set(), now=BASE_TIME + timedelta(seconds=66))
+    snapshot = tracker.snapshot(now=BASE_TIME + timedelta(seconds=66))
+
+    assert snapshot["emitted_closes"] == 1
+    assert snapshot["on_time_closes"] == 1
+    assert snapshot["gates"]["on_time_99_9"] is True
+
+
+def test_configured_settle_close_well_after_deadline_is_late():
+    """Failure: a close published a second after the settle deadline is late."""
+    tracker = StreamAcceptanceTracker(
+        allowed_lateness_seconds=1.5,
+        close_sla_seconds=2,
+        close_settle_delay_seconds=3.5,
+    )
+    tracker.configure_series({("BTC-USD", "ONE_MINUTE"): 1}, started_at=BASE_TIME)
+    tracker.record_trades((_trade("BTC-USD", BASE_START),))
+    tracker.record_candles(
+        (_candle("BTC-USD", BASE_START),),
+        published_at=BASE_TIME + timedelta(seconds=66),
+    )
+    tracker.observe(degraded_series=set(), now=BASE_TIME + timedelta(seconds=67))
+    snapshot = tracker.snapshot(now=BASE_TIME + timedelta(seconds=67))
+
+    assert snapshot["emitted_closes"] == 1
+    assert snapshot["on_time_closes"] == 0
+    assert snapshot["on_time_pct"] == 0.0
+
+
+def test_reconnect_quarantine_does_not_consume_repair_sla():
+    """Edge: gaps while a source is reconnecting are not repair-SLA breaches."""
+    tracker = StreamAcceptanceTracker(repair_sla_seconds=300, continuity_gap_seconds=600)
+    key = ("BTC-USD", "ONE_MINUTE")
+    tracker.configure_series({key: 1}, started_at=BASE_TIME)
+    tracker.begin_reconnect_recovery(("BTC-USD",), observed_at=BASE_TIME + timedelta(seconds=30))
+    tracker.observe(degraded_series={key}, now=BASE_TIME + timedelta(seconds=62))
+    snapshot = tracker.snapshot(now=BASE_TIME + timedelta(seconds=400))
+
+    assert snapshot["repair_sla_breach_count"] == 0
+    assert snapshot["gates"]["no_gap_over_repair_sla"] is True
+
+
+def test_reconnect_completion_restarts_live_repair_sla_clock():
+    """Happy path: remaining gaps after reconnect get a fresh SLA clock."""
+    tracker = StreamAcceptanceTracker(repair_sla_seconds=300, continuity_gap_seconds=600)
+    key = ("BTC-USD", "ONE_MINUTE")
+    tracker.configure_series({key: 1}, started_at=BASE_TIME)
+    tracker.begin_reconnect_recovery(("BTC-USD",), observed_at=BASE_TIME + timedelta(seconds=30))
+    tracker.observe(degraded_series={key}, now=BASE_TIME + timedelta(seconds=62))
+    tracker.record_reconnect_recovery(("BTC-USD",), observed_at=BASE_TIME + timedelta(seconds=400))
+    tracker.observe(degraded_series={key}, now=BASE_TIME + timedelta(seconds=401))
+    snapshot = tracker.snapshot(now=BASE_TIME + timedelta(seconds=650))
+
+    assert snapshot["repair_sla_breach_count"] == 0
+    assert snapshot["oldest_degraded_age_seconds"] == 250.0
+    assert snapshot["gates"]["no_gap_over_repair_sla"] is True
+
+
 def test_partial_startup_bucket_is_excluded_and_late_close_fails_latency_gate():
     tracker = StreamAcceptanceTracker(allowed_lateness_seconds=2)
     tracker.configure_series(
