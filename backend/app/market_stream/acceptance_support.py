@@ -8,8 +8,14 @@ from app.market_stream.acceptance_targets import ONE_MINUTE_SECONDS
 
 
 ACCEPTANCE_REDIS_KEY = "zenith:market-stream:acceptance"
-ACCEPTANCE_SCHEMA_VERSION = 18
+ACCEPTANCE_SCHEMA_VERSION = 19
 ACCEPTANCE_TTL_SECONDS = 15 * 24 * 60 * 60
+STARTUP_ACCEPTANCE_RESET_REASONS = frozenset({
+    "snapshot_missing",
+    "snapshot_incompatible",
+    "snapshot_stale",
+    "snapshot_restore_failed",
+})
 
 
 def next_full_bucket(started_at: datetime) -> int:
