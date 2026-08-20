@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [v3.41.3] - 2026-08-20
+
+### Fixed
+
+- **A schema-bump restart now arms the stream restart challenge.** Startup gaps after an incompatible snapshot no longer burn the 5-minute repair SLA, and the new cohort can actually prove restart recovery. This starts a fresh Phase 3 evidence cohort.
+
 ## [v3.41.2] - 2026-08-20
 
 ### Fixed

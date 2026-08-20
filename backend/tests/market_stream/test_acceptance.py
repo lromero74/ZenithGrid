@@ -1580,7 +1580,7 @@ async def test_same_cohort_recovery_proofs_survive_warming_and_membership_change
     ) is False
     stale_snapshot = stale.snapshot(now=BASE_TIME + timedelta(seconds=244))
     assert stale_snapshot["restart_recovery_count"] == 0
-    assert stale_snapshot["restart_recovery_pending"] is False
+    assert stale_snapshot["restart_recovery_pending"] is True
 
     # Cohort drift across restart retains the surviving series' proofs; the
     # added series seeds fresh instead of disqualifying the whole snapshot.
@@ -1687,7 +1687,7 @@ async def test_snapshot_restore_rejects_malformed_pending_bucket_state():
 
 
 @pytest.mark.asyncio
-async def test_pre_snapshot_filter_schema_starts_clean_without_granting_restart_recovery():
+async def test_pre_snapshot_filter_schema_starts_clean_and_arms_restart_challenge():
     key = ("BTC-USD", "ONE_MINUTE")
     original = StreamAcceptanceTracker(continuity_gap_seconds=60)
     original.configure_series({key: 1}, started_at=BASE_TIME)
@@ -1721,7 +1721,31 @@ async def test_pre_snapshot_filter_schema_starts_clean_without_granting_restart_
     assert snapshot["missing_closes"] == 0
     assert snapshot["canonical_finalized_closes"] == 0
     assert snapshot["restart_recovery_count"] == 0
-    assert snapshot["restart_recovery_pending"] is False
+    assert snapshot["restart_recovery_pending"] is True
+
+
+@pytest.mark.asyncio
+async def test_incompatible_snapshot_startup_gaps_do_not_consume_repair_sla():
+    """Startup gaps after a schema-bump restart are diagnostic until they clear."""
+    key = ("BTC-USD", "ONE_MINUTE")
+    original = StreamAcceptanceTracker()
+    original.configure_series({key: 1}, started_at=BASE_TIME)
+    original.observe(degraded_series=set(), now=BASE_TIME + timedelta(seconds=1))
+    payload = original.snapshot(now=BASE_TIME + timedelta(seconds=1))
+    payload["version"] = ACCEPTANCE_SCHEMA_VERSION - 1
+    redis = AsyncMock()
+    redis.get.return_value = json.dumps(payload)
+    restored = StreamAcceptanceTracker(repair_sla_seconds=300, continuity_gap_seconds=600)
+
+    assert await restored.restore_snapshot(redis, {key: 1}, now=BASE_TIME + timedelta(seconds=5)) is False
+    restored.set_initial_evidence_gap_baseline({key})
+    restored.observe(degraded_series={key}, now=BASE_TIME + timedelta(seconds=62))
+    snapshot = restored.snapshot(now=BASE_TIME + timedelta(seconds=400))
+
+    assert snapshot["window_reset_reason"] == "snapshot_incompatible"
+    assert snapshot["restart_recovery_pending"] is True
+    assert snapshot["repair_sla_breach_count"] == 0
+    assert snapshot["gates"]["no_gap_over_repair_sla"] is True
 
 
 @pytest.mark.asyncio
@@ -1797,7 +1821,7 @@ async def test_snapshot_older_than_restart_restore_bound_starts_clean():
     assert continued is False
     snapshot = restored.snapshot(now=restart_time)
     assert snapshot["window_started_at"] == restart_time.isoformat()
-    assert snapshot["restart_recovery_pending"] is False
+    assert snapshot["restart_recovery_pending"] is True
 
 
 @pytest.mark.asyncio
