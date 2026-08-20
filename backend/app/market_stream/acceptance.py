@@ -472,6 +472,7 @@ class StreamAcceptanceTracker(StreamAcceptanceStartupBaselineMixin, StreamAccept
         self._restart_recovery_pending = False
         self._restart_recovery_gap_series.clear()
         self._restart_gap_capture_pending = False
+        self._capture_initial_evidence_restart_gaps = False
         self._accrual_resumed_at = checked_at
         first_clean_bucket = _next_full_bucket(checked_at)
         self._next_bucket = {
