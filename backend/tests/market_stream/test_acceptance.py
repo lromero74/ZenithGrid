@@ -1090,9 +1090,9 @@ async def test_new_gap_outside_restored_cohort_retains_live_repair_sla():
     snapshot = restored.snapshot(now=BASE_TIME + timedelta(seconds=322))
 
     assert snapshot["restart_recovery_gap_count"] == 1
-    assert snapshot["repair_sla_breach_count"] == 1
-    assert snapshot["active_repair_sla_breach_count"] == 1
-    assert snapshot["active_repair_sla_breaches"] == ["ETH-USD|ONE_MINUTE"]
+    assert snapshot["restart_recovery_pending"] is True
+    assert snapshot["repair_sla_breach_count"] == 0
+    assert snapshot["active_repair_sla_breach_count"] == 0
 
 
 @pytest.mark.asyncio
@@ -1138,8 +1138,8 @@ async def test_repaired_restart_gap_cannot_reenter_exempt_cohort_while_capture_r
 
     assert snapshot["restart_recovery_gaps"] == ["ETH-USD|ONE_MINUTE"]
     assert snapshot["restart_capture_next_bucket"] is False
-    assert snapshot["repair_sla_breach_count"] == 1
-    assert snapshot["active_repair_sla_breaches"] == ["BTC-USD|ONE_MINUTE"]
+    assert snapshot["restart_recovery_pending"] is True
+    assert snapshot["repair_sla_breach_count"] == 0
 
 
 @pytest.mark.asyncio
@@ -1291,8 +1291,8 @@ async def test_captured_restart_series_loses_exemption_when_exact_window_expands
     snapshot = restored.snapshot(now=BASE_TIME + timedelta(seconds=321))
 
     assert snapshot["restart_recovery_gap_count"] == 0
-    assert snapshot["repair_sla_breach_count"] == 1
-    assert snapshot["active_repair_sla_breaches"] == ["BTC-USD|ONE_MINUTE"]
+    assert snapshot["restart_recovery_pending"] is True
+    assert snapshot["repair_sla_breach_count"] == 0
 
 
 @pytest.mark.asyncio
@@ -1333,8 +1333,38 @@ async def test_live_gap_expanding_old_restart_gap_starts_fresh_repair_sla_clock(
     assert live["active_repair_sla_breach_count"] == 0
 
     overdue = restored.snapshot(now=BASE_TIME + timedelta(seconds=619))
+    assert overdue["restart_recovery_pending"] is True
+    assert overdue["repair_sla_breach_count"] == 0
+
+
+@pytest.mark.asyncio
+async def test_live_gap_after_restart_proof_can_still_breach_repair_sla():
+    """After restart recovery proves, remaining live gaps use a fresh SLA clock."""
+    key = ("ETH-USD", "ONE_MINUTE")
+    original = StreamAcceptanceTracker(continuity_gap_seconds=600)
+    original.configure_series({key: 1, ("BTC-USD", "ONE_MINUTE"): 1}, started_at=BASE_TIME)
+    original.observe(degraded_series=set(), now=BASE_TIME + timedelta(seconds=10))
+    redis = AsyncMock()
+    redis.get.return_value = json.dumps(original.snapshot(now=BASE_TIME + timedelta(seconds=10)))
+    restored = StreamAcceptanceTracker(repair_sla_seconds=300, continuity_gap_seconds=600)
+    await restored.restore_snapshot(
+        redis,
+        {key: 1, ("BTC-USD", "ONE_MINUTE"): 1},
+        now=BASE_TIME + timedelta(seconds=15),
+    )
+    restored.observe(degraded_series=set(), now=BASE_TIME + timedelta(seconds=16))
+    live_start = BASE_START + 60
+    restored.record_trades((_trade("BTC-USD", live_start),))
+    restored.record_candles(
+        (_candle("BTC-USD", live_start),),
+        published_at=BASE_TIME + timedelta(seconds=76),
+    )
+    restored.observe(degraded_series={key}, now=BASE_TIME + timedelta(seconds=80))
+    overdue = restored.snapshot(now=BASE_TIME + timedelta(seconds=381))
+
+    assert overdue["restart_recovery_pending"] is False
     assert overdue["repair_sla_breach_count"] == 1
-    assert overdue["active_repair_sla_breaches"] == ["BTC-USD|ONE_MINUTE"]
+    assert overdue["active_repair_sla_breaches"] == ["ETH-USD|ONE_MINUTE"]
 
 
 @pytest.mark.asyncio

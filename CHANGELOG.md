@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [v3.41.5] - 2026-08-20
+
+### Fixed
+
+- **Startup gaps no longer fail the 5-minute repair SLA while restart recovery is still proving.** Thin pairs that lag behind the restart challenge wait for a fresh clock after restart credit, instead of latching Broken and killing the evidence window. This starts a fresh Phase 3 evidence cohort.
+
 ## [v3.41.4] - 2026-08-20
 
 ### Fixed
