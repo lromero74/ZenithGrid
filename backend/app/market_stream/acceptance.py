@@ -474,6 +474,9 @@ class StreamAcceptanceTracker(StreamAcceptanceStartupBaselineMixin, StreamAccept
         self._restart_gap_capture_pending = False
         self._capture_initial_evidence_restart_gaps = False
         self._accrual_resumed_at = checked_at
+        for key in list(self._gap_started_at):
+            self._gap_started_at[key] = checked_at
+            self._active_repair_sla_breaches.discard(key)
         first_clean_bucket = _next_full_bucket(checked_at)
         self._next_bucket = {
             product_id: max(next_bucket, first_clean_bucket)
@@ -832,6 +835,8 @@ class StreamAcceptanceTracker(StreamAcceptanceStartupBaselineMixin, StreamAccept
             if key in self._restart_recovery_gap_series:
                 continue
             if key[0] in self._reconnect_quarantined_products:
+                continue
+            if self._restart_recovery_pending:
                 continue
             age = (checked_at - started_at).total_seconds()
             if age > self.repair_sla_seconds and key not in self._active_repair_sla_breaches:
