@@ -824,7 +824,7 @@
         "ArticleReaderProvider",
         "useArticleReader"
       ],
-      "purpose": "Persistent article reader with TTS playback. v3.40.7: Space toggles TTS pause/resume/play when the mini player is up, ignoring inputs via mediaHotkeys."
+      "purpose": "Persistent article reader with TTS playback. v3.40.7: Space toggles TTS pause/resume/play when the mini player is up, ignoring inputs via mediaHotkeys. v3.41.1: skips empty readable text; transient TTS errors (isTransientTtsError) skip the playlist without persisting Broken/has_issue; prefetch skips empty text."
     },
     {
       "file": "contexts/ConfirmContext.tsx",
@@ -893,7 +893,7 @@
       },
       {
         "file": "hooks/useTTSSync.ts",
-        "purpose": "Text-to-speech with word timing, voice cycling, rate control. Moved from pages/news/hooks/ to shared hooks/ so non-news pages (e.g. the article reader context) can reuse it."
+        "purpose": "Text-to-speech with word timing, voice cycling, rate control. Moved from pages/news/hooks/ to shared hooks/ so non-news pages (e.g. the article reader context) can reuse it. v3.41.1: empty-text guard; no retry on 4xx; retries 429/500/503 via ttsRetry helpers (honors Retry-After); recoverable error copy."
       },
       {
         "file": "hooks/useAccountValueSummary.ts",
@@ -1257,6 +1257,10 @@
     {
       "file": "utils/mediaHotkeys.ts",
       "purpose": "Shared media keyboard helpers. isEditableHotkeyTarget(target) is true when Space would type into input/textarea/select/contenteditable; isMediaSpaceKey(event) matches key ' ' or code 'Space'. Used by ArticleReaderContext and MiniPlayer so Space toggles playback without stealing focus from form fields. Added in v3.40.7."
+    },
+    {
+      "file": "utils/ttsRetry.ts",
+      "purpose": "TTS retry/error classification used by useTTSSync and ArticleReaderContext. Exports isRetryableTtsStatus (429/500/503), ttsErrorMessageForStatus, and isTransientTtsError. Callers retry Microsoft/busy blips and must not persist Broken on a service blip. Added in v3.41.1."
     }
   ]
 }

@@ -93,6 +93,82 @@ class TestGenerateTTS:
                 disconnect_check=_check_disconnect,
             )
 
+    @pytest.mark.asyncio
+    @patch("app.news_routers.news_tts_router.asyncio.sleep", new_callable=AsyncMock)
+    @patch("app.news_routers.news_tts_router.edge_tts")
+    async def test_generate_tts_retries_no_audio_then_succeeds(
+        self, mock_edge, mock_sleep,
+    ):
+        """Happy path: a one-shot Microsoft empty stream is retried and recovers."""
+        from edge_tts.exceptions import NoAudioReceived
+        from app.news_routers.news_tts_router import _generate_tts
+
+        mock_communicate = MagicMock()
+        calls = {"n": 0}
+
+        async def fake_stream():
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise NoAudioReceived(
+                    "No audio was received. Please verify that your parameters are correct."
+                )
+                yield  # pragma: no cover — makes this an async generator
+            yield {"type": "audio", "data": b"recovered"}
+
+        mock_communicate.stream = fake_stream
+        mock_edge.Communicate.return_value = mock_communicate
+
+        audio, words = await _generate_tts(
+            "Hello world", "en-US-AriaNeural", "+0%",
+        )
+        assert audio == b"recovered"
+        assert words == []
+        assert calls["n"] == 2
+        mock_sleep.assert_awaited()
+
+    @pytest.mark.asyncio
+    @patch("app.news_routers.news_tts_router.asyncio.sleep", new_callable=AsyncMock)
+    @patch("app.news_routers.news_tts_router.edge_tts")
+    async def test_generate_tts_empty_stream_retries_then_raises(
+        self, mock_edge, mock_sleep,
+    ):
+        """Failure: two empty streams become a retryable TransientTTSError."""
+        from app.news_routers.news_tts_router import (
+            TransientTTSError, _generate_tts,
+        )
+
+        mock_communicate = MagicMock()
+
+        async def fake_stream():
+            if False:
+                yield {"type": "audio", "data": b"x"}
+
+        mock_communicate.stream = fake_stream
+        mock_edge.Communicate.return_value = mock_communicate
+
+        with pytest.raises(TransientTTSError):
+            await _generate_tts("Hello world", "en-US-AriaNeural", "+0%")
+        mock_sleep.assert_awaited()
+
+    @pytest.mark.asyncio
+    @patch("app.news_routers.news_tts_router.edge_tts")
+    async def test_generate_tts_non_retryable_error_raises_immediately(self, mock_edge):
+        """Failure: unknown errors are not retried."""
+        from app.news_routers.news_tts_router import _generate_tts
+
+        mock_communicate = MagicMock()
+
+        async def fake_stream():
+            raise ValueError("bad SSML")
+            yield  # pragma: no cover
+
+        mock_communicate.stream = fake_stream
+        mock_edge.Communicate.return_value = mock_communicate
+
+        with pytest.raises(ValueError, match="bad SSML"):
+            await _generate_tts("Hello world", "en-US-AriaNeural", "+0%")
+        assert mock_edge.Communicate.call_count == 1
+
 
 # =============================================================================
 # TTS Voices
@@ -223,6 +299,26 @@ class TestTextToSpeechWithSync:
         )
         assert "audio" in result
         assert result["voice"] == "aria"
+
+    @pytest.mark.asyncio
+    @patch("app.news_routers.news_tts_router._get_or_create_tts", new_callable=AsyncMock)
+    async def test_tts_sync_transient_error_returns_503(self, mock_tts, test_user):
+        """Failure: Microsoft empty-audio / busy is retryable (503), not a 500."""
+        from app.news_routers.news_tts_router import (
+            TransientTTSError, TTSSyncRequest, text_to_speech_with_sync,
+        )
+
+        mock_tts.side_effect = TransientTTSError("No audio was received")
+        body = TTSSyncRequest(text="Hello", voice="aria", article_id=42)
+        mock_request = MagicMock()
+        mock_request.is_disconnected = AsyncMock(return_value=False)
+
+        with pytest.raises(HTTPException) as exc_info:
+            await text_to_speech_with_sync(
+                body=body, request=mock_request, current_user=test_user,
+            )
+        assert exc_info.value.status_code == 503
+        assert exc_info.value.headers["Retry-After"] == "5"
 
 
 # =============================================================================
