@@ -1747,6 +1747,18 @@ async def test_incompatible_snapshot_startup_gaps_do_not_consume_repair_sla():
     assert snapshot["repair_sla_breach_count"] == 0
     assert snapshot["gates"]["no_gap_over_repair_sla"] is True
 
+    restored.observe(degraded_series=set(), now=BASE_TIME + timedelta(seconds=401))
+    live_start = BASE_START + 480
+    restored.record_trades((_trade("BTC-USD", live_start),))
+    restored.record_candles(
+        (_candle("BTC-USD", live_start),),
+        published_at=BASE_TIME + timedelta(seconds=541),
+    )
+    recovered = restored.snapshot(now=BASE_TIME + timedelta(seconds=541))
+    assert recovered["restart_recovery_pending"] is False
+    assert recovered["restart_recovery_count"] == 1
+    assert recovered["evidence_accruing"] is True
+
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("invalid_count", [True, -1, 1.5])
