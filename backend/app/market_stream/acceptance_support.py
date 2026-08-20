@@ -8,7 +8,7 @@ from app.market_stream.acceptance_targets import ONE_MINUTE_SECONDS
 
 
 ACCEPTANCE_REDIS_KEY = "zenith:market-stream:acceptance"
-ACCEPTANCE_SCHEMA_VERSION = 20
+ACCEPTANCE_SCHEMA_VERSION = 21
 ACCEPTANCE_TTL_SECONDS = 15 * 24 * 60 * 60
 STARTUP_ACCEPTANCE_RESET_REASONS = frozenset({
     "snapshot_missing",
