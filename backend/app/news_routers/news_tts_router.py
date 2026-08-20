@@ -20,6 +20,7 @@ import time
 from typing import Dict, List, Optional, Tuple
 
 import edge_tts
+from edge_tts.exceptions import NoAudioReceived, UnexpectedResponse, WebSocketError
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
@@ -289,16 +290,45 @@ class VoiceSubscriptionUpdate(BaseModel):
 # Helper Functions
 # =============================================================================
 
-async def _generate_tts(
+_TTS_GENERATE_RETRIES = 1
+_TTS_RETRY_DELAY_SEC = 0.6
+_TTS_FIRST_AUDIO_TIMEOUT_SEC = 20.0
+_TTS_CHUNK_TIMEOUT_SEC = 45.0
+
+
+class TransientTTSError(Exception):
+    """Microsoft edge-tts failed in a way that is worth retrying."""
+
+
+def _is_retryable_edge_tts_error(exc: BaseException) -> bool:
+    """True for empty-audio / websocket / connection blips from edge-tts."""
+    if isinstance(exc, TransientTTSError):
+        return True
+    if isinstance(exc, (NoAudioReceived, WebSocketError, UnexpectedResponse)):
+        return True
+    msg = str(exc).lower()
+    return (
+        "no audio was received" in msg
+        or "websocket" in msg
+        or "connection" in msg
+        or "timed out" in msg
+        or "timeout" in msg
+    )
+
+
+def _tts_busy_http_exception() -> HTTPException:
+    return HTTPException(
+        status_code=503,
+        detail="TTS service busy, try again shortly",
+        headers={"Retry-After": "5"},
+    )
+
+
+async def _stream_one_tts(
     text: str, voice_name: str, rate: str,
     disconnect_check=None,
 ) -> tuple:
-    """Generate TTS audio and word boundaries. Returns (audio_bytes, words).
-
-    If disconnect_check is provided (an async callable returning bool),
-    it is called every 20 audio chunks. On disconnect, raises
-    asyncio.CancelledError to release semaphores early.
-    """
+    """One edge-tts stream. Returns (audio_bytes, words); audio may be empty."""
     communicate = edge_tts.Communicate(
         text, voice_name, rate=rate, boundary="WordBoundary"
     )
@@ -306,18 +336,29 @@ async def _generate_tts(
     audio_chunks = []
     word_boundaries = []
     chunk_count = 0
+    stream = communicate.stream().__aiter__()
 
-    async for chunk in communicate.stream():
+    while True:
+        wait = (
+            _TTS_FIRST_AUDIO_TIMEOUT_SEC if not audio_chunks
+            else _TTS_CHUNK_TIMEOUT_SEC
+        )
+        try:
+            chunk = await asyncio.wait_for(stream.__anext__(), timeout=wait)
+        except StopAsyncIteration:
+            break
+        except asyncio.TimeoutError:
+            if audio_chunks:
+                raise TransientTTSError("edge-tts stalled mid-stream")
+            raise TransientTTSError("edge-tts stalled waiting for audio")
+
         if chunk["type"] == "audio":
             audio_chunks.append(chunk["data"])
             chunk_count += 1
-            # Check for client disconnect every 20 audio chunks
             if disconnect_check and chunk_count % 20 == 0:
                 if await disconnect_check():
                     logger.info("Client disconnected during TTS generation")
-                    raise asyncio.CancelledError(
-                        "Client disconnected"
-                    )
+                    raise asyncio.CancelledError("Client disconnected")
         elif chunk["type"] == "WordBoundary":
             offset_sec = chunk["offset"] / 10_000_000
             duration_sec = chunk["duration"] / 10_000_000
@@ -328,6 +369,44 @@ async def _generate_tts(
             })
 
     return b"".join(audio_chunks), word_boundaries
+
+
+async def _generate_tts(
+    text: str, voice_name: str, rate: str,
+    disconnect_check=None,
+) -> tuple:
+    """Generate TTS audio and word boundaries. Returns (audio_bytes, words).
+
+    Retries once on empty audio / Microsoft websocket blips. If
+    disconnect_check is provided (an async callable returning bool),
+    it is called every 20 audio chunks. On disconnect, raises
+    asyncio.CancelledError to release semaphores early.
+    """
+    last_error: Optional[BaseException] = None
+    attempts = _TTS_GENERATE_RETRIES + 1
+
+    for attempt in range(attempts):
+        try:
+            audio, words = await _stream_one_tts(
+                text, voice_name, rate,
+                disconnect_check=disconnect_check,
+            )
+            if audio:
+                return audio, words
+            last_error = TransientTTSError("edge-tts returned no audio")
+        except Exception as exc:
+            if not _is_retryable_edge_tts_error(exc):
+                raise
+            last_error = exc
+
+        if attempt < attempts - 1:
+            logger.warning(
+                "TTS generate attempt %s/%s failed (%s); retrying",
+                attempt + 1, attempts, last_error,
+            )
+            await asyncio.sleep(_TTS_RETRY_DELAY_SEC)
+
+    raise TransientTTSError(str(last_error)) from last_error
 
 
 async def _get_or_create_tts(
@@ -397,6 +476,8 @@ async def _get_or_create_tts(
             text, voice_name, rate,
             disconnect_check=disconnect_check,
         )
+        if not audio_data:
+            raise TransientTTSError("edge-tts returned no audio")
 
         # Save to filesystem (offloaded to thread pool — blocking I/O)
         article_dir = TTS_CACHE_DIR / str(article_id)
@@ -566,11 +647,10 @@ async def text_to_speech_with_sync(
         )
         return {"error": "cancelled"}
     except TimeoutError:
-        raise HTTPException(
-            status_code=503,
-            detail="TTS service busy, try again shortly",
-            headers={"Retry-After": "5"},
-        )
+        raise _tts_busy_http_exception()
+    except TransientTTSError as e:
+        logger.warning(f"TTS sync transient failure: {e}")
+        raise _tts_busy_http_exception()
     except Exception as e:
         logger.error(f"TTS sync generation error: {e}")
         raise HTTPException(
@@ -748,11 +828,10 @@ async def prepare_tts(
                 return {"ok": True}
 
     except TimeoutError:
-        raise HTTPException(
-            status_code=503,
-            detail="TTS service busy, try again shortly",
-            headers={"Retry-After": "5"},
-        )
+        raise _tts_busy_http_exception()
+    except TransientTTSError as e:
+        logger.warning(f"TTS prepare transient failure: {e}")
+        raise _tts_busy_http_exception()
     except Exception as e:
         logger.error(f"TTS prepare error: {e}")
         raise HTTPException(

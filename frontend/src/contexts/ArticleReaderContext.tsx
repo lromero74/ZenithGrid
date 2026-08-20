@@ -7,6 +7,7 @@ import { createContext, useContext, useState, useCallback, useRef, useEffect, us
 import { authFetch } from '../services/api'
 import { useTTSSync, WordTiming } from '../hooks/useTTSSync'
 import { markdownToPlainText } from '../utils/newsHelpers'
+import { isTransientTtsError } from '../utils/ttsRetry'
 import { isEditableHotkeyTarget, isMediaSpaceKey } from '../utils/mediaHotkeys'
 import { registerArticleReader, stopVideoPlayer } from './mediaCoordinator'
 import {
@@ -417,6 +418,26 @@ export function ArticleReaderProvider({ children }: ArticleReaderProviderProps) 
       setIsSummaryOnly(false)
       setArticleContent(content)
       const plainText = markdownToPlainText(content)
+      if (!plainText.trim()) {
+        console.log(`[TTS] Empty readable text for article: ${article.title}`)
+        flagArticleIssue(article.id)
+        article.has_issue = true
+        if (autoAdvanceTimerRef.current) clearTimeout(autoAdvanceTimerRef.current)
+        autoAdvanceTimerRef.current = setTimeout(() => {
+          autoAdvanceTimerRef.current = null
+          if (articleIndex < playlistRef.current.length - 1) {
+            if (loadAndPlayRef.current) {
+              const nextIdx = articleIndex + 1
+              setCurrentIndex(nextIdx)
+              loadAndPlayRef.current(playlistRef.current[nextIdx], nextIdx)
+            }
+          } else {
+            tts.stop()
+            setIsPlaying(false)
+          }
+        }, 2000)
+        return
+      }
       // If content succeeded for a broken article, clear the has_issue flag
       if (userInitiated && article.has_issue) {
         flagArticleIssue(article.id, false)
@@ -798,7 +819,8 @@ export function ArticleReaderProvider({ children }: ArticleReaderProviderProps) 
     }
   }, [isPlaying, tts.isPlaying, tts.isPaused, tts.isLoading, tts.isReady, tts.words.length, nextArticle, currentIndex])
 
-  // Auto-skip on TTS error: retry once, then flag article and advance
+  // Auto-skip on TTS error: retry once for content issues, skip (don't
+  // persist Broken) for Microsoft/busy blips — the client already retried.
   useEffect(() => {
     if (!isPlaying || !tts.error) return
 
@@ -806,8 +828,21 @@ export function ArticleReaderProvider({ children }: ArticleReaderProviderProps) 
     if (!article) return
 
     const articleKey = article.url
+    const transient = isTransientTtsError(tts.error)
 
-    // First failure: retry the article before flagging
+    if (transient) {
+      console.log(`[TTS] Transient error on "${article.title}": ${tts.error} — skipping without flagging`)
+      const timer = setTimeout(() => {
+        if (currentIndex < playlistRef.current.length - 1) {
+          playArticle(currentIndex + 1)
+        } else {
+          stopPlaylist()
+        }
+      }, 1500)
+      return () => clearTimeout(timer)
+    }
+
+    // First content failure: retry the article before flagging
     if (!retriedArticlesRef.current.has(articleKey)) {
       retriedArticlesRef.current.add(articleKey)
       console.log(`[TTS] Error on article "${article.title}": ${tts.error} — retrying...`)
@@ -822,7 +857,7 @@ export function ArticleReaderProvider({ children }: ArticleReaderProviderProps) 
       return () => clearTimeout(timer)
     }
 
-    // Second failure: flag and skip
+    // Second content failure: flag and skip
     console.log(`[TTS] Retry also failed for "${article.title}": ${tts.error} — flagging and skipping`)
 
     flagArticleIssue(article.id)
@@ -880,6 +915,7 @@ export function ArticleReaderProvider({ children }: ArticleReaderProviderProps) 
         if (!content) return
 
         const plainText = markdownToPlainText(content)
+        if (!plainText.trim()) return
         const ratePercent = Math.round((tts.playbackRate - 1) * 100)
         const rateStr = ratePercent >= 0 ? `+${ratePercent}%` : `${ratePercent}%`
 

@@ -198,6 +198,10 @@ To support the above, the system needs:
 | `UserVoiceSubscription` | Per-user | Which voices a user has enabled |
 | `UserArticleTTSHistory` | Per-user | Last voice used per article per user |
 
+### 5.7 Transient generation failures
+
+Microsoft Edge neural TTS can return empty audio or drop the websocket. Generation retries once on those blips (20s first-audio timeout, 45s chunk timeout). Persistent empty-audio / timeout / saturation is HTTP 503 Retry-After 5 from `tts-sync` and `tts/prepare`. The client retries 429/500/503 and does **not** persist Broken/`has_issue` for those transient errors. Empty readable text is a content issue (skip, no TTS request), not a service blip.
+
 ---
 
 ## 6. Categories
