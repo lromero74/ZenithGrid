@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [v3.41.4] - 2026-08-20
+
+### Fixed
+
+- **Stream evidence starts accruing again after restart recovery proves.** Completing the restart challenge now clears the startup-gap baseline so a successful restart is not left paused forever.
+
 ## [v3.41.3] - 2026-08-20
 
 ### Fixed
