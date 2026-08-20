@@ -10,6 +10,7 @@ from app.market_stream.acceptance_persistence import StreamAcceptancePersistence
 from app.market_stream.acceptance_startup import StreamAcceptanceStartupBaselineMixin
 from app.market_stream.acceptance_support import (
     ACCEPTANCE_SCHEMA_VERSION,
+    STARTUP_ACCEPTANCE_RESET_REASONS,
     deserialize_bucket as _deserialize_bucket,
     deserialize_series as _deserialize_series,
     next_full_bucket as _next_full_bucket,
@@ -170,7 +171,15 @@ class StreamAcceptanceTracker(StreamAcceptanceStartupBaselineMixin, StreamAccept
         self._warming_series = set()
         self._readiness_observed = False
         self._reset_window(checked_at, reason=reset_reason)
-        self._capture_initial_evidence_restart_gaps = reset_reason == "evidence_generation_changed"
+        self._capture_initial_evidence_restart_gaps = (
+            reset_reason == "evidence_generation_changed"
+            or reset_reason in STARTUP_ACCEPTANCE_RESET_REASONS
+        )
+        if reset_reason in STARTUP_ACCEPTANCE_RESET_REASONS:
+            # A process start that cannot restore the prior snapshot is still a
+            # restart: arm the challenge and keep startup gaps off the live SLA.
+            self._restart_recovery_pending = True
+            self._restart_gap_capture_pending = True
         if preserve_restart_attribution:
             self._restart_recovery_gap_series = restart_gap_series
             self._restart_recovery_seen_buckets = restart_seen_buckets
