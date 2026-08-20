@@ -449,6 +449,7 @@ class StreamSupervisorRuntimeMixin:
                             degraded_series=degraded,
                             warming_series=warming,
                             restart_recovery=restart_recovery,
+                            recovery_exercise_pending=self._active_recovery_exercise is not None,
                             now=checked_at,
                         )
                         # Only a genuine discontinuity (e.g. continuity gap) changes the

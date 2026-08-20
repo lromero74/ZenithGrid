@@ -22,6 +22,7 @@ def test_recovery_exercise_wrapper_has_production_and_confirmation_fences():
     assert "exercise_stream_recovery.py" in source
     assert "sudo -n venv/bin/python3" in source
     assert "write_recovery_exercise_authority" in cli_source
+    assert source.index('ensure_stream_tool_runtime "$@"') < source.index("local shard=")
 
 
 def test_recovery_exercise_wrapper_cannot_mutate_execution_or_service_ownership():

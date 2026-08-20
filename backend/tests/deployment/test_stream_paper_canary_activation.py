@@ -13,6 +13,7 @@ def test_activation_wrapper_is_fail_closed_and_reuses_rollback_topology():
     source = SCRIPT.read_text()
 
     assert "source \"$ROOT_DIR/deployment/rollback-stream-execution.sh\"" in source
+    assert source.index('ensure_stream_tool_runtime "$@"') < source.index("local route=")
     assert "tracked_checkout_changes" in source
     assert 'if ! checkout_changes="$(tracked_checkout_changes)"' in source
     assert "--resource-budget-reviewed" in source
