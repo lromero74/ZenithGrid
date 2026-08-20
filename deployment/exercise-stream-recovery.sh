@@ -9,6 +9,7 @@ usage() {
 }
 
 main() {
+    ensure_stream_tool_runtime "$@"
     local shard=""
     local timeout_seconds="600"
     local confirmed=0
@@ -38,7 +39,6 @@ main() {
         usage
         exit 2
     fi
-    ensure_stream_tool_runtime "$@"
     cd "$ROOT_DIR"
     git describe --tags --exact-match >/dev/null
     local checkout_changes

@@ -40,6 +40,7 @@ rollback_after_failure() {
 }
 
 main() {
+    ensure_stream_tool_runtime "$@"
     local route=""
     local resource_budget_reviewed=0
     local confirmed=0
@@ -68,7 +69,6 @@ main() {
         usage
         exit 2
     fi
-    ensure_stream_tool_runtime "$@"
     if [[ ! -f "$ENV_FILE" ]]; then
         echo "Missing production environment file: $ENV_FILE" >&2
         exit 2

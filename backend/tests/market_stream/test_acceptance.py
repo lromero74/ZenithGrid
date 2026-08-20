@@ -1337,6 +1337,34 @@ async def test_live_gap_expanding_old_restart_gap_starts_fresh_repair_sla_clock(
     assert overdue["repair_sla_breach_count"] == 0
 
 
+def test_recovery_exercise_holds_repair_sla_then_resets_clock():
+    """Planned shard reconnect must not latch live SLA on a bystander series."""
+    key = ("WLD-USD", "ONE_MINUTE")
+    tracker = StreamAcceptanceTracker(repair_sla_seconds=300, continuity_gap_seconds=600)
+    tracker.configure_series({key: 1}, started_at=BASE_TIME)
+    tracker.observe(
+        degraded_series={key},
+        recovery_exercise_pending=True,
+        now=BASE_TIME + timedelta(seconds=10),
+    )
+    held = tracker.snapshot(now=BASE_TIME + timedelta(seconds=400))
+    assert held["repair_sla_breach_count"] == 0
+    assert held["gates"]["no_gap_over_repair_sla"] is True
+
+    tracker.observe(
+        degraded_series={key},
+        recovery_exercise_pending=False,
+        now=BASE_TIME + timedelta(seconds=401),
+    )
+    fresh = tracker.snapshot(now=BASE_TIME + timedelta(seconds=401))
+    assert fresh["gap_started_at"] == {
+        "WLD-USD|ONE_MINUTE": (BASE_TIME + timedelta(seconds=401)).isoformat(),
+    }
+    overdue = tracker.snapshot(now=BASE_TIME + timedelta(seconds=702))
+    assert overdue["repair_sla_breach_count"] == 1
+    assert overdue["active_repair_sla_breaches"] == ["WLD-USD|ONE_MINUTE"]
+
+
 @pytest.mark.asyncio
 async def test_live_gap_after_restart_proof_can_still_breach_repair_sla():
     """After restart recovery proves, remaining live gaps use a fresh SLA clock."""

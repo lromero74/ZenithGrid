@@ -107,6 +107,7 @@ class StreamAcceptanceTracker(StreamAcceptanceStartupBaselineMixin, StreamAccept
         self._initial_evidence_restart_bucket_ids: set[tuple[str, str, int]] = set()
         self._initial_evidence_inherited_gap_series: set[tuple[str, str]] = set()
         self._reconnect_quarantined_products: set[str] = set()
+        self._recovery_exercise_pending = False
         self._evidence_accrued_seconds = 0.0
         self._accrual_resumed_at: datetime | None = None
         self._evidence_started_at: datetime | None = None
@@ -489,14 +490,19 @@ class StreamAcceptanceTracker(StreamAcceptanceStartupBaselineMixin, StreamAccept
         degraded_series: set[tuple[str, str]],
         warming_series: set[tuple[str, str]] | None = None,
         restart_recovery: tuple[RestartGapBuckets, bool] | None = None,
+        recovery_exercise_pending: bool = False,
         now: datetime | None = None,
     ) -> bool:
         checked_at = _require_aware(now or datetime.now(timezone.utc), "acceptance observation time")
         if self._window_started_at is None:
             raise RuntimeError("acceptance series must be configured before observation")
+        if not isinstance(recovery_exercise_pending, bool):
+            raise ValueError("recovery exercise pending flag must be boolean")
         configured = set(self._requirements)
         warming = (warming_series or set()) & configured
         degraded = degraded_series & configured
+        exercise_was_pending = self._recovery_exercise_pending
+        self._recovery_exercise_pending = recovery_exercise_pending
         restart_buckets, restart_quarantine_pending = restart_recovery or ({}, False)
         restart_buckets = {
             key: buckets
@@ -559,6 +565,11 @@ class StreamAcceptanceTracker(StreamAcceptanceStartupBaselineMixin, StreamAccept
         restart_blocked = self._restart_recovery_pending
         if restart_was_blocked and not restart_blocked:
             continuous = False
+        if exercise_was_pending and not recovery_exercise_pending:
+            for key in list(self._gap_started_at):
+                if key in degraded:
+                    self._gap_started_at[key] = checked_at
+                self._active_repair_sla_breaches.discard(key)
         if (
             self._restart_recovery_pending
             and not warming
@@ -837,6 +848,8 @@ class StreamAcceptanceTracker(StreamAcceptanceStartupBaselineMixin, StreamAccept
             if key[0] in self._reconnect_quarantined_products:
                 continue
             if self._restart_recovery_pending:
+                continue
+            if self._recovery_exercise_pending:
                 continue
             age = (checked_at - started_at).total_seconds()
             if age > self.repair_sla_seconds and key not in self._active_repair_sla_breaches:
