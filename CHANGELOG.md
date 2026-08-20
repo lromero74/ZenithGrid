@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [v3.41.6] - 2026-08-20
+
+### Fixed
+
+- **A planned shard reconnect no longer kills the Phase 3 window.** Gaps during an operator recovery exercise wait for a fresh repair clock after the shard is back, so a bystander pair cannot latch the 5-minute SLA. The Fedora recovery and paper-canary wrappers also keep their arguments when they re-enter zenith-box. This starts a fresh Phase 3 evidence cohort.
+
 ## [v3.41.5] - 2026-08-20
 
 ### Fixed
