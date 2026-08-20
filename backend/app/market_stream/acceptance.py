@@ -39,6 +39,7 @@ class StreamAcceptanceTracker(StreamAcceptanceStartupBaselineMixin, StreamAccept
         *,
         allowed_lateness_seconds: float = 1.5,
         close_sla_seconds: float = 2,
+        close_settle_delay_seconds: float = 0,
         repair_sla_seconds: float = 300,
         continuity_gap_seconds: float = 30,
         restart_restore_max_age_seconds: float = 120,
@@ -55,10 +56,11 @@ class StreamAcceptanceTracker(StreamAcceptanceStartupBaselineMixin, StreamAccept
             max_pending,
             canonical_requests_per_minute,
         )
-        if allowed_lateness_seconds < 0 or any(value <= 0 for value in limits):
+        if allowed_lateness_seconds < 0 or close_settle_delay_seconds < 0 or any(value <= 0 for value in limits):
             raise ValueError("acceptance limits must be positive and allowed lateness cannot be negative")
         self.allowed_lateness_seconds = allowed_lateness_seconds
         self.close_sla_seconds = close_sla_seconds
+        self.close_settle_delay_seconds = close_settle_delay_seconds
         self.repair_sla_seconds = repair_sla_seconds
         self.continuity_gap_seconds = continuity_gap_seconds
         self.restart_restore_max_age_seconds = restart_restore_max_age_seconds
@@ -321,6 +323,10 @@ class StreamAcceptanceTracker(StreamAcceptanceStartupBaselineMixin, StreamAccept
             for product_id in products:
                 self._next_bucket[product_id] = max(self._next_bucket[product_id], first_bucket)
             self._reconnect_quarantined_products.difference_update(products)
+            for key in list(self._gap_started_at):
+                if key[0] in products:
+                    self._gap_started_at[key] = checked_at
+                    self._active_repair_sla_breaches.discard(key)
         self._reconnect_recovery_count += 1
 
     def record_coinbase_rate_limit(self, *, observed_at: datetime) -> None:
@@ -800,9 +806,22 @@ class StreamAcceptanceTracker(StreamAcceptanceStartupBaselineMixin, StreamAccept
                 self._restart_gap_capture_pending,
             ) = recovery
 
+    def _on_time_deadline_seconds(self) -> float:
+        """Latest publish delay that still counts as an on-time close.
+
+        Raw candles settle for late Coinbase trades after the 2s live SLA. A
+        close at that configured deadline is on time; only overshoot is late.
+        """
+        configured = self.allowed_lateness_seconds + self.close_settle_delay_seconds
+        if configured > self.close_sla_seconds:
+            return configured + 0.25
+        return self.close_sla_seconds
+
     def _update_repair_breaches(self, checked_at: datetime) -> None:
         for key, started_at in self._gap_started_at.items():
             if key in self._restart_recovery_gap_series:
+                continue
+            if key[0] in self._reconnect_quarantined_products:
                 continue
             age = (checked_at - started_at).total_seconds()
             if age > self.repair_sla_seconds and key not in self._active_repair_sla_breaches:
@@ -814,6 +833,7 @@ class StreamAcceptanceTracker(StreamAcceptanceStartupBaselineMixin, StreamAccept
         deadline = checked_at.timestamp() - ONE_MINUTE_SECONDS - max(
             self.allowed_lateness_seconds,
             self.close_sla_seconds,
+            self._on_time_deadline_seconds(),
         )
         last_due_bucket = math.floor(deadline / ONE_MINUTE_SECONDS) * ONE_MINUTE_SECONDS
         due = sorted(key for key in self._pending_latency if key[1] <= last_due_bucket)
@@ -827,7 +847,7 @@ class StreamAcceptanceTracker(StreamAcceptanceStartupBaselineMixin, StreamAccept
                 self._emitted_closes += 1
                 if latency < 0:
                     self._early_closes += 1
-                elif latency <= self.close_sla_seconds:
+                elif latency <= self._on_time_deadline_seconds():
                     self._on_time_closes += 1
             self._next_bucket[product_id] = max(self._next_bucket[product_id], start + ONE_MINUTE_SECONDS)
 

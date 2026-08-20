@@ -9,6 +9,7 @@ from app.market_stream.close_finalizer import CANONICAL_CLOSE_PUBLICATION_GRACE_
 from app.market_stream.entry_authorizer import FinalEntryAuthorizer
 from app.market_stream.lifecycle import _record_stream_rate_limit, start_market_stream, stop_market_stream
 from app.market_stream.rest_budget import StreamRestRequestBudget
+from app.market_stream.supervisor import CANONICAL_RAW_CLOSE_SETTLE_SECONDS
 
 
 @pytest.mark.asyncio
@@ -75,6 +76,7 @@ async def test_enabled_lifecycle_starts_and_stores_supervisor():
     assert supervisor_class.call_args.kwargs["rest_budget"] is repair_backfill.request_permit.__self__
     assert supervisor_class.call_args.kwargs["parity_service"] is parity_class.return_value
     assert supervisor_class.call_args.kwargs["acceptance_tracker"] is acceptance_class.return_value
+    assert acceptance_class.call_args.kwargs["close_settle_delay_seconds"] == CANONICAL_RAW_CLOSE_SETTLE_SECONDS
     repair_backfill.rate_limit_observer()
     assert repair_backfill.request_permit.__self__.snapshot()["rate_limit_events"] == 1
     acceptance_class.return_value.record_coinbase_rate_limit.assert_called_once()
