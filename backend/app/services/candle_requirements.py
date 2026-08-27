@@ -10,7 +10,7 @@ from app.utils.candle_utils import SYNTHETIC_LOOKBACK_LIMITS, TIMEFRAME_MAP, get
 
 BATCH_CANDLE_REQUIREMENTS = (
     ("FIVE_MINUTE", 100),
-    ("ONE_MINUTE", 300),
+    ("ONE_MINUTE", 200),
     ("THREE_MINUTE", 99),
     ("TEN_MINUTE", 100),
     ("ONE_HOUR", 100),
