@@ -2547,6 +2547,7 @@
       ],
       "StreamSubscriptionIndex": [
         "__init__",
+        "for_present_routes",
         "for_routes",
         "requirements",
         "requirements_for_close",
@@ -2579,6 +2580,7 @@
         "_run_close_sweep",
         "_run_guarded",
         "_run_parity",
+        "_scope_loaded_subscription_index",
         "_stop_execution_components",
         "capture_initial_evidence_restart_backlog",
         "finalize_canonical_closes",
