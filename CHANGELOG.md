@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [v3.41.10] - 2026-08-27
+
+### Fixed
+
+- **Stream canary preflight accepts category-expanded subscriptions.** A bot can keep a short configured pair list while the stream still scans the approved-category universe; extra subscribed products no longer block enablement.
+
 ## [v3.41.9] - 2026-08-27
 
 ### Added
