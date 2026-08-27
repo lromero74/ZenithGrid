@@ -274,9 +274,6 @@ def validate_paper_canary_subscription(
     routed = {
         product_id for product_id, _timeframe, _lookback in subscription.evaluation_requirements
     }
-    candidate_products = set(candidate.product_ids)
-    if not routed <= candidate_products:
-        raise ValueError("paper canary subscription contains a product outside the exact bot")
     filtered = tuple(product_id for product_id in candidate.product_ids if product_id in routed)
     if len(filtered) < MINIMUM_PAPER_CANARY_PRODUCTS:
         raise ValueError(
