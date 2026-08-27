@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [v3.41.15] - 2026-08-27
+
+### Fixed
+
+- **Batch/stream one-minute history matches the 200-candle indicator warmup.** The old 300-candle 1m page left no room for delayed as-of snapshots under Coinbase's 300-candle REST limit, so stream evaluations stayed suppressed as warming after restart.
+
 ## [v3.41.14] - 2026-08-27
 
 ### Fixed
