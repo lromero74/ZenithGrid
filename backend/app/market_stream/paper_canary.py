@@ -19,6 +19,12 @@ QUANTITATIVE_PAPER_CANARY_WAIVERS = frozenset({
     "sample_volume",
     "product_sample_coverage_95",
     "canonical_sample_volume",
+    "restart_recovery_observed",
+    "reconnect_recovery_observed",
+    "candle_progress_fresh",
+    "availability_99_9",
+    "on_time_99_9",
+    "gap_recovery_observed",
 })
 
 

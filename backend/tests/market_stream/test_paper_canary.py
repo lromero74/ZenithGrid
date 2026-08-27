@@ -100,6 +100,17 @@ def test_paper_canary_admission_can_waive_incomplete_quantitative_evidence():
             resource_budget_reviewed=True,
             stream_owned=0,
         )
+    validate_paper_canary_admission(
+        _stream_shadow_config(),
+        {
+            **incomplete,
+            "failed_checks": incomplete["failed_checks"] + ["restart_recovery_observed"],
+            "blocking_failed_checks": incomplete["blocking_failed_checks"] + ["restart_recovery_observed"],
+        },
+        resource_budget_reviewed=True,
+        stream_owned=0,
+        accept_incomplete_quantitative_evidence=True,
+    )
     with pytest.raises(ValueError, match="history_ready_100"):
         validate_paper_canary_admission(
             _stream_shadow_config(),

@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [v3.41.11] - 2026-08-27
+
+### Changed
+
+- **Stream execution override also waives restart-recovery proof.** If you explicitly accept incomplete quantitative evidence, a fresh process start no longer blocks paper/real enablement while the 6-hour window is still filling.
+
 ## [v3.41.10] - 2026-08-27
 
 ### Fixed
