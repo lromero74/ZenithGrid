@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [v3.41.8] - 2026-08-27
+
+### Changed
+
+- **Stream resource review now allows 96 MiB of stream Redis keys.** The paper acceptance cohort holds about 50 MiB of candle history; the old 48 MiB ceiling failed a clean 15-minute sample by 1 MiB and would have blocked Phase 3 after a full 6-hour window.
+
 ## [v3.41.7] - 2026-08-27
 
 ### Fixed
