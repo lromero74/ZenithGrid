@@ -214,7 +214,7 @@ def test_bucket_specific_gap_rejects_unrelated_authoritative_window():
     store.append(_candle(0))
     store.mark_gap("BTC-USD", "ONE_MINUTE", bucket_start=60)
 
-    store.replace_history([_candle(120)], repaired_window=(120, 180))
+    store.replace_history([_candle(0), _candle(120)], repaired_window=(120, 180))
 
     assert store.get_health("BTC-USD", "ONE_MINUTE") is ProductStreamState.GAP
 
@@ -503,7 +503,7 @@ def test_late_trade_gap_rejects_no_trade_window_proof_without_changed_content():
     store.append(_candle(0))
     store.mark_gap("BTC-USD", "ONE_MINUTE", bucket_start=0, require_change=True)
 
-    store.replace_history([_candle(60)], repaired_window=(0, 120))
+    store.replace_history([_candle(0), _candle(60)], repaired_window=(0, 120))
 
     assert store.get_health("BTC-USD", "ONE_MINUTE") is ProductStreamState.GAP
 
@@ -533,3 +533,77 @@ def test_parity_quarantine_is_independent_from_repair_gap_state():
 
     store.replace_history([_candle(0), _candle(60)])
     assert store.get_health("BTC-USD", "ONE_MINUTE") is ProductStreamState.HEALTHY
+
+
+def test_trim_forgets_forced_gaps_older_than_retained_history():
+    store = CandleStore(safety_margin=0)
+    store.set_requirement("BTC-USD", "FIVE_MINUTE", 2)
+    old = _candle(0, timeframe="FIVE_MINUTE")
+    store.append(old)
+    store.append(_candle(300, timeframe="FIVE_MINUTE"))
+    store.mark_gap("BTC-USD", "FIVE_MINUTE", bucket_start=0, require_change=True)
+    live = _candle(600, timeframe="FIVE_MINUTE")
+    store.mark_gap("BTC-USD", "FIVE_MINUTE", bucket_start=300, require_change=True)
+
+    store.append(live)
+
+    history_starts = [candle.start for candle in store.get_history("BTC-USD", "FIVE_MINUTE")]
+    assert history_starts == [300, 600]
+    assert store.get_gap_bucket_starts("BTC-USD", "FIVE_MINUTE") == frozenset({300})
+    assert store.get_health("BTC-USD", "FIVE_MINUTE") is ProductStreamState.GAP
+
+
+def test_trim_clears_health_when_only_stale_content_change_gap_remains():
+    store = CandleStore(safety_margin=0)
+    store.set_requirement("BTC-USD", "FIVE_MINUTE", 2)
+    store.append(_candle(0, timeframe="FIVE_MINUTE"))
+    store.append(_candle(300, timeframe="FIVE_MINUTE"))
+    store.mark_gap("BTC-USD", "FIVE_MINUTE", bucket_start=0, require_change=True)
+
+    store.append(_candle(600, timeframe="FIVE_MINUTE"))
+
+    assert store.get_gap_bucket_starts("BTC-USD", "FIVE_MINUTE") is None
+    assert store.get_health("BTC-USD", "FIVE_MINUTE") is ProductStreamState.HEALTHY
+
+
+def test_replace_history_forgets_forced_gaps_older_than_retained_history():
+    store = CandleStore(safety_margin=0)
+    store.set_requirement("BTC-USD", "ONE_MINUTE", 2)
+    store.append(_candle(0))
+    store.append(_candle(60))
+    store.mark_gap("BTC-USD", "ONE_MINUTE", bucket_start=0, require_change=True)
+    store.mark_gap("BTC-USD", "ONE_MINUTE", bucket_start=60, require_change=True)
+
+    store.replace_history([_candle(60), _candle(120)])
+
+    assert [candle.start for candle in store.get_history("BTC-USD", "ONE_MINUTE")] == [60, 120]
+    assert store.get_gap_bucket_starts("BTC-USD", "ONE_MINUTE") == frozenset({60})
+    assert store.get_health("BTC-USD", "ONE_MINUTE") is ProductStreamState.GAP
+
+
+def test_trim_keeps_ordinary_gaps_older_than_retained_history():
+    store = CandleStore(safety_margin=0)
+    store.set_requirement("BTC-USD", "ONE_MINUTE", 2)
+    store.append(_candle(0))
+    store.append(_candle(60))
+    store.mark_gap("BTC-USD", "ONE_MINUTE", bucket_start=0)
+
+    store.append(_candle(120))
+
+    assert [candle.start for candle in store.get_history("BTC-USD", "ONE_MINUTE")] == [60, 120]
+    assert store.get_gap_bucket_starts("BTC-USD", "ONE_MINUTE") == frozenset({0})
+    assert store.get_health("BTC-USD", "ONE_MINUTE") is ProductStreamState.GAP
+
+
+def test_trim_does_not_clear_unbounded_gap_markers():
+    store = CandleStore(safety_margin=0)
+    store.set_requirement("BTC-USD", "ONE_MINUTE", 2)
+    store.append(_candle(0))
+    store.append(_candle(60))
+    store.mark_gap("BTC-USD", "ONE_MINUTE")
+
+    store.append(_candle(120))
+
+    assert [candle.start for candle in store.get_history("BTC-USD", "ONE_MINUTE")] == [60, 120]
+    assert store.get_health("BTC-USD", "ONE_MINUTE") is ProductStreamState.GAP
+    assert store.get_gap_bucket_starts("BTC-USD", "ONE_MINUTE") is None
