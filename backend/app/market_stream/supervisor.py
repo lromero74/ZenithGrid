@@ -466,6 +466,8 @@ class CoinbaseStreamSupervisor(
             self.subscription_index = await self.requirement_loader.load_subscription_index(products)
             if self.config.acceptance_routes:
                 self.subscription_index = self.subscription_index.for_routes(self.config.acceptance_routes)
+            elif self.config.execution_enabled:
+                self.subscription_index = self.subscription_index.for_present_routes(self.config.canary_routes)
             if self.subscription_index.route_count > DEFAULT_MAX_SHADOW_ROUTES:
                 raise RuntimeError("Coinbase stream subscription routes exceed bounded capacity")
             requirements = self.subscription_index.requirements

@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [v3.41.12] - 2026-08-27
+
+### Fixed
+
+- **Stream execution only subscribes the live canary routes.** Starting execution no longer loads every active bot's pair universe, which exceeded canonical REST capacity and crashed the trader.
+
 ## [v3.41.11] - 2026-08-27
 
 ### Changed
