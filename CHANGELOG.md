@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [v3.41.13] - 2026-08-27
+
+### Fixed
+
+- **Stream execution route filter test matches the live error.**
+
 ## [v3.41.12] - 2026-08-27
 
 ### Fixed
