@@ -178,9 +178,9 @@ class CandleStore:
                 start for start in required_starts
                 if start not in change_required and window_start <= start < window_end
             )
-        capacity = self._capacity(key)
-        self._history[key] = ordered[-capacity:]
+        self._history[key] = ordered
         self._updated_at[key] = update_time
+        self._trim(key)
         self._record_proven_starts(key, proven_starts)
 
     def record_repair_window(
@@ -382,6 +382,44 @@ class CandleStore:
         history = self._history.get(key)
         if history is not None and len(history) > capacity:
             del history[:-capacity]
+        self._forget_forced_gaps_before_retained_history(key)
+
+    def _forget_forced_gaps_before_retained_history(self, key: tuple[str, str]) -> None:
+        required_starts = self._forced_gaps.get(key)
+        if not required_starts:
+            return
+        history = self._history.get(key) or []
+        if not history:
+            return
+        oldest_retained = history[0].start
+        change_required = self._change_required_gaps.get(key, {})
+        stale_change = {
+            start for start in required_starts
+            if start < oldest_retained and start in change_required
+        }
+        if not stale_change:
+            return
+        remaining = required_starts - stale_change
+        if remaining:
+            self._forced_gaps[key] = remaining
+        else:
+            self._forced_gaps.pop(key, None)
+        kept_change = {
+            start: candle for start, candle in change_required.items() if start in remaining
+        }
+        if kept_change:
+            self._change_required_gaps[key] = kept_change
+        else:
+            self._change_required_gaps.pop(key, None)
+        confirmations = self._unchanged_change_confirmations.get(key)
+        if confirmations is not None:
+            kept_confirmations = {
+                start: count for start, count in confirmations.items() if start in remaining
+            }
+            if kept_confirmations:
+                self._unchanged_change_confirmations[key] = kept_confirmations
+            else:
+                self._unchanged_change_confirmations.pop(key, None)
 
     def _capacity(self, key: tuple[str, str]) -> int:
         return max(self._requirements.get(key, 1), self._retention.get(key, 0)) + self.safety_margin
