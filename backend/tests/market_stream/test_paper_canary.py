@@ -249,6 +249,18 @@ def test_paper_canary_subscription_uses_filtered_execution_products():
     assert validate_paper_canary_subscription(candidate, subscription) == tuple(
         f"COIN{i}-USD" for i in range(20)
     )
+    expanded = BotStreamSubscription(
+        bot_id=57,
+        category_user_id=7,
+        account_id=9,
+        strategy_type="indicator_based",
+        requirements=requirements + (("EXTRA-USD", "ONE_MINUTE", 200),),
+        open_position_product_ids=(),
+        new_entry_supported=True,
+    )
+    assert validate_paper_canary_subscription(candidate, expanded) == tuple(
+        f"COIN{i}-USD" for i in range(20)
+    )
 
     too_small = BotStreamSubscription(
         bot_id=57,
