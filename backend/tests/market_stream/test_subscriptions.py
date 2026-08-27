@@ -140,7 +140,7 @@ def test_index_keeps_live_execution_routes_and_skips_stopped_ones():
     scoped = index.for_present_routes(((10, 1, 101), (11, 99, 199)))
 
     assert scoped.subscriptions == (live,)
-    with pytest.raises(ValueError, match="no live stream execution"):
+    with pytest.raises(ValueError, match="no live canary subscriptions"):
         index.for_present_routes(((11, 99, 199),))
 
 
