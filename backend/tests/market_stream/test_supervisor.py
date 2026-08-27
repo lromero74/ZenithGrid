@@ -2247,6 +2247,126 @@ async def test_reconciliation_updates_identity_without_resetting_unchanged_publi
 
 
 @pytest.mark.asyncio
+async def test_execution_reconciliation_keeps_live_canary_scope_and_drops_other_bots():
+    canary = BotStreamSubscription(
+        bot_id=57,
+        category_user_id=7,
+        account_id=9,
+        strategy_type="indicator_based",
+        requirements=(("BTC-USD", "ONE_MINUTE", 100),),
+        open_position_product_ids=(),
+        evaluation_enabled=True,
+        new_entry_supported=True,
+    )
+    other = BotStreamSubscription(
+        bot_id=37,
+        category_user_id=9,
+        account_id=11,
+        strategy_type="indicator_based",
+        requirements=(("ADA-BTC", "ONE_MINUTE", 100),),
+        open_position_product_ids=(),
+        evaluation_enabled=True,
+        new_entry_supported=True,
+    )
+    loaded = StreamSubscriptionIndex((canary, other))
+    requirement_loader = AsyncMock()
+    requirement_loader.load_subscription_index.return_value = loaded
+    pipeline = AsyncMock()
+    pipeline.replace_requirements.return_value = StreamSubscriptionIndex((canary,)).requirements
+    coordinator = MagicMock()
+    coordinator.replace_subscription_index = AsyncMock()
+    controller = MagicMock()
+    controller.replace_subscription_index = AsyncMock()
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(
+            enabled=True,
+            shadow_mode=False,
+            execution_enabled=True,
+            canary_routes=((9, 57, 7),),
+        ),
+        redis=AsyncMock(),
+        candle_pipeline=pipeline,
+        requirement_loader=requirement_loader,
+        backfill=AsyncMock(),
+        execution_evaluation_factory=MagicMock(),
+        route_ownership_controller=controller,
+    )
+    supervisor._eligible_products = ("BTC-USD", "ADA-BTC")
+    supervisor.subscription_index = StreamSubscriptionIndex((canary,))
+    supervisor._requirements = StreamSubscriptionIndex((canary,)).requirements
+    supervisor._shard_products[0].update({"BTC-USD"})
+    supervisor.shadow_evaluation_coordinator = coordinator
+
+    assert await supervisor.reconcile_subscriptions() is False
+
+    assert supervisor.subscription_index.subscriptions == (canary,)
+    assert supervisor._requirements == StreamSubscriptionIndex((canary,)).requirements
+    coordinator.replace_subscription_index.assert_not_awaited()
+    controller.replace_subscription_index.assert_not_awaited()
+    pipeline.replace_requirements.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_execution_reconciliation_shrinks_expanded_index_back_to_live_canary():
+    canary = BotStreamSubscription(
+        bot_id=57,
+        category_user_id=7,
+        account_id=9,
+        strategy_type="indicator_based",
+        requirements=(("BTC-USD", "ONE_MINUTE", 100),),
+        open_position_product_ids=(),
+        evaluation_enabled=True,
+        new_entry_supported=True,
+    )
+    other = BotStreamSubscription(
+        bot_id=37,
+        category_user_id=9,
+        account_id=11,
+        strategy_type="indicator_based",
+        requirements=(("ADA-BTC", "ONE_MINUTE", 100),),
+        open_position_product_ids=(),
+        evaluation_enabled=True,
+        new_entry_supported=True,
+    )
+    loaded = StreamSubscriptionIndex((canary, other))
+    scoped = StreamSubscriptionIndex((canary,))
+    requirement_loader = AsyncMock()
+    requirement_loader.load_subscription_index.return_value = loaded
+    pipeline = AsyncMock()
+    pipeline.replace_requirements.return_value = scoped.requirements
+    coordinator = MagicMock()
+    coordinator.replace_subscription_index = AsyncMock()
+    controller = MagicMock()
+    controller.replace_subscription_index = AsyncMock()
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(
+            enabled=True,
+            shadow_mode=False,
+            execution_enabled=True,
+            canary_routes=((9, 57, 7),),
+        ),
+        redis=AsyncMock(),
+        candle_pipeline=pipeline,
+        requirement_loader=requirement_loader,
+        backfill=AsyncMock(),
+        execution_evaluation_factory=MagicMock(),
+        route_ownership_controller=controller,
+    )
+    supervisor._eligible_products = ("BTC-USD", "ADA-BTC")
+    supervisor.subscription_index = loaded
+    supervisor._requirements = loaded.requirements
+    supervisor._shard_products[0].update({"BTC-USD", "ADA-BTC"})
+    supervisor.shadow_evaluation_coordinator = coordinator
+
+    assert await supervisor.reconcile_subscriptions() is True
+
+    assert supervisor.subscription_index.subscriptions == (canary,)
+    pipeline.replace_requirements.assert_awaited_once_with(scoped.requirements)
+    coordinator.replace_subscription_index.assert_awaited_once_with(supervisor.subscription_index)
+    controller.replace_subscription_index.assert_awaited_once_with(supervisor.subscription_index)
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("updated_lookback", [50, 200])
 async def test_reconciliation_updates_lookback_without_resetting_same_series_evidence(updated_lookback):
     initial = StreamSubscriptionIndex((BotStreamSubscription(
