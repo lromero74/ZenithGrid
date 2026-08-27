@@ -3111,6 +3111,38 @@ async def test_sparse_rest_history_is_not_misclassified_as_a_transport_gap():
     assert pipeline.get_repair_requirements(now=BASE_TIME + timedelta(hours=1)) == {}
 
 
+@pytest.mark.asyncio
+async def test_delayed_snapshot_keeps_required_lookback_when_slack_is_retained():
+    pipeline = StreamCandlePipeline(redis=AsyncMock(), checkpoint_store=AsyncMock())
+    lookback = 5
+    delay_minutes = 7
+    pipeline.configure_requirements({("BTC-USD", "ONE_MINUTE"): lookback})
+    start = int(BASE_TIME.timestamp())
+    total = lookback + delay_minutes
+    for index in range(total):
+        pipeline.store.append(ClosedCandle(
+            product_id="BTC-USD",
+            timeframe="ONE_MINUTE",
+            start=start + index * 60,
+            open=Decimal("100"),
+            high=Decimal("100"),
+            low=Decimal("100"),
+            close=Decimal("100"),
+            volume=Decimal("1"),
+            trade_count=1,
+        ), recorded_at=BASE_TIME)
+    as_of_end = start + (total - delay_minutes) * 60
+
+    snapshot = await pipeline.snapshot_as_of(
+        "BTC-USD",
+        {"ONE_MINUTE": lookback},
+        as_of_end=as_of_end,
+    )
+
+    assert snapshot.ready
+    assert snapshot.series[0].candles[-1].start == as_of_end - 60
+
+
 def test_warming_and_explicit_gap_requirements_are_reported_separately():
     pipeline = StreamCandlePipeline(redis=AsyncMock(), checkpoint_store=AsyncMock())
     requirements = {
