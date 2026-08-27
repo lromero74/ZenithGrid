@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **Stream execution stays on the live canary after subscription refresh.** Periodic reconcile no longer reloads every active bot (including BTC-quoted pairs) into the execution universe, which had starved paper canary evaluations.
+
 ## [v3.41.13] - 2026-08-27
 
 ### Fixed

@@ -464,10 +464,7 @@ class CoinbaseStreamSupervisor(
         self._desired_eligible_products = products
         if self.requirement_loader is not None:
             self.subscription_index = await self.requirement_loader.load_subscription_index(products)
-            if self.config.acceptance_routes:
-                self.subscription_index = self.subscription_index.for_routes(self.config.acceptance_routes)
-            elif self.config.execution_enabled:
-                self.subscription_index = self.subscription_index.for_present_routes(self.config.canary_routes)
+            self.subscription_index = self._scope_loaded_subscription_index(self.subscription_index)
             if self.subscription_index.route_count > DEFAULT_MAX_SHADOW_ROUTES:
                 raise RuntimeError("Coinbase stream subscription routes exceed bounded capacity")
             requirements = self.subscription_index.requirements
@@ -577,6 +574,17 @@ class CoinbaseStreamSupervisor(
         self._task.add_done_callback(self._observe_task)
         logger.info("Coinbase shadow stream starting: products=%s shards=%s", len(products), len(shards))
         return True
+
+    def _scope_loaded_subscription_index(
+        self,
+        subscription_index: StreamSubscriptionIndex,
+    ) -> StreamSubscriptionIndex:
+        """Keep acceptance and live-canary cohorts from expanding to every active bot."""
+        if self.config.acceptance_routes:
+            return subscription_index.for_routes(self.config.acceptance_routes)
+        if self.config.execution_enabled:
+            return subscription_index.for_present_routes(self.config.canary_routes)
+        return subscription_index
 
     def _acceptance_requirements_for(
         self,
@@ -1020,8 +1028,7 @@ class CoinbaseStreamSupervisor(
             return False
         self._ensure_product_plan(products)
         updated = await self.requirement_loader.load_subscription_index(products)
-        if self.config.acceptance_routes:
-            updated = updated.for_routes(self.config.acceptance_routes)
+        updated = self._scope_loaded_subscription_index(updated)
         if updated.route_count > DEFAULT_MAX_SHADOW_ROUTES:
             raise RuntimeError("Coinbase stream subscription routes exceed bounded capacity")
         changed = updated.subscriptions != self.subscription_index.subscriptions
