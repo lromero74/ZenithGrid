@@ -2250,6 +2250,7 @@
         "get_restart_repair_prior_candles",
         "get_warming_requirements",
         "mark_products_gap",
+        "process_tickers",
         "process_trades",
         "quarantine_buckets",
         "quarantine_products",

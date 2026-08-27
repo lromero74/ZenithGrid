@@ -20,6 +20,7 @@ from app.market_stream.models import (
     ClosedCandle,
     ProductStreamState,
     RestartGapBuckets,
+    TickerEvent,
     TradeEvent,
     is_valid_product_id,
 )
@@ -107,6 +108,7 @@ class StreamCandlePipeline(StreamCheckpointWriterMixin):
         self._rollup_targets: dict[str, dict[str, set[str]]] = {}
         self._requirements_configured = False
         self._close_source_watermarks: dict[tuple[int, int], datetime | None] = {}
+        self._latest_tickers: dict[str, TickerEvent] = {}
         self._product_close_watermarks: dict[str, datetime | None] = {}
         self._product_close_shards: dict[str, int] = {}
         self._last_published_rollup_start: dict[tuple[str, str], int] = {}
@@ -533,11 +535,14 @@ class StreamCandlePipeline(StreamCheckpointWriterMixin):
                 if expected_start < 0 or not candles or candles[-1].start != expected_start:
                     blocked_reasons.append(f"{timeframe}:latest_closed_bucket_missing")
                 series.append(AsOfCandleSeries(timeframe, lookback, health, candles))
+            ticker = self._latest_tickers.get(product_id)
         return AsOfCandleSnapshot(
             product_id=product_id,
             as_of_end=as_of_end,
             series=tuple(series),
             blocked_reasons=tuple(dict.fromkeys(blocked_reasons)),
+            best_bid=None if ticker is None else ticker.best_bid,
+            best_ask=None if ticker is None else ticker.best_ask,
         )
 
     async def apply_backfill(
@@ -724,6 +729,14 @@ class StreamCandlePipeline(StreamCheckpointWriterMixin):
             self.restore_failures += 1
             logger.warning("Streaming candle checkpoint restore failed for %s: %s", product_id, exc)
             return None
+
+    async def process_tickers(self, tickers: Iterable[TickerEvent]) -> None:
+        """Keep the latest bid/ask quote per product for live spread evaluation."""
+        async with self._mutation_lock:
+            for ticker in tickers:
+                previous = self._latest_tickers.get(ticker.product_id)
+                if previous is None or ticker.event_time >= previous.event_time:
+                    self._latest_tickers[ticker.product_id] = ticker
 
     async def process_trades(
         self,

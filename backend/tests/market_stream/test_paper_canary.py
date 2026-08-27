@@ -69,6 +69,51 @@ def test_paper_canary_admission_requires_complete_gate_and_clean_shadow_state():
         )
 
 
+def test_paper_canary_admission_can_waive_incomplete_quantitative_evidence():
+    incomplete = {
+        "ready_for_phase_4": False,
+        "failed_checks": [
+            "evidence_window",
+            "sample_volume",
+            "product_sample_coverage_95",
+            "canonical_sample_volume",
+        ],
+        "blocking_failed_checks": [
+            "evidence_window",
+            "sample_volume",
+            "product_sample_coverage_95",
+            "canonical_sample_volume",
+        ],
+    }
+
+    validate_paper_canary_admission(
+        _stream_shadow_config(),
+        incomplete,
+        resource_budget_reviewed=True,
+        stream_owned=0,
+        accept_incomplete_quantitative_evidence=True,
+    )
+    with pytest.raises(ValueError, match="complete Phase 3 gate"):
+        validate_paper_canary_admission(
+            _stream_shadow_config(),
+            incomplete,
+            resource_budget_reviewed=True,
+            stream_owned=0,
+        )
+    with pytest.raises(ValueError, match="history_ready_100"):
+        validate_paper_canary_admission(
+            _stream_shadow_config(),
+            {
+                **incomplete,
+                "failed_checks": ["history_ready_100"],
+                "blocking_failed_checks": ["history_ready_100"],
+            },
+            resource_budget_reviewed=True,
+            stream_owned=0,
+            accept_incomplete_quantitative_evidence=True,
+        )
+
+
 @pytest.mark.parametrize(
     "config",
     [
