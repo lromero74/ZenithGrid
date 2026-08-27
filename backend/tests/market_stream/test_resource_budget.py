@@ -2,7 +2,7 @@ from copy import deepcopy
 
 import pytest
 
-from app.market_stream.resource_budget import assess_resource_window
+from app.market_stream.resource_budget import MAX_REDIS_STREAM_BYTES, assess_resource_window
 
 
 GIB = 1024**3
@@ -83,8 +83,8 @@ def test_resource_window_accepts_exact_documented_boundaries():
     )
     after["services"]["zenithgrid.service"]["memory_peak_bytes"] = int(2.5 * GIB)
     after.update({
-        "redis_stream_bytes": 48 * MIB,
-        "redis_stream_peak_bytes": 48 * MIB,
+        "redis_stream_bytes": MAX_REDIS_STREAM_BYTES,
+        "redis_stream_peak_bytes": MAX_REDIS_STREAM_BYTES,
         "api_probe_count": 30,
         "api_latency_max_seconds": 2.0,
         "api_probe_max_gap_seconds": 30.0,
@@ -111,7 +111,7 @@ def test_resource_window_accepts_exact_documented_boundaries():
          "counters_monotonic"),
         (lambda _before, after: after["services"]["zenithgrid.service"].update(restarts=1),
          "no_service_restarts"),
-        (lambda _before, after: after.update(redis_stream_peak_bytes=48 * MIB + 1),
+        (lambda _before, after: after.update(redis_stream_peak_bytes=MAX_REDIS_STREAM_BYTES + 1),
          "redis_within_budget"),
         (
             lambda _before, after: after["services"]["zenithgrid.service"].update(
