@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [v3.41.7] - 2026-08-27
+
+### Fixed
+
+- **Old late-trade repair holes no longer keep a pair broken forever.** If a late Coinbase trade marked a candle for content-change repair, and that candle has since aged out of stored history, the stream forgets the hole instead of retrying it for days. Thin pairs such as LSETH no longer latch the 5-minute Phase 3 repair SLA on history the bot no longer uses. This starts a fresh Phase 3 evidence cohort.
+
 ## [v3.41.6] - 2026-08-20
 
 ### Fixed

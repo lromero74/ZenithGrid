@@ -1742,6 +1742,7 @@
       "CandleStore": [
         "__init__",
         "_capacity",
+        "_forget_forced_gaps_before_retained_history",
         "_record_proven_starts",
         "_trim",
         "_validate_candle",
