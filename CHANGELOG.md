@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [v3.41.9] - 2026-08-27
+
+### Added
+
+- **Stream evaluation now uses live Coinbase bid/ask for spread conditions.** Real bots that need spread no longer stay stuck on REST; they can take stream ownership. Missing quotes still skip that close instead of guessing.
+- **Operator stream execution enablement for paper and real routes together.** `deployment/enable-stream-execution.sh` can allowlist multiple `account:bot:user` routes, including real Coinbase accounts, without waiting out the 6-hour volume window when you pass `--accept-incomplete-quantitative-evidence`.
+
 ## [v3.41.8] - 2026-08-27
 
 ### Changed

@@ -7,7 +7,7 @@ import pytest
 
 from app.market_stream.checkpoint import CheckpointBatchError
 from app.market_stream.gap_repair import BoundedCandleBackfill
-from app.market_stream.models import ClosedCandle, ProductStreamState, TradeEvent
+from app.market_stream.models import ClosedCandle, ProductStreamState, TickerEvent, TradeEvent
 from app.market_stream.pipeline import StreamCandlePipeline
 
 
@@ -3207,6 +3207,28 @@ def test_requirement_replacement_rejects_global_series_capacity_before_mutation(
         pipeline.configure_requirements(excessive)
 
     assert pipeline._requirements == original
+
+
+@pytest.mark.asyncio
+async def test_latest_ticker_quotes_are_exposed_on_as_of_snapshot():
+    pipeline = StreamCandlePipeline(redis=AsyncMock())
+    pipeline.configure_requirements({("BTC-USD", "ONE_MINUTE"): 1})
+    await pipeline.process_tickers((
+        TickerEvent(
+            product_id="BTC-USD",
+            price=Decimal("100"),
+            best_bid=Decimal("99.5"),
+            best_ask=Decimal("100.5"),
+            event_time=BASE_TIME + timedelta(seconds=50),
+        ),
+    ))
+
+    snapshot = await pipeline.snapshot_as_of(
+        "BTC-USD", {"ONE_MINUTE": 1}, as_of_end=int(BASE_TIME.timestamp()) + 60,
+    )
+
+    assert snapshot.best_bid == Decimal("99.5")
+    assert snapshot.best_ask == Decimal("100.5")
 
 
 async def _wait_forever():
