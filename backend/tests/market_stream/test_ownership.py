@@ -89,7 +89,7 @@ def test_exact_stream_route_without_strategy_metadata_falls_back_to_rest():
         ),
         ("conditional_dca", {}, True),
         ("bull_flag", {}, False),
-        ("indicator_based", {"base_order_conditions": [{"type": "spread_pct"}]}, False),
+        ("indicator_based", {"base_order_conditions": [{"type": "spread_pct"}]}, True),
         ("indicator_based", {"base_order_conditions": [{"type": "ai_buy"}]}, False),
         ("indicator_based", {"base_order_conditions": [{"type": "fear_greed"}]}, False),
     ],

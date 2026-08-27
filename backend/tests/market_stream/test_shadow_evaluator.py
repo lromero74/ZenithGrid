@@ -697,7 +697,7 @@ async def test_blocked_snapshot_and_external_or_spread_config_suppress_without_s
 
     assert blocked.reason.startswith("snapshot blocked:")
     assert external.reason == "external indicators are not shadow-safe"
-    assert spread.reason == "live spread is unavailable in shadow evaluation"
+    assert spread.reason == "live spread quote is unavailable"
     strategy.analyze_signal.assert_not_awaited()
 
 

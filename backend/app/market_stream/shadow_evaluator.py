@@ -34,6 +34,7 @@ from app.services.rebalance.rebalancer_gates import (
 from app.services.strategy_config import build_effective_strategy_config
 from app.strategies import StrategyRegistry
 from app.market_stream.ownership import stream_new_entry_unsupported_reason
+from app.trading_engine.execution_mode import strategy_needs_live_spread, ticker_spread_pct
 from app.trading_engine.position_manager import get_deal_cooldown_remaining
 
 
@@ -270,6 +271,10 @@ class ShadowStrategyEvaluator:
         unsupported_reason = stream_new_entry_unsupported_reason(bot.strategy_type, config)
         if unsupported_reason:
             return unsupported_reason.replace("stream", "shadow")
+        if strategy_needs_live_spread(bot.strategy_type, config) and (
+            work.snapshot.best_bid is None or work.snapshot.best_ask is None
+        ):
+            return "live spread quote is unavailable"
         return None
 
     async def _analyze(
@@ -369,7 +374,10 @@ class ShadowStrategyEvaluator:
                     db=None,
                     user_id=bot.user_id,
                     product_id=work.snapshot.product_id,
-                    spread_pct=None,
+                    spread_pct=ticker_spread_pct({
+                        "best_bid": work.snapshot.best_bid,
+                        "best_ask": work.snapshot.best_ask,
+                    }),
                 )
             ),
         )
