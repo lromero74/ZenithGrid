@@ -133,6 +133,17 @@ def test_index_returns_requirements_for_exact_account_scoped_routes():
     assert scoped.subscriptions == (selected,)
 
 
+def test_index_keeps_live_execution_routes_and_skips_stopped_ones():
+    live = _subscription(1, 10)
+    index = StreamSubscriptionIndex((live,))
+
+    scoped = index.for_present_routes(((10, 1, 101), (11, 99, 199)))
+
+    assert scoped.subscriptions == (live,)
+    with pytest.raises(ValueError, match="no live stream execution"):
+        index.for_present_routes(((11, 99, 199),))
+
+
 def test_index_rejects_unknown_acceptance_route():
     index = StreamSubscriptionIndex((_subscription(1, 10),))
 
