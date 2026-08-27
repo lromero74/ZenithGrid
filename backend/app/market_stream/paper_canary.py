@@ -14,6 +14,12 @@ from app.models.trading import Account, Bot, Position
 
 
 MINIMUM_PAPER_CANARY_PRODUCTS = 20
+QUANTITATIVE_PAPER_CANARY_WAIVERS = frozenset({
+    "evidence_window",
+    "sample_volume",
+    "product_sample_coverage_95",
+    "canonical_sample_volume",
+})
 
 
 @dataclass(frozen=True)
@@ -42,10 +48,13 @@ def validate_paper_canary_admission(
     *,
     resource_budget_reviewed: bool,
     stream_owned: int,
+    accept_incomplete_quantitative_evidence: bool = False,
 ) -> None:
     """Require a completed shadow gate and a clean transition source state."""
     if not isinstance(config, StreamMarketDataConfig):
         raise ValueError("paper canary admission requires validated stream configuration")
+    if not isinstance(accept_incomplete_quantitative_evidence, bool):
+        raise ValueError("quantitative evidence waiver must be boolean")
     shadow_only = (
         config.enabled
         and config.shadow_mode
@@ -58,10 +67,18 @@ def validate_paper_canary_admission(
         raise ValueError("paper canary admission requires clean shadow-only stream configuration")
     if resource_budget_reviewed is not True:
         raise ValueError("paper canary admission requires explicit resource budget review")
-    if not isinstance(acceptance, dict) or acceptance.get("ready_for_phase_4") is not True:
-        failed = acceptance.get("failed_checks", []) if isinstance(acceptance, dict) else []
-        detail = ",".join(str(value) for value in failed) or "acceptance_not_ready"
-        raise ValueError(f"paper canary admission requires the complete Phase 3 gate: {detail}")
+    if not isinstance(acceptance, dict):
+        raise ValueError("paper canary admission requires the complete Phase 3 gate: acceptance_not_ready")
+    if acceptance.get("ready_for_phase_4") is not True:
+        failed = acceptance.get("blocking_failed_checks", acceptance.get("failed_checks", []))
+        failed_names = {str(value) for value in failed} if isinstance(failed, list) else set()
+        if (
+            not accept_incomplete_quantitative_evidence
+            or not failed_names
+            or not failed_names <= QUANTITATIVE_PAPER_CANARY_WAIVERS
+        ):
+            detail = ",".join(str(value) for value in failed) if isinstance(failed, list) else "acceptance_not_ready"
+            raise ValueError(f"paper canary admission requires the complete Phase 3 gate: {detail}")
     if not isinstance(stream_owned, int) or isinstance(stream_owned, bool) or stream_owned < 0:
         raise ValueError("paper canary stream-owned route count is invalid")
     if stream_owned:
@@ -84,7 +101,7 @@ def validate_paper_canary_activation(
         and not config.shadow_mode
         and not config.shadow_evaluation_enabled
         and config.execution_enabled
-        and config.canary_routes == (route,)
+        and route in config.canary_routes
         and not config.canary_bot_ids
     ):
         raise ValueError("paper canary activation configuration is not exact")
@@ -103,8 +120,6 @@ def validate_paper_canary_activation(
         raise ValueError("paper canary execution health is unavailable")
     expected_health = {
         "enabled": True,
-        "target_routes": expected_products,
-        "active_routes": expected_products,
         "renewal_running": True,
         "activation_failures": 0,
         "renewal_failures": 0,
@@ -114,6 +129,15 @@ def validate_paper_canary_activation(
     for name, expected in expected_health.items():
         if execution_health.get(name) != expected:
             raise ValueError(f"paper canary execution health failed: {name}")
+    target_routes = execution_health.get("target_routes")
+    active_routes = execution_health.get("active_routes")
+    if (
+        target_routes != active_routes
+        or not isinstance(target_routes, int)
+        or isinstance(target_routes, bool)
+        or target_routes < expected_products
+    ):
+        raise ValueError("paper canary execution health failed: target_routes")
 
     if any(not isinstance(record, RouteOwnershipRecord) for record in ownership_records):
         raise ValueError("paper canary ownership state is invalid")
@@ -121,22 +145,26 @@ def validate_paper_canary_activation(
         record for record in ownership_records if record.engine is not OwnershipEngine.REST
     )
     if any(
-        (record.scope.account_id, record.scope.bot_id, record.scope.category_user_id) != route
+        (record.scope.account_id, record.scope.bot_id, record.scope.category_user_id) not in config.canary_routes
         for record in stream_records
     ):
         raise ValueError("stream ownership exists outside the exact canary route")
-    scopes = {record.scope for record in stream_records}
-    products = {record.scope.product_id for record in stream_records}
+    route_records = tuple(
+        record for record in stream_records
+        if (record.scope.account_id, record.scope.bot_id, record.scope.category_user_id) == route
+    )
+    scopes = {record.scope for record in route_records}
+    products = {record.scope.product_id for record in route_records}
     if (
-        len(stream_records) != expected_products
+        len(route_records) != expected_products
         or len(scopes) != expected_products
         or len(products) != expected_products
-        or any(record.engine is not OwnershipEngine.STREAM for record in stream_records)
+        or any(record.engine is not OwnershipEngine.STREAM for record in route_records)
     ):
         raise ValueError("paper canary stream-owned route activation failed")
     if any(
         record.subscription_fingerprint != expected_subscription_fingerprint
-        for record in stream_records
+        for record in route_records
     ):
         raise ValueError("paper canary subscription fingerprint changed during activation")
     if leased_scopes != scopes:
@@ -151,6 +179,8 @@ async def validate_paper_canary_route(
     category_user_id: int,
     minimum_products: int = MINIMUM_PAPER_CANARY_PRODUCTS,
     require_flat: bool = True,
+    allow_real: bool = False,
+    require_active: bool = True,
 ) -> PaperCanaryRoute:
     """Validate one active, flat, exact-account paper bot for stream execution."""
     scope = (account_id, bot_id, category_user_id)
@@ -160,6 +190,8 @@ async def validate_paper_canary_route(
         raise ValueError("paper canary minimum product count must be a positive integer")
     if not isinstance(require_flat, bool):
         raise ValueError("paper canary flat-position requirement must be boolean")
+    if not isinstance(allow_real, bool) or not isinstance(require_active, bool):
+        raise ValueError("paper canary real/active flags must be boolean")
 
     result = await db.execute(
         select(Account, Bot)
@@ -176,9 +208,16 @@ async def validate_paper_canary_route(
     if row is None:
         raise ValueError("paper canary exact account/bot/category-user route was not found")
     account, bot = row
-    if not account.is_active or account.type != "cex" or not account.is_paper_trading:
-        raise ValueError("paper canary requires an active CEX paper-trading account")
-    if not bot.is_active or bot.exchange_type != "cex" or bot.market_type != "spot":
+    if not account.is_active or account.type != "cex":
+        raise ValueError("stream canary requires an active CEX account")
+    if account.is_paper_trading is not True:
+        if not allow_real:
+            raise ValueError("paper canary requires an active CEX paper-trading account")
+        if account.exchange not in (None, "coinbase"):
+            raise ValueError("real stream canary requires a Coinbase CEX account")
+    if bot.exchange_type != "cex" or bot.market_type != "spot":
+        raise ValueError("stream canary requires a CEX spot bot")
+    if require_active and not bot.is_active:
         raise ValueError("paper canary requires an active bot using CEX spot execution")
     unsupported = stream_new_entry_unsupported_reason(bot.strategy_type, bot.strategy_config)
     if unsupported is not None:

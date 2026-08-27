@@ -326,6 +326,8 @@ class StreamSupervisorRuntimeMixin:
                             )
                         if message.statuses:
                             self.queue_product_statuses(message.statuses)
+                        if message.tickers:
+                            await self.candle_pipeline.process_tickers(message.tickers)
                         desired_products = set(self._desired_eligible_products)
                         subscribed_products = tuple(sorted(self._shard_products[shard_id] & desired_products))
                         published = await self.candle_pipeline.process_trades(

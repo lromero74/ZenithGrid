@@ -4,7 +4,6 @@ from enum import Enum
 
 from app.market_stream.config import StreamMarketDataConfig
 from app.strategies.indicator_based_helpers import needs_aggregate_indicators
-from app.trading_engine.execution_mode import strategy_needs_live_spread
 
 
 SUPPORTED_STREAM_ENTRY_STRATEGIES = frozenset({"conditional_dca", "indicator_based"})
@@ -21,8 +20,6 @@ def stream_new_entry_unsupported_reason(strategy_type: str, strategy_config: dic
     if strategy_type not in SUPPORTED_STREAM_ENTRY_STRATEGIES:
         return "strategy is not supported by stream evaluation"
     config = strategy_config or {}
-    if strategy_needs_live_spread(strategy_type, config):
-        return "live spread is unavailable in stream evaluation"
     needs = needs_aggregate_indicators(
         config.get("base_order_conditions", []),
         config.get("safety_order_conditions", []),

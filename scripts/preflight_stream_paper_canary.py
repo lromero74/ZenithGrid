@@ -37,6 +37,10 @@ async def run(
     route: tuple[int, int, int],
     *,
     resource_budget_reviewed: bool,
+    accept_incomplete_quantitative_evidence: bool = False,
+    allow_real: bool = False,
+    require_flat: bool = True,
+    require_active: bool = True,
 ) -> dict[str, int | bool | str]:
     client = aioredis.from_url(redis_url, decode_responses=True)
     try:
@@ -67,6 +71,7 @@ async def run(
             gate,
             resource_budget_reviewed=resource_budget_reviewed,
             stream_owned=stream_owned,
+            accept_incomplete_quantitative_evidence=accept_incomplete_quantitative_evidence,
         )
         async with async_session_maker() as db:
             candidate = await validate_paper_canary_route(
@@ -74,12 +79,29 @@ async def run(
                 account_id=route[0],
                 bot_id=route[1],
                 category_user_id=route[2],
+                allow_real=allow_real,
+                require_flat=require_flat,
+                require_active=require_active,
             )
         products = health.get("products")
         if not isinstance(products, dict) or not products:
             raise RuntimeError("stream product coverage is unavailable")
         index = await StreamRequirementLoader().load_subscription_index(products)
         subscription = index.subscription_for_bot(candidate.bot_id)
+        if subscription is None:
+            if require_active:
+                raise RuntimeError("stream canary subscription is unavailable")
+            return {
+                "account_id": candidate.account_id,
+                "bot_id": candidate.bot_id,
+                "category_user_id": candidate.category_user_id,
+                "product_count": 0,
+                "subscription_fingerprint": "0" * 64,
+                "phase_3_ready": True,
+                "resource_budget_reviewed": True,
+                "stream_owned_before": stream_owned,
+                "allowlisted_inactive": True,
+            }
         filtered_products = validate_paper_canary_subscription(
             candidate,
             subscription,
@@ -103,6 +125,10 @@ def main() -> int:
     parser.add_argument("--route", required=True)
     parser.add_argument("--redis-url", default=settings.redis_url)
     parser.add_argument("--resource-budget-reviewed", action="store_true")
+    parser.add_argument("--accept-incomplete-quantitative-evidence", action="store_true")
+    parser.add_argument("--allow-real", action="store_true")
+    parser.add_argument("--allow-open-positions", action="store_true")
+    parser.add_argument("--allow-inactive", action="store_true")
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args()
     try:
@@ -112,6 +138,10 @@ def main() -> int:
                 args.redis_url,
                 route,
                 resource_budget_reviewed=args.resource_budget_reviewed,
+                accept_incomplete_quantitative_evidence=args.accept_incomplete_quantitative_evidence,
+                allow_real=args.allow_real,
+                require_flat=not args.allow_open_positions,
+                require_active=not args.allow_inactive,
             )
         )
     except Exception as exc:

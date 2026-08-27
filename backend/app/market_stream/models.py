@@ -164,6 +164,8 @@ class AsOfCandleSnapshot:
     as_of_end: int
     series: tuple[AsOfCandleSeries, ...]
     blocked_reasons: tuple[str, ...]
+    best_bid: Decimal | None = None
+    best_ask: Decimal | None = None
 
     def __post_init__(self) -> None:
         if not is_valid_product_id(self.product_id):
@@ -183,6 +185,15 @@ class AsOfCandleSnapshot:
             or any(not isinstance(reason, str) or not reason for reason in self.blocked_reasons)
         ):
             raise ValueError("snapshot blocked reasons must be unique non-empty strings")
+        for quote in (self.best_bid, self.best_ask):
+            if quote is not None and (not quote.is_finite() or quote <= 0):
+                raise ValueError("snapshot ticker quotes must be finite and positive")
+        if (
+            self.best_bid is not None
+            and self.best_ask is not None
+            and self.best_bid > self.best_ask
+        ):
+            raise ValueError("snapshot best_bid cannot exceed best_ask")
         if not self.blocked_reasons:
             for item in self.series:
                 interval = TIMEFRAME_MAP[item.timeframe]
