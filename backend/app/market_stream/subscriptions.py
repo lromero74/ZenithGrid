@@ -197,3 +197,27 @@ class StreamSubscriptionIndex:
         if not selected:
             raise ValueError("stream acceptance routes cannot be empty")
         return StreamSubscriptionIndex(selected)
+
+    def for_present_routes(
+        self,
+        routes: Iterable[tuple[int, int, int]],
+    ) -> "StreamSubscriptionIndex":
+        """Return live canary subscriptions, skipping stopped/unindexed routes."""
+        selected = []
+        seen_routes = set()
+        for account_id, bot_id, category_user_id in routes:
+            route = (account_id, bot_id, category_user_id)
+            if route in seen_routes:
+                raise ValueError("stream execution routes cannot contain duplicates")
+            seen_routes.add(route)
+            subscription = self._by_bot.get(bot_id)
+            if subscription is None or (
+                subscription.account_id,
+                subscription.bot_id,
+                subscription.category_user_id,
+            ) != route:
+                continue
+            selected.append(subscription)
+        if not selected:
+            raise ValueError("stream execution has no live canary subscriptions")
+        return StreamSubscriptionIndex(selected)
