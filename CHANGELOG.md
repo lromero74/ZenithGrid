@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Added
+
+- **Broader Business news coverage.** Entrepreneur and PYMNTS now provide small-business, payments, fintech, and
+  banking coverage in the default News catalog.
+
 ## [v3.41.15] - 2026-08-27
 
 ### Fixed
