@@ -182,7 +182,6 @@ class ShadowCloseCaptureWriter:
                     logger.warning(
                         "Streaming shadow close capture delayed; retaining %d closes for retry",
                         len(batch),
-                        exc_info=True,
                     )
                     if self.retry_delay_seconds:
                         await asyncio.sleep(self.retry_delay_seconds)

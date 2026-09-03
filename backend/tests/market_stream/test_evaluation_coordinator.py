@@ -966,6 +966,33 @@ async def test_live_capture_fails_before_reservation_when_global_cap_is_exceeded
 
 
 @pytest.mark.asyncio
+async def test_capture_skips_blocked_snapshots_without_consuming_durable_capacity():
+    subscription = _subscription()
+    index = StreamSubscriptionIndex((subscription,))
+    pipeline = StreamCandlePipeline(redis=AsyncMock())
+    pipeline.configure_requirements(index.requirements)
+    journal = FakeJournal()
+    handler = AsyncMock(side_effect=_result)
+    coordinator = ShadowEvaluationCoordinator(
+        index,
+        pipeline,
+        journal,
+        FakeStateStore(),
+        handler,
+        max_pending=1,
+    )
+    await coordinator.start()
+
+    report = await coordinator.capture_closes((_candle(),))
+    await coordinator.stop()
+
+    assert report == ShadowCaptureReport(0, 0, 0, 0)
+    assert journal.reserve_many_calls == []
+    assert journal.pending == {}
+    handler.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 async def test_exact_global_route_ceiling_completes_one_close_without_backlog():
     subscriptions = tuple(
         _subscription(
