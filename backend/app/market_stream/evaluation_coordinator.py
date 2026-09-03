@@ -333,6 +333,8 @@ class ShadowEvaluationCoordinator:
                     requirements,
                     as_of_end=candle.start + TIMEFRAME_MAP[candle.timeframe],
                 )
+                if not snapshot.ready:
+                    continue
                 for subscription in subscriptions:
                     work = ShadowEvaluationWork(subscription, candle.timeframe, candle.start, snapshot)
                     pending = self._pending_for_work(work)
