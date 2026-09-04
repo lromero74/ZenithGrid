@@ -307,6 +307,28 @@ class ShadowEvaluationCoordinator:
         capture_index = subscription_index or self.subscription_index
         if not isinstance(capture_index, StreamSubscriptionIndex):
             raise ValueError("shadow close capture subscription index is invalid")
+        prepared: list[tuple[ShadowEvaluationWork, ShadowPendingWork]] = []
+        ordered = sorted(candles, key=lambda item: (item.start, TIMEFRAME_MAP[item.timeframe], item.product_id))
+        for candle in ordered:
+            subscriptions = capture_index.subscriptions_for_close(candle.product_id, candle.timeframe)
+            subscriptions = tuple(
+                subscription
+                for subscription in subscriptions
+                if self.subscription_index.subscription_for_bot(subscription.bot_id) == subscription
+            )
+            if not subscriptions:
+                continue
+            requirements = capture_index.requirements_for_close(candle.product_id, candle.timeframe)
+            snapshot = await self.candle_pipeline.snapshot_as_of(
+                candle.product_id,
+                requirements,
+                as_of_end=candle.start + TIMEFRAME_MAP[candle.timeframe],
+            )
+            if not snapshot.ready:
+                continue
+            for subscription in subscriptions:
+                work = ShadowEvaluationWork(subscription, candle.timeframe, candle.start, snapshot)
+                prepared.append((work, self._pending_for_work(work)))
         async with self._coordination_lock:
             while not self._terminal_recovery.empty():
                 pending = self._terminal_recovery.get_nowait()
@@ -317,28 +339,10 @@ class ShadowEvaluationCoordinator:
             reserved = 0
             admitted = 0
             by_account: dict[int, list[tuple[ShadowEvaluationWork, ShadowPendingWork]]] = {}
-            ordered = sorted(candles, key=lambda item: (item.start, TIMEFRAME_MAP[item.timeframe], item.product_id))
-            for candle in ordered:
-                subscriptions = capture_index.subscriptions_for_close(candle.product_id, candle.timeframe)
-                subscriptions = tuple(
-                    subscription
-                    for subscription in subscriptions
-                    if self.subscription_index.subscription_for_bot(subscription.bot_id) == subscription
-                )
-                if not subscriptions:
+            for work, pending in prepared:
+                if self.subscription_index.subscription_for_bot(work.subscription.bot_id) != work.subscription:
                     continue
-                requirements = capture_index.requirements_for_close(candle.product_id, candle.timeframe)
-                snapshot = await self.candle_pipeline.snapshot_as_of(
-                    candle.product_id,
-                    requirements,
-                    as_of_end=candle.start + TIMEFRAME_MAP[candle.timeframe],
-                )
-                if not snapshot.ready:
-                    continue
-                for subscription in subscriptions:
-                    work = ShadowEvaluationWork(subscription, candle.timeframe, candle.start, snapshot)
-                    pending = self._pending_for_work(work)
-                    by_account.setdefault(subscription.account_id, []).append((work, pending))
+                by_account.setdefault(work.subscription.account_id, []).append((work, pending))
             captured_count = sum(len(account_work) for account_work in by_account.values())
             if (
                 self.scheduler.pending_work
@@ -447,6 +451,8 @@ class ShadowEvaluationCoordinator:
                             )
                             self._deferred.pop(work.work_key, None)
                             self._replaying_routes.discard(work.route_key)
+                    if outcome != "failed":
+                        async with self._coordination_lock:
                             await self._admit_deferred()
                     break
                 except asyncio.TimeoutError:

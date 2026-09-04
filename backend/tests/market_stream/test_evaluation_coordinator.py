@@ -838,6 +838,61 @@ async def test_coordinator_lock_contention_does_not_timeout_terminal_acknowledge
 
 
 @pytest.mark.asyncio
+async def test_capture_snapshot_io_does_not_block_terminal_acknowledgement():
+    subscription = _subscription()
+    index = StreamSubscriptionIndex((subscription,))
+    pipeline = StreamCandlePipeline(redis=AsyncMock())
+    pipeline.configure_requirements(index.requirements)
+    pipeline.store.append(_candle(60), recorded_at=NOW)
+    pipeline.store.append(_candle(120), recorded_at=NOW)
+    journal = FakeJournal()
+    handler_started = asyncio.Event()
+    release_handler = asyncio.Event()
+    snapshot_started = asyncio.Event()
+    release_snapshot = asyncio.Event()
+
+    async def delayed_result(work):
+        handler_started.set()
+        await release_handler.wait()
+        return _result(work)
+
+    coordinator = ShadowEvaluationCoordinator(
+        index,
+        pipeline,
+        journal,
+        FakeStateStore(),
+        AsyncMock(side_effect=delayed_result),
+        redis_timeout_seconds=0.05,
+    )
+    await coordinator.start()
+    await coordinator.capture_closes((_candle(60),))
+    await handler_started.wait()
+
+    original_snapshot = pipeline.snapshot_as_of
+
+    async def blocked_snapshot(*args, **kwargs):
+        snapshot_started.set()
+        await release_snapshot.wait()
+        return await original_snapshot(*args, **kwargs)
+
+    pipeline.snapshot_as_of = blocked_snapshot
+    second = asyncio.create_task(coordinator.capture_closes((_candle(120),)))
+    await snapshot_started.wait()
+    release_handler.set()
+    await asyncio.wait_for(coordinator.scheduler.join(), timeout=0.3)
+    first_acked = not any(
+        work.candle_start == 60
+        for records in journal.pending.values()
+        for work in records.values()
+    )
+    release_snapshot.set()
+    await second
+    await coordinator.stop()
+
+    assert first_acked
+
+
+@pytest.mark.asyncio
 async def test_shutdown_while_terminal_waits_for_lock_replays_after_restart():
     subscription = _subscription()
     index = StreamSubscriptionIndex((subscription,))
@@ -883,7 +938,7 @@ async def test_shutdown_while_terminal_waits_for_lock_replays_after_restart():
 
 
 @pytest.mark.asyncio
-async def test_terminal_lock_wait_cannot_exceed_global_capacity():
+async def test_terminal_ack_during_capture_snapshot_does_not_trip_global_capacity():
     subscription = _subscription()
     index = StreamSubscriptionIndex((subscription,))
     pipeline = StreamCandlePipeline(redis=AsyncMock())
@@ -929,8 +984,7 @@ async def test_terminal_lock_wait_cannot_exceed_global_capacity():
     await asyncio.sleep(0.02)
     release_snapshot.set()
 
-    with pytest.raises(RuntimeError, match="global durable work capacity"):
-        await newer_capture
+    await newer_capture
     await coordinator.scheduler.join()
     report = await coordinator.capture_closes(())
     await coordinator.scheduler.join()
