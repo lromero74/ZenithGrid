@@ -752,6 +752,69 @@ async def test_execution_supervisor_refuses_product_universe_above_canonical_cap
 
 
 @pytest.mark.asyncio
+async def test_execution_supervisor_counts_transport_products_for_canonical_capacity():
+    usd = tuple(f"COIN{index}-USD" for index in range(23))
+    usdc = tuple(f"COIN{index}-USDC" for index in range(23))
+    products = usd + usdc
+    subscription = BotStreamSubscription(
+        bot_id=41,
+        category_user_id=7,
+        account_id=10,
+        strategy_type="conditional_dca",
+        requirements=tuple((product_id, "ONE_MINUTE", 2) for product_id in products),
+        open_position_product_ids=(),
+    )
+    loader = MagicMock()
+    loader.load_subscription_index = AsyncMock(return_value=StreamSubscriptionIndex((subscription,)))
+    coordinator = MagicMock(
+        start=AsyncMock(return_value=True),
+        stop=AsyncMock(return_value=()),
+        capture_closes=AsyncMock(),
+    )
+    controller = MagicMock(
+        activate_index=AsyncMock(return_value=0),
+        start=AsyncMock(return_value=False),
+        stop=AsyncMock(),
+        abort_startup=AsyncMock(),
+    )
+    redis = AsyncMock()
+    redis.get.return_value = None
+    records = [
+        {"product_id": product_id, "status": "online", "trading_disabled": False}
+        for product_id in usd
+    ]
+    records.extend(
+        {
+            "product_id": product_id,
+            "status": "online",
+            "trading_disabled": False,
+            "alias": product_id.replace("-USDC", "-USD"),
+        }
+        for product_id in usdc
+    )
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(
+            enabled=True,
+            shadow_mode=False,
+            execution_enabled=True,
+            canary_routes=((10, 41, 7),),
+            canonical_close_requests_per_minute=48,
+            subscribe_delay_seconds=0.125,
+        ),
+        redis=redis,
+        product_loader=AsyncMock(return_value=records),
+        connect=lambda _endpoint: SocketContext(BlockingSocket([])),
+        requirement_loader=loader,
+        backfill=AsyncMock(),
+        execution_evaluation_factory=MagicMock(return_value=coordinator),
+        route_ownership_controller=controller,
+    )
+
+    assert await supervisor.start() is True
+    await supervisor.stop()
+
+
+@pytest.mark.asyncio
 async def test_execution_supervisor_hands_routes_back_when_coordinator_start_fails():
     redis = AsyncMock()
     redis.get.return_value = None
