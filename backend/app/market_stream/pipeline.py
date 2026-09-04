@@ -735,6 +735,7 @@ class StreamCandlePipeline(StreamCheckpointWriterMixin):
             if timeframe == "ONE_MINUTE":
                 self.builder.restore_closed(newest)
             restored += 1
+        self._seed_alias_history_from_transports()
         return restored
 
     async def _load_history(self, product_id: str, timeframe: str) -> tuple[ClosedCandle, ...]:
