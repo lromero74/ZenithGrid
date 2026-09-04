@@ -573,6 +573,10 @@ class StreamCandlePipeline(StreamCheckpointWriterMixin):
                     blocked_reasons.append(f"{timeframe}:latest_closed_bucket_missing")
                 series.append(AsOfCandleSeries(timeframe, lookback, health, candles))
             ticker = self._latest_tickers.get(product_id)
+            if ticker is None:
+                transport_product = self._product_transports.get(product_id, product_id)
+                if transport_product != product_id:
+                    ticker = self._latest_tickers.get(transport_product)
         return AsOfCandleSnapshot(
             product_id=product_id,
             as_of_end=as_of_end,

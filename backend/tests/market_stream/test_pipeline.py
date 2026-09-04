@@ -3342,5 +3342,41 @@ async def test_restore_seeds_alias_history_from_transport_product():
     assert [candle.product_id for candle in snapshot.series[0].candles] == ["BTC-USDC"] * 3
 
 
+@pytest.mark.asyncio
+async def test_alias_snapshot_reuses_transport_ticker_quotes():
+    pipeline = StreamCandlePipeline(redis=AsyncMock())
+    pipeline.configure_requirements({
+        ("BTC-USD", "ONE_MINUTE"): 1,
+        ("BTC-USDC", "ONE_MINUTE"): 1,
+    })
+    as_of_end = int(BASE_TIME.timestamp()) + 60
+    pipeline.store.append(
+        ClosedCandle(
+            product_id="BTC-USD",
+            timeframe="ONE_MINUTE",
+            start=int(BASE_TIME.timestamp()),
+            open=Decimal("100"),
+            high=Decimal("100"),
+            low=Decimal("100"),
+            close=Decimal("100"),
+            volume=Decimal("1"),
+            trade_count=1,
+        ),
+        recorded_at=BASE_TIME,
+    )
+    pipeline.configure_product_transports({"BTC-USD": "BTC-USD", "BTC-USDC": "BTC-USD"})
+    pipeline._latest_tickers["BTC-USD"] = TickerEvent(
+        product_id="BTC-USD",
+        price=Decimal("100"),
+        best_bid=Decimal("99.5"),
+        best_ask=Decimal("100.5"),
+        event_time=BASE_TIME,
+    )
+    snapshot = await pipeline.snapshot_as_of("BTC-USDC", {"ONE_MINUTE": 1}, as_of_end=as_of_end)
+    assert snapshot.ready is True
+    assert snapshot.best_bid == Decimal("99.5")
+    assert snapshot.best_ask == Decimal("100.5")
+
+
 async def _wait_forever():
     await asyncio.Event().wait()
