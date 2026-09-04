@@ -1037,6 +1037,60 @@ async def test_scheduler_leaves_failed_work_unacknowledged_for_durable_replay():
 
 
 @pytest.mark.asyncio
+async def test_terminal_handler_error_does_not_stop_later_work():
+    subscription = _subscription(requirements=(("ONE_MINUTE", 1),))
+    index = StreamSubscriptionIndex((subscription,))
+    pipeline = StreamCandlePipeline(redis=AsyncMock())
+    pipeline.configure_requirements(index.requirements)
+    pipeline.store.append(_candle(60), recorded_at=NOW)
+    pipeline.store.append(_candle(120), recorded_at=NOW)
+    first = await _snapshot(pipeline, as_of_end=120, requirements={"ONE_MINUTE": 1})
+    second = await _snapshot(pipeline, as_of_end=180, requirements={"ONE_MINUTE": 1})
+    terminal = AsyncMock(side_effect=[RuntimeError("ack failed"), None])
+    scheduler = _scheduler(
+        index,
+        AsyncMock(side_effect=_result),
+        terminal_handler=terminal,
+        worker_count=1,
+    )
+    await scheduler.start()
+
+    scheduler.enqueue_work(ShadowEvaluationWork(subscription, "ONE_MINUTE", 60, first))
+    await scheduler.join()
+    scheduler.enqueue_work(ShadowEvaluationWork(subscription, "ONE_MINUTE", 120, second))
+    await scheduler.join()
+    await scheduler.stop()
+
+    assert scheduler.completed_work == 2
+    assert terminal.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_newer_close_for_same_route_stales_older_queued_work():
+    subscription = _subscription(requirements=(("ONE_MINUTE", 1),))
+    index = StreamSubscriptionIndex((subscription,))
+    pipeline = StreamCandlePipeline(redis=AsyncMock())
+    pipeline.configure_requirements(index.requirements)
+    for start in (60, 120, 180):
+        pipeline.store.append(_candle(start), recorded_at=NOW)
+    older = await _snapshot(pipeline, as_of_end=120, requirements={"ONE_MINUTE": 1})
+    newer = await _snapshot(pipeline, as_of_end=240, requirements={"ONE_MINUTE": 1})
+    handler = AsyncMock(side_effect=_result)
+    scheduler = _scheduler(index, handler, worker_count=1)
+
+    assert scheduler.enqueue_work(ShadowEvaluationWork(subscription, "ONE_MINUTE", 60, older)).accepted == 1
+    assert scheduler.enqueue_work(ShadowEvaluationWork(subscription, "ONE_MINUTE", 180, newer)).accepted == 1
+    await scheduler.start()
+    await scheduler.join()
+    await scheduler.stop()
+
+    assert handler.await_count == 1
+    assert handler.await_args.args[0].trigger_start == 180
+    assert scheduler.stale_work == 1
+    assert scheduler.completed_work == 1
+
+
+@pytest.mark.asyncio
 async def test_scheduler_rejects_queued_work_after_subscription_identity_changes():
     original = _subscription(bot_id=1, account_id=10, category_user_id=100, requirements=(("ONE_MINUTE", 1),))
     moved = _subscription(bot_id=1, account_id=20, category_user_id=100, requirements=(("ONE_MINUTE", 1),))

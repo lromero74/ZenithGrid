@@ -14,7 +14,11 @@ from app.market_stream.models import ClosedCandle
 from app.market_stream.pipeline import StreamCandlePipeline
 from app.market_stream.shadow_state import ShadowClaim, ShadowEvaluationResult, ShadowRoute
 from app.market_stream.shadow_work_journal import ShadowPendingWork
-from app.market_stream.subscriptions import BotStreamSubscription, StreamSubscriptionIndex
+from app.market_stream.subscriptions import (
+    BotStreamSubscription,
+    StreamSubscriptionIndex,
+    subscription_fingerprint,
+)
 
 
 NOW = datetime(2026, 7, 13, 12, 0, tzinfo=timezone.utc)
@@ -1065,6 +1069,31 @@ async def test_restart_discards_stale_config_fingerprint_without_evaluating():
     handler.assert_not_awaited()
     assert journal.pending == {}
     assert coordinator.stale_journal_work == 1
+
+
+@pytest.mark.asyncio
+async def test_restore_pending_acks_unready_snapshots_without_evaluating():
+    subscription = _subscription()
+    pending = ShadowPendingWork(
+        route=ShadowRoute(10, 1, 100, "BTC-USD", "ONE_MINUTE"),
+        candle_start=60,
+        subscription_fingerprint=subscription_fingerprint(subscription),
+    )
+    index = StreamSubscriptionIndex((subscription,))
+    pipeline = StreamCandlePipeline(redis=AsyncMock())
+    pipeline.configure_requirements(index.requirements)
+    journal = FakeJournal((pending,))
+    handler = AsyncMock(side_effect=_result)
+    coordinator = ShadowEvaluationCoordinator(index, pipeline, journal, FakeStateStore(), handler)
+
+    await coordinator.start()
+    await coordinator.scheduler.join()
+    await coordinator.stop()
+
+    handler.assert_not_awaited()
+    assert journal.pending == {}
+    assert coordinator.stale_journal_work == 1
+    assert coordinator.scheduler.completed_work == 0
 
 
 @pytest.mark.asyncio
