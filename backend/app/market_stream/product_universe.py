@@ -112,6 +112,10 @@ class ProductUniverseCoordinatorMixin:
             self.canonical_backfill.configure_product_transports(mapping)
         if isinstance(self.parity_service, CandleParityService):
             self.parity_service.configure_product_transports(mapping)
+        pipeline = getattr(self, "candle_pipeline", None)
+        configure_pipeline = getattr(pipeline, "configure_product_transports", None)
+        if callable(configure_pipeline):
+            configure_pipeline(mapping)
 
     async def refresh_product_universe(self) -> bool:
         candidate_plan = build_product_subscription_plan(await self.product_loader())
