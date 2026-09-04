@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [v3.41.20] - 2026-09-04
+
+### Fixed
+
+- **Stream execution startup counts Coinbase transport products, not USD/USDC aliases, against the canonical REST budget.** Starting the real USDC canary doubled the logical universe to 354 and crashed the trader because the 240/min close budget was compared to aliases. BTC-USD and BTC-USDC share one REST transport, so they count once.
+
 ## [v3.41.19] - 2026-09-04
 
 ### Fixed
