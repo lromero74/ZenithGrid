@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [v3.41.17] - 2026-09-04
+
+### Fixed
+
+- **Stream evaluation drops 1-minute work that is more than one close behind the latest for that route.** The paper canary filled the 2,000-per-account durable queue with hours of leftover 1-minute closes, so workers never reached the live candle and bot 57 stayed at 0 evaluated pairs. Restored unready snapshots are acknowledged instead of being evaluated.
+
 ## [v3.41.16] - 2026-09-03
 
 ### Fixed

@@ -112,6 +112,7 @@ class SchedulerEnqueueReport:
     duplicates: int
     overflowed: int
     deferred: tuple[ShadowEvaluationWork, ...]
+    superseded: tuple[ShadowEvaluationWork, ...] = ()
 
 
 class ShadowEvaluationScheduler:
@@ -186,6 +187,7 @@ class ShadowEvaluationScheduler:
         self._known_work: set[tuple[int, int, int, str, str, int]] = set()
         self._claim_tokens: dict[tuple[int, int, int, str, str, int], str] = {}
         self._deferred_route_starts: dict[tuple[int, int, int, str, str], int] = {}
+        self._latest_start_by_route: dict[tuple[int, int, int, str, str], int] = {}
         self._active_work: dict[int, ShadowEvaluationWork] = {}
         self._pending_by_account: dict[int, int] = {}
         self._terminal_pending_by_account: dict[int, int] = {}
@@ -227,6 +229,11 @@ class ShadowEvaluationScheduler:
         self._deferred_route_starts = {
             route: start
             for route, start in self._deferred_route_starts.items()
+            if route in current_routes
+        }
+        self._latest_start_by_route = {
+            route: start
+            for route, start in self._latest_start_by_route.items()
             if route in current_routes
         }
 
@@ -293,6 +300,7 @@ class ShadowEvaluationScheduler:
         duplicates = 0
         overflowed = 0
         deferred = []
+        superseded = []
         for work in items:
             if not isinstance(work, ShadowEvaluationWork):
                 raise ValueError("shadow scheduler work item is invalid")
@@ -301,6 +309,14 @@ class ShadowEvaluationScheduler:
                 raise ValueError("shadow scheduler work subscription is stale or unknown")
             if work.work_key in self._known_work:
                 duplicates += 1
+                continue
+            interval = TIMEFRAME_MAP[work.trigger_timeframe]
+            latest_start = self._latest_start_by_route.get(work.route_key)
+            if latest_start is None or work.trigger_start > latest_start:
+                self._latest_start_by_route[work.route_key] = work.trigger_start
+            elif work.trigger_start < latest_start - interval:
+                self.stale_work += 1
+                superseded.append(work)
                 continue
             deferred_start = self._deferred_route_starts.get(work.route_key)
             if deferred_start is not None and work.trigger_start > deferred_start:
@@ -336,6 +352,7 @@ class ShadowEvaluationScheduler:
             duplicates=duplicates,
             overflowed=overflowed,
             deferred=tuple(deferred),
+            superseded=tuple(superseded),
         )
 
     async def run_worker(self, worker_id: int) -> None:
@@ -350,6 +367,11 @@ class ShadowEvaluationScheduler:
                 try:
                     current = self.subscription_index.subscription_for_bot(work.subscription.bot_id)
                     if current != work.subscription:
+                        outcome = "stale"
+                    elif work.trigger_start < (
+                        self._latest_start_by_route.get(work.route_key, work.trigger_start)
+                        - TIMEFRAME_MAP[work.trigger_timeframe]
+                    ):
                         outcome = "stale"
                     else:
                         outcome = await self._run_with_retries(work)

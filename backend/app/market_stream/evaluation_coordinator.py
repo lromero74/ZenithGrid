@@ -357,7 +357,13 @@ class ShadowEvaluationCoordinator:
                         continue
                     report = self.scheduler.enqueue_work(work)
                     admitted += report.accepted
-                    if report.deferred:
+                    if report.superseded:
+                        await asyncio.wait_for(
+                            self.journal.acknowledge(pending),
+                            timeout=self.scheduler.redis_timeout_seconds,
+                        )
+                        self.stale_journal_work += 1
+                    elif report.deferred:
                         self._deferred[work.work_key] = pending
             if self.bot_telemetry is not None:
                 await self.bot_telemetry.record_captures(tuple(
@@ -383,7 +389,23 @@ class ShadowEvaluationCoordinator:
                 self.stale_journal_work += 1
                 continue
             work = await self._work_from_pending(subscription, pending)
+            if work is None:
+                await asyncio.wait_for(
+                    self.journal.acknowledge(pending),
+                    timeout=self.scheduler.redis_timeout_seconds,
+                )
+                self._deferred.pop(key, None)
+                self.stale_journal_work += 1
+                continue
             report = self.scheduler.enqueue_work(work)
+            if report.superseded:
+                await asyncio.wait_for(
+                    self.journal.acknowledge(pending),
+                    timeout=self.scheduler.redis_timeout_seconds,
+                )
+                self._deferred.pop(key, None)
+                self.stale_journal_work += 1
+                continue
             if report.accepted or report.duplicates:
                 self._deferred.pop(key, None)
                 self._replaying_routes.add(route_key)
@@ -394,7 +416,7 @@ class ShadowEvaluationCoordinator:
         self,
         subscription: BotStreamSubscription,
         pending: ShadowPendingWork,
-    ) -> ShadowEvaluationWork:
+    ) -> ShadowEvaluationWork | None:
         requirements = {
             timeframe: lookback
             for product_id, timeframe, lookback in subscription.evaluation_requirements
@@ -405,6 +427,8 @@ class ShadowEvaluationCoordinator:
             requirements,
             as_of_end=pending.candle_start + TIMEFRAME_MAP[pending.route.timeframe],
         )
+        if not snapshot.ready:
+            return None
         return ShadowEvaluationWork(subscription, pending.route.timeframe, pending.candle_start, snapshot)
 
     async def _acknowledge_terminal(self, work: ShadowEvaluationWork, outcome: str) -> None:
