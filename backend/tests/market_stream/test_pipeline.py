@@ -3304,5 +3304,43 @@ async def test_alias_snapshot_reuses_transport_one_minute_history():
     ]
 
 
+@pytest.mark.asyncio
+async def test_restore_seeds_alias_history_from_transport_product():
+    as_of_end = int(BASE_TIME.timestamp())
+    usd_history = tuple(
+        ClosedCandle(
+            product_id="BTC-USD",
+            timeframe="ONE_MINUTE",
+            start=as_of_end - offset,
+            open=Decimal("100"),
+            high=Decimal("100"),
+            low=Decimal("100"),
+            close=Decimal("100"),
+            volume=Decimal("1"),
+            trade_count=1,
+        )
+        for offset in (180, 120, 60)
+    )
+    checkpoints = AsyncMock()
+    checkpoints.load_checkpoint.return_value = None
+
+    async def load_history(product_id, timeframe, *, capacity):
+        return usd_history if product_id == "BTC-USD" else ()
+
+    checkpoints.load_history.side_effect = load_history
+    pipeline = StreamCandlePipeline(redis=AsyncMock(), checkpoint_store=checkpoints)
+    pipeline.configure_requirements({
+        ("BTC-USD", "ONE_MINUTE"): 3,
+        ("BTC-USDC", "ONE_MINUTE"): 3,
+    })
+    pipeline.configure_product_transports({"BTC-USD": "BTC-USD", "BTC-USDC": "BTC-USD"})
+
+    await pipeline.restore(("BTC-USD", "BTC-USDC"), started_at=BASE_TIME)
+    snapshot = await pipeline.snapshot_as_of("BTC-USDC", {"ONE_MINUTE": 3}, as_of_end=as_of_end)
+
+    assert snapshot.ready is True
+    assert [candle.product_id for candle in snapshot.series[0].candles] == ["BTC-USDC"] * 3
+
+
 async def _wait_forever():
     await asyncio.Event().wait()
