@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [v3.41.22] - 2026-09-04
+
+### Fixed
+
+- **USDC stream snapshots reuse the USD transport ticker.** The real USDC canary requires live spread quotes; those tickers were stored only on BTC-USD, so every evaluated pair was suppressed as "live spread quote is unavailable."
+
 ## [v3.41.21] - 2026-09-04
 
 ### Fixed
