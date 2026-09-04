@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [v3.41.21] - 2026-09-04
+
+### Fixed
+
+- **Alias candle history is seeded after checkpoint restore.** The v3.41.19 copy ran before Redis history was loaded, so USDC canary snapshots still had only a few dozen live minutes and never evaluated.
+
 ## [v3.41.20] - 2026-09-04
 
 ### Fixed
