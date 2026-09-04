@@ -474,12 +474,16 @@ class CoinbaseStreamSupervisor(
                 self._requirements,
             )
             required_products = {product_id for product_id, _timeframe in self._requirements}
+            required_transports = {
+                self._pinned_product_transports.get(product_id, product_id)
+                for product_id in required_products
+            }
             canonical_capacity = self.config.canonical_close_requests_per_minute - (
                 STREAM_HISTORY_REPAIR_REQUESTS_PER_MINUTE
                 + STREAM_PARITY_DIAGNOSTIC_REQUESTS_PER_MINUTE
                 + STREAM_REPLAY_REQUESTS_PER_MINUTE
             )
-            if self.config.execution_enabled and len(required_products) > canonical_capacity:
+            if self.config.execution_enabled and len(required_transports) > canonical_capacity:
                 raise RuntimeError(
                     "stream execution canonical close capacity is below the eligible product universe"
                 )
