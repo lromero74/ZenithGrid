@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [v3.41.18] - 2026-09-04
+
+### Fixed
+
+- **Stream close capture no longer holds the evaluation lock while loading candle snapshots.** Workers were stuck acknowledging finished work while the next 193-product snapshot batch ran, so lagged 1-minute closes could not drain and the paper canary's durable queue climbed back toward the 2,000-per-account cap.
+
 ## [v3.41.17] - 2026-09-04
 
 ### Fixed
