@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [v3.41.19] - 2026-09-04
+
+### Fixed
+
+- **USD/USDC stream aliases now copy existing one-minute history onto the logical product.** Starting the real USDC canary subscribed 161 USDC pairs that only had ~20 live minutes of history, so strategy snapshots never became ready and the bot never evaluated. Alias products now reuse the already-warm USD transport candles.
+
 ## [v3.41.18] - 2026-09-04
 
 ### Fixed

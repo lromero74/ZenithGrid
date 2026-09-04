@@ -4,6 +4,7 @@ import asyncio
 import logging
 import math
 from collections.abc import Iterable, Mapping
+from dataclasses import replace
 from datetime import datetime, timezone
 from typing import Any
 
@@ -113,6 +114,7 @@ class StreamCandlePipeline(StreamCheckpointWriterMixin):
         self._product_close_shards: dict[str, int] = {}
         self._last_published_rollup_start: dict[tuple[str, str], int] = {}
         self._provisional_closes: dict[tuple[str, str, int], ClosedCandle] = {}
+        self._product_transports: dict[str, str] = {}
 
     async def set_close_source_active(
         self,
@@ -226,7 +228,42 @@ class StreamCandlePipeline(StreamCheckpointWriterMixin):
             self._product_close_watermarks.pop(product_id, None)
             self._product_close_shards.pop(product_id, None)
             self._restart_observed_at.pop(product_id, None)
+        self._seed_alias_history_from_transports()
         return dict(self._requirements)
+
+    def configure_product_transports(self, mapping: Mapping[str, str]) -> None:
+        """Pin logical products to their Coinbase REST/stream transport identity."""
+        if not isinstance(mapping, Mapping):
+            raise ValueError("product transport mapping must be a mapping")
+        normalized = dict(mapping)
+        if any(
+            not is_valid_product_id(logical_product)
+            or not is_valid_product_id(transport_product)
+            for logical_product, transport_product in normalized.items()
+        ):
+            raise ValueError("product transport mapping contains an invalid product")
+        if any(
+            normalized.get(transport_product, transport_product) != transport_product
+            for transport_product in normalized.values()
+        ):
+            raise ValueError("product transport mapping targets must be final")
+        self._product_transports = normalized
+        self._seed_alias_history_from_transports()
+
+    def _seed_alias_history_from_transports(self) -> None:
+        recorded_at = datetime.now(timezone.utc)
+        for logical_product, transport_product in self._product_transports.items():
+            if logical_product == transport_product:
+                continue
+            for timeframe in self._required_timeframes.get(logical_product, ()):
+                transport_history = self.store.get_history(transport_product, timeframe)
+                if not transport_history:
+                    continue
+                logical_history = self.store.get_history(logical_product, timeframe)
+                if len(logical_history) >= len(transport_history):
+                    continue
+                copied = tuple(replace(candle, product_id=logical_product) for candle in transport_history)
+                self.store.replace_history(copied, recorded_at=recorded_at)
 
     async def replace_requirements(
         self,
