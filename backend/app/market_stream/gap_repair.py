@@ -212,6 +212,7 @@ class BoundedCandleBackfill:
         priority_keys: set[tuple[str, str]] | None = None,
         secondary_priority_keys: set[tuple[str, str]] | None = None,
         request_limit: int | None = None,
+        batch_request_limit: int | None = None,
     ) -> RequirementBackfillResult:
         selection_limit = self.max_requests_per_run if request_limit is None else request_limit
         if (
@@ -220,6 +221,13 @@ class BoundedCandleBackfill:
             or not 1 <= selection_limit <= self.max_requests_per_run
         ):
             raise ValueError("temporary request limit must be between 1 and the per-run backfill budget")
+        if batch_request_limit is not None and (
+            not isinstance(batch_request_limit, int) or isinstance(batch_request_limit, bool)
+            or batch_request_limit <= 0
+        ):
+            raise ValueError("temporary soft batch limit must be a positive integer")
+        batch_limits = [limit for limit in (self.max_requests_per_batch, batch_request_limit) if limit is not None]
+        batch_limit = min(batch_limits) if batch_limits else None
         gap_anchors = gap_anchors or {}
         gap_windows = gap_windows or {}
         prior_candles = prior_candles or {}
@@ -241,6 +249,7 @@ class BoundedCandleBackfill:
             priority_keys or set(),
             secondary_priority_keys or set(),
             request_limit=selection_limit,
+            batch_limit=batch_limit,
         )
         page_cache: dict[tuple[str, int, int, str], asyncio.Task[list[dict[str, Any]]]] = {}
 
@@ -302,6 +311,7 @@ class BoundedCandleBackfill:
         secondary_priority_keys: set[tuple[str, str]],
         *,
         request_limit: int,
+        batch_limit: int | None,
     ) -> tuple[list[_BackfillPlan], list[tuple[str, str]], dict[tuple[str, str], str]]:
         priority = tuple(plan for plan in plans if (plan.product_id, plan.timeframe) in priority_keys)
         secondary_keys = secondary_priority_keys - priority_keys
@@ -315,6 +325,7 @@ class BoundedCandleBackfill:
             priority,
             cursor=self._priority_selection_cursor,
             request_limit=request_limit,
+            batch_limit=batch_limit,
             selected_pages=selected_pages,
         )
         remaining = request_limit - used
@@ -322,6 +333,7 @@ class BoundedCandleBackfill:
             secondary,
             cursor=self._secondary_priority_selection_cursor,
             request_limit=remaining,
+            batch_limit=batch_limit,
             selected_pages=selected_pages,
         )
         self._secondary_priority_selection_cursor = secondary_cursor
@@ -333,6 +345,7 @@ class BoundedCandleBackfill:
             regular,
             cursor=self._selection_cursor,
             request_limit=remaining,
+            batch_limit=batch_limit,
             selected_pages=selected_pages,
         )
         selected.extend(normal_selected)
@@ -347,6 +360,7 @@ class BoundedCandleBackfill:
         cursor: int,
         request_limit: int,
         selected_pages: set[tuple[str, int, int, str]],
+        batch_limit: int | None,
     ) -> tuple[
         list[_BackfillPlan],
         list[tuple[str, str]],
@@ -371,10 +385,10 @@ class BoundedCandleBackfill:
             if len(plan_pages) > self.max_requests_per_run:
                 errors[key] = "series requires more requests than the per-run backfill budget"
             elif incremental_request_count <= remaining and (
-                self.max_requests_per_batch is None
+                batch_limit is None
                 or not selected_pages
                 or incremental_request_count == 0
-                or len(selected_pages) + incremental_request_count <= self.max_requests_per_batch
+                or len(selected_pages) + incremental_request_count <= batch_limit
             ):
                 selected.append(plan)
                 selected_pages.update(plan_pages)
