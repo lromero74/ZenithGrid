@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [v3.41.31] - 2026-09-05
+
+### Fixed
+
+- Apply history repairs in smaller batches so newly detected gaps do not wait behind an entire minute's request allocation.
+- Continue successful repair catch-up promptly when more work is queued, preserving rate limits, failure backoff, and support for larger individual histories.
+
 ## [v3.41.30] - 2026-09-05
 
 ### Fixed

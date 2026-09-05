@@ -4889,8 +4889,10 @@ async def test_periodic_repair_limits_batch_to_effective_rest_budget():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("elapsed", "expected_sleep"), [(15.0, 45.0), (75.0, 0.0)])
-async def test_periodic_repair_interval_is_measured_from_iteration_start(elapsed, expected_sleep):
+@pytest.mark.parametrize(("elapsed", "progress", "expected_sleep"), [
+    (15.0, False, 45.0), (75.0, False, 0.0), (0.25, True, 0.75), (15.0, True, 0.0),
+])
+async def test_periodic_repair_interval_is_measured_from_iteration_start(elapsed, progress, expected_sleep):
     key = ("BTC-USD", "ONE_MINUTE")
     pipeline = MagicMock()
     pipeline.get_repair_requirements.return_value = {key: 2}
@@ -4900,7 +4902,8 @@ async def test_periodic_repair_interval_is_measured_from_iteration_start(elapsed
     pipeline.apply_backfill = AsyncMock()
     backfill = AsyncMock()
     backfill.backfill_requirements.return_value = RequirementBackfillResult(
-        completed={}, deferred=(key,), errors={}, request_count=0,
+        completed={key: (_closed_candle(),)} if progress else {},
+        deferred=(("ETH-USD", "ONE_MINUTE"),), errors={}, request_count=1 if progress else 0,
     )
     sleep = AsyncMock(side_effect=asyncio.CancelledError)
     supervisor = CoinbaseStreamSupervisor(
