@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [v3.41.24] - 2026-09-04
+
+### Fixed
+
+- **USDC stream snapshots ignore quote-less alias tickers and reuse the USD transport bid/ask.** The live RSI canary was capturing ready pairs but suppressing every one as "live spread quote is unavailable" because a USDC ticker without best bid/ask hid the working USD quotes.
+
 ## [v3.41.23] - 2026-09-04
 
 ### Fixed
