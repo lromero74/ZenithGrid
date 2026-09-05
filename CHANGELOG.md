@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [v3.41.27] - 2026-09-04
+
+### Fixed
+
+- **Stale 3-minute and 5-minute stream candles catch up from live 1-minute history.** After restarts the 1-minute series stayed current while 3-minute closes lagged nearly an hour, so every snapshot was blocked and the live USDC canary stayed at zero evaluated pairs.
+- Catch-up preserves existing candle history, avoids duplicate publications, and continues to block data gaps and quarantined feeds.
+
 ## [v3.41.26] - 2026-09-04
 
 ### Fixed
