@@ -1811,6 +1811,7 @@
     "classes": {
       "CanonicalCloseFinalizer": [
         "__init__",
+        "_ready_close_batches",
         "finalization_telemetry",
         "finalize_ready_candles",
         "pending_series",

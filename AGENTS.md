@@ -34,8 +34,9 @@ before touching code. Do not force anything.
 
 ## Core rules (see CLAUDE.md for the full set)
 
-- **New work in dev branches** — never commit directly to `main`. Merge only after
-  the user confirms.
+- **New work in dev branches** — never commit directly to `main`. After required
+  checks pass, merge and deploy work within the user's requested scope without
+  asking for separate release confirmation. Honor any explicit request to hold a release.
 - **Test first (TDD).** Write the failing test before the implementation.
 - **Lint everything.** Python: `flake8 --max-line-length=120`. TypeScript:
   `npx tsc --noEmit`. Tests must pass with **zero failures and zero warnings**.
