@@ -957,79 +957,98 @@ class StreamCandlePipeline(StreamCheckpointWriterMixin):
             source_candle = pending.pop(0)
             product_id = source_candle.product_id
             source_timeframe = source_candle.timeframe
-            if self.store.get_health(product_id, source_timeframe) is not ProductStreamState.HEALTHY:
+            source_health = self.store.get_health(product_id, source_timeframe)
+            if source_health is ProductStreamState.GAP:
                 continue
             for timeframe in sorted(
                 self._rollup_targets.get(product_id, {}).get(source_timeframe, set()),
                 key=TIMEFRAME_MAP.__getitem__,
             ):
                 interval = TIMEFRAME_MAP[timeframe]
-                target_end = int(
+                current_target_end = int(
                     (
                         close_clock.timestamp()
                         - self.builder.allowed_lateness_seconds
                         - self.builder.close_settle_delay_seconds
                     ) // interval
                 ) * interval
-                target_start = target_end - interval
-                if target_start < 0:
+                current_target_start = current_target_end - interval
+                if current_target_start < 0:
                     continue
+                source_history = self.store.get_history(product_id, source_timeframe)
+                if not source_history:
+                    continue
+                aligned = (source_history[0].start // interval) * interval
+                first_window = aligned if aligned == source_history[0].start else aligned + interval
+                required = self._requirements.get((product_id, timeframe), 1)
+                earliest_needed = current_target_start - (required - 1) * interval
+                target_key = (product_id, timeframe)
                 target_history = self.store.get_history(product_id, timeframe)
-                existing = None
-                if target_history and target_history[-1].start >= target_start:
+                # Catch up the unpublished tail only. Older missing buckets belong
+                # to backfill; appending behind an existing close is a conflict.
+                target_start = max(
+                    first_window,
+                    earliest_needed,
+                    target_history[-1].start if target_history else 0,
+                    self._last_published_rollup_start.get(target_key, -interval) + interval,
+                )
+                while target_start <= current_target_start:
+                    target_end = target_start + interval
+                    target_history = self.store.get_history(product_id, timeframe)
                     existing = next(
                         (candle for candle in reversed(target_history) if candle.start == target_start),
                         None,
+                    ) if target_history else None
+                    if existing is not None:
+                        if not existing._synthetic and not canonical_source:
+                            self._last_published_rollup_start[target_key] = target_start
+                            published.append(existing)
+                            pending.append(existing)
+                            target_start += interval
+                            continue
+                    source_history = self.store.get_history(product_id, source_timeframe)
+                    history = tuple(
+                        candle for candle in source_history
+                        if target_start <= candle.start < target_end
                     )
-                    if existing is None:
-                        continue
-                    target_key = (product_id, timeframe)
-                    if target_start <= self._last_published_rollup_start.get(target_key, -1):
-                        continue
-                    if not existing._synthetic and not canonical_source:
-                        self._last_published_rollup_start[target_key] = target_start
-                        published.append(existing)
-                        pending.append(existing)
-                        continue
-                source_history = self.store.get_history(product_id, source_timeframe)
-                history = tuple(
-                    candle for candle in source_history
-                    if target_start <= candle.start < target_end
-                )
-                prior_close = next(
-                    (candle.close for candle in reversed(source_history) if candle.start < target_start),
-                    None,
-                )
-                if history and history[0].start > target_start and prior_close is None:
-                    continue
-                rolled = rollup_closed_candles(
-                    history,
-                    timeframe,
-                    source_start=target_start,
-                    source_end=target_end,
-                    prior_close=prior_close,
-                )
-                if not rolled:
-                    continue
-                candidate = rolled[-1]
-                if candidate.start != target_start:
-                    continue
-                if existing is not None and (existing._synthetic or canonical_source) and not candidate._synthetic:
-                    replacement = tuple(
-                        candidate if stored.start == candidate.start else stored
-                        for stored in target_history
+                    prior_close = next(
+                        (candle.close for candle in reversed(source_history) if candle.start < target_start),
+                        None,
                     )
-                    self.store.replace_history(replacement, recorded_at=recorded_at, repaired_starts=set())
-                    stored = True
-                elif existing is not None:
-                    candidate = existing
-                    stored = True
-                else:
-                    stored = self.store.append(candidate, recorded_at=recorded_at)
-                if stored:
-                    self._last_published_rollup_start[(product_id, timeframe)] = candidate.start
-                    published.append(candidate)
-                    pending.append(candidate)
+                    if history and history[0].start > target_start and prior_close is None:
+                        target_start += interval
+                        continue
+                    rolled = rollup_closed_candles(
+                        history,
+                        timeframe,
+                        source_start=target_start,
+                        source_end=target_end,
+                        prior_close=prior_close,
+                    )
+                    if not rolled:
+                        target_start += interval
+                        continue
+                    candidate = rolled[-1]
+                    if candidate.start != target_start:
+                        target_start += interval
+                        continue
+                    if existing is not None and (existing._synthetic or canonical_source) and not candidate._synthetic:
+                        replacement = tuple(
+                            candidate if stored.start == candidate.start else stored
+                            for stored in target_history
+                        )
+                        self.store.replace_history(replacement, recorded_at=recorded_at, repaired_starts=set())
+                        stored = True
+                    elif existing is not None:
+                        candidate = existing
+                        stored = True
+                    else:
+                        stored = self.store.append(candidate, recorded_at=recorded_at)
+                    if stored:
+                        self._last_published_rollup_start[(product_id, timeframe)] = candidate.start
+                        published.append(candidate)
+                        pending.append(candidate)
+                    target_start += interval
         return tuple(published)
 
     async def begin_observation(
