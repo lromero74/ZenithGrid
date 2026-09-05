@@ -3378,5 +3378,49 @@ async def test_alias_snapshot_reuses_transport_ticker_quotes():
     assert snapshot.best_ask == Decimal("100.5")
 
 
+@pytest.mark.asyncio
+async def test_alias_snapshot_replaces_quoteless_logical_ticker_with_transport_quotes():
+    pipeline = StreamCandlePipeline(redis=AsyncMock())
+    pipeline.configure_requirements({
+        ("BTC-USD", "ONE_MINUTE"): 1,
+        ("BTC-USDC", "ONE_MINUTE"): 1,
+    })
+    as_of_end = int(BASE_TIME.timestamp()) + 60
+    pipeline.store.append(
+        ClosedCandle(
+            product_id="BTC-USD",
+            timeframe="ONE_MINUTE",
+            start=int(BASE_TIME.timestamp()),
+            open=Decimal("100"),
+            high=Decimal("100"),
+            low=Decimal("100"),
+            close=Decimal("100"),
+            volume=Decimal("1"),
+            trade_count=1,
+        ),
+        recorded_at=BASE_TIME,
+    )
+    pipeline.configure_product_transports({"BTC-USD": "BTC-USD", "BTC-USDC": "BTC-USD"})
+    pipeline._latest_tickers["BTC-USDC"] = TickerEvent(
+        product_id="BTC-USDC",
+        price=Decimal("100"),
+        best_bid=None,
+        best_ask=None,
+        event_time=BASE_TIME,
+    )
+    pipeline._latest_tickers["BTC-USD"] = TickerEvent(
+        product_id="BTC-USD",
+        price=Decimal("100"),
+        best_bid=Decimal("99.5"),
+        best_ask=Decimal("100.5"),
+        event_time=BASE_TIME,
+    )
+
+    snapshot = await pipeline.snapshot_as_of("BTC-USDC", {"ONE_MINUTE": 1}, as_of_end=as_of_end)
+
+    assert snapshot.best_bid == Decimal("99.5")
+    assert snapshot.best_ask == Decimal("100.5")
+
+
 async def _wait_forever():
     await asyncio.Event().wait()
