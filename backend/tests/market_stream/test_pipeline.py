@@ -3422,5 +3422,142 @@ async def test_alias_snapshot_replaces_quoteless_logical_ticker_with_transport_q
     assert snapshot.best_ask == Decimal("100.5")
 
 
+def _minute_candle(start: int, timeframe: str = "ONE_MINUTE") -> ClosedCandle:
+    return ClosedCandle(
+        product_id="BTC-USD",
+        timeframe=timeframe,
+        start=start,
+        open=Decimal("100"),
+        high=Decimal("101"),
+        low=Decimal("99"),
+        close=Decimal("100"),
+        volume=Decimal("1"),
+        trade_count=1,
+    )
+
+
+@pytest.mark.asyncio
+async def test_stale_three_and_five_minute_rollups_catch_up_from_live_one_minute_history():
+    pipeline = StreamCandlePipeline(redis=AsyncMock(), checkpoint_store=AsyncMock())
+    requirements = {
+        ("BTC-USD", "ONE_MINUTE"): 18,
+        ("BTC-USD", "THREE_MINUTE"): 3,
+        ("BTC-USD", "FIVE_MINUTE"): 2,
+    }
+    pipeline.configure_requirements(requirements)
+    base = int(BASE_TIME.timestamp())
+    for minute in range(18):
+        pipeline.store.append(
+            _minute_candle(base + minute * 60),
+            recorded_at=BASE_TIME + timedelta(minutes=minute + 1),
+        )
+    pipeline.store.append(_minute_candle(base, "THREE_MINUTE"), recorded_at=BASE_TIME + timedelta(minutes=3))
+    pipeline.store.append(_minute_candle(base, "FIVE_MINUTE"), recorded_at=BASE_TIME + timedelta(minutes=5))
+
+    latest_one_minute = base + 17 * 60
+    as_of_end = latest_one_minute + 60
+    blocked = await pipeline.snapshot_as_of(
+        "BTC-USD",
+        {"ONE_MINUTE": 18, "THREE_MINUTE": 3, "FIVE_MINUTE": 2},
+        as_of_end=as_of_end,
+    )
+    assert blocked.ready is False
+    assert any("THREE_MINUTE:latest_closed_bucket_missing" in reason for reason in blocked.blocked_reasons)
+    assert any("FIVE_MINUTE:latest_closed_bucket_missing" in reason for reason in blocked.blocked_reasons)
+
+    await pipeline.process_trades(
+        (),
+        received_at=datetime.fromtimestamp(as_of_end + 2, tz=timezone.utc),
+        product_ids=("BTC-USD",),
+    )
+
+    snapshot = await pipeline.snapshot_as_of(
+        "BTC-USD",
+        {"ONE_MINUTE": 18, "THREE_MINUTE": 3, "FIVE_MINUTE": 2},
+        as_of_end=as_of_end,
+    )
+    expected_three = ((as_of_end // 180) * 180) - 180
+    expected_five = ((as_of_end // 300) * 300) - 300
+    assert pipeline.store.get_history("BTC-USD", "THREE_MINUTE")[-1].start == expected_three
+    assert pipeline.store.get_history("BTC-USD", "FIVE_MINUTE")[-1].start == expected_five
+    assert snapshot.ready is True
+
+
+@pytest.mark.parametrize("existing_minutes", [(9,), (0, 9)])
+def test_rollup_catchup_preserves_partial_target_history(existing_minutes):
+    pipeline = StreamCandlePipeline(redis=AsyncMock(), checkpoint_store=AsyncMock())
+    pipeline.configure_requirements({("BTC-USD", "ONE_MINUTE"): 18, ("BTC-USD", "THREE_MINUTE"): 6})
+    base = int(BASE_TIME.timestamp())
+    for minute in range(18):
+        pipeline.store.append(_minute_candle(base + minute * 60), recorded_at=BASE_TIME)
+    existing = tuple(_minute_candle(base + minute * 60, "THREE_MINUTE") for minute in existing_minutes)
+    pipeline.store.replace_history(existing, recorded_at=BASE_TIME)
+
+    published = pipeline._rollup_ready_candles(
+        (), recorded_at=BASE_TIME + timedelta(minutes=18, seconds=2), product_ids=("BTC-USD",),
+    )
+
+    history = pipeline.store.get_history("BTC-USD", "THREE_MINUTE")
+    assert history[:len(existing)] == existing
+    assert [candle.start for candle in history[len(existing):]] == [base + 12 * 60, base + 15 * 60]
+    assert published[-1] == history[-1]
+    assert pipeline._rollup_ready_candles(
+        (), recorded_at=BASE_TIME + timedelta(minutes=18, seconds=2), product_ids=("BTC-USD",),
+    ) == ()
+
+
+@pytest.mark.parametrize("quarantined", [False, True])
+def test_rollup_catchup_blocks_quarantined_source(quarantined):
+    pipeline = StreamCandlePipeline(redis=AsyncMock(), checkpoint_store=AsyncMock())
+    pipeline.configure_requirements({("BTC-USD", "ONE_MINUTE"): 30, ("BTC-USD", "THREE_MINUTE"): 3})
+    base = int(BASE_TIME.timestamp())
+    for minute in range(9):
+        pipeline.store.append(_minute_candle(base + minute * 60), recorded_at=BASE_TIME)
+    if quarantined:
+        pipeline.store.set_parity_quarantine("BTC-USD", "ONE_MINUTE", True)
+    else:
+        pipeline.store.mark_gap("BTC-USD", "ONE_MINUTE", bucket_start=base)
+
+    assert pipeline._rollup_ready_candles(
+        (), recorded_at=BASE_TIME + timedelta(minutes=9, seconds=2), product_ids=("BTC-USD",),
+    ) == ()
+    assert pipeline.store.get_history("BTC-USD", "THREE_MINUTE") == ()
+
+
+def test_rollup_catchup_uses_warming_source():
+    pipeline = StreamCandlePipeline(redis=AsyncMock(), checkpoint_store=AsyncMock())
+    pipeline.configure_requirements({("BTC-USD", "ONE_MINUTE"): 30, ("BTC-USD", "THREE_MINUTE"): 3})
+    base = int(BASE_TIME.timestamp())
+    for minute in range(9):
+        pipeline.store.append(_minute_candle(base + minute * 60), recorded_at=BASE_TIME)
+    assert pipeline.store.get_health("BTC-USD", "ONE_MINUTE") is ProductStreamState.WARMING
+
+    published = pipeline._rollup_ready_candles(
+        (), recorded_at=BASE_TIME + timedelta(minutes=9, seconds=2), product_ids=("BTC-USD",),
+    )
+
+    assert [candle.start for candle in published] == [base, base + 180, base + 360]
+    assert all(candle.volume == Decimal("3") and candle.trade_count == 3 for candle in published)
+    assert pipeline.store.get_health("BTC-USD", "THREE_MINUTE") is ProductStreamState.HEALTHY
+
+
+def test_rollup_catchup_cascades_to_ten_minute():
+    pipeline = StreamCandlePipeline(redis=AsyncMock(), checkpoint_store=AsyncMock())
+    pipeline.configure_requirements({("BTC-USD", "ONE_MINUTE"): 30, ("BTC-USD", "TEN_MINUTE"): 2})
+    base = int(BASE_TIME.timestamp())
+    for minute in range(30):
+        pipeline.store.append(_minute_candle(base + minute * 60), recorded_at=BASE_TIME)
+
+    published = pipeline._rollup_ready_candles(
+        (), recorded_at=BASE_TIME + timedelta(minutes=30, seconds=2), product_ids=("BTC-USD",),
+    )
+
+    ten_minute = tuple(candle for candle in published if candle.timeframe == "TEN_MINUTE")
+    assert [candle.start for candle in ten_minute] == [base + 20 * 60]
+    assert ten_minute[0].volume == Decimal("10")
+    assert ten_minute[0].trade_count == 10
+    assert len({(candle.timeframe, candle.start) for candle in published}) == len(published)
+
+
 async def _wait_forever():
     await asyncio.Event().wait()
