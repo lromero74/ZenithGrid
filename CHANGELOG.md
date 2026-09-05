@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [v3.41.23] - 2026-09-04
+
+### Fixed
+
+- **Live stream canaries evaluate raw candle closes without waiting for Coinbase REST confirmation.** Canonical REST still finalizes Phase 3 evidence, but execution capture no longer sits behind that queue, which had left the real USDC canary at zero evaluated pairs.
+
 ## [v3.41.22] - 2026-09-04
 
 ### Fixed
