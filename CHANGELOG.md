@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [v3.41.28] - 2026-09-05
+
+### Fixed
+
+- Stream evaluation routes resume after an expired or unavailable deferred candle is discarded, instead of remaining blocked behind it.
+- Current captured candles supersede outdated replay work while preserving durable result notifications and account isolation.
+
 ## [v3.41.27] - 2026-09-04
 
 ### Fixed
