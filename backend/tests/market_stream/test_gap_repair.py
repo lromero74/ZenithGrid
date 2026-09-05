@@ -12,6 +12,64 @@ from app.market_stream.gap_repair import MAX_LEARNED_COARSE_SEEDS, BackfillError
 from app.market_stream.candle_store import CandleStore
 from app.market_stream.models import ClosedCandle, ProductStreamState
 from app.market_stream.repair_coordination import log_repair_result
+from app.market_stream.rest_budget import StreamRestRequestBudget
+
+
+@pytest.mark.asyncio
+async def test_multi_page_repair_progresses_under_one_request_per_minute_owner_quota():
+    now = 0.0
+    emitted = []
+
+    async def advance(delay):
+        nonlocal now
+        now += delay
+
+    async def fetch(product, start, end, timeframe):
+        emitted.append(now)
+        return [_rest_candle(stamp) for stamp in range(start, end, 60)]
+
+    budget = StreamRestRequestBudget(
+        max_requests_per_minute=20, repair_requests_per_minute=1,
+        canonical_requests_per_minute=18, parity_requests_per_minute=1,
+        clock=lambda: now, sleep=advance,
+    )
+    backfill = BoundedCandleBackfill(
+        fetch_candles=fetch, request_permit=budget.reserve_request,
+        max_requests_per_run=20, max_requests_per_batch=8,
+    )
+    requirements = {("BTC-USD", "ONE_MINUTE"): 301, ("ETH-USD", "ONE_MINUTE"): 1}
+    first = await backfill.backfill_requirements(requirements, end=60_000, batch_request_limit=1)
+
+    assert len(first.completed[("BTC-USD", "ONE_MINUTE")]) == 301
+    assert first.deferred == (("ETH-USD", "ONE_MINUTE"),)
+    assert emitted == [0, 60]
+    second = await backfill.backfill_requirements(requirements, end=60_000, batch_request_limit=1)
+    assert ("ETH-USD", "ONE_MINUTE") in second.completed
+    assert second.deferred == (("BTC-USD", "ONE_MINUTE"),)
+    assert emitted == [0, 60, 120]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("temporary_limit,expected", [(1, 1), (20, 8)])
+async def test_temporary_batch_limit_cannot_enlarge_configured_soft_batch(temporary_limit, expected):
+    backfill = BoundedCandleBackfill(
+        fetch_candles=AsyncMock(return_value=[_rest_candle(59_940)]),
+        max_requests_per_run=20, max_requests_per_batch=8,
+    )
+    result = await backfill.backfill_requirements(
+        {(f"COIN{i}-USD", "ONE_MINUTE"): 1 for i in range(10)},
+        end=60_000, batch_request_limit=temporary_limit,
+    )
+    assert len(result.completed) == expected
+    assert result.request_count == expected
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("limit", [0, -1, True, 1.5])
+async def test_backfill_rejects_invalid_temporary_soft_batch_limit(limit):
+    backfill = BoundedCandleBackfill(fetch_candles=AsyncMock())
+    with pytest.raises(ValueError, match="soft batch limit"):
+        await backfill.backfill_requirements({}, end=60_000, batch_request_limit=limit)
 
 
 @pytest.mark.asyncio

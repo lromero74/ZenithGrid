@@ -4847,7 +4847,7 @@ def test_repair_telemetry_bounds_and_sorts_active_live_gap_samples():
 
 
 @pytest.mark.asyncio
-async def test_periodic_repair_limits_batch_to_effective_rest_budget():
+async def test_periodic_repair_uses_owner_quota_as_soft_batch_limit():
     key = ("BTC-USD", "ONE_MINUTE")
     pipeline = MagicMock()
     pipeline.get_repair_requirements.return_value = {key: 2}
@@ -4883,7 +4883,8 @@ async def test_periodic_repair_limits_batch_to_effective_rest_budget():
         await supervisor._repair_candles()
 
     assert rest_budget.snapshot()["effective_max_requests_per_minute"] == 5
-    assert backfill.backfill_requirements.await_args.kwargs["request_limit"] == 1
+    assert "request_limit" not in backfill.backfill_requirements.await_args.kwargs
+    assert backfill.backfill_requirements.await_args.kwargs["batch_request_limit"] == 1
     assert backfill.backfill_requirements.await_args.kwargs["priority_keys"] == {key}
     assert backfill.backfill_requirements.await_args.kwargs["secondary_priority_keys"] == set()
 
