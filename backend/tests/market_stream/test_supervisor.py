@@ -311,6 +311,38 @@ async def test_health_loop_uses_canonical_acceptance_requirements_for_readiness(
     pipeline.get_acceptance_state_for.assert_awaited_once_with(requirements)
 
 
+@pytest.mark.parametrize("maximum,expected_repair,expected_canonical,expected_parity", [
+    (240, 59, 177, 1), (180, 1, 175, 1), (5, 1, 1, 0),
+])
+def test_history_warmup_uses_spare_capacity_after_reserving_each_canonical_transport(
+    maximum, expected_repair, expected_canonical, expected_parity,
+):
+    budget = StreamRestRequestBudget(max_requests_per_minute=maximum)
+    pipeline = MagicMock()
+    requirement = ("COIN0-USD", "ONE_DAY")
+    pipeline.get_warming_requirements.return_value = {requirement: 100}
+    pipeline.get_repair_requirements.return_value = {requirement: 100}
+    pipeline.get_gap_requirements.return_value = {}
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True), redis=AsyncMock(), candle_pipeline=pipeline, rest_budget=budget,
+    )
+    supervisor._requirements = {
+        (f"COIN{i}-{quote}", "ONE_DAY"): 100 for i in range(177) for quote in ("USD", "USDC")
+    }
+    supervisor._pinned_product_transports = {f"COIN{i}-USDC": f"COIN{i}-USD" for i in range(177)}
+
+    supervisor._rebalance_rest_budget()
+
+    assert budget.owner_limits == {
+        "repair": expected_repair, "canonical": expected_canonical, "parity": expected_parity, "replay": 3,
+    }
+    assert sum(budget.owner_limits.values()) == maximum
+    supervisor._repair_not_before[requirement] = datetime.now(timezone.utc).timestamp() + 60
+    supervisor._rebalance_rest_budget()
+    assert budget.owner_limits["repair"] == 0
+    assert budget.owner_limits["canonical"] == maximum - 4
+
+
 def test_rest_budget_rebalances_for_warming_repairs_and_ready_parity():
     budget = MagicMock(spec=StreamRestRequestBudget)
     budget.max_requests_per_minute = 20
