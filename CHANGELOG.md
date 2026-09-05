@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [v3.41.26] - 2026-09-04
+
+### Fixed
+
+- **Stream evaluation no longer waits for unused BATCH candle history.** Multi-pair bots were requiring 15-minute/1-hour/4-hour lookbacks just because those sit in the REST batch set, and spread filters added another 15-minute candle demand even though spread is a live ticker. After a restart the live USDC canary had zero ready snapshots.
+
 ## [v3.41.25] - 2026-09-04
 
 ### Fixed
