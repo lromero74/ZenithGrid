@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [v3.41.35] - 2026-09-05
+
+### Fixed
+
+- Give queued trading-data requests a turn after four priority streaming requests so continuous history and candle traffic cannot indefinitely overtake them. Physical request spacing, serialization, and rate-limit cooldown still apply.
+- Report why streaming evaluations are waiting for candle history, including missing timeframes and history counts, with diagnostic output limited to once per minute. Readiness checks remain enforced.
+
 ## [v3.41.34] - 2026-09-05
 
 ### Fixed
