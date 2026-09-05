@@ -1194,6 +1194,41 @@ async def test_supervisor_records_stream_close_latency_before_canonical_finaliza
 
 
 @pytest.mark.asyncio
+async def test_execution_captures_raw_closes_without_waiting_for_canonical_rest():
+    published_at = datetime(2026, 8, 9, 13, 20, tzinfo=timezone.utc)
+    raw = _closed_candle()
+    pipeline = AsyncMock()
+    pipeline.drain_parity_invalidations.return_value = ()
+    writer = MagicMock()
+    writer.queue_closes.return_value = 1
+    parity = MagicMock()
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(
+            enabled=True,
+            shadow_mode=False,
+            execution_enabled=True,
+            canary_routes=((10, 41, 7),),
+        ),
+        redis=AsyncMock(),
+        candle_pipeline=pipeline,
+        requirement_loader=MagicMock(),
+        backfill=AsyncMock(),
+        parity_service=parity,
+        execution_evaluation_factory=MagicMock(),
+        route_ownership_controller=MagicMock(),
+    )
+    supervisor._requirements = {("BTC-USD", "ONE_MINUTE"): 2}
+    supervisor.shadow_close_capture_writer = writer
+
+    await supervisor.handle_published_candles((raw,), published_at=published_at)
+
+    writer.queue_closes.assert_called_once()
+    assert writer.queue_closes.call_args.args[0] == (raw,)
+    assert supervisor.canonical_close_finalizer.pending_series == {("BTC-USD", "ONE_MINUTE")}
+    parity.enqueue_candles.assert_not_called()
+
+
+@pytest.mark.asyncio
 async def test_supervisor_dispatches_only_canonical_close_after_recording_raw_latency_once():
     published_at = datetime(2026, 8, 9, 13, 20, tzinfo=timezone.utc)
     raw = _closed_candle()
