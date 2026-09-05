@@ -69,6 +69,7 @@ class BoundedCandleBackfill:
         fetch_candles: Callable[[str, int, int, str], Awaitable[list[dict[str, Any]]]] | None = None,
         max_concurrency: int = 2,
         max_requests_per_run: int = 20,
+        max_requests_per_batch: int | None = None,
         request_permit: Callable[[str], Awaitable[None]] | None = None,
         request_owner: str = "repair",
         rate_limit_observer: Callable[[], None] | None = None,
@@ -76,6 +77,11 @@ class BoundedCandleBackfill:
     ) -> None:
         if max_concurrency <= 0 or max_requests_per_run <= 0:
             raise ValueError("backfill concurrency and request budget must be positive")
+        if max_requests_per_batch is not None and (
+            not isinstance(max_requests_per_batch, int) or isinstance(max_requests_per_batch, bool)
+            or max_requests_per_batch <= 0
+        ):
+            raise ValueError("backfill soft batch limit must be a positive integer")
         if request_owner not in {"repair", "canonical", "parity"}:
             raise ValueError("backfill request owner must be repair, canonical, or parity")
         if priority and request_permit is None:
@@ -87,6 +93,7 @@ class BoundedCandleBackfill:
             priority=priority,
         )
         self.max_requests_per_run = max_requests_per_run
+        self.max_requests_per_batch = max_requests_per_batch
         self.request_permit = request_permit
         self.request_owner = request_owner
         self.rate_limit_observer = rate_limit_observer
@@ -363,7 +370,12 @@ class BoundedCandleBackfill:
             incremental_request_count = len(plan_pages - selected_pages)
             if len(plan_pages) > self.max_requests_per_run:
                 errors[key] = "series requires more requests than the per-run backfill budget"
-            elif incremental_request_count <= remaining:
+            elif incremental_request_count <= remaining and (
+                self.max_requests_per_batch is None
+                or not selected_pages
+                or incremental_request_count == 0
+                or len(selected_pages) + incremental_request_count <= self.max_requests_per_batch
+            ):
                 selected.append(plan)
                 selected_pages.update(plan_pages)
                 remaining -= incremental_request_count

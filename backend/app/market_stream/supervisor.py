@@ -912,6 +912,7 @@ class CoinbaseStreamSupervisor(
             pending, gap_windows = {}, {}
             live_gap_keys = attempted_live_keys = active_recovery_gap_keys = set()
             backfill_started = backfill_returned = False
+            repair_progress_pending = False
             try:
                 pending = self.candle_pipeline.get_repair_requirements(now=checked_at)
                 get_gaps = self.candle_pipeline.get_gap_requirements
@@ -955,6 +956,7 @@ class CoinbaseStreamSupervisor(
                         request_limit=request_limit,
                     )
                     backfill_returned = True
+                    repair_progress_pending = bool(result.completed and result.deferred)
                     attempted_live_keys = live_gap_keys & (set(result.completed) | set(result.errors))
                     degraded_after_apply = await self.candle_pipeline.apply_backfill(
                         result.completed,
@@ -979,6 +981,7 @@ class CoinbaseStreamSupervisor(
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
+                repair_progress_pending = False
                 update_repair_backoff(
                     set(pending), pending, failures=self._repair_failures, not_before=self._repair_not_before,
                     interval_seconds=self.config.repair_interval_seconds, checked_at=checked_at,
@@ -992,7 +995,10 @@ class CoinbaseStreamSupervisor(
                 )
                 logger.warning("Streaming candle repair iteration failed: %s", exc)
             elapsed = max(0.0, self.monotonic() - iteration_started_at)
-            await self.sleep(max(0.0, self.config.repair_interval_seconds - elapsed))
+            interval = min(1, self.config.repair_interval_seconds) if repair_progress_pending else (
+                self.config.repair_interval_seconds
+            )
+            await self.sleep(max(0.0, interval - elapsed))
 
     async def _run_parity(self) -> None:
         while True:

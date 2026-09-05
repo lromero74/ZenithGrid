@@ -71,6 +71,8 @@ async def test_enabled_lifecycle_starts_and_stores_supervisor():
     assert parity_backfill.fetch_candles.keywords["priority"] is True
     assert repair_backfill.fetch_candles.keywords["priority"] is True
     assert repair_backfill.max_requests_per_run == 48
+    assert repair_backfill.max_requests_per_batch == 8
+    assert parity_backfill.max_requests_per_batch is None
     assert parity_backfill.max_requests_per_run == 48
     assert parity_backfill.request_permit.__self__ is repair_backfill.request_permit.__self__
     assert supervisor_class.call_args.kwargs["rest_budget"] is repair_backfill.request_permit.__self__
