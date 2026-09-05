@@ -12,6 +12,7 @@ from app.market_stream.coinbase_protocol import ProtocolParseError, parse_coinba
 from app.market_stream.connection import (
     assign_logical_products_to_shards,
     build_subscription_messages,
+    channels_for_source,
     send_subscription_messages,
 )
 from app.market_stream.recovery_exercise import (
@@ -214,7 +215,7 @@ class StreamSupervisorRuntimeMixin:
 
     async def _run_shard(self, shard_id: int, products: tuple[str, ...] | None = None, *, source_id: int = 0) -> None:
         source_key = (shard_id, source_id)
-        channels = None if source_id == 0 and shard_id == 0 else ("market_trades",)
+        channels = channels_for_source(shard_id, source_id)
         async with self._reconcile_lock:
             if products:
                 self._shard_products[shard_id].update(products)

@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [v3.41.25] - 2026-09-04
+
+### Fixed
+
+- **Stream sockets now subscribe to Coinbase ticker quotes on every shard's primary source.** The live USDC RSI canary needs bid/ask for its spread filter; the public sockets only subscribed trades/status/heartbeats, so every ready pair was suppressed as "live spread quote is unavailable."
+
 ## [v3.41.24] - 2026-09-04
 
 ### Fixed
