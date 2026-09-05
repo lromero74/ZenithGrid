@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [v3.41.32] - 2026-09-05
+
+### Fixed
+
+- Pace streaming candle requests at the configured per-minute capacity instead of unintentionally limiting larger installations to 60 requests per minute. Shared limits, reserved capacity, and rate-limit backoff still apply.
+
 ## [v3.41.31] - 2026-09-05
 
 ### Fixed

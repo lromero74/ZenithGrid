@@ -87,6 +87,7 @@ async def start_market_stream(app: Any, settings: Any, redis: Any, *, rest_monit
     canonical_owner_capacity = available_capacity - parity_capacity - repair_capacity
     rest_budget = StreamRestRequestBudget(
         max_requests_per_minute=canonical_capacity,
+        min_interval_seconds=60 / canonical_capacity,
         repair_requests_per_minute=repair_capacity,
         canonical_requests_per_minute=canonical_owner_capacity,
         parity_requests_per_minute=parity_capacity,
