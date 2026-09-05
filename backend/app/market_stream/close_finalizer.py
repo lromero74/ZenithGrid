@@ -216,6 +216,12 @@ class CanonicalCloseFinalizer:
                 self._request_count += result.request_count
                 available = max(0, available - result.request_count)
                 capacity_deferred = set(result.deferred)
+                # Retain validated intermediate minutes as well as queued raw
+                # closes. Quiet minutes have no raw event to queue, but their
+                # authoritative fills are required by downstream candle history.
+                for key, references in result.completed.items():
+                    if key in requirements:
+                        finalized.extend(references)
                 for candidate in candidates:
                     self._attempted_closes += 1
                     raw = candidate.candle
@@ -226,7 +232,6 @@ class CanonicalCloseFinalizer:
                         None,
                     )
                     if reference is not None:
-                        finalized.append(reference)
                         self._finalized_closes += 1
                         comparisons.append((raw, reference))
                         self._pending.pop(pending_key, None)
@@ -273,7 +278,7 @@ class CanonicalCloseFinalizer:
             return candle.start, candle.product_id, TIMEFRAME_MAP[candle.timeframe]
 
         return CanonicalCloseFinalization(
-            finalized=tuple(sorted(finalized, key=order_key)),
+            finalized=tuple(sorted({order_key(candle): candle for candle in finalized}.values(), key=order_key)),
             comparisons=tuple(sorted(comparisons, key=lambda pair: order_key(pair[0]))),
             deferred=tuple(sorted(deferred)),
             skipped=tuple(sorted(skipped)),

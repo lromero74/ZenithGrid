@@ -14,6 +14,64 @@ from app.market_stream.pipeline import StreamCandlePipeline
 BASE_TIME = datetime(2026, 7, 12, 12, 0, tzinfo=timezone.utc)
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("count,target,requirements", [
+    (6, "THREE_MINUTE", {"ONE_MINUTE": 6, "THREE_MINUTE": 2}),
+    (20, "TEN_MINUTE", {"ONE_MINUTE": 20, "FIVE_MINUTE": 4, "TEN_MINUTE": 2}),
+])
+async def test_canonical_correction_rebuilds_already_published_rollup_without_rewinding_checkpoint(
+    count, target, requirements,
+):
+    pipeline = StreamCandlePipeline(redis=AsyncMock(), checkpoint_store=AsyncMock())
+    pipeline.configure_requirements({("BTC-USD", timeframe): lookback for timeframe, lookback in requirements.items()})
+    first = _checkpoint()
+    raw = tuple(ClosedCandle(**{**first.__dict__, "start": first.start + i * 60}) for i in range(count))
+    observed = BASE_TIME + timedelta(minutes=count, seconds=5)
+    pipeline.store.replace_history(raw, recorded_at=observed)
+    await pipeline.process_trades((), received_at=observed, product_ids=("BTC-USD",))
+    await pipeline.flush_checkpoints()
+    pipeline.checkpoints.save_checkpoints.reset_mock()
+    before = pipeline.store.get_history("BTC-USD", target)
+    assert len(before) == 2
+    correction = ClosedCandle(**{**raw[1].__dict__, "volume": Decimal("3")})
+
+    published = await pipeline.apply_canonical_backfill(
+        {("BTC-USD", "ONE_MINUTE"): (correction,)}, recorded_at=observed,
+    )
+
+    after = pipeline.store.get_history("BTC-USD", target)
+    assert after[0].volume == before[0].volume + 1
+    assert after[1] == before[1]
+    assert pipeline._last_published_rollup_start[("BTC-USD", target)] == before[1].start
+    assert len({(candle.timeframe, candle.start) for candle in published}) == len(published)
+    await pipeline.flush_checkpoints()
+    checkpoints = tuple(
+        candle
+        for call in pipeline.checkpoints.save_checkpoints.await_args_list
+        for candle in call.args[0]
+        if candle.timeframe == target
+    )
+    assert checkpoints and all(candle.start == before[1].start for candle in checkpoints)
+
+
+@pytest.mark.asyncio
+async def test_canonical_backfill_updates_existing_raw_source_and_preserves_newer_history():
+    pipeline = StreamCandlePipeline(redis=AsyncMock(), checkpoint_store=AsyncMock())
+    pipeline.configure_requirements({("BTC-USD", "ONE_MINUTE"): 3})
+    first = _checkpoint()
+    raw = ClosedCandle(**{**first.__dict__, "start": first.start + 60})
+    newer = ClosedCandle(**{**first.__dict__, "start": first.start + 120})
+    canonical = ClosedCandle(**{**raw.__dict__, "close": Decimal("100.5")})
+    pipeline.store.replace_history((first, raw, newer), recorded_at=BASE_TIME)
+
+    await pipeline.apply_canonical_backfill(
+        {("BTC-USD", "ONE_MINUTE"): (canonical,)},
+        recorded_at=BASE_TIME + timedelta(minutes=4),
+    )
+
+    assert pipeline.store.get_history("BTC-USD", "ONE_MINUTE") == (first, canonical, newer)
+
+
 def _trade(
     trade_id: str,
     seconds: int,
