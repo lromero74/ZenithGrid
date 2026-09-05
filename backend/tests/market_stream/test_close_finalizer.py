@@ -17,6 +17,120 @@ from app.market_stream.models import ClosedCandle
 BASE_TIME = datetime(2026, 8, 9, 17, 20, tzinfo=timezone.utc)
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("count", [300, 301])
+async def test_finalizer_coalesced_windows_respect_page_boundary(count):
+    candles = tuple(_candle(start=60 * index) for index in range(1, count + 1))
+    backfill = SimpleNamespace(
+        max_requests_per_run=1,
+        backfill_requirements=AsyncMock(return_value=RequirementBackfillResult(
+            completed={("BTC-USD", "ONE_MINUTE"): candles[-300:]},
+            deferred=(), errors={}, request_count=1,
+        )),
+    )
+    finalizer = CanonicalCloseFinalizer(backfill, settle_delay_seconds=0, max_requests_per_minute=1)
+    finalizer.queue_canonical_closes(candles, queued_at=BASE_TIME)
+
+    result = await finalizer.finalize_ready_candles(now=BASE_TIME)
+
+    assert result.finalized == candles[-300:]
+    assert finalizer.finalization_telemetry(now=BASE_TIME)["pending"] == count - 300
+    backfill.backfill_requirements.assert_awaited_once_with(
+        {("BTC-USD", "ONE_MINUTE"): 300}, end=candles[-1].start + 60, request_limit=1,
+    )
+
+
+@pytest.mark.asyncio
+async def test_finalizer_recovers_newer_exact_reference_after_unseeded_range():
+    newer = _candle()
+    fetch = AsyncMock(return_value=[{
+        "start": str(newer.start), "open": "99", "high": "101", "low": "98",
+        "close": "100", "volume": "2",
+    }])
+    finalizer = CanonicalCloseFinalizer(
+        BoundedCandleBackfill(fetch_candles=fetch, max_requests_per_run=1, request_owner="canonical"),
+        settle_delay_seconds=0,
+    )
+    finalizer.queue_canonical_closes((_candle(start=newer.start - 60), newer), queued_at=BASE_TIME)
+
+    first = await finalizer.finalize_ready_candles(now=BASE_TIME, request_limit=1)
+    assert first.finalized == ()
+    recovered = await finalizer.finalize_ready_candles(now=BASE_TIME + timedelta(seconds=6), request_limit=1)
+    assert tuple(candle.start for candle in recovered.finalized) == (newer.start,)
+    assert finalizer.finalization_telemetry(now=BASE_TIME + timedelta(seconds=6))["pending"] == 1
+    fetch.assert_awaited_with("BTC-USD", newer.start, newer.start + 60, "ONE_MINUTE")
+
+
+@pytest.mark.asyncio
+async def test_finalizer_coalesces_queued_minutes_into_one_reference_request():
+    candles = tuple(_candle(start=start) for start in (120, 180, 240))
+    fetch = AsyncMock(return_value=[{
+        "start": str(candle.start), "open": "99", "high": "101", "low": "98",
+        "close": "100", "volume": "2",
+    } for candle in candles])
+    finalizer = CanonicalCloseFinalizer(
+        BoundedCandleBackfill(fetch_candles=fetch, max_requests_per_run=1, request_owner="canonical"),
+        settle_delay_seconds=0,
+        max_requests_per_minute=1,
+    )
+    finalizer.queue_canonical_closes(candles, queued_at=BASE_TIME)
+
+    result = await finalizer.finalize_ready_candles(now=BASE_TIME)
+
+    assert tuple(candle.start for candle in result.finalized) == (120, 180, 240)
+    assert tuple(raw for raw, _reference in result.comparisons) == candles
+    assert finalizer.pending_series == set()
+    fetch.assert_awaited_once_with("BTC-USD", 120, 300, "ONE_MINUTE")
+
+
+@pytest.mark.asyncio
+async def test_finalizer_bounds_each_publication_pass_without_spending_the_minute_budget():
+    fetch = AsyncMock(return_value=[{
+        "start": "120", "open": "99", "high": "101", "low": "98",
+        "close": "100", "volume": "2",
+    }])
+    finalizer = CanonicalCloseFinalizer(
+        BoundedCandleBackfill(fetch_candles=fetch, max_requests_per_run=240),
+        settle_delay_seconds=0,
+        max_requests_per_minute=10,
+    )
+    candles = tuple(_candle(product_id=f"COIN{i}-USD", start=120) for i in range(12))
+    finalizer.queue_canonical_closes(candles, queued_at=BASE_TIME)
+
+    first = await finalizer.finalize_ready_candles(now=BASE_TIME)
+    assert len(first.finalized) == 8
+    assert fetch.await_count == 8
+
+    second = await finalizer.finalize_ready_candles(now=BASE_TIME + timedelta(seconds=6))
+    assert len(second.finalized) == 2
+    assert fetch.await_count == 10
+    assert set(first.finalized).isdisjoint(second.finalized)
+
+    exhausted = await finalizer.finalize_ready_candles(now=BASE_TIME + timedelta(seconds=12))
+    assert exhausted.finalized == ()
+    assert fetch.await_count == 10
+
+
+@pytest.mark.asyncio
+async def test_finalizer_coalescing_preserves_failed_and_unsettled_minutes():
+    ready = tuple(_candle(start=start) for start in (120, 180))
+    unsettled = _candle(start=240)
+    fetch = AsyncMock(side_effect=TimeoutError("reference unavailable"))
+    finalizer = CanonicalCloseFinalizer(
+        BoundedCandleBackfill(fetch_candles=fetch, max_requests_per_run=8, request_owner="canonical"),
+        settle_delay_seconds=5,
+    )
+    finalizer.queue_canonical_closes(ready, queued_at=BASE_TIME)
+    finalizer.queue_canonical_closes((unsettled,), queued_at=BASE_TIME + timedelta(seconds=5))
+
+    failed = await finalizer.finalize_ready_candles(now=BASE_TIME + timedelta(seconds=5))
+    assert failed.finalized == ()
+    assert failed.skipped == ()
+    assert failed.deferred == (("BTC-USD", "ONE_MINUTE", 120), ("BTC-USD", "ONE_MINUTE", 180))
+    fetch.assert_awaited_once_with("BTC-USD", 120, 240, "ONE_MINUTE")
+    assert finalizer.finalization_telemetry(now=BASE_TIME + timedelta(seconds=5))["pending"] == 3
+
+
 def test_canonical_publication_grace_waits_for_coinbase_candle_finalization():
     assert CANONICAL_CLOSE_PUBLICATION_GRACE_SECONDS == 120
 
@@ -119,7 +233,7 @@ async def test_finalizer_canonicalizes_only_one_minute_source_candles():
     backfill.backfill_requirements.assert_awaited_once_with(
         {("BTC-USD", "ONE_MINUTE"): CANONICAL_CLOSE_CONFIRMATION_LOOKBACK},
         end=raw.start + 60,
-        request_limit=20,
+        request_limit=8,
     )
 
 

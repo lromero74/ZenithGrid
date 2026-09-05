@@ -15,7 +15,7 @@ This file is the authoritative source of truth for how to work on ZenithGrid. Re
 1. **Never silently drop code.** Always `git diff` before staging. If a diff shows deleted logic, confirm it was intentional.
 2. **No spaghetti.** Layered architecture: utilities → services → routers (never upward). No circular imports, no cross-layer reaches, no god files.
 3. **Always update CHANGELOG.md** as part of every tagged commit. Use Keep a Changelog format (Added/Changed/Fixed/Removed/Security). Entries are user-facing — plain language, no branch names or merge notes.
-4. **New work in dev branches.** Never commit directly to main. Merge only after user confirms.
+4. **New work in dev branches.** Never commit directly to main. After required checks pass, merge and deploy work within the user's requested scope without asking for separate release confirmation. Honor any explicit request to hold a release.
 5. **Lint everything.** Python: `flake8 --max-line-length=120`. TypeScript: `npx tsc --noEmit`. All code must pass before committing.
 6. **Back up the database** before any migration or schema change. Production uses PostgreSQL: use `pg_dump -Fc` against the ZenithGrid database in `zenith-box`. Copying `backend/trading.db` only backs up the SQLite development database.
 7. **Stop application services before migrations.** On Fedora use the `zenithgrid-local.service` manager; on a supported local development setup use `./bot.sh stop`. The Fedora manager also owns PostgreSQL and Valkey, so arrange database availability for maintenance without starting web/trader processes. Never migrate against a running application.
@@ -130,7 +130,7 @@ frontend/src/
 # Feature development
 git checkout -b feature/my-feature    # Branch from main
 # ... develop, lint, test ...
-# When user confirms: /shipit
+# After required checks pass: follow the release process without separate confirmation
 
 # Version bumps
 # Patch (X.Y.Z+1): bug fixes, code quality
@@ -261,7 +261,7 @@ It does NOT sell holdings — liquidate first if you want the wallet flat. Alway
 
 ## Release Process (Ship It)
 
-Use `/shipit` command for the full process. Key ordering:
+Use `/shipit` or follow the equivalent steps below for the full process. No separate merge or deployment confirmation is required for work within the user's requested scope unless the user explicitly asks to hold the release. Key ordering:
 
 1. Lint + review diffs
 2. **Documentation BEFORE tag** — all of these must be in the same commit as the version bump:
