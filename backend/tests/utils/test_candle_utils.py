@@ -565,3 +565,17 @@ class TestGetTimeframesForPhases:
         }
         result = get_timeframes_for_phases(config, ["base_order_conditions"])
         assert result == {"FIVE_MINUTE"}
+
+    def test_skips_spread_pct_ticker_timeframes(self):
+        config = {
+            "base_order_conditions": {
+                "groups": [{
+                    "conditions": [
+                        {"type": "rsi", "timeframe": "ONE_MINUTE"},
+                        {"type": "spread_pct", "timeframe": "FIFTEEN_MINUTE", "operator": "less_equal", "value": 0.2},
+                    ]
+                }]
+            }
+        }
+        result = get_timeframes_for_phases(config, ["base_order_conditions"])
+        assert result == {"ONE_MINUTE"}
