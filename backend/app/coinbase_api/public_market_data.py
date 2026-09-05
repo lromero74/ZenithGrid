@@ -32,6 +32,7 @@ logger = logging.getLogger(__name__)
 
 BASE_URL = "https://api.coinbase.com"
 PUBLIC_REQUEST_MIN_INTERVAL_SECONDS = 0.2
+PUBLIC_REQUEST_MAX_PRIORITY_BURST = 4
 PUBLIC_RATE_LIMIT_COOLDOWN_SECONDS = 60.0
 _PUBLIC_SSL_CONTEXT = httpx.create_ssl_context()
 
@@ -44,6 +45,7 @@ _last_physical_request_time: float = 0.0
 _next_physical_ticket = 0
 _pending_physical_requests: dict[int, bool] = {}
 _active_physical_ticket: Optional[int] = None
+_consecutive_priority_requests = 0
 _public_rate_limit_cooldown_until = 0.0
 _priority_request_waiters = 0
 _rate_limit_observer_lock = threading.Lock()
@@ -102,7 +104,7 @@ async def _public_request(
     callers disable retries so every physical request consumes a fresh permit.
     """
     global _last_request_time, _last_physical_request_time, _priority_request_waiters
-    global _next_physical_ticket, _active_physical_ticket
+    global _next_physical_ticket, _active_physical_ticket, _consecutive_priority_requests
     global _public_rate_limit_cooldown_until
 
     url = f"{BASE_URL}{endpoint}"
@@ -115,8 +117,8 @@ async def _public_request(
                 priority_registered = True
         try:
             # Legacy callers reserve future slots so simultaneous cache misses
-            # spread out. Coordinated stream repair/parity already owns a stricter
-            # 15/minute budget, so it skips that unbounded tail and competes only
+            # spread out. Coordinated stream requests already own a separate
+            # configured budget, so they skip that unbounded tail and compete only
             # for the next physical slot.
             if not priority:
                 with _rate_lock:
@@ -134,18 +136,26 @@ async def _public_request(
                         _pending_physical_requests[physical_ticket] = priority
                     try:
                         # Keep one physical response turn active at a time. Priority
-                        # requests may pass queued normal callers, but never the
-                        # request already in flight.
+                        # requests may pass queued normal callers for a bounded
+                        # burst, but never the request already in flight.
                         while True:
                             with _rate_lock:
                                 now = time.monotonic()
-                                next_ticket = min(
-                                    _pending_physical_requests,
-                                    key=lambda ticket: (
-                                        0 if _pending_physical_requests[ticket] else 1,
-                                        ticket,
-                                    ),
+                                ordinary_ticket = min(
+                                    (ticket for ticket, queued_priority in _pending_physical_requests.items()
+                                     if not queued_priority),
+                                    default=None,
                                 )
+                                if (
+                                    ordinary_ticket is not None
+                                    and _consecutive_priority_requests >= PUBLIC_REQUEST_MAX_PRIORITY_BURST
+                                ):
+                                    next_ticket = ordinary_ticket
+                                else:
+                                    next_ticket = min(
+                                        _pending_physical_requests,
+                                        key=lambda ticket: (not _pending_physical_requests[ticket], ticket),
+                                    )
                                 if _active_physical_ticket is not None or physical_ticket != next_ticket:
                                     emission_wait = PUBLIC_REQUEST_MIN_INTERVAL_SECONDS
                                 else:
@@ -160,6 +170,10 @@ async def _public_request(
                                 if emission_wait == 0.0:
                                     _last_physical_request_time = now
                                     _active_physical_ticket = physical_ticket
+                                    _consecutive_priority_requests = (
+                                        min(PUBLIC_REQUEST_MAX_PRIORITY_BURST, _consecutive_priority_requests + 1)
+                                        if priority else 0
+                                    )
                                     _pending_physical_requests.pop(physical_ticket, None)
                                     if priority_registered:
                                         _priority_request_waiters -= 1

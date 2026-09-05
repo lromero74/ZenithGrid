@@ -1,10 +1,12 @@
 """Durable close capture and replay for shadow strategy evaluation."""
 
 import asyncio
+import logging
 import math
 from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass
 from datetime import datetime
+from time import monotonic
 
 from app.market_stream.evaluation_scheduler import (
     DEFAULT_MAX_PENDING_WORK,
@@ -25,6 +27,7 @@ from app.utils.candle_utils import TIMEFRAME_MAP
 
 
 SHADOW_USAGE_REFRESH_SECONDS = 60.0
+logger = logging.getLogger(__name__)
 DEFAULT_TERMINAL_ACKNOWLEDGEMENT_ATTEMPTS = 5
 DEFAULT_TERMINAL_ACKNOWLEDGEMENT_RETRY_DELAY_SECONDS = 1.0
 _DECISION_EVIDENCE_FIELDS = (
@@ -119,6 +122,7 @@ class ShadowEvaluationCoordinator:
         if self.committed_handler is not None and not callable(self.committed_handler):
             raise ValueError("shadow coordinator committed handler is invalid")
         self._coordination_lock = asyncio.Lock()
+        self._next_snapshot_diagnostic_at = 0.0
         self._deferred: dict[tuple[int, int, int, str, str, int], ShadowPendingWork] = {}
         self._terminal_recovery: asyncio.Queue[ShadowPendingWork] = asyncio.Queue(maxsize=max_pending)
         self._replaying_routes: set[tuple[int, int, int, str, str]] = set()
@@ -325,6 +329,19 @@ class ShadowEvaluationCoordinator:
                 as_of_end=candle.start + TIMEFRAME_MAP[candle.timeframe],
             )
             if not snapshot.ready:
+                observed_at = monotonic()
+                if observed_at >= self._next_snapshot_diagnostic_at:
+                    self._next_snapshot_diagnostic_at = observed_at + 60
+                    logger.warning(
+                        "Streaming evaluation snapshot blocked: product=%s close=%s reasons=%s histories=%s",
+                        candle.product_id, snapshot.as_of_end, ",".join(snapshot.blocked_reasons),
+                        "; ".join(
+                            f"{series.timeframe}:available={len(series.candles)} required={series.required_lookback} "
+                            f"health={series.health.value} "
+                            f"latest={series.candles[-1].start if series.candles else None}"
+                            for series in snapshot.series
+                        ),
+                    )
                 continue
             for subscription in subscriptions:
                 work = ShadowEvaluationWork(subscription, candle.timeframe, candle.start, snapshot)
