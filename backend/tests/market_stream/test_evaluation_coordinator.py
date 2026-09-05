@@ -9,7 +9,7 @@ import pytest
 from app.market_stream.close_capture import ShadowCloseCaptureWriter
 from app.market_stream.evaluation_coordinator import ShadowCaptureReport, ShadowEvaluationCoordinator
 from app.market_stream.bot_telemetry import StreamBotTelemetryStore
-from app.market_stream.evaluation_scheduler import SchedulerCapacityError
+from app.market_stream.evaluation_scheduler import SchedulerCapacityError, ShadowEvaluationWork
 from app.market_stream.models import ClosedCandle
 from app.market_stream.pipeline import StreamCandlePipeline
 from app.market_stream.shadow_state import ShadowClaim, ShadowEvaluationResult, ShadowRoute
@@ -1358,3 +1358,166 @@ async def test_decision_evidence_is_scoped_to_exact_acceptance_generation():
     assert next_generation["decision_evidence_started_at"] == NOW.replace(minute=1).isoformat()
     assert comparison_store.comparison_telemetry.await_count == 3
     assert "account_ids" not in evidence
+
+
+@pytest.mark.asyncio
+async def test_new_live_close_supersedes_queued_replay():
+    subscription = _subscription()
+    index = StreamSubscriptionIndex((subscription,))
+    pipeline = StreamCandlePipeline(redis=AsyncMock())
+    pipeline.configure_requirements(index.requirements)
+    for start in (60, 120, 180):
+        pipeline.store.append(_candle(start), recorded_at=NOW)
+    pending = ShadowPendingWork(
+        ShadowRoute(10, 1, 100, "BTC-USD", "ONE_MINUTE"), 60, subscription_fingerprint(subscription),
+    )
+    journal = FakeJournal((pending,))
+    handler = AsyncMock(side_effect=_result)
+    coordinator = ShadowEvaluationCoordinator(index, pipeline, journal, FakeStateStore(), handler, worker_count=1)
+    await coordinator.restore_pending()
+    await coordinator.capture_closes((_candle(180),))
+    await coordinator.scheduler.start()
+    try:
+        await asyncio.wait_for(coordinator.scheduler.join(), timeout=2)
+        assert [call.args[0].trigger_start for call in handler.await_args_list] == [180]
+        assert journal.pending == {}
+    finally:
+        await coordinator.stop()
+
+
+@pytest.mark.asyncio
+async def test_unready_deferred_close_releases_route_barrier():
+    subscription = _subscription()
+    index = StreamSubscriptionIndex((subscription,))
+    pipeline = StreamCandlePipeline(redis=AsyncMock())
+    pipeline.configure_requirements(index.requirements)
+    for start in (60, 120, 180):
+        pipeline.store.append(_candle(start), recorded_at=NOW)
+    journal = FakeJournal()
+    handler = AsyncMock(side_effect=_result)
+    coordinator = ShadowEvaluationCoordinator(
+        index, pipeline, journal, FakeStateStore(), handler, worker_count=1, max_pending_per_account=1,
+    )
+    await coordinator.capture_closes((_candle(60),))
+    report = await coordinator.capture_closes((_candle(120),))
+    assert report.deferred == 1
+    pipeline.store.mark_gap("BTC-USD", "ONE_MINUTE", bucket_start=120)
+    await coordinator.capture_closes(())
+    await coordinator.scheduler.start()
+    try:
+        await asyncio.wait_for(coordinator.scheduler.join(), timeout=2)
+        pipeline.store.replace_history([_candle(start) for start in (60, 120, 180)], recorded_at=NOW)
+        report = await coordinator.capture_closes((_candle(180),))
+        assert report.admitted == 1
+        await asyncio.wait_for(coordinator.scheduler.join(), timeout=2)
+        assert journal.pending == {}
+    finally:
+        await coordinator.stop()
+
+
+@pytest.mark.parametrize("failure", ["capacity", "reservation"])
+@pytest.mark.asyncio
+async def test_failed_new_capture_preserves_older_durable_work(failure):
+    from app.market_stream.evaluation_coordinator import ShadowCaptureCapacityError
+
+    index = StreamSubscriptionIndex((_subscription(),))
+    pipeline = StreamCandlePipeline(redis=AsyncMock())
+    pipeline.configure_requirements(index.requirements)
+    for start in (60, 120, 180):
+        pipeline.store.append(_candle(start), recorded_at=NOW)
+    journal = FakeJournal()
+    handler = AsyncMock(side_effect=_result)
+    coordinator = ShadowEvaluationCoordinator(
+        index, pipeline, journal, FakeStateStore(), handler,
+        worker_count=1, max_pending=1 if failure == "capacity" else 2,
+    )
+    await coordinator.capture_closes((_candle(60),))
+    if failure == "reservation":
+        journal.reserve_many = AsyncMock(side_effect=TimeoutError("reservation unavailable"))
+    expected_error = ShadowCaptureCapacityError if failure == "capacity" else TimeoutError
+    with pytest.raises(expected_error):
+        await coordinator.capture_closes((_candle(180),))
+    assert [pending.candle_start for pending in await journal.load_account(10)] == [60]
+    await coordinator.scheduler.start()
+    try:
+        await asyncio.wait_for(coordinator.scheduler.join(), timeout=2)
+        assert [call.args[0].trigger_start for call in handler.await_args_list] == [60]
+        assert coordinator.scheduler.stale_work == 0
+        assert journal.pending == {}
+    finally:
+        await coordinator.stop()
+
+
+@pytest.mark.parametrize("observer_failures", [0, 1])
+@pytest.mark.asyncio
+async def test_superseded_committed_replay_recovers_observation(observer_failures):
+    subscription = _subscription()
+    index = StreamSubscriptionIndex((subscription,))
+    pipeline = StreamCandlePipeline(redis=AsyncMock())
+    pipeline.configure_requirements(index.requirements)
+    for start in (60, 120, 180):
+        pipeline.store.append(_candle(start), recorded_at=NOW)
+    snapshot = await pipeline.snapshot_as_of("BTC-USD", {"ONE_MINUTE": 1}, as_of_end=120)
+    old = ShadowEvaluationWork(subscription, "ONE_MINUTE", 60, snapshot)
+    pending = ShadowPendingWork(old.shadow_route, 60, subscription_fingerprint(subscription))
+    journal = FakeJournal((pending,))
+    state = FakeStateStore()
+    state.completed.add((old.shadow_route, 60))
+    state.results[(old.shadow_route, 60)] = _result(old)
+    handler = AsyncMock(side_effect=_result)
+    observer = AsyncMock(side_effect=[*[RuntimeError("observer unavailable")] * observer_failures, None, None])
+    coordinator = ShadowEvaluationCoordinator(
+        index, pipeline, journal, state, handler, worker_count=1, committed_handler=observer,
+        retry_delay_seconds=0,
+    )
+    await coordinator.restore_pending()
+    await coordinator.capture_closes((_candle(180),))
+    await coordinator.scheduler.start()
+    try:
+        await asyncio.wait_for(coordinator.scheduler.join(), timeout=2)
+        assert [call.args[0].trigger_start for call in handler.await_args_list] == [180]
+        assert [call.args[0].trigger_start for call in observer.await_args_list] == [
+            *[60] * (observer_failures + 1), 180,
+        ]
+        assert journal.pending == {}
+    finally:
+        await coordinator.stop()
+
+
+@pytest.mark.asyncio
+async def test_superseded_deferred_observation_failure_retains_journal():
+    subscription = _subscription()
+    index = StreamSubscriptionIndex((subscription,))
+    pipeline = StreamCandlePipeline(redis=AsyncMock())
+    pipeline.configure_requirements(index.requirements)
+    for start in (60, 120, 180):
+        pipeline.store.append(_candle(start), recorded_at=NOW)
+    snapshot = await pipeline.snapshot_as_of("BTC-USD", {"ONE_MINUTE": 1}, as_of_end=120)
+    old = ShadowEvaluationWork(subscription, "ONE_MINUTE", 60, snapshot)
+    pending = ShadowPendingWork(old.shadow_route, 60, subscription_fingerprint(subscription))
+    journal = FakeJournal((pending,))
+    state = FakeStateStore()
+    state.completed.add((old.shadow_route, 60))
+    state.results[(old.shadow_route, 60)] = _result(old)
+    handler = AsyncMock(side_effect=_result)
+    observer = AsyncMock(side_effect=RuntimeError("observer unavailable"))
+    coordinator = ShadowEvaluationCoordinator(
+        index, pipeline, journal, state, handler, worker_count=1, committed_handler=observer,
+    )
+    with pytest.raises(RuntimeError, match="observation remains pending"):
+        await coordinator.capture_closes((_candle(60), _candle(180)))
+    assert sorted(item.candle_start for item in await journal.load_account(10)) == [60, 180]
+    with pytest.raises(RuntimeError, match="observation remains pending"):
+        await coordinator.capture_closes(())
+    assert sorted(item.candle_start for item in await journal.load_account(10)) == [60, 180]
+    handler.assert_not_awaited()
+    observer.side_effect = None
+    await coordinator.capture_closes(())
+    await coordinator.scheduler.start()
+    try:
+        await asyncio.wait_for(coordinator.scheduler.join(), timeout=2)
+        assert [call.args[0].trigger_start for call in handler.await_args_list] == [180]
+        assert [call.args[0].trigger_start for call in observer.await_args_list] == [60, 60, 60, 180]
+        assert journal.pending == {}
+    finally:
+        await coordinator.stop()
