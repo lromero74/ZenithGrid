@@ -18,6 +18,27 @@ BASE_TIME = datetime(2026, 8, 9, 17, 20, tzinfo=timezone.utc)
 
 
 @pytest.mark.asyncio
+async def test_finalizer_preserves_authoritative_quiet_minutes_between_queued_closes():
+    raw = tuple(_candle(start=start) for start in (120, 240))
+    fetch = AsyncMock(return_value=[{
+        "start": str(candle.start), "open": "99", "high": "101", "low": "98",
+        "close": "100", "volume": "2",
+    } for candle in raw])
+    finalizer = CanonicalCloseFinalizer(
+        BoundedCandleBackfill(fetch_candles=fetch, max_requests_per_run=1, request_owner="canonical"),
+        settle_delay_seconds=0,
+    )
+    finalizer.queue_canonical_closes(raw, queued_at=BASE_TIME)
+
+    result = await finalizer.finalize_ready_candles(now=BASE_TIME)
+
+    assert tuple(candle.start for candle in result.finalized) == (120, 180, 240)
+    assert result.finalized[1]._synthetic
+    assert result.finalized[1].volume == 0
+    assert tuple(candle for candle, _reference in result.comparisons) == raw
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("count", [300, 301])
 async def test_finalizer_coalesced_windows_respect_page_boundary(count):
     candles = tuple(_candle(start=60 * index) for index in range(1, count + 1))

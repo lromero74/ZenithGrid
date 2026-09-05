@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## [v3.41.30] - 2026-09-05
+
+### Fixed
+
+- Apply validated candle corrections to stored trading history instead of retaining overlapping raw values.
+- Preserve authoritative quiet-minute fills from combined reference requests so recovered history includes those minutes.
+- Refresh previously published longer-timeframe candles after source corrections while keeping newer history and checkpoint timestamps intact.
+
 ## [v3.41.29] - 2026-09-05
 
 ### Fixed

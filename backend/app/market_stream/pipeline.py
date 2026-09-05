@@ -671,7 +671,17 @@ class StreamCandlePipeline(StreamCheckpointWriterMixin):
         """Apply canonical one-minute candles and republish their canonical rollups."""
         if any(timeframe != "ONE_MINUTE" for _product_id, timeframe in completed):
             raise ValueError("canonical backfill must contain only one-minute candles")
-        await self.apply_backfill(completed, recorded_at=recorded_at, repair_fences={})
+        await self.apply_backfill(
+            completed,
+            recorded_at=recorded_at,
+            repair_fences={
+                key: max(candle.start for candle in candles) for key, candles in completed.items() if candles
+            },
+            authoritative_empty_starts={
+                key: frozenset(candle.start for candle in candles if candle._synthetic)
+                for key, candles in completed.items()
+            },
+        )
         canonical = tuple(
             candle
             for _key, candles in sorted(completed.items())
@@ -686,7 +696,10 @@ class StreamCandlePipeline(StreamCheckpointWriterMixin):
                 close_observed_at=recorded_at,
                 canonical_source=True,
             )
-        self._queue_checkpoints(rollups)
+        self._queue_checkpoints(tuple(
+            self.store.get_history(product_id, timeframe)[-1]
+            for product_id, timeframe in sorted({(candle.product_id, candle.timeframe) for candle in rollups})
+        ))
         if rollups:
             await asyncio.sleep(0)
         return canonical + rollups
@@ -953,6 +966,7 @@ class StreamCandlePipeline(StreamCheckpointWriterMixin):
                 if key not in pending_keys:
                     pending.append(latest)
                     pending_keys.add(key)
+        refreshed_canonical_windows: set[tuple[str, str, int]] = set()
         while pending:
             source_candle = pending.pop(0)
             product_id = source_candle.product_id
@@ -992,13 +1006,25 @@ class StreamCandlePipeline(StreamCheckpointWriterMixin):
                     target_history[-1].start if target_history else 0,
                     self._last_published_rollup_start.get(target_key, -interval) + interval,
                 )
+                if canonical_source:
+                    target_start = max(first_window, earliest_needed, (source_candle.start // interval) * interval)
                 while target_start <= current_target_start:
                     target_end = target_start + interval
+                    refresh_key = (product_id, timeframe, target_start)
+                    if canonical_source and refresh_key in refreshed_canonical_windows:
+                        target_start += interval
+                        continue
                     target_history = self.store.get_history(product_id, timeframe)
                     existing = next(
                         (candle for candle in reversed(target_history) if candle.start == target_start),
                         None,
                     ) if target_history else None
+                    if (
+                        canonical_source and existing is None and target_history
+                        and target_start < target_history[-1].start
+                    ):
+                        target_start += interval
+                        continue
                     if existing is not None:
                         if not existing._synthetic and not canonical_source:
                             self._last_published_rollup_start[target_key] = target_start
@@ -1045,7 +1071,11 @@ class StreamCandlePipeline(StreamCheckpointWriterMixin):
                     else:
                         stored = self.store.append(candidate, recorded_at=recorded_at)
                     if stored:
-                        self._last_published_rollup_start[(product_id, timeframe)] = candidate.start
+                        self._last_published_rollup_start[(product_id, timeframe)] = max(
+                            candidate.start, self._last_published_rollup_start.get((product_id, timeframe), -interval),
+                        )
+                        if canonical_source:
+                            refreshed_canonical_windows.add(refresh_key)
                         published.append(candidate)
                         pending.append(candidate)
                     target_start += interval
