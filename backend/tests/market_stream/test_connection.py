@@ -9,6 +9,7 @@ from app.market_stream.connection import (
     assign_logical_products_to_shards,
     build_product_subscription_plan,
     build_subscription_messages,
+    channels_for_source,
     eligible_product_ids,
     send_subscription_messages,
     shard_logical_products,
@@ -36,6 +37,12 @@ def test_sharding_omits_empty_shards():
     assert shard_products(["BTC-USD"], shard_count=6) == (("BTC-USD",),)
 
 
+def test_primary_sources_subscribe_ticker_quotes_on_every_shard():
+    assert channels_for_source(0, 0) == ("market_trades", "ticker", "status", "heartbeats")
+    assert channels_for_source(3, 0) == ("market_trades", "ticker")
+    assert channels_for_source(3, 1) == ("market_trades",)
+
+
 def test_advanced_trade_subscription_plan_is_chunk_bounded_and_keeps_status_on_first_chunk():
     messages = build_subscription_messages(
         ["ADA-USD", "BTC-USD", "ETH-USD", "SOL-USD", "XRP-USD"],
@@ -44,10 +51,13 @@ def test_advanced_trade_subscription_plan_is_chunk_bounded_and_keeps_status_on_f
 
     assert messages == (
         {"type": "subscribe", "channel": "market_trades", "product_ids": ["ADA-USD", "BTC-USD"]},
+        {"type": "subscribe", "channel": "ticker", "product_ids": ["ADA-USD", "BTC-USD"]},
         {"type": "subscribe", "channel": "status", "product_ids": ["ADA-USD", "BTC-USD"]},
         {"type": "subscribe", "channel": "heartbeats"},
         {"type": "subscribe", "channel": "market_trades", "product_ids": ["ETH-USD", "SOL-USD"]},
+        {"type": "subscribe", "channel": "ticker", "product_ids": ["ETH-USD", "SOL-USD"]},
         {"type": "subscribe", "channel": "market_trades", "product_ids": ["XRP-USD"]},
+        {"type": "subscribe", "channel": "ticker", "product_ids": ["XRP-USD"]},
     )
 
 
@@ -67,10 +77,12 @@ def test_incremental_subscription_plan_uses_advanced_trade_channel_payloads():
         include_heartbeats=False,
     )
 
-    assert len(messages) == 3
+    assert len(messages) == 5
     assert all(message["type"] == "subscribe" for message in messages)
     assert all(set(message) == {"type", "channel", "product_ids"} for message in messages)
-    assert [message["channel"] for message in messages] == ["market_trades", "status", "market_trades"]
+    assert [message["channel"] for message in messages] == [
+        "market_trades", "ticker", "status", "market_trades", "ticker",
+    ]
 
 
 def test_market_trade_only_subscription_plan_omits_primary_only_channels():
@@ -94,6 +106,7 @@ def test_subscription_plan_attaches_authentication_to_every_channel_message():
 
     assert messages == (
         {"type": "subscribe", "channel": "market_trades", "product_ids": ["BTC-USD"], "jwt": "signed-token"},
+        {"type": "subscribe", "channel": "ticker", "product_ids": ["BTC-USD"], "jwt": "signed-token"},
         {"type": "subscribe", "channel": "status", "product_ids": ["BTC-USD"], "jwt": "signed-token"},
         {"type": "subscribe", "channel": "heartbeats", "jwt": "signed-token"},
     )
