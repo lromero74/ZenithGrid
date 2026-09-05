@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [v3.41.33] - 2026-09-05
+
+### Fixed
+
+- Allow history repairs that need multiple requests to finish across successive rate-limit windows instead of being deferred indefinitely when their temporary allowance is smaller than the repair. Every request still obeys shared rate limits, and smaller batches retain priority and fairness.
+
 ## [v3.41.32] - 2026-09-05
 
 ### Fixed
