@@ -23,6 +23,7 @@
 
    ```bash
    ssh fedora.local 'cd ~/ZenithGrid && git pull --ff-only origin main && \
+     git fetch origin refs/tags/vX.Y.Z:refs/tags/vX.Y.Z && \
      test "$(git describe --tags --exact-match)" = "vX.Y.Z" && \
      bash deployment/activate-frontend-release.sh vX.Y.Z && \
      systemctl --user restart zenithgrid-local.service'
@@ -34,6 +35,14 @@
    ssh fedora.local 'curl -fsS http://127.0.0.1:8100/api/health && \
      curl -fsS http://127.0.0.1:8101/api/health'
    ```
+
+The explicit tag fetch is required: a branch pull may leave the release tag absent.
+The manager retries trader startup every 10 seconds; a previous leader lease may
+briefly block it until expiry (default 30 seconds). Inspect logs and TTL read-only;
+never delete the lease or bypass fencing. Verify both endpoints after startup.
+For stream releases, also verify fresh stream health and account-scoped bot
+telemetry after the new trader's start time; stale Redis counters are not proof
+that the new process has evaluated pairs.
 
 ## Migrations and rollback
 

@@ -126,7 +126,8 @@ python scripts/symbol_registry.py --verify         # exit non-zero if snapshot i
   `zenithgrid-trader.service` units are disabled and must not be restarted directly.
 - **Canonical deploy:** build the frontend artifact off-host, upload it to
   `~/ZenithGrid/frontend/releases/vX.Y.Z/`, fast-forward the Fedora checkout to the
-  exact tag, activate it with `bash deployment/activate-frontend-release.sh vX.Y.Z`,
+  exact tag (explicitly fetch `refs/tags/vX.Y.Z:refs/tags/vX.Y.Z` from origin, then verify
+  `git describe --tags --exact-match`), activate it with `bash deployment/activate-frontend-release.sh vX.Y.Z`,
   then restart `systemctl --user restart zenithgrid-local.service`. Never run a frontend
   build against the live production `dist` directory. Frontend rollback is
   `ssh fedora.local 'cd ~/ZenithGrid && bash deployment/activate-frontend-release.sh --rollback'`.
@@ -138,3 +139,11 @@ python scripts/symbol_registry.py --verify         # exit non-zero if snapshot i
   all production validation, recovery, and deployment commands target `fedora.local`
   through the `zenith-box` Distrobox. Otherwise you are on a dev machine — push to
   git, then deploy the tagged release on Fedora.
+
+## Deployment verification
+
+- Use [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for Fedora. `bot.sh` production-mode commands are local/legacy helpers, not the Fedora release procedure.
+- Verify **both** `:8100/api/health` (`web`) and `:8101/api/health` (`trader`) report the intended version. Manager `active` status alone is insufficient.
+- The manager retries trader startup every 10 seconds. A previous leader lease may briefly block startup (default TTL 30 seconds); inspect logs/TTL and allow normal expiry and retry. Never delete or bypass the lease.
+- For streaming fixes, require fresh health and account-scoped bot telemetry newer than the restarted trader. Check candle-close recency and evaluated-pair progress, not just active routes. Redis can retain old telemetry across restarts.
+- Preserve pre-existing untracked files and other agents' edits when taking over unfinished work.
