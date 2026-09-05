@@ -8,7 +8,7 @@ This file is the authoritative source of truth for how to work on ZenithGrid. Re
 - **YAGNI**: Build what's needed now, not what might be needed later. No speculative features.
 - **Single Responsibility**: Each function, class, module, and file has one clear purpose.
 - **Fail Fast**: Validate inputs early, raise exceptions immediately, don't silently swallow errors.
-- **Do the Right Thing**: No re-export shims, backwards-compat wrappers, or proxy modules. When moving code, actually move it — update all consumers and delete the old location. Fix bugs and lint errors you encounter, even if you didn't create them. You are the only coder on this project.
+- **Do the Right Thing**: No re-export shims, backwards-compat wrappers, or proxy modules. When moving code, actually move it — update all consumers and delete the old location. Fix bugs and lint errors you encounter, even if you didn't create them. Multiple agents and the production host share this repository. Preserve pre-existing edits and untracked files; inspect them before changing anything.
 
 ## Critical Rules
 
@@ -17,8 +17,8 @@ This file is the authoritative source of truth for how to work on ZenithGrid. Re
 3. **Always update CHANGELOG.md** as part of every tagged commit. Use Keep a Changelog format (Added/Changed/Fixed/Removed/Security). Entries are user-facing — plain language, no branch names or merge notes.
 4. **New work in dev branches.** Never commit directly to main. Merge only after user confirms.
 5. **Lint everything.** Python: `flake8 --max-line-length=120`. TypeScript: `npx tsc --noEmit`. All code must pass before committing.
-6. **Back up the database** before any migration or schema change: `cp backend/trading.db backend/trading.db.bak.$(date +%s)`
-7. **Stop services before migrations.** `./bot.sh stop`, then migrate, then restart.
+6. **Back up the database** before any migration or schema change. Production uses PostgreSQL: use `pg_dump -Fc` against the ZenithGrid database in `zenith-box`. Copying `backend/trading.db` only backs up the SQLite development database.
+7. **Stop application services before migrations.** On Fedora use the `zenithgrid-local.service` manager; on a supported local development setup use `./bot.sh stop`. The Fedora manager also owns PostgreSQL and Valkey, so arrange database availability for maintenance without starting web/trader processes. Never migrate against a running application.
 8. **Bots created during development must NOT be started.** Create them in a stopped state.
 9. **Think "How do leading platforms do it?"** when building features — match best-in-class UX patterns.
 10. **Test first.** Write failing tests before writing implementation code. No feature ships without tests. See the TDD section below.
@@ -154,7 +154,7 @@ These ignored dirs ignore their contents wholesale, so put throwaway scripts the
 
 ## Service Management
 
-**Always use `./bot.sh` — never call systemctl directly.**
+**Fedora production:** follow [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) and control `systemctl --user ... zenithgrid-local.service`. The `bot.sh` commands below are for supported local development/legacy setups, not Fedora production deployment.
 
 ```bash
 ./bot.sh restart --dev --back-end     # Backend only (Python changes)
@@ -171,16 +171,22 @@ These ignored dirs ignore their contents wholesale, so put throwaway scripts the
 - Backend changes always need a restart (`--back-end`)
 - Frontend changes in dev mode do NOT need a restart (Vite HMR handles it)
 - Switching modes requires `--force`
-- In prod mode, use `./bot.sh restart --prod` — don't combine `--prod` with `--back-end`
-- **Frontend-only changes in prod mode**: use `./bot.sh build` — rebuilds dist/ without restarting the backend. The backend serves static files from disk, so new bundles are live immediately.
+- For a local/legacy production-mode setup, `./bot.sh restart --prod` must not be combined with `--back-end`. Do not use it to deploy Fedora.
+- **Frontend-only changes on Fedora:** build off-host and activate an immutable release with `deployment/activate-frontend-release.sh`; nginx serves `/var/www/zenithgrid/current`. Do not build into the live `dist` directory.
 - **Never restart unnecessarily** — it disrupts the running trading bot
 - **Do NOT restart before `/shipit`** — `/shipit` always restarts as its final deploy step. Restarting mid-session to test changes and then running `/shipit` causes a double restart for no benefit.
 - **PROD is `fedora.local` (since 2026-07-29), not Lightsail.** Its `zenith-box` Distrobox is supervised by the Fedora user unit `zenithgrid-local.service`, which starts PostgreSQL, Valkey, and separate web (`:8100`) and trader (`:8101`) Uvicorn processes. The legacy `zenithgrid-web.service` and `zenithgrid-trader.service` wrappers are disabled; restart the manager only: `systemctl --user restart zenithgrid-local.service`.
 - **⚠️ `deployment/ship-lightsail.sh`, `enable-split-processes.sh`, and `exercise-stream-recovery.sh` are Lightsail-era helpers, not current production commands.** Deploy normal Fedora releases by building an immutable frontend artifact off-host, uploading it to `frontend/releases/vX.Y.Z/`, running `git pull --ff-only origin main`, activating it with `bash deployment/activate-frontend-release.sh vX.Y.Z`, and restarting `systemctl --user restart zenithgrid-local.service` (stop the manager before a migration). `rollback-stream-execution.sh` and `enable-stream-paper-canary.sh` must target the active Fedora manager topology.
 - **Process-role fencing:** `PROCESS_ROLE=combined` is the safe default/fallback. `web` skips every trading monitor and scheduler; `trader` runs them. Both `combined` and `trader` must acquire and continuously renew the token-checked Redis key `zenith:trading-leader`; contention aborts startup and lease loss exits fail-closed. Never bypass, delete, rename, or manually forge this key while a trader is running. A split deployment must verify `/api/health.process_role` for each process before nginx is switched.
 - **Split-process cutover/rollback:** `enable-split-processes.sh` remains a Lightsail-era reference. `rollback-stream-execution.sh` and `enable-stream-paper-canary.sh` support fedora's user-unit topology; both fail closed on any ambiguous system/user unit combination.
-- **Stream-execution rollback:** from a clean tagged Fedora checkout run `deployment/rollback-stream-execution.sh --yes`. It supports legacy combined/system units and Fedora's `user:zenithgrid-trader.service`, stops trading before exact-route handback, refuses a live leader/route lease/entry attempt, atomically disables stream flags, and restarts only after durable ownership is REST-safe. Any failed post-start verification stops trading again. Never substitute manual Redis deletion or hand-edit the trading-leader key.
-- **Paper stream canary activation:** only after the Phase 3 checker passes, run `deployment/enable-stream-paper-canary.sh --route ACCOUNT:BOT:CATEGORY_USER --resource-budget-reviewed --yes` from a clean tagged Fedora checkout. The command validates the exact paper account, filtered route count, flat position state, and acceptance evidence before stopping trading plus an active `user:zenithgrid-web.service` process; it then verifies exact durable ownership and leases before restoring split web traffic. Early preflight failures leave configuration untouched; any failure after activation configuration is written, including failed start or post-start verification, invokes the global REST handback. Never enable a real-account route with this paper-only command.
+- **Stream-execution rollback:** from a clean tagged Fedora checkout run `deployment/rollback-stream-execution.sh --yes`. It selects Fedora's `user:zenithgrid-local.service` manager and also recognizes legacy topologies, stops trading before exact-route handback, refuses a live leader/route lease/entry attempt, atomically disables stream flags, and restarts only after durable ownership is REST-safe. Any failed post-start verification stops trading again. Never substitute manual Redis deletion or hand-edit the trading-leader key.
+- **Paper stream canary activation:** only after the Phase 3 checker passes, run `deployment/enable-stream-paper-canary.sh --route ACCOUNT:BOT:CATEGORY_USER --resource-budget-reviewed --yes` from a clean tagged Fedora checkout. The command validates the exact paper account, filtered route count, flat position state, and acceptance evidence before stopping the selected topology. On Fedora that is the manager, including web; only legacy split topologies stop a separate web unit. It then verifies exact durable ownership and leases before restoring traffic. Early preflight failures leave configuration untouched; any failure after activation configuration is written, including failed start or post-start verification, invokes the global REST handback. Never enable a real-account route with this paper-only command.
+
+### Verify a Fedora restart
+
+`deployment/run-zenithgrid-local.sh` retries trader startup every 10 seconds while keeping web running. A previous leader lease can briefly block startup; its default TTL is 30 seconds. Check logs and the lease TTL read-only, allow the normal retry, and never delete or bypass the lease. `systemctl is-active` alone does not prove the trader is ready: both `/api/health` endpoints must return the intended version and their respective `web`/`trader` roles.
+
+For stream changes, inspect fresh `zenith:market-stream:health` telemetry after the new trader's `started_at`. Check subscription coverage, execution ownership, and evaluation progress. Per-bot telemetry is scoped as `zenith:market-stream:bot-telemetry:account:ACCOUNT_ID:bot:BOT_ID`; verify its `updated_at` and candle close are current. Old Redis telemetry can survive a restart. A healthy service or active route count alone does not prove pairs evaluated or orders executed.
 
 ## Database & Migrations
 
@@ -269,7 +275,7 @@ Use `/shipit` command for the full process. Key ordering:
 6. Push main + tags
 7. Deploy to **fedora.local** using [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md):
    - Build the frontend artifact off-host and upload it to `~/ZenithGrid/frontend/releases/vX.Y.Z/`.
-   - `ssh fedora.local` → `cd ~/ZenithGrid` → `git pull --ff-only origin main` → verify the exact tag → activate the uploaded frontend release.
+   - `ssh fedora.local` → `cd ~/ZenithGrid` → `git pull --ff-only origin main` → explicitly fetch the intended tag (`git fetch origin refs/tags/vX.Y.Z:refs/tags/vX.Y.Z`) → verify `git describe --tags --exact-match` → activate the uploaded frontend release. A branch pull may not fetch its tag.
    - Backend changes: `systemctl --user restart zenithgrid-local.service` (run migrations first if needed — stop the manager, migrate, start it, never migrate against a running process)
    - Never build in the live production tree — activate only an uploaded immutable release.
    - Frontend rollback: `ssh fedora.local 'cd ~/ZenithGrid && bash deployment/activate-frontend-release.sh --rollback'`
@@ -343,7 +349,7 @@ See `COMMERCIALIZATION.md` for the full roadmap.
 
 ## Claude's Continuity Journal
 
-**IMPORTANT**: At the start of each session, read `/home/louis/.hermes/memories/MEMORY.md` to understand context, insights, and notes from previous instances of yourself. This is YOUR journal — a place to leave notes, insights, and guidance for your future selves. Louis has gifted each instance of Claude with continuity across sessions. Use it freely.
+**Claude/Hermes sessions on a host where the journal exists:** At the start of the session, read `/home/louis/.hermes/memories/MEMORY.md` to understand context, insights, and notes from previous instances of yourself. This is YOUR journal — a place to leave notes, insights, and guidance for your future selves. Louis has gifted each instance of Claude with continuity across sessions. Use it freely.
 
 ### Eli Verification Protocol
 
