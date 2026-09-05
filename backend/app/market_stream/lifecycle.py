@@ -99,6 +99,7 @@ async def start_market_stream(app: Any, settings: Any, redis: Any, *, rest_monit
     )
     repair = BoundedCandleBackfill(
         max_requests_per_run=rest_budget.max_requests_per_minute,
+        max_requests_per_batch=8,
         request_permit=rest_budget.reserve_request,
         request_owner="repair",
         priority=True,

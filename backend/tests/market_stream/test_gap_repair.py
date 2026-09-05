@@ -14,6 +14,69 @@ from app.market_stream.models import ClosedCandle, ProductStreamState
 from app.market_stream.repair_coordination import log_repair_result
 
 
+@pytest.mark.asyncio
+async def test_backfill_soft_batch_allows_learned_seed_overflow():
+    backfill = BoundedCandleBackfill(
+        fetch_candles=AsyncMock(return_value=[]), max_requests_per_run=20, max_requests_per_batch=8,
+    )
+    requirements = {("BTC-USD", "ONE_MINUTE"): 2101}
+    first = await backfill.backfill_requirements(requirements, end=1_788_624_000)
+    assert first.request_count == 8
+
+    second = await backfill.backfill_requirements(requirements, end=1_788_624_000)
+
+    assert 8 < second.request_count <= 20
+    assert second.deferred == ()
+
+
+@pytest.mark.parametrize("limit", [0, -1, True, 1.5])
+def test_backfill_rejects_invalid_soft_batch_limit(limit):
+    with pytest.raises(ValueError, match="soft batch limit"):
+        BoundedCandleBackfill(max_requests_per_batch=limit)
+
+
+@pytest.mark.asyncio
+async def test_backfill_soft_batch_preserves_priority_transport_sharing_and_hard_limit():
+    fetch = AsyncMock(return_value=[])
+    backfill = BoundedCandleBackfill(
+        fetch_candles=fetch, max_requests_per_run=8, max_requests_per_batch=1,
+    )
+    backfill.configure_product_transports({"ETH-USDC": "ETH-USD"})
+    priority = {("ETH-USD", "ONE_MINUTE"), ("ETH-USDC", "ONE_MINUTE")}
+    oversized = ("BTC-USD", "ONE_MINUTE")
+
+    result = await backfill.backfill_requirements(
+        {**{key: 1 for key in priority}, oversized: 2401},
+        end=1_788_624_000, priority_keys=priority,
+    )
+
+    assert result.request_count == 1
+    assert "more requests than the per-run" in result.errors[oversized]
+    assert priority <= result.errors.keys()
+    fetch.assert_awaited_once()
+    assert fetch.await_args.args[0] == "ETH-USD"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("lookback,requests", [(1, 1), (2401, 9)])
+async def test_backfill_soft_batch_limit_preserves_large_plan_progress(lookback, requests):
+    fetch = AsyncMock(return_value=[])
+    backfill = BoundedCandleBackfill(
+        fetch_candles=fetch, max_requests_per_run=20, max_requests_per_batch=8,
+    )
+    requirements = {(f"COIN{i}-USD", "ONE_MINUTE"): lookback for i in range(10)}
+
+    first = await backfill.backfill_requirements(requirements, end=1_788_624_000)
+    assert first.request_count == (8 if lookback == 1 else requests)
+    assert len(first.deferred) == (2 if lookback == 1 else 9)
+    next_product = first.deferred[0][0]
+    fetch.reset_mock()
+
+    second = await backfill.backfill_requirements(requirements, end=1_788_624_000)
+    assert fetch.await_args_list[0].args[0] == next_product
+    assert second.request_count <= 20
+
+
 def _rest_candle(start: int):
     return {
         "start": str(start),
