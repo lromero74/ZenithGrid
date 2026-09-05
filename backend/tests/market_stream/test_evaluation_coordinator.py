@@ -1,4 +1,5 @@
 import asyncio
+import logging
 from datetime import datetime, timezone
 from decimal import Decimal
 from types import SimpleNamespace
@@ -217,6 +218,38 @@ def _result(work):
         reason="conditions_not_met",
         evaluated_at=NOW,
     )
+
+
+@pytest.mark.asyncio
+async def test_blocked_snapshot_logs_bounded_history_diagnostics_and_remains_uncaptured(caplog, monkeypatch):
+    diagnostic_clock = MagicMock(return_value=1.0)
+    monkeypatch.setattr("app.market_stream.evaluation_coordinator.monotonic", diagnostic_clock)
+    index = StreamSubscriptionIndex((_subscription(),))
+    pipeline = StreamCandlePipeline(redis=AsyncMock())
+    pipeline.configure_requirements(index.requirements)
+    journal = FakeJournal()
+    handler = AsyncMock(side_effect=_result)
+    coordinator = ShadowEvaluationCoordinator(index, pipeline, journal, FakeStateStore(), handler)
+    await coordinator.start()
+    with caplog.at_level(logging.WARNING):
+        for _ in range(3):
+            report = await coordinator.capture_closes((_candle(),))
+            assert report.reserved == 0
+        messages = [record.message for record in caplog.records if "snapshot blocked" in record.message]
+        assert len(messages) == 1
+        assert "BTC-USD" in messages[0]
+        assert "ONE_MINUTE:insufficient_history" in messages[0]
+        assert "available=0 required=1" in messages[0]
+        diagnostic_clock.return_value = 61.0
+        assert (await coordinator.capture_closes((_candle(),))).reserved == 0
+        assert len([record for record in caplog.records if "snapshot blocked" in record.message]) == 2
+        assert journal.pending == {}
+        handler.assert_not_awaited()
+        pipeline.store.append(_candle(), recorded_at=NOW)
+        assert (await coordinator.capture_closes((_candle(),))).reserved == 1
+        await coordinator.scheduler.join()
+    await coordinator.stop()
+    handler.assert_awaited_once()
 
 
 @pytest.mark.asyncio
