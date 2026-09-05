@@ -551,6 +551,8 @@ def get_timeframes_for_phases(
         # Extract timeframes from conditions
         for condition in conditions_to_check:
             if isinstance(condition, dict):
+                if condition.get("type") == "spread_pct":
+                    continue
                 if 'timeframe' in condition:
                     tf = condition['timeframe']
                     if tf and tf != 'required':  # Skip special "required" markers

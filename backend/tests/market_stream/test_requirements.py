@@ -71,6 +71,54 @@ async def test_loader_retains_all_phase_history_but_routes_only_current_entry_ph
 
 
 @pytest.mark.asyncio
+async def test_multi_pair_evaluation_omits_unused_batch_and_spread_timeframes(db_session):
+    user = User(email="stream-batch-eval@example.com", hashed_password="x", created_at=utcnow())
+    db_session.add(user)
+    await db_session.flush()
+    account = Account(user_id=user.id, name="Coinbase", type="cex", exchange="coinbase", is_active=True)
+    db_session.add(account)
+    await db_session.flush()
+    bot = Bot(
+        user_id=user.id,
+        account_id=account.id,
+        name="Batch eval",
+        strategy_type="indicator_based",
+        strategy_config={
+            "base_order_conditions": {
+                "groups": [{
+                    "logic": "and",
+                    "conditions": [
+                        {"type": "rsi", "timeframe": "ONE_MINUTE", "period": 14},
+                        {"type": "spread_pct", "timeframe": "FIFTEEN_MINUTE", "operator": "less_equal", "value": 0.2},
+                    ],
+                }],
+            },
+        },
+        product_ids=["BTC-USD", "ETH-USD"],
+        is_active=True,
+    )
+    db_session.add(bot)
+    await db_session.flush()
+
+    @asynccontextmanager
+    async def session_factory():
+        yield db_session
+
+    loader = StreamRequirementLoader(
+        session_factory=session_factory,
+        category_filter=AsyncMock(),
+        stable_pair_predicate=lambda _pair: False,
+    )
+    subscription = (await loader.load_subscription_index({"BTC-USD", "ETH-USD"})).subscription_for_bot(bot.id)
+
+    evaluation_timeframes = {timeframe for _product, timeframe, _lookback in subscription.evaluation_requirements}
+    assert "ONE_MINUTE" in evaluation_timeframes
+    assert "FIFTEEN_MINUTE" not in evaluation_timeframes
+    assert "ONE_HOUR" not in evaluation_timeframes
+    assert "FOUR_HOUR" not in evaluation_timeframes
+
+
+@pytest.mark.asyncio
 async def test_post_commit_reload_preserves_exact_multi_account_and_manager_scopes(db_session):
     owner = User(email="stream-scope-owner@example.com", hashed_password="x", is_active=True, created_at=utcnow())
     outsider = User(

@@ -154,10 +154,16 @@ class StreamRequirementLoader:
                         if bot.is_active and base_order_phase_is_applicable(bot.strategy_config or {}, pair_positions):
                             evaluation_sets.append(self.phase_requirement_builder(bot, product_id, ()))
                 evaluation_requirements = merge_candle_requirements(evaluation_sets)
-                if not subscription_only and (not evaluation_requirements or any(
-                    requirements.get(key) != lookback for key, lookback in evaluation_requirements.items()
-                )):
+                if not subscription_only and not evaluation_requirements:
                     evaluation_requirements = requirements
+                elif not subscription_only:
+                    evaluation_requirements = {
+                        key: requirements[key]
+                        for key in evaluation_requirements
+                        if key in requirements
+                    }
+                    if not evaluation_requirements:
+                        evaluation_requirements = requirements
                 subscriptions.append(BotStreamSubscription(
                     bot_id=bot.id,
                     category_user_id=bot.user_id,
