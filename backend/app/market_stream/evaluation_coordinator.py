@@ -356,19 +356,24 @@ class ShadowEvaluationCoordinator:
             for account_work in by_account.values():
                 reserved += await self.journal.reserve_many(tuple(pending for _work, pending in account_work))
                 for work, pending in account_work:
+                    self._deferred[work.work_key] = pending
+                    self.scheduler.observe_latest_work(work)
+                for work, pending in account_work:
                     if work.route_key in self._replaying_routes:
                         self._deferred[work.work_key] = pending
                         continue
                     report = self.scheduler.enqueue_work(work)
                     admitted += report.accepted
                     if report.superseded:
+                        await self.scheduler.recover_committed_result(work)
                         await asyncio.wait_for(
                             self.journal.acknowledge(pending),
                             timeout=self.scheduler.redis_timeout_seconds,
                         )
+                        self._deferred.pop(work.work_key, None)
                         self.stale_journal_work += 1
-                    elif report.deferred:
-                        self._deferred[work.work_key] = pending
+                    elif not report.deferred:
+                        self._deferred.pop(work.work_key, None)
             if self.bot_telemetry is not None:
                 await self.bot_telemetry.record_captures(tuple(
                     work
@@ -390,6 +395,7 @@ class ShadowEvaluationCoordinator:
                     timeout=self.scheduler.redis_timeout_seconds,
                 )
                 self._deferred.pop(key, None)
+                self.scheduler.forget_deferred_start(route_key, pending.candle_start)
                 self.stale_journal_work += 1
                 continue
             work = await self._work_from_pending(subscription, pending)
@@ -399,15 +405,18 @@ class ShadowEvaluationCoordinator:
                     timeout=self.scheduler.redis_timeout_seconds,
                 )
                 self._deferred.pop(key, None)
+                self.scheduler.forget_deferred_start(route_key, pending.candle_start)
                 self.stale_journal_work += 1
                 continue
             report = self.scheduler.enqueue_work(work)
             if report.superseded:
+                await self.scheduler.recover_committed_result(work)
                 await asyncio.wait_for(
                     self.journal.acknowledge(pending),
                     timeout=self.scheduler.redis_timeout_seconds,
                 )
                 self._deferred.pop(key, None)
+                self.scheduler.forget_deferred_start(route_key, pending.candle_start)
                 self.stale_journal_work += 1
                 continue
             if report.accepted or report.duplicates:

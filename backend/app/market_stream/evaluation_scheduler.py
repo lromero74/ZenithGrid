@@ -295,6 +295,24 @@ class ShadowEvaluationScheduler:
             for subscription in subscriptions
         ))
 
+    def observe_latest_work(self, work: ShadowEvaluationWork) -> None:
+        """Track a current captured close even when durable replay delays admission."""
+        if not isinstance(work, ShadowEvaluationWork):
+            raise ValueError("shadow scheduler work item is invalid")
+        current = self.subscription_index.subscription_for_bot(work.subscription.bot_id)
+        if current != work.subscription:
+            raise ValueError("shadow scheduler work subscription is stale or unknown")
+        latest_start = self._latest_start_by_route.get(work.route_key)
+        if latest_start is None or work.trigger_start > latest_start:
+            self._latest_start_by_route[work.route_key] = work.trigger_start
+
+    def forget_deferred_start(self, route_key: tuple[int, int, int, str, str], trigger_start: int) -> bool:
+        """Release only the exact deferred close that was permanently discarded."""
+        if self._deferred_route_starts.get(route_key) != trigger_start:
+            return False
+        self._deferred_route_starts.pop(route_key)
+        return True
+
     def enqueue_work(self, *items: ShadowEvaluationWork) -> SchedulerEnqueueReport:
         accepted = 0
         duplicates = 0
@@ -302,19 +320,14 @@ class ShadowEvaluationScheduler:
         deferred = []
         superseded = []
         for work in items:
-            if not isinstance(work, ShadowEvaluationWork):
-                raise ValueError("shadow scheduler work item is invalid")
-            current = self.subscription_index.subscription_for_bot(work.subscription.bot_id)
-            if current != work.subscription:
-                raise ValueError("shadow scheduler work subscription is stale or unknown")
+            self.observe_latest_work(work)
             if work.work_key in self._known_work:
                 duplicates += 1
                 continue
             interval = TIMEFRAME_MAP[work.trigger_timeframe]
-            latest_start = self._latest_start_by_route.get(work.route_key)
-            if latest_start is None or work.trigger_start > latest_start:
-                self._latest_start_by_route[work.route_key] = work.trigger_start
-            elif work.trigger_start < latest_start - interval:
+            latest_start = self._latest_start_by_route[work.route_key]
+            if work.trigger_start < latest_start - interval:
+                self.forget_deferred_start(work.route_key, work.trigger_start)
                 self.stale_work += 1
                 superseded.append(work)
                 continue
@@ -367,11 +380,6 @@ class ShadowEvaluationScheduler:
                 try:
                     current = self.subscription_index.subscription_for_bot(work.subscription.bot_id)
                     if current != work.subscription:
-                        outcome = "stale"
-                    elif work.trigger_start < (
-                        self._latest_start_by_route.get(work.route_key, work.trigger_start)
-                        - TIMEFRAME_MAP[work.trigger_timeframe]
-                    ):
                         outcome = "stale"
                     else:
                         outcome = await self._run_with_retries(work)
@@ -440,6 +448,13 @@ class ShadowEvaluationScheduler:
         return "failed"
 
     async def _process_work(self, work: ShadowEvaluationWork) -> bool:
+        if work.trigger_start < (
+            self._latest_start_by_route.get(work.route_key, work.trigger_start)
+            - TIMEFRAME_MAP[work.trigger_timeframe]
+        ):
+            if await self.recover_committed_result(work):
+                return False
+            raise _StaleShadowWork("shadow work was superseded before claiming its route")
         claim = await asyncio.wait_for(
             self.state_store.claim_route(
                 work.shadow_route,
@@ -449,13 +464,7 @@ class ShadowEvaluationScheduler:
             timeout=self.redis_timeout_seconds,
         )
         if claim is None:
-            if self.committed_handler is not None:
-                committed_result = await asyncio.wait_for(
-                    self.state_store.load_committed_result(work.shadow_route, work.trigger_start),
-                    timeout=self.redis_timeout_seconds,
-                )
-                if committed_result is not None and not await self._notify_committed(work, committed_result):
-                    raise RuntimeError("committed shadow comparison observation remains pending")
+            await self.recover_committed_result(work)
             return False
         try:
             current = self.subscription_index.subscription_for_bot(work.subscription.bot_id)
@@ -498,6 +507,21 @@ class ShadowEvaluationScheduler:
                     exc,
                 )
             raise
+
+    async def recover_committed_result(self, work: ShadowEvaluationWork) -> bool:
+        """Recover a durable result's observer without claiming or rerunning strategy."""
+        committed_result = await asyncio.wait_for(
+            self.state_store.load_committed_result(work.shadow_route, work.trigger_start),
+            timeout=self.redis_timeout_seconds,
+        )
+        current = self.subscription_index.subscription_for_bot(work.subscription.bot_id)
+        if current != work.subscription:
+            raise _StaleShadowWork("shadow work subscription changed while recovering its result")
+        if committed_result is None:
+            return False
+        if not await self._notify_committed(work, committed_result):
+            raise RuntimeError("committed shadow comparison observation remains pending")
+        return True
 
     async def _notify_committed(
         self,
