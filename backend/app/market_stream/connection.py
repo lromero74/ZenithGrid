@@ -9,7 +9,20 @@ from typing import Any, Awaitable, Callable
 from app.market_stream.coinbase_protocol import ParsedProtocolMessage
 
 
-SUBSCRIPTION_CHANNELS = ("market_trades", "status", "heartbeats")
+SUBSCRIPTION_CHANNELS = ("market_trades", "ticker", "status", "heartbeats")
+
+
+def channels_for_source(shard_id: int, source_id: int) -> tuple[str, ...]:
+    """Primary sources subscribe live ticker quotes; backups stay market-trades only."""
+    if not isinstance(shard_id, int) or isinstance(shard_id, bool) or shard_id < 0:
+        raise ValueError("shard_id must be a non-negative integer")
+    if not isinstance(source_id, int) or isinstance(source_id, bool) or source_id < 0:
+        raise ValueError("source_id must be a non-negative integer")
+    if source_id != 0:
+        return ("market_trades",)
+    if shard_id == 0:
+        return SUBSCRIPTION_CHANNELS
+    return ("market_trades", "ticker")
 
 
 @dataclass(frozen=True)
@@ -242,6 +255,8 @@ def build_subscription_messages(
     for start in range(0, len(products), chunk_size):
         product_chunk = products[start:start + chunk_size]
         messages.append(subscribe("market_trades", product_chunk))
+        if "ticker" in channels:
+            messages.append(subscribe("ticker", product_chunk))
         if start == 0 and "status" in channels:
             messages.append(subscribe("status", product_chunk))
         if start == 0 and include_heartbeats and "heartbeats" in channels:
