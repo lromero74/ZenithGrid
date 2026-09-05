@@ -932,15 +932,18 @@ class CoinbaseStreamSupervisor(
                     if key in live_gap_keys or self._repair_not_before.get(key, 0) <= checked_at.timestamp()
                 }
                 restart_gap_keys &= set(pending)
-                request_limit = None
+                batch_request_limit = None
                 if self.rest_budget is not None:
+                    # A per-minute allowance sizes the next batch; it must not
+                    # make a supported multi-page plan permanently ineligible.
+                    # Each physical request still waits for its shared permit.
                     self._rebalance_rest_budget(at=checked_at)
                     budget_snapshot = self.rest_budget.snapshot()
-                    request_limit = min(
+                    batch_request_limit = min(
                         budget_snapshot["effective_max_requests_per_minute"],
                         budget_snapshot["owner_limits"]["repair"],
                     )
-                if pending:
+                if pending and batch_request_limit != 0:
                     repair_end = int(checked_at.timestamp() // 60) * 60
                     repair_fences = self.candle_pipeline.get_repair_fences(pending)
                     gap_windows = self.candle_pipeline.get_repair_gap_windows(pending)
@@ -953,7 +956,7 @@ class CoinbaseStreamSupervisor(
                         prior_candles=prior_candles,
                         priority_keys=restart_gap_keys if restart_recovery_pending else live_gap_keys,
                         secondary_priority_keys=live_gap_keys if restart_recovery_pending else restart_gap_keys,
-                        request_limit=request_limit,
+                        batch_request_limit=batch_request_limit,
                     )
                     backfill_returned = True
                     repair_progress_pending = bool(result.completed and result.deferred)
