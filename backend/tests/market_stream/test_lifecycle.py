@@ -88,6 +88,45 @@ async def test_enabled_lifecycle_starts_and_stores_supervisor():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("capacity", [4, 48, 240])
+async def test_lifecycle_request_pacing_can_deliver_configured_capacity_without_bursting(capacity):
+    app = SimpleNamespace(state=SimpleNamespace())
+    settings = MagicMock(stream_market_data_enabled=True)
+    config = MagicMock(parity_sample_size=0, canonical_close_requests_per_minute=capacity)
+    supervisor = MagicMock(start=AsyncMock(return_value=True))
+    with (
+        patch("app.market_stream.lifecycle.StreamMarketDataConfig.from_settings", return_value=config),
+        patch("app.market_stream.lifecycle.StreamAcceptanceTracker"),
+        patch("app.market_stream.lifecycle.CoinbaseStreamSupervisor", return_value=supervisor) as supervisor_class,
+    ):
+        assert await start_market_stream(app, settings, AsyncMock()) is True
+
+    budget = supervisor_class.call_args.kwargs["rest_budget"]
+    now = 0.0
+
+    async def advance(delay):
+        nonlocal now
+        now += delay
+
+    budget.clock = lambda: now
+    budget.sleep = advance
+    reservations = []
+    for owner, count in budget.owner_limits.items():
+        for _ in range(count):
+            await budget.reserve_request(owner)
+            reservations.append(now)
+
+    assert len(reservations) == capacity
+    assert reservations[-1] < 60
+    assert all(b - a == pytest.approx(60 / capacity) for a, b in zip(reservations, reservations[1:]))
+    await budget.reserve_request("canonical")
+    assert now >= 60
+    budget.record_rate_limit()
+    assert budget.snapshot()["effective_max_requests_per_minute"] < capacity or capacity <= 5
+    assert budget.snapshot()["cooldown_remaining_seconds"] == 60
+
+
+@pytest.mark.asyncio
 async def test_public_market_stream_lifecycle_does_not_attach_authenticated_websocket_subscription():
     app = SimpleNamespace(state=SimpleNamespace())
     settings = MagicMock(stream_market_data_enabled=True)
