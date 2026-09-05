@@ -1091,6 +1091,111 @@ async def test_newer_close_for_same_route_stales_older_queued_work():
 
 
 @pytest.mark.asyncio
+async def test_scheduler_superseded_deferred_head_releases_current_work():
+    subscription = _subscription(requirements=(("ONE_MINUTE", 1),))
+    index = StreamSubscriptionIndex((subscription,))
+    pipeline = StreamCandlePipeline(redis=AsyncMock())
+    pipeline.configure_requirements(index.requirements)
+    for start in (0, 60, 120, 180):
+        pipeline.store.append(_candle(start), recorded_at=NOW)
+    work = {
+        start: ShadowEvaluationWork(
+            subscription, "ONE_MINUTE", start,
+            await _snapshot(pipeline, as_of_end=start + 60, requirements={"ONE_MINUTE": 1}),
+        )
+        for start in (0, 60, 120, 180)
+    }
+    handler = AsyncMock(side_effect=_result)
+    scheduler = _scheduler(index, handler, worker_count=1, max_pending=1)
+    assert scheduler.enqueue_work(work[0]).accepted == 1
+    assert scheduler.enqueue_work(work[60]).deferred == (work[60],)
+    assert scheduler.enqueue_work(work[120]).deferred == (work[120],)
+    assert scheduler.enqueue_work(work[180]).deferred == (work[180],)
+
+    await scheduler.start()
+    try:
+        await scheduler.join()
+        assert scheduler.enqueue_work(work[60]).superseded == (work[60],)
+        assert scheduler.enqueue_work(work[120]).accepted == 1
+        await scheduler.join()
+        assert scheduler.enqueue_work(work[180]).accepted == 1
+        await scheduler.join()
+    finally:
+        await scheduler.stop()
+
+    assert [invocation.args[0].trigger_start for invocation in handler.await_args_list] == [120, 180]
+    assert scheduler.stale_work == 2
+
+
+@pytest.mark.asyncio
+async def test_scheduler_forget_deferred_start_preserves_other_scopes():
+    subscriptions = tuple(
+        _subscription(bot_id=bot_id, account_id=account_id, category_user_id=user_id,
+                      requirements=(("ONE_MINUTE", 1),))
+        for bot_id, account_id, user_id in ((1, 10, 100), (2, 20, 100), (3, 30, 200))
+    )
+    index = StreamSubscriptionIndex(subscriptions)
+    pipeline = StreamCandlePipeline(redis=AsyncMock())
+    pipeline.configure_requirements(index.requirements)
+    for start in (0, 60, 120):
+        pipeline.store.append(_candle(start), recorded_at=NOW)
+    snapshots = {
+        start: await _snapshot(pipeline, as_of_end=start + 60, requirements={"ONE_MINUTE": 1})
+        for start in (0, 60, 120)
+    }
+    scheduler = _scheduler(index, AsyncMock(side_effect=_result), worker_count=1, max_pending=1)
+    assert scheduler.enqueue_work(ShadowEvaluationWork(subscriptions[0], "ONE_MINUTE", 0, snapshots[0])).accepted == 1
+    deferred = tuple(ShadowEvaluationWork(subscription, "ONE_MINUTE", 60, snapshots[60])
+                     for subscription in subscriptions)
+    assert scheduler.enqueue_work(*deferred).deferred == deferred
+    await scheduler.start()
+    try:
+        await scheduler.join()
+        assert scheduler.forget_deferred_start(deferred[0].route_key, 120) is False
+        assert scheduler.forget_deferred_start(deferred[0].route_key, 60) is True
+        assert scheduler.forget_deferred_start(deferred[0].route_key, 60) is False
+        current = tuple(ShadowEvaluationWork(subscription, "ONE_MINUTE", 120, snapshots[120])
+                        for subscription in subscriptions)
+        assert scheduler.enqueue_work(current[0]).accepted == 1
+        await scheduler.join()
+        assert scheduler.enqueue_work(*current[1:]).deferred == current[1:]
+    finally:
+        await scheduler.stop()
+
+
+@pytest.mark.asyncio
+async def test_observe_latest_work_scopes_watermarks_without_admission():
+    subscriptions = tuple(
+        _subscription(bot_id=bot_id, account_id=account_id, category_user_id=user_id,
+                      requirements=(("ONE_MINUTE", 1),))
+        for bot_id, account_id, user_id in ((1, 10, 100), (2, 20, 100), (3, 30, 200))
+    )
+    index = StreamSubscriptionIndex(subscriptions)
+    pipeline = StreamCandlePipeline(redis=AsyncMock())
+    pipeline.configure_requirements(index.requirements)
+    for start in (60, 120, 180):
+        pipeline.store.append(_candle(start), recorded_at=NOW)
+    snapshots = {
+        start: await _snapshot(pipeline, as_of_end=start + 60, requirements={"ONE_MINUTE": 1})
+        for start in (60, 120, 180)
+    }
+    scheduler = _scheduler(index, AsyncMock(side_effect=_result))
+    oldest = tuple(ShadowEvaluationWork(subscription, "ONE_MINUTE", 60, snapshots[60])
+                   for subscription in subscriptions)
+    scheduler.observe_latest_work(ShadowEvaluationWork(subscriptions[0], "ONE_MINUTE", 180, snapshots[180]))
+    scheduler.observe_latest_work(oldest[0])
+    assert scheduler.pending_work == 0
+    assert scheduler.enqueue_work(oldest[0]).superseded == (oldest[0],)
+    assert scheduler.enqueue_work(*oldest[1:]).accepted == 2
+    previous = ShadowEvaluationWork(subscriptions[0], "ONE_MINUTE", 120, snapshots[120])
+    assert scheduler.enqueue_work(previous).accepted == 1
+    unknown = _subscription(bot_id=4, account_id=40, requirements=(("ONE_MINUTE", 1),))
+    with pytest.raises(ValueError, match="stale or unknown"):
+        scheduler.observe_latest_work(ShadowEvaluationWork(unknown, "ONE_MINUTE", 180, snapshots[180]))
+    await scheduler.stop()
+
+
+@pytest.mark.asyncio
 async def test_scheduler_rejects_queued_work_after_subscription_identity_changes():
     original = _subscription(bot_id=1, account_id=10, category_user_id=100, requirements=(("ONE_MINUTE", 1),))
     moved = _subscription(bot_id=1, account_id=20, category_user_id=100, requirements=(("ONE_MINUTE", 1),))
