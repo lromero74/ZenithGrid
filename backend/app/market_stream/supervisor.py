@@ -142,6 +142,10 @@ class CoinbaseStreamSupervisor(
                 else False
             ),
             recovery_exercise_pending=self._active_recovery_exercise is not None,
+            canonical_product_count=len({
+                self._pinned_product_transports.get(product_id, product_id)
+                for product_id, _timeframe in self._requirements
+            }),
         )
         self._parity_ticks = 0
         self._acceptance_ticks = 0

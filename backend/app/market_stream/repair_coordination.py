@@ -152,6 +152,7 @@ def rebalance_rest_budget(
     at: datetime | None = None,
     restart_recovery_pending: bool = False,
     recovery_exercise_pending: bool = False,
+    canonical_product_count: int = 0,
 ) -> None:
     if rest_budget is None:
         return
@@ -193,6 +194,11 @@ def rebalance_rest_budget(
         repair = min(STREAM_HISTORY_REPAIR_REQUESTS_PER_MINUTE, available - 1)
         remaining = available - repair
         parity = min(STREAM_PARITY_DIAGNOSTIC_REQUESTS_PER_MINUTE, max(0, remaining - 1))
+        if background_repair_pending and canonical_product_count > 0:
+            # Reserve one current-candle request per physical product before
+            # assigning spare capacity to strategy histories still warming.
+            repair = max(repair, available - parity - canonical_product_count)
+            remaining = available - repair
         rest_budget.set_owner_limits(repair=repair, canonical=remaining - parity, parity=parity, replay=replay)
     else:
         parity = min(STREAM_PARITY_DIAGNOSTIC_REQUESTS_PER_MINUTE, max(0, available - 1))
