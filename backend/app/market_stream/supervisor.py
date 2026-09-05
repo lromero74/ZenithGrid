@@ -850,6 +850,8 @@ class CoinbaseStreamSupervisor(
             )
             if self.acceptance_tracker is not None and acceptance_active and remaining:
                 self.acceptance_tracker.record_candles(remaining, published_at=published_at)
+            if self.config.execution_enabled:
+                queue_shadow_closes(self.shadow_close_capture_writer, published)
             return
         if self.parity_service is not None:
             if canonical_pairs:
