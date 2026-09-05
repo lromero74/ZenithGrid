@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [v3.41.34] - 2026-09-05
+
+### Fixed
+
+- Give unfinished strategy histories spare streaming request capacity after reserving current-candle, replay, and diagnostic capacity. Warm-up no longer stays at one request per minute when the configured budget has room, while shared limits and repair backoff remain enforced.
+
 ## [v3.41.33] - 2026-09-05
 
 ### Fixed
