@@ -443,7 +443,11 @@ class BoundedCandleBackfill:
         source_start = aligned_end - (source_count * source_interval)
         fetch_start = max(0, aligned_end - (fetch_count * source_interval))
         seed_request_window = None
-        if (product_id, timeframe) in self._coarse_seed_required and fetch_start > 0:
+        if (
+            (product_id, timeframe) in self._coarse_seed_required
+            and fetch_start > 0
+            and not (self.request_owner == "canonical" and source_count == 1)
+        ):
             seed_timeframe = "ONE_HOUR" if source_interval < TIMEFRAME_MAP["ONE_HOUR"] else "ONE_DAY"
             seed_interval = TIMEFRAME_MAP[seed_timeframe]
             seed_end = ((fetch_start + seed_interval - 1) // seed_interval) * seed_interval

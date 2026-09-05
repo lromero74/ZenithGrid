@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## [v3.41.29] - 2026-09-05
+
+### Fixed
+
+- Publish validated stream candles between small REST batches so completed references do not wait behind a full minute's request allocation.
+- Recover multiple queued minutes for a market in one reference request, reducing repeated work during candle catch-up.
+- Keep newer valid candles recoverable when an older missing minute prevents a combined reference window from completing.
+
 ## [v3.41.28] - 2026-09-05
 
 ### Fixed
