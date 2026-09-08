@@ -698,7 +698,7 @@ async def test_requirement_backfill_uses_capacity_too_small_for_next_weighted_ga
 
 
 @pytest.mark.asyncio
-async def test_requirement_backfill_rotates_production_sized_gap_cohort_before_warming():
+async def test_requirement_backfill_rotates_production_sized_gap_cohort_with_bounded_warming_wait():
     async def fetch(_product_id, start, _end, _granularity):
         return [_rest_candle(start)]
 
@@ -726,11 +726,10 @@ async def test_requirement_backfill_rotates_production_sized_gap_cohort_before_w
         remaining = {key: value for key, value in remaining.items() if key not in result.completed}
         runs += 1
 
-    gap_run_count = (len(gaps) + 14) // 15
     assert runs == (len(requirements) + 14) // 15
     assert repaired == set(requirements)
-    assert set().union(*batches[:gap_run_count]) >= set(gaps)
-    assert all(batch <= set(gaps) for batch in batches[:gap_run_count - 1])
+    assert set().union(*batches[:4]) <= set(gaps)
+    assert batches[4] <= set(warming)
 
 
 @pytest.mark.asyncio
@@ -1600,3 +1599,51 @@ async def test_hierarchical_weekly_requirements_fit_one_global_repair_budget():
     assert result.deferred == ()
     assert result.errors == {}
     assert result.request_count == 9
+
+
+@pytest.mark.asyncio
+async def test_persistent_restart_gaps_cannot_starve_live_gaps_or_warming():
+    async def fetch(_product, start, end, _timeframe):
+        return [_rest_candle(stamp) for stamp in range(start, end, 60)]
+
+    service = BoundedCandleBackfill(
+        fetch_candles=fetch, max_requests_per_run=20, max_requests_per_batch=1,
+    )
+    restart = ("RESTART-USD", "ONE_MINUTE")
+    live = ("LIVE-USD", "ONE_MINUTE")
+    warming = ("WARM-USD", "ONE_MINUTE")
+    requirements = {restart: 1, live: 1, warming: 301}
+    completed = []
+    for _ in range(12):
+        result = await service.backfill_requirements(
+            requirements, end=120_000, priority_keys={restart}, secondary_priority_keys={live},
+        )
+        completed.append(set(result.completed))
+        assert result.request_count <= 2
+
+    assert completed[0] == {restart}
+    for offset in (0, 6):
+        assert set().union(*completed[offset:offset + 6]) == set(requirements)
+
+
+@pytest.mark.asyncio
+async def test_shared_alias_admission_does_not_hide_starved_independent_repair():
+    async def fetch(_product, start, end, _timeframe):
+        return [_rest_candle(stamp) for stamp in range(start, end, 60)]
+
+    service = BoundedCandleBackfill(
+        fetch_candles=fetch, max_requests_per_run=20, max_requests_per_batch=1,
+    )
+    service.configure_product_transports({"BTC-USDC": "BTC-USD"})
+    priority = ("BTC-USD", "ONE_MINUTE")
+    alias = ("BTC-USDC", "ONE_MINUTE")
+    independent = ("ETH-USD", "ONE_MINUTE")
+    completed = set()
+    for _ in range(6):
+        result = await service.backfill_requirements(
+            {priority: 1, alias: 1, independent: 301}, end=120_000,
+            priority_keys={priority}, secondary_priority_keys={alias, independent},
+        )
+        completed.update(result.completed)
+        assert result.request_count <= 2
+    assert completed == {priority, alias, independent}
