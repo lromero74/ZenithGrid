@@ -6,6 +6,8 @@ public market data rate limiter works correctly when called from both
 the main event loop and the secondary event loop.
 """
 import asyncio
+import math
+from types import SimpleNamespace
 import threading
 import time
 import unittest.mock as mock
@@ -573,12 +575,19 @@ class TestRateLimitFunctionality:
 
         interval = public_market_data.PUBLIC_REQUEST_MIN_INTERVAL_SECONDS
         starts = []
+        clock_ns = 1_000_000_000_000
+
+        async def advance_clock(delay):
+            nonlocal clock_ns
+            await asyncio.sleep(0)
+            clock_ns += max(1, math.ceil(delay * 1_000_000_000))
+
         first_started = asyncio.Event()
         release_first = asyncio.Event()
 
         async def physical_get(url, params=None):
             name = url.rsplit("/", 1)[-1]
-            starts.append((name, time.monotonic()))
+            starts.append((name, clock_ns / 1_000_000_000))
             if name == "in-flight":
                 first_started.set()
                 await release_first.wait()
@@ -592,7 +601,15 @@ class TestRateLimitFunctionality:
         client.get.side_effect = physical_get
 
         async def run_test():
-            with mock.patch("httpx.AsyncClient", return_value=client):
+            # Keep the real event loop; only the limiter uses the controlled
+            # clock, so mock callback scheduling cannot shorten measured gaps.
+            with (
+                mock.patch("httpx.AsyncClient", return_value=client),
+                mock.patch.object(public_market_data, "time", SimpleNamespace(
+                    monotonic=lambda: clock_ns / 1_000_000_000,
+                )),
+                mock.patch.object(public_market_data, "asyncio", SimpleNamespace(sleep=advance_clock)),
+            ):
                 first = asyncio.create_task(public_market_data._public_request("/in-flight"))
                 await first_started.wait()
                 ordinary = [
@@ -602,18 +619,20 @@ class TestRateLimitFunctionality:
                     asyncio.create_task(public_market_data._public_request(f"/priority-{i}", priority=True))
                     for i in range(8)
                 ]
-                await asyncio.sleep(2 * interval + 0.05)
+                while len(public_market_data._pending_physical_requests) < 10:
+                    await asyncio.sleep(0)
                 release_first.set()
                 await asyncio.wait_for(asyncio.gather(first, *ordinary, *priority), timeout=5)
 
-        asyncio.run(run_test())
+        asyncio.run(asyncio.wait_for(run_test(), timeout=5))
 
         names = [name for name, _at in starts]
         assert names.index("ordinary-0") <= 5
         assert names.index("ordinary-1") <= 10
         assert names.index("ordinary-0") < names.index("ordinary-1")
         assert names.index("priority-0") < names.index("ordinary-0")
-        assert all(later - earlier >= interval for (_, earlier), (_, later) in zip(starts, starts[1:]))
+        gaps = [later - earlier for (_, earlier), (_, later) in zip(starts, starts[1:])]
+        assert all(gap >= interval for gap in gaps), gaps
         assert public_market_data._pending_physical_requests == {}
         assert public_market_data._active_physical_ticket is None
 
