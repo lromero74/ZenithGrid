@@ -4086,3 +4086,28 @@ histories warm, and evaluation coverage recovers after deployment. The existing
 Phase 3 checker treats parity and decision checks as observational; its PASS alone
 does not prove the PRP's complete correctness or paper/recovery/rollback gates.
 No acceptance checkbox is closed by this scheduling fix or by service health.
+
+
+### 2026-09-08 — Resource evidence accounting correction
+
+The v3.41.36 15-minute resource report ending 16:23:08 UTC is **invalid for
+CPU and memory acceptance**, despite its automated PASS. It measured only
+`zenithgrid-local.service` (the Distrobox launcher): 32,530,432 bytes peak and
+0.084% CPU. Host process/cgroup inspection proved web and trader run in the
+separate `zenith-box` libpod container group. The original result must not be
+used to assert the resource-review gate.
+
+The corrected sampler adds the exact running container's cgroup v2 cumulative
+CPU and current/peak memory, validating its ID, start identity, and membership.
+It uses host execution when invoked inside Distrobox and fails closed when
+accounting is unavailable. Container identity changes invalidate paired samples.
+The unchanged resource ceiling now conservatively includes PostgreSQL and Valkey
+in that container, as well as web/trader and the separately counted launcher.
+A corrected 15-minute read-only measurement is required; no service restart is
+needed to run this CLI correction.
+
+The broader backend validation found activation-wrapper help/runtime ordering,
+three over-limit stream modules, and a public-request timing assertion requiring
+resolution. The concurrent symbol-registry failure was caused by adding the
+sampler helper during the run; the snapshot has been regenerated. These findings
+remain separate from live coverage, parity, canary, and rollback acceptance.

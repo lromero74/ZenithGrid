@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- Measure the trading container as well as its launcher when checking Fedora resource usage. Container restarts or unavailable CPU/memory accounting invalidate the observation instead of producing an incomplete pass.
+
 ## [v3.41.36] - 2026-09-08
 
 ### Fixed

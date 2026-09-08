@@ -1,5 +1,6 @@
 import json
 from collections.abc import AsyncIterator
+from types import SimpleNamespace
 
 import pytest
 
@@ -7,6 +8,7 @@ from app.market_stream.health import HEALTH_REDIS_KEY
 from app.market_stream.resource_budget import assess_resource_window
 from app.market_stream.resource_sampler import (
     _collect_redis_stream_bytes,
+    _collect_local_container_metrics,
     _count_log_events,
     _probe_api_health,
     collect_resource_snapshot,
@@ -175,12 +177,32 @@ async def test_collect_resource_snapshot_aggregates_active_services_and_redis_ke
 
 
 @pytest.mark.asyncio
-async def test_collect_resource_snapshot_reads_fedora_local_user_service_metrics():
+@pytest.mark.parametrize("in_container", [False, True])
+async def test_collect_resource_snapshot_reads_fedora_local_user_service_metrics(monkeypatch, in_container):
+    monkeypatch.setattr("app.market_stream.resource_sampler.Path", lambda _path: SimpleNamespace(
+        exists=lambda: in_container,
+    ))
+    container_id = "a" * 64
+    cgroup = f"/user.slice/libpod-{container_id}.scope/container"
+
     def run(args: tuple[str, ...], *, check: bool = True) -> str:
         assert check is True
-        assert args[:3] == ("systemctl", "--user", "show")
-        assert args[3] == "zenithgrid-local.service"
-        return "CPUUsageNSec=100\nMemoryCurrent=200\nMemoryPeak=300\nNRestarts=0\n"
+        if args[:3] == ("systemctl", "--user", "show"):
+            return "CPUUsageNSec=100\nMemoryCurrent=200\nMemoryPeak=300\nNRestarts=0\n"
+        if in_container:
+            assert args[0] == "distrobox-host-exec"
+            args = args[1:]
+        if args == ("podman", "inspect", "zenith-box"):
+            return json.dumps([{
+                "Id": container_id, "State": {"Running": True, "Pid": 123, "StartedAt": "2026-09-08T16:00:00Z"},
+                "RestartCount": 0,
+            }])
+        return {
+            ("cat", "/proc/123/cgroup"): f"0::{cgroup}\n",
+            ("cat", f"/sys/fs/cgroup{cgroup}/cpu.stat"): "usage_usec 2000000\nuser_usec 1000000\n",
+            ("cat", f"/sys/fs/cgroup{cgroup}/memory.current"): "600000000\n",
+            ("cat", f"/sys/fs/cgroup{cgroup}/memory.peak"): "800000000\n",
+        }[args]
 
     snapshot = await collect_resource_snapshot(
         FakeRedis(),
@@ -192,6 +214,10 @@ async def test_collect_resource_snapshot_reads_fedora_local_user_service_metrics
 
     assert snapshot["topology"] == "local"
     assert snapshot["services"]["zenithgrid-local.service"]["memory_peak_bytes"] == 300
+    container = snapshot["services"][f"container:zenith-box:{container_id}:2026-09-08T16:00:00Z"]
+    assert container["cpu_usage_ns"] == 2_000_000_000
+    assert container["memory_current_bytes"] == 600_000_000
+    assert container["memory_peak_bytes"] == 800_000_000
 
 
 @pytest.mark.asyncio
@@ -385,3 +411,25 @@ async def test_sample_resource_window_rejects_unsafe_duration_or_probe_cadence(
             duration_seconds=duration_seconds,
             interval_seconds=interval_seconds,
         )
+
+
+@pytest.mark.parametrize("bad_part", ["inactive", "cgroup", "cpu", "memory"])
+def test_container_resource_accounting_fails_closed_on_missing_evidence(bad_part, monkeypatch):
+    monkeypatch.setattr("app.market_stream.resource_sampler.Path", lambda _path: SimpleNamespace(exists=lambda: False))
+    identity = "b" * 64
+    root = f"/sys/fs/cgroup/user.slice/libpod-{identity}.scope/container"
+
+    def run(args, *, check=True):
+        if args == ("podman", "inspect", "zenith-box"):
+            return json.dumps([{
+                "Id": identity, "RestartCount": 0,
+                "State": {"Running": bad_part != "inactive", "Pid": 123, "StartedAt": "2026-09-08T16:00:00Z"},
+            }])
+        if args == ("cat", "/proc/123/cgroup"):
+            return "0::/unrelated" if bad_part == "cgroup" else "0::" + root.removeprefix("/sys/fs/cgroup")
+        if args[-1].endswith("cpu.stat"):
+            return "user_usec 1" if bad_part == "cpu" else "usage_usec 1000"
+        return "max" if bad_part == "memory" else "2000000"
+
+    with pytest.raises(RuntimeError, match="zenith-box"):
+        _collect_local_container_metrics(run_command=run)

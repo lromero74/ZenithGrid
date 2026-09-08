@@ -195,3 +195,17 @@ def test_resource_window_uses_monotonic_rates_but_fails_on_wall_clock_jump():
     assert result["checks"]["wall_clock_stable"] is False
     assert result["metrics"]["duration_seconds"] == 900
     assert result["metrics"]["cpu_percent"] == 100.0
+
+
+def test_resource_window_rejects_restarted_container_identity_with_stable_launcher():
+    before = _snapshot(sampled_at=1000, cpu_ns=0, stream_bytes=0)
+    after = _snapshot(sampled_at=1900, cpu_ns=1000, stream_bytes=1000)
+    for snapshot, started_at in ((before, "first-start"), (after, "second-start")):
+        snapshot["topology"] = "local"
+        launcher = snapshot["services"].pop("zenithgrid.service")
+        snapshot["services"]["zenithgrid-local.service"] = launcher
+        snapshot["services"][f"container:zenith-box:same-id:{started_at}"] = dict(launcher)
+    after.update(api_probe_count=30, api_latency_max_seconds=0.1, api_probe_max_gap_seconds=30)
+    result = assess_resource_window(before, after)
+    assert result["checks"]["service_set_stable"] is False
+    assert result["ready_for_resource_review"] is False

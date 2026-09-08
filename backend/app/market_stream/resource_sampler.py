@@ -3,11 +3,13 @@
 import asyncio
 import json
 import math
+import re
 import subprocess
 import time
 import urllib.request
 from collections.abc import Awaitable, Callable
 from typing import Any
+from pathlib import Path, PurePosixPath
 
 from app.market_stream.health import HEALTH_REDIS_KEY
 
@@ -77,6 +79,10 @@ async def collect_resource_snapshot(
     for service in services:
         output = runner(_systemctl_command("show", service, f"--property={properties}"), check=True)
         service_metrics[service] = _parse_systemctl_show(output, service)
+
+    if topology == "local":
+        container_key, metrics = _collect_local_container_metrics(run_command=runner)
+        service_metrics[container_key] = metrics
 
     raw_health = await redis.get(HEALTH_REDIS_KEY)
     if not raw_health:
@@ -221,6 +227,47 @@ def _run_command(args: tuple[str, ...], *, check: bool = True) -> str:
         detail = result.stderr.strip() or result.stdout.strip() or f"exit {result.returncode}"
         raise RuntimeError(f"resource evidence command failed: {' '.join(args)}: {detail}")
     return result.stdout
+
+
+def _collect_local_container_metrics(*, run_command: CommandRunner) -> tuple[str, dict[str, int]]:
+    """Measure the Podman workload outside the Distrobox launcher unit's cgroup."""
+    prefix = ("distrobox-host-exec",) if Path("/run/.containerenv").exists() else ()
+    inspected = json.loads(run_command((*prefix, "podman", "inspect", "zenith-box"), check=True))
+    if not isinstance(inspected, list) or len(inspected) != 1 or not isinstance(inspected[0], dict):
+        raise RuntimeError("zenith-box container identity is unavailable")
+    container = inspected[0]
+    identity = container.get("Id", "")
+    state = container.get("State", {})
+    pid, started_at = state.get("Pid"), state.get("StartedAt")
+    restarts = container.get("RestartCount")
+    if (
+        not isinstance(identity, str) or re.fullmatch(r"[0-9a-f]{64}", identity) is None
+        or state.get("Running") is not True
+        or not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0
+        or not isinstance(started_at, str) or not started_at
+        or not isinstance(restarts, int) or isinstance(restarts, bool) or restarts < 0
+    ):
+        raise RuntimeError("zenith-box container identity is unavailable or inactive")
+    membership = run_command((*prefix, "cat", f"/proc/{pid}/cgroup"), check=True)
+    paths = [line[3:] for line in membership.splitlines() if line.startswith("0::")]
+    if (
+        len(paths) != 1 or not paths[0].startswith("/") or ".." in PurePosixPath(paths[0]).parts
+        or f"libpod-{identity}.scope" not in PurePosixPath(paths[0]).parts
+    ):
+        raise RuntimeError("zenith-box cgroup v2 identity is unavailable or mismatched")
+    root = "/sys/fs/cgroup" + paths[0]
+    cpu = dict(line.split() for line in run_command((*prefix, "cat", root + "/cpu.stat"), check=True).splitlines())
+    raw = {
+        "cpu_usage_ns": cpu.get("usage_usec", ""),
+        "memory_current_bytes": run_command((*prefix, "cat", root + "/memory.current"), check=True).strip(),
+        "memory_peak_bytes": run_command((*prefix, "cat", root + "/memory.peak"), check=True).strip(),
+    }
+    if any(not value.isdigit() for value in raw.values()):
+        raise RuntimeError("zenith-box CPU or memory accounting is unavailable or malformed")
+    metrics = {key: int(value) for key, value in raw.items()}
+    metrics["cpu_usage_ns"] *= 1_000
+    metrics["restarts"] = restarts
+    return f"container:zenith-box:{identity}:{started_at}", metrics
 
 
 def _systemctl_command(action: str, service: str, *args: str) -> tuple[str, ...]:
