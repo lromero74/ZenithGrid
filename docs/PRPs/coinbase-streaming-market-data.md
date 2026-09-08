@@ -4063,3 +4063,26 @@ universe exceeds the post-replay capacity. Raw-versus-REST differences remain du
 promotion now requires canonical sample volume and zero terminal canonical skips in addition to the existing
 history, subscription, recovery, shadow-decision, resource-review, and rollback gates. Every existing raw-parity
 cohort is invalid for promotion and must be reset after deployment.
+
+
+### 2026-09-08 — Repair tier starvation correction (v3.41.36)
+
+The v3.41.35 post-restart run did not establish production acceptance. At
+15:48 UTC, the live USDC QFL route evaluated one of 161 eligible pairs and
+the BTC QFL route still had no fresh post-restart evaluation report. Diagnostics
+showed incomplete hourly/daily strategy histories; repair telemetry showed 542
+live-gap deferrals and zero live-gap attempts while restart recovery remained
+pending. Existing live deal 3655 was independently verified open after restart.
+
+A regression reproduced persistent first-tier repair work starving both later
+tiers indefinitely. Repair selection now promotes a constrained tier after four
+batches with postponed work, using the longest wait first. Free shared-alias
+admissions and partial admissions do not erase the wait. Existing per-tier
+cursors, physical-page deduplication, hard request caps, and soft batching remain
+authoritative. This bounds selection opportunities, not wall-clock recovery time.
+
+Production acceptance remains open: verify live repair attempts advance, required
+histories warm, and evaluation coverage recovers after deployment. The existing
+Phase 3 checker treats parity and decision checks as observational; its PASS alone
+does not prove the PRP's complete correctness or paper/recovery/rollback gates.
+No acceptance checkbox is closed by this scheduling fix or by service health.
