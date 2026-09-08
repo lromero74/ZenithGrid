@@ -2356,6 +2356,7 @@
   "backend/app/market_stream/resource_sampler.py": {
     "classes": {},
     "functions": [
+      "_collect_local_container_metrics",
       "_collect_redis_memory_batch",
       "_collect_redis_stream_bytes",
       "_count_log_events",
