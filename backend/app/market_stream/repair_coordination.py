@@ -16,6 +16,9 @@ from app.market_stream.rest_budget import (
 )
 
 
+logger = logging.getLogger(__name__)
+
+
 class LiveRepairTelemetry:
     """Bounded process-local accounting that cannot affect repair scheduling."""
 
@@ -260,3 +263,127 @@ async def publish_parity_forever(
         except Exception as exc:
             logger.warning("Streaming candle parity publish failed: %s", exc)
         await sleep(60)
+
+
+class StreamCandleRepairMixin:
+    """Run bounded repair and parity maintenance for the stream supervisor."""
+
+    async def _repair_candles(self) -> None:
+        while True:
+            iteration_started_at = self.monotonic()
+            checked_at = datetime.now(timezone.utc)
+            pending, gap_windows = {}, {}
+            live_gap_keys = attempted_live_keys = active_recovery_gap_keys = set()
+            backfill_started = backfill_returned = False
+            repair_progress_pending = False
+            try:
+                pending = self.candle_pipeline.get_repair_requirements(now=checked_at)
+                get_gaps = self.candle_pipeline.get_gap_requirements
+                gap_keys = set(get_gaps()) & set(pending) if pending else set()
+                restart_gap_keys = set(get_gaps(restart_only=True)) & gap_keys if gap_keys else set()
+                live_gap_keys = gap_keys - restart_gap_keys
+                restart_recovery_pending = bool(
+                    self.acceptance_tracker is not None
+                    and self.acceptance_tracker.restart_recovery_pending
+                )
+                active_recovery_gap_keys = (
+                    live_gap_keys | restart_gap_keys if restart_recovery_pending else live_gap_keys
+                )
+                self.repair_telemetry.retain(live_gap_keys)
+                pending = {
+                    key: lookback for key, lookback in pending.items()
+                    if key in live_gap_keys or self._repair_not_before.get(key, 0) <= checked_at.timestamp()
+                }
+                restart_gap_keys &= set(pending)
+                batch_request_limit = None
+                if self.rest_budget is not None:
+                    # A per-minute allowance sizes the next batch; it must not
+                    # make a supported multi-page plan permanently ineligible.
+                    # Each physical request still waits for its shared permit.
+                    self._rebalance_rest_budget(at=checked_at)
+                    budget_snapshot = self.rest_budget.snapshot()
+                    batch_request_limit = min(
+                        budget_snapshot["effective_max_requests_per_minute"],
+                        budget_snapshot["owner_limits"]["repair"],
+                    )
+                if pending and batch_request_limit != 0:
+                    repair_end = int(checked_at.timestamp() // 60) * 60
+                    repair_fences = self.candle_pipeline.get_repair_fences(pending)
+                    gap_windows = self.candle_pipeline.get_repair_gap_windows(pending)
+                    prior_candles = self.candle_pipeline.get_restart_repair_prior_candles(
+                        restart_gap_keys,
+                    )
+                    backfill_started = True
+                    result = await self.backfill.backfill_requirements(
+                        pending, end=repair_end, gap_windows=gap_windows,
+                        prior_candles=prior_candles,
+                        priority_keys=restart_gap_keys if restart_recovery_pending else live_gap_keys,
+                        secondary_priority_keys=live_gap_keys if restart_recovery_pending else restart_gap_keys,
+                        batch_request_limit=batch_request_limit,
+                    )
+                    backfill_returned = True
+                    repair_progress_pending = bool(result.completed and result.deferred)
+                    attempted_live_keys = live_gap_keys & (set(result.completed) | set(result.errors))
+                    degraded_after_apply = await self.candle_pipeline.apply_backfill(
+                        result.completed,
+                        recorded_at=datetime.fromtimestamp(repair_end, tz=timezone.utc),
+                        repair_fences=repair_fences,
+                        repair_windows=result.coverage_windows,
+                        authoritative_empty_starts=result.authoritative_empty_starts,
+                    )
+                    log_repair_result(result, logger=logger)
+                    update_repair_backoff(
+                        set(result.completed) | set(result.errors), degraded_after_apply,
+                        failures=self._repair_failures, not_before=self._repair_not_before,
+                        interval_seconds=self.config.repair_interval_seconds,
+                        checked_at=checked_at,
+                        live_gap_keys=active_recovery_gap_keys | (gap_keys & set(result.completed)),
+                    )
+                    self.repair_telemetry.record_result(
+                        live_gap_keys=live_gap_keys, gap_windows=gap_windows,
+                        completed=set(result.completed), deferred=set(result.deferred), errors=set(result.errors),
+                        degraded=set(degraded_after_apply), checked_at=checked_at,
+                    )
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                repair_progress_pending = False
+                update_repair_backoff(
+                    set(pending), pending, failures=self._repair_failures, not_before=self._repair_not_before,
+                    interval_seconds=self.config.repair_interval_seconds, checked_at=checked_at,
+                    live_gap_keys=active_recovery_gap_keys,
+                )
+                if backfill_started and not backfill_returned:
+                    attempted_live_keys = set(live_gap_keys)
+                self.repair_telemetry.record_iteration_failure(
+                    live_gap_keys=live_gap_keys, attempted_live_keys=attempted_live_keys, gap_windows=gap_windows,
+                    checked_at=checked_at,
+                )
+                logger.warning("Streaming candle repair iteration failed: %s", exc)
+            elapsed = max(0.0, self.monotonic() - iteration_started_at)
+            interval = min(1, self.config.repair_interval_seconds) if repair_progress_pending else (
+                self.config.repair_interval_seconds
+            )
+            await self.sleep(max(0.0, interval - elapsed))
+
+    async def _run_parity(self) -> None:
+        while True:
+            try:
+                if self.rest_budget is not None:
+                    self._rebalance_rest_budget()
+                await self.parity_service.run_ready()
+                transitions = self.parity_service.drain_quarantine_transitions()
+                if self.parity_service.capacity_exhausted is True:
+                    transitions += tuple(
+                        (product_id, timeframe, True)
+                        for product_id, timeframe in self._requirements
+                    )
+                await self.candle_pipeline.apply_parity_quarantine(
+                    transitions,
+                )
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                logger.warning("Streaming candle parity iteration failed: %s", exc)
+            self._parity_ticks += 1
+            await self.sleep(5)

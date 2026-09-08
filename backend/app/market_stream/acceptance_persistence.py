@@ -71,3 +71,58 @@ class StreamAcceptancePersistenceMixin:
         self._capture_initial_evidence_restart_gaps = False
         self._initial_evidence_restart_bucket_ids.clear()
         return True
+
+    def _restore_counters(self, payload: dict[str, Any]) -> None:
+        fields = (
+            "expected_closes",
+            "emitted_closes",
+            "missing_closes",
+            "on_time_closes",
+            "early_closes",
+            "dropped_pending_closes",
+            "repair_sla_breach_count",
+            "repaired_gap_count",
+            "restart_recovery_count",
+            "reconnect_recovery_count",
+        )
+        values = {}
+        for field in fields:
+            value = payload.get(field)
+            if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+                raise ValueError(f"acceptance counter {field} is invalid")
+            values[field] = value
+        if values["emitted_closes"] + values["missing_closes"] != values["expected_closes"]:
+            raise ValueError("acceptance close counters are inconsistent")
+        if values["on_time_closes"] + values["early_closes"] > values["emitted_closes"]:
+            raise ValueError("acceptance latency counters are inconsistent")
+        self._expected_closes = values["expected_closes"]
+        self._emitted_closes = values["emitted_closes"]
+        self._missing_closes = values["missing_closes"]
+        self._on_time_closes = values["on_time_closes"]
+        self._early_closes = values["early_closes"]
+        self._dropped_pending_closes = values["dropped_pending_closes"]
+        self._repair_sla_breach_count = values["repair_sla_breach_count"]
+        self._repaired_gap_count = values["repaired_gap_count"]
+        self._restart_recovery_count = values["restart_recovery_count"]
+        self._reconnect_recovery_count = values["reconnect_recovery_count"]
+        for field in ("canonical_finalized_closes", "canonical_skipped_closes"):
+            value = payload.get(field, 0)
+            if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+                raise ValueError(f"acceptance counter {field} is invalid")
+            setattr(self, f"_{field}", value)
+        product_counts = payload.get("product_expected_closes")
+        if not isinstance(product_counts, dict) or set(product_counts) != set(self._one_minute_products):
+            raise ValueError("acceptance product close counters are invalid")
+        if any(not isinstance(value, int) or isinstance(value, bool) or value < 0 for value in product_counts.values()):
+            raise ValueError("acceptance product close counters are invalid")
+        if sum(product_counts.values()) > self._expected_closes:
+            raise ValueError("acceptance product close counters are inconsistent")
+        self._product_expected_closes = dict(product_counts)
+        if (not isinstance(canonical_product_counts := payload.get("product_canonical_finalized_closes"), dict)
+                or set(canonical_product_counts) != set(self._one_minute_products)
+                or any(not isinstance(value, int) or isinstance(value, bool) or value < 0
+                       for value in canonical_product_counts.values())):
+            raise ValueError("acceptance canonical product close counters are invalid")
+        if sum(canonical_product_counts.values()) > self._canonical_finalized_closes:
+            raise ValueError("acceptance canonical product close counters are inconsistent")
+        self._product_canonical_finalized_closes = dict(canonical_product_counts)
