@@ -4132,3 +4132,19 @@ to `pipeline_readiness`; and periodic repair/parity loops to `repair_coordinatio
 All seven moved methods are AST-identical. Public methods and lock/state ownership
 remain unchanged. Activation argument parsing now precedes runtime discovery and
 preserves the original arguments on Distrobox handoff.
+
+
+### 2026-09-08 — Full regression validation
+
+After the resource-accounting, module-boundary, and activation fixes, the full
+backend command completed with **9,840 passed, 60 skipped, zero failures** using
+`-W error`. The intentionally skipped environment-specific tests are not credited
+as passed. The public request fairness regression now uses a controlled limiter
+clock and a real overall timeout; independent pacing tests remain in place.
+
+Frontend validation completed with **2,936 tests passed**, `tsc --noEmit` passed,
+and `npm run lint -- --max-warnings=0` passed. Shared selector options and game
+sprite data were moved verbatim out of React component modules; the reader's
+keyboard effect now names its TTS dependencies explicitly. These changes close
+the observed regression/lint failures, not the outstanding production coverage,
+paired-decision, canary, and rollback acceptance gates.
