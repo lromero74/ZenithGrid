@@ -101,6 +101,7 @@ class BoundedCandleBackfill:
         self._selection_cursor = 0
         self._priority_selection_cursor = 0
         self._secondary_priority_selection_cursor = 0
+        self._deferred_tier_batches = [0, 0, 0]
         self._coarse_seed_required: dict[tuple[str, str], None] = {}
         self._coarse_seed_cache: dict[tuple[str, int, int, str], ClosedCandle] = {}
         self._product_transports: dict[str, str] = {}
@@ -320,37 +321,37 @@ class BoundedCandleBackfill:
             plan for plan in plans
             if (plan.product_id, plan.timeframe) not in priority_keys | secondary_keys
         )
+        groups = (priority, secondary, regular)
+        cursors = (
+            "_priority_selection_cursor", "_secondary_priority_selection_cursor", "_selection_cursor",
+        )
+        # Preserve gap priority normally, but a persistent gap must not prevent
+        # other repair tiers from ever rebuilding the histories evaluations need.
+        # Promote a tier after four constrained batches, oldest wait first.
+        order = sorted(range(3), key=lambda tier: (
+            -self._deferred_tier_batches[tier] if self._deferred_tier_batches[tier] >= 4 else 0,
+            tier,
+        ))
         selected_pages: set[tuple[str, int, int, str]] = set()
-        selected, deferred, errors, used, self._priority_selection_cursor = self._select_plan_group(
-            priority,
-            cursor=self._priority_selection_cursor,
-            request_limit=request_limit,
-            batch_limit=batch_limit,
-            selected_pages=selected_pages,
-        )
-        remaining = request_limit - used
-        secondary_selected, secondary_deferred, secondary_errors, used, secondary_cursor = self._select_plan_group(
-            secondary,
-            cursor=self._secondary_priority_selection_cursor,
-            request_limit=remaining,
-            batch_limit=batch_limit,
-            selected_pages=selected_pages,
-        )
-        self._secondary_priority_selection_cursor = secondary_cursor
-        selected.extend(secondary_selected)
-        deferred.extend(secondary_deferred)
-        errors.update(secondary_errors)
-        remaining -= used
-        normal_selected, normal_deferred, normal_errors, _used, self._selection_cursor = self._select_plan_group(
-            regular,
-            cursor=self._selection_cursor,
-            request_limit=remaining,
-            batch_limit=batch_limit,
-            selected_pages=selected_pages,
-        )
-        selected.extend(normal_selected)
-        deferred.extend(normal_deferred)
-        errors.update(normal_errors)
+        selected, deferred, errors = [], [], {}
+        remaining = request_limit
+        for tier in order:
+            earlier_tier_used_capacity = bool(selected_pages)
+            admitted, postponed, rejected, used, cursor = self._select_plan_group(
+                groups[tier],
+                cursor=getattr(self, cursors[tier]),
+                request_limit=remaining,
+                batch_limit=batch_limit,
+                selected_pages=selected_pages,
+            )
+            setattr(self, cursors[tier], cursor)
+            self._deferred_tier_batches[tier] = (
+                self._deferred_tier_batches[tier] + 1 if postponed and earlier_tier_used_capacity else 0
+            )
+            selected.extend(admitted)
+            deferred.extend(postponed)
+            errors.update(rejected)
+            remaining -= used
         return selected, deferred, errors
 
     def _select_plan_group(
