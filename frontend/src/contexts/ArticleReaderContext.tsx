@@ -945,6 +945,8 @@ export function ArticleReaderProvider({ children }: ArticleReaderProviderProps) 
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tts.isPlaying, isPlaying, currentIndex])
 
+  const { isPlaying: ttsIsPlaying, isPaused: ttsIsPaused, isReady: ttsIsReady, pause: ttsPause, resume: ttsResume, play: ttsPlay } = tts
+
   // ESC to collapse; Space toggles listen when the reader is up
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -954,13 +956,13 @@ export function ArticleReaderProvider({ children }: ArticleReaderProviderProps) 
       }
       if (!showMiniPlayer || !isMediaSpaceKey(e) || isEditableHotkeyTarget(e.target)) return
       e.preventDefault()
-      if (tts.isPlaying) tts.pause()
-      else if (tts.isPaused) tts.resume()
-      else if (tts.isReady) tts.play()
+      if (ttsIsPlaying) ttsPause()
+      else if (ttsIsPaused) ttsResume()
+      else if (ttsIsReady) ttsPlay()
     }
     document.addEventListener('keydown', handleKeyDown)
     return () => document.removeEventListener('keydown', handleKeyDown)
-  }, [isExpanded, showMiniPlayer, tts.isPlaying, tts.isPaused, tts.isReady, tts.pause, tts.resume, tts.play])
+  }, [isExpanded, showMiniPlayer, ttsIsPlaying, ttsIsPaused, ttsIsReady, ttsPause, ttsResume, ttsPlay])
 
   // Resume a previously saved session (from pendingResume prompt)
   const resumeSession = useCallback(() => {
