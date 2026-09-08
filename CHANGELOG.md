@@ -4,6 +4,9 @@
 
 ### Fixed
 
+- Show stream activation usage errors before requiring a production runtime, while retaining all arguments when entering Distrobox.
+- Separate stream readiness queries, repair loops, and acceptance counter restoration into their owning modules to restore the repository size limits without changing evaluation behavior.
+
 - Measure the trading container as well as its launcher when checking Fedora resource usage. Container restarts or unavailable CPU/memory accounting invalidate the observation instead of producing an incomplete pass.
 
 ## [v3.41.36] - 2026-09-08

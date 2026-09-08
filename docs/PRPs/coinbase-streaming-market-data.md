@@ -4111,3 +4111,24 @@ three over-limit stream modules, and a public-request timing assertion requiring
 resolution. The concurrent symbol-registry failure was caused by adding the
 sampler helper during the run; the snapshot has been regenerated. These findings
 remain separate from live coverage, parity, canary, and rollback acceptance.
+
+
+### 2026-09-08 — Corrected resource window and structural validation
+
+The corrected sampler completed a 900-second production window from 16:37:55
+to 16:52:55 UTC, counting both the launcher and exact running `zenith-box`
+container. It measured 1,297,223,680 bytes combined peak memory, 27.188% of one
+CPU core, 54,817,856 bytes peak stream Redis usage, and 30 healthy API probes
+(maximum latency 0.023 seconds). No service restart or leader loss was observed.
+All resource assessment checks passed. This is evidence for the resource budget
+only; it does not establish candle coverage, parity, or canary completion.
+Raw before/after snapshots and assessment are preserved in the session artifact
+[`evidence/2026-09-08-v3.41.36-resource-window.json`](evidence/2026-09-08-v3.41.36-resource-window.json); the invalid launcher-only report
+must remain excluded.
+
+Structural validation is being corrected by relocating existing method bodies:
+acceptance counter restoration to its persistence mixin; cohort readiness queries
+to `pipeline_readiness`; and periodic repair/parity loops to `repair_coordination`.
+All seven moved methods are AST-identical. Public methods and lock/state ownership
+remain unchanged. Activation argument parsing now precedes runtime discovery and
+preserves the original arguments on Distrobox handoff.
