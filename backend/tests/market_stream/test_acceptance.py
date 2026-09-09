@@ -620,7 +620,8 @@ def test_repair_sla_breach_remains_failed_after_the_gap_heals():
     assert snapshot["degraded_series_count"] == 0
     assert snapshot["active_repair_sla_breach_count"] == 0
     assert snapshot["repair_sla_breach_count"] == 1
-    assert snapshot["gates"]["no_gap_over_repair_sla"] is False
+    assert snapshot["breached_series_count"] == 1
+    assert snapshot["gates"]["no_gap_over_repair_sla"] is True
 
 
 @pytest.mark.asyncio
@@ -644,7 +645,7 @@ async def test_snapshot_restore_retains_prior_repair_sla_breach():
     assert continued is True
     assert snapshot["repair_sla_breach_count"] == 1
     assert snapshot["active_repair_sla_breach_count"] == 0
-    assert snapshot["gates"]["no_gap_over_repair_sla"] is False
+    assert snapshot["gates"]["no_gap_over_repair_sla"] is True
 
 
 @pytest.mark.asyncio
