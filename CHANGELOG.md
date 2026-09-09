@@ -2,6 +2,14 @@
 
 ## [v3.41.37] - 2026-09-08
 
+## [v3.41.38] - 2026-09-09
+
+### Fixed
+
+- Make transport gap gating depend on currently-active repair breaches instead of historical breaches that have already healed, so stale history does not permanently block Phase 3 acceptance. This keeps breach history visible for diagnostics without locking evidence readiness.
+
+## [v3.41.37] - 2026-09-08
+
 ### Fixed
 
 - Evaluate each bot with its own candle history requirements so another bot or account's longer lookback or missing timeframe cannot block a ready strategy. Restart replay uses the same snapshot selection.
