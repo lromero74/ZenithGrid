@@ -674,7 +674,7 @@ class StreamAcceptanceTracker(StreamAcceptanceStartupBaselineMixin, StreamAccept
             "history_ready_100": self._readiness_observed and not self._warming_series,
             "availability_99_9": availability_pct is not None and availability_pct >= 99.9,
             "on_time_99_9": on_time_pct is not None and on_time_pct >= 99.9,
-            "no_gap_over_repair_sla": not self._breached_series,
+            "no_gap_over_repair_sla": not self._active_repair_sla_breaches,
             "no_coinbase_throttling": (
                 self._last_coinbase_rate_limit_at is None
                 or self._last_coinbase_rate_limit_at <= self._window_started_at
