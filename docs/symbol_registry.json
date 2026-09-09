@@ -1969,6 +1969,7 @@
         "_admit_deferred",
         "_observe_committed",
         "_pending_for_work",
+        "_snapshot_for_subscription",
         "_subscription_matches_pending",
         "_work_from_pending",
         "capture_closes",
