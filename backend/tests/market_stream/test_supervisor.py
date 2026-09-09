@@ -4577,7 +4577,7 @@ async def test_active_restart_recovery_prioritizes_restart_gaps_over_other_live_
         sleep=AsyncMock(side_effect=asyncio.CancelledError),
     )
 
-    with patch("app.market_stream.supervisor.update_repair_backoff") as update_backoff:
+    with patch("app.market_stream.repair_coordination.update_repair_backoff") as update_backoff:
         with pytest.raises(asyncio.CancelledError):
             await supervisor._repair_candles()
 
@@ -4640,7 +4640,7 @@ async def test_repair_telemetry_failure_cannot_reapply_backoff_or_change_result(
     )
 
     with (
-        patch("app.market_stream.supervisor.update_repair_backoff") as update_backoff,
+        patch("app.market_stream.repair_coordination.update_repair_backoff") as update_backoff,
         patch.object(supervisor.repair_telemetry, "_record_result", side_effect=RuntimeError("telemetry bug")),
         pytest.raises(asyncio.CancelledError),
     ):
@@ -5019,7 +5019,7 @@ async def test_backed_off_gap_does_not_block_eligible_warming_repair():
     )
     supervisor._repair_not_before[gap] = checked_at.timestamp() + 3600
 
-    with patch("app.market_stream.supervisor.datetime") as clock:
+    with patch("app.market_stream.repair_coordination.datetime") as clock:
         clock.now.return_value = checked_at
         clock.fromtimestamp.side_effect = datetime.fromtimestamp
         with pytest.raises(asyncio.CancelledError):

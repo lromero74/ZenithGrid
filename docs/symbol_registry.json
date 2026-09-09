@@ -1578,7 +1578,6 @@
         "_on_time_deadline_seconds",
         "_reset_window",
         "_restore_active_breaches",
-        "_restore_counters",
         "_restore_gaps",
         "_restore_pending_latency",
         "_restore_state",
@@ -1628,6 +1627,7 @@
   "backend/app/market_stream/acceptance_persistence.py": {
     "classes": {
       "StreamAcceptancePersistenceMixin": [
+        "_restore_counters",
         "publish",
         "restore_snapshot"
       ]
@@ -1969,6 +1969,7 @@
         "_admit_deferred",
         "_observe_committed",
         "_pending_for_work",
+        "_snapshot_for_subscription",
         "_subscription_matches_pending",
         "_work_from_pending",
         "capture_closes",
@@ -2245,15 +2246,11 @@
         "configure_requirements",
         "drain_parity_invalidations",
         "drain_provisional_closes",
-        "get_acceptance_state",
-        "get_acceptance_state_for",
         "get_gap_requirements",
-        "get_initial_evidence_gap_baseline_for",
         "get_repair_fences",
         "get_repair_gap_anchors",
         "get_repair_gap_windows",
         "get_repair_requirements",
-        "get_restart_quarantine_state_for",
         "get_restart_repair_prior_candles",
         "get_warming_requirements",
         "mark_products_gap",
@@ -2278,6 +2275,17 @@
         "checkpoint_telemetry",
         "flush_checkpoints",
         "stop_checkpoint_writer"
+      ]
+    },
+    "functions": []
+  },
+  "backend/app/market_stream/pipeline_readiness.py": {
+    "classes": {
+      "StreamPipelineReadinessMixin": [
+        "get_acceptance_state",
+        "get_acceptance_state_for",
+        "get_initial_evidence_gap_baseline_for",
+        "get_restart_quarantine_state_for"
       ]
     },
     "functions": []
@@ -2321,6 +2329,10 @@
         "record_iteration_failure",
         "record_result",
         "retain"
+      ],
+      "StreamCandleRepairMixin": [
+        "_repair_candles",
+        "_run_parity"
       ]
     },
     "functions": [
@@ -2356,6 +2368,7 @@
   "backend/app/market_stream/resource_sampler.py": {
     "classes": {},
     "functions": [
+      "_collect_local_container_metrics",
       "_collect_redis_memory_batch",
       "_collect_redis_stream_bytes",
       "_count_log_events",
@@ -2581,12 +2594,10 @@
         "_reconcile_subscriptions",
         "_reconcile_subscriptions_locked",
         "_record_candle_health",
-        "_repair_candles",
         "_run",
         "_run_canonical_close_finalizer",
         "_run_close_sweep",
         "_run_guarded",
-        "_run_parity",
         "_scope_loaded_subscription_index",
         "_stop_execution_components",
         "capture_initial_evidence_restart_backlog",

@@ -1,5 +1,5 @@
 import type { PhaseCondition, Operator, Timeframe } from './PhaseConditionSelector'
-import { OPERATORS, STRENGTH_LEVELS, TIMEFRAMES } from './PhaseConditionSelector'
+import { OPERATORS, STRENGTH_LEVELS, TIMEFRAMES } from './phaseConditionOptions'
 
 // Per-condition-type field editors + readable summaries for the phase
 // condition builder. Extracted verbatim from PhaseConditionSelector.

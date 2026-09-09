@@ -4,7 +4,7 @@ import {
   CENTIPEDE_HEAD_SPRITE,
   MUSHROOM_SPRITE,
   PLAYER_SHIP_SPRITE,
-} from './Centipede'
+} from './sprites'
 
 function frameSize(frame: number[][]): { width: number; height: number } {
   return { width: frame[0]?.length ?? 0, height: frame.length }

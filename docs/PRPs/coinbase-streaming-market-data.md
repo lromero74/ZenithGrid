@@ -4086,3 +4086,93 @@ histories warm, and evaluation coverage recovers after deployment. The existing
 Phase 3 checker treats parity and decision checks as observational; its PASS alone
 does not prove the PRP's complete correctness or paper/recovery/rollback gates.
 No acceptance checkbox is closed by this scheduling fix or by service health.
+
+
+### 2026-09-08 — Resource evidence accounting correction
+
+The v3.41.36 15-minute resource report ending 16:23:08 UTC is **invalid for
+CPU and memory acceptance**, despite its automated PASS. It measured only
+`zenithgrid-local.service` (the Distrobox launcher): 32,530,432 bytes peak and
+0.084% CPU. Host process/cgroup inspection proved web and trader run in the
+separate `zenith-box` libpod container group. The original result must not be
+used to assert the resource-review gate.
+
+The corrected sampler adds the exact running container's cgroup v2 cumulative
+CPU and current/peak memory, validating its ID, start identity, and membership.
+It uses host execution when invoked inside Distrobox and fails closed when
+accounting is unavailable. Container identity changes invalidate paired samples.
+The unchanged resource ceiling now conservatively includes PostgreSQL and Valkey
+in that container, as well as web/trader and the separately counted launcher.
+A corrected 15-minute read-only measurement is required; no service restart is
+needed to run this CLI correction.
+
+The broader backend validation found activation-wrapper help/runtime ordering,
+three over-limit stream modules, and a public-request timing assertion requiring
+resolution. The concurrent symbol-registry failure was caused by adding the
+sampler helper during the run; the snapshot has been regenerated. These findings
+remain separate from live coverage, parity, canary, and rollback acceptance.
+
+
+### 2026-09-08 — Corrected resource window and structural validation
+
+The corrected sampler completed a 900-second production window from 16:37:55
+to 16:52:55 UTC, counting both the launcher and exact running `zenith-box`
+container. It measured 1,297,223,680 bytes combined peak memory, 27.188% of one
+CPU core, 54,817,856 bytes peak stream Redis usage, and 30 healthy API probes
+(maximum latency 0.023 seconds). No service restart or leader loss was observed.
+All resource assessment checks passed. This is evidence for the resource budget
+only; it does not establish candle coverage, parity, or canary completion.
+Raw before/after snapshots and assessment are preserved in the session artifact
+[`evidence/2026-09-08-v3.41.36-resource-window.json`](evidence/2026-09-08-v3.41.36-resource-window.json); the invalid launcher-only report
+must remain excluded.
+
+Structural validation is being corrected by relocating existing method bodies:
+acceptance counter restoration to its persistence mixin; cohort readiness queries
+to `pipeline_readiness`; and periodic repair/parity loops to `repair_coordination`.
+All seven moved methods are AST-identical. Public methods and lock/state ownership
+remain unchanged. Activation argument parsing now precedes runtime discovery and
+preserves the original arguments on Distrobox handoff.
+
+
+### 2026-09-08 — Full regression validation
+
+After the resource-accounting, module-boundary, and activation fixes, the full
+backend command completed with **9,840 passed, 60 skipped, zero failures** using
+`-W error`. The intentionally skipped environment-specific tests are not credited
+as passed. The public request fairness regression now uses a controlled limiter
+clock and a real overall timeout; independent pacing tests remain in place.
+
+Frontend validation completed with **2,936 tests passed**, `tsc --noEmit` passed,
+and `npm run lint -- --max-warnings=0` passed. Shared selector options and game
+sprite data were moved verbatim out of React component modules; the reader's
+keyboard effect now names its TTS dependencies explicitly. These changes close
+the observed regression/lint failures, not the outstanding production coverage,
+paired-decision, canary, and rollback acceptance gates.
+
+
+### 2026-09-08 — Per-bot capture requirements
+
+Production remains on v3.41.36. After an independently observed manager restart
+at 2026-09-09 00:28 UTC, fresh evaluations resumed but broad history warm-up
+remained incomplete. At 01:25 UTC bot 42 completed 11 of 161 eligible pairs
+(including one policy suppression); bot 65 telemetry still preceded the restart
+and cannot be credited as fresh progress. Deal 3655 remained open on account 1.
+The empty post-restart scheduler queue is not evidence that the prior backlog
+root cause was fixed.
+
+Inspection found fresh capture merged the requirements of every bot sharing a
+product/close, contradicting the per-bot snapshot requirement above. Four failing
+regressions reproduced a ready bot being blocked by a second account's deeper
+lookback or extra timeframe, for both the same user and a different user. Capture
+now selects each subscription's own requirements through the same snapshot helper
+used by durable replay. Tests also verify the waiting account can evaluate after
+its own history becomes ready, without enlarging the first account's snapshot.
+Account-scoped reservation, subscription revalidation, and readiness checks remain
+in force. This correction does not itself establish production history coverage,
+paired decision agreement, paper/real canary acceptance, or rollback completion.
+
+Validation: the complete streaming suite passed **1,429 tests with no skips**
+using local Redis and `-W error`, including the 5,000-route capture burst.
+Registry, file-size, and import checks passed (10 tests), changed Python files
+passed flake8, and the account-isolation/regression review found no blocker.
+The earlier sandbox run's 99 skips are superseded by this complete run.

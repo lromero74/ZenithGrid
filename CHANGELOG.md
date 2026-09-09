@@ -1,12 +1,23 @@
 # Changelog
 
+## [v3.41.37] - 2026-09-08
+
+### Fixed
+
+- Evaluate each bot with its own candle history requirements so another bot or account's longer lookback or missing timeframe cannot block a ready strategy. Restart replay uses the same snapshot selection.
+
+- Keep shared selector and game data outside React component modules, and track reader keyboard dependencies explicitly, restoring warning-free frontend validation without changing those controls or visuals.
+
+- Show stream activation usage errors before requiring a production runtime, while retaining all arguments when entering Distrobox.
+- Separate stream readiness queries, repair loops, and acceptance counter restoration into their owning modules to restore the repository size limits without changing evaluation behavior.
+
+- Measure the trading container as well as its launcher when checking Fedora resource usage. Container restarts or unavailable CPU/memory accounting invalidate the observation instead of producing an incomplete pass.
+
 ## [v3.41.36] - 2026-09-08
 
 ### Fixed
 
 - Give waiting live-gap repairs and strategy history warm-up a turn even while restart gaps persist. Shared candle requests no longer hide independent histories that are waiting, and existing request limits remain enforced.
-
-## [Unreleased]
 
 ## [v3.41.35] - 2026-09-05
 

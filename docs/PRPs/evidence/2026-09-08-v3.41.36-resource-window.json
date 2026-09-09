@@ -1,0 +1,112 @@
+{
+  "production_version": "v3.41.36",
+  "sampler_commit": "f77c16f7",
+  "sampler_sha256": "07dbcccdcda3b97d9ecb08ec12ad457d34b2c659b605c02224284e8e22eecdf1",
+  "scope": "Launcher plus zenith-box container, including PostgreSQL and Valkey; resource evidence only. Candidate sampler executed from a temporary path without service restart.",
+  "before": {
+    "sampled_at": 1788885475.8705115,
+    "monotonic_at": 1462633.042323206,
+    "topology": "local",
+    "services": {
+      "zenithgrid-local.service": {
+        "cpu_usage_ns": 2285826000,
+        "memory_current_bytes": 16023552,
+        "memory_peak_bytes": 32530432,
+        "restarts": 0
+      },
+      "container:zenith-box:2ff7f863583964dc031596312aae2e9bf6ab6517de9a95ed7e05d6c8a63fbcd4:2026-09-08T09:01:09.710130715-07:00": {
+        "cpu_usage_ns": 532409680000,
+        "memory_current_bytes": 1122574336,
+        "memory_peak_bytes": 1124610048,
+        "restarts": 0
+      }
+    },
+    "stream_bytes_received": 210904515,
+    "redis_stream_bytes": 54460741,
+    "redis_stream_peak_bytes": 54460741,
+    "api_probe_count": 0,
+    "api_probe_failures": 0,
+    "api_latency_max_seconds": null,
+    "api_probe_max_gap_seconds": null,
+    "leader_loss_events": 0,
+    "oom_events": 0
+  },
+  "after": {
+    "sampled_at": 1788886375.9009852,
+    "monotonic_at": 1463533.072796926,
+    "topology": "local",
+    "services": {
+      "zenithgrid-local.service": {
+        "cpu_usage_ns": 3045701000,
+        "memory_current_bytes": 16027648,
+        "memory_peak_bytes": 32530432,
+        "restarts": 0
+      },
+      "container:zenith-box:2ff7f863583964dc031596312aae2e9bf6ab6517de9a95ed7e05d6c8a63fbcd4:2026-09-08T09:01:09.710130715-07:00": {
+        "cpu_usage_ns": 776350875000,
+        "memory_current_bytes": 1262886912,
+        "memory_peak_bytes": 1264693248,
+        "restarts": 0
+      }
+    },
+    "stream_bytes_received": 298418672,
+    "redis_stream_bytes": 54760987,
+    "redis_stream_peak_bytes": 54817856,
+    "api_probe_count": 30,
+    "api_probe_failures": 0,
+    "api_latency_max_seconds": 0.022562162950634956,
+    "api_probe_max_gap_seconds": 30.004263908835128,
+    "leader_loss_events": 0,
+    "oom_events": 0
+  },
+  "assessment": {
+    "window_started_at_epoch": 1788885475.8705115,
+    "window_finished_at_epoch": 1788886375.9009852,
+    "topology": "local",
+    "ready_for_resource_review": true,
+    "checks": {
+      "minimum_window": true,
+      "wall_clock_stable": true,
+      "topology_stable": true,
+      "service_set_stable": true,
+      "counters_monotonic": true,
+      "memory_within_budget": true,
+      "cpu_within_budget": true,
+      "redis_within_budget": true,
+      "websocket_ingress_within_budget": true,
+      "no_service_restarts": true,
+      "api_health_healthy": true,
+      "api_probe_cadence": true,
+      "api_latency_within_budget": true,
+      "no_trading_leader_loss": true,
+      "no_oom_events": true
+    },
+    "failed_checks": [],
+    "limits": {
+      "minimum_duration_seconds": 900,
+      "service_memory_peak_bytes": 2684354560,
+      "service_cpu_percent": 150.0,
+      "redis_stream_bytes": 100663296,
+      "websocket_bytes_per_second": 5242880,
+      "api_latency_seconds": 2.0,
+      "api_probe_interval_seconds": 30.0,
+      "api_probe_gap_seconds": 31.0,
+      "wall_clock_drift_seconds": 5.0
+    },
+    "metrics": {
+      "duration_seconds": 900.0304737198167,
+      "wall_clock_duration_seconds": 900.0304737091064,
+      "service_memory_peak_bytes": 1297223680,
+      "cpu_percent": 27.188087,
+      "redis_stream_peak_bytes": 54817856,
+      "websocket_bytes_per_second": 97234.659887,
+      "service_restart_delta": 0,
+      "api_probe_count": 30,
+      "api_probe_failures": 0,
+      "api_latency_max_seconds": 0.022562162950634956,
+      "api_probe_max_gap_seconds": 30.004263908835128,
+      "leader_loss_events": 0,
+      "oom_events": 0
+    }
+  }
+}
