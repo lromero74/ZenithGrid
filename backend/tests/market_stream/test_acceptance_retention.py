@@ -205,13 +205,13 @@ class TestBreachLatchCohortScope:
             now=gap_start + timedelta(seconds=tracker.repair_sla_seconds + 30),
         )
 
-    def test_breach_latches_even_after_heal(self):
+    def test_breach_history_latches_but_no_gap_gate_unlatches_after_heal(self):
         tracker = _tracker()
         self._breach(tracker)
         heal_at = BASE + timedelta(minutes=20)
         tracker.observe(degraded_series=set(), now=heal_at)
         snapshot = tracker.snapshot(now=heal_at)
-        assert snapshot["gates"]["no_gap_over_repair_sla"] is False
+        assert snapshot["gates"]["no_gap_over_repair_sla"] is True
         assert snapshot["breached_series_count"] == 1
 
     def test_breach_unlatches_when_series_leaves_cohort(self):
