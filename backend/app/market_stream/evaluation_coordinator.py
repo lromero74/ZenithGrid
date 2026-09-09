@@ -13,7 +13,7 @@ from app.market_stream.evaluation_scheduler import (
     ShadowEvaluationScheduler,
     ShadowEvaluationWork,
 )
-from app.market_stream.models import ClosedCandle
+from app.market_stream.models import AsOfCandleSnapshot, ClosedCandle
 from app.market_stream.bot_telemetry import StreamBotTelemetryStore, StreamBotTelemetryTracker
 from app.market_stream.pipeline import StreamCandlePipeline
 from app.market_stream.shadow_state import ShadowEvaluationResult
@@ -322,28 +322,29 @@ class ShadowEvaluationCoordinator:
             )
             if not subscriptions:
                 continue
-            requirements = capture_index.requirements_for_close(candle.product_id, candle.timeframe)
-            snapshot = await self.candle_pipeline.snapshot_as_of(
-                candle.product_id,
-                requirements,
-                as_of_end=candle.start + TIMEFRAME_MAP[candle.timeframe],
-            )
-            if not snapshot.ready:
-                observed_at = monotonic()
-                if observed_at >= self._next_snapshot_diagnostic_at:
-                    self._next_snapshot_diagnostic_at = observed_at + 60
-                    logger.warning(
-                        "Streaming evaluation snapshot blocked: product=%s close=%s reasons=%s histories=%s",
-                        candle.product_id, snapshot.as_of_end, ",".join(snapshot.blocked_reasons),
-                        "; ".join(
-                            f"{series.timeframe}:available={len(series.candles)} required={series.required_lookback} "
-                            f"health={series.health.value} "
-                            f"latest={series.candles[-1].start if series.candles else None}"
-                            for series in snapshot.series
-                        ),
-                    )
-                continue
             for subscription in subscriptions:
+                snapshot = await self._snapshot_for_subscription(
+                    subscription, candle.product_id,
+                    as_of_end=candle.start + TIMEFRAME_MAP[candle.timeframe],
+                )
+                if not snapshot.ready:
+                    observed_at = monotonic()
+                    if observed_at >= self._next_snapshot_diagnostic_at:
+                        self._next_snapshot_diagnostic_at = observed_at + 60
+                        logger.warning(
+                            "Streaming evaluation snapshot blocked: account=%s bot=%s product=%s "
+                            "close=%s reasons=%s histories=%s",
+                            subscription.account_id, subscription.bot_id, candle.product_id,
+                            snapshot.as_of_end, ",".join(snapshot.blocked_reasons),
+                            "; ".join(
+                                f"{series.timeframe}:available={len(series.candles)} "
+                                f"required={series.required_lookback} "
+                                f"health={series.health.value} "
+                                f"latest={series.candles[-1].start if series.candles else None}"
+                                for series in snapshot.series
+                            ),
+                        )
+                    continue
                 work = ShadowEvaluationWork(subscription, candle.timeframe, candle.start, snapshot)
                 prepared.append((work, self._pending_for_work(work)))
         async with self._coordination_lock:
@@ -442,19 +443,29 @@ class ShadowEvaluationCoordinator:
                 admitted += report.accepted
         return admitted
 
+    async def _snapshot_for_subscription(
+        self,
+        subscription: BotStreamSubscription,
+        product_id: str,
+        *,
+        as_of_end: int,
+    ) -> AsOfCandleSnapshot:
+        requirements = {
+            timeframe: lookback
+            for required_product, timeframe, lookback in subscription.evaluation_requirements
+            if required_product == product_id
+        }
+        return await self.candle_pipeline.snapshot_as_of(
+            product_id, requirements, as_of_end=as_of_end,
+        )
+
     async def _work_from_pending(
         self,
         subscription: BotStreamSubscription,
         pending: ShadowPendingWork,
     ) -> ShadowEvaluationWork | None:
-        requirements = {
-            timeframe: lookback
-            for product_id, timeframe, lookback in subscription.evaluation_requirements
-            if product_id == pending.route.product_id
-        }
-        snapshot = await self.candle_pipeline.snapshot_as_of(
-            pending.route.product_id,
-            requirements,
+        snapshot = await self._snapshot_for_subscription(
+            subscription, pending.route.product_id,
             as_of_end=pending.candle_start + TIMEFRAME_MAP[pending.route.timeframe],
         )
         if not snapshot.ready:

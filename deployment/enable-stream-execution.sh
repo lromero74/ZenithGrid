@@ -49,7 +49,7 @@ preflight_one() {
 }
 
 main() {
-    ensure_stream_tool_runtime "$@"
+    local original_args=("$@")
     local routes=()
     local resource_budget_reviewed=0
     local confirmed=0
@@ -98,6 +98,7 @@ main() {
         usage
         exit 2
     fi
+    ensure_stream_tool_runtime "${original_args[@]}"
     if [[ ! -f "$ENV_FILE" ]]; then
         echo "Missing production environment file: $ENV_FILE" >&2
         exit 2

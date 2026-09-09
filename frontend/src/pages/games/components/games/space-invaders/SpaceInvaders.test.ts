@@ -3,7 +3,7 @@ import {
   ALIEN_SPRITES,
   PLAYER_SPRITE,
   UFO_SPRITE,
-} from './SpaceInvaders'
+} from './sprites'
 
 function frameSize(frame: number[][]): { width: number; height: number } {
   return { width: frame[0]?.length ?? 0, height: frame.length }

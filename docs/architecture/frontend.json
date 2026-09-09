@@ -96,8 +96,8 @@
         "purpose": "Simple condition builder for strategy parameters"
       },
       {
-        "file": "components/PhaseConditionSelector.tsx",
-        "purpose": "Market phase condition selector (bull/bear/accumulation)"
+        "file": "components/trading/PhaseConditionSelector.tsx",
+        "purpose": "Indicator condition selector. Shared OPERATORS, STRENGTH_LEVELS, and TIMEFRAMES now live in phaseConditionOptions.ts, consumed by the selector and PhaseConditionFields. That options module imports Operator and Timeframe from the selector as types only; runtime component modules no longer export these shared constants."
       },
       {
         "file": "components/GridVisualizer.tsx",
@@ -820,6 +820,7 @@
     },
     {
       "file": "contexts/ArticleReaderContext.tsx",
+      "keyboard_effect_dependencies": "The reader keyboard effect destructures TTS playback state and pause/resume/play callbacks and lists those values explicitly in its dependency array. Escape collapse, Space playback behavior, editable-target exclusion, and event-listener cleanup remain unchanged.",
       "exports": [
         "ArticleReaderProvider",
         "useArticleReader"
@@ -1202,6 +1203,18 @@
     }
   },
   "utilities": [
+    {
+      "file": "components/trading/phaseConditionOptions.ts",
+      "purpose": "Shared operator labels, strength levels, and timeframe options for phase condition controls. Extracted values remain unchanged, with type-only imports from PhaseConditionSelector to avoid a runtime dependency back to the component."
+    },
+    {
+      "file": "pages/games/components/games/centipede/sprites.ts",
+      "purpose": "Centipede pixel sprite data and PixelSprite type extracted from Centipede.tsx. Rendering and tests import the same unchanged arrays from this data module, keeping non-component exports outside the rendering module."
+    },
+    {
+      "file": "pages/games/components/games/space-invaders/sprites.ts",
+      "purpose": "Space Invaders pixel sprite data and PixelSprite type extracted from SpaceInvaders.tsx. Rendering and tests import the unchanged data here; gameplay and sprite rendering behavior are preserved."
+    },
     {
       "file": "utils/numberFormat.ts",
       "purpose": "Single source of truth for USD currency display. Exports formatUsd(value) which produces '$1,234.56' (grouped thousands, always 2 decimal places, standard locale-aware negatives) via a module-level Intl.NumberFormat instance. Consumed by Dashboard, Portfolio, and PropGuardStatus. Added in v2.168.13."
