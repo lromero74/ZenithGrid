@@ -253,6 +253,56 @@ async def test_blocked_snapshot_logs_bounded_history_diagnostics_and_remains_unc
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("other_user", [100, 200])
+@pytest.mark.parametrize("extra_timeframe", [False, True])
+async def test_capture_isolates_snapshot_requirements_across_accounts(other_user, extra_timeframe):
+    ready = _subscription()
+    requirements = (("BTC-USD", "ONE_MINUTE", 1 if extra_timeframe else 2),)
+    if extra_timeframe:
+        requirements += (("BTC-USD", "FIVE_MINUTE", 1),)
+    waiting = BotStreamSubscription(
+        bot_id=2, account_id=20, category_user_id=other_user,
+        strategy_type="indicator_based", requirements=requirements,
+        open_position_product_ids=(),
+    )
+    index = StreamSubscriptionIndex((ready, waiting))
+    pipeline = StreamCandlePipeline(redis=AsyncMock())
+    pipeline.configure_requirements(index.requirements)
+    candle = _candle(300)
+    pipeline.store.append(candle, recorded_at=NOW)
+    journal = FakeJournal()
+    handler = AsyncMock(side_effect=_result)
+    coordinator = ShadowEvaluationCoordinator(index, pipeline, journal, FakeStateStore(), handler)
+    await coordinator.start()
+    try:
+        report = await coordinator.capture_closes((candle,))
+        await coordinator.scheduler.join()
+        assert report.reserved == 1
+        handler.assert_awaited_once()
+        work = handler.await_args.args[0]
+        assert work.subscription == ready
+        assert [(series.timeframe, series.required_lookback) for series in work.snapshot.series] == [
+            ("ONE_MINUTE", 1),
+        ]
+        assert journal.pending == {}
+        if extra_timeframe:
+            pipeline.store.append(_five_minute_candle(), recorded_at=NOW)
+        next_candle = _candle(360)
+        pipeline.store.append(next_candle, recorded_at=NOW)
+        assert (await coordinator.capture_closes((next_candle,))).reserved == 2
+        await coordinator.scheduler.join()
+        captured = {call.args[0].subscription.account_id: call.args[0] for call in handler.await_args_list[1:]}
+        assert set(captured) == {10, 20}
+        assert len(captured[10].snapshot.series[0].candles) == 1
+        assert [(series.timeframe, series.required_lookback) for series in captured[20].snapshot.series] == [
+            (timeframe, lookback) for _, timeframe, lookback in requirements
+        ]
+        assert journal.pending == {}
+    finally:
+        await coordinator.stop()
+
+
+@pytest.mark.asyncio
 async def test_retry_after_partial_multi_account_capture_evaluates_each_exact_account_once():
     subscriptions = (
         _subscription(bot_id=1, account_id=10, category_user_id=100),

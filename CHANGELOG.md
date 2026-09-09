@@ -4,6 +4,8 @@
 
 ### Fixed
 
+- Evaluate each bot with its own candle history requirements so another bot or account's longer lookback or missing timeframe cannot block a ready strategy. Restart replay uses the same snapshot selection.
+
 - Keep shared selector and game data outside React component modules, and track reader keyboard dependencies explicitly, restoring warning-free frontend validation without changing those controls or visuals.
 
 - Show stream activation usage errors before requiring a production runtime, while retaining all arguments when entering Distrobox.

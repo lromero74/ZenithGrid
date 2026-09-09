@@ -4148,3 +4148,31 @@ sprite data were moved verbatim out of React component modules; the reader's
 keyboard effect now names its TTS dependencies explicitly. These changes close
 the observed regression/lint failures, not the outstanding production coverage,
 paired-decision, canary, and rollback acceptance gates.
+
+
+### 2026-09-08 — Per-bot capture requirements
+
+Production remains on v3.41.36. After an independently observed manager restart
+at 2026-09-09 00:28 UTC, fresh evaluations resumed but broad history warm-up
+remained incomplete. At 01:25 UTC bot 42 completed 11 of 161 eligible pairs
+(including one policy suppression); bot 65 telemetry still preceded the restart
+and cannot be credited as fresh progress. Deal 3655 remained open on account 1.
+The empty post-restart scheduler queue is not evidence that the prior backlog
+root cause was fixed.
+
+Inspection found fresh capture merged the requirements of every bot sharing a
+product/close, contradicting the per-bot snapshot requirement above. Four failing
+regressions reproduced a ready bot being blocked by a second account's deeper
+lookback or extra timeframe, for both the same user and a different user. Capture
+now selects each subscription's own requirements through the same snapshot helper
+used by durable replay. Tests also verify the waiting account can evaluate after
+its own history becomes ready, without enlarging the first account's snapshot.
+Account-scoped reservation, subscription revalidation, and readiness checks remain
+in force. This correction does not itself establish production history coverage,
+paired decision agreement, paper/real canary acceptance, or rollback completion.
+
+Validation: the complete streaming suite passed **1,429 tests with no skips**
+using local Redis and `-W error`, including the 5,000-route capture burst.
+Registry, file-size, and import checks passed (10 tests), changed Python files
+passed flake8, and the account-isolation/regression review found no blocker.
+The earlier sandbox run's 99 skips are superseded by this complete run.
