@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [v3.41.37] - 2026-09-08
 
 ### Fixed
 
@@ -18,8 +18,6 @@
 ### Fixed
 
 - Give waiting live-gap repairs and strategy history warm-up a turn even while restart gaps persist. Shared candle requests no longer hide independent histories that are waiting, and existing request limits remain enforced.
-
-## [Unreleased]
 
 ## [v3.41.35] - 2026-09-05
 
