@@ -584,7 +584,7 @@ class BoundedCandleBackfill:
                 prior_candle.product_id != plan.product_id
                 or prior_candle.timeframe != plan.source_timeframe
                 or prior_candle.start + interval != plan.source_start
-                or prior_candle._synthetic
+                or (prior_candle._synthetic and self.request_owner != "canonical")
             ):
                 raise BackfillError("local prior candle does not immediately precede the repair window")
             prior = prior_candle

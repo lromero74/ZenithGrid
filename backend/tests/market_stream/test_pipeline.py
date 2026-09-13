@@ -3620,3 +3620,22 @@ def test_rollup_catchup_cascades_to_ten_minute():
 
 async def _wait_forever():
     await asyncio.Event().wait()
+
+
+@pytest.mark.asyncio
+async def test_trade_free_heartbeat_exposes_quiet_close_watermarks_only_for_required_products():
+    pipeline = StreamCandlePipeline(redis=AsyncMock(), checkpoint_store=AsyncMock())
+    pipeline.configure_requirements({('BTC-USD', 'THREE_MINUTE'): 1})
+    await pipeline.set_close_source_active((0, 0), active=True)
+    await pipeline.set_close_source_active((0, 1), active=True)
+    published_at = BASE_TIME + timedelta(minutes=4)
+    assert pipeline.get_close_watermarks() == {'BTC-USD': None}
+    for source_id in (0, 1):
+        published = await pipeline.process_trades(
+            (), received_at=published_at, source_published_at=published_at,
+            source_key=(0, source_id), product_ids=('BTC-USD', 'UNREQUESTED-USD'),
+        )
+        assert published == ()
+    assert pipeline.get_close_watermarks() == {'BTC-USD': published_at}
+    await pipeline.replace_requirements({})
+    assert pipeline.get_close_watermarks() == {}
