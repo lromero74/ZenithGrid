@@ -55,6 +55,33 @@ class TestLogIndicatorEvaluation:
     """Tests for log_indicator_evaluation()."""
 
     @pytest.mark.asyncio
+    async def test_scoped_logging_rejects_other_accounts(self, db_session):
+        bot = await _create_bot(db_session, name="ScopeOwner")
+        other_user_bot = await _create_bot(db_session, name="OtherOwner")
+        other_account = Account(user_id=bot.user_id, name="SecondAccount", type="cex", is_active=True)
+        db_session.add(other_account)
+        await db_session.flush()
+        same_user_bot = Bot(
+            user_id=bot.user_id, account_id=other_account.id, name="SameUserSecondAccount",
+            strategy_type="indicator_based", strategy_config={}, is_active=True,
+        )
+        db_session.add(same_user_bot)
+        await db_session.flush()
+        for target in [same_user_bot, other_user_bot, bot]:
+            result = await log_indicator_evaluation(
+                db=db_session, bot_id=target.id, account_id=bot.account_id, user_id=bot.user_id,
+                product_id="BTC-USD", phase="base_order", conditions_met=False,
+                conditions_detail=[{"type": "rsi", "result": False}],
+                session_maker=_mock_session_maker(db_session),
+            )
+            assert (result is not None) is (target is bot)
+        from sqlalchemy import select
+        entries = list((await db_session.execute(select(IndicatorLog))).scalars())
+        assert len(entries) == 1
+        assert entries[0].bot_id == bot.id
+        assert entries[0].conditions_met is False
+
+    @pytest.mark.asyncio
     async def test_happy_path_creates_log(self, db_session):
         """Happy path: creates and returns an IndicatorLog record."""
         bot = await _create_bot(db_session)

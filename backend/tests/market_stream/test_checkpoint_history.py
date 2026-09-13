@@ -73,13 +73,10 @@ class TestHistoryWrites:
         await store.save_checkpoint(_candle(BASE_START))
 
         key = store.history_key("BTC-USD", "ONE_MINUTE")
-        rpush_args = pipeline.rpush.call_args.args
-        assert rpush_args[0] == key
-        assert json.loads(rpush_args[1])["s"] == BASE_START
-        assert pipeline.ltrim.call_args.args == (key, -5, -1)
-        expire_args = pipeline.expire.call_args.args
-        assert expire_args[0] == key
-        assert expire_args[1] >= 3600
+        args = pipeline.eval.call_args.args
+        assert args[1:6] == (2, store.checkpoint_key("BTC-USD", "ONE_MINUTE"), key, 5, 3600)
+        assert json.loads(args[6])["s"] == BASE_START
+        pipeline.execute.assert_awaited_once()
 
     @pytest.mark.asyncio
     async def test_save_skips_history_without_registered_capacity(self):
@@ -246,3 +243,102 @@ class TestRestoreWithHistory:
         # The 5m requirement plus the derived 1m rollup source both persist.
         assert capacities[("BTC-USD", "FIVE_MINUTE")] >= 10
         assert ("BTC-USD", "ONE_MINUTE") in capacities
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('legacy_duplicates', [False, True])
+async def test_repeated_checkpoint_retains_unique_bounded_history(real_market_stream_redis, legacy_duplicates):
+    store = CandleCheckpointStore(real_market_stream_redis)
+    store.set_history_capacities({('BTC-USD', 'ONE_MINUTE'): 5})
+    candles = [_candle(BASE_START + i * ONE_MINUTE) for i in range(5)]
+    await store.save_checkpoints(candles)
+    if legacy_duplicates:
+        await real_market_stream_redis.rpush(
+            store.history_key('BTC-USD', 'ONE_MINUTE'), *[_encoded(candles[-1].start)] * 10,
+        )
+    for _ in range(10):
+        await store.save_checkpoint(candles[-1])
+    assert await store.load_history('BTC-USD', 'ONE_MINUTE', capacity=5) == tuple(candles)
+    assert await real_market_stream_redis.llen(store.history_key('BTC-USD', 'ONE_MINUTE')) == 5
+
+
+@pytest.mark.asyncio
+async def test_out_of_order_checkpoint_keeps_newest_and_sorted_history(real_market_stream_redis):
+    store = CandleCheckpointStore(real_market_stream_redis)
+    store.set_history_capacities({('BTC-USD', 'ONE_MINUTE'): 3})
+    candles = [_candle(BASE_START + i * ONE_MINUTE) for i in range(5)]
+    for i in [4, 2, 3, 0, 1]:
+        await store.save_checkpoint(candles[i])
+    assert await store.load_checkpoint('BTC-USD', 'ONE_MINUTE') == candles[4]
+    assert await store.load_history('BTC-USD', 'ONE_MINUTE', capacity=3) == tuple(candles[-3:])
+    raw = await real_market_stream_redis.lrange(store.history_key('BTC-USD', 'ONE_MINUTE'), 0, -1)
+    assert [json.loads(item)['s'] for item in raw] == [c.start for c in candles[-3:]]
+
+
+@pytest.mark.asyncio
+async def test_full_repair_history_survives_pipeline_restart(real_market_stream_redis):
+    from datetime import datetime, timezone
+    candles = tuple(_candle(BASE_START + i * ONE_MINUTE) for i in range(30))
+    now = datetime.fromtimestamp(candles[-1].start + ONE_MINUTE, timezone.utc)
+    pipeline = StreamCandlePipeline(redis=real_market_stream_redis)
+    pipeline.configure_requirements({('BTC-USD', 'ONE_MINUTE'): 30})
+    await pipeline.apply_backfill(
+        {('BTC-USD', 'ONE_MINUTE'): candles}, recorded_at=now,
+        repair_fences={('BTC-USD', 'ONE_MINUTE'): None},
+    )
+    await pipeline.flush_checkpoints()
+    restarted = StreamCandlePipeline(redis=real_market_stream_redis)
+    restarted.configure_requirements({('BTC-USD', 'ONE_MINUTE'): 30})
+    await restarted.restore(['BTC-USD'], started_at=now)
+    assert restarted.store.get_history('BTC-USD', 'ONE_MINUTE') == candles
+
+
+@pytest.mark.asyncio
+async def test_checkpoint_snapshot_retry_preserves_authoritative_corrections(real_market_stream_redis):
+    store = CandleCheckpointStore(real_market_stream_redis)
+    key = ('BTC-USD', 'ONE_MINUTE')
+    store.set_history_capacities({key: 5})
+    original = tuple(_candle(BASE_START + i * ONE_MINUTE) for i in range(5))
+    await store.save_checkpoints(original)
+    corrected = tuple(_candle(c.start, close='100.9') for c in original)
+    for _ in range(10):
+        await store.save_checkpoints([corrected[-1]], histories={key: corrected})
+    assert await store.load_history(*key, capacity=5) == corrected
+    assert await store.load_checkpoint(*key) == corrected[-1]
+    assert await real_market_stream_redis.llen(store.history_key(*key)) == 5
+
+
+@pytest.mark.asyncio
+async def test_delayed_checkpoint_snapshot_cannot_rewind_newer_history(real_market_stream_redis):
+    store = CandleCheckpointStore(real_market_stream_redis)
+    key = ('BTC-USD', 'ONE_MINUTE')
+    store.set_history_capacities({key: 5})
+    newer = tuple(_candle(BASE_START + i * ONE_MINUTE, close='100.9') for i in range(3, 5))
+    await store.save_checkpoints([newer[-1]], histories={key: newer})
+    older = tuple(_candle(BASE_START + i * ONE_MINUTE) for i in range(4))
+    await store.save_checkpoints([older[-1]], histories={key: older})
+    assert await store.load_checkpoint(*key) == newer[-1]
+    assert await store.load_history(*key, capacity=5) == (*older[:3], *newer)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('invalid', ['capacity', 'product', 'future', 'alignment'])
+async def test_checkpoint_history_validation_precedes_all_writes(invalid):
+    redis, _ = _mock_redis()
+    store = CandleCheckpointStore(redis)
+    key = ('BTC-USD', 'ONE_MINUTE')
+    store.set_history_capacities({key: 2})
+    marker = _candle(BASE_START + ONE_MINUTE)
+    if invalid == 'capacity':
+        history = tuple(_candle(BASE_START + i * ONE_MINUTE) for i in range(3))
+    elif invalid == 'product':
+        history = (_candle(BASE_START, product_id='ETH-USD'),)
+    elif invalid == 'future':
+        history = (_candle(BASE_START + 2 * ONE_MINUTE),)
+    else:
+        candle = _candle(BASE_START)
+        object.__setattr__(candle, 'start', BASE_START + 1)
+        history = (candle,)
+    with pytest.raises(ValueError):
+        await store.save_checkpoints([marker], histories={key: history})
+    redis.pipeline.assert_not_called()

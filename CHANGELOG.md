@@ -1,5 +1,12 @@
 # Changelog
 
+## [v3.41.41] - 2026-09-12
+
+### Fixed
+
+- Save complete repaired candle histories without duplicate timestamps, so restarted bots can restore their indicators instead of repeatedly rebuilding missing history.
+- Show live streaming condition evaluations in bot indicator logs, including checks that do not trigger a trade, without letting diagnostic failures interrupt trading.
+
 ## [v3.41.40] - 2026-09-12
 
 ### Fixed

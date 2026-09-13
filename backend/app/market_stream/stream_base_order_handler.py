@@ -1,6 +1,8 @@
 """Exact-route stream base-order execution through the existing trading engine."""
 
 from collections.abc import Awaitable, Callable
+import asyncio
+import logging
 from typing import Any
 
 from app.market_stream.entry_authorizer import (
@@ -13,7 +15,10 @@ from app.market_stream.route_ownership import RouteOwnershipScope
 from app.market_stream.shadow_evaluator import ShadowStrategyEvaluator
 from app.services.candle_requirements import base_order_phase_is_applicable
 from app.services.exchange_service import get_exchange_client_for_account
+from app.services.indicator_log_service import log_indicator_evaluation
 from app.trading_engine.trading_engine_v2 import StrategyTradingEngine
+
+logger = logging.getLogger(__name__)
 
 
 class StreamBaseOrderHandler:
@@ -80,6 +85,23 @@ class StreamBaseOrderHandler:
                         work, "existing positions remain REST-owned and no simultaneous base deal is eligible",
                     )
                 analysis = await self.evaluator.analyze_snapshot(bot, None, work)
+                signal = analysis.signal or {}
+                base_details = (signal.get("condition_details") or {}).get("base_order")
+                if base_details:
+                    try:
+                        # Use the existing bounded diagnostic lane and an isolated
+                        # session. Failed conditions are useful UI diagnostics too;
+                        # only this live base phase belongs to the stream handler.
+                        async with asyncio.timeout(2):
+                            await log_indicator_evaluation(
+                                db=db, bot_id=bot.id, account_id=bot.account_id, user_id=bot.user_id,
+                                product_id=work.snapshot.product_id, phase="base_order",
+                                conditions_met=bool(signal.get("base_order_signal")),
+                                conditions_detail=base_details, indicators_snapshot=signal.get("indicators"),
+                                current_price=analysis.current_price,
+                            )
+                    except Exception as exc:
+                        logger.warning("Stream indicator diagnostic write failed for bot %s: %s", bot.id, exc)
                 has_base_conditions = bool(strategy_config.get("base_order_conditions"))
                 if not analysis.signal or (
                     has_base_conditions and not bool(analysis.signal.get("base_order_signal"))

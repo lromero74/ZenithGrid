@@ -6345,7 +6345,7 @@ async def test_stop_preserves_shared_checkpoint_writer_after_repair_cancellation
     release_write = asyncio.Event()
     persisted = {}
 
-    async def save(candles, *, timeout_seconds):
+    async def save(candles, *, timeout_seconds, histories):
         if not write_started.is_set():
             write_started.set()
             await asyncio.wait_for(release_write.wait(), timeout=timeout_seconds)
@@ -6387,6 +6387,7 @@ async def test_stop_preserves_shared_checkpoint_writer_after_repair_cancellation
         repair_fences={},
     ))
     await asyncio.wait_for(write_started.wait(), timeout=0.05)
+    pipeline.store.append(live)
     pipeline._queue_checkpoints((live,))
 
     stop_task = asyncio.create_task(supervisor.stop())
