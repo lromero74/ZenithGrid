@@ -1,5 +1,11 @@
 # Changelog
 
+## [v3.42.14] - 2026-09-13
+
+### Fixed
+
+- Skip seedless quiet-candle REST verification until a product has a prior canonical close, reducing live stream close-finalization backlog on sparse markets without inventing prices.
+
 ## [v3.42.13] - 2026-09-13
 
 ### Fixed

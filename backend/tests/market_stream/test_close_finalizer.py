@@ -699,7 +699,9 @@ async def test_quiet_window_without_causal_seed_never_publishes_placeholder_pric
     second = await finalizer.finalize_ready_candles(now=now + timedelta(seconds=10))
     assert first.finalized == second.finalized == ()
     assert first.comparisons == second.comparisons == ()
+    assert finalizer.pending_series == set()
     assert finalizer._canonical_priors == {}
+    fetch.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -727,8 +729,10 @@ def test_quiet_sweep_requires_current_source_watermark_and_prunes_removed_produc
     )
     assert finalizer.pending_series == set()
     finalizer.queue_quiet_closes(('BTC-USD',), queued_at=now, close_watermarks={'BTC-USD': now})
-    assert finalizer.pending_series == {('BTC-USD', 'ONE_MINUTE')}
+    assert finalizer.pending_series == set()
     finalizer._canonical_priors[('BTC-USD', 'ONE_MINUTE')] = _candle(start=120)
+    finalizer.queue_quiet_closes(('BTC-USD',), queued_at=now, close_watermarks={'BTC-USD': now})
+    assert finalizer.pending_series == {('BTC-USD', 'ONE_MINUTE')}
     finalizer.queue_quiet_closes((), queued_at=now)
     assert finalizer.pending_series == set()
     assert finalizer._canonical_priors == {}
@@ -757,20 +761,22 @@ async def test_same_start_rest_correction_updates_price_for_next_quiet_window():
 
 
 @pytest.mark.asyncio
-async def test_raw_close_arriving_during_quiet_rest_request_retains_raw_comparison():
+async def test_raw_close_after_skipped_seedless_quiet_window_finalizes_normally():
     now = datetime.fromtimestamp(240, timezone.utc)
     raw = _candle(start=180)
-
-    async def fetch(_product, _start, _end, _timeframe):
-        finalizer.queue_canonical_closes((raw,), queued_at=now)
-        return [{'start': '120', 'open': '1', 'high': '1', 'low': '1', 'close': '1', 'volume': '1'},
-                {'start': '180', 'open': '1', 'high': '1', 'low': '1', 'close': '1', 'volume': '1'}]
-
+    fetch = AsyncMock(return_value=[
+        {'start': '180', 'open': '1', 'high': '1', 'low': '1', 'close': '1', 'volume': '1'},
+    ])
     finalizer = CanonicalCloseFinalizer(
         BoundedCandleBackfill(fetch_candles=fetch, max_requests_per_run=1, request_owner='canonical'),
         settle_delay_seconds=0,
     )
     finalizer.queue_quiet_closes(('BTC-USD',), queued_at=now, close_watermarks={'BTC-USD': now})
+    skipped = await finalizer.finalize_ready_candles(now=now)
+    assert skipped.finalized == ()
+    fetch.assert_not_awaited()
+
+    finalizer.queue_canonical_closes((raw,), queued_at=now)
     result = await finalizer.finalize_ready_candles(now=now)
     assert tuple(candle for candle, reference in result.comparisons) == (raw,)
 
