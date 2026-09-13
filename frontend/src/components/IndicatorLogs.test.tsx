@@ -227,3 +227,25 @@ describe('IndicatorLogs', () => {
     expect(spreadLabel.parentElement).not.toHaveTextContent('FIFTEEN MINUTE')
   })
 })
+
+test('explains missing streaming history without claiming conditions were evaluated', async () => {
+  const telemetry = streamScanTelemetry()
+  telemetry.entry_engine = 'stream'
+  telemetry.observation_engine = null
+  telemetry.stream!.latest = {
+    ...telemetry.stream!.latest,
+    captured_pairs: 0, evaluated_pairs: 0, suppressed_pairs: 0, failed_pairs: 0,
+    pending_pairs: 10, coverage_pct: 0,
+    evaluation_latency_ms_p95: null, evaluation_latency_ms_max: null,
+    degraded_reasons: { gap_repair: 10 },
+  }
+  telemetry.stream!.rolling.coverage_pct = 0
+  vi.mocked(botsApi.getIndicatorLogs).mockResolvedValue([])
+  vi.mocked(botsApi.getScanTelemetry).mockResolvedValue(telemetry)
+  renderWithQueryClient()
+  await waitFor(() => expect(screen.getByText(
+    'Waiting for complete, current candle history before evaluating entry conditions.',
+  )).toBeInTheDocument())
+  expect(screen.getByText('0 / 10 completed')).toBeInTheDocument()
+  expect(screen.getByText('Gap repair: 10')).toBeInTheDocument()
+})

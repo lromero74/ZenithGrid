@@ -1,5 +1,12 @@
 # Changelog
 
+## [v3.42.1] - 2026-09-12
+
+### Fixed
+
+- Repair long candle-history gaps in full bounded pages instead of advancing one candle at a time, so streaming bots can catch up while new candles arrive.
+- Show the latest reported history-waiting status in each bot's indicator panel. Blocked checks remain pending with zero evaluation credit, making missing history visible without inventing condition results.
+
 ## [v3.42.0] - 2026-09-12
 
 ### Added
