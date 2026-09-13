@@ -409,7 +409,7 @@ async def test_checkpoint_write_failure_keeps_closed_candle_available():
         checkpoint_retry_delay_seconds=0,
     )
 
-    async def save(candles, *, timeout_seconds):
+    async def save(candles, *, timeout_seconds, histories):
         nonlocal attempts
         attempts += 1
         if attempts == 1:
@@ -941,7 +941,7 @@ async def test_checkpoint_batches_use_bounded_concurrency_across_close_passes():
     active = 0
     peak = 0
 
-    async def save(_candles, *, timeout_seconds):
+    async def save(_candles, *, timeout_seconds, histories):
         nonlocal active, peak
         assert 0 < timeout_seconds <= 1
         active += 1
@@ -964,7 +964,7 @@ async def test_live_checkpoint_batches_coalesce_without_delaying_candle_publicat
     entered = asyncio.Queue()
     release = asyncio.Event()
 
-    async def save(candles, *, timeout_seconds):
+    async def save(candles, *, timeout_seconds, histories):
         await entered.put(tuple(candle.product_id for candle in candles))
         await asyncio.wait_for(release.wait(), timeout=timeout_seconds)
 
@@ -1011,7 +1011,7 @@ async def test_live_checkpoint_writer_flushes_newest_update_arriving_during_writ
     entered = asyncio.Queue()
     release = asyncio.Event()
 
-    async def save(candles, *, timeout_seconds):
+    async def save(candles, *, timeout_seconds, histories):
         await entered.put(candles)
         if len(checkpoints.save_checkpoints.await_args_list) == 1:
             await asyncio.wait_for(release.wait(), timeout=timeout_seconds)
@@ -1047,7 +1047,7 @@ async def test_repair_and_live_checkpoints_preserve_latest_writer_order(start_of
     release_repair = asyncio.Event()
     persisted = {}
 
-    async def save(candles, *, timeout_seconds):
+    async def save(candles, *, timeout_seconds, histories):
         candle = candles[0]
         if not repair_started.is_set():
             repair_started.set()
@@ -1076,6 +1076,7 @@ async def test_repair_and_live_checkpoints_preserve_latest_writer_order(start_of
         repair_fences={},
     ))
     await asyncio.wait_for(repair_started.wait(), timeout=0.05)
+    pipeline.store.replace_history((live,), recorded_at=BASE_TIME + timedelta(seconds=120))
     pipeline._queue_checkpoints((live,))
     await asyncio.sleep(0)
     release_repair.set()
@@ -1093,7 +1094,7 @@ async def test_repair_returns_without_waiting_for_shared_checkpoint_writer():
     release_write = asyncio.Event()
     persisted = []
 
-    async def save(candles, *, timeout_seconds):
+    async def save(candles, *, timeout_seconds, histories):
         write_started.set()
         await asyncio.wait_for(release_write.wait(), timeout=timeout_seconds)
         persisted.extend(candles)
@@ -1132,7 +1133,7 @@ async def test_failed_checkpoint_wave_does_not_drop_newer_pending_wave():
     release_first = asyncio.Event()
     persisted = []
 
-    async def save(candles, *, timeout_seconds):
+    async def save(candles, *, timeout_seconds, histories):
         if not first_started.is_set():
             first_started.set()
             await asyncio.wait_for(release_first.wait(), timeout=timeout_seconds)
@@ -1195,7 +1196,7 @@ async def test_checkpoint_shutdown_bounds_persistent_failure_and_counts_terminal
 async def test_checkpoint_slot_waiters_share_one_deadline_without_failure_convoy():
     calls = 0
 
-    async def timeout(candles, *, timeout_seconds):
+    async def timeout(candles, *, timeout_seconds, histories):
         nonlocal calls
         calls += 1
         await asyncio.sleep(timeout_seconds)

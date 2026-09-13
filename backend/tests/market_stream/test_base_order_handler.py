@@ -171,6 +171,45 @@ async def test_handler_non_base_signal_commits_evaluation_without_executor():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("base_signal", [False, True])
+@pytest.mark.parametrize("diagnostic_failure", [None, RuntimeError, TimeoutError])
+async def test_live_base_evaluation_logs_conditions_before_signal_gate(base_signal, diagnostic_failure):
+    analysis = _analysis(base_order=base_signal)
+    details = [{"type": "rsi", "actual_value": 20, "result": base_signal}]
+    analysis.signal["condition_details"] = {"base_order": details, "take_profit": [{"result": True}]}
+    handler, _evaluator, _exchange, _factory, engine = _handler(fence=_fence(), analysis=analysis)
+    with patch(
+        "app.market_stream.stream_base_order_handler.log_indicator_evaluation", create=True,
+        new_callable=AsyncMock,
+    ) as log:
+        if diagnostic_failure:
+            log.side_effect = diagnostic_failure("diagnostic database unavailable")
+        result = await handler(_work())
+    log.assert_awaited_once()
+    logged = log.await_args.kwargs
+    assert (logged["account_id"], logged["bot_id"], logged["user_id"]) == (10, 41, 7)
+    assert logged["phase"] == "base_order"
+    assert logged["conditions_detail"] == details
+    assert logged["conditions_met"] is base_signal
+    assert result.status == "evaluated"
+    assert engine.process_signal.await_count == int(base_signal)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("account_id,user_id", [(11, 7), (12, 8)])
+async def test_handler_scope_change_cannot_publish_indicator_log(account_id, user_id):
+    foreign_bot = SimpleNamespace(id=41, account_id=account_id, user_id=user_id)
+    context = StreamEvaluationContext(foreign_bot, None, None)
+    handler, evaluator, _exchange, _factory, engine = _handler(fence=_fence(), context=context)
+    with patch("app.market_stream.stream_base_order_handler.log_indicator_evaluation", new_callable=AsyncMock) as log:
+        result = await handler(_work())
+    assert result.status == "suppressed"
+    evaluator.analyze_snapshot.assert_not_awaited()
+    log.assert_not_awaited()
+    engine.process_signal.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 async def test_handler_without_base_conditions_delegates_unconditional_entry_to_engine():
     bot = SimpleNamespace(id=41, account_id=10, user_id=7, strategy_config={"base_order_conditions": []})
     context = StreamEvaluationContext(bot, None, None)
