@@ -13,6 +13,7 @@ from app.market_stream.candle_builder import (
     OneMinuteCandleBuilder,
 )
 from app.market_stream.candle_store import CandleStore
+from app.market_stream.close_finalizer import CANONICAL_CLOSE_PUBLICATION_GRACE_SECONDS
 from app.market_stream.checkpoint import CandleCheckpointStore
 from app.market_stream.pipeline_checkpoints import StreamCheckpointWriterMixin
 from app.market_stream.pipeline_readiness import StreamPipelineReadinessMixin
@@ -301,12 +302,38 @@ class StreamCandlePipeline(StreamPipelineReadinessMixin, StreamCheckpointWriterM
         }
 
     def get_repair_gap_windows(
-        self, requirements: dict[tuple[str, str], int],
+        self, requirements: dict[tuple[str, str], int], *, now: datetime | None = None,
     ) -> dict[tuple[str, str], tuple[int, int]]:
-        return {
+        windows = {
             key: (min(buckets), max(buckets) + TIMEFRAME_MAP[key[1]])
             for key in requirements if (buckets := self._repair_gap_buckets(key))
         }
+        for key in requirements:
+            if key not in windows and (window := self._mature_missing_candle_window(key, now=now)):
+                windows[key] = window
+        return windows
+
+    def _mature_missing_candle_window(
+        self, key: tuple[str, str], *, now: datetime | None,
+    ) -> tuple[int, int] | None:
+        """Repair a complete target history's overdue tail within verified close bounds."""
+        if now is None or key[1] == "ONE_MINUTE":
+            return None
+        watermark = self._product_close_watermarks.get(key[0])
+        if watermark is None:
+            return None
+        lookback = self._requirements.get(key, 1)
+        history = self.store.get_history(*key, limit=lookback, contiguous=True)
+        if len(history) < lookback:
+            return None
+        interval = TIMEFRAME_MAP[key[1]]
+        mature_clock = min(
+            now.timestamp() - CANONICAL_CLOSE_PUBLICATION_GRACE_SECONDS - self.builder.allowed_lateness_seconds,
+            watermark.timestamp(),
+        )
+        mature_end = int(mature_clock // interval) * interval
+        missing_start = history[-1].start + interval
+        return (missing_start, mature_end) if missing_start < mature_end else None
 
     def _repair_gap_buckets(self, key: tuple[str, str]) -> frozenset[int] | None:
         if not (gap_buckets := self.store.get_gap_bucket_starts(*key)):
@@ -373,6 +400,7 @@ class StreamCandlePipeline(StreamPipelineReadinessMixin, StreamCheckpointWriterM
             key: lookback
             for key, lookback in self._requirements.items()
             if len(self.store.get_history(*key, limit=lookback, contiguous=True)) < lookback
+            or self._mature_missing_candle_window(key, now=now) is not None
             or self.store.get_health(
                     *key,
                     now=now,

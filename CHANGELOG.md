@@ -1,5 +1,11 @@
 # Changelog
 
+## [v3.42.4] - 2026-09-12
+
+### Fixed
+
+- Repair missing mature indicator candles even when older history already meets the required candle count. Eligible repairs receive existing background request capacity without requiring another series to be warming, while exchange publication grace and shared request limits remain in force.
+
 ## [v3.42.3] - 2026-09-12
 
 ### Fixed

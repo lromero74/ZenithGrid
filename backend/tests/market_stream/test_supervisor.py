@@ -362,7 +362,14 @@ def test_rest_budget_rebalances_for_warming_repairs_and_ready_parity():
     supervisor.candle_pipeline.get_gap_requirements.return_value = {}
     supervisor.candle_pipeline.get_repair_requirements.return_value = {("BTC-USD", "ONE_HOUR"): 100}
     supervisor._rebalance_rest_budget()
+    budget.set_owner_limits.assert_called_with(repair=1, canonical=15, parity=1, replay=3)
+
+    now = datetime(2026, 9, 12, 6, 41, tzinfo=timezone.utc)
+    supervisor._repair_not_before[("BTC-USD", "ONE_HOUR")] = now.timestamp() + 30
+    supervisor._rebalance_rest_budget(at=now)
     budget.set_owner_limits.assert_called_with(repair=0, canonical=16, parity=1, replay=3)
+    supervisor._rebalance_rest_budget(at=now + timedelta(seconds=31))
+    budget.set_owner_limits.assert_called_with(repair=1, canonical=15, parity=1, replay=3)
 
     supervisor.candle_pipeline.get_repair_requirements.return_value = {}
     supervisor._rebalance_rest_budget()

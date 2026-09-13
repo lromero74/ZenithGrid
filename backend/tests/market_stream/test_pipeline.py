@@ -3776,3 +3776,61 @@ async def test_authoritative_rollup_proof_does_not_bypass_parity_quarantine(bloc
     assert not snapshot.ready
     if blocked_timeframe == 'ONE_MINUTE':
         assert not [c for c in published if c.timeframe == 'THREE_MINUTE']
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('timeframe,interval', [('THREE_MINUTE', 180), ('ONE_HOUR', 3600), ('ONE_DAY', 86400)])
+async def test_complete_history_repairs_only_mature_source_confirmed_missing_tail(timeframe, interval):
+    pipeline = StreamCandlePipeline(redis=AsyncMock(), checkpoint_store=AsyncMock())
+    pipeline._queue_checkpoints = MagicMock()
+    key = ('BTC-USD', timeframe)
+    pipeline.configure_requirements({key: 3})
+    end = 20 * interval
+    references = tuple(ClosedCandle(**{
+        **_checkpoint().__dict__, 'timeframe': timeframe, 'start': end - index * interval,
+    }) for index in (5, 4, 3))
+    pipeline.store.replace_history(references, recorded_at=datetime.fromtimestamp(end, timezone.utc))
+    before = datetime.fromtimestamp(end + 119, timezone.utc)
+    now = datetime.fromtimestamp(end + 121, timezone.utc)
+    pipeline._product_close_watermarks['BTC-USD'] = datetime.fromtimestamp(end, timezone.utc)
+    # The older missed close remains repairable during the newest close's grace.
+    assert pipeline.get_repair_gap_windows({key: 3}, now=before)[key] == (end - 2 * interval, end - interval)
+    assert key in pipeline.get_repair_requirements(now=now)
+    assert pipeline.get_repair_gap_windows({key: 3}, now=now)[key] == (end - 2 * interval, end)
+    assert key not in pipeline.get_repair_requirements()
+    pipeline._product_close_watermarks['BTC-USD'] = None
+    assert key not in pipeline.get_repair_requirements(now=now)
+    pipeline._product_close_watermarks['BTC-USD'] = datetime.fromtimestamp(end - interval, timezone.utc)
+    assert pipeline.get_repair_gap_windows({key: 3}, now=now)[key] == (end - 2 * interval, end - interval)
+    pipeline._product_close_watermarks['BTC-USD'] = datetime.fromtimestamp(end, timezone.utc)
+
+    async def fetch(_product, start, request_end, source_timeframe):
+        from app.utils.candle_utils import TIMEFRAME_MAP
+        assert request_end <= end
+        return [dict(start=stamp, open='1', high='1', low='1', close='1', volume='1')
+                for stamp in range(start, request_end, TIMEFRAME_MAP[source_timeframe])]
+
+    result = await BoundedCandleBackfill(fetch_candles=fetch).backfill_requirements(
+        {key: 3}, end=end + 120, gap_windows=pipeline.get_repair_gap_windows({key: 3}, now=now),
+    )
+    assert not result.errors and result.request_count == 1
+    await pipeline.apply_backfill(
+        result.completed, recorded_at=now, repair_fences=pipeline.get_repair_fences({key: 3}),
+        repair_windows=result.coverage_windows, authoritative_empty_starts=result.authoritative_empty_starts,
+    )
+    assert key not in pipeline.get_repair_requirements(now=now)
+    assert pipeline.store.get_history(*key)[-1].start == end - interval
+    assert (await pipeline.snapshot_as_of(key[0], {timeframe: 3}, as_of_end=end)).ready
+    pipeline.store.mark_gap(*key, bucket_start=end - 3 * interval)
+    assert pipeline.get_repair_gap_windows({key: 3}, now=now)[key] == (end - 3 * interval, end - 2 * interval)
+
+
+@pytest.mark.parametrize('offset,expected', [(119, False), (121, True)])
+def test_latest_missing_hour_waits_for_publication_grace(offset, expected):
+    pipeline = StreamCandlePipeline(redis=AsyncMock(), checkpoint_store=AsyncMock())
+    key = ('BTC-USD', 'ONE_HOUR')
+    pipeline.configure_requirements({key: 1})
+    pipeline.store.append(ClosedCandle(**{**_checkpoint().__dict__, 'timeframe': key[1], 'start': 4 * 3600}))
+    pipeline._product_close_watermarks['BTC-USD'] = datetime.fromtimestamp(6 * 3600, timezone.utc)
+    now = datetime.fromtimestamp(6 * 3600 + offset, timezone.utc)
+    assert (key in pipeline.get_repair_requirements(now=now)) is expected
