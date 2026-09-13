@@ -2237,6 +2237,7 @@
         "_expire_quarantined_buckets",
         "_load_checkpoint",
         "_load_history",
+        "_mature_missing_candle_window",
         "_record_restart_gap_bucket",
         "_remember_authoritative_history",
         "_repair_gap_buckets",

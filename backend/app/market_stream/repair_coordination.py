@@ -160,7 +160,6 @@ def rebalance_rest_budget(
     if rest_budget is None:
         return
     checked_at = at or datetime.now(timezone.utc)
-    warming = bool(candle_pipeline.get_warming_requirements())
     gaps = set(candle_pipeline.get_gap_requirements())
     restart_gaps = set(candle_pipeline.get_gap_requirements(restart_only=True))
     live_gaps = gaps - restart_gaps
@@ -172,7 +171,7 @@ def rebalance_rest_budget(
         for key in pending
     )
     background_repair_pending = any(
-        warming and key not in gaps and repair_not_before.get(key, 0) <= checked_at.timestamp()
+        key not in gaps and repair_not_before.get(key, 0) <= checked_at.timestamp()
         for key in pending
     )
     budget_snapshot = rest_budget.snapshot()
@@ -309,7 +308,7 @@ class StreamCandleRepairMixin:
                 if pending and batch_request_limit != 0:
                     repair_end = int(checked_at.timestamp() // 60) * 60
                     repair_fences = self.candle_pipeline.get_repair_fences(pending)
-                    gap_windows = self.candle_pipeline.get_repair_gap_windows(pending)
+                    gap_windows = self.candle_pipeline.get_repair_gap_windows(pending, now=checked_at)
                     prior_candles = self.candle_pipeline.get_restart_repair_prior_candles(
                         restart_gap_keys,
                     )
