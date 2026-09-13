@@ -92,7 +92,7 @@ class Settings(BaseSettings):
     stream_stale_after_seconds: int = Field(default=10, ge=2, le=300)
     stream_reconnect_max_seconds: int = Field(default=60, ge=5, le=600)
     stream_parity_sample_size: int = Field(default=20, ge=0, le=200)
-    stream_canonical_close_requests_per_minute: int = Field(default=48, ge=4, le=240)
+    stream_canonical_close_requests_per_minute: int = Field(default=48, ge=4, le=360)
     # Stopped-bot public subscription validation only; executable ownership uses exact routes.
     stream_canary_bot_ids: str = ""
     stream_canary_routes: str = ""
