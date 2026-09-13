@@ -9,6 +9,8 @@ from app.market_stream.models import ClosedCandle
 
 
 logger = logging.getLogger(__name__)
+LIVE_CHECKPOINT_WRITE_BATCH_SIZE = 500
+MIN_CHECKPOINT_WRITE_SECONDS = 0.001
 
 
 class StreamCheckpointWriterMixin:
@@ -100,6 +102,17 @@ class StreamCheckpointWriterMixin:
         batch = tuple(candles)
         if not batch:
             return ()
+        failed: list[ClosedCandle] = []
+        for offset in range(0, len(batch), LIVE_CHECKPOINT_WRITE_BATCH_SIZE):
+            chunk = batch[offset:offset + LIVE_CHECKPOINT_WRITE_BATCH_SIZE]
+            chunk_failed = await self._save_checkpoint_chunk(chunk)
+            failed.extend(chunk_failed)
+            if chunk_failed:
+                failed.extend(batch[offset + len(chunk):])
+                break
+        return tuple(failed)
+
+    async def _save_checkpoint_chunk(self, batch: tuple[ClosedCandle, ...]) -> tuple[ClosedCandle, ...]:
         loop = asyncio.get_running_loop()
         deadline = loop.time() + self.checkpoint_timeout_seconds
         try:
@@ -111,7 +124,7 @@ class StreamCheckpointWriterMixin:
             return batch
         try:
             remaining = deadline - loop.time()
-            if remaining <= 0:
+            if remaining <= MIN_CHECKPOINT_WRITE_SECONDS:
                 return batch
             try:
                 # The single writer snapshots trusted, fenced store contents at delivery time.
