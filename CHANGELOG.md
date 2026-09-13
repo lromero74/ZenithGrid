@@ -1,5 +1,11 @@
 # Changelog
 
+## [v3.42.15] - 2026-09-13
+
+### Fixed
+
+- Restore canonical close priors from checkpointed one-minute history after stream restarts so sparse markets can continue verified quiet-candle synthesis instead of staying warm after every deploy.
+
 ## [v3.42.14] - 2026-09-13
 
 ### Fixed

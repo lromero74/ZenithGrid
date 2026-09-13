@@ -104,6 +104,21 @@ class CanonicalCloseFinalizer:
             "requests": self._request_count,
         }
 
+    def seed_canonical_priors(self, candles: Iterable[ClosedCandle]) -> int:
+        """Restore verified prior closes so quiet windows can resume after restart."""
+        restored = 0
+        for candle in candles:
+            if not isinstance(candle, ClosedCandle):
+                raise ValueError("canonical prior seed requires closed candles")
+            if candle.timeframe != "ONE_MINUTE":
+                continue
+            key = (candle.product_id, candle.timeframe)
+            previous = self._canonical_priors.get(key)
+            if previous is None or candle.start >= previous.start:
+                self._canonical_priors[key] = candle
+                restored += 1
+        return restored
+
     def queue_canonical_closes(
         self,
         candles: tuple[ClosedCandle, ...],

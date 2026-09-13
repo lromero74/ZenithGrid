@@ -498,6 +498,10 @@ class CoinbaseStreamSupervisor(
         self._startup_first_live_products = set(products)
         started_at = datetime.now(timezone.utc)
         await self.candle_pipeline.restore(products, started_at=started_at)
+        if self.canonical_close_finalizer is not None:
+            self.canonical_close_finalizer.seed_canonical_priors(
+                self.candle_pipeline.latest_one_minute_closes(products)
+            )
         self._initial_evidence_restart_backlog_sealed = not fresh_evidence_generation
         if self.backfill is not None and self._requirements:
             if self.rest_budget is not None:
