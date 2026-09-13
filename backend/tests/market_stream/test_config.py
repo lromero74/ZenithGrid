@@ -140,3 +140,14 @@ def test_stream_config_rejects_unsafe_connection_limit_from_settings():
 def test_stream_config_rejects_unsafe_market_trade_source_count(source_count):
     with pytest.raises(ValidationError, match="market_trade_sources"):
         StreamMarketDataConfig(market_trade_sources=source_count)
+
+
+def test_canonical_close_capacity_accepts_deployed_runtime_override():
+    config = StreamMarketDataConfig(canonical_close_requests_per_minute=300)
+
+    assert config.canonical_close_requests_per_minute == 300
+
+
+def test_canonical_close_capacity_rejects_values_above_runtime_ceiling():
+    with pytest.raises(ValidationError, match="canonical_close_requests_per_minute"):
+        StreamMarketDataConfig(canonical_close_requests_per_minute=361)
