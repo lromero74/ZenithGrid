@@ -1,5 +1,11 @@
 # Changelog
 
+## [v3.42.13] - 2026-09-13
+
+### Fixed
+
+- Give canonical close finalization more capacity during active restart recovery so current candle closes catch up while history repair continues for large streaming bot cohorts.
+
 ## [v3.42.12] - 2026-09-13
 
 ### Fixed

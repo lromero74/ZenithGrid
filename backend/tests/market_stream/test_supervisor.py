@@ -418,7 +418,32 @@ def test_rest_budget_preserves_canonical_floor_during_active_restart_recovery():
 
     supervisor._rebalance_rest_budget()
 
-    budget.set_owner_limits.assert_called_once_with(repair=13, canonical=4, parity=0, replay=3)
+    budget.set_owner_limits.assert_called_once_with(repair=9, canonical=8, parity=0, replay=3)
+
+
+def test_rest_budget_preserves_production_canonical_capacity_during_active_restart_recovery():
+    budget = MagicMock(spec=StreamRestRequestBudget)
+    budget.max_requests_per_minute = 300
+    budget.snapshot.return_value = {"effective_max_requests_per_minute": 300}
+    restart_gap = ("BTC-USD", "ONE_MINUTE")
+    acceptance = MagicMock()
+    acceptance.restart_recovery_pending = True
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True),
+        redis=AsyncMock(),
+        candle_pipeline=MagicMock(),
+        acceptance_tracker=acceptance,
+        rest_budget=budget,
+    )
+    supervisor.candle_pipeline.get_warming_requirements.return_value = {}
+    supervisor.candle_pipeline.get_repair_requirements.return_value = {restart_gap: 200}
+    supervisor.candle_pipeline.get_gap_requirements.side_effect = lambda *, restart_only=False: (
+        {restart_gap: 200} if restart_only else {restart_gap: 200}
+    )
+
+    supervisor._rebalance_rest_budget()
+
+    budget.set_owner_limits.assert_called_once_with(repair=177, canonical=120, parity=0, replay=3)
 
 
 def test_rest_budget_does_not_prioritize_warming_history_as_restart_recovery():

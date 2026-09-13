@@ -194,7 +194,7 @@ def rebalance_rest_budget(
         canonical = min(
             max(
                 STREAM_RESTART_RECOVERY_CANONICAL_REQUESTS_PER_MINUTE,
-                available // 4,
+                available // 2,
             ),
             STREAM_RESTART_RECOVERY_CANONICAL_FLOOR_REQUESTS_PER_MINUTE,
             max(0, available - 1),
