@@ -6793,3 +6793,51 @@ async def test_verified_quiet_canonical_close_is_not_requeued_or_counted_as_raw(
     supervisor.acceptance_tracker.record_candles.assert_not_called()
     supervisor.acceptance_tracker.record_canonical_closes.assert_called_once()
     supervisor.shadow_close_capture_writer.queue_closes.assert_called_once_with((reference,))
+
+
+@pytest.mark.asyncio
+async def test_real_quiet_rest_proof_releases_parity_and_dispatches_complete_three_minute_bucket():
+    from app.market_stream.parity import CandleParityService, ParityStatus
+    from app.market_stream.pipeline import StreamCandlePipeline
+
+    # All later minute windows are authoritatively empty; no raw stream candle
+    # or fabricated raw/reference comparison is available to bootstrap parity.
+    async def fetch(_product, start, end, _timeframe):
+        if start <= 120 < end:
+            return [{'start': '120', 'open': '1', 'high': '1', 'low': '1', 'close': '1', 'volume': '1'}]
+        return []
+
+    backfill = BoundedCandleBackfill(fetch_candles=fetch, max_requests_per_run=3, request_owner='canonical')
+    parity = CandleParityService(reference_backfill=backfill)
+    parity.retain_series({('BTC-USD', 'ONE_MINUTE'): 2})
+    pipeline = StreamCandlePipeline(redis=AsyncMock(), checkpoint_store=AsyncMock())
+    pipeline._queue_checkpoints = MagicMock()
+    requirements = pipeline.configure_requirements({('BTC-USD', 'THREE_MINUTE'): 1})
+    pipeline.store.set_parity_quarantine('BTC-USD', 'ONE_MINUTE', True)
+    await pipeline.set_close_source_active((0, 0), active=True)
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True), redis=AsyncMock(), candle_pipeline=pipeline,
+        parity_service=parity, requirement_loader=AsyncMock(), backfill=backfill, canonical_backfill=backfill,
+    )
+    supervisor._requirements = requirements
+    supervisor.shadow_close_capture_writer = MagicMock()
+    supervisor.acceptance_tracker = MagicMock()
+    for stamp in (360, 420, 480):
+        now = datetime.fromtimestamp(stamp, timezone.utc)
+        await pipeline.process_trades(
+            (), received_at=now, source_published_at=now, source_key=(0, 0),
+            product_ids=('BTC-USD',), sweep_rollups=False,
+        )
+        await supervisor.finalize_canonical_closes(now=now)
+        if stamp < 480:
+            assert pipeline.store.get_history('BTC-USD', 'THREE_MINUTE') == ()
+    assert not parity.is_quarantined('BTC-USD', 'ONE_MINUTE')
+    assert sum(parity._raw_observation_totals.values()) == 0
+    assert parity._totals[ParityStatus.MATCH] == 4
+    assert not parity._last_raw_candle_pairs
+    supervisor.acceptance_tracker.record_candles.assert_not_called()
+    rollups = [c for call in supervisor.shadow_close_capture_writer.queue_closes.call_args_list
+               for c in call.args[0] if c.timeframe == 'THREE_MINUTE']
+    assert [c.start for c in rollups] == [180]
+    assert rollups[0]._synthetic and rollups[0].volume == 0
+    assert (await pipeline.snapshot_as_of('BTC-USD', {'THREE_MINUTE': 1}, as_of_end=360)).ready

@@ -19,7 +19,7 @@ from decimal import Decimal
 from decimal import InvalidOperation
 from typing import Any
 
-from app.market_stream.models import ClosedCandle, is_valid_product_id
+from app.market_stream.models import ClosedCandle, contiguous_candle_suffix, is_valid_product_id
 from app.utils.candle_utils import TIMEFRAME_MAP
 
 
@@ -284,9 +284,4 @@ class CandleCheckpointStore:
         for candle in decoded:
             by_start[candle.start] = candle
         ordered = [by_start[start] for start in sorted(by_start)]
-        interval = TIMEFRAME_MAP[timeframe]
-        suffix_start = 0
-        for index in range(1, len(ordered)):
-            if ordered[index].start - ordered[index - 1].start != interval:
-                suffix_start = index
-        return tuple(ordered[suffix_start:][-capacity:])
+        return contiguous_candle_suffix(ordered[-capacity:])

@@ -1711,3 +1711,40 @@ async def test_sparse_three_minute_reconnect_catches_up_while_new_gap_arrives_an
     assert store.get_gap_bucket_window(*key) is None
     assert store.get_health(*key, include_parity_quarantine=False) is ProductStreamState.HEALTHY
     assert store.get_health(*key) is ProductStreamState.GAP
+
+
+@pytest.mark.asyncio
+async def test_repair_cursor_keeps_waiting_series_when_backoff_changes_eligible_cohort():
+    async def fetch(_product, start, end, _timeframe):
+        return [_rest_candle(stamp) for stamp in range(start, end, 60)]
+
+    service = BoundedCandleBackfill(fetch_candles=fetch, max_requests_per_run=20, max_requests_per_batch=1)
+    waiting = ("ETH-BTC", "THREE_MINUTE")
+    first = await service.backfill_requirements(
+        {("AAA-BTC", "ONE_MINUTE"): 299, waiting: 99}, end=120_000,
+    )
+    assert waiting in first.deferred
+    second = await service.backfill_requirements(
+        {waiting: 99, ("ZZZ-BTC", "ONE_MINUTE"): 299}, end=120_060,
+    )
+    assert waiting in second.completed
+    assert first.request_count == second.request_count == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("tier", ["priority", "secondary", "regular"])
+async def test_repair_cursor_uses_successor_when_waiting_key_leaves_cohort(tier):
+    async def fetch(_product, start, end, _timeframe):
+        return [_rest_candle(stamp) for stamp in range(start, end, 60)]
+
+    service = BoundedCandleBackfill(fetch_candles=fetch, max_requests_per_run=20, max_requests_per_batch=1)
+    first_requirements = {(f"{name}-BTC", "ONE_MINUTE"): 1 for name in ("AAA", "BBB", "CCC")}
+    second_requirements = {(f"{name}-BTC", "ONE_MINUTE"): 1 for name in ("000", "AAA", "CCC")}
+    for requirements in (first_requirements, second_requirements):
+        result = await service.backfill_requirements(
+            requirements, end=120_000,
+            priority_keys=set(requirements) if tier == "priority" else set(),
+            secondary_priority_keys=set(requirements) if tier == "secondary" else set(),
+        )
+    assert tuple(result.completed) == (("CCC-BTC", "ONE_MINUTE"),)
+    assert result.request_count == 1
