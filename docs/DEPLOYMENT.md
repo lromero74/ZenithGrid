@@ -58,3 +58,25 @@ that the new process has evaluated pairs.
 - Manager logs: `ssh fedora.local 'journalctl --user -u zenithgrid-local.service -f'`
 - Stream acceptance/resource checks run in the Distrobox from
   `/home/louis/ZenithGrid/backend`, with `.env.banmonitor` loaded.
+
+## Watchdog startup grace
+
+`deployment/zenithgrid-watchdog.sh` probes both web and trader health. The Fedora
+watchdog timer may run every 30 seconds, but the script allows an active manager
+180 seconds from startup before attempting recovery. This covers normal startup,
+the previous trading-leader lease expiry, and the manager's 10-second trader retry.
+An activating or intentionally stopped manager is left alone.
+
+After an unhealthy manager has exhausted startup grace, each watchdog invocation
+restarts `zenithgrid-local.service` once and polls both health endpoints every five
+seconds for up to another 180 seconds. Failed recovery exits with an error for log
+inspection; it does not recycle containers, alter leases, or restart other apps.
+`ZENITHGRID_WATCHDOG_STARTUP_GRACE_SECONDS` may override the default with an integer
+from 1 to 3600, but production should retain enough time for startup and lease expiry.
+
+Before the first deployment of this tracked script, preserve any pre-existing
+untracked host watchdog script outside the checkout so Git can fast-forward.
+Keep the existing watchdog unit/timer configuration; pause its timer and any running
+watchdog while replacing the script, then restore the timer after both application
+health endpoints pass. Updating this shell script alone does not require restarting
+the application manager.
