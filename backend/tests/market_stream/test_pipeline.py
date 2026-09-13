@@ -27,7 +27,7 @@ async def test_canonical_correction_rebuilds_already_published_rollup_without_re
     first = _checkpoint()
     raw = tuple(ClosedCandle(**{**first.__dict__, "start": first.start + i * 60}) for i in range(count))
     observed = BASE_TIME + timedelta(minutes=count, seconds=5)
-    pipeline.store.replace_history(raw, recorded_at=observed)
+    await pipeline.apply_backfill({("BTC-USD", "ONE_MINUTE"): raw}, recorded_at=observed, repair_fences={})
     await pipeline.process_trades((), received_at=observed, product_ids=("BTC-USD",))
     await pipeline.flush_checkpoints()
     pipeline.checkpoints.save_checkpoints.reset_mock()
@@ -347,10 +347,9 @@ async def test_canonical_backfill_replaces_raw_rollup_before_publication():
         volume=Decimal("2"),
         trade_count=2,
     )
-    pipeline.store.replace_history(
-        (first, second),
-        recorded_at=BASE_TIME + timedelta(seconds=120),
-        repaired_starts=set(),
+    await pipeline.apply_backfill(
+        {("BTC-USD", "ONE_MINUTE"): (first, second)},
+        recorded_at=BASE_TIME + timedelta(seconds=120), repair_fences={},
     )
     pipeline.store.replace_history(
         (raw_rollup,),
@@ -3166,8 +3165,9 @@ async def test_sparse_rest_history_is_not_misclassified_as_a_transport_gap():
         repair_fences={},
     )
 
-    assert pipeline.store.get_health("THIN-USD", "ONE_MINUTE") is ProductStreamState.HEALTHY
-    assert pipeline.get_repair_requirements(now=BASE_TIME + timedelta(hours=1)) == {}
+    assert pipeline.store.get_health("THIN-USD", "ONE_MINUTE") is ProductStreamState.WARMING
+    assert pipeline.get_gap_requirements() == {}
+    assert pipeline.get_repair_requirements(now=BASE_TIME + timedelta(hours=1)) == requirement
 
 
 @pytest.mark.asyncio
@@ -3639,3 +3639,140 @@ async def test_trade_free_heartbeat_exposes_quiet_close_watermarks_only_for_requ
     assert pipeline.get_close_watermarks() == {'BTC-USD': published_at}
     await pipeline.replace_requirements({})
     assert pipeline.get_close_watermarks() == {}
+
+
+@pytest.mark.asyncio
+async def test_fragmented_history_at_required_count_waits_and_requests_authoritative_repair():
+    pipeline = StreamCandlePipeline(redis=AsyncMock(), checkpoint_store=AsyncMock())
+    key = ('BTC-USD', 'THREE_MINUTE')
+    pipeline.configure_requirements({key: 3})
+    for start in (180, 540, 720):
+        pipeline.store.append(ClosedCandle(**{**_checkpoint().__dict__, 'timeframe': key[1], 'start': start}))
+    snapshot = await pipeline.snapshot_as_of('BTC-USD', {'THREE_MINUTE': 3}, as_of_end=900)
+    assert not snapshot.ready
+    assert [c.start for c in snapshot.series[0].candles] == [540, 720]
+    assert 'THREE_MINUTE:insufficient_history' in snapshot.blocked_reasons
+    assert key in pipeline.get_repair_requirements()
+    assert key in pipeline.get_warming_requirements()
+    _, warming, _ = await pipeline.get_acceptance_state_for({key: 3})
+    assert key in warming
+    repaired = tuple(ClosedCandle(**{
+        **_checkpoint().__dict__, 'timeframe': key[1], 'start': start,
+        '_synthetic': start == 360,
+    }) for start in (180, 360, 540, 720))
+    pipeline._queue_checkpoints = MagicMock()
+    await pipeline.apply_backfill(
+        {key: repaired}, recorded_at=datetime.fromtimestamp(900, timezone.utc), repair_fences={key: 720},
+    )
+    snapshot = await pipeline.snapshot_as_of('BTC-USD', {'THREE_MINUTE': 3}, as_of_end=900)
+    assert snapshot.ready
+    assert key not in pipeline.get_repair_requirements()
+
+
+@pytest.mark.asyncio
+async def test_snapshot_contiguity_uses_requested_lookback_and_asof_boundary():
+    pipeline = StreamCandlePipeline(redis=AsyncMock(), checkpoint_store=AsyncMock())
+    key = ('BTC-USD', 'THREE_MINUTE')
+    pipeline.configure_requirements({key: 4})
+    for start in (180, 540, 720, 1260):
+        pipeline.store.append(ClosedCandle(**{**_checkpoint().__dict__, 'timeframe': key[1], 'start': start}))
+    snapshot = await pipeline.snapshot_as_of('BTC-USD', {'THREE_MINUTE': 2}, as_of_end=900)
+    assert snapshot.ready
+    assert [c.start for c in snapshot.series[0].candles] == [540, 720]
+    pipeline.store.set_parity_quarantine(*key, True)
+    snapshot = await pipeline.snapshot_as_of('BTC-USD', {'THREE_MINUTE': 2}, as_of_end=900)
+    assert not snapshot.ready
+    assert 'THREE_MINUTE:gap' in snapshot.blocked_reasons
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("raw_minute_present", [False, True])
+async def test_canonical_rollup_waits_for_every_source_minute_instead_of_padding_trailing_absence(raw_minute_present):
+    pipeline = StreamCandlePipeline(redis=AsyncMock(), checkpoint_store=AsyncMock())
+    pipeline._queue_checkpoints = MagicMock()
+    pipeline.configure_requirements({('BTC-USD', 'THREE_MINUTE'): 1})
+    references = tuple(ClosedCandle(**{**_checkpoint().__dict__, 'start': start}) for start in (180, 240))
+    if raw_minute_present:
+        pipeline.store.append(ClosedCandle(**{**_checkpoint().__dict__, "start": 300}))
+    published = await pipeline.apply_canonical_backfill(
+        {('BTC-USD', 'ONE_MINUTE'): references}, recorded_at=datetime.fromtimestamp(480, timezone.utc),
+    )
+    assert not [c for c in published if c.timeframe == 'THREE_MINUTE']
+    final_minute = ClosedCandle(**{**_checkpoint().__dict__, 'start': 300, '_synthetic': True})
+    published = await pipeline.apply_canonical_backfill(
+        {('BTC-USD', 'ONE_MINUTE'): (final_minute,)}, recorded_at=datetime.fromtimestamp(480, timezone.utc),
+    )
+    assert [c.start for c in published if c.timeframe == 'THREE_MINUTE'] == [180]
+
+
+@pytest.mark.asyncio
+async def test_canonical_proof_rejects_same_start_raw_mutation_until_rest_reconfirms():
+    pipeline = StreamCandlePipeline(redis=AsyncMock(), checkpoint_store=AsyncMock())
+    pipeline._queue_checkpoints = MagicMock()
+    pipeline.configure_requirements({('BTC-USD', 'THREE_MINUTE'): 1})
+    key = ('BTC-USD', 'ONE_MINUTE')
+    refs = tuple(ClosedCandle(**{**_checkpoint().__dict__, 'start': start}) for start in (180, 240, 300))
+    now = datetime.fromtimestamp(480, timezone.utc)
+    await pipeline.apply_backfill({key: refs[:2]}, recorded_at=now, repair_fences={key: None})
+    mutation = ClosedCandle(**{**refs[1].__dict__, 'close': Decimal(101)})
+    pipeline.store.replace_history((refs[0], mutation), recorded_at=now)
+    published = await pipeline.apply_canonical_backfill({key: refs[2:]}, recorded_at=now)
+    assert not [c for c in published if c.timeframe == 'THREE_MINUTE']
+    assert 240 not in pipeline._authoritative_candles[key]
+    published = await pipeline.apply_canonical_backfill({key: refs}, recorded_at=now)
+    assert [c.start for c in published if c.timeframe == 'THREE_MINUTE'] == [180]
+
+
+@pytest.mark.asyncio
+async def test_verified_empty_rollup_replaces_unverified_raw_target():
+    pipeline = StreamCandlePipeline(redis=AsyncMock(), checkpoint_store=AsyncMock())
+    pipeline._queue_checkpoints = MagicMock()
+    pipeline.configure_requirements({('BTC-USD', 'THREE_MINUTE'): 1})
+    pipeline.store.append(ClosedCandle(**{**_checkpoint().__dict__, 'timeframe': 'THREE_MINUTE', 'start': 180}))
+    references = tuple(ClosedCandle(
+        product_id='BTC-USD', timeframe='ONE_MINUTE', start=start,
+        open=Decimal(1), high=Decimal(1), low=Decimal(1), close=Decimal(1),
+        volume=Decimal(0), trade_count=0, _synthetic=True,
+    ) for start in (180, 240, 300))
+    published = await pipeline.apply_canonical_backfill(
+        {('BTC-USD', 'ONE_MINUTE'): references}, recorded_at=datetime.fromtimestamp(480, timezone.utc),
+    )
+    target = next(c for c in published if c.timeframe == 'THREE_MINUTE')
+    assert target._synthetic and target.close == 1 and target.volume == 0
+    assert pipeline._authoritative_candles[('BTC-USD', 'THREE_MINUTE')][180] == target
+
+
+@pytest.mark.asyncio
+async def test_authoritative_history_proof_is_bounded_and_does_not_survive_product_readdition():
+    pipeline = StreamCandlePipeline(redis=AsyncMock(), checkpoint_store=AsyncMock())
+    pipeline._queue_checkpoints = MagicMock()
+    key = ('BTC-USD', 'ONE_MINUTE')
+    pipeline.configure_requirements({key: 1})
+    references = tuple(ClosedCandle(**{**_checkpoint().__dict__, 'start': index * 60}) for index in range(100))
+    await pipeline.apply_backfill(
+        {key: references}, recorded_at=BASE_TIME, repair_fences={key: None},
+    )
+    assert len(pipeline._authoritative_candles[key]) == len(pipeline.store.get_history(*key))
+    assert len(pipeline._authoritative_candles[key]) <= pipeline.store.capacity(*key)
+    pipeline.configure_requirements({})
+    pipeline.configure_requirements({key: 1})
+    pipeline.store.append(references[-1])
+    assert pipeline._authoritative_candles == {}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('blocked_timeframe', ['ONE_MINUTE', 'THREE_MINUTE'])
+async def test_authoritative_rollup_proof_does_not_bypass_parity_quarantine(blocked_timeframe):
+    pipeline = StreamCandlePipeline(redis=AsyncMock(), checkpoint_store=AsyncMock())
+    pipeline._queue_checkpoints = MagicMock()
+    pipeline.configure_requirements({('BTC-USD', 'THREE_MINUTE'): 1})
+    pipeline.store.set_parity_quarantine('BTC-USD', blocked_timeframe, True)
+    refs = tuple(ClosedCandle(**{**_checkpoint().__dict__, 'start': start}) for start in (180, 240, 300))
+    published = await pipeline.apply_canonical_backfill(
+        {('BTC-USD', 'ONE_MINUTE'): refs}, recorded_at=datetime.fromtimestamp(480, timezone.utc),
+    )
+    assert pipeline.store.get_health('BTC-USD', blocked_timeframe) is ProductStreamState.GAP
+    snapshot = await pipeline.snapshot_as_of('BTC-USD', {'THREE_MINUTE': 1}, as_of_end=360)
+    assert not snapshot.ready
+    if blocked_timeframe == 'ONE_MINUTE':
+        assert not [c for c in published if c.timeframe == 'THREE_MINUTE']

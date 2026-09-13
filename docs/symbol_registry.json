@@ -2170,6 +2170,7 @@
       ]
     },
     "functions": [
+      "contiguous_candle_suffix",
       "is_valid_product_id"
     ]
   },
@@ -2213,6 +2214,7 @@
         "pending_count",
         "publish",
         "record_canonical_pairs",
+        "record_canonical_references",
         "reset_evidence",
         "restore_snapshot",
         "retain_series",
@@ -2236,6 +2238,7 @@
         "_load_checkpoint",
         "_load_history",
         "_record_restart_gap_bucket",
+        "_remember_authoritative_history",
         "_repair_gap_buckets",
         "_rollup_ready_candles",
         "_seed_alias_history_from_transports",

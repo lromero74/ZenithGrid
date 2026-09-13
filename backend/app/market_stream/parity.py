@@ -255,6 +255,47 @@ class CandleParityService:
             self._last_comparison_at = compared_at
         return tuple(results)
 
+    def record_canonical_references(
+        self,
+        references: Iterable[ClosedCandle],
+        *,
+        compared_at: datetime,
+    ) -> tuple[ParityResult, ...]:
+        """Accept finalized REST proof without inventing a raw-feed observation.
+
+        Only the canonical finalizer may supply these references: it already
+        verifies authoritative REST data and the publication settling window.
+        Recovery still requires distinct closes in the current evidence epoch.
+        """
+        if compared_at.tzinfo is None or compared_at.utcoffset() is None:
+            raise ValueError("canonical parity comparison time must be timezone-aware")
+        results = []
+        for reference in references:
+            key = (reference.product_id, reference.timeframe)
+            last_result = self._last_result.get(key)
+            if (
+                reference.start + TIMEFRAME_MAP[reference.timeframe] > compared_at.timestamp()
+                or self._candle_key(reference) in self._completed_keys
+                or (last_result is not None and reference.start <= last_result.start)
+                or (
+                    last_result is None
+                    and self._consecutive_matches.get(key, 0) > 0
+                    and self._last_comparison_at is not None
+                    and reference.start + TIMEFRAME_MAP[reference.timeframe]
+                    <= self._last_comparison_at.timestamp()
+                )
+            ):
+                continue
+            result = ParityResult(*key, reference.start, ParityStatus.MATCH)
+            if not self._record_result(result):
+                continue
+            self._mark_completed(reference)
+            self._last_candle_pairs.pop(key, None)
+            results.append(result)
+        if results:
+            self._last_comparison_at = compared_at
+        return tuple(results)
+
     def enqueue_candles(self, candles: Iterable[ClosedCandle]) -> int:
         added = 0
         for candle in candles:
@@ -630,6 +671,18 @@ class CandleParityService:
                 self._consecutive_matches[key] = max(0, int(state.get("consecutive_matches", 0)))
             except (KeyError, TypeError, ValueError):
                 continue
+            last_start = state.get("last_start")
+            if (
+                evidence_matches
+                and isinstance(last_start, int)
+                and not isinstance(last_start, bool)
+                and last_start >= 0
+                and last_start % TIMEFRAME_MAP[timeframe] == 0
+                and last_start + TIMEFRAME_MAP[timeframe] <= checked_at.timestamp()
+            ):
+                self._last_result[key] = ParityResult(
+                    product_id, timeframe, last_start, self._last_status[key],
+                )
             if state.get("quarantined") is True:
                 self._quarantined.add(key)
                 self._quarantine_transitions.append((product_id, timeframe, True))

@@ -3,7 +3,7 @@
 from collections import defaultdict
 from datetime import datetime, timezone
 
-from app.market_stream.models import ClosedCandle, ProductStreamState
+from app.market_stream.models import ClosedCandle, ProductStreamState, contiguous_candle_suffix
 from app.utils.candle_utils import TIMEFRAME_MAP
 
 
@@ -318,13 +318,14 @@ class CandleStore:
         timeframe: str,
         *,
         limit: int | None = None,
+        contiguous: bool = False,
     ) -> tuple[ClosedCandle, ...]:
         history = self._history.get((product_id, timeframe), [])
-        if limit is None:
-            return tuple(history)
-        if limit <= 0:
-            return ()
-        return tuple(history[-limit:])
+        if limit is not None:
+            if limit <= 0:
+                return ()
+            history = history[-limit:]
+        return contiguous_candle_suffix(history) if contiguous else tuple(history)
 
     def get_health(
         self,
@@ -344,7 +345,7 @@ class CandleStore:
         ):
             return ProductStreamState.GAP
         required = self._requirements.get(key, 1)
-        if len(self._history.get(key, [])) < required:
+        if len(self.get_history(product_id, timeframe, limit=required, contiguous=True)) < required:
             return ProductStreamState.WARMING
         if stale_after_seconds is not None:
             if stale_after_seconds <= 0:
