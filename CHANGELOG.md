@@ -1,6 +1,12 @@
 # Changelog
 
-## [v3.41.37] - 2026-09-08
+## [v3.41.39] - 2026-09-12
+
+### Fixed
+
+- Apply long/short condition tags during entry, safety-order, and take-profit evaluation, including armed take-profit checks. Bidirectional bots evaluate each side independently and honor configured short-side conditions and automatic mirroring.
+- Recover streaming evaluation routes after a lease expires or a temporary renewal failure, without bypassing live-order protection. Newly enabled bots can join evaluation after recovery, and unchanged bot subscriptions also retry missing routes.
+- Prevent a delayed lease-renewal response from removing a replacement route that has already recovered.
 
 ## [v3.41.38] - 2026-09-09
 

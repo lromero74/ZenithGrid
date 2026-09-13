@@ -139,3 +139,20 @@ def test_compatible_strategy_does_not_transfer_ownership_across_accounts_or_user
         strategy_type="indicator_based",
         strategy_config={"base_order_conditions": [{"type": "rsi"}]},
     ) is EvaluationEngine.REST
+
+
+@pytest.mark.parametrize('indicator', ['ai_buy', 'ai_sell', 'fear_greed'])
+@pytest.mark.parametrize('phase', ['short_base_order_conditions', 'short_take_profit_conditions'])
+@pytest.mark.parametrize('grouped', [False, True])
+@pytest.mark.parametrize('bidirectional,auto_mirror,expected', [
+    (True, False, False), (False, False, True), (True, True, True),
+])
+def test_manual_short_external_indicators_remain_rest_owned(
+    indicator, phase, grouped, bidirectional, auto_mirror, expected,
+):
+    conditions = [{'type': indicator}]
+    config = {
+        'enable_bidirectional': bidirectional, 'auto_mirror_conditions': auto_mirror,
+        phase: {'groups': [{'conditions': conditions}]} if grouped else conditions,
+    }
+    assert stream_supports_new_entries('indicator_based', config) is expected

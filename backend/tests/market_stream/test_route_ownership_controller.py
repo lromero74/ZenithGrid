@@ -133,6 +133,7 @@ async def test_transition_to_subscription_only_hands_back_every_active_execution
     active = _subscription()
     store.load.side_effect = lambda scope: _record(scope, fingerprint=subscription_fingerprint(active))
     await controller.activate_index(StreamSubscriptionIndex((active,)))
+    store.hand_back_to_rest.reset_mock()
     subscription_only = _subscription(evaluation_requirements=(), evaluation_enabled=False)
 
     assert await controller.replace_subscription_index(StreamSubscriptionIndex((subscription_only,))) == 0
@@ -148,6 +149,7 @@ async def test_strategy_becoming_unsupported_hands_back_every_active_execution_f
     active = _subscription()
     store.load.side_effect = lambda scope: _record(scope, fingerprint=subscription_fingerprint(active))
     await controller.activate_index(StreamSubscriptionIndex((active,)))
+    store.hand_back_to_rest.reset_mock()
     unsupported = _subscription(new_entry_supported=False)
 
     assert await controller.replace_subscription_index(StreamSubscriptionIndex((unsupported,))) == 0
@@ -479,3 +481,104 @@ async def test_real_redis_subscription_replacement_refuses_active_entry_attempt(
     assert controller.execution_telemetry()["target_routes"] == 1
     assert controller.execution_telemetry()["active_routes"] == 1
     assert controller.execution_telemetry()["handback_failures"] == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("blocker", [None, "live_lease", "entry_attempt"])
+async def test_real_redis_same_leader_recovers_lost_route_without_cross_account_changes(
+    real_market_stream_redis, blocker,
+):
+    store = RouteOwnershipStore(real_market_stream_redis)
+    lease = StreamOwnershipLease(real_market_stream_redis, ttl_seconds=30)
+    controller = StreamRouteOwnershipController(
+        store=store, lease=lease, leader_generation="leader-recovery",
+        allowed_routes=((10, 41, 7), (11, 42, 7), (12, 43, 8)),
+    )
+    index = StreamSubscriptionIndex((
+        _subscription(bot_id=41, account_id=10, category_user_id=7),
+        _subscription(bot_id=42, account_id=11, category_user_id=7),
+        _subscription(bot_id=43, account_id=12, category_user_id=8),
+    ))
+    await controller.activate_index(index)
+    lost_scope = controller.active_scopes[0]
+    old_fences = {scope: controller.fence_for(scope) for scope in controller.active_scopes}
+    old_records = {scope: await store.load(scope) for scope in controller.active_scopes}
+    original_renew = lease.renew
+    if blocker == "live_lease":
+        lease.renew = AsyncMock(side_effect=[
+            ConnectionError("temporary Redis outage"),
+            *([OwnershipLeaseRenewOutcome.RENEWED] * (len(old_fences) - 1)),
+        ])
+    else:
+        await real_market_stream_redis.delete(lease.lease_key(lost_scope))
+    await controller.renew_once()
+    lease.renew = original_renew
+    assert controller.fence_for(lost_scope) is None
+    if blocker == "entry_attempt":
+        await real_market_stream_redis.set(lost_scope.entry_attempt_key, "occupied")
+    try:
+        if blocker is not None:
+            with pytest.raises(RuntimeError, match="reconciliation is unavailable"):
+                await controller.replace_subscription_index(index)
+            assert controller.fence_for(lost_scope) is None
+            assert await store.load(lost_scope) == old_records[lost_scope]
+            # Simulate normal lease/attempt expiry in isolated test Redis.
+            await real_market_stream_redis.delete(lease.lease_key(lost_scope), lost_scope.entry_attempt_key)
+
+        assert await controller.replace_subscription_index(index) == 6
+        recovered = controller.fence_for(lost_scope)
+        assert recovered.epoch > old_fences[lost_scope].epoch
+        assert recovered.transition_token != old_fences[lost_scope].transition_token
+        assert await lease.renew(lost_scope, **recovered.lease_arguments) is OwnershipLeaseRenewOutcome.RENEWED
+        assert await lease.renew(lost_scope, **old_fences[lost_scope].lease_arguments) is not (
+            OwnershipLeaseRenewOutcome.RENEWED
+        )
+        for scope, fence in old_fences.items():
+            if scope != lost_scope:
+                assert controller.fence_for(scope) is fence
+                assert await store.load(scope) == old_records[scope]
+    finally:
+        await controller.stop()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("renewal_error", [False, True])
+async def test_renewal_failure_cannot_revoke_a_replacement_fence(real_market_stream_redis, renewal_error):
+    store = RouteOwnershipStore(real_market_stream_redis)
+    lease = StreamOwnershipLease(real_market_stream_redis, ttl_seconds=30)
+    controller = StreamRouteOwnershipController(
+        store=store, lease=lease, leader_generation="leader-replacement",
+        allowed_routes=((10, 41, 7),),
+    )
+    initial = _subscription(requirements=(("BTC-USD", "ONE_MINUTE", 20),))
+    updated = _subscription(requirements=(("BTC-USD", "ONE_MINUTE", 30),))
+    await controller.activate_index(StreamSubscriptionIndex((initial,)))
+    scope = controller.active_scopes[0]
+    original = controller.fence_for(scope)
+    pending_renewal = asyncio.get_running_loop().create_future()
+    controller.start = AsyncMock(return_value=True)
+    renewal_started = asyncio.Event()
+
+    async def delayed_renew(*_args, **_kwargs):
+        renewal_started.set()
+        return await pending_renewal
+
+    lease.renew = AsyncMock(side_effect=delayed_renew)
+    renewal = asyncio.create_task(controller.renew_once())
+    try:
+        await renewal_started.wait()
+        await controller.replace_subscription_index(StreamSubscriptionIndex((updated,)))
+        replacement = controller.fence_for(scope)
+        assert replacement is not original
+        if renewal_error:
+            pending_renewal.set_exception(ConnectionError("late renewal failure"))
+        else:
+            pending_renewal.set_result(OwnershipLeaseRenewOutcome.NOT_OWNER)
+        await renewal
+        assert controller.fence_for(scope) is replacement
+        assert (await store.load(scope)).subscription_fingerprint == subscription_fingerprint(updated)
+    finally:
+        if not renewal.done():
+            renewal.cancel()
+            await asyncio.gather(renewal, return_exceptions=True)
+        await controller.stop()

@@ -2381,7 +2381,8 @@ async def test_reconciliation_updates_identity_without_resetting_unchanged_publi
 
 
 @pytest.mark.asyncio
-async def test_execution_reconciliation_keeps_live_canary_scope_and_drops_other_bots():
+@pytest.mark.parametrize("ownership_busy", [False, True])
+async def test_execution_reconciliation_keeps_live_canary_scope_and_drops_other_bots(ownership_busy):
     canary = BotStreamSubscription(
         bot_id=57,
         category_user_id=7,
@@ -2431,12 +2432,21 @@ async def test_execution_reconciliation_keeps_live_canary_scope_and_drops_other_
     supervisor._shard_products[0].update({"BTC-USD"})
     supervisor.shadow_evaluation_coordinator = coordinator
 
+    if ownership_busy:
+        controller.replace_subscription_index.side_effect = RuntimeError("lease still live")
+        with pytest.raises(RuntimeError, match="lease still live"):
+            await supervisor.reconcile_subscriptions()
+        assert supervisor.subscription_index.subscriptions == (canary,)
+        controller.replace_subscription_index.side_effect = None
+
     assert await supervisor.reconcile_subscriptions() is False
 
     assert supervisor.subscription_index.subscriptions == (canary,)
     assert supervisor._requirements == StreamSubscriptionIndex((canary,)).requirements
     coordinator.replace_subscription_index.assert_not_awaited()
-    controller.replace_subscription_index.assert_not_awaited()
+    assert controller.replace_subscription_index.await_count == (2 if ownership_busy else 1)
+    for replacement_call in controller.replace_subscription_index.await_args_list:
+        assert replacement_call.args[0].subscriptions == (canary,)
     pipeline.replace_requirements.assert_not_awaited()
 
 

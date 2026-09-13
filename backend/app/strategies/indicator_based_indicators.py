@@ -80,6 +80,12 @@ class IndicatorCalculationMixin:
             self.phase_evaluator.get_required_indicators_from_expression(self.take_profit_conditions)
         )
 
+        if self.config.get("enable_bidirectional", False):
+            for phase in ("base_order", "take_profit"):
+                required_indicators.update(self.phase_evaluator.get_required_indicators_from_expression(
+                    self._conditions_for_direction(phase, "short")
+                ))
+
         # E9: Single-pass to build timeframe→indicator mapping (O(I) instead of O(T×I))
         tf_to_indicators: dict = {}
         for indicator_key in required_indicators:
@@ -270,7 +276,11 @@ class IndicatorCalculationMixin:
         """
         # Determine timeframe from the first matching condition
         timeframe = "FIVE_MINUTE"
-        for cond_list in [self.base_order_conditions, self.safety_order_conditions, self.take_profit_conditions]:
+        # Short-only aggregate expressions supply their own parameters. Keep the
+        # existing original-phase precedence for the shared aggregate snapshot.
+        for cond_list in [self._conditions_for_direction("base_order", "short"),
+                          self._conditions_for_direction("take_profit", "short"),
+                          self.base_order_conditions, self.safety_order_conditions, self.take_profit_conditions]:
             for cond in flatten_conditions(cond_list):
                 if cond.get("type") in ("vwap_bounce_up", "vwap_bounce_down"):
                     timeframe = cond.get("timeframe", "FIVE_MINUTE")
@@ -305,7 +315,11 @@ class IndicatorCalculationMixin:
         crack_timeframe = "FIFTEEN_MINUTE"
         config_overrides: Dict[str, Any] = {}
 
-        for cond_list in [self.base_order_conditions, self.safety_order_conditions, self.take_profit_conditions]:
+        # Short-only aggregate expressions supply their own parameters. Keep the
+        # existing original-phase precedence for the shared aggregate snapshot.
+        for cond_list in [self._conditions_for_direction("base_order", "short"),
+                          self._conditions_for_direction("take_profit", "short"),
+                          self.base_order_conditions, self.safety_order_conditions, self.take_profit_conditions]:
             for cond in flatten_conditions(cond_list):
                 if cond.get("type") == "qfl_crack":
                     # Default timeframe in condition is the crack (signal) timeframe
