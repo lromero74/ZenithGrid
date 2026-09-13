@@ -795,6 +795,14 @@ class CoinbaseStreamSupervisor(
         finalizer = self.canonical_close_finalizer
         if finalizer is None:
             return
+        if self.requirement_loader is not None:
+            watermarks = self.candle_pipeline.get_close_watermarks()
+            if inspect.isawaitable(watermarks):
+                watermarks = await watermarks
+            finalizer.queue_quiet_closes(
+                {product for product, timeframe in self._requirements if timeframe == "ONE_MINUTE"},
+                queued_at=now, close_watermarks=watermarks if isinstance(watermarks, dict) else {},
+            )
         request_limit = None
         if self.rest_budget is not None:
             owner_limit = self.rest_budget.snapshot().get("owner_limits", {}).get("canonical")
@@ -830,6 +838,7 @@ class CoinbaseStreamSupervisor(
             published,
             published_at=now,
             canonical_pairs=result.comparisons,
+            canonical=True,
         )
 
     async def handle_published_candles(
@@ -838,6 +847,7 @@ class CoinbaseStreamSupervisor(
         *,
         published_at: datetime,
         canonical_pairs: tuple[tuple[Any, Any], ...] = (),
+        canonical: bool = False,
         provisional: tuple[Any, ...] = (),
     ) -> None:
         acceptance_active = self.requirement_loader is None or bool(self._requirements)
@@ -853,7 +863,7 @@ class CoinbaseStreamSupervisor(
             observed_at=published_at,
         )
         finalizer = self.canonical_close_finalizer
-        if published and not canonical_pairs and finalizer is not None:
+        if published and not canonical and finalizer is not None:
             finalizer.queue_canonical_closes(published, queued_at=published_at)
             remaining = tuple(
                 candle for candle in published
@@ -870,10 +880,10 @@ class CoinbaseStreamSupervisor(
         if self.parity_service is not None:
             if canonical_pairs:
                 self.parity_service.record_canonical_pairs(canonical_pairs, compared_at=published_at)
-            elif published:
+            elif published and not canonical:
                 self.parity_service.enqueue_candles(published)
         queue_shadow_closes(self.shadow_close_capture_writer, published)
-        if self.acceptance_tracker is not None and acceptance_active and published and not canonical_pairs:
+        if self.acceptance_tracker is not None and acceptance_active and published and not canonical:
             unrecorded = tuple(
                 candle for candle in published
                 if (candle.product_id, candle.timeframe, candle.start) not in self._previewed_acceptance_keys

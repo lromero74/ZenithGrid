@@ -1817,6 +1817,7 @@
         "finalize_ready_candles",
         "pending_series",
         "queue_canonical_closes",
+        "queue_quiet_closes",
         "ready_at"
       ]
     },
@@ -2247,6 +2248,7 @@
         "configure_requirements",
         "drain_parity_invalidations",
         "drain_provisional_closes",
+        "get_close_watermarks",
         "get_gap_requirements",
         "get_repair_fences",
         "get_repair_gap_anchors",
