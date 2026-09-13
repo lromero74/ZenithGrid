@@ -26,6 +26,7 @@ from app.exchange_clients.paper_trading_client import simulate_slippage_ctx
 from app.models import Bot
 from app.config import settings
 from app.market_stream.config import StreamMarketDataConfig
+from app.services.stream_account_service import stream_account_eligible
 from app.market_stream.ownership import rest_owns_new_entries
 from app.services.bot_scan_telemetry import update_bot_scan_telemetry
 from app.monitor.batch_analyzer import process_bot_batch as _process_bot_batch
@@ -124,6 +125,9 @@ class BotRunnerMixin:
                 StreamMarketDataConfig.from_settings(settings),
                 strategy_type=bot.strategy_type,
                 strategy_config=bot.strategy_config or {},
+                account_eligible=await stream_account_eligible(db, bot.account_id),
+                bot_market_type=bot.market_type or "spot",
+                bot_exchange_type=bot.exchange_type,
             ):
                 before_count = len(trading_pairs)
                 trading_pairs = [pair for pair in trading_pairs if pair in pairs_with_positions]

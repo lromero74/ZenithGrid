@@ -80,6 +80,8 @@ class StreamBaseOrderHandler:
                     return self.evaluator.suppressed(work, "authoritative bot/account scope changed")
                 positions = context.positions or ((context.position,) if context.position is not None else ())
                 strategy_config = getattr(bot, "strategy_config", None) or {}
+                if strategy_config.get("streaming_enabled") is False:
+                    return self.evaluator.suppressed(work, "streaming disabled in current bot settings")
                 if not base_order_phase_is_applicable(strategy_config, positions):
                     return self.evaluator.suppressed(
                         work, "existing positions remain REST-owned and no simultaneous base deal is eligible",

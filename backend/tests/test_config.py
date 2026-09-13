@@ -128,13 +128,13 @@ class TestStreamMarketDataSettings:
 
         assert settings.stream_execution_enabled is False
 
-    def test_execution_gate_requires_exact_canary_routes(self):
-        with pytest.raises(ValidationError, match="canary"):
-            Settings(
-                stream_market_data_enabled=True,
-                stream_shadow_mode=False,
-                stream_execution_enabled=True,
-            )
+    def test_execution_gate_allows_explicit_bot_preferences_without_legacy_routes(self):
+        settings = Settings(
+            stream_market_data_enabled=True,
+            stream_shadow_mode=False,
+            stream_execution_enabled=True,
+        )
+        assert settings.get_stream_canary_routes() == []
 
     def test_execution_gate_accepts_exact_canary_routes(self):
         settings = Settings(

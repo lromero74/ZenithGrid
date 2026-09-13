@@ -296,6 +296,7 @@ async def _bull_flag_entry_gates(
     from app.config import settings
     from app.market_stream.config import StreamMarketDataConfig
     from app.market_stream.ownership import rest_owns_new_entries
+    from app.services.stream_account_service import stream_account_eligible
 
     if not rest_owns_new_entries(
         bot.account_id,
@@ -304,6 +305,9 @@ async def _bull_flag_entry_gates(
         StreamMarketDataConfig.from_settings(settings),
         strategy_type=bot.strategy_type,
         strategy_config=bot.strategy_config or {},
+        account_eligible=await stream_account_eligible(db, bot.account_id),
+        bot_market_type=bot.market_type or "spot",
+        bot_exchange_type=bot.exchange_type,
     ):
         logger.warning(
             "Bull flag entries are disabled while streaming owns bot %s new entries",

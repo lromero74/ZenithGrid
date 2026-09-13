@@ -30,9 +30,9 @@ class StreamMarketDataConfig(BaseModel):
     def validate_execution_gate(self) -> "StreamMarketDataConfig":
         if self.shadow_evaluation_enabled and (not self.enabled or not self.shadow_mode):
             raise ValueError("stream shadow evaluation requires shadow market data ingestion")
-        if self.execution_enabled and (not self.enabled or self.shadow_mode or not self.canary_routes):
+        if self.execution_enabled and (not self.enabled or self.shadow_mode):
             raise ValueError(
-                "stream execution requires non-shadow ingestion and an explicit exact canary route allowlist"
+                "stream execution requires non-shadow ingestion"
             )
         if self.acceptance_routes and (
             not self.enabled or not self.shadow_mode or self.execution_enabled

@@ -105,7 +105,7 @@
       },
       {
         "file": "pages/bots/components/BotFormModal.tsx",
-        "purpose": "Modal form for creating/editing bots; v2.165.0 renders SpeculativePresetPanel when the selected risk preset is 'speculative' so users see the catalyst-trade target multiple, horizon, and max-hold-hours fields inline. v2.167.10: passes backendEffectiveCeiling={editingBot.soft_ceiling_effective_max} down through StrategyConfigSection to DCABudgetConfigForm."
+        "purpose": "Modal form for creating/editing bots; v2.165.0 renders SpeculativePresetPanel when the selected risk preset is 'speculative' so users see the catalyst-trade target multiple, horizon, and max-hold-hours fields inline. v2.167.10: passes backendEffectiveCeiling={editingBot.soft_ceiling_effective_max} down through StrategyConfigSection to DCABudgetConfigForm. v3.42.0 MonitoringSection exposes Use streaming when supported under Monitoring & Timing. New-bot controls default on, existing absent preferences show a legacy-enrollment note, and help text explains server support, polling for unsupported configurations, recovery pauses, and preservation of open deals."
       },
       {
         "file": "pages/bots/components/SpeculativePresetPanel.tsx",
@@ -913,7 +913,7 @@
       "bots": [
         {
           "file": "pages/bots/hooks/useBotForm.ts",
-          "purpose": "Bot form state management: form data, validation, coin categories, pair selection. v3.33.48: passes the selected account ID when loading categories, reloads them when the account changes, and parses/counts DELIST_RISK as a distinct category so editor counts match account-scoped Settings and user overrides remain effective."
+          "purpose": "Bot form state management: form data, validation, coin categories, pair selection. v3.33.48: passes the selected account ID when loading categories, reloads them when the account changes, and parses/counts DELIST_RISK as a distinct category so editor counts match account-scoped Settings and user overrides remain effective. v3.42.0 persists strategy_config.streaming_enabled. New UI-created bots default true unless explicitly switched off; editing bots without the field preserves absence and legacy enrollment. Strategy changes preserve an explicitly chosen streaming preference."
         },
         {
           "file": "pages/bots/hooks/useBotMutations.ts",

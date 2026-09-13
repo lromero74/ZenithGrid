@@ -29,9 +29,9 @@ def test_execution_mode_without_execution_gate_remains_valid_but_cannot_own_rout
     assert config.execution_enabled is False
 
 
-def test_execution_gate_requires_explicit_exact_canary_allowlist():
-    with pytest.raises(ValidationError, match="canary"):
-        StreamMarketDataConfig(enabled=True, shadow_mode=False, execution_enabled=True)
+def test_execution_gate_allows_explicit_bot_preferences_without_legacy_allowlist():
+    config = StreamMarketDataConfig(enabled=True, shadow_mode=False, execution_enabled=True)
+    assert config.canary_routes == ()
 
 
 def test_execution_mode_accepts_positive_exact_canary_routes():

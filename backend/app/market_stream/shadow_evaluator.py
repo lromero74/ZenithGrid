@@ -31,6 +31,7 @@ from app.services.rebalance.rebalancer_gates import (
     is_rebalancer_bot_overweight,
     is_rebalancer_gated,
 )
+from app.services.stream_account_service import stream_account_filter
 from app.services.strategy_config import build_effective_strategy_config
 from app.strategies import StrategyRegistry
 from app.market_stream.ownership import stream_new_entry_unsupported_reason
@@ -151,9 +152,9 @@ class ShadowStrategyEvaluator:
                 Bot.user_id == subscription.category_user_id,
                 Account.id == subscription.account_id,
                 manager_accounts_filter(subscription.category_user_id),
-                Account.is_active.is_(True),
-                Account.type == "cex",
-                or_(Account.exchange == "coinbase", Account.is_paper_trading.is_(True)),
+                stream_account_filter(),
+                Bot.exchange_type == "cex",
+                or_(Bot.market_type == "spot", Bot.market_type.is_(None)),
             )
         )
         bot = result.scalars().one_or_none()

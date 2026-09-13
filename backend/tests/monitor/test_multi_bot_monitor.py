@@ -880,6 +880,8 @@ class TestProcessBot:
             product_ids=["ETH-USD", "SOL-USD"],
             strategy_config={"base_order_conditions": [{"type": "rsi"}]},
         )
+        bot.market_type = "spot"
+        bot.exchange_type = "cex"
         position = _make_position(product_id="ETH-USD")
         mock_result = MagicMock()
         mock_result.scalars.return_value.all.return_value = [position]
@@ -893,6 +895,8 @@ class TestProcessBot:
 
         with (
             patch("app.monitor.bot_runner.rest_owns_new_entries", return_value=False) as ownership,
+            patch("app.monitor.bot_runner.stream_account_eligible",
+                  new_callable=AsyncMock, return_value=True) as eligibility,
             patch("app.monitor.bot_runner.StrategyRegistry.get_strategy", return_value=MagicMock(spec=[])),
             patch(
                 "app.monitor.scannable_pairs.get_available_trading_products",
@@ -906,11 +910,15 @@ class TestProcessBot:
 
         assert processed_pairs == ["ETH-USD"]
         assert set(result) == {"ETH-USD"}
+        eligibility.assert_awaited_once_with(db_session, bot.account_id)
         ownership.assert_called_once()
         assert ownership.call_args.args[:3] == (bot.account_id, bot.id, bot.user_id)
         assert ownership.call_args.kwargs == {
             "strategy_type": "indicator_based",
             "strategy_config": bot.strategy_config,
+            "account_eligible": True,
+            "bot_market_type": "spot",
+            "bot_exchange_type": "cex",
         }
 
     @pytest.mark.asyncio

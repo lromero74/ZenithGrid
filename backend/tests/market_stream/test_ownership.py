@@ -156,3 +156,46 @@ def test_manual_short_external_indicators_remain_rest_owned(
         phase: {'groups': [{'conditions': conditions}]} if grouped else conditions,
     }
     assert stream_supports_new_entries('indicator_based', config) is expected
+
+
+@pytest.mark.parametrize('preference,allowlisted,expected', [
+    (True, False, EvaluationEngine.STREAM),
+    (False, True, EvaluationEngine.REST),
+    (None, True, EvaluationEngine.STREAM),
+    (None, False, EvaluationEngine.REST),
+    ('true', False, EvaluationEngine.REST),
+    (1, False, EvaluationEngine.REST),
+])
+def test_bot_preference_overrides_legacy_enrollment(preference, allowlisted, expected):
+    config = StreamMarketDataConfig(
+        enabled=True, shadow_mode=False, execution_enabled=True,
+        canary_routes=((10, 41, 7),) if allowlisted else (),
+    )
+    strategy = {} if preference is None else {'streaming_enabled': preference}
+    assert get_bot_evaluation_engine(
+        10, 41, 7, config, strategy_type='indicator_based', strategy_config=strategy, account_eligible=True,
+    ) is expected
+
+
+@pytest.mark.parametrize('config', [StreamMarketDataConfig(), StreamMarketDataConfig(enabled=True)])
+def test_bot_preference_cannot_override_global_execution_gate(config):
+    assert get_bot_evaluation_engine(
+        10, 41, 7, config, strategy_type='indicator_based', strategy_config={'streaming_enabled': True},
+    ) is EvaluationEngine.REST
+
+
+def test_ineligible_account_never_loses_rest_ownership():
+    config = StreamMarketDataConfig(enabled=True, shadow_mode=False, execution_enabled=True)
+    assert rest_owns_new_entries(
+        10, 41, 7, config, strategy_type='indicator_based', strategy_config={'streaming_enabled': True},
+        account_eligible=False,
+    )
+
+
+@pytest.mark.parametrize('market,exchange', [('perps', 'cex'), ('spot', 'dex')])
+def test_stream_opt_in_cannot_claim_unsupported_execution_market(market, exchange):
+    config = StreamMarketDataConfig(enabled=True, shadow_mode=False, execution_enabled=True)
+    assert rest_owns_new_entries(
+        10, 41, 7, config, strategy_type='indicator_based', strategy_config={'streaming_enabled': True},
+        account_eligible=True, bot_market_type=market, bot_exchange_type=exchange,
+    )
