@@ -147,3 +147,15 @@ def test_product_status_rejects_non_boolean_trading_disabled():
             trading_disabled="false",
             event_time=datetime(2026, 7, 12, 12, 0, tzinfo=timezone.utc),
         )
+
+
+def test_ready_snapshot_rejects_fragmented_candles_even_with_required_count_and_latest_close():
+    from app.market_stream.models import AsOfCandleSeries, AsOfCandleSnapshot
+
+    candles = tuple(ClosedCandle(
+        product_id='BTC-USD', timeframe='THREE_MINUTE', start=start,
+        open=Decimal(1), high=Decimal(1), low=Decimal(1), close=Decimal(1), volume=Decimal(1), trade_count=1,
+    ) for start in (180, 540, 720))
+    series = AsOfCandleSeries('THREE_MINUTE', 3, ProductStreamState.HEALTHY, candles)
+    with pytest.raises(ValueError, match='complete healthy latest series'):
+        AsOfCandleSnapshot('BTC-USD', 900, (series,), ())

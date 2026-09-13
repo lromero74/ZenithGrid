@@ -1,5 +1,13 @@
 # Changelog
 
+## [v3.42.3] - 2026-09-12
+
+### Fixed
+
+- Require uninterrupted candle history before evaluating streaming indicators. Missing timestamps now trigger normal history repair even when the total candle count appears sufficient, while bots with a complete shorter lookback can continue evaluating.
+- Let exchange-verified quiet candles establish canonical history readiness for sparse trading pairs. Recovery still requires distinct verified closes and preserves transport-gap safeguards, without inventing raw trade observations.
+- Preserve each waiting candle series' place in the repair queue when other series complete or enter backoff, preventing repeatedly deferred indicator history from being skipped.
+
 ## [v3.42.2] - 2026-09-12
 
 ### Fixed
