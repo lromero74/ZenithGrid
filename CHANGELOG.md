@@ -1,5 +1,15 @@
 # Changelog
 
+## [v3.42.0] - 2026-09-12
+
+### Added
+
+- Choose streaming or scheduled polling in each bot's Monitoring & Timing settings. New bots prefer streaming when their account, strategy, and server support it; existing bots retain their current enrollment until a preference is saved.
+
+### Changed
+
+- Apply streaming preference changes during normal runtime reconciliation while preserving open deals and protecting in-flight orders. Unsupported accounts or conditions continue using polling; a streaming connection outage pauses new entries rather than switching execution engines automatically.
+
 ## [v3.41.41] - 2026-09-12
 
 ### Fixed

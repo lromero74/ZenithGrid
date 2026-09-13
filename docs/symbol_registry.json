@@ -2444,6 +2444,7 @@
         "_activate_scope",
         "_hand_back_all",
         "_hand_back_fence",
+        "_hand_back_orphaned_scopes",
         "_new_token",
         "_reconcile_previous_leader",
         "_release_all",
@@ -2563,7 +2564,8 @@
   "backend/app/market_stream/subscriptions.py": {
     "classes": {
       "BotStreamSubscription": [
-        "__post_init__"
+        "__post_init__",
+        "execution_enabled_for"
       ],
       "StreamSubscriptionIndex": [
         "__init__",
@@ -2600,6 +2602,7 @@
         "_run_guarded",
         "_scope_loaded_subscription_index",
         "_stop_execution_components",
+        "_validate_execution_capacity",
         "capture_initial_evidence_restart_backlog",
         "finalize_canonical_closes",
         "handle_published_candles",
@@ -5124,6 +5127,13 @@
     "classes": {},
     "functions": [
       "build_effective_strategy_config"
+    ]
+  },
+  "backend/app/services/stream_account_service.py": {
+    "classes": {},
+    "functions": [
+      "stream_account_eligible",
+      "stream_account_filter"
     ]
   },
   "backend/app/services/telegram_service.py": {

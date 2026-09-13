@@ -421,6 +421,7 @@ export function BotFormModal({
 
             {/* SECTION 5: MONITORING & TIMING */}
             <MonitoringSection
+              isNewBot={!editingBot}
               formData={formData}
               setFormData={setFormData}
             />

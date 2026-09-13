@@ -743,6 +743,7 @@ async def test_execution_supervisor_refuses_product_universe_above_canonical_cap
         category_user_id=7,
         account_id=10,
         strategy_type="conditional_dca",
+        new_entry_supported=True,
         requirements=tuple((product_id, "ONE_MINUTE", 2) for product_id in products),
         open_position_product_ids=(),
     )
@@ -5335,7 +5336,8 @@ async def test_start_rejects_empty_eligible_product_universe():
 
 
 @pytest.mark.asyncio
-async def test_start_waits_for_future_bot_requirements_when_index_is_initially_empty():
+@pytest.mark.parametrize("execution", [False, True])
+async def test_start_waits_for_future_bot_requirements_when_index_is_initially_empty(execution):
     empty = StreamSubscriptionIndex(())
     requirement_loader = AsyncMock()
     requirement_loader.load_subscription_index.return_value = empty
@@ -5343,8 +5345,10 @@ async def test_start_waits_for_future_bot_requirements_when_index_is_initially_e
     pipeline.configure_requirements = MagicMock(return_value={})
     acceptance = MagicMock()
     supervisor = CoinbaseStreamSupervisor(
-        StreamMarketDataConfig(enabled=True, connection_shards=2),
-        redis=AsyncMock(),
+        StreamMarketDataConfig(
+            enabled=True, connection_shards=2, shadow_mode=not execution, execution_enabled=execution,
+        ),
+        redis=AsyncMock(get=AsyncMock(return_value=None)),
         product_loader=AsyncMock(return_value=[
             {"product_id": "BTC-USD", "status": "online", "trading_disabled": False},
         ]),
@@ -5352,6 +5356,8 @@ async def test_start_waits_for_future_bot_requirements_when_index_is_initially_e
         requirement_loader=requirement_loader,
         backfill=AsyncMock(),
         acceptance_tracker=acceptance,
+        execution_evaluation_factory=MagicMock(return_value=AsyncMock()) if execution else None,
+        route_ownership_controller=AsyncMock() if execution else None,
     )
 
     assert await supervisor.start() is True
@@ -6695,3 +6701,63 @@ async def test_supervisor_does_not_retry_failed_raw_gap_replay_until_source_reco
 
     replay.replay_missing_exchange_trades.assert_awaited_once()
     pipeline.quarantine_products.assert_awaited_once()
+
+
+@pytest.mark.parametrize('preference,legacy,expected', [
+    (True, False, True), (False, True, False), (None, True, True), (None, False, False),
+])
+def test_execution_cohort_tracks_bot_preferences_and_accepts_empty_cohort(preference, legacy, expected):
+    subscription = BotStreamSubscription(
+        bot_id=41, category_user_id=7, account_id=10, strategy_type='indicator_based',
+        requirements=(("BTC-USD", "ONE_MINUTE", 100),), open_position_product_ids=(),
+        new_entry_supported=True, streaming_enabled=preference,
+    )
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(
+            enabled=True, shadow_mode=False, execution_enabled=True,
+            canary_routes=((10, 41, 7),) if legacy else (),
+        ), redis=AsyncMock(), product_loader=AsyncMock(),
+        execution_evaluation_factory=MagicMock(), route_ownership_controller=MagicMock(),
+    )
+    scoped = supervisor._scope_loaded_subscription_index(StreamSubscriptionIndex((subscription,)))
+    assert scoped.subscriptions == ((subscription,) if expected else ())
+
+
+@pytest.mark.parametrize('supported,evaluation', [(False, True), (True, False)])
+def test_explicit_stream_preference_cannot_enroll_unsupported_or_subscription_only_bot(supported, evaluation):
+    subscription = BotStreamSubscription(
+        bot_id=41, category_user_id=7, account_id=10, strategy_type='indicator_based',
+        requirements=(("BTC-USD", "ONE_MINUTE", 100),), open_position_product_ids=(),
+        evaluation_enabled=evaluation, evaluation_requirements=None if evaluation else (),
+        new_entry_supported=supported, streaming_enabled=True,
+    )
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True, shadow_mode=False, execution_enabled=True),
+        redis=AsyncMock(), product_loader=AsyncMock(),
+        execution_evaluation_factory=MagicMock(), route_ownership_controller=MagicMock(),
+    )
+    assert supervisor._scope_loaded_subscription_index(StreamSubscriptionIndex((subscription,))).subscriptions == ()
+
+
+@pytest.mark.asyncio
+async def test_hot_opt_in_above_canonical_capacity_preserves_previous_cohort():
+    products = tuple(f'COIN{i}-USD' for i in range(46))
+    subscription = BotStreamSubscription(
+        bot_id=41, category_user_id=7, account_id=10, strategy_type='indicator_based',
+        requirements=tuple((product, 'ONE_MINUTE', 100) for product in products),
+        open_position_product_ids=(), new_entry_supported=True, streaming_enabled=True,
+    )
+    loader = AsyncMock()
+    loader.load_subscription_index.return_value = StreamSubscriptionIndex((subscription,))
+    pipeline = AsyncMock(configure_product_transports=MagicMock())
+    controller = MagicMock(replace_subscription_index=AsyncMock())
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True, shadow_mode=False, execution_enabled=True),
+        redis=AsyncMock(), product_loader=AsyncMock(), requirement_loader=loader, backfill=AsyncMock(),
+        candle_pipeline=pipeline, execution_evaluation_factory=MagicMock(), route_ownership_controller=controller,
+    )
+    with pytest.raises(RuntimeError, match='canonical close capacity'):
+        await supervisor._reconcile_subscriptions_locked(products)
+    assert supervisor.subscription_index.subscriptions == ()
+    pipeline.replace_requirements.assert_not_awaited()
+    controller.replace_subscription_index.assert_not_awaited()

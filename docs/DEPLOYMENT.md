@@ -80,3 +80,26 @@ Keep the existing watchdog unit/timer configuration; pause its timer and any run
 watchdog while replacing the script, then restore the timer after both application
 health endpoints pass. Updating this shell script alone does not require restarting
 the application manager.
+
+## Per-bot streaming preference
+
+The bot editor saves `strategy_config.streaming_enabled`. New UI-created bots
+save `true` unless switched off. Editing an older bot without this field preserves
+its existing server enrollment until the user chooses a preference. Explicit
+`false` requests scheduled polling, including for a previously enrolled canary.
+
+Streaming execution still requires `STREAM_MARKET_DATA_ENABLED=true`,
+`STREAM_SHADOW_MODE=false`, and `STREAM_EXECUTION_ENABLED=true`, plus an active
+supported Coinbase or paper CEX account and a stream-supported strategy. An
+explicit bot opt-in can enroll its exact account/bot/category scope without adding
+an environment canary route. The legacy canary list applies only when the bot has
+no saved preference. Unsupported accounts/strategies and globally disabled stream
+execution use REST polling; an outage on an enrolled live stream does **not**
+automatically transfer execution to polling.
+
+Preference changes use the normal invalidation listener and periodic subscription
+reconciliation; they do not require a service restart. New entries wait for
+complete candle history and valid ownership. Handback to polling honors live
+leases and in-flight entry attempts. Existing deals retain their normal DCA/exit
+management. Verify fresh exact-account bot telemetry and indicator logs after
+changing a preference; a checked switch alone does not prove evaluation progress.

@@ -37,6 +37,7 @@ from app.market_stream.entry_authorizer import (
 )
 from app.market_stream.execution_fence import execution_decision_from_candles
 from app.market_stream.shadow_state import ShadowRoute
+from app.services.stream_account_service import stream_account_eligible
 from app.market_stream.ownership import rest_owns_new_entries
 from app.services.candle_requirements import base_order_phase_is_applicable, build_phase_candle_requirements
 from app.trading_engine.execution_mode import strategy_needs_live_spread, ticker_spread_pct
@@ -860,6 +861,9 @@ async def process_bot_pair(
                 StreamMarketDataConfig.from_settings(settings),
                 strategy_type=bot.strategy_type,
                 strategy_config=bot.strategy_config or {},
+                account_eligible=await stream_account_eligible(db, bot.account_id),
+                bot_market_type=bot.market_type or "spot",
+                bot_exchange_type=bot.exchange_type,
             ),
         )
 

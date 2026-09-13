@@ -361,6 +361,43 @@ describe('useBotForm', () => {
     )
   })
 
+  test.each([true, false, undefined])('persists streaming preference %s on create', (preference) => {
+    const props = createDefaultProps({ formData: createFormData({
+      product_ids: ['ETH-BTC'], strategy_config: preference === undefined
+        ? {} : { streaming_enabled: preference },
+    }) })
+    const { result } = renderHook(() => useBotForm(props))
+    act(() => result.current.handleSubmit({ preventDefault: vi.fn() } as unknown as React.FormEvent))
+    expect(props.createBot.mutate).toHaveBeenCalledWith(expect.objectContaining({
+      strategy_config: { streaming_enabled: preference ?? true },
+    }))
+  })
+
+  test.each([true, false, undefined])('preserves streaming preference %s on edit', (preference) => {
+    const config = preference === undefined ? {} : { streaming_enabled: preference }
+    const props = createDefaultProps({
+      editingBot: { id: 42, account_id: 1 } as Bot,
+      formData: createFormData({ product_ids: ['ETH-BTC'], strategy_config: config }),
+    })
+    const { result } = renderHook(() => useBotForm(props))
+    act(() => result.current.handleSubmit({ preventDefault: vi.fn() } as unknown as React.FormEvent))
+    expect(props.updateBot.mutate).toHaveBeenCalledWith({ id: 42, data: expect.objectContaining({
+      strategy_config: config,
+    }) })
+  })
+
+  test('changing strategy preserves an explicit streaming opt-out', () => {
+    const props = createDefaultProps({
+      formData: createFormData({ strategy_config: { streaming_enabled: false } }),
+      strategies: [{ id: 'indicator_based', parameters: [] }],
+    })
+    const { result } = renderHook(() => useBotForm(props))
+    act(() => result.current.handleStrategyChange('indicator_based'))
+    expect(props.setFormData).toHaveBeenCalledWith(expect.objectContaining({
+      strategy_config: { streaming_enabled: false },
+    }))
+  })
+
   // ---- handleSubmit ----
 
   test('handleSubmit calls createBot.mutate for new bot', () => {

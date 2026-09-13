@@ -8,6 +8,7 @@ from sqlalchemy.orm import selectinload
 
 from app.database import async_session_maker
 from app.models import Account, Bot, Position
+from app.services.stream_account_service import stream_account_filter
 from app.market_stream.subscriptions import BotStreamSubscription, StreamSubscriptionIndex
 from app.market_stream.ownership import stream_supports_new_entries
 from app.services.account.account_access import manager_accounts_filter
@@ -78,9 +79,9 @@ class StreamRequirementLoader:
                     Bot.user_id.is_not(None),
                     Bot.account_id.is_not(None),
                     manager_accounts_filter(Bot.user_id),
-                    Account.is_active.is_(True),
-                    Account.type == "cex",
-                    or_(Account.exchange == "coinbase", Account.is_paper_trading.is_(True)),
+                    stream_account_filter(),
+                    Bot.exchange_type == "cex",
+                    or_(Bot.market_type == "spot", Bot.market_type.is_(None)),
                 )
                 .order_by(Bot.id)
             )
@@ -179,6 +180,7 @@ class StreamRequirementLoader:
                         for (product_id, timeframe), lookback in sorted(evaluation_requirements.items())
                     ),
                     evaluation_enabled=not subscription_only,
+                    streaming_enabled=(bot.strategy_config or {}).get("streaming_enabled"),
                     new_entry_supported=stream_supports_new_entries(
                         bot.strategy_type,
                         bot.strategy_config or {},

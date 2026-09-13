@@ -493,8 +493,10 @@ export function PairList({
 export function MonitoringSection({
   formData,
   setFormData,
+  isNewBot = false,
 }: {
   formData: BotFormData
+  isNewBot?: boolean
   setFormData: (data: BotFormData) => void
 }) {
   return (
@@ -503,6 +505,45 @@ export function MonitoringSection({
         <span className="text-blue-400">5.</span>{' '}
         Monitoring & Timing
       </h3>
+      <div className="rounded-lg border border-slate-600 bg-slate-900/40 p-4 mb-4">
+        <label className="flex items-center justify-between gap-4 cursor-pointer">
+          <span className="text-sm font-medium text-white">Use streaming when supported</span>
+          <input
+            type="checkbox"
+            role="switch"
+            checked={formData.strategy_config.streaming_enabled ?? isNewBot}
+            onChange={(event) => setFormData({
+              ...formData,
+              strategy_config: {
+                ...formData.strategy_config,
+                streaming_enabled: event.target.checked,
+              },
+            })}
+            aria-describedby="streaming-help"
+            className="peer sr-only"
+          />
+          <span
+            aria-hidden="true"
+            className="relative h-6 w-11 shrink-0 rounded-full bg-slate-600 transition-colors
+              peer-checked:bg-blue-600 peer-focus-visible:ring-2 peer-focus-visible:ring-blue-300
+              after:absolute after:left-1 after:top-1 after:h-4 after:w-4 after:rounded-full
+              after:bg-white after:transition-transform peer-checked:after:translate-x-5"
+          />
+        </label>
+        <p id="streaming-help" className="text-xs text-slate-400 mt-2 leading-relaxed">
+          Use live market updates to check entry conditions after the required candles close.
+          Supported Coinbase spot and paper bots can use this mode
+          when streaming is enabled on the server.
+          Unsupported exchanges or conditions use polling. Turn off to use scheduled polling.
+          Streaming pauses new entries while its connection or candle history recovers.
+          Existing deals stay managed.
+        </p>
+        {!isNewBot && formData.strategy_config.streaming_enabled === undefined && (
+          <p className="text-xs text-amber-300 mt-2">
+            No preference saved. Existing server enrollment applies until you choose a setting.
+          </p>
+        )}
+      </div>
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         <div>
           <label className="block text-sm font-medium text-slate-300 mb-2">

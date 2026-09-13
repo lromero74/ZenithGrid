@@ -23,6 +23,7 @@ from app.services.account.account_access import accessible_account_ids
 from app.services.bot_scan_telemetry import get_bot_scan_telemetry
 from app.market_stream.config import StreamMarketDataConfig
 from app.market_stream.bot_telemetry import load_bot_stream_telemetry
+from app.services.stream_account_service import stream_account_eligible
 from app.market_stream.ownership import EvaluationEngine, get_bot_evaluation_engine
 
 logger = logging.getLogger(__name__)
@@ -57,6 +58,9 @@ async def get_indicator_scan_telemetry(
             StreamMarketDataConfig.from_settings(settings),
             strategy_type=bot.strategy_type,
             strategy_config=bot.strategy_config or {},
+            account_eligible=await stream_account_eligible(db, bot.account_id),
+            bot_market_type=bot.market_type or "spot",
+            bot_exchange_type=bot.exchange_type,
         )
     stream_telemetry = None
     if bot.account_id is not None and configured_engine is not EvaluationEngine.REST:

@@ -5,6 +5,8 @@ import json
 from dataclasses import dataclass, field
 from typing import Iterable
 
+from app.market_stream.config import StreamMarketDataConfig
+from app.market_stream.ownership import EvaluationEngine, get_bot_evaluation_engine
 from app.services.candle_requirements import merge_candle_requirements
 from app.utils.candle_utils import TIMEFRAME_MAP
 
@@ -27,6 +29,7 @@ def subscription_fingerprint(subscription: "BotStreamSubscription") -> str:
         "requirements": sorted(subscription.requirements),
         "strategy_type": subscription.strategy_type,
         "new_entry_supported": subscription.new_entry_supported,
+        "streaming_enabled": subscription.streaming_enabled,
     }
     encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False)
     fingerprint = hashlib.sha256(encoded.encode("utf-8")).hexdigest()
@@ -45,6 +48,7 @@ class BotStreamSubscription:
     evaluation_requirements: tuple[tuple[str, str, int], ...] | None = None
     evaluation_enabled: bool = True
     new_entry_supported: bool = False
+    streaming_enabled: bool | None = None
     _fingerprint: str = field(init=False, default="", repr=False, compare=False)
 
     def __post_init__(self) -> None:
@@ -55,6 +59,8 @@ class BotStreamSubscription:
             raise ValueError("stream subscription requires positive bot, user, and account scope")
         if not isinstance(self.evaluation_enabled, bool):
             raise ValueError("stream subscription evaluation flag must be boolean")
+        if self.streaming_enabled is not None and not isinstance(self.streaming_enabled, bool):
+            raise ValueError("stream subscription streaming preference must be boolean")
         if not isinstance(self.new_entry_supported, bool):
             raise ValueError("stream subscription new-entry support flag must be boolean")
         if not self.strategy_type or not self.requirements:
@@ -100,6 +106,15 @@ class BotStreamSubscription:
         if set(self.open_position_product_ids) - products:
             raise ValueError("stream subscription open-position product lacks candle requirements")
         subscription_fingerprint(self)
+
+    def execution_enabled_for(self, config: StreamMarketDataConfig) -> bool:
+        """Resolve execution only for eligible, locally supported scoped subscriptions."""
+        return self.evaluation_enabled and self.new_entry_supported and get_bot_evaluation_engine(
+            self.account_id, self.bot_id, self.category_user_id, config,
+            strategy_type=self.strategy_type,
+            strategy_config={"streaming_enabled": self.streaming_enabled},
+            account_eligible=True,
+        ) is EvaluationEngine.STREAM
 
 
 class StreamSubscriptionIndex:
