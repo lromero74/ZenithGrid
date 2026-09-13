@@ -366,7 +366,7 @@ async def test_snapshot_uses_requested_lookback_instead_of_larger_global_store_r
 
 
 @pytest.mark.asyncio
-async def test_snapshot_preserves_legitimate_sparse_no_trade_history_when_no_gap_is_marked():
+async def test_snapshot_requires_authoritative_empty_fill_for_sparse_no_trade_history():
     pipeline = StreamCandlePipeline(redis=AsyncMock())
     pipeline.configure_requirements({("BTC-USD", "ONE_MINUTE"): 2})
     pipeline.store.append(_candle(60), recorded_at=NOW)
@@ -374,8 +374,10 @@ async def test_snapshot_preserves_legitimate_sparse_no_trade_history_when_no_gap
 
     snapshot = await _snapshot(pipeline, as_of_end=240, requirements={"ONE_MINUTE": 2})
 
-    assert snapshot.ready is True
-    assert [candle.start for candle in snapshot.candles_for("ONE_MINUTE", 2)] == [60, 180]
+    assert snapshot.ready is False
+    assert [candle.start for candle in snapshot.series[0].candles] == [180]
+    assert "ONE_MINUTE:insufficient_history" in snapshot.blocked_reasons
+    assert ("BTC-USD", "ONE_MINUTE") in pipeline.get_repair_requirements()
 
 
 @pytest.mark.asyncio

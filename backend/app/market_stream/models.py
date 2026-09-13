@@ -1,5 +1,6 @@
 """Typed internal records for Coinbase streaming market data."""
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
@@ -131,6 +132,17 @@ class ClosedCandle:
             raise ValueError("candle synthetic count cannot exceed its total")
 
 
+def contiguous_candle_suffix(candles: Sequence[ClosedCandle]) -> tuple[ClosedCandle, ...]:
+    """Return only the newest uninterrupted aligned window; never invent missing candles."""
+    if not candles:
+        return ()
+    interval = TIMEFRAME_MAP[candles[-1].timeframe]
+    start = len(candles) - 1
+    while start > 0 and candles[start].start - candles[start - 1].start == interval:
+        start -= 1
+    return tuple(candles[start:])
+
+
 @dataclass(frozen=True)
 class AsOfCandleSeries:
     timeframe: str
@@ -201,6 +213,7 @@ class AsOfCandleSnapshot:
                 if (
                     item.health is not ProductStreamState.HEALTHY
                     or len(item.candles) != item.required_lookback
+                    or len(contiguous_candle_suffix(item.candles)) != item.required_lookback
                     or not item.candles
                     or item.candles[-1].start != expected_start
                 ):

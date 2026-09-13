@@ -24,6 +24,7 @@ from app.market_stream.models import (
     TickerEvent,
     TradeEvent,
     is_valid_product_id,
+    contiguous_candle_suffix,
 )
 from app.market_stream.rollups import rollup_closed_candles
 from app.utils.candle_utils import SYNTHETIC_TIMEFRAMES, TIMEFRAME_MAP
@@ -106,6 +107,7 @@ class StreamCandlePipeline(StreamPipelineReadinessMixin, StreamCheckpointWriterM
         self._restart_observed_at: dict[str, float] = {}
         self._required_timeframes: dict[str, set[str]] = {}
         self._requirements: dict[tuple[str, str], int] = {}
+        self._authoritative_candles: dict[tuple[str, str], dict[int, ClosedCandle]] = {}
         self._rollup_targets: dict[str, dict[str, set[str]]] = {}
         self._requirements_configured = False
         self._close_source_watermarks: dict[tuple[int, int], datetime | None] = {}
@@ -191,6 +193,11 @@ class StreamCandlePipeline(StreamPipelineReadinessMixin, StreamCheckpointWriterM
         self._requirements = dict(requirements)
         for key, candle_count in retention.items():
             self._requirements[key] = max(self._requirements.get(key, 1), candle_count)
+        self._authoritative_candles = {
+            key: proof for key, proof in self._authoritative_candles.items() if key in self._requirements
+        }
+        for key in tuple(self._authoritative_candles):
+            self._remember_authoritative_history(key, ())
         self._rollup_targets = rollup_targets
         self._requirements_configured = True
         removed_products = previous_products - set(self._required_timeframes)
@@ -365,7 +372,7 @@ class StreamCandlePipeline(StreamPipelineReadinessMixin, StreamCheckpointWriterM
         return {
             key: lookback
             for key, lookback in self._requirements.items()
-            if len(self.store.get_history(*key)) < lookback
+            if len(self.store.get_history(*key, limit=lookback, contiguous=True)) < lookback
             or self.store.get_health(
                     *key,
                     now=now,
@@ -400,7 +407,8 @@ class StreamCandlePipeline(StreamPipelineReadinessMixin, StreamCheckpointWriterM
         return {
             key: lookback
             for key, lookback in self._requirements.items()
-            if self.store.get_health(*key, include_parity_quarantine=False) is ProductStreamState.WARMING
+            if self.store.get_health(*key, include_parity_quarantine=False) is not ProductStreamState.GAP
+            and len(self.store.get_history(*key, limit=lookback, contiguous=True)) < lookback
         }
 
     async def snapshot_as_of(
@@ -439,7 +447,7 @@ class StreamCandlePipeline(StreamPipelineReadinessMixin, StreamCheckpointWriterM
                     for candle in self.store.get_history(product_id, timeframe)
                     if candle.start + interval <= as_of_end
                 )
-                candles = history[-lookback:]
+                candles = contiguous_candle_suffix(history[-lookback:])
                 health = self.store.get_health(product_id, timeframe)
                 if health is ProductStreamState.WARMING and len(candles) >= lookback:
                     health = ProductStreamState.HEALTHY
@@ -470,6 +478,26 @@ class StreamCandlePipeline(StreamPipelineReadinessMixin, StreamCheckpointWriterM
             best_bid=None if ticker is None else ticker.best_bid,
             best_ask=None if ticker is None else ticker.best_ask,
         )
+
+    def _remember_authoritative_history(
+        self, key: tuple[str, str], references: Iterable[ClosedCandle],
+    ) -> None:
+        """Bind REST proof to retained immutable values, never only timestamps."""
+        retained = {candle.start: candle for candle in self.store.get_history(*key)}
+        proof = {
+            start: candle for start, candle in self._authoritative_candles.get(key, {}).items()
+            if retained.get(start) == candle
+        }
+        for reference in references:
+            stored = retained.get(reference.start)
+            if stored is not None and all(
+                getattr(stored, field) == getattr(reference, field)
+                for field in ("product_id", "timeframe", "start", "open", "high", "low", "close", "volume")
+            ):
+                proof[reference.start] = stored
+            else:
+                proof.pop(reference.start, None)
+        self._authoritative_candles[key] = proof
 
     async def apply_backfill(
         self,
@@ -502,6 +530,7 @@ class StreamCandlePipeline(StreamPipelineReadinessMixin, StreamCheckpointWriterM
                     repaired_window=repair_windows.get(key),
                     authoritative_empty_starts=authoritative_empty_starts.get(key),
                 )
+                self._remember_authoritative_history(key, candles)
                 unresolved_gap_buckets = set(self.store.get_gap_bucket_starts(*key) or ())
                 for attributed_buckets in (
                     self._reconnect_inherited_gap_buckets,
@@ -916,6 +945,20 @@ class StreamCandlePipeline(StreamPipelineReadinessMixin, StreamCheckpointWriterM
                         candle for candle in source_history
                         if target_start <= candle.start < target_end
                     )
+                    if canonical_source and (
+                        len(history) != interval // TIMEFRAME_MAP[source_timeframe]
+                        or not history or history[0].start != target_start
+                        or len(contiguous_candle_suffix(history)) != len(history)
+                        or any(
+                            self._authoritative_candles.get((product_id, source_timeframe), {}).get(candle.start)
+                            != candle
+                            for candle in history
+                        )
+                    ):
+                        # Canonical rollups may combine verified empty minutes,
+                        # but must not invent an unverified missing minute.
+                        target_start += interval
+                        continue
                     prior_close = next(
                         (candle.close for candle in reversed(source_history) if candle.start < target_start),
                         None,
@@ -937,7 +980,9 @@ class StreamCandlePipeline(StreamPipelineReadinessMixin, StreamCheckpointWriterM
                     if candidate.start != target_start:
                         target_start += interval
                         continue
-                    if existing is not None and (existing._synthetic or canonical_source) and not candidate._synthetic:
+                    if existing is not None and (
+                        canonical_source or (existing._synthetic and not candidate._synthetic)
+                    ):
                         replacement = tuple(
                             candidate if stored.start == candidate.start else stored
                             for stored in target_history
@@ -954,6 +999,7 @@ class StreamCandlePipeline(StreamPipelineReadinessMixin, StreamCheckpointWriterM
                             candidate.start, self._last_published_rollup_start.get((product_id, timeframe), -interval),
                         )
                         if canonical_source:
+                            self._remember_authoritative_history(target_key, (candidate,))
                             refreshed_canonical_windows.add(refresh_key)
                         published.append(candidate)
                         pending.append(candidate)

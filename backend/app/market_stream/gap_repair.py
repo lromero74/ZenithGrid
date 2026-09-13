@@ -102,6 +102,7 @@ class BoundedCandleBackfill:
         self._priority_selection_cursor = 0
         self._secondary_priority_selection_cursor = 0
         self._deferred_tier_batches = [0, 0, 0]
+        self._selection_next_keys: list[tuple[str, str] | None] = [None, None, None]
         self._coarse_seed_required: dict[tuple[str, str], None] = {}
         self._coarse_seed_cache: dict[tuple[str, int, int, str], ClosedCandle] = {}
         self._product_transports: dict[str, str] = {}
@@ -337,14 +338,27 @@ class BoundedCandleBackfill:
         remaining = request_limit
         for tier in order:
             earlier_tier_used_capacity = bool(selected_pages)
+            group = groups[tier]
+            next_key = self._selection_next_keys[tier]
+            cursor = getattr(self, cursors[tier])
+            if next_key is not None and group:
+                # Backoff and completed repairs change the eligible list. Keep
+                # the waiting series identity rather than its former index.
+                cursor = next((
+                    index for index, plan in enumerate(group)
+                    if (plan.product_id, plan.timeframe) >= next_key
+                ), 0)
             admitted, postponed, rejected, used, cursor = self._select_plan_group(
-                groups[tier],
-                cursor=getattr(self, cursors[tier]),
+                group,
+                cursor=cursor,
                 request_limit=remaining,
                 batch_limit=batch_limit,
                 selected_pages=selected_pages,
             )
             setattr(self, cursors[tier], cursor)
+            if group:
+                next_plan = group[cursor]
+                self._selection_next_keys[tier] = (next_plan.product_id, next_plan.timeframe)
             self._deferred_tier_batches[tier] = (
                 self._deferred_tier_batches[tier] + 1 if postponed and earlier_tier_used_capacity else 0
             )

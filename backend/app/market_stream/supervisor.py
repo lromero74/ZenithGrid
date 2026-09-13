@@ -827,6 +827,18 @@ class CoinbaseStreamSupervisor(
             )
         if not result.finalized:
             return
+        if self.parity_service is not None:
+            await self._apply_parity_invalidations(acceptance_active=acceptance_active, observed_at=now)
+            paired = {
+                (reference.product_id, reference.timeframe, reference.start)
+                for _raw, reference in result.comparisons
+            }
+            self.parity_service.record_canonical_references(
+                tuple(candle for candle in result.finalized
+                      if (candle.product_id, candle.timeframe, candle.start) not in paired),
+                compared_at=now,
+            )
+            await self.candle_pipeline.apply_parity_quarantine(self.parity_service.drain_quarantine_transitions())
         completed: dict[tuple[str, str], list[Any]] = {}
         for candle in result.finalized:
             completed.setdefault((candle.product_id, candle.timeframe), []).append(candle)

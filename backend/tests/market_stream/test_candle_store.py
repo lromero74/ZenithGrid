@@ -127,7 +127,7 @@ def test_replacement_clears_explicit_gap_even_when_reference_history_is_sparse()
     assert store.get_health("BTC-USD", "ONE_MINUTE") is ProductStreamState.HEALTHY
 
     store.replace_history([_candle(0), _candle(120)], recorded_at=now)
-    assert store.get_health("BTC-USD", "ONE_MINUTE") is ProductStreamState.HEALTHY
+    assert store.get_health("BTC-USD", "ONE_MINUTE") is ProductStreamState.WARMING
 
 
 def test_healthy_history_transitions_to_stale_by_recorded_age():
@@ -163,12 +163,12 @@ def test_invalid_replacement_timestamp_preserves_existing_history():
     assert store.get_history("BTC-USD", "ONE_MINUTE") == (original,)
 
 
-def test_sparse_history_retention_keeps_latest_required_candles_healthy():
+def test_sparse_history_retention_becomes_healthy_only_when_suffix_is_contiguous():
     store = CandleStore(safety_margin=0)
     store.set_requirement("BTC-USD", "ONE_MINUTE", 2)
     store.append(_candle(0))
     store.append(_candle(120))
-    assert store.get_health("BTC-USD", "ONE_MINUTE") is ProductStreamState.HEALTHY
+    assert store.get_health("BTC-USD", "ONE_MINUTE") is ProductStreamState.WARMING
 
     store.append(_candle(180))
 
