@@ -1,5 +1,11 @@
 # Changelog
 
+## [v3.42.8] - 2026-09-13
+
+### Changed
+
+- Increase each canonical-close finalizer pass from 8 to 24 requests while preserving the configured per-minute cap, reducing close-to-evaluation backlog for large streaming bot cohorts.
+
 ## [v3.42.7] - 2026-09-13
 
 ### Fixed

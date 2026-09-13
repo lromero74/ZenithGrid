@@ -15,7 +15,7 @@ CANONICAL_CLOSE_LOOKBACK = 2
 CANONICAL_CLOSE_CONFIRMATION_LOOKBACK = 1
 # Publish between small request batches instead of holding an entire minute's
 # allocation behind the shared REST rate limiter.
-CANONICAL_CLOSE_REQUESTS_PER_PASS = 8
+CANONICAL_CLOSE_REQUESTS_PER_PASS = 24
 
 
 @dataclass(frozen=True)
