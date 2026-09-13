@@ -1,5 +1,11 @@
 # Changelog
 
+## [v3.42.7] - 2026-09-13
+
+### Fixed
+
+- Align the stream runtime canonical-close capacity guard with the higher application setting limit, allowing large live streaming bot cohorts to start when production is configured above 240 verified closes per minute.
+
 ## [v3.42.6] - 2026-09-13
 
 ### Changed
