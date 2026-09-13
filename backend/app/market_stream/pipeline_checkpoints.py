@@ -9,7 +9,7 @@ from app.market_stream.models import ClosedCandle
 
 
 logger = logging.getLogger(__name__)
-LIVE_CHECKPOINT_WRITE_BATCH_SIZE = 500
+LIVE_CHECKPOINT_WRITE_BATCH_SIZE = 100
 MIN_CHECKPOINT_WRITE_SECONDS = 0.001
 
 

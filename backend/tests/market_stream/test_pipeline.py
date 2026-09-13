@@ -473,13 +473,33 @@ async def test_large_checkpoint_flush_retries_only_failed_writer_chunk():
     checkpoints = AsyncMock()
     checkpoints.save_checkpoints.side_effect = save
     pipeline = StreamCandlePipeline(redis=AsyncMock(), checkpoint_store=checkpoints)
-    candles = tuple(_checkpoint(f"ASSET-{index}-USD") for index in range(600))
+    candles = tuple(_checkpoint(f"ASSET-{index}-USD") for index in range(263))
 
     failed = await pipeline._save_checkpoints(candles)
 
-    assert failed == candles[500:]
-    assert persisted == list(candles[:500])
+    assert failed == candles[100:]
+    assert persisted == list(candles[:100])
     assert checkpoints.save_checkpoints.await_count == 2
+    assert all(0 < call.kwargs["timeout_seconds"] <= 1 for call in checkpoints.save_checkpoints.await_args_list)
+
+
+@pytest.mark.asyncio
+async def test_large_checkpoint_flush_splits_production_sized_backlog_into_small_chunks():
+    persisted = []
+
+    async def save(candles, *, timeout_seconds, histories):
+        persisted.extend(candles)
+
+    checkpoints = AsyncMock()
+    checkpoints.save_checkpoints.side_effect = save
+    pipeline = StreamCandlePipeline(redis=AsyncMock(), checkpoint_store=checkpoints)
+    candles = tuple(_checkpoint(f"ASSET-{index}-USD") for index in range(263))
+
+    failed = await pipeline._save_checkpoints(candles)
+
+    assert failed == ()
+    assert persisted == list(candles)
+    assert [len(call.args[0]) for call in checkpoints.save_checkpoints.await_args_list] == [100, 100, 63]
     assert all(0 < call.kwargs["timeout_seconds"] <= 1 for call in checkpoints.save_checkpoints.await_args_list)
 
 
