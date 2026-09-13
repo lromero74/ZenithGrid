@@ -181,7 +181,7 @@ async def start_market_stream(app: Any, settings: Any, redis: Any, *, rest_monit
                 raise RuntimeError("stream execution requires the active trading leader generation")
             route_ownership_controller = StreamRouteOwnershipController(
                 store=RouteOwnershipStore(redis),
-                lease=StreamOwnershipLease(redis),
+                lease=StreamOwnershipLease(redis, ttl_seconds=180),
                 leader_generation=leader_generation,
                 allowed_routes=config.canary_routes,
             )

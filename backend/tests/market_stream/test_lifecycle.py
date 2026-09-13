@@ -350,6 +350,7 @@ async def test_execution_lifecycle_wires_exact_leader_controller_handler_and_dur
         pipeline = MagicMock()
         assert factory(index, pipeline) is coordinator_class.return_value
 
+    lease_class.assert_called_once_with(redis, ttl_seconds=180)
     controller_class.assert_called_once_with(
         store=store_class.return_value,
         lease=lease_class.return_value,
