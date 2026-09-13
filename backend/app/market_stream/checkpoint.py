@@ -6,8 +6,8 @@ Two complementary persistence shapes share one encoding:
   continuity and builder dedup across restarts.
 - A bounded per-series history list so a restart can re-install the warmed
   lookback history instead of re-fetching it through the shared REST budget.
-  History entries are appended on the same batched pipeline as checkpoints and
-  trimmed to the series' registered capacity; restore keeps only the longest
+  History entries are merged atomically by candle start and trimmed to the
+  series' registered capacity; restore keeps only the longest
   contiguous aligned suffix, so any hole fails closed into ordinary
   restart-gap repair.
 """
@@ -26,6 +26,44 @@ from app.utils.candle_utils import TIMEFRAME_MAP
 _CHECKPOINT_PREFIX = "zenith:market-stream:candle"
 _HISTORY_PREFIX = "zenith:market-stream:candle-history"
 _CHECKPOINT_BATCH_SIZE = 250
+
+
+# Keep the existing list encoding while deduplicating before capacity trimming.
+# Every registered series updates its latest checkpoint and history atomically.
+_SAVE_HISTORY_LUA = """
+local capacity = tonumber(ARGV[1])
+local ttl = tonumber(ARGV[2])
+local incoming_latest = cjson.decode(ARGV[3])
+local prior_raw = redis.call('GET', KEYS[1])
+local prior = nil
+if prior_raw then
+    local ok, decoded = pcall(cjson.decode, prior_raw)
+    if ok and type(decoded) == 'table' and type(decoded.s) == 'number' then prior = decoded end
+end
+local stale = prior and prior.s > incoming_latest.s
+local by_start = {}
+for _, raw in ipairs(redis.call('LRANGE', KEYS[2], 0, -1)) do
+    local ok, candle = pcall(cjson.decode, raw)
+    if ok and type(candle) == 'table' and type(candle.s) == 'number' then
+        by_start[candle.s] = raw
+    end
+end
+for i = 3, #ARGV do
+    local candle = cjson.decode(ARGV[i])
+    if not stale or not by_start[candle.s] then by_start[candle.s] = ARGV[i] end
+end
+if stale then by_start[prior.s] = prior_raw else by_start[incoming_latest.s] = ARGV[3] end
+local starts = {}
+for start, _ in pairs(by_start) do table.insert(starts, start) end
+table.sort(starts)
+redis.call('DEL', KEYS[2])
+for i = math.max(1, #starts - capacity + 1), #starts do
+    redis.call('RPUSH', KEYS[2], by_start[starts[i]])
+end
+redis.call('EXPIRE', KEYS[2], ttl)
+if not stale then redis.call('SET', KEYS[1], ARGV[3], 'EX', ttl) end
+return #starts
+"""
 
 
 class CheckpointError(ValueError):
@@ -154,6 +192,7 @@ class CandleCheckpointStore:
         candles: Iterable[ClosedCandle],
         *,
         timeout_seconds: float | None = None,
+        histories: Mapping[tuple[str, str], tuple[ClosedCandle, ...]] | None = None,
     ) -> None:
         if timeout_seconds is not None and timeout_seconds <= 0:
             raise ValueError("checkpoint timeout_seconds must be positive")
@@ -163,12 +202,20 @@ class CandleCheckpointStore:
             else None
         )
         encoded = []
+        histories = histories or {}
         for candle in candles:
             interval = TIMEFRAME_MAP.get(candle.timeframe)
             if interval is None:
                 raise ValueError("checkpoint timeframe is unsupported")
             payload = _encode_candle(candle)
             series = (candle.product_id, candle.timeframe)
+            capacity = self._history_capacities.get(series)
+            history = tuple(histories.get(series, ()))
+            if history and (capacity is None or len(history) > capacity):
+                raise ValueError("checkpoint history exceeds registered capacity")
+            if any((item.product_id, item.timeframe) != series or item.start > candle.start for item in history):
+                raise ValueError("checkpoint history does not match its latest candle")
+            encoded_history = tuple(_encode_candle(item) for item in history)
             encoded.append((
                 self.checkpoint_key(candle.product_id, candle.timeframe),
                 payload,
@@ -177,16 +224,16 @@ class CandleCheckpointStore:
                 self.history_key(candle.product_id, candle.timeframe)
                 if series in self._history_capacities
                 else None,
+                encoded_history,
             ))
 
         for offset in range(0, len(encoded), _CHECKPOINT_BATCH_SIZE):
             pipeline = self.redis.pipeline(transaction=False)
-            for key, payload, ttl, capacity, history_key in encoded[offset:offset + _CHECKPOINT_BATCH_SIZE]:
-                pipeline.set(key, payload, ex=ttl)
-                if history_key is not None:
-                    pipeline.rpush(history_key, payload)
-                    pipeline.ltrim(history_key, -capacity, -1)
-                    pipeline.expire(history_key, ttl)
+            for key, payload, ttl, capacity, history_key, history in encoded[offset:offset + _CHECKPOINT_BATCH_SIZE]:
+                if history_key is None:
+                    pipeline.set(key, payload, ex=ttl)
+                else:
+                    pipeline.eval(_SAVE_HISTORY_LUA, 2, key, history_key, capacity, ttl, payload, *history)
             try:
                 remaining = deadline - asyncio.get_running_loop().time() if deadline is not None else None
                 if remaining is not None and remaining <= 0:
