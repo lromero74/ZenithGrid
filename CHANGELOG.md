@@ -1,5 +1,11 @@
 # Changelog
 
+## [v3.42.6] - 2026-09-13
+
+### Changed
+
+- Allow a higher bounded canonical-close request capacity for large streaming bot cohorts, so active bots can keep stream execution enabled when the exchange product universe exceeds the previous 240-per-minute ceiling.
+
 ## [v3.42.5] - 2026-09-13
 
 ### Added
