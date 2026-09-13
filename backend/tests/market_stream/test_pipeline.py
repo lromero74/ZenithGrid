@@ -459,6 +459,31 @@ async def test_partial_checkpoint_batch_failure_counts_only_unpersisted_remainde
 
 
 @pytest.mark.asyncio
+async def test_large_checkpoint_flush_retries_only_failed_writer_chunk():
+    persisted = []
+    calls = 0
+
+    async def save(candles, *, timeout_seconds, histories):
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise CheckpointBatchError("checkpoint chunk failed", failed_count=len(candles))
+        persisted.extend(candles)
+
+    checkpoints = AsyncMock()
+    checkpoints.save_checkpoints.side_effect = save
+    pipeline = StreamCandlePipeline(redis=AsyncMock(), checkpoint_store=checkpoints)
+    candles = tuple(_checkpoint(f"ASSET-{index}-USD") for index in range(600))
+
+    failed = await pipeline._save_checkpoints(candles)
+
+    assert failed == candles[500:]
+    assert persisted == list(candles[:500])
+    assert checkpoints.save_checkpoints.await_count == 2
+    assert all(0 < call.kwargs["timeout_seconds"] <= 1 for call in checkpoints.save_checkpoints.await_args_list)
+
+
+@pytest.mark.asyncio
 async def test_midminute_restart_quarantines_partial_first_bucket():
     checkpoints = AsyncMock()
     checkpoints.load_checkpoint.return_value = None

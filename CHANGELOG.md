@@ -1,5 +1,11 @@
 # Changelog
 
+## [v3.42.11] - 2026-09-13
+
+### Fixed
+
+- Persist large live streaming candle-history checkpoint flushes in bounded chunks so a restart does not drop bots back to near-cold indicator history after checkpoint backpressure.
+
 ## [v3.42.10] - 2026-09-13
 
 ### Fixed
