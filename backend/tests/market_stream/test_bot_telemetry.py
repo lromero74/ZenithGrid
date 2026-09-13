@@ -759,3 +759,57 @@ async def test_debounce_publishes_each_exact_account_scope_once():
     assert await store.read_bot_stream_telemetry(11, 21, 31) is None
     assert len(redis.values) == 3
     await tracker.stop()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('blocked_reason,expected', [
+    ('ONE_MINUTE:insufficient_history', 'warming'),
+    ('ONE_MINUTE:gap', 'gap_repair'),
+    ('ONE_MINUTE:latest_closed_bucket_missing', 'stale_timeframe'),
+])
+async def test_waiting_snapshot_is_pending_not_evaluated_or_completed(blocked_reason, expected):
+    from dataclasses import replace
+    subscription = _subscription()
+    store = StreamBotTelemetryStore(FakeRedis())
+    tracker = StreamBotTelemetryTracker(store, StreamSubscriptionIndex((subscription,)))
+    ready = _work(subscription, 'BTC-USD')
+    waiting = replace(ready, snapshot=replace(ready.snapshot, blocked_reasons=(blocked_reason,)))
+    for _ in range(3):
+        await tracker.record_waiting(waiting)
+    await tracker.flush()
+    payload = await store.read_bot_stream_telemetry(10, 20, 30)
+    latest = payload['latest']
+    assert latest['evaluated_pairs'] == latest['suppressed_pairs'] == latest['failed_pairs'] == 0
+    assert latest['captured_pairs'] == 0
+    assert latest['pending_pairs'] == latest['eligible_pairs'] == 2
+    assert latest['coverage_pct'] == 0
+    assert latest['degraded_reasons'] == {expected: 1}
+    assert latest['evaluation_latency_ms_max'] is None
+    assert payload['rolling']['completed_pair_events'] == 0
+    assert payload['rolling']['passes'] == 1
+    await tracker.record_result(ready, _result(ready))
+    await tracker.record_waiting(waiting)
+    settled = tracker.snapshot_for_bot(10, 20, 30)
+    assert settled['latest']['evaluated_pairs'] == 1
+    assert settled['latest']['pending_pairs'] == 1
+    assert settled['latest']['degraded_reasons'] == {}
+    await tracker.stop()
+
+
+@pytest.mark.asyncio
+async def test_old_waiting_close_cannot_replace_latest_status_and_ready_input_is_rejected():
+    from dataclasses import replace
+    subscription = _subscription()
+    tracker = StreamBotTelemetryTracker(StreamBotTelemetryStore(FakeRedis()), StreamSubscriptionIndex((subscription,)))
+    current = _work(subscription, 'BTC-USD', start=120)
+    await tracker.record_result(current, _result(current))
+    old = _work(subscription, 'BTC-USD', start=60)
+    old = replace(old, snapshot=replace(old.snapshot, blocked_reasons=('ONE_MINUTE:gap',)))
+    await tracker.record_waiting(old)
+    with pytest.raises(ValueError, match='blocked snapshot'):
+        await tracker.record_waiting(current)
+    snapshot = tracker.snapshot_for_bot(10, 20, 30)
+    assert snapshot['latest']['candle_close'] == '1970-01-01T00:03:00+00:00'
+    assert snapshot['latest']['evaluated_pairs'] == 1
+    assert snapshot['latest']['degraded_reasons'] == {}
+    assert snapshot['rolling']['passes'] == 1

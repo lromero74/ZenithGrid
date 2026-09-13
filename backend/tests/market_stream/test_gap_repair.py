@@ -1364,7 +1364,7 @@ async def test_requirement_backfill_proves_a_bounded_gap_span_from_one_context_p
 
 
 @pytest.mark.asyncio
-async def test_requirement_backfill_keeps_exact_oldest_proof_when_gap_span_exceeds_one_page():
+async def test_requirement_backfill_proves_oldest_full_page_when_gap_span_exceeds_one_page():
     fetch = AsyncMock(return_value=[])
     service = BoundedCandleBackfill(fetch_candles=fetch, max_requests_per_run=1)
 
@@ -1374,8 +1374,8 @@ async def test_requirement_backfill_keeps_exact_oldest_proof_when_gap_span_excee
         gap_windows={("QUIET-USD", "ONE_MINUTE"): (60, 30_120)},
     )
 
-    fetch.assert_awaited_once_with("QUIET-USD", 0, 120, "ONE_MINUTE")
-    assert result.coverage_windows == {("QUIET-USD", "ONE_MINUTE"): (60, 120)}
+    fetch.assert_awaited_once_with("QUIET-USD", 60, 18_060, "ONE_MINUTE")
+    assert result.coverage_windows == {("QUIET-USD", "ONE_MINUTE"): (60, 18_060)}
     assert result.request_count == 1
 
 
@@ -1647,3 +1647,67 @@ async def test_shared_alias_admission_does_not_hide_starved_independent_repair()
         completed.update(result.completed)
         assert result.request_count <= 2
     assert completed == {priority, alias, independent}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('timeframe,interval,expected_count', [
+    ('ONE_MINUTE', 60, 300), ('THREE_MINUTE', 180, 100), ('ONE_HOUR', 3600, 5),
+])
+async def test_wide_gap_recovers_maximum_whole_target_buckets_per_rest_page(timeframe, interval, expected_count):
+    # Keep the oldest missing bucket while making useful progress across a
+    # long reconnect gap; one page can prove far more than one target candle.
+    start = 3600
+    end = start + 36_000
+    fetch = AsyncMock(return_value=[_rest_candle(start)])
+    service = BoundedCandleBackfill(fetch_candles=fetch, max_requests_per_run=1)
+    key = ('THIN-BTC', timeframe)
+    result = await service.backfill_requirements(
+        {key: 100}, end=end, gap_windows={key: (start, end)},
+    )
+    assert result.errors == {}
+    assert result.request_count == 1
+    assert len(result.completed[key]) == expected_count
+    assert result.coverage_windows[key] == (start, start + expected_count * interval)
+    assert result.completed[key][0].start == start
+    assert result.completed[key][-1].start == start + (expected_count - 1) * interval
+    assert all(candle.close == Decimal('100.5') for candle in result.completed[key])
+    fetch.assert_awaited_once_with('THIN-BTC', start, start + 18_000, 'ONE_MINUTE')
+
+
+@pytest.mark.asyncio
+async def test_sparse_three_minute_reconnect_catches_up_while_new_gap_arrives_and_keeps_quarantine():
+    key = ('ETH-BTC', 'THREE_MINUTE')
+    interval = 180
+    first_start = 3600
+    end = first_start + 200 * interval
+    store = CandleStore()
+    store.set_requirement(*key, 99)
+    store.set_parity_quarantine(*key, True)
+    for stamp in range(first_start, end, interval):
+        store.mark_gap(*key, bucket_start=stamp)
+
+    async def fetch(_product, start, _end, _timeframe):
+        return [_rest_candle(start)]
+
+    service = BoundedCandleBackfill(fetch_candles=fetch, max_requests_per_run=1)
+    counts = []
+    for batch in range(3):
+        window = store.get_gap_bucket_window(*key)
+        assert window is not None
+        result = await service.backfill_requirements({key: 99}, end=end, gap_windows={key: window})
+        assert result.errors == {}
+        counts.append(len(result.completed[key]))
+        merged = {candle.start: candle for candle in store.get_history(*key)}
+        merged.update({candle.start: candle for candle in result.completed[key]})
+        store.replace_history(
+            merged.values(), repaired_starts={candle.start for candle in result.completed[key]},
+            repaired_window=result.coverage_windows[key],
+            authoritative_empty_starts=result.authoritative_empty_starts.get(key),
+        )
+        if batch == 0:
+            store.mark_gap(*key, bucket_start=end)
+            end += interval
+    assert counts == [100, 100, 1]
+    assert store.get_gap_bucket_window(*key) is None
+    assert store.get_health(*key, include_parity_quarantine=False) is ProductStreamState.HEALTHY
+    assert store.get_health(*key) is ProductStreamState.GAP

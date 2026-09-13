@@ -455,8 +455,11 @@ class BoundedCandleBackfill:
             source_interval = TIMEFRAME_MAP[source_timeframe]
         source_count = (aligned_end - gap_anchor) // source_interval if anchored_gap else lookback * factor
         if anchored_gap and source_count > MAX_COINBASE_CANDLES_PER_REQUEST:
-            aligned_end = gap_anchor + target_interval
-            source_count = factor
+            # Keep proof anchored at the oldest gap, but consume the full page
+            # in whole target candles so a growing gap cannot outrun repair.
+            target_count = max(1, MAX_COINBASE_CANDLES_PER_REQUEST // factor)
+            source_count = target_count * factor
+            aligned_end = gap_anchor + target_count * target_interval
         needs_seed = self.request_owner == "repair" and not anchored_gap and source_count > 1
         planned_count = source_count + (1 if needs_seed else 0)
         request_count = (

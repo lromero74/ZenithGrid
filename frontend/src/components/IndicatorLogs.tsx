@@ -321,6 +321,16 @@ function IndicatorLogs({ botId, isOpen, onClose }: IndicatorLogsProps) {
                 </div>
               ))}
             </div>
+            {telemetry.stream.latest.evaluated_pairs === 0
+              && telemetry.stream.latest.pending_pairs > 0
+              && ['warming', 'gap_repair', 'stale_timeframe'].some(
+                reason => (telemetry.stream!.latest.degraded_reasons[reason] ?? 0) > 0,
+              ) && (
+              <p className="mt-2 rounded border border-amber-700/50 bg-amber-950/30 p-2 text-xs text-amber-200">
+                <span className="block font-medium">Latest reported status</span>
+                <span>Waiting for complete, current candle history before evaluating entry conditions.</span>
+              </p>
+            )}
             {Object.keys(telemetry.stream.latest.degraded_reasons).length > 0 && (
               <div className="mt-2 flex flex-wrap gap-1.5 text-[10px]">
                 {Object.entries(telemetry.stream.latest.degraded_reasons).map(([reason, count]) => (
