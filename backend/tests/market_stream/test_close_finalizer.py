@@ -8,6 +8,7 @@ import pytest
 from app.market_stream.close_finalizer import (
     CANONICAL_CLOSE_CONFIRMATION_LOOKBACK,
     CANONICAL_CLOSE_PUBLICATION_GRACE_SECONDS,
+    CANONICAL_CLOSE_REQUESTS_PER_PASS,
     CanonicalCloseFinalizer,
 )
 from app.market_stream.gap_repair import BoundedCandleBackfill, RequirementBackfillResult
@@ -113,23 +114,23 @@ async def test_finalizer_bounds_each_publication_pass_without_spending_the_minut
     finalizer = CanonicalCloseFinalizer(
         BoundedCandleBackfill(fetch_candles=fetch, max_requests_per_run=240),
         settle_delay_seconds=0,
-        max_requests_per_minute=10,
+        max_requests_per_minute=30,
     )
-    candles = tuple(_candle(product_id=f"COIN{i}-USD", start=120) for i in range(12))
+    candles = tuple(_candle(product_id=f"COIN{i}-USD", start=120) for i in range(36))
     finalizer.queue_canonical_closes(candles, queued_at=BASE_TIME)
 
     first = await finalizer.finalize_ready_candles(now=BASE_TIME)
-    assert len(first.finalized) == 8
-    assert fetch.await_count == 8
+    assert len(first.finalized) == CANONICAL_CLOSE_REQUESTS_PER_PASS
+    assert fetch.await_count == CANONICAL_CLOSE_REQUESTS_PER_PASS
 
     second = await finalizer.finalize_ready_candles(now=BASE_TIME + timedelta(seconds=6))
-    assert len(second.finalized) == 2
-    assert fetch.await_count == 10
+    assert len(second.finalized) == 30 - CANONICAL_CLOSE_REQUESTS_PER_PASS
+    assert fetch.await_count == 30
     assert set(first.finalized).isdisjoint(second.finalized)
 
     exhausted = await finalizer.finalize_ready_candles(now=BASE_TIME + timedelta(seconds=12))
     assert exhausted.finalized == ()
-    assert fetch.await_count == 10
+    assert fetch.await_count == 30
 
 
 @pytest.mark.asyncio
@@ -254,7 +255,7 @@ async def test_finalizer_canonicalizes_only_one_minute_source_candles():
     backfill.backfill_requirements.assert_awaited_once_with(
         {("BTC-USD", "ONE_MINUTE"): CANONICAL_CLOSE_CONFIRMATION_LOOKBACK},
         end=raw.start + 60,
-        request_limit=8,
+        request_limit=20,
     )
 
 
