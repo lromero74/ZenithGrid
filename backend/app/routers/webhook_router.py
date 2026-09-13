@@ -33,6 +33,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import settings
 from app.database import get_db
 from app.market_stream.config import StreamMarketDataConfig
+from app.services.stream_account_service import stream_account_eligible
 from app.market_stream.ownership import EvaluationEngine, get_bot_evaluation_engine
 from app.models import Bot
 
@@ -271,6 +272,9 @@ async def tradingview_webhook(
             StreamMarketDataConfig.from_settings(settings),
             strategy_type=bot.strategy_type,
             strategy_config=bot.strategy_config or {},
+            account_eligible=await stream_account_eligible(db, bot.account_id),
+            bot_market_type=bot.market_type or "spot",
+            bot_exchange_type=bot.exchange_type,
         )
         if evaluation_engine is EvaluationEngine.STREAM:
             return WebhookResponse(

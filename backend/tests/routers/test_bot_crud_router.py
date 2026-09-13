@@ -1556,3 +1556,51 @@ class TestBuildAccountBudgetAggregates:
             )
 
         assert result == {}
+
+
+@pytest.mark.asyncio
+@patch("app.strategies.StrategyRegistry.get_strategy")
+@patch("app.services.bot_validation_service.validate_bidirectional_budget_config", new_callable=AsyncMock)
+async def test_streaming_preference_round_trip_preserves_deals_and_scope(mock_bidir, mock_strategy, db_session):
+    """Preference changes affect only the requested bot and preserve frozen deals."""
+    from fastapi import HTTPException
+    from app.bot_routers.bot_crud_router import create_bot, update_bot
+    from app.bot_routers.schemas import BotCreate, BotUpdate
+
+    owner = _make_user(db_session, email="stream-owner@example.com")
+    stranger = _make_user(db_session, email="stream-stranger@example.com")
+    db_session.add_all([owner, stranger])
+    await db_session.flush()
+    accounts = [Account(user_id=user.id, name=f"Stream {i}", type="cex", exchange="coinbase")
+                for i, user in enumerate([owner, owner, stranger])]
+    db_session.add_all(accounts)
+    await db_session.flush()
+    bots = []
+    for i, account in enumerate(accounts):
+        result = await create_bot(
+            bot_data=BotCreate(name=f"Stream bot {i}", strategy_type="indicator_based", account_id=account.id,
+                               product_ids=["ETH-USDC"], strategy_config={"streaming_enabled": True}),
+            db=db_session, current_user=owner if i < 2 else stranger,
+        )
+        assert result.strategy_config["streaming_enabled"] is True
+        assert result.is_active is False
+        bots.append(await db_session.get(Bot, result.id))
+    snapshot = {"streaming_enabled": True, "take_profit_percentage": 2.0}
+    position = Position(bot_id=bots[0].id, account_id=accounts[0].id, product_id="ETH-USDC",
+                        status="open", strategy_config_snapshot=snapshot)
+    db_session.add(position)
+    await db_session.flush()
+    await update_bot(bot_id=bots[0].id, bot_update=BotUpdate(strategy_config={"streaming_enabled": False}),
+                     db=db_session, current_user=owner)
+    await db_session.refresh(position)
+    assert position.status == "open"
+    assert position.strategy_config_snapshot == snapshot
+    assert bots[0].is_active is False
+    assert bots[0].strategy_config["streaming_enabled"] is False
+    assert bots[1].strategy_config["streaming_enabled"] is True
+    assert bots[2].strategy_config["streaming_enabled"] is True
+    with pytest.raises(HTTPException) as error:
+        await update_bot(bot_id=bots[0].id, bot_update=BotUpdate(strategy_config={"streaming_enabled": True}),
+                         db=db_session, current_user=stranger)
+    assert error.value.status_code == 404
+    assert bots[0].strategy_config["streaming_enabled"] is False

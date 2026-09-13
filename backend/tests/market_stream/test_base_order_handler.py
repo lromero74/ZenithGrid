@@ -544,3 +544,15 @@ async def test_real_paper_handler_books_one_fenced_base_order_with_real_redis(
     assert positions[0].total_quote_spent == pytest.approx(100.0)
     assert paper.balances["USD"] == pytest.approx(900.0)
     await controller.stop()
+
+
+@pytest.mark.asyncio
+async def test_opt_out_after_enqueue_suppresses_before_analysis_or_order():
+    handler, evaluator, exchange_loader, engine_factory, engine = _handler(fence=_fence())
+    evaluator.prepare_current.return_value.bot.strategy_config['streaming_enabled'] = False
+    result = await handler(_work())
+    assert result.status == 'suppressed'
+    assert 'streaming disabled' in result.reason
+    evaluator.analyze_snapshot.assert_not_awaited()
+    exchange_loader.assert_not_awaited()
+    engine.process_signal.assert_not_awaited()

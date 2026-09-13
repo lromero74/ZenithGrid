@@ -95,6 +95,15 @@ class TestValidateStrategyConfigBounds:
             {"take_profit_order_type": "limit"},
         )
 
+    @pytest.mark.parametrize("value", [True, False])
+    def test_streaming_preference_accepts_booleans(self, value):
+        validate_strategy_config_bounds("indicator_based", {"streaming_enabled": value})
+
+    @pytest.mark.parametrize("value", ["true", "false", 1, 0, None, [], {}])
+    def test_streaming_preference_rejects_non_booleans(self, value):
+        with pytest.raises(ValidationError, match="streaming_enabled.*boolean"):
+            validate_strategy_config_bounds("indicator_based", {"streaming_enabled": value})
+
     def test_dynamic_allocation_rejected(self):
         from app.exceptions import ValidationError
         with pytest.raises(ValidationError, match="not implemented"):

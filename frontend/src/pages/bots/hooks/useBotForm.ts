@@ -211,7 +211,10 @@ export function useBotForm({
       )
       if (!strategy) return
 
-      const config: Record<string, unknown> = {}
+      const config: Record<string, unknown> = {
+        ...(formData.strategy_config.streaming_enabled !== undefined
+          ? { streaming_enabled: formData.strategy_config.streaming_enabled } : {}),
+      }
       strategy.parameters.forEach(
         (param: StrategyParameter) => {
           config[param.name] = param.default
@@ -323,7 +326,10 @@ export function useBotForm({
         reserved_usd_balance,
         budget_percentage,
         check_interval_seconds,
-        strategy_config: formData.strategy_config,
+        strategy_config: editingBot ? formData.strategy_config : {
+          streaming_enabled: true,
+          ...formData.strategy_config,
+        },
         exchange_type: formData.exchange_type,
         chain_id: formData.chain_id,
         dex_router: formData.dex_router,

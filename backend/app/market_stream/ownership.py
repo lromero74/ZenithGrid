@@ -48,6 +48,9 @@ def get_bot_evaluation_engine(
     *,
     strategy_type: str | None = None,
     strategy_config: dict | None = None,
+    account_eligible: bool | None = None,
+    bot_market_type: str | None = "spot",
+    bot_exchange_type: str = "cex",
 ) -> EvaluationEngine:
     """Resolve one bot's engine from validated operator-controlled configuration."""
     scope_ids = (account_id, bot_id, category_user_id)
@@ -55,13 +58,19 @@ def get_bot_evaluation_engine(
         raise ValueError("evaluation engine scope ids must be positive integers")
     if not isinstance(config, StreamMarketDataConfig):
         raise ValueError("evaluation engine config is invalid")
+    if account_eligible is False or bot_market_type not in (None, "spot") or bot_exchange_type != "cex":
+        return EvaluationEngine.REST
+    preference = (strategy_config or {}).get("streaming_enabled")
+    enrolled = (preference is True and account_eligible is True) or (
+        preference is None and scope_ids in config.canary_routes
+    )
     if config.enabled and config.shadow_mode and config.shadow_evaluation_enabled:
         return EvaluationEngine.STREAM_SHADOW
     if (
         config.enabled
         and not config.shadow_mode
         and config.execution_enabled
-        and scope_ids in config.canary_routes
+        and enrolled
         and strategy_type is not None
         and stream_supports_new_entries(strategy_type, strategy_config)
     ):
@@ -77,6 +86,9 @@ def rest_owns_new_entries(
     *,
     strategy_type: str | None = None,
     strategy_config: dict | None = None,
+    account_eligible: bool | None = None,
+    bot_market_type: str | None = "spot",
+    bot_exchange_type: str = "cex",
 ) -> bool:
     """Return whether REST may open positions for the bot under the ownership fence."""
     return get_bot_evaluation_engine(
@@ -86,4 +98,7 @@ def rest_owns_new_entries(
         config,
         strategy_type=strategy_type,
         strategy_config=strategy_config,
+        account_eligible=account_eligible,
+        bot_market_type=bot_market_type,
+        bot_exchange_type=bot_exchange_type,
     ) is not EvaluationEngine.STREAM

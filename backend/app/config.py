@@ -101,7 +101,7 @@ class Settings(BaseSettings):
     @model_validator(mode="after")
     def validate_stream_execution_gate(self) -> "Settings":
         self.get_stream_canary_bot_ids()
-        canary_routes = self.get_stream_canary_routes()
+        self.get_stream_canary_routes()
         acceptance_routes = self.get_stream_acceptance_routes()
         if self.stream_shadow_evaluation_enabled and (
             not self.stream_market_data_enabled or not self.stream_shadow_mode
@@ -114,10 +114,10 @@ class Settings(BaseSettings):
         ):
             raise ValueError("stream acceptance routes require shadow-only stream ingestion")
         if self.stream_execution_enabled and (
-            not self.stream_market_data_enabled or self.stream_shadow_mode or not canary_routes
+            not self.stream_market_data_enabled or self.stream_shadow_mode
         ):
             raise ValueError(
-                "stream execution requires non-shadow ingestion and an explicit exact canary route allowlist"
+                "stream execution requires non-shadow ingestion"
             )
         if self.stream_execution_enabled and self.stream_canonical_close_requests_per_minute <= 3:
             raise ValueError("stream execution requires canonical close capacity beyond the replay reserve")

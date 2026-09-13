@@ -19,6 +19,8 @@ from app.market_stream.route_ownership import (
     StreamOwnershipLease,
     _is_valid_fencing_identity,
 )
+from app.market_stream.config import StreamMarketDataConfig
+from app.market_stream.route_rollback import load_stream_ownership_records
 from app.market_stream.subscriptions import (
     BotStreamSubscription,
     StreamSubscriptionIndex,
@@ -63,6 +65,7 @@ class StreamRouteOwnershipController:
         allowed_routes: tuple[tuple[int, int, int], ...],
         renew_interval_seconds: float = DEFAULT_ROUTE_LEASE_RENEW_INTERVAL_SECONDS,
         token_factory: Callable[[], str] = lambda: str(uuid4()),
+        ownership_records_loader: Callable = load_stream_ownership_records,
     ) -> None:
         if any(not callable(getattr(store, name, None)) for name in (
             "initialize_rest", "begin_stream_transition", "hand_back_to_rest", "load",
@@ -76,7 +79,6 @@ class StreamRouteOwnershipController:
             raise ValueError("stream route leader generation is invalid")
         invalid_routes = (
             not isinstance(allowed_routes, tuple)
-            or not allowed_routes
             or any(
                 not isinstance(route, tuple)
                 or len(route) != 3
@@ -101,8 +103,13 @@ class StreamRouteOwnershipController:
         self.lease = lease
         self.leader_generation = leader_generation
         self.allowed_routes = frozenset(allowed_routes)
+        self.execution_config = StreamMarketDataConfig(
+            enabled=True, shadow_mode=False, execution_enabled=True, canary_routes=allowed_routes,
+        )
         self.renew_interval_seconds = float(renew_interval_seconds)
         self.token_factory = token_factory
+        self.ownership_records_loader = ownership_records_loader
+        self._known_scopes: set[RouteOwnershipScope] = set()
         self._fences: dict[RouteOwnershipScope, StreamRouteFence] = {}
         self._renew_task: asyncio.Task | None = None
         self._target_routes = 0
@@ -145,15 +152,16 @@ class StreamRouteOwnershipController:
             raise RuntimeError("stream route ownership is already active")
         self._target_routes = 0
         try:
+            records = await self.ownership_records_loader(self.store.redis)
+            self._known_scopes.update(record.scope for record in records if record.engine is not OwnershipEngine.REST)
+            desired = {
+                scope for subscription in subscription_index.subscriptions
+                if subscription.execution_enabled_for(self.execution_config)
+                for scope in self._scopes_for_subscription(subscription)
+            }
+            await self._hand_back_orphaned_scopes(desired)
             for subscription in subscription_index.subscriptions:
-                route = (
-                    subscription.account_id,
-                    subscription.bot_id,
-                    subscription.category_user_id,
-                )
-                if route not in self.allowed_routes:
-                    continue
-                if not subscription.new_entry_supported:
+                if not subscription.execution_enabled_for(self.execution_config):
                     continue
                 scopes = self._scopes_for_subscription(subscription)
                 self._target_routes += len(scopes)
@@ -171,14 +179,7 @@ class StreamRouteOwnershipController:
             raise ValueError("stream route replacement requires a subscription index")
         desired = {}
         for subscription in subscription_index.subscriptions:
-            route = (
-                subscription.account_id,
-                subscription.bot_id,
-                subscription.category_user_id,
-            )
-            if route not in self.allowed_routes:
-                continue
-            if not subscription.new_entry_supported:
+            if not subscription.execution_enabled_for(self.execution_config):
                 continue
             fingerprint = subscription_fingerprint(subscription)
             for scope in self._scopes_for_subscription(subscription):
@@ -202,7 +203,9 @@ class StreamRouteOwnershipController:
                 self._handback_failures += 1
                 raise RuntimeError(f"stream route replacement handback failed: {outcome.value}")
             self._fences.pop(fence.scope, None)
+            self._known_scopes.discard(fence.scope)
 
+        await self._hand_back_orphaned_scopes(set(desired))
         for scope, (subscription, _fingerprint) in desired.items():
             if scope not in self._fences:
                 self._fences[scope] = await self._activate_scope(scope, subscription)
@@ -263,6 +266,7 @@ class StreamRouteOwnershipController:
         scope: RouteOwnershipScope,
         subscription: BotStreamSubscription,
     ) -> StreamRouteFence:
+        self._known_scopes.add(scope)
         fingerprint = subscription_fingerprint(subscription)
         transition_token = self._new_token("transition")
         lease_token = self._new_token("lease")
@@ -301,6 +305,16 @@ class StreamRouteOwnershipController:
             await self._hand_back_fence(fence)
             raise
         return fence
+
+    async def _hand_back_orphaned_scopes(self, desired: set[RouteOwnershipScope]) -> None:
+        """Retire durable scopes even after renewal loss removed their local fence."""
+        for scope in tuple(self._known_scopes - desired - set(self._fences)):
+            try:
+                await self._reconcile_previous_leader(scope)
+            except Exception:
+                self._handback_failures += 1
+                raise
+            self._known_scopes.discard(scope)
 
     async def _reconcile_previous_leader(self, scope: RouteOwnershipScope) -> None:
         # A renewal failure revokes the local fence but leaves durable STREAM
