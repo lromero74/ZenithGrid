@@ -72,6 +72,26 @@ async def test_canonical_backfill_updates_existing_raw_source_and_preserves_newe
     assert pipeline.store.get_history("BTC-USD", "ONE_MINUTE") == (first, canonical, newer)
 
 
+def test_latest_one_minute_closes_returns_latest_restored_seed_per_product():
+    pipeline = StreamCandlePipeline(redis=AsyncMock(), checkpoint_store=AsyncMock())
+    pipeline.configure_requirements({
+        ("BTC-USD", "ONE_MINUTE"): 3,
+        ("ETH-USD", "ONE_MINUTE"): 3,
+        ("ETH-USD", "THREE_MINUTE"): 1,
+    })
+    btc_old = ClosedCandle(**{**_checkpoint(product_id="BTC-USD").__dict__, "start": 120})
+    btc_new = ClosedCandle(**{**_checkpoint(product_id="BTC-USD").__dict__, "start": 180})
+    eth_one = ClosedCandle(**{**_checkpoint(product_id="ETH-USD").__dict__, "start": 240})
+    eth_three = ClosedCandle(**{**eth_one.__dict__, "timeframe": "THREE_MINUTE", "start": 180})
+    pipeline.store.replace_history((btc_old, btc_new), recorded_at=BASE_TIME)
+    pipeline.store.replace_history((eth_one,), recorded_at=BASE_TIME)
+    pipeline.store.replace_history((eth_three,), recorded_at=BASE_TIME)
+
+    seeds = pipeline.latest_one_minute_closes(("ETH-USD", "BTC-USD", "MISSING-USD"))
+
+    assert seeds == (btc_new, eth_one)
+
+
 def _trade(
     trade_id: str,
     seconds: int,

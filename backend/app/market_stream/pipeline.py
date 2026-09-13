@@ -287,6 +287,15 @@ class StreamCandlePipeline(StreamPipelineReadinessMixin, StreamCheckpointWriterM
             for product, timeframe in self._requirements if timeframe == "ONE_MINUTE"
         }
 
+    def latest_one_minute_closes(self, product_ids: Iterable[str]) -> tuple[ClosedCandle, ...]:
+        """Return restored/latest one-minute closes for seeding restart-safe quiet windows."""
+        closes: list[ClosedCandle] = []
+        for product_id in sorted(set(product_ids)):
+            history = self.store.get_history(product_id, "ONE_MINUTE")
+            if history:
+                closes.append(history[-1])
+        return tuple(closes)
+
     def get_repair_fences(
         self,
         requirements: dict[tuple[str, str], int],

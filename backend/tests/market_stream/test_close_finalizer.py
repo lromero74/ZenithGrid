@@ -705,6 +705,28 @@ async def test_quiet_window_without_causal_seed_never_publishes_placeholder_pric
 
 
 @pytest.mark.asyncio
+async def test_restored_canonical_prior_resumes_quiet_windows_after_restart():
+    fetch = AsyncMock(return_value=[])
+    finalizer = CanonicalCloseFinalizer(
+        BoundedCandleBackfill(fetch_candles=fetch, max_requests_per_run=3, request_owner='canonical'),
+        settle_delay_seconds=0,
+    )
+    assert finalizer.seed_canonical_priors((_candle(start=36_000, close="100"),)) == 1
+
+    now = datetime.fromtimestamp(36_120, timezone.utc)
+    finalizer.queue_quiet_closes(('BTC-USD',), queued_at=now, close_watermarks={'BTC-USD': now})
+    result = await finalizer.finalize_ready_candles(now=now)
+
+    assert tuple(candle.start for candle in result.finalized) == (36_060,)
+    assert result.finalized[0]._synthetic
+    assert result.finalized[0].close == Decimal("100")
+    assert result.finalized[0].volume == 0
+    assert result.comparisons == ()
+    assert finalizer.pending_series == set()
+    fetch.assert_awaited_once()
+
+
+@pytest.mark.asyncio
 async def test_real_raw_close_upgrades_pending_quiet_reference_marker():
     finalizer = CanonicalCloseFinalizer(
         BoundedCandleBackfill(fetch_candles=AsyncMock(return_value=[{
