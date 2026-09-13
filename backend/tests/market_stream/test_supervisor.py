@@ -397,7 +397,7 @@ def test_rest_budget_keeps_canonical_capacity_for_restart_only_repair():
     budget.set_owner_limits.assert_called_once_with(repair=1, canonical=15, parity=1, replay=3)
 
 
-def test_rest_budget_preserves_one_canonical_request_during_active_restart_recovery():
+def test_rest_budget_preserves_canonical_floor_during_active_restart_recovery():
     budget = MagicMock(spec=StreamRestRequestBudget)
     budget.max_requests_per_minute = 20
     restart_gap = ("BTC-USD", "ONE_MINUTE")
@@ -418,7 +418,7 @@ def test_rest_budget_preserves_one_canonical_request_during_active_restart_recov
 
     supervisor._rebalance_rest_budget()
 
-    budget.set_owner_limits.assert_called_once_with(repair=16, canonical=1, parity=0, replay=3)
+    budget.set_owner_limits.assert_called_once_with(repair=13, canonical=4, parity=0, replay=3)
 
 
 def test_rest_budget_does_not_prioritize_warming_history_as_restart_recovery():
