@@ -272,6 +272,13 @@ class StreamCandlePipeline(StreamPipelineReadinessMixin, StreamCheckpointWriterM
         async with self._mutation_lock:
             return self.configure_requirements(requirements)
 
+    def get_close_watermarks(self) -> dict[str, datetime | None]:
+        """Expose source-confirmed close boundaries only for subscribed minute series."""
+        return {
+            product: self._product_close_watermarks.get(product)
+            for product, timeframe in self._requirements if timeframe == "ONE_MINUTE"
+        }
+
     def get_repair_fences(
         self,
         requirements: dict[tuple[str, str], int],
