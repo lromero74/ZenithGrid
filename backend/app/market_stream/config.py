@@ -11,6 +11,7 @@ class StreamMarketDataConfig(BaseModel):
     shadow_evaluation_enabled: bool = False
     execution_enabled: bool = False
     connection_shards: int = Field(default=12, ge=1, le=32)
+    evaluation_workers: int = Field(default=8, ge=1, le=32)
     market_trade_sources: int = Field(default=2, ge=1, le=2)
     subscribe_chunk_size: int = Field(default=50, ge=1, le=250)
     subscribe_delay_seconds: float = Field(default=0.25, ge=0.125, le=10)
@@ -48,6 +49,7 @@ class StreamMarketDataConfig(BaseModel):
             shadow_evaluation_enabled=settings.stream_shadow_evaluation_enabled,
             execution_enabled=settings.stream_execution_enabled,
             connection_shards=settings.stream_connection_shards,
+            evaluation_workers=settings.stream_evaluation_workers,
             market_trade_sources=settings.stream_market_trade_sources,
             subscribe_chunk_size=settings.stream_subscribe_chunk_size,
             subscribe_delay_seconds=settings.stream_subscribe_delay_seconds,

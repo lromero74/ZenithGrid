@@ -127,6 +127,10 @@ class IndicatorLog(Base):
     # What was evaluated
     product_id = Column(String, nullable=False)  # Trading pair (e.g., "ETH-BTC")
     phase = Column(String, nullable=False)  # "base_order", "safety_order", "take_profit"
+    evaluation_engine = Column(String, nullable=True)  # "stream" or "rest"
+    candle_start = Column(DateTime, nullable=True)
+    candle_close = Column(DateTime, nullable=True)
+    evaluation_latency_ms = Column(Float, nullable=True)
 
     # Overall result
     conditions_met = Column(Boolean, nullable=False)  # Did all conditions pass?

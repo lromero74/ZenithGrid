@@ -68,6 +68,7 @@ class TestStreamMarketDataSettings:
         assert settings.stream_shadow_evaluation_enabled is False
         assert settings.stream_execution_enabled is False
         assert settings.stream_connection_shards == 12
+        assert settings.stream_evaluation_workers == 8
         assert settings.stream_allowed_lateness_seconds == 1.5
         assert settings.get_stream_canary_routes() == []
         assert settings.get_stream_canary_bot_ids() == []
@@ -158,6 +159,10 @@ class TestStreamMarketDataSettings:
     def test_negative_stream_lateness_is_rejected_at_settings_load(self):
         with pytest.raises(ValidationError, match="stream_allowed_lateness_seconds"):
             Settings(stream_allowed_lateness_seconds=-1)
+
+    def test_stream_evaluation_workers_are_bounded(self):
+        with pytest.raises(ValidationError, match="stream_evaluation_workers"):
+            Settings(stream_evaluation_workers=0)
 
     def test_zero_stream_repair_interval_is_rejected_at_settings_load(self):
         with pytest.raises(ValidationError, match="stream_repair_interval_seconds"):
