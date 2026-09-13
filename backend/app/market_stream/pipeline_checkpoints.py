@@ -114,9 +114,21 @@ class StreamCheckpointWriterMixin:
             if remaining <= 0:
                 return batch
             try:
+                # The single writer snapshots trusted, fenced store contents at delivery time.
+                # Same-start canonical corrections therefore follow publication order.
+                histories = {
+                    (candle.product_id, candle.timeframe): self.store.get_history(candle.product_id, candle.timeframe)
+                    for candle in batch
+                }
+                latest = tuple(
+                    histories[(candle.product_id, candle.timeframe)][-1]
+                    if histories[(candle.product_id, candle.timeframe)] else candle
+                    for candle in batch
+                )
                 await self.checkpoints.save_checkpoints(
-                    batch,
+                    latest,
                     timeout_seconds=remaining,
+                    histories=histories,
                 )
             except CheckpointBatchError as exc:
                 failed_count = exc.failed_count

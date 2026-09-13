@@ -11,9 +11,10 @@ from app.utils.timeutil import utcnow
 from typing import Any, Dict, List, Optional
 
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import select
 
 from app.database import async_session_maker as _default_session_maker
-from app.models import IndicatorLog
+from app.models import Bot, IndicatorLog
 
 logger = logging.getLogger(__name__)
 
@@ -41,6 +42,9 @@ async def log_indicator_evaluation(
     indicators_snapshot: Optional[Dict[str, Any]] = None,
     current_price: Optional[float] = None,
     session_maker=None,
+    *,
+    account_id: Optional[int] = None,
+    user_id: Optional[int] = None,
 ) -> Optional[IndicatorLog]:
     """
     Log an indicator condition evaluation to the database.
@@ -58,6 +62,8 @@ async def log_indicator_evaluation(
         conditions_detail: List of condition evaluation details
         indicators_snapshot: All indicator values at evaluation time
         current_price: Current price at evaluation time
+        account_id: Optional exact account scope; requires user_id too
+        user_id: Owner of the bot when account-scoped logging is requested
 
     Returns:
         IndicatorLog record if created, None on error
@@ -79,6 +85,14 @@ async def log_indicator_evaluation(
 
         async with semaphore:
             async with sm() as log_db:
+                if account_id is not None or user_id is not None:
+                    if any(type(value) is not int or value <= 0 for value in (account_id, user_id, bot_id)):
+                        return None
+                    scoped_bot = await log_db.scalar(select(Bot.id).where(
+                        Bot.id == bot_id, Bot.account_id == account_id, Bot.user_id == user_id,
+                    ))
+                    if scoped_bot is None:
+                        return None
                 log_entry = IndicatorLog(
                     bot_id=bot_id,
                     timestamp=utcnow(),
