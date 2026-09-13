@@ -32,6 +32,10 @@ interface IndicatorLog {
   timestamp: string
   product_id: string
   phase: string
+  evaluation_engine: string | null
+  candle_start: string | null
+  candle_close: string | null
+  evaluation_latency_ms: number | null
   conditions_met: boolean
   conditions_detail: ConditionDetail[]
   indicators_snapshot: Record<string, unknown> | null
@@ -127,6 +131,12 @@ function IndicatorLogs({ botId, isOpen, onClose }: IndicatorLogsProps) {
       default:
         return phase
     }
+  }
+
+  const formatLatency = (latencyMs: number | null | undefined) => {
+    if (latencyMs == null || !Number.isFinite(latencyMs)) return null
+    if (latencyMs < 1000) return `${Math.round(latencyMs)} ms`
+    return `${(latencyMs / 1000).toFixed(1)} s`
   }
 
   const getPhaseColor = (phase: string) => {
@@ -440,6 +450,21 @@ function IndicatorLogs({ botId, isOpen, onClose }: IndicatorLogsProps) {
                         <span className="px-1.5 py-0.5 bg-cyan-600/20 border border-cyan-600/50 rounded text-xs font-medium text-cyan-300">
                           {log.product_id}
                         </span>
+                        {log.evaluation_engine && (
+                          <span className="px-1.5 py-0.5 bg-slate-700/60 border border-slate-600 rounded text-xs font-medium text-slate-200">
+                            {log.evaluation_engine === 'stream' ? 'Stream' : 'REST'}
+                          </span>
+                        )}
+                        {log.candle_close && (
+                          <span>
+                            Candle close {formatDateTime(log.candle_close)}
+                          </span>
+                        )}
+                        {formatLatency(log.evaluation_latency_ms) && (
+                          <span>
+                            Latency {formatLatency(log.evaluation_latency_ms)}
+                          </span>
+                        )}
                         {log.current_price && (
                           <span className="flex items-center space-x-1">
                             <Target className="w-3 h-3" />

@@ -189,6 +189,10 @@ async def test_live_base_evaluation_logs_conditions_before_signal_gate(base_sign
     logged = log.await_args.kwargs
     assert (logged["account_id"], logged["bot_id"], logged["user_id"]) == (10, 41, 7)
     assert logged["phase"] == "base_order"
+    assert logged["evaluation_engine"] == "stream"
+    assert logged["candle_start"].isoformat() == "1970-01-01T00:03:00"
+    assert logged["candle_close"].isoformat() == "1970-01-01T00:04:00"
+    assert logged["evaluation_latency_ms"] >= 0
     assert logged["conditions_detail"] == details
     assert logged["conditions_met"] is base_signal
     assert result.status == "evaluated"

@@ -172,6 +172,7 @@ async def start_market_stream(app: Any, settings: Any, redis: Any, *, rest_monit
                 rest_recorder=rest_decision_recorder,
                 comparison_observer=committed_observer,
                 bot_telemetry_store=StreamBotTelemetryStore(redis),
+                worker_count=config.evaluation_workers,
             )
         elif config.execution_enabled is True:
             leader_lease = getattr(app.state, "trading_leader_lease", None)
@@ -194,6 +195,7 @@ async def start_market_stream(app: Any, settings: Any, redis: Any, *, rest_monit
                     authorizer=entry_authorizer,
                 ),
                 bot_telemetry_store=StreamBotTelemetryStore(redis),
+                worker_count=config.evaluation_workers,
             )
         supervisor = CoinbaseStreamSupervisor(
             config,

@@ -272,7 +272,7 @@ async def test_lifecycle_passes_stopped_subscription_canaries_only_to_requiremen
 async def test_shadow_evaluation_factory_is_only_wired_by_explicit_flag():
     app = SimpleNamespace(state=SimpleNamespace())
     settings = MagicMock(stream_market_data_enabled=True)
-    config = MagicMock(parity_sample_size=0, shadow_evaluation_enabled=True)
+    config = MagicMock(parity_sample_size=0, shadow_evaluation_enabled=True, evaluation_workers=12)
     supervisor = MagicMock()
     supervisor.start = AsyncMock(return_value=True)
 
@@ -308,6 +308,7 @@ async def test_shadow_evaluation_factory_is_only_wired_by_explicit_flag():
         rest_recorder=None,
         comparison_observer=observer_class.return_value,
         bot_telemetry_store=telemetry_store_class.return_value,
+        worker_count=12,
     )
 
 
@@ -323,6 +324,7 @@ async def test_execution_lifecycle_wires_exact_leader_controller_handler_and_dur
         execution_enabled=True,
         canary_bot_ids=(99,),
         canary_routes=((10, 41, 7),),
+        evaluation_workers=12,
     )
     supervisor = MagicMock(start=AsyncMock(return_value=True))
 
@@ -367,6 +369,7 @@ async def test_execution_lifecycle_wires_exact_leader_controller_handler_and_dur
         state_store=state_class.return_value,
         handler=handler_class.return_value,
         bot_telemetry_store=telemetry_store_class.return_value,
+        worker_count=12,
     )
     assert supervisor_class.call_args.kwargs["route_ownership_controller"] is controller_class.return_value
 

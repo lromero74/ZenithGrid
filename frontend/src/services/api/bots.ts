@@ -17,6 +17,10 @@ export interface BotLogEntry {
   decision?: string | null;
   confidence?: number | null;
   phase?: string | null;
+  evaluation_engine?: 'rest' | 'stream' | string | null;
+  candle_start?: string | null;
+  candle_close?: string | null;
+  evaluation_latency_ms?: number | null;
   conditions_met?: boolean | null;
   position_status?: string | null;
   thinking?: string | null;
@@ -66,6 +70,10 @@ export interface IndicatorLogEntry extends BotLogEntry {
   bot_id: number;
   product_id: string;
   phase: string;
+  evaluation_engine: 'rest' | 'stream' | string | null;
+  candle_start: string | null;
+  candle_close: string | null;
+  evaluation_latency_ms: number | null;
   conditions_met: boolean;
   conditions_detail: IndicatorConditionDetail[];
   indicators_snapshot: Record<string, unknown> | null;

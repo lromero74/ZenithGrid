@@ -13,7 +13,7 @@ Phases:
 """
 
 import asyncio
-from datetime import timezone
+from datetime import datetime, timezone
 import logging
 import math
 from typing import Any, Dict, List, Optional, Tuple
@@ -466,10 +466,13 @@ async def _log_signal_decisions(
     monitor, db: AsyncSession, bot: Bot, product_id: str,
     signal_data: dict, current_price: float,
     existing_position: Optional[Position], indicators: dict,
+    candles_by_timeframe: Optional[dict] = None,
 ):
     """Log AI decisions and indicator condition evaluations."""
     await _log_ai_decision(monitor, db, bot, product_id, signal_data, current_price, existing_position, indicators)
-    await _log_indicator_evaluations(db, bot, product_id, signal_data, current_price, existing_position, indicators)
+    await _log_indicator_evaluations(
+        db, bot, product_id, signal_data, current_price, existing_position, indicators, candles_by_timeframe,
+    )
 
 
 async def _log_ai_decision(
@@ -547,6 +550,7 @@ async def _log_indicator_evaluations(
     db: AsyncSession, bot: Bot, product_id: str,
     signal_data: dict, current_price: float,
     existing_position: Optional[Position], indicators: dict,
+    candles_by_timeframe: Optional[dict] = None,
 ):
     """Log indicator condition evaluations for indicator-based bots."""
     condition_details = signal_data.get("condition_details")
@@ -563,6 +567,27 @@ async def _log_indicator_evaluations(
     )
     if not has_any_signal and existing_position is None:
         return
+    candle_start = None
+    candle_close = None
+    evaluation_latency_ms = None
+    if candles_by_timeframe:
+        try:
+            decision = execution_decision_from_candles(
+                account_id=bot.account_id,
+                bot_id=bot.id,
+                category_user_id=bot.user_id,
+                product_id=product_id,
+                candles_by_timeframe=candles_by_timeframe,
+                as_of_timestamp=int(utcnow().timestamp()),
+                allow_trailing_open=True,
+            )
+            candle_start = datetime.fromtimestamp(decision.candle_start, tz=timezone.utc).replace(tzinfo=None)
+            candle_close = datetime.fromtimestamp(
+                decision.candle_start + TIMEFRAME_MAP[decision.timeframe], tz=timezone.utc,
+            ).replace(tzinfo=None)
+            evaluation_latency_ms = max(0.0, (utcnow() - candle_close).total_seconds() * 1000)
+        except Exception:
+            logger.debug("Could not derive REST indicator log candle timing for %s", product_id, exc_info=True)
 
     has_position = existing_position is not None
 
@@ -592,6 +617,10 @@ async def _log_indicator_evaluations(
         await log_indicator_evaluation(
             db=db, bot_id=bot.id, product_id=product_id,
             phase=phase, conditions_met=conditions_met,
+            evaluation_engine="rest",
+            candle_start=candle_start,
+            candle_close=candle_close,
+            evaluation_latency_ms=evaluation_latency_ms,
             conditions_detail=details, indicators_snapshot=indicators,
             current_price=current_price,
         )
@@ -847,6 +876,7 @@ async def process_bot_pair(
         indicators = signal_data.get("indicators", {})
         await _log_signal_decisions(
             monitor, db, bot, product_id, signal_data, current_price, existing_position, indicators,
+            candles_by_timeframe,
         )
 
         # Phase 5: Execute trades
