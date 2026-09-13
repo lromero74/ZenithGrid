@@ -1,5 +1,11 @@
 # Changelog
 
+## [v3.42.9] - 2026-09-13
+
+### Fixed
+
+- Extend live stream route ownership leases during execution so large bot cohorts keep their route fences through transient Redis/checkpoint delays instead of losing hundreds of leases mid-renewal.
+
 ## [v3.42.8] - 2026-09-13
 
 ### Changed
