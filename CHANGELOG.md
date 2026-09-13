@@ -1,5 +1,11 @@
 # Changelog
 
+## [v3.42.12] - 2026-09-13
+
+### Fixed
+
+- Further reduce live streaming checkpoint write batches so production-sized candle-history flushes clear under Redis timeout pressure instead of retrying a few hundred retained histories.
+
 ## [v3.42.11] - 2026-09-13
 
 ### Fixed
