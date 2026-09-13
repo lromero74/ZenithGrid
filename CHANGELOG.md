@@ -1,5 +1,15 @@
 # Changelog
 
+## [v3.42.5] - 2026-09-13
+
+### Added
+
+- Show each indicator evaluation's source engine, candle close, and close-to-evaluation latency so delayed rows can be diagnosed without inferring from log insert time.
+
+### Changed
+
+- Increase default streaming evaluator workers from 4 to 8 through a bounded configuration setting, reducing close-to-evaluation delay while preserving existing route fences and queue limits.
+
 ## [v3.42.4] - 2026-09-12
 
 ### Fixed

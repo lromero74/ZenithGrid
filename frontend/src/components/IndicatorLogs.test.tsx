@@ -79,6 +79,10 @@ describe('IndicatorLogs', () => {
       timestamp: '2026-07-13T02:01:00',
       product_id: 'BTC-USD',
       phase: 'base_order',
+      evaluation_engine: null,
+      candle_start: null,
+      candle_close: null,
+      evaluation_latency_ms: null,
       conditions_met: true,
       current_price: 100000,
       indicators_snapshot: null,
@@ -194,6 +198,10 @@ describe('IndicatorLogs', () => {
         timestamp: '2026-07-09T20:00:00Z',
         product_id: 'BTC-USD',
         phase: 'base_order',
+        evaluation_engine: 'stream',
+        candle_start: '2026-07-09T19:59:00Z',
+        candle_close: '2026-07-09T20:00:00Z',
+        evaluation_latency_ms: 41000,
         conditions_met: false,
         current_price: 100000,
         indicators_snapshot: null,
@@ -222,6 +230,9 @@ describe('IndicatorLogs', () => {
 
     await waitFor(() => expect(screen.getByText('Spread %')).toBeInTheDocument())
 
+    expect(screen.getByText('Stream')).toBeInTheDocument()
+    expect(screen.getByText(/Candle close/)).toBeInTheDocument()
+    expect(screen.getByText('Latency 41.0 s')).toBeInTheDocument()
     expect(screen.queryByText('(FIFTEEN MINUTE)')).toBeInTheDocument()
     const spreadLabel = screen.getByText('Spread %')
     expect(spreadLabel.parentElement).not.toHaveTextContent('FIFTEEN MINUTE')

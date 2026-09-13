@@ -8,7 +8,7 @@ and cleaning up old logs.
 import pytest
 from app.utils.timeutil import utcnow
 from contextlib import asynccontextmanager
-from datetime import timedelta
+from datetime import datetime, timedelta
 from unittest.mock import patch
 
 from app.models import Bot, IndicatorLog, User, Account
@@ -99,6 +99,10 @@ class TestLogIndicatorEvaluation:
             conditions_detail=conditions,
             indicators_snapshot={"rsi_1h": 25.0},
             current_price=0.05,
+            evaluation_engine="stream",
+            candle_start=datetime(2026, 9, 13, 7, 36, 0),
+            candle_close=datetime(2026, 9, 13, 7, 37, 0),
+            evaluation_latency_ms=1234.5,
             session_maker=_mock_session_maker(db_session),
         )
         await db_session.flush()
@@ -109,6 +113,10 @@ class TestLogIndicatorEvaluation:
         assert result.phase == "base_order"
         assert result.conditions_met is True
         assert result.current_price == 0.05
+        assert result.evaluation_engine == "stream"
+        assert result.candle_start == datetime(2026, 9, 13, 7, 36, 0)
+        assert result.candle_close == datetime(2026, 9, 13, 7, 37, 0)
+        assert result.evaluation_latency_ms == 1234.5
 
     @pytest.mark.asyncio
     async def test_empty_conditions_returns_none(self, db_session):

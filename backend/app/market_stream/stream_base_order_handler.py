@@ -3,6 +3,7 @@
 from collections.abc import Awaitable, Callable
 import asyncio
 import logging
+from datetime import datetime, timezone
 from typing import Any
 
 from app.market_stream.entry_authorizer import (
@@ -91,6 +92,14 @@ class StreamBaseOrderHandler:
                 base_details = (signal.get("condition_details") or {}).get("base_order")
                 if base_details:
                     try:
+                        candle_start = datetime.fromtimestamp(work.trigger_start, tz=timezone.utc).replace(tzinfo=None)
+                        candle_close = datetime.fromtimestamp(
+                            work.snapshot.as_of_end, tz=timezone.utc,
+                        ).replace(tzinfo=None)
+                        evaluation_latency_ms = max(
+                            0.0,
+                            (datetime.now(timezone.utc).replace(tzinfo=None) - candle_close).total_seconds() * 1000,
+                        )
                         # Use the existing bounded diagnostic lane and an isolated
                         # session. Failed conditions are useful UI diagnostics too;
                         # only this live base phase belongs to the stream handler.
@@ -98,6 +107,10 @@ class StreamBaseOrderHandler:
                             await log_indicator_evaluation(
                                 db=db, bot_id=bot.id, account_id=bot.account_id, user_id=bot.user_id,
                                 product_id=work.snapshot.product_id, phase="base_order",
+                                evaluation_engine="stream",
+                                candle_start=candle_start,
+                                candle_close=candle_close,
+                                evaluation_latency_ms=evaluation_latency_ms,
                                 conditions_met=bool(signal.get("base_order_signal")),
                                 conditions_detail=base_details, indicators_snapshot=signal.get("indicators"),
                                 current_price=analysis.current_price,
