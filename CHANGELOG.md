@@ -1,5 +1,11 @@
 # Changelog
 
+## [v3.42.10] - 2026-09-13
+
+### Fixed
+
+- Preserve a meaningful canonical-close budget during restart recovery so history repair cannot starve current close finalization for large streaming bot cohorts.
+
 ## [v3.42.9] - 2026-09-13
 
 ### Fixed

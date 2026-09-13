@@ -12,6 +12,7 @@ from app.market_stream.rest_budget import (
     STREAM_PARITY_DIAGNOSTIC_REQUESTS_PER_MINUTE,
     STREAM_RECOVERY_EXERCISE_REPAIR_REQUESTS_PER_MINUTE,
     STREAM_REPLAY_REQUESTS_PER_MINUTE,
+    STREAM_RESTART_RECOVERY_CANONICAL_FLOOR_REQUESTS_PER_MINUTE,
     STREAM_RESTART_RECOVERY_CANONICAL_REQUESTS_PER_MINUTE,
 )
 
@@ -190,7 +191,14 @@ def rebalance_rest_budget(
         repair = min(STREAM_LIVE_GAP_REPAIR_REQUESTS_PER_MINUTE, available - 1)
         rest_budget.set_owner_limits(repair=repair, canonical=available - repair, parity=0, replay=replay)
     elif restart_recovery_pending and restart_repair_pending:
-        canonical = min(STREAM_RESTART_RECOVERY_CANONICAL_REQUESTS_PER_MINUTE, max(0, available - 1))
+        canonical = min(
+            max(
+                STREAM_RESTART_RECOVERY_CANONICAL_REQUESTS_PER_MINUTE,
+                available // 4,
+            ),
+            STREAM_RESTART_RECOVERY_CANONICAL_FLOOR_REQUESTS_PER_MINUTE,
+            max(0, available - 1),
+        )
         rest_budget.set_owner_limits(repair=available - canonical, canonical=canonical, parity=0, replay=replay)
     elif restart_repair_pending or background_repair_pending:
         repair = min(STREAM_HISTORY_REPAIR_REQUESTS_PER_MINUTE, available - 1)
