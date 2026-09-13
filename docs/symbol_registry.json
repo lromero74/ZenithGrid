@@ -5360,6 +5360,7 @@
         "_check_pattern_exit",
         "_check_percentage_exit",
         "_check_speculative_max_hold",
+        "_conditions_for_direction",
         "_evaluate_dca_price_condition",
         "_evaluate_phase_conditions",
         "_get_dca_reference_price",

@@ -224,9 +224,13 @@ class StreamRouteOwnershipController:
             try:
                 outcome = await self.lease.renew(scope, **fence.lease_arguments)
             except Exception as exc:
+                if self._fences.get(scope) is not fence:
+                    continue
                 logger.error("Stream route lease renewal failed for %s: %s", scope, exc)
                 self._renewal_failures += 1
                 self._fences.pop(scope, None)
+                continue
+            if self._fences.get(scope) is not fence:
                 continue
             if outcome is not OwnershipLeaseRenewOutcome.RENEWED:
                 logger.error("Stream route lease lost for %s: %s", scope, outcome.value)
@@ -299,11 +303,14 @@ class StreamRouteOwnershipController:
         return fence
 
     async def _reconcile_previous_leader(self, scope: RouteOwnershipScope) -> None:
+        # A renewal failure revokes the local fence but leaves durable STREAM
+        # ownership behind, including when this leader is still running. Recover
+        # that record through the same fenced handback as a previous leader;
+        # it refuses a still-live lease or an in-flight entry attempt.
         record = await self.store.load(scope)
         if (
             record is None
             or record.engine is OwnershipEngine.REST
-            or record.leader_generation == self.leader_generation
         ):
             return
         outcome = await self.store.hand_back_to_rest(

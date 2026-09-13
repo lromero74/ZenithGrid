@@ -1008,6 +1008,11 @@ class CoinbaseStreamSupervisor(
             if self.shadow_evaluation_coordinator is not None:
                 await self.shadow_evaluation_coordinator.replace_subscription_index(updated)
             self.subscription_index = updated
+        elif self.route_ownership_controller is not None:
+            # Lease loss revokes local execution fences without changing the
+            # subscription cohort. Retry exact-route recovery on every normal
+            # reconciliation, while preserving the scheduler and candle state.
+            await self.route_ownership_controller.replace_subscription_index(updated)
         self._eligible_products = products
         await self._subscribe_missing_products()
         self._configure_product_transports()

@@ -3,7 +3,7 @@
 from enum import Enum
 
 from app.market_stream.config import StreamMarketDataConfig
-from app.strategies.indicator_based_helpers import needs_aggregate_indicators
+from app.strategies.indicator_based_helpers import flatten_conditions, needs_aggregate_indicators
 
 
 SUPPORTED_STREAM_ENTRY_STRATEGIES = frozenset({"conditional_dca", "indicator_based"})
@@ -20,10 +20,15 @@ def stream_new_entry_unsupported_reason(strategy_type: str, strategy_config: dic
     if strategy_type not in SUPPORTED_STREAM_ENTRY_STRATEGIES:
         return "strategy is not supported by stream evaluation"
     config = strategy_config or {}
+    base_conditions = flatten_conditions(config.get("base_order_conditions", []))
+    tp_conditions = flatten_conditions(config.get("take_profit_conditions", []))
+    if config.get("enable_bidirectional") and not config.get("auto_mirror_conditions", True):
+        base_conditions += flatten_conditions(config.get("short_base_order_conditions", []))
+        tp_conditions += flatten_conditions(config.get("short_take_profit_conditions", []))
     needs = needs_aggregate_indicators(
-        config.get("base_order_conditions", []),
+        base_conditions,
         config.get("safety_order_conditions", []),
-        config.get("take_profit_conditions", []),
+        tp_conditions,
     )
     if needs["ai_buy"] or needs["ai_sell"] or needs["fear_greed"]:
         return "external indicators are not stream-safe"

@@ -102,6 +102,7 @@ class PhaseConditionEvaluator:
         expression: Union[Dict[str, Any], List[Dict[str, Any]]],
         current_indicators: Dict[str, Any],
         capture_details: bool = False,
+        legacy_logic: str = "and",
     ) -> Union[bool, tuple]:
         """Evaluate an expression treating crossing conditions as stateful comparisons.
 
@@ -114,7 +115,7 @@ class PhaseConditionEvaluator:
         """
         stateful_expr = self._substitute_crossing_operators(expression)
         return self.evaluate_expression(stateful_expr, current_indicators,
-                                        previous_indicators=None,
+                                        previous_indicators=None, legacy_logic=legacy_logic,
                                         capture_details=capture_details)
 
     def _evaluate_grouped_expression(
@@ -133,6 +134,15 @@ class PhaseConditionEvaluator:
         groups = expression.get("groups", [])
         group_logic = expression.get("groupLogic", "and")
 
+        if not groups:
+            return (False, []) if capture_details else False
+
+        if self.position_direction:
+            # Empty groups remain false; only groups emptied by direction exclusion disappear.
+            groups = [g for g in groups if not g.get("conditions") or any(
+                not c.get("direction") or c["direction"] == self.position_direction
+                for c in g.get("conditions", [])
+            )]
         if not groups:
             return (False, []) if capture_details else False
 
@@ -174,6 +184,9 @@ class PhaseConditionEvaluator:
         conditions = group.get("conditions", [])
         logic = group.get("logic", "and")
 
+        if self.position_direction:
+            conditions = [c for c in conditions
+                          if not c.get("direction") or c["direction"] == self.position_direction]
         if not conditions:
             return (False, []) if capture_details else False
 
@@ -230,6 +243,9 @@ class PhaseConditionEvaluator:
             If capture_details=False: True if conditions are met, False otherwise
             If capture_details=True: (bool, List[Dict]) tuple
         """
+        if self.position_direction:
+            conditions = [c for c in conditions
+                          if not c.get("direction") or c["direction"] == self.position_direction]
         if not conditions:
             return (False, []) if capture_details else False
 

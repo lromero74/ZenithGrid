@@ -11,6 +11,7 @@ from app.strategies.indicator_based_indicators import IndicatorCalculationMixin
 
 class IndicatorHarness(IndicatorCalculationMixin):
     def __init__(self):
+        self.config = {}
         self.base_order_conditions = []
         self.safety_order_conditions = []
         self.take_profit_conditions = []
