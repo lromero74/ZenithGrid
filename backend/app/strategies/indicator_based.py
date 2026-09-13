@@ -39,7 +39,9 @@ from app.strategies import (
     StrategyRegistry,
     TradingStrategy,
 )
+from app.strategies.condition_mirror import ConditionMirror
 from app.strategies.indicator_based_helpers import (
+    flatten_conditions,
     needs_aggregate_indicators,
 )
 from app.strategies.indicator_based_indicators import IndicatorCalculationMixin
@@ -108,9 +110,11 @@ class IndicatorBasedStrategy(IndicatorCalculationMixin, TradingStrategy):
 
         # E8: Cache needs_aggregate_indicators result (config doesn't change per instance)
         self._needs_cache = needs_aggregate_indicators(
-            self.base_order_conditions,
+            flatten_conditions(self.base_order_conditions)
+            + flatten_conditions(self._conditions_for_direction("base_order", "short")),
             self.safety_order_conditions,
-            self.take_profit_conditions,
+            flatten_conditions(self.take_profit_conditions)
+            + flatten_conditions(self._conditions_for_direction("take_profit", "short")),
         )
 
     # =========================================================================
@@ -197,11 +201,26 @@ class IndicatorBasedStrategy(IndicatorCalculationMixin, TradingStrategy):
         # Both indicator conditions AND price drop must be met
         return indicator_signal and price_drop_met
 
+    def _conditions_for_direction(self, phase: str, direction: str) -> Any:
+        """Resolve explicit direction tags before optional short-side mirroring."""
+        expression = getattr(self, f"{phase}_conditions")
+        if direction != "short" or not self.config.get("enable_bidirectional", False):
+            return expression
+        # Explicit direction tags describe both sides already; preserve their intent.
+        if any(c.get("direction") for c in flatten_conditions(expression)):
+            return expression
+        if phase == "safety_order":
+            return expression
+        if self.config.get("auto_mirror_conditions", True):
+            return ConditionMirror.mirror_condition_group(expression)
+        return self.config.get(f"short_{phase}_conditions", [])
+
     def _evaluate_phase_conditions(
         self,
         current_indicators: Dict[str, Any],
         current_price: float,
         position: Optional[Any],
+        direction: Optional[str] = None,
     ) -> Tuple[bool, List, bool, List, bool, List]:
         """
         Evaluate conditions for each phase (base order, safety order, take profit).
@@ -213,20 +232,28 @@ class IndicatorBasedStrategy(IndicatorCalculationMixin, TradingStrategy):
                       safety_order_signal, safety_order_details,
                       take_profit_signal, take_profit_details)
         """
-        base_order_signal = False
+        direction = direction or getattr(position, "direction", None) or "long"
+        evaluator = PhaseConditionEvaluator(self.indicator_calculator, position_direction=direction)
+        base_conditions = self._conditions_for_direction("base_order", direction)
+        safety_conditions = self._conditions_for_direction("safety_order", direction)
+        tp_conditions = self._conditions_for_direction("take_profit", direction)
+        base_order_signal = bool(
+            self.config.get("enable_bidirectional", False)
+            and not self.base_order_conditions and not self.config.get("short_base_order_conditions")
+        )
         base_order_details: List = []
-        if self.base_order_conditions:
-            base_order_signal, base_order_details = self.phase_evaluator.evaluate_expression(
-                self.base_order_conditions, current_indicators, self.previous_indicators, self.base_order_logic,
+        if base_conditions:
+            base_order_signal, base_order_details = evaluator.evaluate_expression(
+                base_conditions, current_indicators, self.previous_indicators, self.base_order_logic,
                 capture_details=True
             )
 
         safety_order_signal = False
         safety_order_details: List = []
-        if self.safety_order_conditions:
+        if safety_conditions:
             # First evaluate the indicator conditions
-            indicator_signal, indicator_details = self.phase_evaluator.evaluate_expression(
-                self.safety_order_conditions, current_indicators, self.previous_indicators, self.safety_order_logic,
+            indicator_signal, indicator_details = evaluator.evaluate_expression(
+                safety_conditions, current_indicators, self.previous_indicators, self.safety_order_logic,
                 capture_details=True
             )
             safety_order_details = indicator_details
@@ -246,9 +273,9 @@ class IndicatorBasedStrategy(IndicatorCalculationMixin, TradingStrategy):
 
         take_profit_signal = False
         take_profit_details: List = []
-        if self.take_profit_conditions:
-            take_profit_signal, take_profit_details = self.phase_evaluator.evaluate_expression(
-                self.take_profit_conditions, current_indicators, self.previous_indicators, self.take_profit_logic,
+        if tp_conditions:
+            take_profit_signal, take_profit_details = evaluator.evaluate_expression(
+                tp_conditions, current_indicators, self.previous_indicators, self.take_profit_logic,
                 capture_details=True
             )
 
@@ -259,9 +286,10 @@ class IndicatorBasedStrategy(IndicatorCalculationMixin, TradingStrategy):
         # _compute_tp_exit will sell; if not, we continue holding.
         if (not take_profit_signal and position is not None
                 and getattr(position, 'tp_condition_armed', False)
-                and self.take_profit_conditions):
-            armed_signal, armed_details = self.phase_evaluator.evaluate_expression_as_state(
-                self.take_profit_conditions, current_indicators, capture_details=True
+                and tp_conditions):
+            armed_signal, armed_details = evaluator.evaluate_expression_as_state(
+                tp_conditions, current_indicators, capture_details=True,
+                legacy_logic=self.take_profit_logic,
             )
             if armed_signal:
                 take_profit_signal = True
@@ -385,12 +413,26 @@ class IndicatorBasedStrategy(IndicatorCalculationMixin, TradingStrategy):
             take_profit_signal, take_profit_details,
         ) = self._evaluate_phase_conditions(current_indicators, current_price, position)
 
-        return self._build_signal_response(
+        entry_signals = None
+        if position is None and self.config.get("enable_bidirectional", False):
+            short_result = self._evaluate_phase_conditions(current_indicators, current_price, None, direction="short")
+            entry_signals = {"long": base_order_signal, "short": short_result[0]}
+            base_order_signal = any(entry_signals.values())
+            base_order_details = [
+                {**detail, "direction": direction}
+                for direction, details in (("long", base_order_details), ("short", short_result[1]))
+                for detail in details
+            ]
+
+        response = self._build_signal_response(
             current_indicators, current_price, position,
             base_order_signal, base_order_details,
             safety_order_signal, safety_order_details,
             take_profit_signal, take_profit_details,
         )
+        if entry_signals is not None:
+            response["entry_signals"] = entry_signals
+        return response
 
     def calculate_base_order_size(self, balance: float) -> float:
         """Calculate base order size based on configuration.
@@ -468,8 +510,11 @@ class IndicatorBasedStrategy(IndicatorCalculationMixin, TradingStrategy):
         Returns:
             True if conditions met for this direction
         """
-        # For now, use the base_order_signal from signal_data
-        # In the future, this will evaluate direction-specific conditions
+        if (not self.base_order_conditions and not self.config.get("short_base_order_conditions")):
+            return True
+        if self.config.get("enable_bidirectional", False):
+            return signal_data.get("entry_signals", {}).get(direction, False)
+
         base_order_signal = signal_data.get("base_order_signal", False)
 
         # If no base order conditions configured, always allow entry
@@ -1104,7 +1149,8 @@ class IndicatorBasedStrategy(IndicatorCalculationMixin, TradingStrategy):
 
         # --- MINIMUM mode: TP% is floor, conditions trigger exit ---
         elif tp_mode == "minimum":
-            if take_profit_signal and self.take_profit_conditions:
+            tp_conditions = self._conditions_for_direction("take_profit", direction)
+            if take_profit_signal and tp_conditions:
                 min_profit = fee_adjusted_tp_floor(position, tp_pct if tp_pct is not None else 3.0)
                 if profit_pct >= min_profit:
                     return True, f"Take profit conditions met (profit: {profit_pct:.2f}%, net of fees)"
@@ -1113,7 +1159,7 @@ class IndicatorBasedStrategy(IndicatorCalculationMixin, TradingStrategy):
                 if position is not None:
                     position.tp_condition_armed = True
                 return False, f"Conditions met but profit too low after fees ({profit_pct:.2f}% < {min_profit:.2f}%)"
-            if not self.take_profit_conditions:
+            if not tp_conditions:
                 logger.warning("Minimum TP mode with no conditions configured - will never sell via TP")
 
         target_str = f"{tp_pct}%" if tp_pct is not None else "conditions"

@@ -579,3 +579,15 @@ class TestGetTimeframesForPhases:
         }
         result = get_timeframes_for_phases(config, ["base_order_conditions"])
         assert result == {"ONE_MINUTE"}
+
+
+@pytest.mark.parametrize('enabled,mirror,expected', [(True, False, 60), (True, True, 3600), (False, False, 3600)])
+@pytest.mark.parametrize('grouped', [False, True])
+def test_manual_short_timeframe_controls_polling(enabled, mirror, expected, grouped):
+    short = [{'type': 'rsi', 'timeframe': 'ONE_MINUTE'}]
+    config = {
+        'enable_bidirectional': enabled, 'auto_mirror_conditions': mirror,
+        'base_order_conditions': [{'type': 'rsi', 'timeframe': 'ONE_HOUR'}],
+        'short_base_order_conditions': {'groups': [{'conditions': short}]} if grouped else short,
+    }
+    assert calculate_bot_check_interval(config) == expected

@@ -225,6 +225,12 @@ def strategy_decision_fingerprint(signal: Mapping[str, Any] | None) -> str:
             "value": None if indicators is _MISSING else _canonical_json_value(indicators),
         },
     }
+    if "entry_signals" in signal:
+        entry_signals = signal["entry_signals"]
+        if (not isinstance(entry_signals, Mapping) or set(entry_signals) != {"long", "short"}
+                or any(not isinstance(value, bool) for value in entry_signals.values())):
+            raise ValueError("strategy decision directional flags must contain long and short booleans")
+        payload["entry_signals"] = dict(entry_signals)
     encoded = _encoded(payload)
     if len(encoded) > MAX_DECISION_STATE_BYTES:
         raise ValueError("strategy decision indicator state exceeds its memory bound")
