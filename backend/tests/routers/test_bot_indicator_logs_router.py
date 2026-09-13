@@ -104,6 +104,10 @@ class TestGetIndicatorScanTelemetry:
     async def test_exact_stream_canary_reports_split_entry_ownership(self, db_session, monkeypatch):
         from app.bot_routers.bot_indicator_logs_router import get_indicator_scan_telemetry
 
+        monkeypatch.setattr(
+            "app.bot_routers.bot_indicator_logs_router.load_bot_stream_telemetry", AsyncMock(return_value=None),
+        )
+
         async def fake_get_telemetry(_account_id, _bot_id):
             return {"bot_id": _bot_id, "eligible_pairs": 12, "selected_pairs": 6}
 
@@ -751,3 +755,44 @@ class TestGetIndicatorLogsSummary:
         assert result["total_evaluations"] == 1
         assert "ETH-BTC" in result["by_product"]
         assert "SOL-BTC" not in result["by_product"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("exchange,market_type,preference,expected", [
+    ("coinbase", "spot", True, "stream"),
+    ("coinbase", "spot", False, "rest"),
+    ("bybit", "spot", True, "rest"),
+    ("coinbase", "perps", True, "rest"),
+])
+async def test_editor_streaming_preference_reports_supported_engine(
+    db_session, monkeypatch, exchange, market_type, preference, expected,
+):
+    from app.bot_routers.bot_indicator_logs_router import get_indicator_scan_telemetry
+
+    monkeypatch.setattr(
+        "app.bot_routers.bot_indicator_logs_router.get_bot_scan_telemetry",
+        AsyncMock(return_value={"eligible_pairs": 1, "selected_pairs": 1}),
+    )
+    reader = AsyncMock(return_value=None)
+    monkeypatch.setattr("app.bot_routers.bot_indicator_logs_router.load_bot_stream_telemetry", reader)
+    for key, value in {"stream_market_data_enabled": True, "stream_shadow_mode": False,
+                       "stream_execution_enabled": True, "stream_canary_routes": ""}.items():
+        monkeypatch.setattr(f"app.bot_routers.bot_indicator_logs_router.settings.{key}", value)
+    user = _make_user()
+    db_session.add(user)
+    await db_session.flush()
+    account = Account(user_id=user.id, name="Preference", type="cex", exchange=exchange)
+    db_session.add(account)
+    await db_session.flush()
+    bot = await _make_bot(db_session, user)
+    bot.account_id = account.id
+    bot.strategy_type = "indicator_based"
+    bot.market_type = market_type
+    bot.strategy_config = {"streaming_enabled": preference}
+    await db_session.flush()
+    result = await get_indicator_scan_telemetry(bot.id, db_session, user)
+    assert result["entry_engine"] == expected
+    if expected == "stream":
+        reader.assert_awaited_once_with(account.id, bot.id, user.id)
+    else:
+        reader.assert_not_awaited()

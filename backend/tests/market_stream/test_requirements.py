@@ -23,7 +23,8 @@ def test_loader_rejects_invalid_subscription_only_bot_id(invalid_bot_id):
 
 
 @pytest.mark.asyncio
-async def test_loader_retains_all_phase_history_but_routes_only_current_entry_phase(db_session):
+@pytest.mark.parametrize("streaming_enabled", [True, False, None])
+async def test_loader_retains_all_phase_history_but_routes_only_current_entry_phase(db_session, streaming_enabled):
     user = User(email="stream-phase-route@example.com", hashed_password="x", created_at=utcnow())
     db_session.add(user)
     await db_session.flush()
@@ -36,6 +37,7 @@ async def test_loader_retains_all_phase_history_but_routes_only_current_entry_ph
         name="Phase route",
         strategy_type="indicator_based",
         strategy_config={
+            "streaming_enabled": streaming_enabled,
             "base_order_conditions": [{"indicator": "rsi", "timeframe": "FIVE_MINUTE"}],
             "take_profit_conditions": [{"indicator": "rsi", "timeframe": "ONE_MINUTE"}],
         },
@@ -61,6 +63,7 @@ async def test_loader_retains_all_phase_history_but_routes_only_current_entry_ph
         ("BTC-USD", "ONE_MINUTE", 200),
     )
     assert subscription.evaluation_requirements == (("BTC-USD", "FIVE_MINUTE", 200),)
+    assert subscription.streaming_enabled is streaming_enabled
     assert subscription.new_entry_supported is True
 
     bot.strategy_config = {"base_order_conditions": [{"type": "ai_buy", "timeframe": "FIVE_MINUTE"}]}
@@ -1009,3 +1012,28 @@ async def test_loader_excludes_stopped_bot_with_only_foreign_account_positions(d
 
     assert index.subscriptions == ()
     requirement_builder.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('market,exchange', [('perps', 'cex'), ('spot', 'dex')])
+async def test_loader_does_not_enroll_opted_in_unsupported_execution_market(db_session, market, exchange):
+    user = User(email='stream-market-boundary@example.com', hashed_password='x', created_at=utcnow())
+    db_session.add(user)
+    await db_session.flush()
+    account = Account(user_id=user.id, name='Coinbase', type='cex', exchange='coinbase', is_active=True)
+    db_session.add(account)
+    await db_session.flush()
+    bot = Bot(
+        user_id=user.id, account_id=account.id, name='Unsupported market', strategy_type='indicator_based',
+        strategy_config={'streaming_enabled': True}, product_ids=['BTC-USD'], is_active=True,
+        market_type=market, exchange_type=exchange,
+    )
+    db_session.add(bot)
+    await db_session.flush()
+
+    @asynccontextmanager
+    async def session_factory():
+        yield db_session
+
+    loader = StreamRequirementLoader(session_factory=session_factory)
+    assert (await loader.load_subscription_index({'BTC-USD'})).subscriptions == ()

@@ -481,19 +481,7 @@ class CoinbaseStreamSupervisor(
                 self._requirements,
             )
             required_products = {product_id for product_id, _timeframe in self._requirements}
-            required_transports = {
-                self._pinned_product_transports.get(product_id, product_id)
-                for product_id in required_products
-            }
-            canonical_capacity = self.config.canonical_close_requests_per_minute - (
-                STREAM_HISTORY_REPAIR_REQUESTS_PER_MINUTE
-                + STREAM_PARITY_DIAGNOSTIC_REQUESTS_PER_MINUTE
-                + STREAM_REPLAY_REQUESTS_PER_MINUTE
-            )
-            if self.config.execution_enabled and len(required_transports) > canonical_capacity:
-                raise RuntimeError(
-                    "stream execution canonical close capacity is below the eligible product universe"
-                )
+            self._validate_execution_capacity(requirements)
             products = tuple(product_id for product_id in products if product_id in required_products)
         acceptance_started_at = datetime.now(timezone.utc)
         fresh_evidence_generation = await restore_evidence_cohort(
@@ -594,8 +582,27 @@ class CoinbaseStreamSupervisor(
         if self.config.acceptance_routes:
             return subscription_index.for_routes(self.config.acceptance_routes)
         if self.config.execution_enabled:
-            return subscription_index.for_present_routes(self.config.canary_routes)
+            return StreamSubscriptionIndex(
+                subscription for subscription in subscription_index.subscriptions
+                if subscription.execution_enabled_for(self.config)
+            )
         return subscription_index
+
+    def _validate_execution_capacity(self, requirements: dict[tuple[str, str], int]) -> None:
+        """Apply the same public transport budget at startup and hot enrollment."""
+        if not self.config.execution_enabled:
+            return
+        required_transports = {
+            self._pinned_product_transports.get(product_id, product_id)
+            for product_id, _timeframe in requirements
+        }
+        canonical_capacity = self.config.canonical_close_requests_per_minute - (
+            STREAM_HISTORY_REPAIR_REQUESTS_PER_MINUTE
+            + STREAM_PARITY_DIAGNOSTIC_REQUESTS_PER_MINUTE
+            + STREAM_REPLAY_REQUESTS_PER_MINUTE
+        )
+        if len(required_transports) > canonical_capacity:
+            raise RuntimeError("stream execution canonical close capacity is below the eligible product universe")
 
     def _acceptance_requirements_for(
         self,
@@ -933,6 +940,7 @@ class CoinbaseStreamSupervisor(
         updated = self._scope_loaded_subscription_index(updated)
         if updated.route_count > DEFAULT_MAX_SHADOW_ROUTES:
             raise RuntimeError("Coinbase stream subscription routes exceed bounded capacity")
+        self._validate_execution_capacity(updated.requirements)
         changed = updated.subscriptions != self.subscription_index.subscriptions
         if changed:
             required_products = {product_id for product_id, _timeframe in updated.requirements}

@@ -73,6 +73,7 @@ def _controller(store=None, lease=None, **overrides):
         "allowed_routes": ((10, 41, 7), (11, 42, 7), (12, 43, 8)),
         "renew_interval_seconds": 0.01,
         "token_factory": lambda: "transition-1",
+        "ownership_records_loader": AsyncMock(return_value=()),
     }
     values.update(overrides)
     return StreamRouteOwnershipController(**values), store, lease
@@ -284,7 +285,7 @@ def test_controller_rejects_invalid_leader_generation():
         _controller(leader_generation="")
 
 
-@pytest.mark.parametrize("allowed_routes", [(), ((10, [41], 7),), ((10, 41, 7), (10, 41, 7))])
+@pytest.mark.parametrize("allowed_routes", [((10, [41], 7),), ((10, 41, 7), (10, 41, 7))])
 def test_controller_rejects_invalid_exact_allowlist_with_value_error(allowed_routes):
     with pytest.raises(ValueError, match="allowlist"):
         _controller(allowed_routes=allowed_routes)
@@ -581,4 +582,99 @@ async def test_renewal_failure_cannot_revoke_a_replacement_fence(real_market_str
         if not renewal.done():
             renewal.cancel()
             await asyncio.gather(renewal, return_exceptions=True)
+        await controller.stop()
+
+
+@pytest.mark.asyncio
+async def test_explicit_stream_preference_activates_then_hands_back_without_legacy_allowlist():
+    controller, store, lease = _controller(allowed_routes=())
+    subscription = _subscription(streaming_enabled=True)
+    store.load.side_effect = lambda scope: _record(scope, fingerprint=subscription_fingerprint(subscription))
+    assert await controller.activate_index(StreamSubscriptionIndex((subscription,))) == 2
+    store.hand_back_to_rest.reset_mock()
+    assert await controller.replace_subscription_index(
+        StreamSubscriptionIndex((_subscription(streaming_enabled=False),))
+    ) == 0
+    assert store.hand_back_to_rest.await_count == 2
+    assert not controller.active_scopes
+
+
+@pytest.mark.asyncio
+async def test_explicit_opt_out_overrides_legacy_controller_scope():
+    controller, store, lease = _controller()
+    assert await controller.activate_index(StreamSubscriptionIndex((_subscription(streaming_enabled=False),))) == 0
+    store.initialize_rest.assert_not_awaited()
+
+
+@pytest.mark.parametrize('preference', ['true', 1, 0, [], {}])
+def test_subscription_rejects_nonboolean_stream_preferences(preference):
+    with pytest.raises(ValueError, match='streaming'):
+        _subscription(streaming_enabled=preference)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('restart', [False, True])
+@pytest.mark.parametrize('blocked', [False, True])
+async def test_opt_out_hands_back_durable_route_after_lost_local_fence(real_market_stream_redis, restart, blocked):
+    store = RouteOwnershipStore(real_market_stream_redis)
+    lease = StreamOwnershipLease(real_market_stream_redis, ttl_seconds=30)
+    controller = StreamRouteOwnershipController(
+        store=store, lease=lease, leader_generation='opt-out-leader', allowed_routes=(),
+    )
+    opted_in = _subscription(streaming_enabled=True)
+    await controller.activate_index(StreamSubscriptionIndex((opted_in,)))
+    scopes = controller.active_scopes
+    for scope in scopes:
+        await real_market_stream_redis.delete(lease.lease_key(scope))
+    await controller.renew_once()
+    assert not controller.active_scopes
+    if blocked:
+        await real_market_stream_redis.set(scopes[0].entry_attempt_key, 'pending')
+    if restart:
+        controller = StreamRouteOwnershipController(
+            store=store, lease=lease, leader_generation='new-opt-out-leader', allowed_routes=(),
+        )
+    operation = controller.activate_index if restart else controller.replace_subscription_index
+    empty = StreamSubscriptionIndex(())
+    try:
+        if blocked:
+            with pytest.raises(RuntimeError, match='reconciliation is unavailable'):
+                await operation(empty)
+            assert (await store.load(scopes[0])).engine is OwnershipEngine.STREAM
+            await real_market_stream_redis.delete(scopes[0].entry_attempt_key)
+        assert await operation(empty) == 0
+        for scope in scopes:
+            assert (await store.load(scope)).engine is OwnershipEngine.REST
+    finally:
+        await controller.stop()
+
+
+@pytest.mark.asyncio
+async def test_opt_out_preserves_other_accounts_desired_routes(real_market_stream_redis):
+    store = RouteOwnershipStore(real_market_stream_redis)
+    lease = StreamOwnershipLease(real_market_stream_redis, ttl_seconds=30)
+    controller = StreamRouteOwnershipController(
+        store=store, lease=lease, leader_generation='account-retirement', allowed_routes=(),
+    )
+    retiring = _subscription(streaming_enabled=True)
+    retained = (
+        _subscription(streaming_enabled=True, account_id=11, bot_id=42),
+        _subscription(streaming_enabled=True, account_id=12, bot_id=43, category_user_id=8),
+    )
+    await controller.activate_index(StreamSubscriptionIndex((retiring, *retained)))
+    snapshots = {scope: await store.load(scope) for scope in controller.active_scopes}
+    for scope in controller.active_scopes:
+        if scope.account_id == 10:
+            await real_market_stream_redis.delete(lease.lease_key(scope))
+    await controller.renew_once()
+    try:
+        assert await controller.replace_subscription_index(StreamSubscriptionIndex(retained)) == 4
+        for scope, before in snapshots.items():
+            after = await store.load(scope)
+            if scope.account_id == 10:
+                assert after.engine is OwnershipEngine.REST
+            else:
+                assert after == before
+                assert controller.fence_for(scope) is not None
+    finally:
         await controller.stop()

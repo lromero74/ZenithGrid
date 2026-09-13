@@ -11,6 +11,7 @@ export interface MutationLike<TVars = void> {
 // keys forms may set (as `unknown`, never `any`). The same shape is used for a
 // bot's live config and for the snapshot frozen onto a position at open.
 export interface StrategyConfig {
+  streaming_enabled?: boolean;
   // sizing
   base_order_percentage?: number;
   base_order_value?: number;

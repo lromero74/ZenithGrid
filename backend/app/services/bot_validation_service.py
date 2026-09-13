@@ -31,6 +31,8 @@ def validate_strategy_config_bounds(strategy_type: str, config: Optional[dict]) 
     """
     if not config:
         return
+    if "streaming_enabled" in config and not isinstance(config["streaming_enabled"], bool):
+        raise ValidationError("streaming_enabled: expected a boolean")
     # Lazy import to avoid any import-cycle at module load.
     from app.strategies import StrategyRegistry
     try:
