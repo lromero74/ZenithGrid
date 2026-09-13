@@ -149,7 +149,12 @@ class CanonicalCloseFinalizer:
             if watermark is None or watermark.timestamp() < start + 60:
                 continue
             prior = self._canonical_priors.get((product, "ONE_MINUTE"))
-            if prior is not None and prior.start >= start:
+            if prior is None:
+                # Without a causally preceding canonical close there is no
+                # verified price to carry forward for a quiet minute. Real
+                # traded candles still enter through queue_canonical_closes().
+                continue
+            if prior.start >= start:
                 continue
             # The candidate identifies a window, not a market observation.
             # Only REST's response and a causally preceding verified close
