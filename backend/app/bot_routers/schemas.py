@@ -168,6 +168,10 @@ class IndicatorLogResponse(BaseModel):
     timestamp: datetime
     product_id: str
     phase: str  # "base_order", "safety_order", "take_profit"
+    evaluation_engine: Optional[str] = None
+    candle_start: Optional[datetime] = None
+    candle_close: Optional[datetime] = None
+    evaluation_latency_ms: Optional[float] = None
     conditions_met: bool
     conditions_detail: List[dict]
     indicators_snapshot: Optional[dict]

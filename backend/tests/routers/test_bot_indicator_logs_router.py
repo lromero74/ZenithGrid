@@ -51,7 +51,9 @@ async def _make_bot(db_session, user, name="IndicatorBot"):
 
 async def _make_indicator_log(db_session, bot, product_id="ETH-BTC",
                               phase="base_order", conditions_met=True,
-                              timestamp=None, current_price=0.05):
+                              timestamp=None, current_price=0.05,
+                              evaluation_engine=None, candle_start=None,
+                              candle_close=None, evaluation_latency_ms=None):
     """Create and flush an indicator log entry."""
     log = IndicatorLog(
         bot_id=bot.id,
@@ -63,6 +65,10 @@ async def _make_indicator_log(db_session, bot, product_id="ETH-BTC",
         ],
         indicators_snapshot={"rsi": 25.0, "macd": 0.001},
         current_price=current_price,
+        evaluation_engine=evaluation_engine,
+        candle_start=candle_start,
+        candle_close=candle_close,
+        evaluation_latency_ms=evaluation_latency_ms,
         timestamp=timestamp or utcnow(),
     )
     db_session.add(log)
@@ -380,7 +386,16 @@ class TestGetIndicatorLogs:
         t1 = utcnow() - timedelta(hours=2)
         t2 = utcnow()
         await _make_indicator_log(db_session, bot, phase="base_order", timestamp=t1)
-        await _make_indicator_log(db_session, bot, phase="take_profit", timestamp=t2)
+        await _make_indicator_log(
+            db_session,
+            bot,
+            phase="take_profit",
+            timestamp=t2,
+            evaluation_engine="stream",
+            candle_start=t2 - timedelta(minutes=1),
+            candle_close=t2,
+            evaluation_latency_ms=41000.25,
+        )
 
         result = await get_indicator_logs(
             bot_id=bot.id, limit=50, offset=0,
@@ -390,6 +405,10 @@ class TestGetIndicatorLogs:
         assert len(result) == 2
         # Most recent first
         assert result[0].phase == "take_profit"
+        assert result[0].evaluation_engine == "stream"
+        assert result[0].candle_start == t2 - timedelta(minutes=1)
+        assert result[0].candle_close == t2
+        assert result[0].evaluation_latency_ms == 41000.25
         assert result[1].phase == "base_order"
 
     @pytest.mark.asyncio

@@ -45,6 +45,10 @@ async def log_indicator_evaluation(
     *,
     account_id: Optional[int] = None,
     user_id: Optional[int] = None,
+    evaluation_engine: Optional[str] = None,
+    candle_start: Optional[Any] = None,
+    candle_close: Optional[Any] = None,
+    evaluation_latency_ms: Optional[float] = None,
 ) -> Optional[IndicatorLog]:
     """
     Log an indicator condition evaluation to the database.
@@ -64,6 +68,10 @@ async def log_indicator_evaluation(
         current_price: Current price at evaluation time
         account_id: Optional exact account scope; requires user_id too
         user_id: Owner of the bot when account-scoped logging is requested
+        evaluation_engine: Optional source engine ("stream" or "rest")
+        candle_start: Optional evaluated candle start timestamp
+        candle_close: Optional evaluated candle close timestamp
+        evaluation_latency_ms: Optional elapsed time from candle close to diagnostic write
 
     Returns:
         IndicatorLog record if created, None on error
@@ -98,6 +106,10 @@ async def log_indicator_evaluation(
                     timestamp=utcnow(),
                     product_id=product_id,
                     phase=phase,
+                    evaluation_engine=evaluation_engine,
+                    candle_start=candle_start,
+                    candle_close=candle_close,
+                    evaluation_latency_ms=evaluation_latency_ms,
                     conditions_met=conditions_met,
                     conditions_detail=conditions_detail,
                     indicators_snapshot=indicators_snapshot,
