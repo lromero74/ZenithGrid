@@ -1701,6 +1701,7 @@
         "record_captures",
         "record_result",
         "record_terminal",
+        "record_waiting",
         "replace_subscription_index",
         "snapshot_for_bot",
         "start",

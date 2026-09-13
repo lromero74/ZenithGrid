@@ -1121,6 +1121,7 @@ async def test_capture_skips_blocked_snapshots_without_consuming_durable_capacit
         FakeStateStore(),
         handler,
         max_pending=1,
+        bot_telemetry_store=StreamBotTelemetryStore(AsyncMock()),
     )
     await coordinator.start()
 
@@ -1131,6 +1132,14 @@ async def test_capture_skips_blocked_snapshots_without_consuming_durable_capacit
     assert journal.reserve_many_calls == []
     assert journal.pending == {}
     handler.assert_not_awaited()
+
+    snapshot = coordinator.bot_telemetry.snapshot_for_bot(10, 1, 100)
+    assert snapshot is not None
+    assert snapshot['latest']['evaluated_pairs'] == 0
+    assert snapshot['latest']['captured_pairs'] == 0
+    assert snapshot['latest']['pending_pairs'] == 1
+    assert snapshot['latest']['coverage_pct'] == 0
+    assert snapshot['latest']['degraded_reasons'] == {'warming': 1}
 
 
 @pytest.mark.asyncio
