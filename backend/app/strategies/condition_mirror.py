@@ -5,7 +5,7 @@ Automatically mirrors long entry/exit conditions to create short conditions.
 Example: "RSI crosses above 30" (long) becomes "RSI crosses below 70" (short)
 """
 
-from typing import Dict, List
+from typing import Dict, List, Union
 import logging
 
 logger = logging.getLogger(__name__)
@@ -26,6 +26,10 @@ class ConditionMirror:
 
     # Operator mirroring map
     OPERATOR_MIRRORS = {
+        "greater_equal": "less_equal",
+        "less_equal": "greater_equal",
+        "increasing": "decreasing",
+        "decreasing": "increasing",
         "crossing_above": "crossing_below",
         "crossing_below": "crossing_above",
         "greater_than": "less_than",
@@ -46,6 +50,11 @@ class ConditionMirror:
             Mirrored short condition dict
         """
         short_condition = long_condition.copy()
+
+        # Spread limits protect execution quality equally in either direction.
+        if long_condition.get("type") == "spread_pct":
+            short_condition["direction"] = "short"
+            return short_condition
 
         # Mirror operator if applicable
         operator = long_condition.get("operator", "")
@@ -86,16 +95,22 @@ class ConditionMirror:
         return short_condition
 
     @staticmethod
-    def mirror_condition_group(long_group: List[Dict]) -> List[Dict]:
+    def mirror_condition_group(long_group: Union[List[Dict], Dict]) -> Union[List[Dict], Dict]:
         """
         Mirror entire condition group (preserves AND/OR/NOT logic).
 
         Args:
-            long_group: List of long conditions (with AND/OR combinators)
+            long_group: Flat conditions or a grouped expression (with AND/OR combinators)
 
         Returns:
-            List of mirrored short conditions
+            Mirrored short expression preserving the input shape
         """
+        if isinstance(long_group, dict):
+            return {**long_group, "groups": [
+                {**group, "conditions": ConditionMirror.mirror_condition_group(group.get("conditions", []))}
+                for group in long_group.get("groups", [])
+            ]}
+
         mirrored_group = []
 
         for condition in long_group:

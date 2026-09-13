@@ -412,7 +412,10 @@ def calculate_bot_check_interval(bot_config: Dict[str, Any]) -> int:
     timeframes = []
 
     # Extract timeframes from all phases
-    for phase in ['base_order_conditions', 'safety_order_conditions', 'take_profit_conditions']:
+    phases = ['base_order_conditions', 'safety_order_conditions', 'take_profit_conditions']
+    if bot_config.get("enable_bidirectional") and not bot_config.get("auto_mirror_conditions", True):
+        phases += ['short_base_order_conditions', 'short_take_profit_conditions']
+    for phase in phases:
         phase_data = bot_config.get(phase, [])
 
         # Handle both formats:
@@ -531,6 +534,9 @@ def get_timeframes_for_phases(
     """
     timeframes = set()
 
+    if bot_config.get("enable_bidirectional") and not bot_config.get("auto_mirror_conditions", True):
+        phases = list(phases) + [f"short_{phase}" for phase in phases
+                                 if phase in ("base_order_conditions", "take_profit_conditions")]
     for phase in phases:
         phase_data = bot_config.get(phase, [])
 

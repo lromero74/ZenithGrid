@@ -238,3 +238,22 @@ def test_position_context_includes_strategy_consumed_fee_and_trade_price_inputs(
 
     assert context["position"]["entry_fees_quote"] == Decimal("1.25")
     assert context["trades"][0]["price"] == Decimal("100")
+
+
+def test_directional_decision_fingerprint_binds_each_side():
+    shared = {'base_order_signal': True, 'indicators': {'rsi': 50}}
+    long = {**shared, 'entry_signals': {'long': True, 'short': False}}
+    short = {**shared, 'entry_signals': {'long': False, 'short': True}}
+    both = {**shared, 'entry_signals': {'long': True, 'short': True}}
+    assert len({strategy_decision_fingerprint(signal) for signal in (shared, long, short, both)}) == 4
+    reordered = {**shared, 'entry_signals': {'short': False, 'long': True}}
+    assert strategy_decision_fingerprint(reordered) == strategy_decision_fingerprint(long)
+
+
+@pytest.mark.parametrize('entry_signals', [
+    None, [], {'long': True}, {'long': 1, 'short': False},
+    {'long': True, 'short': False, 'other': True},
+])
+def test_directional_decision_fingerprint_rejects_invalid_signals(entry_signals):
+    with pytest.raises(ValueError, match='directional'):
+        strategy_decision_fingerprint({'entry_signals': entry_signals})
