@@ -1,5 +1,11 @@
 # Changelog
 
+## [v3.41.40] - 2026-09-12
+
+### Fixed
+
+- Give the web and trading services time to start and let previous trading leases expire before watchdog recovery. Recovery restarts the application manager once and waits for both health checks, preserving intentional stops and avoiding disruptive container or unrelated-service restarts.
+
 ## [v3.41.39] - 2026-09-12
 
 ### Fixed
