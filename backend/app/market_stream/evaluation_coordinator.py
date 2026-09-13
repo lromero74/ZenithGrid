@@ -328,6 +328,10 @@ class ShadowEvaluationCoordinator:
                     as_of_end=candle.start + TIMEFRAME_MAP[candle.timeframe],
                 )
                 if not snapshot.ready:
+                    if self.bot_telemetry is not None:
+                        await self.bot_telemetry.record_waiting(ShadowEvaluationWork(
+                            subscription, candle.timeframe, candle.start, snapshot,
+                        ))
                     observed_at = monotonic()
                     if observed_at >= self._next_snapshot_diagnostic_at:
                         self._next_snapshot_diagnostic_at = observed_at + 60
@@ -469,6 +473,10 @@ class ShadowEvaluationCoordinator:
             as_of_end=pending.candle_start + TIMEFRAME_MAP[pending.route.timeframe],
         )
         if not snapshot.ready:
+            if self.bot_telemetry is not None:
+                await self.bot_telemetry.record_waiting(ShadowEvaluationWork(
+                    subscription, pending.route.timeframe, pending.candle_start, snapshot,
+                ))
             return None
         return ShadowEvaluationWork(subscription, pending.route.timeframe, pending.candle_start, snapshot)
 

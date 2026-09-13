@@ -366,6 +366,20 @@ class StreamBotTelemetryTracker:
             state.captured_products.add(work.snapshot.product_id)
             self._mark_dirty(work)
 
+    async def record_waiting(self, work: ShadowEvaluationWork) -> None:
+        """Expose blocked history without claiming capture, evaluation, or completion."""
+        if not isinstance(work, ShadowEvaluationWork) or work.snapshot.ready:
+            raise ValueError("stream bot waiting telemetry requires a blocked snapshot")
+        state = self._state_for(work)
+        if state is None:
+            return
+        previous = state.outcomes.get(work.snapshot.product_id)
+        if previous is not None and previous[0] != "waiting":
+            return
+        reason = self._degraded_reason(",".join(work.snapshot.blocked_reasons))
+        state.outcomes[work.snapshot.product_id] = ("waiting", None, reason)
+        self._mark_dirty(work)
+
     async def record_result(self, work: ShadowEvaluationWork, result: ShadowEvaluationResult) -> None:
         if result.route != work.shadow_route or result.candle_start != work.trigger_start:
             raise ValueError("stream bot telemetry result does not match work")
@@ -538,7 +552,7 @@ class StreamBotTelemetryTracker:
             for _outcome, _latency, reason in state.outcomes.values()
             if reason is not None
         )
-        completed = sum(counts.values())
+        completed = counts["evaluated"] + counts["suppressed"] + counts["failed"]
         return {
             "candle_close": datetime.fromtimestamp(state.candle_close, tz=timezone.utc).isoformat(),
             "eligible_pairs": state.eligible_pairs,
@@ -602,11 +616,11 @@ class StreamBotTelemetryTracker:
             return "capacity_gated"
         if "no longer listed" in normalized or "listed-product" in normalized:
             return "product_offline"
-        if "warming" in normalized or "incomplete" in normalized:
+        if "warming" in normalized or "incomplete" in normalized or "insufficient_history" in normalized:
             return "warming"
         if "gap" in normalized:
             return "gap_repair"
-        if "stale" in normalized or "requirements" in normalized:
+        if "stale" in normalized or "requirements" in normalized or "latest_closed_bucket_missing" in normalized:
             return "stale_timeframe"
         if "disconnected" in normalized:
             return "disconnected"
