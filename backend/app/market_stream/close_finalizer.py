@@ -1,10 +1,12 @@
 """Bounded canonical REST finalization for stream-triggered candle closes."""
 
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from decimal import Decimal
 
 from app.market_stream.gap_repair import BoundedCandleBackfill
-from app.market_stream.models import ClosedCandle
+from app.market_stream.models import ClosedCandle, is_valid_product_id
 from app.utils.candle_utils import MAX_COINBASE_CANDLES_PER_REQUEST, TIMEFRAME_MAP
 
 
@@ -33,6 +35,7 @@ class _PendingCanonicalClose:
     reference_attempts: int = 0
     authoritative_empty_reference: bool = False
     exact_reference_required: bool = False
+    reference_only: bool = False
 
 
 class CanonicalCloseFinalizer:
@@ -64,6 +67,7 @@ class CanonicalCloseFinalizer:
         self.max_requests_per_minute = max_requests_per_minute
         self.max_reference_attempts = max_reference_attempts
         self._pending: dict[tuple[str, str, int], _PendingCanonicalClose] = {}
+        self._canonical_priors: dict[tuple[str, str], ClosedCandle] = {}
         self._window_minute: int | None = None
         self._window_requests = 0
         self._attempted_closes = 0
@@ -115,7 +119,49 @@ class CanonicalCloseFinalizer:
             if candle.timeframe != "ONE_MINUTE":
                 continue
             key = (candle.product_id, candle.timeframe, candle.start)
-            self._pending.setdefault(key, _PendingCanonicalClose(candle, ready_at))
+            existing = self._pending.get(key)
+            if existing is None or existing.reference_only:
+                self._pending[key] = _PendingCanonicalClose(candle, ready_at)
+
+    def queue_quiet_closes(
+        self,
+        product_ids: Iterable[str],
+        *,
+        queued_at: datetime,
+        close_watermarks: Mapping[str, datetime | None] | None = None,
+    ) -> None:
+        """Queue bounded REST-only verification; placeholder prices are never published."""
+        if queued_at.tzinfo is None or queued_at.utcoffset() is None:
+            raise ValueError("quiet close queue time must be timezone-aware")
+        products = set(product_ids)
+        if any(not is_valid_product_id(product) for product in products):
+            raise ValueError("quiet close products are invalid")
+        start = (int((queued_at.timestamp() - self.settle_delay_seconds) // 60) - 1) * 60
+        self._canonical_priors = {key: prior for key, prior in self._canonical_priors.items() if key[0] in products}
+        self._pending = {
+            key: pending for key, pending in self._pending.items()
+            if key[0] in products and (not pending.reference_only or key[2] >= start)
+        }
+        if start < 0:
+            return
+        for product in sorted(products):
+            watermark = (close_watermarks or {}).get(product)
+            if watermark is None or watermark.timestamp() < start + 60:
+                continue
+            prior = self._canonical_priors.get((product, "ONE_MINUTE"))
+            if prior is not None and prior.start >= start:
+                continue
+            # The candidate identifies a window, not a market observation.
+            # Only REST's response and a causally preceding verified close
+            # may supply the resulting candle's price and volume.
+            marker = ClosedCandle(
+                product_id=product, timeframe="ONE_MINUTE", start=start,
+                open=Decimal(1), high=Decimal(1), low=Decimal(1), close=Decimal(1),
+                volume=Decimal(0), trade_count=0, _synthetic=True,
+            )
+            self._pending.setdefault((product, "ONE_MINUTE", start), _PendingCanonicalClose(
+                marker, queued_at, reference_only=True,
+            ))
 
     def _ready_close_batches(self, now: datetime) -> dict[int, list[_PendingCanonicalClose]]:
         """Combine ready minutes of each series into bounded reference windows."""
@@ -200,6 +246,20 @@ class CanonicalCloseFinalizer:
                         requirements.get(key, CANONICAL_CLOSE_CONFIRMATION_LOOKBACK),
                         (end - candle.start) // TIMEFRAME_MAP[candle.timeframe],
                     )
+                prior_candles = {}
+                for key, count in tuple(requirements.items()):
+                    prior = self._canonical_priors.get(key)
+                    continuity = (end - prior.start - 60) // 60 if prior is not None else 0
+                    if 0 < continuity <= MAX_COINBASE_CANDLES_PER_REQUEST:
+                        count = max(count, continuity)
+                        requirements[key] = count
+                        if end - count * 60 == prior.start + 60:
+                            prior_candles[key] = prior
+                    if key not in prior_candles and any(
+                        candidate.reference_only and candidate.candle.product_id == key[0]
+                        for candidate in candidates
+                    ):
+                        requirements[key] = max(requirements[key], CANONICAL_CLOSE_LOOKBACK)
                 backfill_limit = getattr(self.backfill, "max_requests_per_run", available)
                 if (
                     not isinstance(backfill_limit, int)
@@ -211,6 +271,7 @@ class CanonicalCloseFinalizer:
                     requirements,
                     end=end,
                     request_limit=min(available, backfill_limit),
+                    **({"prior_candles": prior_candles} if prior_candles else {}),
                 )
                 self._window_requests += result.request_count
                 self._request_count += result.request_count
@@ -222,18 +283,30 @@ class CanonicalCloseFinalizer:
                 for key, references in result.completed.items():
                     if key in requirements:
                         finalized.extend(references)
+                        if references:
+                            newest = max(references, key=lambda candle: candle.start)
+                            previous = self._canonical_priors.get(key)
+                            if previous is None or newest.start >= previous.start:
+                                self._canonical_priors[key] = newest
                 for candidate in candidates:
                     self._attempted_closes += 1
                     raw = candidate.candle
                     key = (raw.product_id, raw.timeframe)
                     pending_key = (*key, raw.start)
+                    current = self._pending.get(pending_key, candidate)
+                    if candidate.reference_only and not current.reference_only:
+                        if current.ready_at > now:
+                            continue
+                        candidate = current
+                        raw = current.candle
                     reference = next(
                         (candle for candle in result.completed.get(key, ()) if candle.start == raw.start),
                         None,
                     )
                     if reference is not None:
                         self._finalized_closes += 1
-                        comparisons.append((raw, reference))
+                        if not candidate.reference_only:
+                            comparisons.append((raw, reference))
                         self._pending.pop(pending_key, None)
                         continue
                     error = result.errors.get(key)
@@ -263,6 +336,7 @@ class CanonicalCloseFinalizer:
                         authoritative_empty_reference=(
                             candidate.authoritative_empty_reference or authoritative_empty_reference
                         ),
+                        reference_only=candidate.reference_only,
                         exact_reference_required=(
                             candidate.exact_reference_required
                             or (error is not None and "prior close" in error)

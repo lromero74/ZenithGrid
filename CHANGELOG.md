@@ -1,5 +1,12 @@
 # Changelog
 
+## [v3.42.2] - 2026-09-12
+
+### Fixed
+
+- Preserve quiet minutes between separate candle updates and verify fully quiet intervals against exchange history, allowing sparse trading pairs to build complete indicator candles.
+- Keep verified quiet candles separate from raw trade observations so they are not queued repeatedly or counted as raw comparison evidence. Exchange publication grace, request limits, and trade-safety checks remain in force.
+
 ## [v3.42.1] - 2026-09-12
 
 ### Fixed

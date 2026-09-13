@@ -6761,3 +6761,35 @@ async def test_hot_opt_in_above_canonical_capacity_preserves_previous_cohort():
     assert supervisor.subscription_index.subscriptions == ()
     pipeline.replace_requirements.assert_not_awaited()
     controller.replace_subscription_index.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_verified_quiet_canonical_close_is_not_requeued_or_counted_as_raw():
+    from app.market_stream.close_finalizer import CanonicalCloseFinalization
+    published_at = datetime(2026, 8, 9, 13, 20, tzinfo=timezone.utc)
+    reference = _closed_candle()
+    pipeline = AsyncMock(configure_product_transports=MagicMock())
+    pipeline.drain_parity_invalidations.return_value = ()
+    pipeline.apply_canonical_backfill.return_value = (reference,)
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True), redis=AsyncMock(), candle_pipeline=pipeline,
+    )
+    finalizer = MagicMock()
+    finalizer.finalize_ready_candles = AsyncMock(return_value=CanonicalCloseFinalization(
+        finalized=(reference,), comparisons=(), deferred=(), skipped=(),
+    ))
+    finalizer.finalization_telemetry.return_value = dict.fromkeys(
+        ('pending', 'ready', 'attempted', 'finalized', 'deferred', 'capacity_deferred',
+         'rest_errors', 'exact_candle_missing', 'requests'), 0,
+    )
+    supervisor.canonical_close_finalizer = finalizer
+    supervisor.parity_service = MagicMock()
+    supervisor.acceptance_tracker = MagicMock()
+    supervisor.shadow_close_capture_writer = MagicMock()
+    await supervisor.finalize_canonical_closes(now=published_at)
+    finalizer.queue_canonical_closes.assert_not_called()
+    supervisor.parity_service.enqueue_candles.assert_not_called()
+    supervisor.parity_service.record_canonical_pairs.assert_not_called()
+    supervisor.acceptance_tracker.record_candles.assert_not_called()
+    supervisor.acceptance_tracker.record_canonical_closes.assert_called_once()
+    supervisor.shadow_close_capture_writer.queue_closes.assert_called_once_with((reference,))
