@@ -239,3 +239,29 @@ class TestErrorListener:
             _job_error_handler(mock_event)
             mock_logger.error.assert_not_called()
             mock_logger.debug.assert_called_once()
+
+
+class TestAccountSnapshotScheduling:
+    """The daily snapshot must survive slow post-restart startups.
+
+    Regression: after crash-loop restarts the event loop stays saturated for
+    minutes (stream backfills, reconciliation retries). With APScheduler's
+    default ~1s misfire grace the startup+5min fire is skipped as a misfire
+    and the next run lands 24h later — silently starving the 7D/14D chart.
+    """
+
+    def test_account_snapshot_job_tolerates_slow_startup(self):
+        """account_snapshot must carry a generous misfire grace time."""
+        from app.monitor.scheduler import register_jobs
+
+        sched = AsyncIOScheduler()
+        register_jobs(utcnow(), scheduler=sched, process_role="trader")
+
+        job = sched.get_job("account_snapshot")
+        assert job is not None
+        assert isinstance(job.trigger, IntervalTrigger)
+        assert job.trigger.interval == timedelta(hours=24)
+        assert (job.misfire_grace_time or 0) >= 3600, (
+            f"misfire_grace_time={job.misfire_grace_time} — a saturated "
+            "post-restart loop would misfire the daily snapshot"
+        )
