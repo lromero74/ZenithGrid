@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## [v3.43.5] - 2026-09-18
+
+### Fixed
+
+- Allowed Coin Categories cards now show eligible-in-market counts alongside global totals ("12 of 122") when
+  the bot trades a whole market, so the eligible universe matches the deal estimate instead of implying every
+  enabled coin is tradeable.
+
 ## [v3.43.4] - 2026-09-18
 
 ### Fixed
