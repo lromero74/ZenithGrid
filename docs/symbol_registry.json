@@ -5712,6 +5712,7 @@
   "backend/app/trading_engine/soft_ceiling_config.py": {
     "classes": {},
     "functions": [
+      "get_configured_max_concurrent_deals",
       "is_soft_ceiling_enabled"
     ]
   },

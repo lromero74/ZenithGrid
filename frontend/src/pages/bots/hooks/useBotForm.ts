@@ -118,12 +118,15 @@ export function useBotForm({
     }
   }, [showModal, selectedAccount?.id])
 
-  // Calculate sensible maximum for concurrent deals
+  // Calculate the suggested upper bound for concurrent deals. This is simply
+  // the number of selected coins whose category is allowed. The
+  // max_simultaneous_same_pair setting is intentionally NOT multiplied here —
+  // it only gives the engine permission to open additional deals on the same
+  // coin when other coins aren't meeting entry conditions.
   const effectiveMaxDeals = useMemo(() => {
     if (!showModal) return 1
 
     const allowedCategories = formData.strategy_config?.allowed_categories || ['APPROVED', 'BORDERLINE']
-    const maxSimSamePair = formData.strategy_config?.max_simultaneous_same_pair || 1
 
     // If specific pairs are selected, count them (filtered by category)
     if (formData.product_ids.length > 0) {
@@ -132,13 +135,11 @@ export function useBotForm({
         const category = coinCategories[baseCurrency] || 'APPROVED'
         return allowedCategories.includes(category)
       })
-      const count = effectivePairs.length || 1
-      return count * maxSimSamePair
+      return effectivePairs.length || 1
     }
 
     // If no pairs selected, but market buttons are used ("BTC all", etc)
     // the sensible max is the count of ALL pairs in that market that match categories.
-    // We detect the market from the legacy product_id or default to BTC.
     const currentMarket = formData.product_id?.split('-')[1] || 'BTC'
     const potentialPairs = TRADING_PAIRS.filter(p => {
       if (p.group !== currentMarket) return false
@@ -146,38 +147,18 @@ export function useBotForm({
       return allowedCategories.includes(category)
     })
 
-    const count = potentialPairs.length || 1
-    return count * maxSimSamePair
-  }, [showModal, formData.product_ids, formData.product_id, formData.strategy_config?.allowed_categories, formData.strategy_config?.max_simultaneous_same_pair, coinCategories, TRADING_PAIRS])
+    return potentialPairs.length || 1
+  }, [showModal, formData.product_ids, formData.product_id, formData.strategy_config?.allowed_categories, coinCategories, TRADING_PAIRS])
 
   // Keep a ref to the latest formData so the auto-correct effect can read it
   // without subscribing to every formData change (avoids cascading renders).
   const formDataRef = useRef(formData)
   formDataRef.current = formData
 
-  // Auto-correct max_concurrent_deals if it exceeds effective maximum.
-  // Also caps max_simultaneous_same_pair so both fields stay consistent.
-  useEffect(() => {
-    if (!showModal) return
-
-    const currentConfig = formDataRef.current.strategy_config
-    const currentMax = currentConfig?.max_concurrent_deals
-    if (currentMax === undefined || currentMax <= effectiveMaxDeals) return
-
-    const updates: Record<string, number> = { max_concurrent_deals: effectiveMaxDeals }
-    const maxSimSamePair = currentConfig?.max_simultaneous_same_pair
-    if (maxSimSamePair !== undefined && maxSimSamePair > effectiveMaxDeals) {
-      updates.max_simultaneous_same_pair = effectiveMaxDeals
-    }
-
-    setFormData({
-      ...formDataRef.current,
-      strategy_config: {
-        ...formDataRef.current.strategy_config,
-        ...updates,
-      },
-    })
-  }, [showModal, effectiveMaxDeals, setFormData])
+  // The auto-correct effect silently rewrote the saved max_concurrent_deals
+  // down to the number of selected pairs, causing the bots table (which shows
+  // the saved value) and the edit modal to disagree. Removed — the configured
+  // max is authoritative; the pair count is only a suggested effective maximum.
 
   const loadTemplate = useCallback((templateId: number) => {
     const template = templates.find((t: BotTemplate) => t.id === templateId)
