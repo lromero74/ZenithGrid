@@ -32,8 +32,18 @@ export const numericProps = (
     if (v !== undefined) commit(v)
   },
   onBlur: (e: React.ChangeEvent<HTMLInputElement>) => {
-    const v = isInt ? safeParseInt(e.target.value) : safeParseFloat(e.target.value)
-    commit(v !== undefined ? v : fallback)
+  const raw = e.target.value
+  const v = isInt ? safeParseInt(raw) : safeParseFloat(raw)
+  if (v === undefined || raw === '') {
+    commit(fallback)
+    return
+  }
+  commit(v)
+  },
+  onKeyDown: (e: React.KeyboardEvent<HTMLInputElement>) => {
+  if (e.key === 'Enter') {
+    e.currentTarget.blur()
+  }
   },
 })
 

@@ -1,12 +1,11 @@
 import { useState, useEffect, useRef, memo } from 'react'
-import { Bot, AggregateValue, StrategyDefinition, MutationLike } from '../../../types'
+import { Bot, StrategyDefinition, MutationLike } from '../../../types'
 import { Account } from '../../../contexts/AccountContext'
-import { RebalanceStatus } from '../../../services/api'
 import { Edit, Eye, Trash2, Copy, Brain, MoreVertical, BarChart2, XCircle, DollarSign, ScanLine, ArrowRightLeft, ChevronDown, ChevronUp, Download, Clipboard } from 'lucide-react'
 import { botUsesAIIndicators, botUsesBullFlagIndicator, botUsesNonAIIndicators } from '../helpers'
 import { useNotifications } from '../../../contexts/NotificationContext'
 import { useConfirm } from '../../../contexts/ConfirmContext'
-import { computeEffectiveAggregateValues, calculateSoftCeiling, EXCHANGE_MINIMUMS } from '../../../components/bots'
+import { getConfiguredMaxConcurrentDeals } from '../../../components/bots'
 
 interface BotListItemProps {
   bot: Bot
@@ -30,8 +29,6 @@ interface BotListItemProps {
   setIndicatorLogsBotId: (id: number | null) => void
   setScannerLogsBotId: (id: number | null) => void
   portfolio?: unknown
-  aggregateData?: AggregateValue
-  rebalanceStatus?: RebalanceStatus
   botsFetching?: boolean
   canWrite?: boolean
 }
@@ -58,8 +55,7 @@ export const BotListItem = memo(function BotListItem({
   setIndicatorLogsBotId,
   setScannerLogsBotId,
   portfolio: _portfolio,
-  aggregateData,
-  rebalanceStatus,
+  botsFetching: _botsFetching,
   canWrite = true,
 }: BotListItemProps) {
   const { addToast } = useNotifications()
@@ -225,45 +221,17 @@ export const BotListItem = memo(function BotListItem({
 
       {/* Active Trades */}
       <td className="hidden sm:table-cell px-0.5 sm:px-1 py-2 w-16">
-        {bot.strategy_config?.max_concurrent_deals ||
+        {getConfiguredMaxConcurrentDeals(bot.strategy_config || {}) > 1 ||
         bot.strategy_config?.max_concurrent_positions ? (
           (() => {
-            const configuredMax =
-              bot.strategy_config.max_concurrent_deals ||
-              bot.strategy_config.max_concurrent_positions ||
-              0
+            const configuredMax = getConfiguredMaxConcurrentDeals(bot.strategy_config || {})
             const scEnabled = !!bot.strategy_config?.enable_soft_ceiling
 
-            // 1. Try to use the backend-computed value if available
-            let scMax = scEnabled
+            // The backend computes the authoritative soft ceiling and stores it on
+            // the bot.  Trust it; do not recompute with stale defaults here.
+            const scMax = scEnabled
               ? bot.soft_ceiling_effective_max ?? null
               : null
-
-            // 2. If backend hasn't computed it yet, try to compute it on the frontend
-            // This ensures we show the same number as the edit modal immediately.
-            if (scEnabled && scMax == null && aggregateData) {
-              const quoteCurrency =
-                botPairs.length > 0 ? botPairs[0].split('-')[1] : 'BTC'
-              const { effectiveQuoteValue } =
-                computeEffectiveAggregateValues(
-                  quoteCurrency,
-                  aggregateData,
-                  rebalanceStatus
-                )
-              const isFiatQuote = ['USD', 'USDC', 'USDT', 'EUR'].includes(quoteCurrency)
-              const aggregateValue = effectiveQuoteValue
-              const worstCaseMin =
-                EXCHANGE_MINIMUMS[quoteCurrency as keyof typeof EXCHANGE_MINIMUMS] ||
-                (isFiatQuote ? 1.0 : quoteCurrency === 'ETH' ? 0.001 : 0.0001)
-
-              scMax = calculateSoftCeiling(
-                bot.strategy_config,
-                aggregateValue,
-                bot.budget_percentage || 0,
-                worstCaseMin,
-                configuredMax
-              )
-            }
 
             const displayMax =
               scEnabled && scMax != null && scMax < configuredMax
@@ -286,7 +254,7 @@ export const BotListItem = memo(function BotListItem({
                       {' '}(SC: Max {configuredMax})
                     </span>
                   )}
-                  {scEnabled && (scMax == null || scMax >= configuredMax) && (
+                  {scEnabled && scMax == null && (
                     <span
                       className="text-purple-400"
                       title="Soft ceiling enabled — waiting for next evaluation cycle"
