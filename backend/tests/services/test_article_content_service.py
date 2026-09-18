@@ -648,3 +648,125 @@ class TestL1CacheEviction:
     def test_cache_ttl_constant(self):
         """The cache TTL is 30 minutes (1800 seconds)."""
         assert acs_mod._ARTICLE_CACHE_TTL == 1800
+
+
+# ===========================================================================
+# Redirect-chain SSRF validation
+# ===========================================================================
+
+
+def _make_routing_http_cm(routes):
+    """Fake aiohttp session routing by URL. Returns (session_cm, requested)."""
+    requested = []
+
+    def make_cm(status, headers=None, text=""):
+        resp = AsyncMock()
+        resp.status = status
+        resp.headers = headers or {}
+        resp.text = AsyncMock(return_value=text)
+        cm = AsyncMock()
+        cm.__aenter__ = AsyncMock(return_value=resp)
+        cm.__aexit__ = AsyncMock(return_value=False)
+        return cm
+
+    session = MagicMock()
+
+    def fake_get(url, **kwargs):
+        requested.append((url, kwargs))
+        route = routes.get(url)
+        if route is None:
+            return make_cm(404)
+        return make_cm(*route)
+
+    session.get = MagicMock(side_effect=fake_get)
+    http_cm = AsyncMock()
+    http_cm.__aenter__ = AsyncMock(return_value=session)
+    http_cm.__aexit__ = AsyncMock(return_value=False)
+    return http_cm, requested
+
+
+def _ssrf_guard_fake(url):
+    """Deterministic stand-in for validate_url_not_internal (no DNS)."""
+    host = url.split("//", 1)[-1].split("/", 1)[0].lower()
+    if host in ("169.254.169.254", "localhost", "127.0.0.1"):
+        raise ValueError(f"Blocked internal host: {host}")
+
+
+class TestRedirectValidation:
+    """_download_article_html must re-validate every redirect hop server-side."""
+
+    @pytest.fixture(autouse=True)
+    def _no_fail_marker(self):
+        """Keep failure bookkeeping (real DB) out of redirect unit tests."""
+        with patch.object(acs_mod, '_mark_content_fetch_failed', new_callable=AsyncMock):
+            yield
+
+    @pytest.mark.asyncio
+    async def test_automatic_redirects_are_disabled(self):
+        """Failure (pre-fix): aiohttp must not follow redirects on its own."""
+        url = "https://allowed.com/start"
+        http_cm, requested = _make_routing_http_cm({
+            url: (200, {}, "<html>ok</html>"),
+        })
+        with patch('aiohttp.ClientSession', return_value=http_cm), \
+             patch.object(acs_mod, 'validate_url_not_internal',
+                          side_effect=_ssrf_guard_fake):
+            await acs_mod._download_article_html(url)
+        assert requested, "expected at least one request"
+        for _, kwargs in requested:
+            assert kwargs.get("allow_redirects") is not True
+
+    @pytest.mark.asyncio
+    async def test_safe_redirect_chain_is_followed(self):
+        """Happy path: same-host absolute + relative redirects resolve."""
+        start = "https://allowed.com/start"
+        middle = "https://allowed.com/middle"
+        final = "https://allowed.com/final"
+        http_cm, requested = _make_routing_http_cm({
+            start: (302, {"Location": "/middle"}, ""),
+            middle: (302, {"Location": final}, ""),
+            final: (200, {}, "<html>article</html>"),
+        })
+        with patch('aiohttp.ClientSession', return_value=http_cm), \
+             patch.object(acs_mod, 'validate_url_not_internal',
+                          side_effect=_ssrf_guard_fake):
+            html, error = await acs_mod._download_article_html(start)
+        assert error is None
+        assert html == "<html>article</html>"
+        assert [u for u, _ in requested] == [start, middle, final]
+
+    @pytest.mark.asyncio
+    async def test_redirect_to_internal_address_is_never_requested(self):
+        """Failure (pre-fix): validated URL bouncing to metadata must stop."""
+        start = "https://allowed.com/start"
+        internal = "http://169.254.169.254/latest/meta-data/"
+        http_cm, requested = _make_routing_http_cm({
+            start: (302, {"Location": internal}, ""),
+        })
+        with patch('aiohttp.ClientSession', return_value=http_cm), \
+             patch.object(acs_mod, 'validate_url_not_internal',
+                          side_effect=_ssrf_guard_fake):
+            html, error = await acs_mod._download_article_html(start)
+        assert html is None
+        assert error is not None
+        assert "redirect" in error.error.lower()
+        assert all(u != internal for u, _ in requested)
+
+    @pytest.mark.asyncio
+    async def test_redirect_loop_stops_after_max_hops(self):
+        """Failure (pre-fix): endless redirect chains must terminate."""
+        hops = ["https://allowed.com/hop%d" % i for i in range(8)]
+        routes = {
+            u: (302, {"Location": hops[i + 1]}, "")
+            for i, u in enumerate(hops[:-1])
+        }
+        routes[hops[-1]] = (200, {}, "<html>never</html>")
+        http_cm, requested = _make_routing_http_cm(routes)
+        with patch('aiohttp.ClientSession', return_value=http_cm), \
+             patch.object(acs_mod, 'validate_url_not_internal',
+                          side_effect=_ssrf_guard_fake):
+            html, error = await acs_mod._download_article_html(hops[0])
+        assert html is None
+        assert error is not None
+        assert "redirect" in error.error.lower()
+        assert len(requested) <= acs_mod._MAX_REDIRECT_HOPS + 1
