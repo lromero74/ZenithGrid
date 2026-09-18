@@ -3,7 +3,7 @@ import { X } from 'lucide-react'
 import { api } from '../../services/api'
 import { getApiErrorMessage, isCanceledRequest } from '../../utils/apiError'
 import { DepthChart } from '../trading/DepthChart'
-import { formatPriceForQuote, getQuotePrecision } from './positionUtils'
+import { formatPriceForQuote, getQuotePrecision, estimateNetClosePreview } from './positionUtils'
 
 interface LimitCloseModalProps {
   positionId: number
@@ -12,6 +12,7 @@ interface LimitCloseModalProps {
   totalAmount: number
   quoteCurrency: string
   totalQuoteSpent: number  // Cost basis for P/L calculation
+  entryFeesQuote?: number  // Entry fees paid (for net P/L preview)
   isEditing?: boolean  // Whether we're editing an existing order
   currentLimitPrice?: number  // Current limit price if editing
   readOnly?: boolean
@@ -39,6 +40,7 @@ export function LimitCloseModal({
   totalAmount,
   quoteCurrency,
   totalQuoteSpent,
+  entryFeesQuote = 0,
   isEditing = false,
   currentLimitPrice,
   readOnly = false,
@@ -288,12 +290,22 @@ export function LimitCloseModal({
     setLimitPrice(roundedPrice)
   }
 
+  // Net profit/loss preview at the limit price, mirroring the backend
+  // calculate_profit authority (entry fees + estimated exit fee).
+  const netPreview = () =>
+    estimateNetClosePreview({
+      limitPrice,
+      baseAmount: totalAmount,
+      quoteSpent: totalQuoteSpent,
+      entryFeesQuote,
+    })
+
   // Calculate profit/loss at current limit price
   const calculateProfitLoss = () => {
-    const expectedProceeds = limitPrice * totalAmount
-    const profitLossBtc = expectedProceeds - totalQuoteSpent
+    const { netProfit, netProfitPct } = netPreview()
+    const profitLossBtc = netProfit
     const profitLossUsd = quoteCurrency === 'BTC' ? profitLossBtc * btcUsdPrice : profitLossBtc
-    const profitLossPercent = totalQuoteSpent > 0 ? (profitLossBtc / totalQuoteSpent) * 100 : 0
+    const profitLossPercent = netProfitPct
     const isLoss = profitLossBtc < 0
     return { profitLossBtc, profitLossUsd, profitLossPercent, isLoss }
   }
@@ -379,8 +391,12 @@ export function LimitCloseModal({
 
   const estimatedProceeds = limitPrice * totalAmount
 
-  // Calculate breakeven price for depth chart
-  const breakevenPrice = totalAmount > 0 ? totalQuoteSpent / totalAmount : 0
+  // Net breakeven for the depth chart: price where fee-adjusted P/L is
+  // zero (proceeds net of exit fee cover spent + entry fees).
+  const breakevenPrice = (() => {
+    const { feeRate, costBasis } = netPreview()
+    return totalAmount > 0 && feeRate < 1 ? costBasis / totalAmount / (1 - feeRate) : 0
+  })()
 
   return (
     <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-2 sm:p-4">
@@ -438,8 +454,7 @@ export function LimitCloseModal({
             // Calculate slider position as percentage for visual display
             const sliderPercent = numSteps > 0 ? (sliderStep / numSteps) * 100 : 50
 
-            // Calculate breakeven position on slider (using extended range)
-            const breakevenPrice = totalAmount > 0 ? totalQuoteSpent / totalAmount : 0
+            // Breakeven tick uses the outer net breakeven (fee-adjusted).
             const range = rangeEnd - rangeStart
             const breakevenPercent = range > 0 ? ((breakevenPrice - rangeStart) / range) * 100 : -1
             const showBreakevenTick = breakevenPercent >= 0 && breakevenPercent <= 100
