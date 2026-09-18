@@ -24,13 +24,19 @@ def propguard_block_reason(order_response: dict) -> Optional[str]:
     return None
 
 
-def extract_order_id(order_response: dict) -> str:
+def extract_order_id(order_response: object) -> str:
     """Extract the order id from a successful exchange response.
 
-    Checks ``success_response.order_id`` first, then the top-level
-    ``order_id`` some adapters use. Returns "" when absent (caller raises).
+    The single authoritative implementation every submission path must
+    use: checks ``success_response.order_id`` first, then the top-level
+    ``order_id`` some adapters use. Returns "" when absent or when the
+    response is not a dict (caller raises).
     """
+    if not isinstance(order_response, dict):
+        return ""
     success_response = order_response.get("success_response", {}) or {}
+    if not isinstance(success_response, dict):
+        success_response = {}
     return success_response.get("order_id", "") or order_response.get("order_id", "")
 
 
