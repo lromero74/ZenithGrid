@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## [v3.43.13] - 2026-09-18
+
+### Fixed
+
+- Order-id extraction now has one authoritative implementation (`extract_order_id`). Removed the private copy
+  in the audit trail and replaced six inline variants (including one with reversed priority) across the buy,
+  sell, close-short, bull-flag, and perps TP paths. The shared version also hardens non-dict responses.
+
 ## [v3.43.12] - 2026-09-18
 
 ### Security

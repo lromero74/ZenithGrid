@@ -24,7 +24,7 @@ from app.services.websocket_manager import OrderFillEvent
 from app.services.broadcast_backend import broadcast_backend
 from app.exchange_clients.trading_client import TradingClient
 from app.trading_engine.cancel_safe import run_order_finalize
-from app.trading_engine.order_submit import propguard_block_reason
+from app.trading_engine.order_submit import extract_order_id, propguard_block_reason
 from app.trading_engine.fill_reconciler import reconcile_order_fill
 from app.trading_engine.order_logger import log_order_to_history, OrderLogEntry
 
@@ -338,9 +338,8 @@ async def execute_buy_close_short(
             if propguard_reason:
                 raise ValueError(propguard_reason)
 
-            success_response = order_response.get("success_response", {})
             error_response = order_response.get("error_response", {})
-            order_id = success_response.get("order_id", "")
+            order_id = extract_order_id(order_response)
 
             if not order_id:
                 logger.error(f"Exchange close-short buy failed - Full response: {order_response}")

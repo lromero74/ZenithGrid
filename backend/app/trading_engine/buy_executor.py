@@ -23,7 +23,7 @@ from app.services.order_validation import validate_order_size
 from app.services.exchange_paper import exchange_is_paper
 from app.services.shutdown_manager import shutdown_manager
 from app.trading_engine.cancel_safe import buy_budget_exhausted, run_order_finalize
-from app.trading_engine.order_submit import build_pending_order, propguard_block_reason
+from app.trading_engine.order_submit import build_pending_order, extract_order_id, propguard_block_reason
 from app.services.websocket_manager import OrderFillEvent
 from app.services.broadcast_backend import broadcast_backend
 from app.exchange_clients.trading_client import TradingClient
@@ -390,9 +390,8 @@ async def _submit_buy_market_order(
                 await db.commit()
             raise ValueError(error_msg)
 
-        success_response = order_response.get("success_response", {})
         error_response = order_response.get("error_response", {})
-        order_id = success_response.get("order_id", "")
+        order_id = extract_order_id(order_response)
 
         if not order_id:
             logger.error(f"Exchange order failed - Full response: {order_response}")
@@ -873,8 +872,7 @@ async def execute_limit_buy(
             if propguard_reason:
                 raise ValueError(propguard_reason)
 
-            success_response = order_response.get("success_response", {})
-            order_id = success_response.get("order_id", "")
+            order_id = extract_order_id(order_response)
 
             if not order_id:
                 raise ValueError("No order_id returned from exchange")

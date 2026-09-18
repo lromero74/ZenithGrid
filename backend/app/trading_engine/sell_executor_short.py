@@ -537,8 +537,7 @@ async def execute_limit_sell_safety(
         if propguard_reason:
             raise ValueError(propguard_reason)
 
-        success_response = order_response.get("success_response", {})
-        order_id = success_response.get("order_id", "")
+        order_id = extract_order_id(order_response)
 
         if not order_id:
             raise ValueError("No order_id returned from exchange")
