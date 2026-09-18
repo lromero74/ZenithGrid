@@ -72,6 +72,8 @@ yarn-error.log*
 # Build outputs
 frontend/dist/
 frontend/build/
+# Immutable per-version frontend releases are deployed, never committed
+frontend/releases/
 
 # IDE
 .vscode/
