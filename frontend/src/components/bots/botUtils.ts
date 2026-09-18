@@ -67,6 +67,18 @@ export const getDefaultFormData = (): BotFormData => ({
   rpc_url: undefined,
 })
 
+export function getConfiguredMaxConcurrentDeals(
+  strategyConfig: Record<string, unknown> | undefined
+): number {
+  // Support the legacy bull_flag parameter name so every display path uses the
+  // same raw configured max.
+  return (
+    (strategyConfig?.max_concurrent_deals as number | undefined) ||
+    (strategyConfig?.max_concurrent_positions as number | undefined) ||
+    1
+  )
+}
+
 // Popularity order for sorting trading pairs (by market cap / trading volume)
 export const POPULARITY_ORDER = [
   'BTC', 'ETH', 'SOL', 'BNB', 'XRP', 'DOGE', 'ADA', 'AVAX', 'LINK', 'DOT',

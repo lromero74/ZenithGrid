@@ -537,8 +537,9 @@ describe('useBotForm', () => {
       expect(result.current.coinCategoryData.coinCategories.BTC).toBe('APPROVED')
     })
 
-    // 2 approved coins * 2 per pair = 4
-    expect(result.current.effectiveMaxDeals).toBe(4)
+    // Effective max is just the count of selected eligible coins.
+    // max_simultaneous_same_pair does NOT multiply this number.
+    expect(result.current.effectiveMaxDeals).toBe(2)
   })
 
   test('calculates effectiveMaxDeals based on market pairs when none selected', async () => {
@@ -576,7 +577,7 @@ describe('useBotForm', () => {
     expect(result.current.effectiveMaxDeals).toBe(2)
   })
 
-  test('auto-corrects max_concurrent_deals when it exceeds effectiveMaxDeals', async () => {
+  test('does not auto-correct max_concurrent_deals when it exceeds effectiveMaxDeals', async () => {
     const setFormData = vi.fn()
     vi.mocked(blacklistApi.getAll).mockResolvedValue([
       { id: 1, symbol: 'BTC', reason: '[APPROVED]', created_at: '2025-01-01', user_override_category: null },
@@ -587,27 +588,20 @@ describe('useBotForm', () => {
       strategy_config: {
         allowed_categories: ['APPROVED'],
         max_simultaneous_same_pair: 1,
-        max_concurrent_deals: 10, // INSANE VALUE
+        max_concurrent_deals: 10, // Higher than effective pair slots
       }
     })
 
     const props = createDefaultProps({ showModal: true, formData, setFormData })
     renderHook(() => useBotForm(props))
 
+    // Wait a tick to confirm no auto-correct happens.
     await waitFor(() => {
-      expect(setFormData).toHaveBeenCalledWith(expect.objectContaining({
-        strategy_config: expect.objectContaining({
-          max_concurrent_deals: 1 // Clamped to 1 (1 coin * 1 per pair)
-        })
-      }))
+      expect(setFormData).not.toHaveBeenCalled()
     })
   })
 
-  test('auto-correct includes max_simultaneous_same_pair cap when both exceed effectiveMaxDeals', async () => {
-    // Scenario: 1 pair, max_simultaneous_same_pair: 3, max_concurrent_deals: 10.
-    // effectiveMaxDeals = 1 * 3 = 3 (pairs * per-pair limit).
-    // Auto-correct fires: max_concurrent_deals 10 → 3.
-    // max_simultaneous_same_pair: 3 == effectiveMaxDeals so it stays at 3 (valid).
+  test('does not cap max_simultaneous_same_pair when max_concurrent_deals exceeds effectiveMaxDeals', async () => {
     const setFormData = vi.fn()
     vi.mocked(blacklistApi.getAll).mockResolvedValue([
       { id: 1, symbol: 'BTC', reason: '[APPROVED]', created_at: '2025-01-01', user_override_category: null },
@@ -626,16 +620,8 @@ describe('useBotForm', () => {
     renderHook(() => useBotForm(props))
 
     await waitFor(() => {
-      expect(setFormData).toHaveBeenCalledWith(expect.objectContaining({
-        strategy_config: expect.objectContaining({
-          max_concurrent_deals: 3, // Clamped to effectiveMaxDeals (1 pair * 3 per pair)
-        })
-      }))
+      expect(setFormData).not.toHaveBeenCalled()
     })
-
-    // max_simultaneous_same_pair should remain unchanged (3 <= effectiveMaxDeals 3)
-    const call = vi.mocked(setFormData).mock.calls[0][0] as BotFormData
-    expect(call.strategy_config.max_simultaneous_same_pair).toBe(3)
   })
 
   test('auto-correct does not fire when max_concurrent_deals is within limit', async () => {
@@ -665,5 +651,29 @@ describe('useBotForm', () => {
 
     // setFormData should NOT have been called for auto-correction
     expect(setFormData).not.toHaveBeenCalled()
+  })
+
+  test('effectiveMaxDeals ignores max_simultaneous_same_pair', async () => {
+    vi.mocked(blacklistApi.getAll).mockResolvedValue([
+      { id: 1, symbol: 'BTC', reason: '[APPROVED]', created_at: '2025-01-01', user_override_category: null },
+    ])
+
+    const formData = createFormData({
+      product_ids: ['BTC-USD'],
+      strategy_config: {
+        allowed_categories: ['APPROVED'],
+        max_simultaneous_same_pair: 10,
+      }
+    })
+
+    const props = createDefaultProps({ showModal: true, formData })
+    const { result } = renderHook(() => useBotForm(props))
+
+    await waitFor(() => {
+      expect(result.current.coinCategoryData.coinCategories.BTC).toBe('APPROVED')
+    })
+
+    // Effective max is just the eligible coin count, not multiplied by mss.
+    expect(result.current.effectiveMaxDeals).toBe(1)
   })
 })
