@@ -598,14 +598,16 @@ class EntryAuthorizationSession:
         bot_id: int,
         category_user_id: int,
         product_id: str,
+        phase: str | None = None,
     ) -> bool:
         decision = self.request.decision
+        phase_match = decision.phase == phase if phase is not None else True
         return (
             decision.account_id == account_id
             and decision.bot_id == bot_id
             and decision.category_user_id == category_user_id
             and decision.product_id == product_id
-            and decision.phase == "base_order"
+            and phase_match
         )
 
     async def authorize(self) -> EntryAuthorizationOutcome:
@@ -723,6 +725,23 @@ def build_rest_entry_authorization_session(
             attempt_token=str(uuid4()),
         ),
     )
+
+
+def build_stream_phase_authorization_session(
+    authorizer: Any,
+    exchange: Any,
+    decision: ExecutionDecision,
+    fence: Any,
+) -> EntryAuthorizationSession | None:
+    """Build a stream attempt session for an existing-position phase (DCA/TP).
+
+    This is a thin, explicit wrapper around the generic stream authorization
+    builder. It exists so call sites for safety/take-profit phases are
+    self-documenting and can be distinguished from base-order entry attempts.
+    """
+    if decision.phase not in ("safety_order", "take_profit"):
+        raise ValueError("stream phase authorization only supports safety_order and take_profit")
+    return build_stream_entry_authorization_session(authorizer, exchange, decision, fence)
 
 
 def build_stream_entry_authorization_session(

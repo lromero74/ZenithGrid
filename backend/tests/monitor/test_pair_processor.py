@@ -882,7 +882,8 @@ class TestPairProcessorSimultaneousDeals:
             {"FIVE_MINUTE": [{"start": 1_784_067_000}]},
         )
 
-        assert session.matches_scope(10, bot.id, 7, "ETH-BTC") is True
+        assert session.matches_scope(10, bot.id, 7, "ETH-BTC", phase="base_order") is True
+        assert session.matches_scope(10, bot.id, 7, "ETH-BTC", phase="safety_order") is False
         assert session.request.decision_token == session.stable_order_identity
 
         monitor.exchange.supports_stable_order_identity = False
