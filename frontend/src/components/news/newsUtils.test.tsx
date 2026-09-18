@@ -6,7 +6,8 @@
  */
 
 import { describe, test, expect, vi, afterEach } from 'vitest'
-import { formatRelativeTime, sortSourcesByCategory, renderMarkdown } from './newsUtils'
+import { render, screen, cleanup } from '@testing-library/react'
+import { formatRelativeTime, sortSourcesByCategory, renderMarkdown, isSafeMarkdownUrl } from './newsUtils'
 
 describe('formatRelativeTime', () => {
   afterEach(() => {
@@ -268,5 +269,50 @@ describe('renderMarkdown', () => {
     const elements = renderMarkdown(md, 'Bitcoin\'s Price: $100k!')
     // h1 should be skipped
     expect(elements).toHaveLength(1)
+  })
+})
+
+describe('isSafeMarkdownUrl', () => {
+  test('allows http and https links', () => {
+    expect(isSafeMarkdownUrl('https://example.com/a?b=1')).toBe(true)
+    expect(isSafeMarkdownUrl('http://example.com/')).toBe(true)
+    expect(isSafeMarkdownUrl('  HTTPS://EXAMPLE.COM/ ')).toBe(true)
+  })
+
+  test('blocks scriptable and data urls', () => {
+    expect(isSafeMarkdownUrl('javascript:alert(1)')).toBe(false)
+    expect(isSafeMarkdownUrl('JaVaScRiPt:alert(1)')).toBe(false)
+    expect(isSafeMarkdownUrl('java\tscript:alert(1)')).toBe(false)
+    expect(isSafeMarkdownUrl('data:text/html,<script>alert(1)</script>')).toBe(false)
+    expect(isSafeMarkdownUrl('vbscript:msgbox(1)')).toBe(false)
+  })
+
+  test('blocks relative urls and empty input', () => {
+    expect(isSafeMarkdownUrl('/relative/path')).toBe(false)
+    expect(isSafeMarkdownUrl('')).toBe(false)
+    expect(isSafeMarkdownUrl('   ')).toBe(false)
+  })
+})
+
+describe('renderMarkdown link safety', () => {
+  test('renders safe links as anchors', () => {
+    render(<div>{renderMarkdown('[docs](https://example.com/x)')}</div>)
+    const link = screen.getByRole('link', { name: 'docs' })
+    expect(link.getAttribute('href')).toBe('https://example.com/x')
+    cleanup()
+  })
+
+  test('renders unsafe link targets as plain text, never an anchor', () => {
+    for (const url of [
+      'javascript:alert(1)',
+      'JaVaScRiPt:alert(1)',
+      'data:text/html,<script>alert(1)</script>',
+    ]) {
+      const { unmount } = render(<div>{renderMarkdown(`[click](${url})`)}</div>)
+      expect(screen.queryByRole('link')).toBeNull()
+      expect(screen.getByText(/click/)).toBeDefined()
+      unmount()
+    }
+    cleanup()
   })
 })
