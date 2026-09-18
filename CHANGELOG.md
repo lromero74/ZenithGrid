@@ -2,10 +2,20 @@
 
 ## [Unreleased]
 
+## [v3.43.1] - 2026-09-18
+
 ### Added
 
 - **Broader Business news coverage.** Entrepreneur and PYMNTS now provide small-business, payments, fintech, and
   banking coverage in the default News catalog.
+
+### Fixed
+
+- Monitor cycle prep now snapshots the active bot/pair sets while the parent DB session is still open, instead of
+  reading ORM relationships after it closes.
+- Recovery exercise is still refused while real candle gaps exist (pipeline-level gap check), even though warmup
+  history alone no longer blocks it.
+- Removed obsolete open-source-project claims across the UI; ZenithGrid is presented as a Romero Tech Solutions product.
 ## [v3.43.0] - 2026-09-18
 
 ### Added
