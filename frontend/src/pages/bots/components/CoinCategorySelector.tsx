@@ -186,6 +186,21 @@ export function CoinCategorySelector({
         </label>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           {categories.map((category) => {
+            const total = categoryCounts[category.value] || 0
+            // With market context, cards with no representation are dead
+            // UI — nothing checked can ever match them — so hide them.
+            // A bare total means eligible equals total (or no context).
+            const hasMarket =
+              marketCategoryCounts !== null &&
+              marketCategoryCounts !== undefined
+            const eligible = hasMarket
+              ? marketCategoryCounts[category.value] || 0
+              : total
+            if (hasMarket && eligible === 0) return null
+            const countLabel =
+              hasMarket && eligible !== total
+                ? `${eligible} of ${total}`
+                : `${total}`
             const isChecked = allowedCategories.includes(
               category.value
             )
@@ -213,13 +228,7 @@ export function CoinCategorySelector({
                   <div className="text-sm font-medium text-slate-200">
                     {category.label}
                     <span className="text-xs text-slate-400 font-normal ml-1.5">
-                      (
-                      {(() => {
-                        const total = categoryCounts[category.value] || 0
-                        if (marketCategoryCounts === null || marketCategoryCounts === undefined) return total
-                        return `${marketCategoryCounts[category.value] || 0} of ${total}`
-                      })()}
-                      )
+                      ({countLabel})
                     </span>
                   </div>
                   <div className="text-xs text-slate-400 mt-0.5">
