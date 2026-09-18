@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## [v3.43.11] - 2026-09-18
+
+### Security
+
+- Article fetcher no longer lets aiohttp follow redirects on its own. Redirects are followed manually (max 5
+  hops) with every hop re-validated as a public `http(s)` address, closing an SSRF bypass where a validated
+  URL could bounce to an internal/metadata address.
+
 ## [v3.43.10] - 2026-09-18
 
 ### Security
