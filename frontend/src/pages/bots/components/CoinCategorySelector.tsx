@@ -216,9 +216,8 @@ export function CoinCategorySelector({
                       (
                       {(() => {
                         const total = categoryCounts[category.value] || 0
-                        const eligible = marketCategoryCounts?.[category.value]
-                        if (eligible === undefined || eligible === total) return total
-                        return `${eligible} of ${total}`
+                        if (marketCategoryCounts === null || marketCategoryCounts === undefined) return total
+                        return `${marketCategoryCounts[category.value] || 0} of ${total}`
                       })()}
                       )
                     </span>

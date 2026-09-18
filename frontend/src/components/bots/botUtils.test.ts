@@ -15,6 +15,7 @@ import {
   calculateSoftCeiling,
   getDCAMultiplier,
   getConfiguredMaxConcurrentDeals,
+  resolveBaseCategory,
 } from './botUtils'
 import type { StrategyParameter } from '../../types'
 
@@ -174,6 +175,16 @@ describe('getConfiguredMaxConcurrentDeals', () => {
   test('defaults to 1 when neither is set', () => {
     expect(getConfiguredMaxConcurrentDeals({})).toBe(1)
     expect(getConfiguredMaxConcurrentDeals(undefined)).toBe(1)
+  })
+})
+
+describe('resolveBaseCategory', () => {
+  test('returns the mapped category', () => {
+    expect(resolveBaseCategory({ ETH: 'APPROVED' }, 'ETH')).toBe('APPROVED')
+  })
+
+  test('defaults unlisted coins to APPROVED', () => {
+    expect(resolveBaseCategory({}, 'NEWCOIN')).toBe('APPROVED')
   })
 })
 
