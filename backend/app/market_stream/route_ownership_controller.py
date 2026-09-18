@@ -380,11 +380,34 @@ class StreamRouteOwnershipController:
             except Exception as exc:
                 logger.warning("Stream route lease release failed for %s: %s", fence.scope, exc)
 
+    async def _finish_uninterruptibly(self, fences, operation) -> None:
+        """Run per-fence cleanup to completion even under cancellation.
+
+        SIGTERM during trader startup cancels the lifespan task. Fence
+        cleanup only catches Exception, so CancelledError used to break
+        out of the loop — every remaining fence kept a fresh 180s lease
+        and the next attempt died reconciling it. With restarts arriving
+        faster than expiry, that never converged. Finish every fence,
+        then re-raise so shutdown is still honored.
+        """
+        cancelled = False
+        for fence in fences:
+            while True:
+                try:
+                    await operation(fence)
+                    break
+                except asyncio.CancelledError:
+                    cancelled = True
+                    task = asyncio.current_task()
+                    if task is not None:
+                        task.uncancel()
+        if cancelled:
+            raise asyncio.CancelledError()
+
     async def _hand_back_all(self) -> None:
         fences = tuple(self._fences.values())
         self._fences.clear()
-        for fence in fences:
-            await self._hand_back_fence(fence)
+        await self._finish_uninterruptibly(fences, self._hand_back_fence)
 
     async def _hand_back_fence(self, fence: StreamRouteFence) -> None:
         try:
