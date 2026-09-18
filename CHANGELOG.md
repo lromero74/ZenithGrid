@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [v3.43.16] - 2026-09-18
+
+### Tests
+
+- Coverage for the previously untested `build_pending_order` constructor and the manual market-sell path
+  (success, clamp, missing order id, account/product/size/balance rejections). No production behavior changed.
+
 ## [v3.43.15] - 2026-09-18
 
 ### Fixed
