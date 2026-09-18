@@ -17,7 +17,7 @@ from app.models import OrderHistory, Position, Signal
 from app.trading_engine.position_quote import deployed_quote
 from app.trading_engine.sell_executor import execute_sell
 from app.trading_engine.trade_context import TradeContext
-from app.trading_engine.soft_ceiling_config import is_soft_ceiling_enabled
+from app.trading_engine.soft_ceiling_config import is_soft_ceiling_enabled, get_configured_max_concurrent_deals
 
 logger = logging.getLogger(__name__)
 
@@ -486,7 +486,7 @@ async def calculate_soft_ceiling(
     soft_max = math.floor(total_budget / required_per_deal)
 
     # 6. Clamp between 1 and user-specified max
-    user_max = strategy.config.get("max_concurrent_deals", 1)
+    user_max = get_configured_max_concurrent_deals(strategy.config)
     effective_max = max(1, min(soft_max, user_max))
 
     logger.info(

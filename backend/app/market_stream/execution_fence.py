@@ -12,7 +12,7 @@ from app.utils.candle_utils import TIMEFRAME_MAP
 
 EXECUTION_DECISION_PREFIX = "zenith:market-stream:execution"
 DEFAULT_EXECUTION_DECISION_TTL_SECONDS = 48 * 60 * 60
-EXECUTION_PHASES = frozenset({"base_order"})
+EXECUTION_PHASES = frozenset({"base_order", "safety_order", "take_profit"})
 STABLE_ORDER_IDENTITY_NAMESPACE = UUID("b960c019-d197-4c8a-a18d-7d9452c6bf40")
 
 

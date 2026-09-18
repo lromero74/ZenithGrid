@@ -11,7 +11,7 @@ from app.utils.candle_utils import TIMEFRAME_MAP
 
 
 ROUTE_OWNERSHIP_PREFIX = "zenith:market-stream:ownership"
-OWNERSHIP_PHASES = frozenset({"base_order"})
+OWNERSHIP_PHASES = frozenset({"base_order", "safety_order", "take_profit"})
 MAX_JSON_INTEGER = 9_007_199_254_740_991
 MAX_SCOPE_ID = 2_147_483_647
 MAX_OWNERSHIP_EPOCH = 2_147_483_647

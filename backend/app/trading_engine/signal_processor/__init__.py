@@ -36,7 +36,10 @@ from app.trading_engine.signal_processor.sell_decision import (
     _decide_and_execute_sell,
 )
 from app.trading_engine.trade_context import TradeContext
-from app.trading_engine.soft_ceiling_config import is_soft_ceiling_enabled
+from app.trading_engine.soft_ceiling_config import (
+    is_soft_ceiling_enabled,
+    get_configured_max_concurrent_deals,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -51,6 +54,7 @@ __all__ = [
     "_is_duplicate_failed_order",
     "_record_signal",
     "calculate_soft_ceiling",
+    "get_configured_max_concurrent_deals",
     "process_signal",
 ]
 

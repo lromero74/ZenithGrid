@@ -414,6 +414,38 @@ class StreamRouteOwnershipController:
         per_product: dict[str, list[str]] = {}
         for product_id, timeframe, _lookback in subscription.evaluation_requirements:
             per_product.setdefault(product_id, []).append(timeframe)
+        scopes: list[RouteOwnershipScope] = []
+        for product_id, timeframes in sorted(per_product.items()):
+            base_scope = RouteOwnershipScope(
+                account_id=subscription.account_id,
+                bot_id=subscription.bot_id,
+                category_user_id=subscription.category_user_id,
+                product_id=product_id,
+                timeframe=min(timeframes, key=TIMEFRAME_MAP.__getitem__),
+                phase="base_order",
+            )
+            scopes.append(base_scope)
+            for phase in subscription.position_phases_supported:
+                scopes.append(
+                    RouteOwnershipScope(
+                        account_id=subscription.account_id,
+                        bot_id=subscription.bot_id,
+                        category_user_id=subscription.category_user_id,
+                        product_id=product_id,
+                        timeframe=base_scope.timeframe,
+                        phase=phase,
+                    )
+                )
+        return tuple(scopes)
+
+    @staticmethod
+    def _legacy_scopes_for_subscription(
+        subscription: BotStreamSubscription,
+    ) -> tuple[RouteOwnershipScope, ...]:
+        """Base-order-only scopes kept for callers that do not yet supply position phase toggles."""
+        per_product: dict[str, list[str]] = {}
+        for product_id, timeframe, _lookback in subscription.evaluation_requirements:
+            per_product.setdefault(product_id, []).append(timeframe)
         return tuple(
             RouteOwnershipScope(
                 account_id=subscription.account_id,

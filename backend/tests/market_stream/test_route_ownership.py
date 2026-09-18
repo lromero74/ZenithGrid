@@ -39,6 +39,26 @@ def test_route_ownership_scope_uses_exact_account_cluster_key():
 
 
 @pytest.mark.parametrize(
+    "phase",
+    [
+        "base_order",
+        "safety_order",
+        "take_profit",
+    ],
+)
+def test_route_ownership_scope_accepts_valid_phases(phase):
+    scope = RouteOwnershipScope(
+        account_id=10,
+        bot_id=41,
+        category_user_id=7,
+        product_id="BTC-USD",
+        timeframe="ONE_MINUTE",
+        phase=phase,
+    )
+    assert scope.phase == phase
+
+
+@pytest.mark.parametrize(
     "overrides",
     [
         {"account_id": 0},
@@ -47,7 +67,7 @@ def test_route_ownership_scope_uses_exact_account_cluster_key():
         {"category_user_id": "7"},
         {"product_id": "bad product"},
         {"timeframe": "BAD"},
-        {"phase": "safety_order"},
+        {"phase": "hold"},
     ],
 )
 def test_route_ownership_scope_rejects_invalid_identity(overrides):

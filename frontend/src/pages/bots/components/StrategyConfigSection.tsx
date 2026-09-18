@@ -4,6 +4,7 @@ import DCABudgetConfigForm from '../../../components/trading/DCABudgetConfigForm
 import PhaseConditionSelector, { type PhaseCondition } from '../../../components/trading/PhaseConditionSelector'
 import { isParameterVisible, computeEffectiveAggregateValues } from '../../../components/bots'
 import type { BotFormData } from '../../../components/bots'
+import { getConfiguredMaxConcurrentDeals } from '../../../components/bots'
 import type { RebalanceStatus } from '../../../services/api'
 
 interface StrategyConfigSectionProps {
@@ -213,14 +214,29 @@ function ParameterInput({
         handleParamChange(param.name, val)
       }}
       onBlur={() => {
-        const currentValue =
+        let currentValue =
           formData.strategy_config[param.name]
         if (
           currentValue === undefined ||
           currentValue === null ||
           currentValue === ''
         ) {
-          handleParamChange(param.name, param.default)
+          currentValue = param.default
+        }
+        if (param.type === 'int' || param.type === 'float') {
+          const num = Number(currentValue)
+          if (!isNaN(num)) {
+            let clamped = num
+            if (param.max_value !== undefined && param.max_value !== null) {
+              clamped = Math.min(clamped, Number(param.max_value))
+            }
+            if (param.min_value !== undefined && param.min_value !== null) {
+              clamped = Math.max(clamped, Number(param.min_value))
+            }
+            if (clamped !== num) {
+              handleParamChange(param.name, clamped)
+            }
+          }
         }
       }}
       className="w-full rounded border border-slate-600 bg-slate-700 px-3 py-2 text-white"
@@ -305,7 +321,7 @@ export function StrategyConfigSection({
           numPairs={formData.product_ids.length}
           splitBudget={formData.split_budget_across_pairs}
           maxConcurrentDeals={
-            formData.strategy_config.max_concurrent_deals
+            getConfiguredMaxConcurrentDeals(formData.strategy_config)
           }
           effectiveMaxDeals={effectiveMaxDeals}
           backendEffectiveCeiling={backendEffectiveCeiling}

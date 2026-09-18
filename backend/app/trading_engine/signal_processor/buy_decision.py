@@ -509,6 +509,7 @@ async def _execute_buy_trade(
             ctx.bot.id,
             ctx.bot.user_id,
             ctx.product_id,
+            phase="base_order",
         ):
             return {
                 "action": "hold",
