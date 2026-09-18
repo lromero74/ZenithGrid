@@ -109,6 +109,11 @@ def _register_tier2_jobs(startup_time: datetime, scheduler: AsyncIOScheduler) ->
         coalesce=True,
         replace_existing=True,
         next_run_time=startup_time + timedelta(minutes=5),
+        # Post-restart startups saturate the loop for minutes (stream
+        # backfills, reconciliation retries). Without grace the startup+5min
+        # fire misfires and the next run lands 24h later, silently starving
+        # the 7D/14D chart.
+        misfire_grace_time=3600,
     )
 
     from app.services.delist_risk.classifier import run_delist_risk_classifier_once
