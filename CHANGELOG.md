@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [v3.43.8] - 2026-09-18
+
+### Fixed
+
+- Category cards show a bare eligible count ("(12)") instead of "(12 of 122)". All cards stay visible, including
+  zeroes — no hiding, no "of" totals.
+
 ## [v3.43.7] - 2026-09-18
 
 ### Fixed

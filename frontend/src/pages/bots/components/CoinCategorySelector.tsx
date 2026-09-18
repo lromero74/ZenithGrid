@@ -187,20 +187,15 @@ export function CoinCategorySelector({
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           {categories.map((category) => {
             const total = categoryCounts[category.value] || 0
-            // With market context, cards with no representation are dead
-            // UI — nothing checked can ever match them — so hide them.
-            // A bare total means eligible equals total (or no context).
+            // Show the eligible count for this market when we have
+            // market context, otherwise the global total. Always a
+            // bare "(n)" — never "(n of m)".
             const hasMarket =
               marketCategoryCounts !== null &&
               marketCategoryCounts !== undefined
-            const eligible = hasMarket
+            const countLabel = hasMarket
               ? marketCategoryCounts[category.value] || 0
               : total
-            if (hasMarket && eligible === 0) return null
-            const countLabel =
-              hasMarket && eligible !== total
-                ? `${eligible} of ${total}`
-                : `${total}`
             const isChecked = allowedCategories.includes(
               category.value
             )
