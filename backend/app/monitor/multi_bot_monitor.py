@@ -518,24 +518,22 @@ class MultiBotMonitor(CandleCacheMixin, ScannablePairsMixin, BotRunnerMixin):
                                 f"{(len(bots) // 5) * 2}s to reduce startup DB contention"
                             )
 
-                # Determine which bots are due for processing. Build a
-                # scalar work list so the parent DB session can close
-                # before the expensive per-bot/pair tasks run.
-                bots_to_process = await self._collect_due_bots(db, bots)
+                    # Build scalar work and cache-pruning snapshots while the
+                    # parent session is still open. Per-bot/pair processing
+                    # remains below the context manager in isolated sessions.
+                    bots_to_process = await self._collect_due_bots(db, bots)
+                    active_bot_ids = {b.id for b in bots}
+                    for bot in bots:
+                        for product_id in bot.get_trading_pairs():
+                            active_pairs.add((bot.account_id, bot.id, product_id))
+                            all_active_pairs.add(product_id)
+
                 logger.info(
                     "  🧭 Monitor cycle prep: due_bots=%s pair_concurrency=%s bot_concurrency=%s",
                     len(bots_to_process),
                     self._pair_concurrency,
                     self._bot_concurrency,
                 )
-
-                # Snapshot active IDs/pairs while ORM relationships are
-                # still attached; pruning happens after the session closes.
-                active_bot_ids = {b.id for b in bots}
-                for b in bots:
-                    for p in b.get_trading_pairs():
-                        active_pairs.add((b.account_id, b.id, p))
-                        all_active_pairs.add(p)
 
                 # Process bots concurrently only after the scheduler's parent
                 # session has closed. Each bot task opens its own short-lived
