@@ -1818,7 +1818,8 @@
         "pending_series",
         "queue_canonical_closes",
         "queue_quiet_closes",
-        "ready_at"
+        "ready_at",
+        "seed_canonical_priors"
       ]
     },
     "functions": []
@@ -2260,6 +2261,7 @@
         "get_repair_requirements",
         "get_restart_repair_prior_candles",
         "get_warming_requirements",
+        "latest_one_minute_closes",
         "mark_products_gap",
         "process_tickers",
         "process_trades",
@@ -2278,6 +2280,7 @@
       "StreamCheckpointWriterMixin": [
         "_flush_checkpoint_queue",
         "_queue_checkpoints",
+        "_save_checkpoint_chunk",
         "_save_checkpoints",
         "checkpoint_telemetry",
         "flush_checkpoints",

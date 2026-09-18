@@ -1,5 +1,13 @@
 # Changelog
 
+## [Unreleased]
+
+## [v3.42.17] - 2026-09-18
+
+### Fixed
+
+- Settings Portfolio Management "Current Allocation" no longer double-counts coins held in open bot positions.  Base coins tied to a deal (e.g., ETH from an ETH-USDC bot, or BTC from a BTC-ETH bot) are subtracted from their wallet bucket and folded into the deal's quote-currency bucket, so allocation percentages follow the market the bot is trading instead of the asset it holds.
+
 ## [v3.42.15] - 2026-09-13
 
 ### Fixed
