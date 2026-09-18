@@ -519,6 +519,7 @@ async def get_speculative_bucket_route(
     # which keeps the endpoint alive on cold caches (bucket shows as 0).
     aggregate_usd = 0.0
     btc_usd_price = 0.0
+    eth_usd_price = 0.0
     try:
         summary = await get_account_value_summary(
             db, current_user, account_id, force_fresh=False,
@@ -531,11 +532,18 @@ async def get_speculative_bucket_route(
             account_id, e,
         )
 
+    try:
+        from app.coinbase_api.public_market_data import get_eth_usd_price
+        eth_usd_price = float(await get_eth_usd_price() or 0.0)
+    except Exception as e:
+        logger.debug("speculative-bucket: failed to load eth_usd_price for %s: %s", account_id, e)
+
     from app.services.speculative.speculative_bucket_service import get_speculative_bucket_info
     return await get_speculative_bucket_info(
         db, account_id,
         aggregate_usd_value=aggregate_usd,
         btc_usd_price=btc_usd_price,
+        eth_usd_price=eth_usd_price,
     )
 
 

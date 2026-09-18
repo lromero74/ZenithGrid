@@ -20,11 +20,12 @@ Design §1 for design rationale.
 """
 
 import logging
-from typing import Optional
+from typing import Optional, Union
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.currency_utils import get_quote_currency as _shared_get_quote_currency
 from app.models import Account, AIOpinionLog, Bot, Position
 
 logger = logging.getLogger(__name__)
@@ -67,29 +68,109 @@ def _speculative_bot_filter():
     return Bot.strategy_config.op("->>")("is_speculative") == "true"
 
 
-def _position_cost_basis_usd(position: Position, btc_usd_price: float) -> float:
+def _get_quote_currency(product_id: Optional[str]) -> str:
+    """Extract quote currency from a product ID (e.g. 'ETH-USD' -> 'USD', 'LINK-ETH' -> 'ETH').
+
+    Delegates the split to the authoritative app.currency_utils helper;
+    falls back to "USD" for missing/malformed input (that helper assumes
+    a well-formed pair string).
+    """
+    if not product_id or "-" not in product_id:
+        return "USD"
+    return _shared_get_quote_currency(product_id).upper()
+
+
+def _get_bot_quote_currencies(bot: Bot) -> set[str]:
+    """Extract quote currencies for all configured trading pairs of a bot."""
+    quotes: set[str] = set()
+    pids = getattr(bot, "product_ids", None)
+    if isinstance(pids, list) and pids:
+        for pid in pids:
+            if isinstance(pid, str) and "-" in pid:
+                quotes.add(_get_quote_currency(pid))
+        if quotes:
+            return quotes
+
+    pid = getattr(bot, "product_id", None)
+    if isinstance(pid, str) and "-" in pid:
+        quotes.add(_get_quote_currency(pid))
+    if not quotes:
+        quotes.add("USD")
+    return quotes
+
+
+def _position_cost_basis_usd(
+    position: Position,
+    quote_prices: Union[dict[str, float], float] = 0.0,
+) -> float:
     """Convert a position's cost basis (quote currency) to USD.
 
-    For USD-quote bots the cost basis is already in USD. For BTC-quote
-    bots we multiply by the supplied current BTC/USD price.
-    Non-USD, non-BTC quotes are treated as 1:1 with USD for stablecoins
-    (USDC/USDT), falling back to 1.0 for anything else (rare in practice
-    since the speculative preset is USD-biased).
+    Quote currencies supported:
+      - USD, USDC, USDT: treated as 1:1 with USD.
+      - BTC: converted via quote_prices['BTC-USD'] (or quote_prices if passed as float).
+      - ETH: converted via quote_prices['ETH-USD'].
+      - Anything else: converted if a 'SYMBOL-USD' price is present in
+        quote_prices, otherwise falls back to raw value and logs a warning.
     """
     total_quote = float(position.total_quote_spent or 0.0)
     if total_quote <= 0:
         return 0.0
 
-    quote = ""
-    if position.product_id and "-" in position.product_id:
-        quote = position.product_id.split("-", 1)[1].upper()
+    quote = _get_quote_currency(position.product_id)
 
     if quote in ("USD", "USDC", "USDT"):
         return total_quote
+
+    # Normalize quote_prices to dict for lookup
+    if isinstance(quote_prices, (int, float)):
+        prices: dict[str, float] = {}
+        if quote_prices > 0:
+            prices["BTC-USD"] = float(quote_prices)
+    elif isinstance(quote_prices, dict):
+        prices = quote_prices
+    else:
+        prices = {}
+
+    # Prefer direct SYMBOL-USD price if available
+    price = prices.get(f"{quote}-USD")
+    if price is not None and price > 0:
+        return total_quote * price
+
     if quote == "BTC":
-        return total_quote * (btc_usd_price or 0.0)
-    # Unknown quote — return the raw number and let the caller log.
+        logger.warning(
+            "No BTC-USD price available for speculative cost-basis conversion on position %s",
+            getattr(position, "id", "?"),
+        )
+        return total_quote
+
+    if quote == "ETH":
+        logger.warning(
+            "No ETH-USD price available for speculative cost-basis conversion on position %s",
+            getattr(position, "id", "?"),
+        )
+        return total_quote
+
+    logger.warning(
+        "Unsupported quote currency %r for speculative cost-basis conversion on position %s — "
+        "returning raw value. Add %s-USD to quote_prices to fix.",
+        quote, getattr(position, "id", "?"), quote,
+    )
     return total_quote
+
+
+def _build_quote_price_index(
+    quote_prices: Optional[dict[str, float]] = None,
+    *,
+    btc_usd_price: float = 0.0,
+    eth_usd_price: float = 0.0,
+) -> dict[str, float]:
+    """Build a quote-currency->USD price index from known prices."""
+    prices: dict[str, float] = dict(quote_prices or {})
+    if btc_usd_price and btc_usd_price > 0 and "BTC-USD" not in prices:
+        prices["BTC-USD"] = btc_usd_price
+    if eth_usd_price and eth_usd_price > 0 and "ETH-USD" not in prices:
+        prices["ETH-USD"] = eth_usd_price
+    return prices
 
 
 async def _speculative_bots_for_account(
@@ -134,6 +215,8 @@ async def get_speculative_bucket_info(
     account_id: int,
     aggregate_usd_value: float,
     btc_usd_price: float = 0.0,
+    eth_usd_price: float = 0.0,
+    quote_prices: Optional[dict[str, float]] = None,
 ) -> dict:
     """Return the user's full speculative bucket snapshot.
 
@@ -143,14 +226,17 @@ async def get_speculative_bucket_info(
         aggregate_usd_value: Total account value in USD (same denominator
             used by other budget math). Bucket size is
             speculative_allocation_pct × aggregate_usd_value.
-        btc_usd_price: Current BTC/USD price — needed only when any
-            speculative bot on this account trades BTC-quoted pairs.
+        btc_usd_price: Current BTC/USD price — needed when speculative
+            bots trade BTC-quoted pairs.
+        eth_usd_price: Current ETH/USD price — needed when speculative
+            bots trade ETH-quoted pairs.
+        quote_prices: Optional dict mapping 'SYMBOL-USD' -> price for
+            arbitrary quote currencies.
 
     Returns a dict shaped as documented in PRP §Recommended Design §1.
     Safe to call when no speculative bots exist; returns bucket info
-    with zeros.
+    with zeros and no starving-floor warnings.
     """
-    # Fetch the account to read the configured allocation %
     account_row = await db.execute(
         select(Account).where(Account.id == account_id)
     )
@@ -162,8 +248,43 @@ async def get_speculative_bucket_info(
     bot_ids = [b.id for b in bots]
     positions = await _open_positions_for_bots(db, bot_ids)
 
+    prices = _build_quote_price_index(
+        quote_prices=quote_prices,
+        btc_usd_price=btc_usd_price,
+        eth_usd_price=eth_usd_price,
+    )
+
+    active_quotes: set[str] = set()
+    for bot in bots:
+        active_quotes.update(_get_bot_quote_currencies(bot))
+    for pos in positions:
+        q = _get_quote_currency(pos.product_id)
+        if q:
+            active_quotes.add(q)
+    if not active_quotes and len(bots) > 0:
+        active_quotes.add("USD")
+
+    # If quote prices were not provided by caller, attempt best-effort lookup
+    if "BTC-USD" not in prices and "BTC" in active_quotes:
+        try:
+            from app.coinbase_api.public_market_data import get_btc_usd_price
+            p = await get_btc_usd_price()
+            if p and p > 0:
+                prices["BTC-USD"] = float(p)
+        except Exception:
+            pass
+
+    if "ETH-USD" not in prices and "ETH" in active_quotes:
+        try:
+            from app.coinbase_api.public_market_data import get_eth_usd_price
+            p = await get_eth_usd_price()
+            if p and p > 0:
+                prices["ETH-USD"] = float(p)
+        except Exception:
+            pass
+
     deployed_cost_basis_usd = sum(
-        _position_cost_basis_usd(p, btc_usd_price) for p in positions
+        _position_cost_basis_usd(p, prices) for p in positions
     )
     available_usd = max(0.0, bucket_usd - deployed_cost_basis_usd)
 
@@ -176,8 +297,12 @@ async def get_speculative_bucket_info(
     per_slot_budget_usd = available_usd / remaining_slots if remaining_slots > 0 else 0.0
 
     warnings = _build_bucket_warnings(
-        account=account, bucket_pct=bucket_pct,
+        account=account,
+        bucket_pct=bucket_pct,
         per_slot_budget_usd=per_slot_budget_usd,
+        speculative_bot_count=len(bots),
+        quote_currencies=active_quotes,
+        quote_prices=prices,
     )
 
     return {
@@ -195,7 +320,9 @@ async def get_speculative_bucket_info(
 
 def _build_bucket_warnings(
     *, account: Optional[Account], bucket_pct: float,
-    per_slot_budget_usd: float,
+    per_slot_budget_usd: float, speculative_bot_count: int = 0,
+    quote_currencies: Optional[set[str]] = None,
+    quote_prices: Optional[dict[str, float]] = None,
 ) -> list[dict]:
     """Surface cross-dependency issues between the speculative bucket and
     other account-level settings that can silently starve the bot.
@@ -208,16 +335,29 @@ def _build_bucket_warnings(
     if account is None or bucket_pct <= 0 or per_slot_budget_usd <= 0:
         return warnings
 
-    if getattr(account, "rebalance_enabled", False):
-        # The rebalancer can only starve the speculative bucket if it moves USD
-        # OUT into non-USD targets. With a ~100% USD target it only converts INTO
-        # USD and can never drain cash, so the floor warning doesn't apply.
+    # If the account has no speculative bots, there's nothing to starve.
+    if speculative_bot_count <= 0:
+        return warnings
+
+    if not getattr(account, "rebalance_enabled", False):
+        return warnings
+
+    prices = quote_prices or {}
+    quotes = set(quote_currencies or set())
+    # Speculative bots are USD-biased by default. Check USD if no quotes or USD in quotes.
+    check_usd = not quotes or "USD" in quotes
+    check_btc = "BTC" in quotes
+    check_eth = "ETH" in quotes
+    check_usdc = "USDC" in quotes
+    check_usdt = "USDT" in quotes
+
+    # 1. USD reserve floor check
+    if check_usd:
         non_usd_target = sum(
             float(getattr(account, f"rebalance_target_{c}_pct", 0.0) or 0.0)
             for c in ("btc", "eth", "usdc", "usdt")
         )
         rebalancer_can_drain_usd = non_usd_target > 0
-
         min_floor = float(getattr(account, "min_balance_usd", 0.0) or 0.0)
         required = per_slot_budget_usd * REBALANCE_FLOOR_SAFETY_MULTIPLE
         if rebalancer_can_drain_usd and min_floor < required:
@@ -231,6 +371,92 @@ def _build_bucket_warnings(
                 ),
             })
 
+    # 2. BTC reserve floor check
+    if check_btc:
+        btc_price = prices.get("BTC-USD", 0.0)
+        if btc_price and btc_price > 0:
+            non_btc_target = sum(
+                float(getattr(account, f"rebalance_target_{c}_pct", 0.0) or 0.0)
+                for c in ("usd", "eth", "usdc", "usdt")
+            )
+            rebalancer_can_drain_btc = non_btc_target > 0
+            min_floor_btc = float(getattr(account, "min_balance_btc", 0.0) or 0.0)
+            required_btc = (per_slot_budget_usd * REBALANCE_FLOOR_SAFETY_MULTIPLE) / btc_price
+            per_slot_btc = per_slot_budget_usd / btc_price
+            if rebalancer_can_drain_btc and min_floor_btc < required_btc:
+                warnings.append({
+                    "code": "rebalance_floor_too_low_btc",
+                    "message": (
+                        f"Rebalance BTC floor is {min_floor_btc:.4f} BTC but per-slot budget is "
+                        f"{per_slot_btc:.4f} BTC (${per_slot_budget_usd:.0f}) — raise min_balance_btc to at least "
+                        f"{required_btc:.4f} BTC so the rebalancer doesn't drain BTC between "
+                        f"speculative entries."
+                    ),
+                })
+
+    # 3. ETH reserve floor check
+    if check_eth:
+        eth_price = prices.get("ETH-USD", 0.0)
+        if eth_price and eth_price > 0:
+            non_eth_target = sum(
+                float(getattr(account, f"rebalance_target_{c}_pct", 0.0) or 0.0)
+                for c in ("usd", "btc", "usdc", "usdt")
+            )
+            rebalancer_can_drain_eth = non_eth_target > 0
+            min_floor_eth = float(getattr(account, "min_balance_eth", 0.0) or 0.0)
+            required_eth = (per_slot_budget_usd * REBALANCE_FLOOR_SAFETY_MULTIPLE) / eth_price
+            per_slot_eth = per_slot_budget_usd / eth_price
+            if rebalancer_can_drain_eth and min_floor_eth < required_eth:
+                warnings.append({
+                    "code": "rebalance_floor_too_low_eth",
+                    "message": (
+                        f"Rebalance ETH floor is {min_floor_eth:.4f} ETH but per-slot budget is "
+                        f"{per_slot_eth:.4f} ETH (${per_slot_budget_usd:.0f}) — raise min_balance_eth to at least "
+                        f"{required_eth:.4f} ETH so the rebalancer doesn't drain ETH between "
+                        f"speculative entries."
+                    ),
+                })
+
+    # 4. USDC reserve floor check
+    if check_usdc:
+        non_usdc_target = sum(
+            float(getattr(account, f"rebalance_target_{c}_pct", 0.0) or 0.0)
+            for c in ("usd", "btc", "eth", "usdt")
+        )
+        rebalancer_can_drain_usdc = non_usdc_target > 0
+        min_floor_usdc = float(getattr(account, "min_balance_usdc", 0.0) or 0.0)
+        required_usdc = per_slot_budget_usd * REBALANCE_FLOOR_SAFETY_MULTIPLE
+        if rebalancer_can_drain_usdc and min_floor_usdc < required_usdc:
+            warnings.append({
+                "code": "rebalance_floor_too_low_usdc",
+                "message": (
+                    f"Rebalance USDC floor is ${min_floor_usdc:.0f} USDC but per-slot budget is "
+                    f"${per_slot_budget_usd:.0f} — raise min_balance_usdc to at least "
+                    f"${required_usdc:.0f} USDC so the rebalancer doesn't drain USDC between "
+                    f"speculative entries."
+                ),
+            })
+
+    # 5. USDT reserve floor check
+    if check_usdt:
+        non_usdt_target = sum(
+            float(getattr(account, f"rebalance_target_{c}_pct", 0.0) or 0.0)
+            for c in ("usd", "btc", "eth", "usdc")
+        )
+        rebalancer_can_drain_usdt = non_usdt_target > 0
+        min_floor_usdt = float(getattr(account, "min_balance_usdt", 0.0) or 0.0)
+        required_usdt = per_slot_budget_usd * REBALANCE_FLOOR_SAFETY_MULTIPLE
+        if rebalancer_can_drain_usdt and min_floor_usdt < required_usdt:
+            warnings.append({
+                "code": "rebalance_floor_too_low_usdt",
+                "message": (
+                    f"Rebalance USDT floor is ${min_floor_usdt:.0f} USDT but per-slot budget is "
+                    f"${per_slot_budget_usd:.0f} — raise min_balance_usdt to at least "
+                    f"${required_usdt:.0f} USDT so the rebalancer doesn't drain USDT between "
+                    f"speculative entries."
+                ),
+            })
+
     return warnings
 
 
@@ -240,6 +466,8 @@ async def validate_speculative_entry(
     intended_cost_basis_usd: float,
     aggregate_usd_value: float,
     btc_usd_price: float = 0.0,
+    eth_usd_price: float = 0.0,
+    quote_prices: Optional[dict[str, float]] = None,
 ) -> tuple[bool, str]:
     """Gate a speculative-tagged bot's new-position attempt against the bucket.
 
@@ -252,7 +480,10 @@ async def validate_speculative_entry(
         return False, "Speculative bot has no account_id — cannot validate bucket"
 
     info = await get_speculative_bucket_info(
-        db, bot.account_id, aggregate_usd_value, btc_usd_price=btc_usd_price,
+        db, bot.account_id, aggregate_usd_value,
+        btc_usd_price=btc_usd_price,
+        eth_usd_price=eth_usd_price,
+        quote_prices=quote_prices,
     )
 
     if info["bucket_pct"] <= 0:
