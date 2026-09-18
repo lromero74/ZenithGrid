@@ -4670,7 +4670,6 @@
     "classes": {},
     "functions": [
       "_ensure_handler",
-      "_extract_order_id",
       "_extract_status",
       "current_subsystem",
       "record_event",

@@ -21,6 +21,7 @@ import os
 from logging.handlers import RotatingFileHandler
 from typing import Any, Dict, Optional
 
+from app.trading_engine.order_submit import extract_order_id
 from app.utils.timeutil import utcnow
 
 _subsystem_var: contextvars.ContextVar[str] = contextvars.ContextVar(
@@ -88,21 +89,12 @@ def set_subsystem(name: str) -> contextvars.Token:
     return _subsystem_var.set(name or "unknown")
 
 
-def _extract_order_id(result: Optional[Dict[str, Any]]) -> str:
-    if not isinstance(result, dict):
-        return ""
-    return (
-        result.get("success_response", {}).get("order_id", "")
-        or result.get("order_id", "")
-    )
-
-
 def _extract_status(result: Optional[Dict[str, Any]]) -> str:
     if not isinstance(result, dict):
         return "unknown"
     if result.get("blocked_by"):
         return f"blocked:{result.get('blocked_by')}"
-    if _extract_order_id(result):
+    if extract_order_id(result):
         return "success"
     if result.get("error_response") or result.get("error"):
         return "failed"
@@ -127,7 +119,7 @@ def record_order(
     quote-currency amount (mutually exclusive per Coinbase's API).
     """
     status = _extract_status(result)
-    order_id = _extract_order_id(result)
+    order_id = extract_order_id(result)
     error = None
     if isinstance(result, dict) and status.startswith(("failed", "blocked")):
         error = result.get("error_response") or result.get("error")

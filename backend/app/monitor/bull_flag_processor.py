@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Bot
 from app.strategies.bull_flag_scanner import log_scanner_decision, scan_for_bull_flag_opportunities
+from app.trading_engine.order_submit import extract_order_id
 from app.trading_engine.trailing_stops import (
     check_bull_flag_exit_conditions,
     setup_bull_flag_position_stops,
@@ -550,8 +551,7 @@ async def _execute_bull_flag_entry_order(
     )
     if not _order_succeeded(order):
         raise ValueError("order not successful")
-    success = order.get("success_response") or {}
-    order_id = order.get("order_id") or success.get("order_id") or ""
+    order_id = extract_order_id(order)
     if not order_id:
         raise ValueError("no order_id in response")
     if entry_authorization is not None:
