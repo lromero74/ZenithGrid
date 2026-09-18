@@ -82,6 +82,8 @@ class StreamSupervisorRuntimeMixin:
         )
         if telemetry_reason is not None:
             return telemetry_reason
+        if self.candle_pipeline.get_gap_requirements():
+            return "existing_gap"
         if not all(
             (command.shard_id, source_id) in self._active_websockets
             for source_id in range(self.config.market_trade_sources)

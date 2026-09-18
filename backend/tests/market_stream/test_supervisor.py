@@ -3254,6 +3254,9 @@ async def test_recovery_exercise_rejects_live_capture_backlog_newer_than_health_
         (lambda supervisor: supervisor.acceptance_tracker.snapshot.return_value.update(
             {"degraded_series_count": 1}
         ), "existing_gap"),
+        (lambda supervisor: supervisor.candle_pipeline.get_gap_requirements.return_value.update(
+            {("BTC-USD", "ONE_MINUTE"): 100}
+        ), "existing_gap"),
         (lambda supervisor: supervisor.health.snapshot.return_value["subscription"].update(
             {"coverage_pct": 99.0}
         ), "subscription_coverage_incomplete"),
