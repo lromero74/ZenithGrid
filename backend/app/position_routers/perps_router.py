@@ -25,6 +25,7 @@ from app.position_routers.dependencies import get_coinbase
 from app.auth.dependencies import get_current_user, require_permission, Perm
 from app.services.account.account_access import accessible_account_ids, manager_account_ids
 from app.services.exchange_service import get_exchange_client_for_account
+from app.trading_engine.order_submit import extract_order_id
 
 logger = logging.getLogger(__name__)
 
@@ -252,8 +253,7 @@ async def modify_tp_sl(
                 stop_price=f"{new_tp:.2f}",
                 limit_price=f"{new_tp:.2f}",
             )
-            resp = result.get("success_response", {})
-            new_tp_order_id = resp.get("order_id")
+            new_tp_order_id = extract_order_id(result) or None
         except Exception as e:
             logger.error(f"Failed to place new TP order: {e}")
 

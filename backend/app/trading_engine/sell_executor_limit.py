@@ -18,7 +18,7 @@ from app.models import Bot, PendingOrder, Position
 from app.product_precision import ensure_product_precision, floor_to_precision, get_base_precision
 from app.services.pnl_service import fee_adjusted_tp_floor
 from app.trading_engine.cancel_safe import run_order_finalize
-from app.trading_engine.order_submit import build_pending_order, propguard_block_reason
+from app.trading_engine.order_submit import build_pending_order, extract_order_id, propguard_block_reason
 from app.exchange_clients.trading_client import TradingClient
 
 logger = logging.getLogger(__name__)
@@ -213,8 +213,7 @@ async def execute_limit_sell(
             if propguard_reason:
                 raise ValueError(propguard_reason)
 
-            success_response = order_response.get("success_response", {})
-            order_id = success_response.get("order_id", "")
+            order_id = extract_order_id(order_response)
 
             if not order_id:
                 raise ValueError("No order_id returned from exchange")
