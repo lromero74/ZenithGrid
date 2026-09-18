@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+## [v3.43.17] - 2026-09-18
+
+### Removed
+
+- Retired the duplicated authed market-data module (`coinbase_api/market_data_api.py`). All reads go through
+  `public_market_data` now: ported ticker negative-caching and a real public order-book fetch (the old stub
+  claimed no public endpoint existed), moved `test_connection` to `account_balance_api`, and kept the legacy
+  HMAC last-trade price branch as an explicit client fallback. Stable-pair shortcuts unchanged.
+
 ## [v3.43.16] - 2026-09-18
 
 ### Tests

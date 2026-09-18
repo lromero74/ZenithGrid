@@ -401,140 +401,162 @@ class TestMarketDataDelegation:
 
     @pytest.mark.asyncio
     async def test_list_products_delegates(self):
-        """list_products delegates to market_data_api.list_products."""
+        """list_products delegates to public_market_data.list_products."""
         client = CoinbaseClient(key_name="k", private_key="p")
 
-        with patch("app.coinbase_api.market_data_api.list_products", new_callable=AsyncMock) as mock:
+        with patch("app.coinbase_api.public_market_data.list_products", new_callable=AsyncMock) as mock:
             mock.return_value = [{"product_id": "BTC-USD"}]
             result = await client.list_products()
 
         assert result == [{"product_id": "BTC-USD"}]
-        mock.assert_called_once_with(client._request, bypass_cache=False)
+        mock.assert_called_once_with(bypass_cache=False)
 
     @pytest.mark.asyncio
     async def test_get_product_delegates(self):
-        """get_product delegates to market_data_api.get_product."""
+        """get_product delegates to public_market_data.get_product."""
         client = CoinbaseClient(key_name="k", private_key="p")
 
-        with patch("app.coinbase_api.market_data_api.get_product", new_callable=AsyncMock) as mock:
+        with patch("app.coinbase_api.public_market_data.get_product", new_callable=AsyncMock) as mock:
             mock.return_value = {"product_id": "ETH-BTC", "price": "0.05"}
             result = await client.get_product("ETH-BTC")
 
         assert result["product_id"] == "ETH-BTC"
-        mock.assert_called_once_with(client._request, "ETH-BTC")
+        mock.assert_called_once_with("ETH-BTC")
 
     @pytest.mark.asyncio
     async def test_get_product_default_product_id(self):
         """get_product defaults to ETH-BTC."""
         client = CoinbaseClient(key_name="k", private_key="p")
 
-        with patch("app.coinbase_api.market_data_api.get_product", new_callable=AsyncMock) as mock:
+        with patch("app.coinbase_api.public_market_data.get_product", new_callable=AsyncMock) as mock:
             mock.return_value = {}
             await client.get_product()
 
-        mock.assert_called_once_with(client._request, "ETH-BTC")
+        mock.assert_called_once_with("ETH-BTC")
 
     @pytest.mark.asyncio
     async def test_get_ticker_delegates(self):
-        """get_ticker delegates to market_data_api.get_ticker."""
+        """get_ticker delegates to public_market_data.get_ticker."""
         client = CoinbaseClient(key_name="k", private_key="p")
 
-        with patch("app.coinbase_api.market_data_api.get_ticker", new_callable=AsyncMock) as mock:
+        with patch("app.coinbase_api.public_market_data.get_ticker", new_callable=AsyncMock) as mock:
             mock.return_value = {"price": "50000.00", "bid": "49999", "ask": "50001"}
             result = await client.get_ticker("BTC-USD")
 
         assert result["price"] == "50000.00"
-        mock.assert_called_once_with(client._request, "BTC-USD")
+        mock.assert_called_once_with("BTC-USD")
 
     @pytest.mark.asyncio
     async def test_get_current_price_delegates(self):
-        """get_current_price delegates to market_data_api.get_current_price."""
+        """get_current_price delegates to public_market_data.get_current_price."""
         client = CoinbaseClient(key_name="k", private_key="p")
 
-        with patch("app.coinbase_api.market_data_api.get_current_price", new_callable=AsyncMock) as mock:
+        with patch("app.coinbase_api.public_market_data.get_current_price", new_callable=AsyncMock) as mock:
             mock.return_value = 50000.0
             result = await client.get_current_price("BTC-USD")
 
         assert result == 50000.0
-        mock.assert_called_once_with(client._request, "cdp", "BTC-USD")
+        mock.assert_called_once_with("BTC-USD")
+
+    @pytest.mark.asyncio
+    async def test_get_current_price_hmac_uses_price_field(self):
+        """HMAC keeps the legacy last-trade price field (not mid-price)."""
+        client = CoinbaseClient(api_key="k", api_secret="s")
+        assert client.auth_type == "hmac"
+
+        client._request = AsyncMock(
+            return_value={"price": "50000.50", "best_bid": "1", "best_ask": "2"}
+        )
+        result = await client.get_current_price("BTC-USD")
+
+        assert result == pytest.approx(50000.50)
+
+    @pytest.mark.asyncio
+    async def test_get_current_price_hmac_missing_price_raises(self):
+        """HMAC refuses to return 0.0 when the price field is absent."""
+        client = CoinbaseClient(api_key="k", api_secret="s")
+
+        client._request = AsyncMock(return_value={"best_bid": "1"})
+        with pytest.raises(ValueError, match="Invalid/missing price"):
+            await client.get_current_price("BTC-USD")
 
     @pytest.mark.asyncio
     async def test_get_btc_usd_price_delegates(self):
-        """get_btc_usd_price delegates to market_data_api.get_btc_usd_price."""
+        """get_btc_usd_price resolves via get_current_price for BTC-USD."""
         client = CoinbaseClient(key_name="k", private_key="p")
 
-        with patch("app.coinbase_api.market_data_api.get_btc_usd_price", new_callable=AsyncMock) as mock:
+        with patch("app.coinbase_api.public_market_data.get_current_price", new_callable=AsyncMock) as mock:
             mock.return_value = 65000.0
             result = await client.get_btc_usd_price()
 
         assert result == 65000.0
-        mock.assert_called_once_with(client._request, "cdp")
+        mock.assert_called_once_with("BTC-USD")
 
     @pytest.mark.asyncio
     async def test_get_eth_usd_price_delegates(self):
-        """get_eth_usd_price delegates to market_data_api.get_eth_usd_price."""
+        """get_eth_usd_price resolves via get_current_price for ETH-USD."""
         client = CoinbaseClient(key_name="k", private_key="p")
 
-        with patch("app.coinbase_api.market_data_api.get_eth_usd_price", new_callable=AsyncMock) as mock:
+        with patch("app.coinbase_api.public_market_data.get_current_price", new_callable=AsyncMock) as mock:
             mock.return_value = 3500.0
             result = await client.get_eth_usd_price()
 
         assert result == 3500.0
-        mock.assert_called_once_with(client._request, "cdp")
+        mock.assert_called_once_with("ETH-USD")
 
     @pytest.mark.asyncio
     async def test_get_product_stats_delegates(self):
-        """get_product_stats delegates to market_data_api.get_product_stats."""
+        """get_product_stats delegates to public_market_data.get_product_stats."""
         client = CoinbaseClient(key_name="k", private_key="p")
 
-        with patch("app.coinbase_api.market_data_api.get_product_stats", new_callable=AsyncMock) as mock:
+        with patch("app.coinbase_api.public_market_data.get_product_stats", new_callable=AsyncMock) as mock:
             mock.return_value = {"volume_24h": "1234.5", "high_24h": "51000"}
             result = await client.get_product_stats("BTC-USD")
 
         assert result["volume_24h"] == "1234.5"
-        mock.assert_called_once_with(client._request, "BTC-USD")
+        mock.assert_called_once_with("BTC-USD")
 
     @pytest.mark.asyncio
     async def test_get_candles_delegates(self):
-        """get_candles delegates to market_data_api.get_candles."""
+        """get_candles delegates to public_market_data.get_candles."""
         client = CoinbaseClient(key_name="k", private_key="p")
 
-        with patch("app.coinbase_api.market_data_api.get_candles", new_callable=AsyncMock) as mock:
+        with patch("app.coinbase_api.public_market_data.get_candles", new_callable=AsyncMock) as mock:
             mock.return_value = [{"open": "50000", "close": "51000"}]
             result = await client.get_candles("BTC-USD", 1000, 2000, "ONE_HOUR")
 
         assert len(result) == 1
-        mock.assert_called_once_with(client._request, "BTC-USD", 1000, 2000, "ONE_HOUR")
+        mock.assert_called_once_with("BTC-USD", 1000, 2000, "ONE_HOUR")
 
     @pytest.mark.asyncio
     async def test_get_candles_default_granularity(self):
         """get_candles defaults to FIVE_MINUTE granularity."""
         client = CoinbaseClient(key_name="k", private_key="p")
 
-        with patch("app.coinbase_api.market_data_api.get_candles", new_callable=AsyncMock) as mock:
+        with patch("app.coinbase_api.public_market_data.get_candles", new_callable=AsyncMock) as mock:
             mock.return_value = []
             await client.get_candles("ETH-USD", 100, 200)
 
-        mock.assert_called_once_with(client._request, "ETH-USD", 100, 200, "FIVE_MINUTE")
+        mock.assert_called_once_with("ETH-USD", 100, 200, "FIVE_MINUTE")
 
     @pytest.mark.asyncio
     async def test_get_product_book_delegates(self):
-        """get_product_book delegates to market_data_api.get_product_book."""
+        """get_product_book delegates to public_market_data.get_product_book."""
         client = CoinbaseClient(key_name="k", private_key="p")
 
-        with patch("app.coinbase_api.market_data_api.get_product_book", new_callable=AsyncMock) as mock:
+        with patch("app.coinbase_api.public_market_data.get_product_book", new_callable=AsyncMock) as mock:
             mock.return_value = {"bids": [], "asks": []}
             result = await client.get_product_book("BTC-USD", limit=25)
 
         assert result == {"bids": [], "asks": []}
-        mock.assert_called_once_with(client._request, "BTC-USD", 25)
+        mock.assert_called_once_with("BTC-USD", limit=25)
 
     @pytest.mark.asyncio
     async def test_test_connection_delegates(self):
-        """test_connection delegates to market_data_api.test_connection."""
+        """test_connection delegates to account_balance_api.test_connection."""
         client = CoinbaseClient(key_name="k", private_key="p")
 
-        with patch("app.coinbase_api.market_data_api.test_connection", new_callable=AsyncMock) as mock:
+        with patch("app.coinbase_api.account_balance_api.test_connection", new_callable=AsyncMock) as mock:
             mock.return_value = True
             result = await client.test_connection()
 
@@ -546,7 +568,7 @@ class TestMarketDataDelegation:
         """test_connection returns False when submodule reports failure."""
         client = CoinbaseClient(key_name="k", private_key="p")
 
-        with patch("app.coinbase_api.market_data_api.test_connection", new_callable=AsyncMock) as mock:
+        with patch("app.coinbase_api.account_balance_api.test_connection", new_callable=AsyncMock) as mock:
             mock.return_value = False
             result = await client.test_connection()
 

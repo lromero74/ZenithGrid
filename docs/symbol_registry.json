@@ -551,7 +551,8 @@
       "get_usd_balance",
       "get_usdc_balance",
       "get_usdt_balance",
-      "invalidate_balance_cache"
+      "invalidate_balance_cache",
+      "test_connection"
     ]
   },
   "backend/app/coinbase_api/auth.py": {
@@ -568,21 +569,6 @@
     "functions": [
       "commit_convert_trade",
       "create_convert_quote"
-    ]
-  },
-  "backend/app/coinbase_api/market_data_api.py": {
-    "classes": {},
-    "functions": [
-      "get_btc_usd_price",
-      "get_candles",
-      "get_current_price",
-      "get_eth_usd_price",
-      "get_product",
-      "get_product_book",
-      "get_product_stats",
-      "get_ticker",
-      "list_products",
-      "test_connection"
     ]
   },
   "backend/app/coinbase_api/order_api.py": {
@@ -639,6 +625,7 @@
       "get_current_price",
       "get_eth_usd_price",
       "get_product",
+      "get_product_book",
       "get_product_stats",
       "get_ticker",
       "list_products",
@@ -963,6 +950,7 @@
       "CoinbaseClient": [
         "__init__",
         "_audit_order",
+        "_hmac_current_price",
         "_request",
         "buy_eth_with_btc",
         "buy_with_usd",
@@ -2453,6 +2441,7 @@
       "StreamRouteOwnershipController": [
         "__init__",
         "_activate_scope",
+        "_finish_uninterruptibly",
         "_hand_back_all",
         "_hand_back_fence",
         "_hand_back_orphaned_scopes",

@@ -840,11 +840,18 @@ class TestPublicMarketDataClient:
             assert result == pytest.approx(51.0)
 
     @pytest.mark.asyncio
-    async def test_get_product_book_returns_empty_structure(self):
-        """Edge case: order book returns empty structure (no public endpoint)."""
+    async def test_get_product_book_delegates(self):
+        """Happy path: delegates to module-level get_product_book."""
         client = PublicMarketDataClient()
-        result = await client.get_product_book("ETH-BTC")
-        assert result == {"pricebook": {"bids": [], "asks": []}}
+        book = {"pricebook": {"bids": [{"price": "1", "size": "2"}], "asks": []}}
+        with patch(
+            "app.coinbase_api.public_market_data.get_product_book",
+            new_callable=AsyncMock,
+            return_value=book,
+        ) as mock:
+            result = await client.get_product_book("ETH-BTC", limit=5)
+            assert result == book
+            mock.assert_called_once_with("ETH-BTC", limit=5)
 
     @pytest.mark.asyncio
     async def test_get_btc_usd_price_delegates(self):
@@ -869,3 +876,89 @@ class TestPublicMarketDataClient:
         ):
             result = await client.get_candles("BTC-USD", 100, 200)
             assert len(result) == 1
+
+
+# ---------------------------------------------------------------------------
+# get_ticker negative cache (ported from the retired authed module)
+# ---------------------------------------------------------------------------
+
+
+def _http_404():
+    return httpx.HTTPStatusError(
+        "not found",
+        request=MagicMock(),
+        response=MagicMock(status_code=404),
+    )
+
+
+class TestGetTickerNegativeCache:
+    """Tests for ticker negative caching."""
+
+    @pytest.mark.asyncio
+    async def test_404_marks_ticker_not_found(self):
+        """Failure: 404 tickers must negative-cache like the old module."""
+        from app.cache import api_cache
+
+        with patch(
+            "app.coinbase_api.public_market_data._public_request",
+            new_callable=AsyncMock,
+            side_effect=_http_404(),
+        ):
+            with pytest.raises(httpx.HTTPStatusError):
+                await get_ticker("GONE-USD")
+        assert await api_cache.is_not_found("ticker_GONE-USD")
+
+    @pytest.mark.asyncio
+    async def test_second_call_raises_without_fetch(self):
+        """Failure: negative-cached tickers skip the upstream call."""
+        from app.cache import api_cache
+
+        await api_cache.mark_not_found("ticker_GONE-USD", 60)
+        mock = AsyncMock()
+        with patch(
+            "app.coinbase_api.public_market_data._public_request", mock
+        ):
+            with pytest.raises(ValueError, match="negative cached"):
+                await get_ticker("GONE-USD")
+        mock.assert_not_called()
+
+
+# ---------------------------------------------------------------------------
+# get_product_book (ported from the retired authed module)
+# ---------------------------------------------------------------------------
+
+
+class TestGetProductBook:
+    """Tests for the public order-book fetch."""
+
+    @pytest.mark.asyncio
+    async def test_returns_pricebook(self):
+        """Happy path: returns bids/asks from the public book endpoint."""
+        from app.coinbase_api.public_market_data import get_product_book
+
+        book = {"pricebook": {"bids": [{"price": "1", "size": "2"}], "asks": []}}
+        with patch(
+            "app.coinbase_api.public_market_data._public_request",
+            new_callable=AsyncMock,
+            return_value=book,
+        ) as mock:
+            result = await get_product_book("ETH-USD", limit=5)
+            assert result == book
+            _, kwargs = mock.call_args
+            assert "product_book" in mock.call_args.args[0]
+            assert kwargs.get("params", {}).get("product_id") == "ETH-USD"
+
+    @pytest.mark.asyncio
+    async def test_caches_book_briefly(self):
+        """Edge case: repeat calls share one upstream fetch."""
+        from app.coinbase_api.public_market_data import get_product_book
+
+        book = {"pricebook": {"bids": [], "asks": []}}
+        mock = AsyncMock(return_value=book)
+        with patch(
+            "app.coinbase_api.public_market_data._public_request", mock
+        ):
+            first = await get_product_book("ETH-USD", limit=5)
+            second = await get_product_book("ETH-USD", limit=5)
+            assert first == second == book
+            assert mock.await_count == 1
