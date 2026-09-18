@@ -5077,6 +5077,9 @@
     "classes": {},
     "functions": [
       "_build_bucket_warnings",
+      "_build_quote_price_index",
+      "_get_bot_quote_currencies",
+      "_get_quote_currency",
       "_open_positions_for_bots",
       "_parse_components",
       "_position_cost_basis_usd",

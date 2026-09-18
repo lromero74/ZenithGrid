@@ -9,6 +9,7 @@ import pytest
 
 from app.models import Account, Bot, Position, User
 from app.services.speculative.speculative_bucket_service import (
+    _get_quote_currency,
     get_speculative_bucket_info,
     validate_speculative_entry,
 )
@@ -21,7 +22,9 @@ from app.services.speculative.speculative_bucket_service import (
 
 async def _make_user_account(db_session, *, email="spec@test.com",
                              allocation_pct=5.0, name="SpecAcct",
-                             rebalance_enabled=False, min_balance_usd=0.0):
+                             rebalance_enabled=False, min_balance_usd=0.0,
+                             min_balance_btc=0.0, min_balance_eth=0.0,
+                             min_balance_usdc=0.0, min_balance_usdt=0.0):
     user = User(email=email, hashed_password="hash", is_active=True)
     db_session.add(user)
     await db_session.flush()
@@ -32,6 +35,10 @@ async def _make_user_account(db_session, *, email="spec@test.com",
         speculative_allocation_pct=allocation_pct,
         rebalance_enabled=rebalance_enabled,
         min_balance_usd=min_balance_usd,
+        min_balance_btc=min_balance_btc,
+        min_balance_eth=min_balance_eth,
+        min_balance_usdc=min_balance_usdc,
+        min_balance_usdt=min_balance_usdt,
     )
     db_session.add(account)
     await db_session.flush()
@@ -39,7 +46,8 @@ async def _make_user_account(db_session, *, email="spec@test.com",
 
 
 async def _make_bot(db_session, *, user, account, name="SpecBot",
-                    is_speculative=True, extra_config=None):
+                    is_speculative=True, extra_config=None,
+                    product_id="BTC-USD"):
     # Store as JSON string "true"/"false" to match the enable_bidirectional
     # convention — PG vs SQLite extract JSON bools differently (see
     # speculative_bucket_service._speculative_bot_filter docstring).
@@ -50,6 +58,7 @@ async def _make_bot(db_session, *, user, account, name="SpecBot",
         user_id=user.id, account_id=account.id,
         name=name, strategy_type="indicator_based",
         strategy_config=cfg,
+        product_id=product_id,
         is_active=True,
     )
     db_session.add(bot)
@@ -253,6 +262,53 @@ class TestGetSpeculativeBucketInfo:
 
         assert info["deployed_cost_basis_usd"] == pytest.approx(100.0)
 
+    @pytest.mark.asyncio
+    async def test_eth_quote_cost_basis_converted_to_usd(self, db_session):
+        """An ETH-quote bot's cost basis must be multiplied by eth_usd_price."""
+        user, account = await _make_user_account(db_session, allocation_pct=5.0)
+        bot = await _make_bot(db_session, user=user, account=account)
+        # 0.5 ETH cost basis; at $2000/ETH → $1000 USD
+        await _make_position(db_session, bot=bot, product_id="LINK-ETH",
+                             total_quote_spent=0.5, average_buy_price=0.01)
+
+        info = await get_speculative_bucket_info(
+            db_session, account.id, aggregate_usd_value=10_000.0,
+            eth_usd_price=2000.0,
+        )
+
+        assert info["deployed_cost_basis_usd"] == pytest.approx(1000.0)
+
+    @pytest.mark.asyncio
+    async def test_multi_currency_quote_prices_dict(self, db_session):
+        """quote_prices dict allows simultaneous multi-currency conversion."""
+        user, account = await _make_user_account(db_session, allocation_pct=5.0)
+        bot = await _make_bot(db_session, user=user, account=account)
+        # 100 USD + 0.001 BTC ($100) + 0.05 ETH ($100) = $300 USD
+        await _make_position(db_session, bot=bot, product_id="HYPE-USD", total_quote_spent=100.0)
+        await _make_position(db_session, bot=bot, product_id="ETH-BTC", total_quote_spent=0.001)
+        await _make_position(db_session, bot=bot, product_id="LINK-ETH", total_quote_spent=0.05)
+
+        info = await get_speculative_bucket_info(
+            db_session, account.id, aggregate_usd_value=10_000.0,
+            quote_prices={"BTC-USD": 100_000.0, "ETH-USD": 2000.0},
+        )
+
+        assert info["deployed_cost_basis_usd"] == pytest.approx(300.0)
+        assert info["available_usd"] == pytest.approx(200.0)
+
+    @pytest.mark.asyncio
+    async def test_unsupported_quote_currency_fallback(self, db_session):
+        """Unknown quotes without price fall back to raw number and log warning."""
+        user, account = await _make_user_account(db_session, allocation_pct=5.0)
+        bot = await _make_bot(db_session, user=user, account=account)
+        await _make_position(db_session, bot=bot, product_id="SOL-EUR", total_quote_spent=50.0)
+
+        info = await get_speculative_bucket_info(
+            db_session, account.id, aggregate_usd_value=10_000.0,
+        )
+
+        assert info["deployed_cost_basis_usd"] == pytest.approx(50.0)
+
 
 # ---------------------------------------------------------------------------
 # validate_speculative_entry
@@ -438,6 +494,140 @@ class TestRebalanceFloorWarning:
         assert "rebalance_floor_too_low" not in codes
 
     @pytest.mark.asyncio
+    async def test_no_warning_when_no_speculative_bots_exist(self, db_session):
+        """Requirement A: If user configured speculative_allocation_pct > 0 and
+        rebalance is enabled with min_balance_usd=0, but there are NO speculative
+        bots, warning must be suppressed."""
+        user, account = await _make_user_account(
+            db_session, allocation_pct=5.0,
+            rebalance_enabled=True, min_balance_usd=0.0,
+        )
+        account.rebalance_target_usd_pct = 50.0
+        account.rebalance_target_btc_pct = 50.0
+        await db_session.flush()
+
+        info = await get_speculative_bucket_info(
+            db_session, account.id, aggregate_usd_value=10_000.0,
+        )
+
+        assert info["warnings"] == []
+
+    @pytest.mark.asyncio
+    async def test_no_warning_when_only_non_speculative_bots_exist(self, db_session):
+        """Requirement A: If bots exist on account but none are speculative,
+        suppress speculative rebalance floor warning."""
+        user, account = await _make_user_account(
+            db_session, allocation_pct=5.0,
+            rebalance_enabled=True, min_balance_usd=0.0,
+        )
+        account.rebalance_target_usd_pct = 50.0
+        account.rebalance_target_btc_pct = 50.0
+        await db_session.flush()
+        await _make_bot(db_session, user=user, account=account, is_speculative=False)
+
+        info = await get_speculative_bucket_info(
+            db_session, account.id, aggregate_usd_value=10_000.0,
+        )
+
+        assert info["warnings"] == []
+
+    @pytest.mark.asyncio
+    async def test_warning_when_btc_floor_too_low(self, db_session):
+        """Requirement B: BTC-quoted bot with rebalance draining BTC and floor < 2x per-slot."""
+        user, account = await _make_user_account(
+            db_session, allocation_pct=5.0,
+            rebalance_enabled=True, min_balance_btc=0.005,
+        )
+        account.rebalance_target_usd_pct = 50.0
+        account.rebalance_target_btc_pct = 50.0
+        await db_session.flush()
+        bot = await _make_bot(db_session, user=user, account=account)
+        bot.product_ids = ["ETH-BTC"]
+        await db_session.flush()
+
+        # per_slot_budget_usd = 500. At 100k/BTC, 2x per-slot = 0.01 BTC. floor=0.005 -> warn
+        info = await get_speculative_bucket_info(
+            db_session, account.id, aggregate_usd_value=10_000.0,
+            btc_usd_price=100_000.0,
+        )
+
+        codes = {w["code"] for w in info["warnings"]}
+        assert "rebalance_floor_too_low_btc" in codes
+        warn = next(w for w in info["warnings"] if w["code"] == "rebalance_floor_too_low_btc")
+        assert "0.0050 BTC" in warn["message"]
+        assert "0.0100 BTC" in warn["message"]
+
+    @pytest.mark.asyncio
+    async def test_no_warning_when_btc_floor_meets_threshold(self, db_session):
+        """Requirement B: BTC-quoted bot with min_balance_btc >= 2x per-slot -> no warning."""
+        user, account = await _make_user_account(
+            db_session, allocation_pct=5.0,
+            rebalance_enabled=True, min_balance_btc=0.015,
+        )
+        account.rebalance_target_usd_pct = 50.0
+        account.rebalance_target_btc_pct = 50.0
+        await db_session.flush()
+        bot = await _make_bot(db_session, user=user, account=account)
+        bot.product_ids = ["ETH-BTC"]
+        await db_session.flush()
+
+        info = await get_speculative_bucket_info(
+            db_session, account.id, aggregate_usd_value=10_000.0,
+            btc_usd_price=100_000.0,
+        )
+
+        codes = {w["code"] for w in info["warnings"]}
+        assert "rebalance_floor_too_low_btc" not in codes
+
+    @pytest.mark.asyncio
+    async def test_warning_when_eth_floor_too_low(self, db_session):
+        """Requirement B: ETH-quoted bot with rebalance draining ETH and floor < 2x per-slot."""
+        user, account = await _make_user_account(
+            db_session, allocation_pct=5.0,
+            rebalance_enabled=True, min_balance_eth=0.1,
+        )
+        account.rebalance_target_usd_pct = 50.0
+        account.rebalance_target_eth_pct = 50.0
+        await db_session.flush()
+        bot = await _make_bot(db_session, user=user, account=account)
+        bot.product_ids = ["LINK-ETH"]
+        await db_session.flush()
+
+        # per_slot_budget_usd = 500. At 2000/ETH, 2x per-slot = 0.5 ETH. floor=0.1 -> warn
+        info = await get_speculative_bucket_info(
+            db_session, account.id, aggregate_usd_value=10_000.0,
+            eth_usd_price=2000.0,
+        )
+
+        codes = {w["code"] for w in info["warnings"]}
+        assert "rebalance_floor_too_low_eth" in codes
+        warn = next(w for w in info["warnings"] if w["code"] == "rebalance_floor_too_low_eth")
+        assert "0.1000 ETH" in warn["message"]
+        assert "0.5000 ETH" in warn["message"]
+
+    @pytest.mark.asyncio
+    async def test_no_warning_when_eth_floor_meets_threshold(self, db_session):
+        """Requirement B: ETH-quoted bot with min_balance_eth >= 2x per-slot -> no warning."""
+        user, account = await _make_user_account(
+            db_session, allocation_pct=5.0,
+            rebalance_enabled=True, min_balance_eth=0.6,
+        )
+        account.rebalance_target_usd_pct = 50.0
+        account.rebalance_target_eth_pct = 50.0
+        await db_session.flush()
+        bot = await _make_bot(db_session, user=user, account=account)
+        bot.product_ids = ["LINK-ETH"]
+        await db_session.flush()
+
+        info = await get_speculative_bucket_info(
+            db_session, account.id, aggregate_usd_value=10_000.0,
+            eth_usd_price=2000.0,
+        )
+
+        codes = {w["code"] for w in info["warnings"]}
+        assert "rebalance_floor_too_low_eth" not in codes
+
+    @pytest.mark.asyncio
     async def test_warnings_field_is_always_a_list(self, db_session):
         """Shape contract: warnings is always a list, never missing or null."""
         user, account = await _make_user_account(db_session, allocation_pct=5.0)
@@ -448,3 +638,24 @@ class TestRebalanceFloorWarning:
 
         assert "warnings" in info
         assert isinstance(info["warnings"], list)
+
+
+# ---------------------------------------------------------------------------
+# _get_quote_currency — delegates to app.currency_utils, USD-safe fallback
+# ---------------------------------------------------------------------------
+
+
+class TestGetQuoteCurrency:
+    def test_usd_pair_returns_usd(self):
+        assert _get_quote_currency("BTC-USD") == "USD"
+
+    def test_btc_pair_returns_btc(self):
+        assert _get_quote_currency("ETH-BTC") == "BTC"
+
+    def test_lowercase_pair_is_normalized(self):
+        assert _get_quote_currency("link-eth") == "ETH"
+
+    def test_missing_pair_defaults_to_usd(self):
+        assert _get_quote_currency(None) == "USD"
+        assert _get_quote_currency("") == "USD"
+        assert _get_quote_currency("MALFORMED") == "USD"

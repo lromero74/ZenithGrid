@@ -200,11 +200,11 @@ async def _run_new_position_preflight(
     if bot.strategy_config and str(bot.strategy_config.get("is_speculative", "")).lower() == "true":
         from app.services.speculative.speculative_bucket_service import validate_speculative_entry
         intended_cost_basis = float(strategy.config.get("base_order_size", 0.0) or 0.0)
-        # Use USD aggregate when available; for BTC-quote bots the preflight
-        # runs before the quote-conversion step so we pass 0 for btc_usd_price
-        # and accept a small approximation — bucket semantics treat cost basis
-        # in the bot's quote currency as USD for the cap, which is acceptable
-        # since the speculative preset is USD-biased by design.
+        # The preflight runs before the quote-conversion step, so no price
+        # overrides are passed here. The bucket's deployed side converts
+        # non-USD cost basis properly (with a best-effort live price
+        # lookup); the intended size is still compared as USD — fine for
+        # the USD-biased speculative preset.
         allowed, spec_reason = await validate_speculative_entry(
             db, bot,
             intended_cost_basis_usd=intended_cost_basis,

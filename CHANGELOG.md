@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+## [v3.43.0] - 2026-09-18
+
+### Added
+
+- Speculative bucket now supports non-USD quote currencies. ETH-quoted cost basis converts via live ETH/USD price (plus a generic `quote_prices` map for any other quote), and the rebalancer starvation warning has per-currency floors (`rebalance_floor_too_low_btc/eth/usdc/usdt`) driven by each currency's `min_balance_*` reserve.
+
+### Fixed
+
+- Speculative bucket no longer warns about rebalancer starvation when the account has no speculative bots.
+- Bot list and edit modal share one soft-ceiling helper so the Active Trades column and the form agree with the backend's `soft_ceiling_effective_max` instead of recomputing with stale frontend defaults.
+
 ## [v3.42.17] - 2026-09-18
 
 ### Fixed
