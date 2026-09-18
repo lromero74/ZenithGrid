@@ -32,6 +32,10 @@ interface CoinCategoryData {
   coinCategories: Record<string, string>
   categoryCounts: Record<string, number>
   overriddenCoins: Set<string>
+  // True once the category fetch has landed. Before that every pair
+  // resolves to APPROVED, so per-category counts are misleading and
+  // must not drive hide/show decisions.
+  categoriesLoaded: boolean
   // Coins per category in the bot's universe: checked pairs when any are
   // selected, market-group context when nothing is checked yet (null when
   // the modal is hidden — there the global totals are the right context).
@@ -67,6 +71,8 @@ export function useBotForm({
     })
   const [overriddenCoins, setOverriddenCoins] =
     useState<Set<string>>(new Set())
+  const [categoriesLoaded, setCategoriesLoaded] =
+    useState(false)
 
   // Fetch blacklist/category data for badges and counts
   useEffect(() => {
@@ -113,6 +119,7 @@ export function useBotForm({
         setCoinCategories(categoryMap)
         setCategoryCounts(counts)
         setOverriddenCoins(overridden)
+        setCategoriesLoaded(true)
       } catch (err) {
         console.error('Failed to load coin categories:', err)
       }
@@ -373,6 +380,7 @@ export function useBotForm({
     coinCategories,
     categoryCounts,
     overriddenCoins,
+    categoriesLoaded,
     marketCategoryCounts,
   }
 

@@ -7,6 +7,7 @@ import type { BotFormData } from '../../../components/bots'
 function renderSelector(
   marketCategoryCounts: Record<string, number> | null,
   categoryCounts: Record<string, number> = { APPROVED: 122, BORDERLINE: 49 },
+  categoriesLoaded = true,
 ) {
   const formData = {
     strategy_config: { allowed_categories: ['APPROVED', 'BORDERLINE'] },
@@ -19,6 +20,7 @@ function renderSelector(
         coinCategories: {},
         categoryCounts,
         overriddenCoins: new Set<string>(),
+        categoriesLoaded,
         marketCategoryCounts,
       }}
     />
@@ -41,19 +43,27 @@ describe('CoinCategorySelector counts', () => {
     expect(screen.queryByText(/of 122/)).not.toBeInTheDocument()
   })
 
-  it('keeps cards with zero eligible visible as (0)', () => {
-    renderSelector({
-      APPROVED: 12,
-      BORDERLINE: 0,
-      QUESTIONABLE: 0,
-      MEME: 0,
-      BLACKLISTED: 0,
-      DELIST_RISK: 0,
-    })
+  it('hides cards with zero eligible once loaded', () => {
+    renderSelector({ APPROVED: 12, BORDERLINE: 0 })
+
+    expect(screen.getByText('Approved')).toBeInTheDocument()
+    expect(screen.getByText('(12)')).toBeInTheDocument()
+    expect(screen.queryByText('Borderline')).not.toBeInTheDocument()
+  })
+
+  it('keeps zero-eligible cards visible until categories load', () => {
+    // Before the fetch lands every pair defaults to APPROVED, so a
+    // zero would mean "not loaded yet" — show totals, hide nothing.
+    renderSelector(
+      { APPROVED: 12, BORDERLINE: 0 },
+      { APPROVED: 122, BORDERLINE: 49 },
+      false,
+    )
 
     expect(screen.getByText('Approved')).toBeInTheDocument()
     expect(screen.getByText('Borderline')).toBeInTheDocument()
-    expect(screen.getAllByText('(0)')).toHaveLength(5)
+    expect(screen.getByText('(122)')).toBeInTheDocument()
+    expect(screen.getByText('(49)')).toBeInTheDocument()
   })
 
   it('shows plain totals without market context', () => {

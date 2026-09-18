@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## [v3.43.9] - 2026-09-18
+
+### Fixed
+
+- Category cards again hide zero-eligible categories and show bare "(n)" counts — but only after the category data
+  finishes loading. v3.43.7 hid cards based on not-yet-loaded data (every coin defaults to Approved until the fetch
+  lands), which wrongly hid categories that do have coins.
+
 ## [v3.43.8] - 2026-09-18
 
 ### Fixed

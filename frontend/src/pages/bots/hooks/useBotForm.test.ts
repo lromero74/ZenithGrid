@@ -134,6 +134,21 @@ describe('useBotForm', () => {
     expect(blacklistApi.getAll).not.toHaveBeenCalled()
   })
 
+  test('flags categories loaded only after the fetch lands', async () => {
+    vi.mocked(blacklistApi.getAll).mockResolvedValue([
+      { id: 1, symbol: 'ETH', reason: '[APPROVED] Top crypto', created_at: '2025-01-01', user_override_category: null },
+    ])
+
+    const props = createDefaultProps({ showModal: true })
+    const { result } = renderHook(() => useBotForm(props))
+
+    expect(result.current.coinCategoryData.categoriesLoaded).toBe(false)
+
+    await waitFor(() => {
+      expect(result.current.coinCategoryData.categoriesLoaded).toBe(true)
+    })
+  })
+
   test('counts eligible coins per category within the bot market', async () => {
     vi.mocked(blacklistApi.getAll).mockResolvedValue([
       { id: 1, symbol: 'ETH', reason: '[APPROVED] Top crypto', created_at: '2025-01-01', user_override_category: null },

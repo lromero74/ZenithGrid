@@ -91,7 +91,11 @@ export function CoinCategorySelector({
   setFormData,
   coinCategoryData,
 }: CoinCategorySelectorProps) {
-  const { categoryCounts, marketCategoryCounts } = coinCategoryData
+  const {
+    categoryCounts,
+    marketCategoryCounts,
+    categoriesLoaded,
+  } = coinCategoryData
   const allowedCategories =
     formData.strategy_config?.allowed_categories || [
       'APPROVED',
@@ -187,15 +191,20 @@ export function CoinCategorySelector({
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           {categories.map((category) => {
             const total = categoryCounts[category.value] || 0
-            // Show the eligible count for this market when we have
-            // market context, otherwise the global total. Always a
-            // bare "(n)" — never "(n of m)".
+            // Show the bare eligible count for this market when the
+            // category data has loaded, otherwise the global total.
+            // Never "(n of m)". Hide true zeroes only once loaded —
+            // before that every pair defaults to APPROVED, so a zero
+            // would just mean "not loaded yet".
             const hasMarket =
+              categoriesLoaded &&
               marketCategoryCounts !== null &&
               marketCategoryCounts !== undefined
-            const countLabel = hasMarket
+            const eligible = hasMarket
               ? marketCategoryCounts[category.value] || 0
               : total
+            if (hasMarket && eligible === 0) return null
+            const countLabel = eligible
             const isChecked = allowedCategories.includes(
               category.value
             )
