@@ -317,7 +317,8 @@ async def test_rest_webhook_buy_forwards_process_shared_entry_authorization(webh
     assert response.action == "buy"
     session = engine_class.return_value.process_signal.await_args.kwargs["entry_authorization"]
     assert session.authorizer is authorizer
-    assert session.matches_scope(bot.account_id, bot.id, bot.user_id, "BTC-USD") is True
+    assert session.matches_scope(bot.account_id, bot.id, bot.user_id, "BTC-USD", phase="base_order") is True
+    assert session.matches_scope(bot.account_id, bot.id, bot.user_id, "BTC-USD", phase="safety_order") is False
 
 
 async def test_webhook_entry_authorization_uses_latest_closed_rest_candle():

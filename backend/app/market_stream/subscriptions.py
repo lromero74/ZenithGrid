@@ -30,6 +30,7 @@ def subscription_fingerprint(subscription: "BotStreamSubscription") -> str:
         "strategy_type": subscription.strategy_type,
         "new_entry_supported": subscription.new_entry_supported,
         "streaming_enabled": subscription.streaming_enabled,
+        "position_phases_supported": sorted(subscription.position_phases_supported),
     }
     encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False)
     fingerprint = hashlib.sha256(encoded.encode("utf-8")).hexdigest()
@@ -49,6 +50,7 @@ class BotStreamSubscription:
     evaluation_enabled: bool = True
     new_entry_supported: bool = False
     streaming_enabled: bool | None = None
+    position_phases_supported: tuple[str, ...] = ()
     _fingerprint: str = field(init=False, default="", repr=False, compare=False)
 
     def __post_init__(self) -> None:
@@ -63,6 +65,15 @@ class BotStreamSubscription:
             raise ValueError("stream subscription streaming preference must be boolean")
         if not isinstance(self.new_entry_supported, bool):
             raise ValueError("stream subscription new-entry support flag must be boolean")
+        if not isinstance(self.position_phases_supported, tuple):
+            raise ValueError("stream subscription position phases must be a tuple")
+        seen_phases = set()
+        for phase in self.position_phases_supported:
+            if phase not in ("safety_order", "take_profit"):
+                raise ValueError(f"stream subscription position phase {phase!r} is invalid")
+            if phase in seen_phases:
+                raise ValueError(f"stream subscription position phase {phase!r} is duplicated")
+            seen_phases.add(phase)
         if not self.strategy_type or not self.requirements:
             raise ValueError("stream subscription requires a strategy and candle requirements")
         retained_lookbacks = {}

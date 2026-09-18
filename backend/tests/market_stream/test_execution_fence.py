@@ -71,6 +71,26 @@ async def test_execution_claim_keys_isolate_same_user_second_account_and_differe
 
 
 @pytest.mark.parametrize(
+    "phase",
+    [
+        "safety_order",
+        "take_profit",
+    ],
+)
+def test_execution_decision_accepts_position_phases(phase):
+    decision = ExecutionDecision(
+        account_id=10,
+        bot_id=41,
+        category_user_id=7,
+        product_id="BTC-USD",
+        timeframe="ONE_MINUTE",
+        candle_start=1_784_067_000,
+        phase=phase,
+    )
+    assert decision.phase == phase
+
+
+@pytest.mark.parametrize(
     "overrides",
     [
         {"account_id": 0},
@@ -80,8 +100,6 @@ async def test_execution_claim_keys_isolate_same_user_second_account_and_differe
         {"timeframe": "BAD"},
         {"candle_start": 1},
         {"phase": "hold"},
-        {"phase": "safety_order"},
-        {"phase": "take_profit"},
     ],
 )
 def test_execution_decision_rejects_invalid_scope_or_identity(overrides):
