@@ -1,5 +1,25 @@
 # Changelog
 
+## [Unreleased]
+
+## [v3.42.18] - 2026-09-18
+
+### Fixed
+
+- Settings Portfolio Management "Current Allocation" no longer double-counts coins held in open bot positions.  Base coins tied to a deal (e.g., ETH from an ETH-USDC bot, or BTC from a BTC-ETH bot) are subtracted from their wallet bucket and folded into the deal's quote-currency bucket, so allocation percentages follow the market the bot is trading instead of the asset it holds.
+- Remove duplicate soft-ceiling computation in the bots table.  The bots-page "Active Trades" column now uses the same backend `soft_ceiling_effective_max` as the edit modal, with a shared `getConfiguredMaxConcurrentDeals` helper handling the `max_concurrent_positions` fallback.  This stops the table and modal from showing different configured max / effective ceiling values for the same bot.
+
+## [v3.42.16] - 2026-09-14
+
+### Added
+
+- Toggleable stream DCA/TP execution spec.
+
+### Fixed
+
+- Wire `StreamPositionPhaseHandler` into the stream lifecycle so each candle evaluates `safety_order` before `take_profit` and only one open-position phase can act on a route in a single pass.
+- Add real DB/paper integration coverage for stream phase mutual exclusion so both phase signals cannot execute simultaneously.
+
 ## [v3.42.15] - 2026-09-13
 
 ### Fixed

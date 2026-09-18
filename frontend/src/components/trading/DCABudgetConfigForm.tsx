@@ -2,7 +2,7 @@ import { useState, useCallback, useRef, useEffect, useMemo } from 'react'
 import { botValidationApi } from '../../services/api'
 import type { StrategyConfig } from '../../types'
 import AdvancedConditionBuilder from './AdvancedConditionBuilder'
-import { EXCHANGE_MINIMUMS, calculateSoftCeiling } from '../bots'
+import { EXCHANGE_MINIMUMS, calculateSoftCeiling, getConfiguredMaxConcurrentDeals } from '../bots'
 import {
   numericProps,
   safeParseFloat,
@@ -119,9 +119,13 @@ function DCABudgetConfigForm({
   const localCeiling = calculateSoftCeiling(
     config, aggregateValue || 0, budgetPercentage || 0, worstCaseMin, maxConcurrentDeals || 1000
   )
-  const displayCeiling = localCeiling ?? backendEffectiveCeiling ?? null
+  // The backend's stored ceiling is authoritative — prefer it over the live
+  // client estimate so the edit modal and the bots-page badge can't disagree.
+  // The live estimate is only a preview/fallback when no backend value exists
+  // yet (e.g. a brand-new bot before its first monitor cycle).
+  const displayCeiling = backendEffectiveCeiling ?? localCeiling ?? null
   // The budget breakdown math always needs a concrete deal count.
-  const effectiveDealsForMath = displayCeiling ?? (maxConcurrentDeals || config.max_concurrent_deals || 1)
+  const effectiveDealsForMath = displayCeiling ?? (maxConcurrentDeals || 1)
 
   // Check if budget calculator is active
   // Only auto-calculate when user has enabled the toggle AND has a budget set
@@ -167,7 +171,7 @@ function DCABudgetConfigForm({
     // on the config it produces would re-trigger itself in an infinite loop.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [useBudgetCalculator, budgetPercentage, maxConcurrentDeals, effectiveDealsForMath,
-      config.max_concurrent_deals, config.max_safety_orders, config.safety_order_volume_scale,
+      config.max_safety_orders, config.safety_order_volume_scale,
       aggregateValue, exchangeMinimum])
 
   // Calculate minimum percentage needed to meet exchange minimum
@@ -278,7 +282,17 @@ function DCABudgetConfigForm({
             </label>
             <input
               type="number"
-              {...numericProps(config.max_concurrent_deals, 1, v => updateConfig('max_concurrent_deals', v), true)}
+              {...numericProps(
+                getConfiguredMaxConcurrentDeals(config),
+                1,
+                (v) => {
+                  // Normalize: write to the canonical key and drop the legacy
+                  // key so the saved config has a single source of truth.
+                  const { max_concurrent_positions: _, ...rest } = config
+                  onChange({ ...rest, max_concurrent_deals: v === '' ? 1 : (v as number) })
+                },
+                true,
+              )}
               min="1"
               max={effectiveMaxDeals || 1000}
               className="w-full bg-slate-700 text-white px-3 py-2 rounded border border-slate-600"
@@ -305,8 +319,8 @@ function DCABudgetConfigForm({
               {config.enable_soft_ceiling && (
                 <span className="block mt-1 text-blue-400 font-medium">
                   Current effective ceiling: {displayCeiling ?? 'calculating…'}
-                  {displayCeiling != null && displayCeiling < (config.max_concurrent_deals || 1)
-                    ? ` (clamped from ${config.max_concurrent_deals})`
+                  {displayCeiling != null && displayCeiling < (maxConcurrentDeals || 1)
+                    ? ` (clamped from ${maxConcurrentDeals})`
                     : ''}
                 </span>
               )}

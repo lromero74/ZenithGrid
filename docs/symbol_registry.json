@@ -1818,7 +1818,8 @@
         "pending_series",
         "queue_canonical_closes",
         "queue_quiet_closes",
-        "ready_at"
+        "ready_at",
+        "seed_canonical_priors"
       ]
     },
     "functions": []
@@ -1960,7 +1961,8 @@
     },
     "functions": [
       "build_rest_entry_authorization_session",
-      "build_stream_entry_authorization_session"
+      "build_stream_entry_authorization_session",
+      "build_stream_phase_authorization_session"
     ]
   },
   "backend/app/market_stream/evaluation_coordinator.py": {
@@ -2180,7 +2182,8 @@
       "get_bot_evaluation_engine",
       "rest_owns_new_entries",
       "stream_new_entry_unsupported_reason",
-      "stream_supports_new_entries"
+      "stream_supports_new_entries",
+      "stream_supports_position_phase"
     ]
   },
   "backend/app/market_stream/paper_canary.py": {
@@ -2260,6 +2263,7 @@
         "get_repair_requirements",
         "get_restart_repair_prior_candles",
         "get_warming_requirements",
+        "latest_one_minute_closes",
         "mark_products_gap",
         "process_tickers",
         "process_trades",
@@ -2278,6 +2282,7 @@
       "StreamCheckpointWriterMixin": [
         "_flush_checkpoint_queue",
         "_queue_checkpoints",
+        "_save_checkpoint_chunk",
         "_save_checkpoints",
         "checkpoint_telemetry",
         "flush_checkpoints",
@@ -2452,6 +2457,7 @@
         "_hand_back_all",
         "_hand_back_fence",
         "_hand_back_orphaned_scopes",
+        "_legacy_scopes_for_subscription",
         "_new_token",
         "_reconcile_previous_leader",
         "_release_all",
@@ -2563,6 +2569,19 @@
       "StreamBaseOrderHandler": [
         "__call__",
         "__init__",
+        "_scope"
+      ]
+    },
+    "functions": []
+  },
+  "backend/app/market_stream/stream_position_phase_handler.py": {
+    "classes": {
+      "StreamPositionPhaseHandler": [
+        "__call__",
+        "__init__",
+        "_log_phase_decision",
+        "_normalize_action",
+        "_phase_signal_key",
         "_scope"
       ]
     },
@@ -2844,7 +2863,9 @@
       "_resolve_strategy",
       "_rest_entry_authorization",
       "_submit_rest_decision_observation",
-      "process_bot_pair"
+      "build_rest_phase_authorization_session",
+      "process_bot_pair",
+      "rest_owns_position_phase"
     ]
   },
   "backend/app/monitor/scannable_pairs.py": {

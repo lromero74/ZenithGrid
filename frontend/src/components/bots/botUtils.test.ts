@@ -14,6 +14,7 @@ import {
   DEFAULT_TRADING_PAIRS,
   calculateSoftCeiling,
   getDCAMultiplier,
+  getConfiguredMaxConcurrentDeals,
 } from './botUtils'
 import type { StrategyParameter } from '../../types'
 
@@ -156,6 +157,23 @@ describe('isParameterVisible', () => {
     } as unknown as StrategyParameter
     expect(isParameterVisible(param, { mode: 'advanced', enabled: true })).toBe(true)
     expect(isParameterVisible(param, { mode: 'advanced', enabled: false })).toBe(false)
+  })
+})
+
+describe('getConfiguredMaxConcurrentDeals', () => {
+  test('prefers max_concurrent_deals', () => {
+    expect(
+      getConfiguredMaxConcurrentDeals({ max_concurrent_deals: 10, max_concurrent_positions: 20 })
+    ).toBe(10)
+  })
+
+  test('falls back to max_concurrent_positions', () => {
+    expect(getConfiguredMaxConcurrentDeals({ max_concurrent_positions: 15 })).toBe(15)
+  })
+
+  test('defaults to 1 when neither is set', () => {
+    expect(getConfiguredMaxConcurrentDeals({})).toBe(1)
+    expect(getConfiguredMaxConcurrentDeals(undefined)).toBe(1)
   })
 })
 

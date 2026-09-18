@@ -4,6 +4,7 @@ import DCABudgetConfigForm from '../../../components/trading/DCABudgetConfigForm
 import PhaseConditionSelector, { type PhaseCondition } from '../../../components/trading/PhaseConditionSelector'
 import { isParameterVisible, computeEffectiveAggregateValues } from '../../../components/bots'
 import type { BotFormData } from '../../../components/bots'
+import { getConfiguredMaxConcurrentDeals } from '../../../components/bots'
 import type { RebalanceStatus } from '../../../services/api'
 
 interface StrategyConfigSectionProps {
@@ -305,7 +306,7 @@ export function StrategyConfigSection({
           numPairs={formData.product_ids.length}
           splitBudget={formData.split_budget_across_pairs}
           maxConcurrentDeals={
-            formData.strategy_config.max_concurrent_deals
+            getConfiguredMaxConcurrentDeals(formData.strategy_config)
           }
           effectiveMaxDeals={effectiveMaxDeals}
           backendEffectiveCeiling={backendEffectiveCeiling}
