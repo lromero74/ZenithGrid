@@ -14,6 +14,21 @@ from app.constants import BALANCE_CACHE_TTL, AGGREGATE_VALUE_CACHE_TTL, MIN_USD_
 logger = logging.getLogger(__name__)
 
 
+async def test_connection(request_func: Callable) -> bool:
+    """Test whether the authenticated API connection works.
+
+    Moved here from the retired market_data_api module: it exercises the
+    authenticated accounts endpoint, so it belongs with account calls,
+    not market data.
+    """
+    try:
+        await get_accounts(request_func)
+        return True
+    except Exception as e:
+        logger.error(f"Connection test failed: {e}")
+        return False
+
+
 async def get_accounts(
     request_func: Callable, force_fresh: bool = False,
     account_id: Optional[int] = None
