@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- **Broader Business news coverage.** Entrepreneur and PYMNTS now provide small-business, payments, fintech, and
+  banking coverage in the default News catalog.
 ## [v3.43.0] - 2026-09-18
 
 ### Added
@@ -300,6 +304,7 @@
 ### Fixed
 
 - **Stream evaluation no longer journals closes that are still warming.** Those incomplete snapshots were filling the 5,000-work durable queue, spamming `ShadowCaptureCapacityError`, and starving real evaluations. Capacity delays also no longer dump a full traceback on every retry.
+
 
 ## [v3.41.15] - 2026-08-27
 

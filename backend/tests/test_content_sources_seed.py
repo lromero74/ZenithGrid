@@ -23,6 +23,24 @@ from app.models import ContentSource
 from app.seeds.content_sources import seed_default_sources
 
 
+@pytest.mark.parametrize(
+    ("source_key", "expected_url"),
+    [
+        ("entrepreneur", "https://www.entrepreneur.com/rss-feed/latest"),
+        ("pymnts", "https://www.pymnts.com/feed/"),
+    ],
+)
+def test_business_news_sources_are_registered(source_key, expected_url):
+    """High-value Business feeds remain available to the default catalog."""
+    from app.seeds.content_sources import DEFAULT_CONTENT_SOURCES
+
+    sources = {row[0]: row for row in DEFAULT_CONTENT_SOURCES}
+
+    assert sources[source_key][2] == "news"
+    assert sources[source_key][3] == expected_url
+    assert sources[source_key][7] == "Business"
+
+
 @pytest.mark.asyncio
 async def test_backfills_null_is_enabled_and_is_system_on_existing_source(
     async_engine, db_session,
