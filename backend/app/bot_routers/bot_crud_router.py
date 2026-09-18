@@ -47,6 +47,20 @@ async def _accessible_bot_filter(db: AsyncSession, current_user_id: int):
     return or_(Bot.user_id == current_user_id, Bot.account_id.in_(acc_ids))
 
 
+def sanitize_bot_response(response: BotResponse, bot: Bot, *, reveal_secret: bool) -> BotResponse:
+    """Control webhook-secret visibility on outbound bot payloads.
+
+    The webhook token fires real trades for whoever holds it, so only
+    fresh issuance (create/regenerate/clone — all BOTS_WRITE) reveals it.
+    Every other path strips the secret but keeps webhook_configured so
+    callers can show enabled state without ever seeing the bearer value.
+    """
+    response.webhook_configured = bot.webhook_token is not None
+    if not reveal_secret:
+        response.webhook_token = None
+    return response
+
+
 async def _get_paper_account(db: AsyncSession, user_id: int):
     """Get the user's first active paper trading account, if any."""
     query = select(Account).where(
@@ -226,6 +240,7 @@ async def create_bot(
     response.open_positions_count = 0
     response.total_positions_count = 0
     response.quote_currency = bot.get_quote_currency()
+    sanitize_bot_response(response, bot, reveal_secret=True)
 
     return response
 
@@ -351,6 +366,7 @@ async def list_bots(
             response.open_positions_count = open_count
             response.total_positions_count = total_count
             response.quote_currency = bot.get_quote_currency()
+            sanitize_bot_response(response, bot, reveal_secret=False)
             bot_responses.append(response)
         return bot_responses
 
@@ -424,6 +440,7 @@ async def list_bots(
         bot_response.quote_currency = bot.get_quote_currency()
         bot_response.rebalancer_gated = is_rebalancer_gated(bot.id)
         bot_response.rebalancer_bot_overweight = is_rebalancer_bot_overweight(bot.id)
+        sanitize_bot_response(bot_response, bot, reveal_secret=False)
         bot_responses.append(bot_response)
 
     return bot_responses
@@ -456,6 +473,7 @@ async def get_bot(
     bot_response.open_positions_count = open_count
     bot_response.total_positions_count = total_count
     bot_response.quote_currency = bot.get_quote_currency()
+    sanitize_bot_response(bot_response, bot, reveal_secret=False)
 
     return bot_response
 
@@ -625,6 +643,7 @@ async def update_bot(
 
     bot_response = BotResponse.model_validate(bot)
     bot_response.quote_currency = bot.get_quote_currency()
+    sanitize_bot_response(bot_response, bot, reveal_secret=False)
     return bot_response
 
 
@@ -647,7 +666,7 @@ async def regenerate_webhook_token(
     await db.commit()
     await db.refresh(bot)
 
-    return BotResponse.model_validate(bot)
+    return sanitize_bot_response(BotResponse.model_validate(bot), bot, reveal_secret=True)
 
 
 @router.delete("/{bot_id}/webhook-token", response_model=BotResponse)
@@ -668,7 +687,7 @@ async def revoke_webhook_token(
     await db.commit()
     await db.refresh(bot)
 
-    return BotResponse.model_validate(bot)
+    return sanitize_bot_response(BotResponse.model_validate(bot), bot, reveal_secret=False)
 
 
 @router.delete("/{bot_id}")
@@ -840,6 +859,7 @@ async def clone_bot(
         await db.refresh(cloned_bot)
 
     bot_response = BotResponse.model_validate(cloned_bot)
+    sanitize_bot_response(bot_response, cloned_bot, reveal_secret=True)
     return bot_response
 
 
@@ -946,6 +966,7 @@ async def copy_bot_to_account(
     logger.info(f"Copied bot {bot_id} to account {target_account_id} as bot {copied_bot.id}")
 
     bot_response = BotResponse.model_validate(copied_bot)
+    sanitize_bot_response(bot_response, copied_bot, reveal_secret=False)
     return bot_response
 
 
