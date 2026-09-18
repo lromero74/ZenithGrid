@@ -326,10 +326,25 @@ async def get_product(product_id: str) -> Dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 async def get_ticker(product_id: str) -> Dict[str, Any]:
-    """Fetch best bid/ask for a product."""
-    return await _public_request(
-        f"/api/v3/brokerage/market/products/{product_id}/ticker"
-    )
+    """Fetch best bid/ask for a product.
+
+    Delisted products negative-cache (ported from the retired authed
+    module) so repeated lookups skip the upstream call.
+    """
+    cache_key = f"ticker_{product_id}"
+
+    # Skip API call if we already know this product is delisted
+    if await api_cache.is_not_found(cache_key):
+        raise ValueError(f"{product_id} ticker not found (negative cached)")
+
+    try:
+        return await _public_request(
+            f"/api/v3/brokerage/market/products/{product_id}/ticker"
+        )
+    except httpx.HTTPStatusError as exc:
+        if exc.response.status_code == 404:
+            await api_cache.mark_not_found(cache_key, NEGATIVE_CACHE_TTL)
+        raise
 
 
 # ---------------------------------------------------------------------------
@@ -503,6 +518,28 @@ async def get_candles_strict(
 
 
 # ---------------------------------------------------------------------------
+# Order book (Level 2)
+# ---------------------------------------------------------------------------
+
+
+async def get_product_book(product_id: str, limit: int = 50) -> Dict[str, Any]:
+    """Fetch the Level 2 order book (ported from the retired authed module).
+
+    Returns a dict with 'pricebook' containing bids and asks arrays.
+    Cached briefly — the book changes rapidly.
+    """
+    cache_key = f"orderbook_{product_id}_{limit}"
+
+    async def _fetch() -> Dict[str, Any]:
+        return await _public_request(
+            "/api/v3/brokerage/market/product_book",
+            params={"product_id": product_id, "limit": str(limit)},
+        )
+
+    return await api_cache.get_or_fetch(cache_key, _fetch, 2)
+
+
+# ---------------------------------------------------------------------------
 # PublicMarketDataClient — duck-types CoinbaseClient for market_data_router
 # ---------------------------------------------------------------------------
 
@@ -538,5 +575,4 @@ class PublicMarketDataClient:
     async def get_product_book(
         self, product_id: str, limit: int = 50
     ) -> Dict[str, Any]:
-        """No public order-book endpoint — return empty structure."""
-        return {"pricebook": {"bids": [], "asks": []}}
+        return await get_product_book(product_id, limit=limit)

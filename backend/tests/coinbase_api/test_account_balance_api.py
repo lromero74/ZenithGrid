@@ -23,6 +23,7 @@ from app.coinbase_api.account_balance_api import (
     get_usdc_balance,
     get_usdt_balance,
     invalidate_balance_cache,
+    test_connection as check_connection,
 )
 
 
@@ -1045,3 +1046,25 @@ class TestCalculateAggregateQuoteValue:
 
         # 0 BTC + (10 * 0.05 ETH-BTC bulk) + (5 * 0.02 DELISTED-BTC fallback) = 0.6 BTC
         assert result == pytest.approx(0.6)
+
+
+class TestApiTestConnection:
+    """Tests for test_connection() (moved from the retired market_data_api)."""
+
+    @pytest.mark.asyncio
+    async def test_returns_true_on_success(self):
+        """Happy path: returns True when API responds successfully."""
+        mock_request = AsyncMock(return_value={
+            "accounts": [], "cursor": "",
+        })
+
+        result = await check_connection(mock_request)
+        assert result is True
+
+    @pytest.mark.asyncio
+    async def test_returns_false_on_failure(self):
+        """Failure: returns False when API call fails."""
+        mock_request = AsyncMock(side_effect=Exception("Connection refused"))
+
+        result = await check_connection(mock_request)
+        assert result is False
