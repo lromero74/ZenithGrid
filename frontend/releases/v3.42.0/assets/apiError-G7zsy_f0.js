@@ -1,0 +1,1 @@
+function o(r,e,n){const s=r?.response?.data?.detail;if(typeof s=="string"&&s)return s;if(n?.includeErrorMessage){const t=r?.message;if(typeof t=="string"&&t)return t}return e}function a(r){const e=r;return e?.code==="ERR_CANCELED"||e?.code==="ECONNABORTED"||e?.name==="CanceledError"}export{o as g,a as i};

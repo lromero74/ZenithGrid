@@ -677,7 +677,7 @@ export default function Login() {
           &copy; {new Date().getFullYear()} Romero Tech Solutions
         </p>
         <p className="text-xs text-slate-600 mt-1">
-          Powered by <a href="https://github.com/lromero74/ZenithGrid/" target="_blank" rel="noopener noreferrer" className="text-slate-500 hover:text-blue-400 transition-colors">Zenith Grid</a>: a Romero Tech Solutions Open Source Project
+          <span className="text-slate-500">Zenith Grid</span> is a Romero Tech Solutions product
         </p>
       </div>
 

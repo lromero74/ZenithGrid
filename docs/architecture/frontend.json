@@ -43,7 +43,7 @@
     {
       "file": "pages/Login.tsx",
       "route": "(auth page)",
-      "purpose": "Email/password login and signup form"
+      "purpose": "Email/password login and signup form. v3.39.48 presents Zenith Grid as a Romero Tech Solutions product in the footer without an open-source claim or public repository link."
     },
     {
       "file": "pages/Reports.tsx",
@@ -475,7 +475,11 @@
       },
       {
         "file": "components/account/AccountsManagement.tsx",
-        "purpose": "Account CRUD (CEX/DEX/Prop Firm). v3.26.0: the AccountRow subcomponent shows an 'Exchange Fees' badge (tier, maker/taker %, trailing 30-day volume) for live Coinbase accounts when the row is expanded, lazily fetching via accountApi.getFeeSummary() on first expand."
+        "purpose": "Account CRUD (CEX/DEX/Prop Firm). v3.26.0: the AccountRow subcomponent shows an 'Exchange Fees' badge (tier, maker/taker %, trailing 30-day volume) for live Coinbase accounts when the row is expanded, lazily fetching via accountApi.getFeeSummary() on first expand. v3.39.48 replaces public-repository self-deployment and third-party platform links in the no-live-account state with product-accurate guidance that live exchange access is limited while paper trading remains available."
+      },
+      {
+        "file": "components/account/liveAccountAccess.ts",
+        "purpose": "v3.39.48 shared live-account eligibility policy. isLiveAccountAccessRestricted permits superusers and members of System Owners, Administrators, or Traders, and reports restricted access for other authenticated users; AccountsManagement and PaperTradingToggle consume this helper so account creation and header guidance cannot drift."
       },
       {
         "file": "components/AddAccountModal.tsx",
@@ -518,8 +522,8 @@
         "purpose": "Paper trading mode management"
       },
       {
-        "file": "components/PaperTradingToggle.tsx",
-        "purpose": "Header toggle for paper trading"
+        "file": "components/account/PaperTradingToggle.tsx",
+        "purpose": "Header toggle for paper trading. v3.39.48 uses the shared liveAccountAccess policy when no live account exists: restricted users see limited-access paper-trading guidance without a Settings link, while eligible users retain the add-live-account Settings action."
       },
       {
         "file": "components/DexConfigSection.tsx",
@@ -572,8 +576,16 @@
     ],
     "layout_and_common": [
       {
+        "file": "maintenance.html",
+        "purpose": "Standalone maintenance and automatic retry page. v3.39.48 presents Zenith Grid as a Romero Tech Solutions product without the obsolete open-source-project claim."
+      },
+      {
+        "file": "App.tsx",
+        "purpose": "Root application shell, routing, navigation, account selection, and authenticated footer. v3.39.48 presents Zenith Grid as a Romero Tech Solutions product without the obsolete open-source-project claim."
+      },
+      {
         "file": "components/AboutModal.tsx",
-        "purpose": "App version, changelog, update availability. v3.40.7: header close uses shared ModalClose."
+        "purpose": "App version, changelog, update availability. v3.40.7: header close uses shared ModalClose. v3.39.48 presents Zenith Grid as a Romero Tech Solutions product without the obsolete open-source-project claim."
       },
       {
         "file": "components/CoinIcon.tsx",
@@ -588,8 +600,8 @@
         "purpose": "Toast notifications for order fills and alerts"
       },
       {
-        "file": "components/RiskDisclaimer.tsx",
-        "purpose": "Terms acceptance modal on first login"
+        "file": "components/shared/RiskDisclaimer.tsx",
+        "purpose": "Terms acceptance modal on first login, including the existing license, trading-risk, and no-warranty disclosures."
       },
       {
         "file": "components/SeasonalityToggle.tsx",
