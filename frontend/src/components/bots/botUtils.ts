@@ -67,6 +67,18 @@ export const getDefaultFormData = (): BotFormData => ({
   rpc_url: undefined,
 })
 
+/**
+ * Resolve a base coin's category for display and estimates. Coins with no
+ * category row default to APPROVED (matching the existing UI convention in
+ * the deal estimate and badges).
+ */
+export function resolveBaseCategory(
+  coinCategories: Record<string, string>,
+  base: string,
+): string {
+  return coinCategories[base] || 'APPROVED'
+}
+
 export function getConfiguredMaxConcurrentDeals(
   strategyConfig: Record<string, unknown> | undefined
 ): number {

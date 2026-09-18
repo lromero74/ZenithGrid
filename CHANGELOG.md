@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## [v3.43.6] - 2026-09-18
+
+### Fixed
+
+- Category cards count the bot's checked pairs per category ("12 of 122") instead of market-group totals, so the
+  counts describe the pair list the x-ALL buttons (or hand-picks) actually selected. Unifies the per-base
+  category fallback into one shared helper.
+
 ## [v3.43.5] - 2026-09-18
 
 ### Fixed

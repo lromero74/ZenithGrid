@@ -7,6 +7,7 @@ import type {
   ValidationError,
   TradingPair,
 } from '../../../components/bots'
+import { resolveBaseCategory } from '../../../components/bots'
 
 interface UseBotFormProps {
   showModal: boolean
@@ -31,9 +32,9 @@ interface CoinCategoryData {
   coinCategories: Record<string, string>
   categoryCounts: Record<string, number>
   overriddenCoins: Set<string>
-  // Distinct-coin counts per category within the bot's market (null when
-  // explicit pairs are selected or the modal is hidden — there the global
-  // totals are the right context).
+  // Coins per category in the bot's universe: checked pairs when any are
+  // selected, market-group context when nothing is checked yet (null when
+  // the modal is hidden — there the global totals are the right context).
   marketCategoryCounts: Record<string, number> | null
 }
 
@@ -135,8 +136,7 @@ export function useBotForm({
     // If specific pairs are selected, count them (filtered by category)
     if (formData.product_ids.length > 0) {
       const effectivePairs = formData.product_ids.filter(pairId => {
-        const baseCurrency = pairId.split('-')[0]
-        const category = coinCategories[baseCurrency] || 'APPROVED'
+        const category = resolveBaseCategory(coinCategories, pairId.split('-')[0])
         return allowedCategories.includes(category)
       })
       return effectivePairs.length || 1
@@ -147,8 +147,7 @@ export function useBotForm({
     const currentMarket = formData.product_id?.split('-')[1] || 'BTC'
     const potentialPairs = TRADING_PAIRS.filter(p => {
       if (p.group !== currentMarket) return false
-      const category = coinCategories[p.base] || 'APPROVED'
-      return allowedCategories.includes(category)
+      return allowedCategories.includes(resolveBaseCategory(coinCategories, p.base))
     })
 
     return potentialPairs.length || 1
@@ -342,20 +341,29 @@ export function useBotForm({
     ]
   )
 
-  // Eligible coins per category within the bot's market, so the category
-  // cards can show "12 of 122" instead of a global total that mixes in
-  // pairs this bot can never trade. Distinct base coins (not pairs), same
-  // category resolution as the deal estimate below.
+  // Coins per category for the card counts. The checked pair list IS the
+  // bot's universe — x-ALL bulk-fills product_ids, and hand-picks are
+  // explicit — so count checked pairs first. Only when nothing is checked
+  // yet fall back to the market group as choosing context. Distinct coins
+  // in fallback (not pairs); checked pairs are unique by definition.
   const marketCategoryCounts = useMemo(() => {
-    if (!showModal || formData.product_ids.length > 0) return null
+    if (!showModal) return null
+
+    const counts: Record<string, number> = {}
+    if (formData.product_ids.length > 0) {
+      for (const pairId of formData.product_ids) {
+        const category = resolveBaseCategory(coinCategories, pairId.split('-')[0])
+        counts[category] = (counts[category] || 0) + 1
+      }
+      return counts
+    }
 
     const currentMarket = formData.product_id?.split('-')[1] || 'BTC'
     const seen = new Set<string>()
-    const counts: Record<string, number> = {}
     for (const p of TRADING_PAIRS) {
       if (p.group !== currentMarket || seen.has(p.base)) continue
       seen.add(p.base)
-      const category = coinCategories[p.base] || 'APPROVED'
+      const category = resolveBaseCategory(coinCategories, p.base)
       counts[category] = (counts[category] || 0) + 1
     }
     return counts
