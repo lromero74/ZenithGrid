@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [v3.43.7] - 2026-09-18
+
+### Fixed
+
+- Category cards collapse redundant counts to a bare total ("122" instead of "122 of 122") and hide categories
+  with no representation in the bot's pair list.
+
 ## [v3.43.6] - 2026-09-18
 
 ### Fixed
