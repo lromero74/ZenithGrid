@@ -13,7 +13,7 @@ import re
 import threading
 import time
 from typing import Any, Dict, List, Optional, Tuple
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
 
 import aiohttp
 import trafilatura
@@ -364,8 +364,22 @@ async def _honor_crawl_delay(url: str, crawl_delay: float) -> None:
         await asyncio.sleep(sleep_for)
 
 
+# Maximum server-side redirect hops followed per article fetch.
+_MAX_REDIRECT_HOPS = 5
+_REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
+
+
 async def _download_article_html(url: str):
-    """Fetch the page HTML. Returns (html, error_response)."""
+    """Fetch the page HTML. Returns (html, error_response).
+
+    Redirects are followed manually (never by aiohttp itself): the initial
+    URL passes full validation, but a 302 to an internal address would
+    otherwise bypass SSRF checks. Every hop is re-validated with
+    validate_url_not_internal before requesting. Redirect targets are NOT
+    subject to the source-domain allowlist — legitimate chains cross
+    domains (shorteners, AMP, canonical URLs) — but they must be public
+    http(s) addresses.
+    """
     async with aiohttp.ClientSession(
         max_line_size=32768, max_field_size=32768,
     ) as session:
@@ -390,14 +404,47 @@ async def _download_article_html(url: str):
             "Sec-Fetch-User": "?1",
             "Upgrade-Insecure-Requests": "1",
         }
-        async with session.get(url, headers=headers, timeout=15, allow_redirects=True) as response:
-            if response.status != 200:
-                await _mark_content_fetch_failed(url)
-                return None, ArticleContentResponse(
-                    url=url, success=False,
-                    error=f"Failed to fetch article: HTTP {response.status}"
-                )
-            return await response.text(), None
+        current_url = url
+        for _ in range(_MAX_REDIRECT_HOPS + 1):
+            async with session.get(
+                current_url, headers=headers, timeout=15,
+                allow_redirects=False,
+            ) as response:
+                if response.status in _REDIRECT_STATUSES:
+                    location = response.headers.get("Location")
+                    if not location:
+                        await _mark_content_fetch_failed(url)
+                        return None, ArticleContentResponse(
+                            url=url, success=False,
+                            error="Failed to fetch article: redirect without Location.",
+                        )
+                    next_url = urljoin(current_url, location)
+                    try:
+                        validate_url_not_internal(next_url)
+                    except ValueError:
+                        logger.warning(
+                            "Blocked SSRF redirect to internal address: %s -> %s",
+                            current_url, next_url,
+                        )
+                        await _mark_content_fetch_failed(url)
+                        return None, ArticleContentResponse(
+                            url=url, success=False,
+                            error="Failed to fetch article: blocked redirect to disallowed address.",
+                        )
+                    current_url = next_url
+                    continue
+                if response.status != 200:
+                    await _mark_content_fetch_failed(url)
+                    return None, ArticleContentResponse(
+                        url=url, success=False,
+                        error=f"Failed to fetch article: HTTP {response.status}"
+                    )
+                return await response.text(), None
+        await _mark_content_fetch_failed(url)
+        return None, ArticleContentResponse(
+            url=url, success=False,
+            error="Failed to fetch article: too many redirects.",
+        )
 
 
 async def _extract_and_persist_article(url: str, domain: str, html_content: str) -> ArticleContentResponse:
