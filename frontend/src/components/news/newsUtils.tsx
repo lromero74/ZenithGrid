@@ -2,6 +2,19 @@ import React from 'react'
 
 // Lightweight markdown renderer for article content
 // Supports: headings, lists, horizontal rules, bold, italic, links
+
+/**
+ * Single authoritative check for markdown link targets. Article content comes
+ * from external feeds, so only absolute http(s) URLs may become anchors —
+ * anything else (javascript:, data:, vbscript:, relative paths, empty)
+ * renders as plain text. Strips ASCII control characters first because
+ * browsers ignore them inside URL schemes (`java\tscript:` still executes).
+ */
+export function isSafeMarkdownUrl(rawUrl: string): boolean {
+  if (!rawUrl) return false
+  const cleaned = rawUrl.replace(/[\x00-\x20]+/g, '').toLowerCase()
+  return cleaned.startsWith('http://') || cleaned.startsWith('https://')
+}
 // titleToSkip: optional title to skip (avoids duplicate title when metadata title is shown)
 export function renderMarkdown(markdown: string, titleToSkip?: string | null): React.ReactNode[] {
   const lines = markdown.split('\n')
@@ -41,20 +54,25 @@ export function renderMarkdown(markdown: string, titleToSkip?: string | null): R
     let inlineKey = 0
 
     while (remaining.length > 0) {
-      // Check for links first [text](url)
+      // Check for links first [text](url). Unsafe targets (javascript:,
+      // data:, etc.) render as plain text — never an anchor.
       const linkMatch = remaining.match(/^\[([^\]]+)\]\(([^)]+)\)/)
       if (linkMatch) {
-        parts.push(
-          <a
-            key={inlineKey++}
-            href={linkMatch[2]}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="text-blue-400 hover:text-blue-300 underline"
-          >
-            {linkMatch[1]}
-          </a>
-        )
+        if (isSafeMarkdownUrl(linkMatch[2])) {
+          parts.push(
+            <a
+              key={inlineKey++}
+              href={linkMatch[2]}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-blue-400 hover:text-blue-300 underline"
+            >
+              {linkMatch[1]}
+            </a>
+          )
+        } else {
+          parts.push(linkMatch[1])
+        }
         remaining = remaining.slice(linkMatch[0].length)
         continue
       }

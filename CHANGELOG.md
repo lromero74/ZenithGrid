@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [v3.43.10] - 2026-09-18
+
+### Security
+
+- News article markdown links now allowlist `http(s)` targets. `javascript:`, `data:`, and other unsafe
+  URLs render as plain text instead of clickable anchors (new `isSafeMarkdownUrl` check).
+
 ## [v3.43.9] - 2026-09-18
 
 ### Fixed
