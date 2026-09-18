@@ -387,6 +387,14 @@ DEFAULT_CONTENT_SOURCES = [
         'politico_economy', 'Politico Economy', 'news', 'https://rss.politico.com/economy.xml',
         'https://www.politico.com/economy', 'Economic policy news', None, 'Business',
     ),
+    (
+        'entrepreneur', 'Entrepreneur', 'news', 'https://www.entrepreneur.com/rss-feed/latest',
+        'https://www.entrepreneur.com', 'Small-business and entrepreneurship news', None, 'Business',
+    ),
+    (
+        'pymnts', 'PYMNTS', 'news', 'https://www.pymnts.com/feed/',
+        'https://www.pymnts.com', 'Payments, fintech, and banking industry news', None, 'Business',
+    ),
     # ===== Technology =====
     (
         'engadget', 'Engadget', 'news', 'https://www.engadget.com/rss.xml', 'https://www.engadget.com',
