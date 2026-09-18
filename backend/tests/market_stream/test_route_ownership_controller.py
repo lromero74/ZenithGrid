@@ -80,6 +80,50 @@ def _controller(store=None, lease=None, **overrides):
 
 
 @pytest.mark.asyncio
+async def test_cancelled_abort_still_hands_back_every_fence():
+    """SIGTERM during abort must not strand live leases.
+
+    Regression: _hand_back_fence catches Exception only, so a CancelledError
+    (uvicorn shutdown while an attempt is mid-activation) broke out of
+    _hand_back_all after the first fence — every remaining fence kept a
+    fresh 180s lease, and the next attempt died on it. Watchdog restarts
+    then replant faster than expiry: a self-perpetuating outage.
+    """
+    from app.market_stream.route_ownership import OwnershipHandbackOutcome
+
+    controller, store, lease = _controller()
+    subscriptions = StreamSubscriptionIndex((_subscription(),))
+
+    async def load(scope):
+        return _record(scope, fingerprint=subscription_fingerprint(subscriptions.subscription_for_bot(scope.bot_id)))
+
+    store.load.side_effect = load
+    assert await controller.activate_index(subscriptions) == 2
+    assert len(controller.active_scopes) == 2
+
+    first_done = asyncio.Event()
+    completed = []
+
+    async def counted_handback(*args, **kwargs):
+        await asyncio.sleep(0)  # real yield point for cancel delivery
+        completed.append(args[0] if args else None)
+        if len(completed) == 1:
+            first_done.set()
+        return OwnershipHandbackOutcome.HANDED_BACK
+
+    store.hand_back_to_rest = AsyncMock(side_effect=counted_handback)
+
+    task = asyncio.create_task(controller.abort_startup())
+    await first_done.wait()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    # Both fences must actually finish handing back — not just be attempted.
+    assert len(completed) == 2
+    assert controller.active_scopes == ()
+
+
 async def test_activate_index_fences_each_exact_base_order_route():
     controller, store, lease = _controller()
     subscriptions = StreamSubscriptionIndex((_subscription(),))

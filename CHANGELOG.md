@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+## [v3.43.15] - 2026-09-18
+
+### Fixed
+
+- Trader startup cleanup now survives cancellation. A restart landing mid-activation used to strand live
+  route leases (cleanup caught `Exception` but not `CancelledError`), and restarts arriving faster than the
+  180s lease expiry replanted them indefinitely — the self-perpetuating trader outage. Abort now finishes
+  every fence handback before honoring shutdown.
+
 ## [v3.43.14] - 2026-09-18
 
 ### Fixed
