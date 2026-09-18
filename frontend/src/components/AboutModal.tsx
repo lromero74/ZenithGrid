@@ -251,7 +251,7 @@ export function AboutModal({ isOpen, onClose }: AboutModalProps) {
             &copy; {new Date().getFullYear()} Romero Tech Solutions. All rights reserved.
           </p>
           <p className="text-xs text-slate-600 text-center mt-1">
-            Powered by <span className="text-slate-500">Zenith Grid</span>: a Romero Tech Solutions Open Source Project
+            <span className="text-slate-500">Zenith Grid</span> is a Romero Tech Solutions product
           </p>
         </div>
       </div>
