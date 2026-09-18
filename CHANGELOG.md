@@ -2,6 +2,20 @@
 
 ## [Unreleased]
 
+## [v3.43.3] - 2026-09-18
+
+### Fixed
+
+- Daily account snapshots now survive slow post-restart startups instead of silently skipping a day (which left
+  the dashboard's 7D/14D chart empty).
+- Content-source seeding no longer crashes startup when web and trader boot together.
+
+## [v3.43.2] - 2026-09-18
+
+### Fixed
+
+- Untrack accidentally committed frontend release artifacts; `frontend/releases/` is now gitignored.
+
 ## [v3.43.1] - 2026-09-18
 
 ### Added

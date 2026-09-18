@@ -3685,6 +3685,7 @@
   "backend/app/seeds/content_sources.py": {
     "classes": {},
     "functions": [
+      "_apply_source_updates",
       "seed_default_sources"
     ]
   },

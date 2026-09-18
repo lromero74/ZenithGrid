@@ -6,8 +6,39 @@ Split out of database_seeds.py as part of code-quality Phase 5.1.
 import logging
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 
 logger = logging.getLogger(__name__)
+
+
+def _apply_source_updates(existing, category, url, scrape_allowed, crawl_delay) -> bool:
+    """Apply drift updates to an existing source row. Returns True if changed."""
+    changed = False
+    if existing.category != category:
+        existing.category = category
+        changed = True
+    if existing.url != url:
+        existing.url = url
+        changed = True
+    if existing.content_scrape_allowed != scrape_allowed:
+        existing.content_scrape_allowed = scrape_allowed
+        changed = True
+    if existing.crawl_delay_seconds != crawl_delay:
+        existing.crawl_delay_seconds = crawl_delay
+        changed = True
+    # Backfill NULL is_enabled/is_system on rows seeded by
+    # setup.py's raw SQL INSERT, which never wrote these columns
+    # (no DB-level default exists, only the ORM's Python-side
+    # default — so raw INSERTs left them NULL). A NULL is_enabled
+    # is excluded by news_fetch_service's `.is_(True)` filter,
+    # silently dropping the source from every fetch cycle.
+    if existing.is_enabled is None:
+        existing.is_enabled = True
+        changed = True
+    if existing.is_system is None:
+        existing.is_system = True
+        changed = True
+    return changed
 
 
 # Default content sources for news and videos
@@ -904,7 +935,12 @@ async def seed_default_sources(async_session_maker):
         result = await db.execute(select(ContentSource.source_key))
         existing_keys = set(result.scalars().all())
 
-        # Insert missing sources and update category/policies on existing ones
+        # Insert missing sources and update category/policies on existing ones.
+        # Each insert runs in its own savepoint: web + trader boot together
+        # and seed concurrently, so a new key can be inserted by the other
+        # process between our check and our commit. The loser rolls back just
+        # its row and adopts the winner instead of failing the whole seed
+        # (and the startup) with IntegrityError.
         added = 0
         updated = 0
         for source_key, name, source_type, url, website, description, channel_id, category in DEFAULT_CONTENT_SOURCES:
@@ -913,56 +949,36 @@ async def seed_default_sources(async_session_maker):
             crawl_delay = policy.get('delay', 0)
 
             if source_key not in existing_keys:
-                source = ContentSource(
-                    source_key=source_key,
-                    name=name,
-                    type=source_type,
-                    url=url,
-                    website=website,
-                    description=description,
-                    channel_id=channel_id,
-                    is_system=True,
-                    is_enabled=True,
-                    category=category,
-                    content_scrape_allowed=scrape_allowed,
-                    crawl_delay_seconds=crawl_delay,
-                )
-                db.add(source)
-                added += 1
-            else:
-                # Update category, URL, and scrape policies on existing sources
-                result = await db.execute(
-                    select(ContentSource).where(ContentSource.source_key == source_key)
-                )
-                existing = result.scalars().first()
-                if existing:
-                    changed = False
-                    if existing.category != category:
-                        existing.category = category
-                        changed = True
-                    if existing.url != url:
-                        existing.url = url
-                        changed = True
-                    if existing.content_scrape_allowed != scrape_allowed:
-                        existing.content_scrape_allowed = scrape_allowed
-                        changed = True
-                    if existing.crawl_delay_seconds != crawl_delay:
-                        existing.crawl_delay_seconds = crawl_delay
-                        changed = True
-                    # Backfill NULL is_enabled/is_system on rows seeded by
-                    # setup.py's raw SQL INSERT, which never wrote these columns
-                    # (no DB-level default exists, only the ORM's Python-side
-                    # default — so raw INSERTs left them NULL). A NULL is_enabled
-                    # is excluded by news_fetch_service's `.is_(True)` filter,
-                    # silently dropping the source from every fetch cycle.
-                    if existing.is_enabled is None:
-                        existing.is_enabled = True
-                        changed = True
-                    if existing.is_system is None:
-                        existing.is_system = True
-                        changed = True
-                    if changed:
-                        updated += 1
+                try:
+                    async with db.begin_nested():
+                        db.add(ContentSource(
+                            source_key=source_key,
+                            name=name,
+                            type=source_type,
+                            url=url,
+                            website=website,
+                            description=description,
+                            channel_id=channel_id,
+                            is_system=True,
+                            is_enabled=True,
+                            category=category,
+                            content_scrape_allowed=scrape_allowed,
+                            crawl_delay_seconds=crawl_delay,
+                        ))
+                        await db.flush()
+                    added += 1
+                    existing_keys.add(source_key)
+                except IntegrityError:
+                    logger.info(f"Content source {source_key} was seeded concurrently; adopting existing row")
+
+            # Update category, URL, and scrape policies on existing sources
+            result = await db.execute(
+                select(ContentSource).where(ContentSource.source_key == source_key)
+            )
+            existing = result.scalars().first()
+            if existing:
+                if _apply_source_updates(existing, category, url, scrape_allowed, crawl_delay):
+                    updated += 1
 
         await db.commit()
         if added > 0:
