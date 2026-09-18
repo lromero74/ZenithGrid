@@ -1899,6 +1899,43 @@ class TestMonitorLoop:
         assert session_exited["value"] is True
 
     @pytest.mark.asyncio
+    async def test_collects_due_bots_before_parent_session_closes(self, db_session):
+        """The due-bot query needs the parent session before worker dispatch."""
+        monitor = MultiBotMonitor()
+        monitor.running = True
+        due_bot = _make_bot(bot_id=1, name="Due")
+        session_exited = {"value": False}
+
+        async def _get_bots_then_stop(*_args, **_kwargs):
+            monitor.running = False
+            return [due_bot]
+
+        async def _collect_due_bots(db, bots):
+            assert db is db_session
+            assert bots == [due_bot]
+            assert session_exited["value"] is False
+            return [(due_bot.id, due_bot.name, True, 300, 60)]
+
+        async def _track_process(bot_id, bot_name, needs_ai_analysis, **_kwargs):
+            assert session_exited["value"] is True
+            assert (bot_id, bot_name, needs_ai_analysis) == (due_bot.id, due_bot.name, True)
+
+        async def _exit(*_args, **_kwargs):
+            session_exited["value"] = True
+            return False
+
+        with patch("app.monitor.multi_bot_monitor.async_session_maker") as mock_sm, \
+             patch.object(monitor, "get_active_bots", side_effect=_get_bots_then_stop), \
+             patch.object(monitor, "_collect_due_bots", side_effect=_collect_due_bots), \
+             patch.object(monitor, "_process_single_bot", side_effect=_track_process), \
+             patch("app.monitor.multi_bot_monitor.asyncio.sleep", new=self._noop_sleep):
+            mock_sm.return_value.__aenter__ = AsyncMock(return_value=db_session)
+            mock_sm.return_value.__aexit__ = AsyncMock(side_effect=_exit)
+            await monitor.monitor_loop()
+
+        assert session_exited["value"] is True
+
+    @pytest.mark.asyncio
     async def test_staggers_first_iteration_when_many_bots(self, db_session):
         """Edge case: first iteration with >5 bots and empty _bot_next_check
         staggers bots in groups of 5 every 2s to avoid DB contention."""
