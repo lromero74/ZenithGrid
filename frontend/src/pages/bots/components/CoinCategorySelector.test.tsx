@@ -26,11 +26,12 @@ function renderSelector(
 }
 
 describe('CoinCategorySelector counts', () => {
-  it('shows eligible of total when they differ', () => {
+  it('shows bare eligible count with market context', () => {
     renderSelector({ APPROVED: 12, BORDERLINE: 6 })
 
-    expect(screen.getByText('(12 of 122)')).toBeInTheDocument()
-    expect(screen.getByText('(6 of 49)')).toBeInTheDocument()
+    expect(screen.getByText('(12)')).toBeInTheDocument()
+    expect(screen.getByText('(6)')).toBeInTheDocument()
+    expect(screen.queryByText(/\(\d+ of /)).not.toBeInTheDocument()
   })
 
   it('shows plain total when eligible equals total', () => {
@@ -40,11 +41,19 @@ describe('CoinCategorySelector counts', () => {
     expect(screen.queryByText(/of 122/)).not.toBeInTheDocument()
   })
 
-  it('hides cards with no representation', () => {
-    renderSelector({ APPROVED: 12, BORDERLINE: 0 })
+  it('keeps cards with zero eligible visible as (0)', () => {
+    renderSelector({
+      APPROVED: 12,
+      BORDERLINE: 0,
+      QUESTIONABLE: 0,
+      MEME: 0,
+      BLACKLISTED: 0,
+      DELIST_RISK: 0,
+    })
 
     expect(screen.getByText('Approved')).toBeInTheDocument()
-    expect(screen.queryByText('Borderline')).not.toBeInTheDocument()
+    expect(screen.getByText('Borderline')).toBeInTheDocument()
+    expect(screen.getAllByText('(0)')).toHaveLength(5)
   })
 
   it('shows plain totals without market context', () => {
