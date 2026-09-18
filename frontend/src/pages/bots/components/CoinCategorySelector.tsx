@@ -91,7 +91,7 @@ export function CoinCategorySelector({
   setFormData,
   coinCategoryData,
 }: CoinCategorySelectorProps) {
-  const { categoryCounts } = coinCategoryData
+  const { categoryCounts, marketCategoryCounts } = coinCategoryData
   const allowedCategories =
     formData.strategy_config?.allowed_categories || [
       'APPROVED',
@@ -214,8 +214,12 @@ export function CoinCategorySelector({
                     {category.label}
                     <span className="text-xs text-slate-400 font-normal ml-1.5">
                       (
-                      {categoryCounts[category.value] ||
-                        0}
+                      {(() => {
+                        const total = categoryCounts[category.value] || 0
+                        const eligible = marketCategoryCounts?.[category.value]
+                        if (eligible === undefined || eligible === total) return total
+                        return `${eligible} of ${total}`
+                      })()}
                       )
                     </span>
                   </div>

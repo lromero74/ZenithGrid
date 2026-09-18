@@ -31,6 +31,10 @@ interface CoinCategoryData {
   coinCategories: Record<string, string>
   categoryCounts: Record<string, number>
   overriddenCoins: Set<string>
+  // Distinct-coin counts per category within the bot's market (null when
+  // explicit pairs are selected or the modal is hidden — there the global
+  // totals are the right context).
+  marketCategoryCounts: Record<string, number> | null
 }
 
 export function useBotForm({
@@ -338,10 +342,30 @@ export function useBotForm({
     ]
   )
 
+  // Eligible coins per category within the bot's market, so the category
+  // cards can show "12 of 122" instead of a global total that mixes in
+  // pairs this bot can never trade. Distinct base coins (not pairs), same
+  // category resolution as the deal estimate below.
+  const marketCategoryCounts = useMemo(() => {
+    if (!showModal || formData.product_ids.length > 0) return null
+
+    const currentMarket = formData.product_id?.split('-')[1] || 'BTC'
+    const seen = new Set<string>()
+    const counts: Record<string, number> = {}
+    for (const p of TRADING_PAIRS) {
+      if (p.group !== currentMarket || seen.has(p.base)) continue
+      seen.add(p.base)
+      const category = coinCategories[p.base] || 'APPROVED'
+      counts[category] = (counts[category] || 0) + 1
+    }
+    return counts
+  }, [showModal, formData.product_ids, formData.product_id, coinCategories, TRADING_PAIRS])
+
   const coinCategoryData: CoinCategoryData = {
     coinCategories,
     categoryCounts,
     overriddenCoins,
+    marketCategoryCounts,
   }
 
   return {
