@@ -161,21 +161,38 @@ describe('useBotForm', () => {
     })
   })
 
-  test('market counts are null when explicit pairs are selected', async () => {
-    vi.mocked(blacklistApi.getAll).mockResolvedValue([])
+  test('counts checked pairs per category when pairs are selected', async () => {
+    vi.mocked(blacklistApi.getAll).mockResolvedValue([
+      { id: 1, symbol: 'ETH', reason: '[APPROVED] Top crypto', created_at: '2025-01-01', user_override_category: null },
+      { id: 2, symbol: 'DOGE', reason: '[MEME] Meme coin', created_at: '2025-01-01', user_override_category: null },
+      { id: 3, symbol: 'LINK', reason: '[APPROVED] Oracle', created_at: '2025-01-01', user_override_category: null },
+    ])
 
+    // x-ALL bulk-fills product_ids — the checked list IS the bot's universe,
+    // so the cards describe it (not the market group).
     const props = createDefaultProps({
       showModal: true,
-      formData: createFormData({ product_ids: ['ETH-BTC'] }),
+      formData: createFormData({ product_ids: ['ETH-BTC', 'DOGE-USD', 'LINK-BTC'] }),
       TRADING_PAIRS: [
         { value: 'ETH-BTC', label: 'ETH/BTC', group: 'BTC', base: 'ETH' },
+        { value: 'LINK-BTC', label: 'LINK/BTC', group: 'BTC', base: 'LINK' },
+        { value: 'DOGE-BTC', label: 'DOGE/BTC', group: 'BTC', base: 'DOGE' },
       ],
     })
     const { result } = renderHook(() => useBotForm(props))
 
     await waitFor(() => {
-      expect(blacklistApi.getAll).toHaveBeenCalled()
+      expect(result.current.coinCategoryData.marketCategoryCounts).toEqual({
+        APPROVED: 2,
+        MEME: 1,
+      })
     })
+  })
+
+  test('market counts are null when the modal is hidden', () => {
+    const props = createDefaultProps({ showModal: false })
+    const { result } = renderHook(() => useBotForm(props))
+
     expect(result.current.coinCategoryData.marketCategoryCounts).toBeNull()
   })
 
