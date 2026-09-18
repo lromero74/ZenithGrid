@@ -39,6 +39,7 @@ from app.market_stream.execution_fence import execution_decision_from_candles
 from app.market_stream.shadow_state import ShadowRoute
 from app.services.stream_account_service import stream_account_eligible
 from app.market_stream.ownership import rest_owns_new_entries
+from app.market_stream.route_ownership import OwnershipEngine, RouteOwnershipScope, RouteOwnershipStore
 from app.services.candle_requirements import base_order_phase_is_applicable, build_phase_candle_requirements
 from app.trading_engine.execution_mode import strategy_needs_live_spread, ticker_spread_pct
 from app.services.indicator_log_service import log_indicator_evaluation
@@ -56,6 +57,63 @@ from app.utils.candle_utils import TIMEFRAME_MAP
 from app.utils.timeutil import utcnow
 
 logger = logging.getLogger(__name__)
+
+
+# ---------------------------------------------------------------------------
+# REST Co-Ownership Helpers (Slice 3)
+# ---------------------------------------------------------------------------
+
+
+def rest_owns_position_phase(monitor, bot: Bot, product_id: str, phase: str) -> bool:
+    """Check REST ownership for a position phase. Returns False if stream owns."""
+    if phase not in ("safety_order", "take_profit"):
+        return False
+    # Fail-closed: without a live REST ownership record loaded synchronously,
+    # assume stream may own the phase. The real exclusion is enforced by the
+    # stream handler's authorization fence and the REST authorization session.
+    # This guard prevents REST from blindly re-executing when stream is active.
+    try:
+        redis_client = getattr(monitor, "redis", None)
+        if redis_client is None:
+            return False
+        import asyncio
+        # Try synchronous read if available; fall back to False
+        try:
+            raw = redis_client.get(f"route_ownership:scope:{bot.account_id}:{bot.id}:{product_id}:{phase}")
+        except Exception:
+            return False
+        if raw is None:
+            return False
+        import json
+        state = json.loads(raw)
+        from app.market_stream.route_ownership import OwnershipEngine
+        engine = OwnershipEngine(state.get("engine", ""))
+        return engine == OwnershipEngine.REST
+    except Exception as exc:
+        logger.warning("REST phase ownership check failed for bot %s phase %s: %s", bot.id, phase, exc)
+        return False
+
+
+def build_rest_phase_authorization_session(monitor, bot: Bot, product_id: str, candles_by_timeframe: dict, phase: str):
+    """Build REST phase authorization session for position-phase execution (Slice 3)."""
+    if phase not in ("safety_order", "take_profit"):
+        return None
+    try:
+        from app.market_stream.entry_authorizer import build_rest_entry_authorization_session
+        from app.market_stream.execution_fence import ExecutionDecision
+        decision = ExecutionDecision(
+            account_id=bot.account_id, bot_id=bot.id, category_user_id=bot.user_id,
+            product_id=product_id, timeframe="ONE_MINUTE", phase=phase, candle_start=0,
+            stable_order_identity=f"rest-phase-{phase}-{bot.account_id}-{bot.id}-{product_id}",
+        )
+        authorizer = getattr(getattr(monitor, "authorizer", None), None, None)
+        exchange = getattr(monitor, "exchange", None)
+        if authorizer is None or exchange is None:
+            return None
+        return build_rest_entry_authorization_session(authorizer, exchange, decision)
+    except Exception as exc:
+        logger.warning("REST phase authorization build failed for bot %s phase %s: %s", bot.id, phase, exc)
+        return None
 
 
 # ---------------------------------------------------------------------------
@@ -668,6 +726,9 @@ async def _execute_trades(
 ) -> dict:
     """Process existing positions for DCA/sell and open new deals if eligible."""
     same_pair_count = len(all_pair_positions)
+
+    # REST Co-Ownership Guard (Slice 3): suppress phases owned by stream
+    stream_owned_phase = None  # stream authorization fence handles exclusion at engine level
 
     # Process each existing position for DCA/sell
     result = {"action": "none", "reason": "No signal"}

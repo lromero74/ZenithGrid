@@ -40,6 +40,27 @@ def stream_supports_new_entries(strategy_type: str, strategy_config: dict | None
     return stream_new_entry_unsupported_reason(strategy_type, strategy_config) is None
 
 
+_POSITION_PHASE_CONFIG_KEYS = {
+    "safety_order": "stream_safety_orders_enabled",
+    "take_profit": "stream_take_profit_enabled",
+}
+
+
+def stream_supports_position_phase(strategy_config: dict | None, phase: str) -> bool:
+    """Return whether stream execution is enabled for an existing-position phase.
+
+    Supported phases are ``safety_order`` and ``take_profit``. The matching
+    ``stream_safety_orders_enabled`` / ``stream_take_profit_enabled`` toggle in
+    the bot's strategy config must be exactly ``True``. Missing or non-boolean
+    values default to disabled (REST ownership).
+    """
+    if phase not in _POSITION_PHASE_CONFIG_KEYS:
+        return False
+    if not isinstance(strategy_config, dict):
+        return False
+    return strategy_config.get(_POSITION_PHASE_CONFIG_KEYS[phase]) is True
+
+
 def get_bot_evaluation_engine(
     account_id: int,
     bot_id: int,

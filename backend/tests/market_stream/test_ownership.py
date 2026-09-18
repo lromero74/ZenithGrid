@@ -6,6 +6,7 @@ from app.market_stream.ownership import (
     get_bot_evaluation_engine,
     rest_owns_new_entries,
     stream_supports_new_entries,
+    stream_supports_position_phase,
 )
 
 
@@ -199,3 +200,36 @@ def test_stream_opt_in_cannot_claim_unsupported_execution_market(market, exchang
         10, 41, 7, config, strategy_type='indicator_based', strategy_config={'streaming_enabled': True},
         account_eligible=True, bot_market_type=market, bot_exchange_type=exchange,
     )
+
+
+@pytest.mark.parametrize("phase,enabled,expected", [
+    ("safety_order", True, True),
+    ("safety_order", False, False),
+    ("take_profit", True, True),
+    ("take_profit", False, False),
+    ("safety_order", None, False),
+    ("take_profit", None, False),
+    ("base_order", True, False),
+    ("unknown_phase", True, False),
+])
+def test_stream_supports_position_phase_respects_toggles(phase, enabled, expected):
+    key_map = {
+        "safety_order": "stream_safety_orders_enabled",
+        "take_profit": "stream_take_profit_enabled",
+    }
+    config = {}
+    if enabled is not None and phase in key_map:
+        config[key_map[phase]] = enabled
+    assert stream_supports_position_phase(config, phase) is expected
+
+
+@pytest.mark.parametrize("phase", ["safety_order", "take_profit"])
+def test_stream_supports_position_phase_rejects_non_dict_config(phase):
+    assert stream_supports_position_phase(None, phase) is False
+    assert stream_supports_position_phase("not-a-dict", phase) is False
+
+
+@pytest.mark.parametrize("phase", ["safety_order", "take_profit"])
+def test_stream_supports_position_phase_requires_exact_boolean_true(phase):
+    assert stream_supports_position_phase({f"stream_{phase}s_enabled": 1}, phase) is False
+    assert stream_supports_position_phase({f"stream_{phase}s_enabled": "true"}, phase) is False

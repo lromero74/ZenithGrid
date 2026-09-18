@@ -33,6 +33,7 @@ from app.market_stream.shadow_evaluator import ShadowStrategyEvaluator
 from app.market_stream.shadow_state import ShadowStateStore
 from app.market_stream.shadow_work_journal import ShadowWorkJournal
 from app.market_stream.stream_base_order_handler import StreamBaseOrderHandler
+from app.market_stream.stream_position_phase_handler import StreamPositionPhaseHandler
 from app.market_stream.supervisor import (
     CANONICAL_RAW_CLOSE_SETTLE_SECONDS,
     CoinbaseStreamSupervisor,
@@ -185,15 +186,41 @@ async def start_market_stream(app: Any, settings: Any, redis: Any, *, rest_monit
                 leader_generation=leader_generation,
                 allowed_routes=config.canary_routes,
             )
+            execution_evaluator = ShadowStrategyEvaluator()
+            base_order_handler = StreamBaseOrderHandler(
+                evaluator=execution_evaluator,
+                ownership_controller=route_ownership_controller,
+                authorizer=entry_authorizer,
+            )
+            safety_order_handler = StreamPositionPhaseHandler(
+                phase="safety_order",
+                evaluator=execution_evaluator,
+                ownership_controller=route_ownership_controller,
+                authorizer=entry_authorizer,
+            )
+            take_profit_handler = StreamPositionPhaseHandler(
+                phase="take_profit",
+                evaluator=execution_evaluator,
+                ownership_controller=route_ownership_controller,
+                authorizer=entry_authorizer,
+            )
+
+            async def execution_handler(work):
+                result = await base_order_handler(work)
+                if result.action == "buy":
+                    return result
+                for handler in (safety_order_handler, take_profit_handler):
+                    phase_result = await handler(work)
+                    if phase_result.action in {"buy", "sell"}:
+                        return phase_result
+                    result = phase_result
+                return result
+
             execution_evaluation_factory = partial(
                 ShadowEvaluationCoordinator,
                 journal=ShadowWorkJournal(redis),
                 state_store=ShadowStateStore(redis),
-                handler=StreamBaseOrderHandler(
-                    evaluator=ShadowStrategyEvaluator(),
-                    ownership_controller=route_ownership_controller,
-                    authorizer=entry_authorizer,
-                ),
+                handler=execution_handler,
                 bot_telemetry_store=StreamBotTelemetryStore(redis),
                 worker_count=config.evaluation_workers,
             )

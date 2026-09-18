@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Account
 from app.models.trading import Position
+from app.services.rebalance.rebalance_planning import sum_locked_base_amounts
 
 logger = logging.getLogger(__name__)
 
@@ -95,25 +96,37 @@ async def _compute_paper_balances(
 
     balances = json.loads(account.paper_balances) if account.paper_balances else {}
 
-    # Build coin → quote-currency map from open positions
+    # Build coin → quote-currency map from open positions and sum base amounts
+    # held in each quote market.  Coins acquired by a position still sit in
+    # paper_balances under their base currency; they must be moved from that
+    # bucket into the deal's quote-currency bucket, otherwise the same value is
+    # counted twice (once as ETH/BTC/etc and again as USDC/ETH/etc).
     open_positions = await _get_open_positions(db, account.id)
     await db.commit()
     coin_quote: dict = {}
+    locked_base = sum_locked_base_amounts(open_positions)
     for pos in open_positions:
         parts = (pos.product_id or "").split("-")
         if len(parts) == 2:
             base, quote = parts
             coin_quote[base] = quote  # last open position wins; good enough
 
-    # Collect altcoins that need pricing
+    # Subtract position-held base coins from their own buckets first.
     known_currencies = {"USD", "BTC", "ETH", "USDC", "USDT"}
-    altcoins = [
+    for base, qty in locked_base.items():
+        if base in known_currencies and base in balances:
+            balances[base] = max(0.0, balances.get(base, 0.0) - qty)
+
+    # Collect any balance currency that needs to be folded into its quote-currency
+    # bucket: non-known altcoins (no bucket of their own) and known base currencies
+    # that are currently held by an open position (already subtracted above).
+    foldable = [
         (currency, amount, coin_quote.get(currency, "USD"))
         for currency, amount in list(balances.items())
-        if currency not in known_currencies and amount > 0
+        if amount > 0 and (currency not in known_currencies or currency in locked_base)
     ]
 
-    if not altcoins:
+    if not foldable:
         return balances
 
     # Fetch all prices in bulk (single API call, cached 1hr) — avoids N sequential
@@ -127,15 +140,15 @@ async def _compute_paper_balances(
     except Exception:
         bulk_prices = {}
 
-    primary_rates = [bulk_prices.get(f"{cur}-{quote}", 0.0) for cur, _, quote in altcoins]
+    primary_rates = [bulk_prices.get(f"{cur}-{quote}", 0.0) for cur, _, quote in foldable]
 
     # Fallback to USD pair for any that returned 0 with a non-USD quote
-    for i, (cur, _amt, quote) in enumerate(altcoins):
+    for i, (cur, _amt, quote) in enumerate(foldable):
         if primary_rates[i] == 0.0 and quote != "USD":
             primary_rates[i] = bulk_prices.get(f"{cur}-USD", 0.0)
 
     # Fold priced altcoins into quote-currency buckets
-    for (currency, amount, quote), rate in zip(altcoins, primary_rates):
+    for (currency, amount, quote), rate in zip(foldable, primary_rates):
         if rate == 0.0:
             continue
         if quote in ("BTC", "ETH", "USDC"):
@@ -194,6 +207,15 @@ async def _compute_live_balances(
 
     balances = {"USD": usd_bal, "BTC": btc_bal, "ETH": eth_bal, "USDC": usdc_bal, "USDT": usdt_bal}
     prices = {"BTC-USD": btc_price, "ETH-USD": eth_price, "USDC-USD": usdc_price, "USDT-USD": usdt_price}
+
+    # Open-position base coins sit in the spot wallet as spendable balance (the
+    # exchange does not hold filled coins).  Subtract them from their base-currency
+    # wallet bucket before folding their value into the deal's quote-currency bucket;
+    # otherwise the same capital is double-counted in the allocation view.
+    positions_by_base = sum_locked_base_amounts(open_positions)
+    for base_cur, qty in positions_by_base.items():
+        if base_cur in balances:
+            balances[base_cur] = max(0.0, balances.get(base_cur, 0.0) - qty)
 
     # Add open position market values to their quote-currency bucket
     for pos in open_positions:

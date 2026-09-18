@@ -10,7 +10,7 @@ from app.database import async_session_maker
 from app.models import Account, Bot, Position
 from app.services.stream_account_service import stream_account_filter
 from app.market_stream.subscriptions import BotStreamSubscription, StreamSubscriptionIndex
-from app.market_stream.ownership import stream_supports_new_entries
+from app.market_stream.ownership import stream_supports_new_entries, stream_supports_position_phase
 from app.services.account.account_access import manager_accounts_filter
 from app.services.candle_requirements import (
     base_order_phase_is_applicable,
@@ -184,6 +184,11 @@ class StreamRequirementLoader:
                     new_entry_supported=stream_supports_new_entries(
                         bot.strategy_type,
                         bot.strategy_config or {},
+                    ),
+                    position_phases_supported=tuple(
+                        phase
+                        for phase in ("safety_order", "take_profit")
+                        if stream_supports_position_phase(bot.strategy_config or {}, phase)
                     ),
                 ))
         return StreamSubscriptionIndex(subscriptions)
