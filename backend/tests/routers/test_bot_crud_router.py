@@ -1604,3 +1604,95 @@ async def test_streaming_preference_round_trip_preserves_deals_and_scope(mock_bi
                          db=db_session, current_user=stranger)
     assert error.value.status_code == 404
     assert bots[0].strategy_config["streaming_enabled"] is False
+
+
+# =============================================================================
+# Webhook token exposure (bearer secret must not leak via read APIs)
+# =============================================================================
+
+
+class TestWebhookTokenExposure:
+    """GET/LIST/PUT must never return the webhook bearer secret.
+
+    The token fires real trades for whoever holds it, but the read
+    endpoints only require an authenticated user (shared-account viewers
+    included). Only fresh issuance (create/regenerate/clone) reveals it.
+    """
+
+    @pytest.mark.asyncio
+    async def test_get_bot_hides_webhook_token(self, db_session):
+        """Failure (pre-fix): GET /bots/{id} leaks the trade-firing secret."""
+        from app.bot_routers.bot_crud_router import get_bot
+
+        user = _make_user(db_session)
+        db_session.add(user)
+        await db_session.flush()
+        bot = await _make_bot(db_session, user)
+        bot.webhook_token = "live-trade-secret"
+        await db_session.flush()
+
+        result = await get_bot(bot_id=bot.id, db=db_session, current_user=user)
+        assert result.webhook_token is None
+        assert result.webhook_configured is True
+
+    @pytest.mark.asyncio
+    @patch("app.bot_routers.bot_crud_router.get_coinbase_from_db", new_callable=AsyncMock, return_value=None)
+    async def test_list_bots_hides_webhook_tokens(self, mock_coinbase, db_session):
+        """Failure (pre-fix): GET /bots/ leaks secrets for every bot."""
+        from app.bot_routers.bot_crud_router import list_bots
+
+        user = _make_user(db_session)
+        db_session.add(user)
+        await db_session.flush()
+        bot = await _make_bot(db_session, user, name="HookedBot")
+        bot.webhook_token = "live-trade-secret"
+        await db_session.flush()
+
+        result = await list_bots(db=db_session, current_user=user)
+        assert len(result) == 1
+        assert result[0].webhook_token is None
+        assert result[0].webhook_configured is True
+
+    @pytest.mark.asyncio
+    @patch("app.services.bot_validation_service.validate_bidirectional_budget_config", new_callable=AsyncMock)
+    @patch("app.services.bot_validation_service.auto_correct_market_focus")
+    @patch("app.services.bot_validation_service.validate_quote_currency", return_value="BTC")
+    async def test_update_bot_hides_webhook_token(
+        self, mock_validate_quote, mock_auto_correct, mock_bidir, db_session
+    ):
+        """Failure (pre-fix): PUT /bots/{id} echoes the secret back."""
+        from app.bot_routers.bot_crud_router import update_bot
+        from app.bot_routers.schemas import BotUpdate
+
+        user = _make_user(db_session)
+        db_session.add(user)
+        await db_session.flush()
+        bot = await _make_bot(db_session, user)
+        bot.webhook_token = "live-trade-secret"
+        await db_session.flush()
+
+        result = await update_bot(
+            bot_id=bot.id, bot_update=BotUpdate(name="Renamed"),
+            db=db_session, current_user=user,
+        )
+        assert result.webhook_token is None
+        assert result.webhook_configured is True
+
+    @pytest.mark.asyncio
+    async def test_regenerate_webhook_token_still_reveals_fresh_secret(self, db_session):
+        """Issuance path preserved: rotation returns the new secret once."""
+        from app.bot_routers.bot_crud_router import regenerate_webhook_token
+
+        user = _make_user(db_session)
+        db_session.add(user)
+        await db_session.flush()
+        bot = await _make_bot(db_session, user)
+        bot.webhook_token = "old-secret"
+        await db_session.flush()
+
+        result = await regenerate_webhook_token(
+            bot_id=bot.id, db=db_session, current_user=user
+        )
+        assert result.webhook_token is not None
+        assert result.webhook_token != "old-secret"
+        assert result.webhook_configured is True
