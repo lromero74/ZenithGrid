@@ -290,23 +290,30 @@ function DCABudgetConfigForm({
                 getConfiguredMaxConcurrentDeals(config),
                 1,
                 (v) => {
-                  // Clamp to the number of eligible selected coins so the user
-                  // can't save a max larger than actual available slots.
-                  const clamped = typeof v === 'number' ? Math.min(v, effectiveMaxDeals || v) : v
+                  // The configured max is authoritative — the engine naturally
+                  // fills only what pairs, repeats, and budget allow. Never
+                  // clamp here: same-coin repeats and later category changes
+                  // make a max above today's eligible pair count legitimate.
                   // Normalize: write to the canonical key and drop the legacy
                   // key so the saved config has a single source of truth.
                   const { max_concurrent_positions: _, ...rest } = config
-                  onChange({ ...rest, max_concurrent_deals: clamped === '' ? 1 : clamped })
+                  onChange({ ...rest, max_concurrent_deals: v === '' ? 1 : v })
                 },
                 true,
               )}
               min="1"
-              max={effectiveMaxDeals || 1}
               className="w-full bg-slate-700 text-white px-3 py-2 rounded border border-slate-600"
             />
             <p className="text-xs text-slate-400 mt-1">
               Maximum positions that can be open at the same time
             </p>
+            {typeof effectiveMaxDeals === 'number' &&
+              getConfiguredMaxConcurrentDeals(config) > effectiveMaxDeals && (
+                <p className="text-xs text-amber-400 mt-1">
+                  Only {effectiveMaxDeals} pairs are eligible in this market —
+                  deals beyond that fill only via same-coin repeats.
+                </p>
+              )}
           </div>
 
           <div className="md:col-span-2">

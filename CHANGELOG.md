@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## [v3.43.4] - 2026-09-18
+
+### Fixed
+
+- Max Concurrent Deals no longer snaps down to the currently eligible pair count. The configured value is saved
+  as-is (the engine only ever fills what pairs, repeats, and budget allow); the form now shows an amber hint
+  when the max exceeds eligible pairs instead of silently clamping it.
+
 ## [v3.43.3] - 2026-09-18
 
 ### Fixed
