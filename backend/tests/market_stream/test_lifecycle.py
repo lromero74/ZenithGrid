@@ -335,6 +335,7 @@ async def test_execution_lifecycle_wires_exact_leader_controller_handler_and_dur
         patch("app.market_stream.lifecycle.StreamOwnershipLease") as lease_class,
         patch("app.market_stream.lifecycle.StreamRouteOwnershipController") as controller_class,
         patch("app.market_stream.lifecycle.StreamBaseOrderHandler") as handler_class,
+        patch("app.market_stream.lifecycle.StreamPositionPhaseHandler") as phase_handler_class,
         patch("app.market_stream.lifecycle.ShadowStrategyEvaluator") as evaluator_class,
         patch("app.market_stream.lifecycle.ShadowWorkJournal") as journal_class,
         patch("app.market_stream.lifecycle.ShadowStateStore") as state_class,
@@ -349,6 +350,7 @@ async def test_execution_lifecycle_wires_exact_leader_controller_handler_and_dur
         index = MagicMock()
         pipeline = MagicMock()
         assert factory(index, pipeline) is coordinator_class.return_value
+    execution_handler = coordinator_class.call_args.kwargs["handler"]
 
     lease_class.assert_called_once_with(redis, ttl_seconds=180)
     controller_class.assert_called_once_with(
@@ -363,15 +365,30 @@ async def test_execution_lifecycle_wires_exact_leader_controller_handler_and_dur
         ownership_controller=controller_class.return_value,
         authorizer=app.state.market_stream_entry_authorizer,
     )
+    assert phase_handler_class.call_count == 2
+    phase_args = [call.kwargs for call in phase_handler_class.call_args_list]
+    assert phase_args[0] == {
+        "phase": "safety_order",
+        "evaluator": evaluator_class.return_value,
+        "ownership_controller": controller_class.return_value,
+        "authorizer": app.state.market_stream_entry_authorizer,
+    }
+    assert phase_args[1] == {
+        "phase": "take_profit",
+        "evaluator": evaluator_class.return_value,
+        "ownership_controller": controller_class.return_value,
+        "authorizer": app.state.market_stream_entry_authorizer,
+    }
     coordinator_class.assert_called_once_with(
         index,
         pipeline,
         journal=journal_class.return_value,
         state_store=state_class.return_value,
-        handler=handler_class.return_value,
+        handler=execution_handler,
         bot_telemetry_store=telemetry_store_class.return_value,
         worker_count=12,
     )
+    assert callable(execution_handler)
     assert supervisor_class.call_args.kwargs["route_ownership_controller"] is controller_class.return_value
 
 

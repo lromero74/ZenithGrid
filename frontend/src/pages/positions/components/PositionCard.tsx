@@ -11,6 +11,7 @@ import {
   AISentimentIcon,
   PriceBar,
 } from '../../../components/positions'
+import { getFeeAdjustedProfitMultiplier } from '../../../components/positions/positionUtils'
 import { GridVisualizer } from '../../../components/trading/GridVisualizer'
 import { AIReasoningExpander } from './AIReasoningExpander'
 import { ExecutionModeToggle } from './ExecutionModeToggle'
@@ -228,7 +229,10 @@ export const PositionCard = memo(function PositionCard({
                 <div>[{bot.strategy_type.toUpperCase()}]</div>
               )}
               {strategyConfig.take_profit_percentage && (
-                <div>MP: {strategyConfig.take_profit_percentage}%</div>
+                <div>
+                  MP: {((getFeeAdjustedProfitMultiplier(strategyConfig.take_profit_percentage) - 1) * 100).toFixed(2)}%
+                  <span className="text-slate-500 ml-1">(net {strategyConfig.take_profit_percentage}%)</span>
+                </div>
               )}
               {strategyConfig.base_order_size && (
                 <div>BO: {strategyConfig.base_order_size}</div>

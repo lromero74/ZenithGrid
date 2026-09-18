@@ -104,6 +104,11 @@ def calculate_profit(position, current_price: float) -> dict:
     """
     Calculate P&L for long/short positions.
 
+    For open positions, this returns an *estimate* of net P&L by subtracting the
+    entry fees already paid and an estimated exit fee calibrated from the entry
+    fee rate. This makes the open-position preview consistent with the realized
+    profit calculation used on close.
+
     Args:
         position: Position object (or any object with the required attributes)
         current_price: Current market price
@@ -111,14 +116,20 @@ def calculate_profit(position, current_price: float) -> dict:
     Returns:
         Dict with profit_quote, profit_pct, unrealized_value
     """
+    fee_rate = position_exit_fee_rate(position)
     if position.direction == "long":
         unrealized_value = position.total_base_acquired * current_price
-        profit_quote = unrealized_value - position.total_quote_spent
-        profit_pct = (profit_quote / position.total_quote_spent) * 100 if position.total_quote_spent > 0 else 0.0
+        entry_fees = float(getattr(position, "entry_fees_quote", 0.0) or 0.0)
+        exit_fees_estimate = unrealized_value * fee_rate
+        cost_basis = position.total_quote_spent + entry_fees
+        profit_quote = unrealized_value - exit_fees_estimate - cost_basis
+        profit_pct = (profit_quote / cost_basis) * 100 if cost_basis > 0 else 0.0
     else:
         cost_to_cover = (position.short_total_sold_base or 0.0) * current_price
         sold_quote = position.short_total_sold_quote or 0.0
-        profit_quote = sold_quote - cost_to_cover
+        entry_fees = float(getattr(position, "entry_fees_quote", 0.0) or 0.0)
+        exit_fees_estimate = cost_to_cover * fee_rate
+        profit_quote = sold_quote - entry_fees - cost_to_cover - exit_fees_estimate
         profit_pct = (profit_quote / sold_quote) * 100 if sold_quote > 0 else 0.0
         unrealized_value = cost_to_cover
 
