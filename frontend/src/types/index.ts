@@ -143,6 +143,7 @@ export interface Position {
   total_quote_spent: number;      // BTC or USD
   total_base_acquired: number;    // ETH, ADA, etc.
   average_buy_price: number;
+  entry_fees_quote?: number;      // Entry fees paid in quote (for net P/L preview)
 
   // Bidirectional DCA Grid Bot - Short Position Tracking
   entry_price?: number | null;  // Initial entry price (for both long and short)
