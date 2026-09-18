@@ -142,3 +142,40 @@ async def test_does_not_touch_custom_source_not_in_default_list(async_engine, db
         unchanged = await fresh.get(ContentSource, source.id)
         assert unchanged.is_enabled is False
         assert unchanged.is_system is False
+
+
+@pytest.mark.asyncio
+async def test_concurrent_seed_inserts_of_same_key_do_not_raise(tmp_path):
+    """Web + trader boot together and both seed at startup. When a new default
+    key is missing for both, they race to insert it — the loser must adopt the
+    winner's row instead of raising IntegrityError (which crashed a prod
+    startup when Entrepreneur/PYMNTS were added).
+
+    Uses a file-backed SQLite DB (not :memory:) so the two sessions genuinely
+    share state, like two processes against PostgreSQL.
+    """
+    import asyncio
+    from sqlalchemy.ext.asyncio import create_async_engine
+
+    from app.models import Base
+
+    schema_map = {s: None for s in ("auth", "trading", "reporting", "social", "content", "system")}
+    engine = create_async_engine(
+        f"sqlite+aiosqlite:///{tmp_path}/race.db",
+        echo=False,
+        execution_options={"schema_translate_map": schema_map},
+    )
+    try:
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+        maker = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+        for _ in range(3):
+            await asyncio.gather(seed_default_sources(maker), seed_default_sources(maker))
+
+        async with maker() as fresh:
+            result = await fresh.execute(
+                text("SELECT COUNT(*) FROM content_sources WHERE source_key = 'entrepreneur'")
+            )
+            assert result.scalar() == 1
+    finally:
+        await engine.dispose()
