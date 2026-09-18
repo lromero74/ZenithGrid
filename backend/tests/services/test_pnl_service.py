@@ -43,33 +43,38 @@ class TestCalculateProfit:
         pos.total_quote_spent = kwargs.get("total_quote_spent", 0.0)
         pos.short_total_sold_base = kwargs.get("short_total_sold_base", None)
         pos.short_total_sold_quote = kwargs.get("short_total_sold_quote", None)
+        pos.entry_fees_quote = kwargs.get("entry_fees_quote", 0.0)
         return pos
 
     # --- Long positions ---
 
     def test_long_profit_when_price_rises(self):
-        """Long position should show profit when price goes up."""
+        """Long position should show fee-net profit when price goes up."""
         pos = self._make_position(
             direction="long",
             total_base_acquired=1.0,
             total_quote_spent=100.0,
+            entry_fees_quote=0.0,
         )
         result = calculate_profit(pos, current_price=150.0)
-        assert result["profit_quote"] == pytest.approx(50.0)
-        assert result["profit_pct"] == pytest.approx(50.0)
+        # gross value 150, minus estimated exit fee 150*0.006=0.9, cost 100
+        assert result["profit_quote"] == pytest.approx(49.1)
+        assert result["profit_pct"] == pytest.approx(49.1)
         assert result["unrealized_value"] == pytest.approx(150.0)
 
     def test_long_loss_when_price_drops(self):
-        """Long position should show loss when price goes down."""
+        """Long position should show fee-net loss when price goes down."""
         from app.services.pnl_service import calculate_profit
         pos = self._make_position(
             direction="long",
             total_base_acquired=2.0,
             total_quote_spent=200.0,
+            entry_fees_quote=0.0,
         )
         result = calculate_profit(pos, current_price=80.0)
-        assert result["profit_quote"] == pytest.approx(-40.0)
-        assert result["profit_pct"] == pytest.approx(-20.0)
+        # gross value 160, minus estimated exit fee 160*0.006=0.96, cost 200
+        assert result["profit_quote"] == pytest.approx(-40.96)
+        assert result["profit_pct"] == pytest.approx(-20.48)
         assert result["unrealized_value"] == pytest.approx(160.0)
 
     def test_long_zero_quote_spent_returns_zero_pct(self):
@@ -79,6 +84,7 @@ class TestCalculateProfit:
             direction="long",
             total_base_acquired=1.0,
             total_quote_spent=0.0,
+            entry_fees_quote=0.0,
         )
         result = calculate_profit(pos, current_price=50.0)
         assert result["profit_pct"] == pytest.approx(0.0)
@@ -87,16 +93,18 @@ class TestCalculateProfit:
     # --- Short positions ---
 
     def test_short_profit_when_price_drops(self):
-        """Short position should show profit when price goes down."""
+        """Short position should show fee-net profit when price goes down."""
         from app.services.pnl_service import calculate_profit
         pos = self._make_position(
             direction="short",
             short_total_sold_base=1.0,
             short_total_sold_quote=100.0,
+            entry_fees_quote=0.0,
         )
         result = calculate_profit(pos, current_price=80.0)
-        assert result["profit_quote"] == pytest.approx(20.0)
-        assert result["profit_pct"] == pytest.approx(20.0)
+        # sold 100, minus entry fees 0, minus cover cost 80, minus exit fee 80*0.006=0.48
+        assert result["profit_quote"] == pytest.approx(19.52)
+        assert result["profit_pct"] == pytest.approx(19.52)
         assert result["unrealized_value"] == pytest.approx(80.0)
 
     def test_short_zero_sold_quote_returns_zero_pct(self):
@@ -107,21 +115,24 @@ class TestCalculateProfit:
             direction="short",
             short_total_sold_base=1.0,
             short_total_sold_quote=0.0,
+            entry_fees_quote=0.0,
         )
         result = calculate_profit(pos, current_price=80.0)
         assert result["profit_pct"] == pytest.approx(0.0)
 
     def test_short_loss_when_price_rises(self):
-        """Short position should show loss when price goes up."""
+        """Short position should show fee-net loss when price goes up."""
         from app.services.pnl_service import calculate_profit
         pos = self._make_position(
             direction="short",
             short_total_sold_base=1.0,
             short_total_sold_quote=100.0,
+            entry_fees_quote=0.0,
         )
         result = calculate_profit(pos, current_price=120.0)
-        assert result["profit_quote"] == pytest.approx(-20.0)
-        assert result["profit_pct"] == pytest.approx(-20.0)
+        # sold 100, minus cover cost 120, minus exit fee 120*0.006=0.72
+        assert result["profit_quote"] == pytest.approx(-20.72)
+        assert result["profit_pct"] == pytest.approx(-20.72)
         assert result["unrealized_value"] == pytest.approx(120.0)
 
     def test_short_none_fields_default_to_zero(self):
@@ -131,11 +142,28 @@ class TestCalculateProfit:
             direction="short",
             short_total_sold_base=None,
             short_total_sold_quote=None,
+            entry_fees_quote=0.0,
         )
         result = calculate_profit(pos, current_price=100.0)
         assert result["profit_quote"] == pytest.approx(0.0)
         assert result["profit_pct"] == pytest.approx(0.0)
         assert result["unrealized_value"] == pytest.approx(0.0)
+
+    def test_long_profit_subtracts_entry_fees(self):
+        """Long unrealized profit must subtract both paid entry fees and estimated exit fees."""
+        from app.services.pnl_service import calculate_profit
+        pos = self._make_position(
+            direction="long",
+            total_base_acquired=1.0,
+            total_quote_spent=100.0,
+            entry_fees_quote=0.60,
+        )
+        result = calculate_profit(pos, current_price=150.0)
+        # fee rate calibrated from entry: 0.60/100 = 0.6%
+        # gross 150 - exit fee 0.9 - cost 100.60 = 48.50
+        assert result["profit_quote"] == pytest.approx(48.50)
+        assert result["profit_pct"] == pytest.approx(48.2107, abs=0.0001)
+        assert result["unrealized_value"] == pytest.approx(150.0)
 
 
 def test_realized_spot_profit_subtracts_entry_and_exit_fees():
@@ -274,15 +302,17 @@ class TestCalculateProfitZeroPrice:
         pos.total_quote_spent = kwargs.get("total_quote_spent", 0.0)
         pos.short_total_sold_base = kwargs.get("short_total_sold_base", None)
         pos.short_total_sold_quote = kwargs.get("short_total_sold_quote", None)
+        pos.entry_fees_quote = kwargs.get("entry_fees_quote", 0.0)
         return pos
 
     def test_long_zero_current_price_returns_zero_profit(self):
         """Long position with current_price=0 should return 0 unrealized_value and
-        negative profit (equal to -total_quote_spent), not crash."""
+        negative profit (equal to cost basis including fees), not crash."""
         pos = self._make_position(
             direction="long",
             total_base_acquired=1.0,
             total_quote_spent=100.0,
+            entry_fees_quote=0.0,
         )
         result = calculate_profit(pos, current_price=0.0)
         assert result["unrealized_value"] == pytest.approx(0.0)
@@ -291,11 +321,12 @@ class TestCalculateProfitZeroPrice:
 
     def test_short_zero_current_price_does_not_crash(self):
         """Short position with current_price=0 should not crash — cost_to_cover
-        is 0, so profit equals the full sold_quote."""
+        is 0, so gross profit equals the full sold_quote; net subtracts entry fees."""
         pos = self._make_position(
             direction="short",
             short_total_sold_base=1.0,
             short_total_sold_quote=100.0,
+            entry_fees_quote=0.0,
         )
         result = calculate_profit(pos, current_price=0.0)
         assert result["profit_quote"] == pytest.approx(100.0)
@@ -309,6 +340,7 @@ class TestCalculateProfitZeroPrice:
             direction="short",
             short_total_sold_base=1.0,
             short_total_sold_quote=0.0,
+            entry_fees_quote=0.0,
         )
         result = calculate_profit(pos, current_price=0.0)
         assert result["profit_pct"] == pytest.approx(0.0)
