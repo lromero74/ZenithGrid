@@ -27,6 +27,48 @@ export const getFeeAdjustedProfitMultiplier = (
   return netMultiplier / (1 - feeRate)
 }
 
+export interface NetClosePreviewInput {
+  limitPrice: number
+  baseAmount: number
+  quoteSpent: number
+  entryFeesQuote?: number
+  fallbackFeeRate?: number
+}
+
+export interface NetClosePreview {
+  grossProceeds: number
+  feeRate: number
+  exitFeeEstimate: number
+  costBasis: number
+  netProfit: number
+  netProfitPct: number
+}
+
+/**
+ * Net P/L preview for closing a LONG at a limit price, mirroring the
+ * backend authority `calculate_profit` (backend/app/services/pnl_service.py):
+ * exit fee calibrated from the entry leg actually paid, falling back to the
+ * taker rate with no recorded entry fee. Live-edit preview only — realized
+ * values always come from the backend. Covered by a TSxPY parity test.
+ */
+export const estimateNetClosePreview = ({
+  limitPrice,
+  baseAmount,
+  quoteSpent,
+  entryFeesQuote = 0,
+  fallbackFeeRate = SELL_FEE_RATE,
+}: NetClosePreviewInput): NetClosePreview => {
+  const spent = quoteSpent || 0
+  const entryFees = entryFeesQuote || 0
+  const feeRate = spent > 0 && entryFees > 0 ? entryFees / spent : fallbackFeeRate
+  const grossProceeds = limitPrice * baseAmount
+  const exitFeeEstimate = grossProceeds * feeRate
+  const costBasis = spent + entryFees
+  const netProfit = grossProceeds - exitFeeEstimate - costBasis
+  const netProfitPct = costBasis > 0 ? (netProfit / costBasis) * 100 : 0
+  return { grossProceeds, feeRate, exitFeeEstimate, costBasis, netProfit, netProfitPct }
+}
+
 // Get take profit percentage from position config (frozen at position open) or bot config
 export const getTakeProfitPercent = (
   position: Position,
