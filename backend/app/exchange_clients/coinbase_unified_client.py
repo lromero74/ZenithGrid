@@ -14,7 +14,7 @@ from typing import Any, Dict, List, Optional
 
 from app.coinbase_api import auth
 from app.coinbase_api import account_balance_api
-from app.coinbase_api import market_data_api
+from app.coinbase_api import public_market_data
 from app.coinbase_api import order_api
 from app.coinbase_api import perpetuals_api
 from app.coinbase_api import convert_api
@@ -281,41 +281,66 @@ class CoinbaseClient:
 
     async def list_products(self, bypass_cache: bool = False) -> List[Dict[str, Any]]:
         """Get all available products/trading pairs"""
-        return await market_data_api.list_products(self._request, bypass_cache=bypass_cache)
+        return await public_market_data.list_products(bypass_cache=bypass_cache)
 
     async def get_product(self, product_id: str = "ETH-BTC") -> Dict[str, Any]:
         """Get product details"""
-        return await market_data_api.get_product(self._request, product_id)
+        return await public_market_data.get_product(product_id)
 
     async def get_ticker(self, product_id: str = "ETH-BTC") -> Dict[str, Any]:
         """Get current ticker/price for a product"""
-        return await market_data_api.get_ticker(self._request, product_id)
+        return await public_market_data.get_ticker(product_id)
 
     async def get_current_price(self, product_id: str = "ETH-BTC") -> float:
-        """Get current price (cached for 10s to reduce API spam)"""
-        return await market_data_api.get_current_price(self._request, self.auth_type, product_id)
+        """Get current price (cached for 10s to reduce API spam).
+
+        CDP uses the public mid-price; HMAC keeps the legacy last-trade
+        ``price`` field from the authenticated ticker.
+        """
+        if self.auth_type == "hmac":
+            return await self._hmac_current_price(product_id)
+        return await public_market_data.get_current_price(product_id)
+
+    async def _hmac_current_price(self, product_id: str) -> float:
+        """Legacy HMAC price read: last-trade price field, never 0.0."""
+        from app.constants import get_usd_equivalent_pair_price
+
+        stable_price = get_usd_equivalent_pair_price(product_id)
+        if stable_price is not None:
+            return stable_price
+        ticker = await self._request("GET", f"/api/v3/brokerage/products/{product_id}/ticker")
+        if "price" not in ticker or not ticker.get("price"):
+            logger.error(f"Ticker response for {product_id} missing price! Response: {ticker}")
+        price = float(ticker.get("price", "0"))
+        if price == 0.0:
+            logger.warning(f"Price is 0.0 for {product_id}. Ticker response: {ticker}")
+        if price <= 0:
+            raise ValueError(
+                f"Invalid/missing price for {product_id} (got {price}); refusing to return 0.0"
+            )
+        return price
 
     async def get_btc_usd_price(self) -> float:
         """Get current BTC/USD price"""
-        return await market_data_api.get_btc_usd_price(self._request, self.auth_type)
+        return await self.get_current_price("BTC-USD")
 
     async def get_eth_usd_price(self) -> float:
         """Get current ETH/USD price"""
-        return await market_data_api.get_eth_usd_price(self._request, self.auth_type)
+        return await self.get_current_price("ETH-USD")
 
     async def get_product_stats(self, product_id: str = "ETH-BTC") -> Dict[str, Any]:
         """Get 24-hour stats for a product"""
-        return await market_data_api.get_product_stats(self._request, product_id)
+        return await public_market_data.get_product_stats(product_id)
 
     async def get_candles(
         self, product_id: str, start: int, end: int, granularity: str = "FIVE_MINUTE"
     ) -> List[Dict[str, Any]]:
         """Get historical candles/OHLCV data"""
-        return await market_data_api.get_candles(self._request, product_id, start, end, granularity)
+        return await public_market_data.get_candles(product_id, start, end, granularity)
 
     async def get_product_book(self, product_id: str, limit: int = 50) -> Dict[str, Any]:
         """Get order book (Level 2) for a product"""
-        return await market_data_api.get_product_book(self._request, product_id, limit)
+        return await public_market_data.get_product_book(product_id, limit=limit)
 
     # ===== Order Methods =====
 
@@ -620,4 +645,4 @@ class CoinbaseClient:
 
     async def test_connection(self) -> bool:
         """Test if API connection works"""
-        return await market_data_api.test_connection(self._request)
+        return await account_balance_api.test_connection(self._request)
