@@ -134,6 +134,51 @@ describe('useBotForm', () => {
     expect(blacklistApi.getAll).not.toHaveBeenCalled()
   })
 
+  test('counts eligible coins per category within the bot market', async () => {
+    vi.mocked(blacklistApi.getAll).mockResolvedValue([
+      { id: 1, symbol: 'ETH', reason: '[APPROVED] Top crypto', created_at: '2025-01-01', user_override_category: null },
+      { id: 2, symbol: 'DOGE', reason: '[MEME] Meme coin', created_at: '2025-01-01', user_override_category: null },
+      { id: 3, symbol: 'LINK', reason: '[APPROVED] Oracle', created_at: '2025-01-01', user_override_category: null },
+    ])
+
+    const props = createDefaultProps({
+      showModal: true,
+      TRADING_PAIRS: [
+        { value: 'ETH-BTC', label: 'ETH/BTC', group: 'BTC', base: 'ETH' },
+        { value: 'LINK-BTC', label: 'LINK/BTC', group: 'BTC', base: 'LINK' },
+        { value: 'ETH-USD', label: 'ETH/USD', group: 'USD', base: 'ETH' },
+        { value: 'DOGE-USD', label: 'DOGE/USD', group: 'USD', base: 'DOGE' },
+      ],
+    })
+    const { result } = renderHook(() => useBotForm(props))
+
+    await waitFor(() => {
+      // Bot market is BTC (product_id ETH-BTC): only BTC pairs count,
+      // USD-only DOGE must not leak in.
+      expect(result.current.coinCategoryData.marketCategoryCounts).toEqual({
+        APPROVED: 2,
+      })
+    })
+  })
+
+  test('market counts are null when explicit pairs are selected', async () => {
+    vi.mocked(blacklistApi.getAll).mockResolvedValue([])
+
+    const props = createDefaultProps({
+      showModal: true,
+      formData: createFormData({ product_ids: ['ETH-BTC'] }),
+      TRADING_PAIRS: [
+        { value: 'ETH-BTC', label: 'ETH/BTC', group: 'BTC', base: 'ETH' },
+      ],
+    })
+    const { result } = renderHook(() => useBotForm(props))
+
+    await waitFor(() => {
+      expect(blacklistApi.getAll).toHaveBeenCalled()
+    })
+    expect(result.current.coinCategoryData.marketCategoryCounts).toBeNull()
+  })
+
   test('respects user_override_category over parsed category', async () => {
     vi.mocked(blacklistApi.getAll).mockResolvedValue([
       { id: 1, symbol: 'DOGE', reason: '[MEME] Meme coin', created_at: '2025-01-01', user_override_category: 'APPROVED' },
