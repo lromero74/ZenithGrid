@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [v3.43.14] - 2026-09-18
+
+### Fixed
+
+- Limit-close preview now shows fee-adjusted net P/L (entry fees + estimated exit fee) instead of gross,
+  mirroring the backend `calculate_profit` authority, with a TSxPY parity test. Breakeven marker is net too.
+
 ## [v3.43.13] - 2026-09-18
 
 ### Fixed

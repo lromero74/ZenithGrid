@@ -739,6 +739,7 @@ export default function Positions() {
           totalAmount={limitClosePosition.total_base_acquired}
           quoteCurrency={limitClosePosition.product_id?.split('-')[1] || 'BTC'}
           totalQuoteSpent={limitClosePosition.total_quote_spent}
+          entryFeesQuote={limitClosePosition.entry_fees_quote ?? 0}
           isEditing={limitClosePosition.closing_via_limit}
           currentLimitPrice={limitClosePosition.limit_order_details?.limit_price}
           readOnly={!canWritePositions}
