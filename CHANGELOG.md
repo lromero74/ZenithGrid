@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+## [v3.43.12] - 2026-09-18
+
+### Security
+
+- Bot read/update APIs (`GET /bots/`, `GET /bots/{id}`, `PUT /bots/{id}`, rebalancer listing) no longer
+  return the TradingView webhook token. The token fires real trades but was visible to any authenticated
+  reader, including shared-account viewers. Fresh issuance (create/regenerate/clone) still reveals it once,
+  and a new `webhook_configured` flag preserves the enabled indicator.
+
 ## [v3.43.11] - 2026-09-18
 
 ### Security

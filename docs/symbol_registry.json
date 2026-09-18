@@ -454,6 +454,7 @@
       "list_bots",
       "regenerate_webhook_token",
       "revoke_webhook_token",
+      "sanitize_bot_response",
       "update_bot"
     ]
   },

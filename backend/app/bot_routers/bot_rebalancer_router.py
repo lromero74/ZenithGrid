@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.dependencies import get_current_user
 from app.bot_routers.schemas import BotResponse, BotRebalancerSaveRequest
+from app.bot_routers.bot_crud_router import sanitize_bot_response
 from app.database import get_db
 from app.models import Account, Bot, User
 from app.models.trading import BotRebalancerGroup
@@ -76,6 +77,7 @@ async def get_rebalancer_state(
             bot_resp.rebalancer_gated = is_rebalancer_gated(b.id)
             bot_resp.rebalancer_bot_overweight = is_rebalancer_bot_overweight(b.id)
             bot_resp.quote_currency = b.get_quote_currency()
+            sanitize_bot_response(bot_resp, b, reveal_secret=False)
             bot_list.append(bot_resp.model_dump())
 
         result.append({
