@@ -17,6 +17,7 @@ from app.services.exchange_service import get_exchange_client_for_account
 from app.services.portfolio_calculations import (
     BalanceBreakdownParams,
     _compute_balance_breakdown,
+    apply_holding_percentages,
     compute_untracked_usd,
 )
 from app.services.portfolio_fetch_service import _get_paper_portfolio, get_cex_portfolio
@@ -260,13 +261,7 @@ def _merge_account_portfolios(parts: list) -> dict:
                 row["current_price_usd"] = float(h["current_price_usd"])
 
     holdings = list(by_asset.values())
-    for h in holdings:
-        h["percentage"] = (h["usd_value"] / total_usd * 100.0) if total_usd > 0 else 0.0
-        cost = float(h.get("usd_value") or 0.0) - float(h.get("unrealized_pnl_usd") or 0.0)
-        if cost > 0 and h.get("unrealized_pnl_usd"):
-            h["unrealized_pnl_percentage"] = (
-                float(h["unrealized_pnl_usd"]) / cost * 100.0
-            )
+    apply_holding_percentages(holdings, total_usd)
     holdings.sort(key=lambda x: x["usd_value"], reverse=True)
 
     return {
