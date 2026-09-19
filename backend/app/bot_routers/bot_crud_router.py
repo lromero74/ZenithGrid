@@ -5,6 +5,7 @@ Handles bot creation, reading, updating, deletion, and strategy listing.
 Also includes bot stats and clone operations.
 """
 
+import asyncio
 import logging
 from app.utils.timeutil import utcnow
 from app.bot_routers._shared import bot_write_filter
@@ -257,7 +258,6 @@ async def build_account_budget_aggregates(
     can't be built (no creds / unavailable), its aggregate is explicitly
     unavailable so another account's balance can never bleed into the row.
     """
-    aggregates: Dict[int, Dict[str, Optional[float]]] = {}
     quote_currencies_by_account: Dict[int, set[str]] = {}
     for bot in bots:
         if bot.account_id is not None:
@@ -279,18 +279,38 @@ async def build_account_budget_aggregates(
     if db is not None:
         await db.commit()
 
-    for account_id, client in clients.items():
-        if client is not None:
-            aggregates[account_id] = await fetch_aggregate_values(
-                client, quote_currencies_by_account[account_id],
-            )
+    # Balance fetches are per-account independent (separate clients, separate
+    # map entries — gathering preserves the no-bleed partition), so run them
+    # concurrently: latency becomes the slowest account, not the sum.
+    async def _fetch_for_account(account_id, client):
+        quotes = quote_currencies_by_account[account_id]
+        if client is None:
+            values = None
         else:
+            try:
+                values = await fetch_aggregate_values(client, quotes)
+            except Exception as exc:
+                # One sick account must not fail the whole bots list; it reads
+                # unavailable exactly like an unbuildable client (the same None
+                # map the UI already handles via budget_data_available).
+                logger.warning(
+                    "Budget aggregates unavailable for account %s: %s",
+                    account_id, exc,
+                )
+                values = None
+        if values is None:
             # Do NOT fall back to another account's balances (cross-account leak).
-            aggregates[account_id] = {
+            values = {
                 quote_currency: None
-                for quote_currency in quote_currencies_by_account[account_id]
+                for quote_currency in quotes
             }
-    return aggregates
+        return account_id, values
+
+    results = await asyncio.gather(*(
+        _fetch_for_account(account_id, client)
+        for account_id, client in clients.items()
+    ))
+    return dict(results)
 
 
 @router.get("/", response_model=List[BotResponse])

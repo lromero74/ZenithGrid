@@ -1542,6 +1542,73 @@ class TestBuildAccountBudgetAggregates:
         assert result[1] == {"USDC": None}
 
     @pytest.mark.asyncio
+    async def test_fetches_distinct_accounts_concurrently(self):
+        """Per-account balance fetches are independent: they must overlap in
+        time (sum-latency becomes max-latency), never run serially."""
+        import asyncio
+        from types import SimpleNamespace
+        from app.bot_routers.bot_crud_router import build_account_budget_aggregates
+
+        entered_a = asyncio.Event()
+        entered_b = asyncio.Event()
+
+        async def _factory(db, acct_id):
+            return {1: "client-a", 2: "client-b"}[acct_id]
+
+        async def _agg(client, quote_currencies):
+            entered = entered_a if client == "client-a" else entered_b
+            sibling = entered_b if client == "client-a" else entered_a
+            entered.set()
+            # Passes only if the sibling fetch is already in flight: on serial
+            # code this times out (red); on concurrent code both proceed.
+            await asyncio.wait_for(sibling.wait(), timeout=5)
+            return {"USDC": 100.0} if client == "client-a" else {"USD": 200.0}
+
+        with patch("app.bot_routers.bot_crud_router.get_exchange_client_for_account",
+                   new=AsyncMock(side_effect=_factory)), \
+             patch("app.bot_routers.bot_crud_router.fetch_aggregate_values",
+                   new=AsyncMock(side_effect=_agg)):
+            result = await build_account_budget_aggregates(
+                db=None,
+                bots=[
+                    SimpleNamespace(account_id=1, get_quote_currency=lambda: "USDC"),
+                    SimpleNamespace(account_id=2, get_quote_currency=lambda: "USD"),
+                ],
+            )
+
+        assert result == {1: {"USDC": 100.0}, 2: {"USD": 200.0}}
+
+    @pytest.mark.asyncio
+    async def test_contains_per_account_fetch_failure(self):
+        """One sick account's exchange failure must not fail the whole bots
+        list: the failing account reads unavailable, the healthy one resolves."""
+        from types import SimpleNamespace
+        from app.bot_routers.bot_crud_router import build_account_budget_aggregates
+
+        async def _factory(db, acct_id):
+            return {1: "client-a", 2: "client-b"}[acct_id]
+
+        async def _agg(client, quote_currencies):
+            if client == "client-b":
+                raise RuntimeError("exchange boom")
+            return {"USDC": 100.0}
+
+        with patch("app.bot_routers.bot_crud_router.get_exchange_client_for_account",
+                   new=AsyncMock(side_effect=_factory)), \
+             patch("app.bot_routers.bot_crud_router.fetch_aggregate_values",
+                   new=AsyncMock(side_effect=_agg)):
+            result = await build_account_budget_aggregates(
+                db=None,
+                bots=[
+                    SimpleNamespace(account_id=1, get_quote_currency=lambda: "USDC"),
+                    SimpleNamespace(account_id=2, get_quote_currency=lambda: "USD"),
+                ],
+            )
+
+        assert result[1] == {"USDC": 100.0}
+        assert result[2] == {"USD": None}
+
+    @pytest.mark.asyncio
     async def test_ignores_bots_without_account(self):
         from types import SimpleNamespace
         from app.bot_routers.bot_crud_router import build_account_budget_aggregates
