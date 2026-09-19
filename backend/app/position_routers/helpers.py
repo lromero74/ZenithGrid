@@ -7,6 +7,8 @@ cross-router imports.
 
 from typing import Optional
 
+from sqlalchemy import inspect as sa_inspect
+
 from app.models import Bot, Position
 from app.trading_engine.position_manager import (
     calculate_expected_position_budget,
@@ -27,10 +29,18 @@ def compute_resize_budget(position: Position, bot: Optional[Bot], base_order_siz
     if base_order_size is None:
         base_order_size = 0.0
 
-    # Fallback: derive from position's first buy trade
-    if base_order_size <= 0 and position.trades:
+    # Fallback: derive from position's first buy trade — but only when the
+    # relationship is already loaded. This helper runs inside async endpoints
+    # (open-positions list, resize actions) where a lazy load raises
+    # MissingGreenlet and would fail the entire request: one pending-entry
+    # deal zeroed the whole positions page. The list view already passes the
+    # first-buy quote amount, so skipping unloaded trades loses nothing there.
+    position_trades = []
+    if base_order_size <= 0 and "trades" not in sa_inspect(position).unloaded:
+        position_trades = position.trades or []
+    if base_order_size <= 0 and position_trades:
         buy_trades = sorted(
-            [t for t in position.trades if t.side == "buy"],
+            [t for t in position_trades if t.side == "buy"],
             key=lambda t: t.timestamp,
         )
         if buy_trades:
