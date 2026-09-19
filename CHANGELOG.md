@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [v3.43.20] - 2026-09-19
+
+### Fixed
+
+- Portfolio holding percentages share one helper across the build and merge paths. Also corrected three
+  stale position-PnL expectations to the fee-aware values the backend authority computes.
+
 ## [v3.43.19] - 2026-09-19
 
 ### Fixed
