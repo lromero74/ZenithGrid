@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+## [v3.43.34] - 2026-09-19
+
+### Changed
+
+- Extracted order-sizing math (`calculate_base_order_size`, `calculate_safety_order_size`,
+  `calculate_safety_order_price`, `_calculate_safety_order_amount`,
+  `_recorded_base_order_size`, `_manual_base_order_size`) from the indicator-based strategy
+  into an `IndicatorOrderSizingMixin` (`indicator_order_sizing.py`), following the existing
+  calculation-mixin precedent. Method bodies are unchanged; `indicator_based.py` drops
+  from 1166 to 1032 lines, back under the 1130 file-size ratchet. No behavior changed.
+
 ## [v3.43.33] - 2026-09-19
 
 ### Changed
