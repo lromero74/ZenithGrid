@@ -51,6 +51,12 @@ interface PositionCardProps {
   aiOpinion?: AIOpinionLog | null
   aiOpinionFetched?: boolean
   /**
+   * Page-wide cap on upcoming safety/grace levels drawn on the card's price
+   * bar. 'all' shows the full ladder; a number shows breached levels plus
+   * the next N below them.
+   */
+  soDisplayLimit?: number | 'all'
+  /**
    * Force the rich "card" layout at all widths instead of the responsive
    * table row. Used by the deals list's card-list and tiled-grid view modes,
    * where the sortable 12-column table layout would not fit a tiled cell.
@@ -82,6 +88,7 @@ export const PositionCard = memo(function PositionCard({
   aiOpinion,
   aiOpinionFetched,
   forceCardLayout = false,
+  soDisplayLimit = 'all',
 }: PositionCardProps) {
   // Collapsed-row layout classes. In card mode the `sm:` table upgrades are
   // dropped so the rich two-column card renders at every width; in table mode
@@ -320,6 +327,7 @@ export const PositionCard = memo(function PositionCard({
               pnl={pnl}
               strategyConfig={strategyConfig}
               fundsUsedPercent={fundsUsedPercent}
+              soDisplayLimit={soDisplayLimit}
             />
           </div>
 

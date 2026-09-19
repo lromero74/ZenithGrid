@@ -137,3 +137,100 @@ describe('PriceBar grace safety orders', () => {
     for (const n of [1, 2, 3]) expect(screen.getByText(`SO${n}`)).toBeTruthy()
   })
 })
+
+describe('PriceBar soDisplayLimit', () => {
+  const wideConfig = {
+    max_safety_orders: 5,
+    price_deviation: 2.5,
+    safety_order_step_scale: 1.0,
+    take_profit_percentage: 2,
+  }
+
+  test('defaults to all levels when the limit is omitted', () => {
+    render(
+      <PriceBar
+        position={makePosition()}
+        currentPrice={99}
+        pnl={{ currentPrice: 99, percent: -1 } as never}
+        strategyConfig={wideConfig}
+        fundsUsedPercent={0}
+      />
+    )
+    for (const n of [1, 2, 3, 4, 5]) expect(screen.getByText(`SO${n}`)).toBeTruthy()
+  })
+
+  test('shows only the next N levels and flags the hidden remainder', () => {
+    render(
+      <PriceBar
+        position={makePosition()}
+        currentPrice={99}
+        pnl={{ currentPrice: 99, percent: -1 } as never}
+        strategyConfig={wideConfig}
+        fundsUsedPercent={0}
+        soDisplayLimit={2}
+      />
+    )
+    expect(screen.getByText('SO1')).toBeTruthy()
+    expect(screen.getByText('SO2')).toBeTruthy()
+    for (const n of [3, 4, 5]) expect(screen.queryByText(`SO${n}`)).toBeNull()
+    expect(screen.getByText('+3 more')).toBeTruthy()
+  })
+
+  test('limit slices across the SO/grace boundary grace-first deals need', () => {
+    const config = {
+      max_safety_orders: 3,
+      grace_safety_orders: 2,
+      price_deviation: 2.0,
+      safety_order_step_scale: 1.0,
+      take_profit_percentage: 2,
+    }
+    render(
+      <PriceBar
+        position={makePosition()}
+        currentPrice={99}
+        pnl={{ currentPrice: 99, percent: -1 } as never}
+        strategyConfig={config}
+        fundsUsedPercent={0}
+        soDisplayLimit={4}
+      />
+    )
+    for (const n of [1, 2, 3]) expect(screen.getByText(`SO${n}`)).toBeTruthy()
+    expect(screen.getByText('G1')).toBeTruthy()
+    expect(screen.queryByText('G2')).toBeNull()
+    expect(screen.getByText('+1 more')).toBeTruthy()
+  })
+
+  test('breached levels stay visible plus the next N below them', () => {
+    // Price at 91 has fallen past SO1 (97.5), SO2 (95) and SO3 (92.5): those
+    // three stay visible even though the cap is 1, and the cap then covers
+    // the next level below them (SO4 at 90) — only SO5 is hidden.
+    render(
+      <PriceBar
+        position={makePosition()}
+        currentPrice={91}
+        pnl={{ currentPrice: 91, percent: -9 } as never}
+        strategyConfig={wideConfig}
+        fundsUsedPercent={0}
+        soDisplayLimit={1}
+      />
+    )
+    for (const n of [1, 2, 3, 4]) expect(screen.getByText(`SO${n}`)).toBeTruthy()
+    expect(screen.queryByText('SO5')).toBeNull()
+    expect(screen.getByText('+1 more')).toBeTruthy()
+  })
+
+  test("'all' renders every level with no overflow hint", () => {
+    render(
+      <PriceBar
+        position={makePosition()}
+        currentPrice={99}
+        pnl={{ currentPrice: 99, percent: -1 } as never}
+        strategyConfig={wideConfig}
+        fundsUsedPercent={0}
+        soDisplayLimit="all"
+      />
+    )
+    for (const n of [1, 2, 3, 4, 5]) expect(screen.getByText(`SO${n}`)).toBeTruthy()
+    expect(screen.queryByText(/more/)).toBeNull()
+  })
+})

@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+## [v3.43.41] - 2026-09-19
+
+### Added
+
+- Positions page has a page-wide SO toggle (All / 1 / 2 / 3) in the sort bar:
+  each deal card's price bar draws only the next few upcoming safety/grace
+  orders instead of the full ladder, so far-off grace orders stop compressing
+  the bar into a flat line. Levels the price already reached always stay
+  visible, with a "+N more" hint for the hidden remainder. Choice persists
+  across visits. Defaults to All (today's behavior).
+
 ## [v3.43.40] - 2026-09-19
 
 ### Fixed
