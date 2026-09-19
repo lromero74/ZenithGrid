@@ -108,8 +108,8 @@ def test_run_migrations_runs_every_compatible_migration_file(tmp_path, monkeypat
 
     venv_python = project / 'backend' / 'venv' / 'bin' / 'python'
     assert commands == [
-        f"{venv_python} migrations/001_old.py",
-        f"{venv_python} migrations/002_new.py",
+        f"{venv_python} migrations/_runner.py migrations/001_old.py",
+        f"{venv_python} migrations/_runner.py migrations/002_new.py",
     ]
 
 
@@ -133,7 +133,8 @@ def test_run_migrations_skips_sqlite_only_migrations_for_postgres(tmp_path, monk
 
     assert update.run_migrations(project) is True
 
-    assert commands == [f"{project / 'backend' / 'venv' / 'bin' / 'python'} migrations/002_dual.py"]
+    venv_python = project / 'backend' / 'venv' / 'bin' / 'python'
+    assert commands == [f"{venv_python} migrations/_runner.py migrations/002_dual.py"]
 
 
 def test_run_migrations_returns_false_when_any_migration_fails(tmp_path, monkeypatch):
