@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+## [v3.43.42] - 2026-09-19
+
+### Added
+
+- Cookie consent flow: first-time visitors get a banner (Accept all / Reject
+  non-essential / Customize) before any non-essential cookie can be set. The
+  app itself sets no cookies; strictly-necessary Cloudflare security cookies
+  are disclosed as always-on, and TradingView charts load only with functional
+  consent (with a load-once option). Decisions are remembered per device and
+  can be changed or withdrawn in Settings → Privacy & Cookies, with an
+  explicit warning that withdrawing blocks TradingView charts.
+
 ## [v3.43.41] - 2026-09-19
 
 ### Added

@@ -44,6 +44,8 @@ import { ResetPassword } from './components/auth/ResetPassword'
 import MFAEmailVerify from './components/auth/MFAEmailVerify'
 import { AcceptInvite } from './pages/AcceptInvite'
 import Login from './pages/Login'
+import { CookieConsentProvider } from './components/privacy/CookieConsentProvider'
+import { CookieConsentBanner } from './components/privacy/CookieConsentBanner'
 import { markStartupMilestone } from './utils/startupPerformance'
 
 // App version - fetched from backend API at runtime (avoids Vite cache issues)
@@ -994,14 +996,19 @@ export function PaperNotificationBridge() {
   return null
 }
 
-// Export with AuthProvider wrapper
+// Export with AuthProvider wrapper. Cookie consent sits outside the auth
+// gates so first-time visitors are asked before any non-essential cookie
+// can be set — including on the login and terms screens.
 function AppWithAuth() {
   return (
     <BrandProvider>
       <SystemConfigProvider>
         <ThemeProvider>
           <AuthProvider>
-            <App />
+            <CookieConsentProvider>
+              <App />
+              <CookieConsentBanner />
+            </CookieConsentProvider>
           </AuthProvider>
         </ThemeProvider>
       </SystemConfigProvider>
