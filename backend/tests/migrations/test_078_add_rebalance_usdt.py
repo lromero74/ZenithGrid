@@ -7,6 +7,8 @@ import os
 import sqlite3
 import tempfile
 from unittest.mock import patch
+
+import pytest
 # Import the migration module (name starts with a digit, so use importlib)
 # ---------------------------------------------------------------------------
 
@@ -51,6 +53,18 @@ def _load_migration():
 
 
 migration = _load_migration()
+
+
+@pytest.fixture(autouse=True)
+def _force_sqlite_mode():
+    """Every test here uses real SQLite connections. db_utils loads the ambient
+    .env at import, which flips its is_postgres() and routes column_exists to a
+    pg query SQLite rejects. This migration calls db_utils helpers, so force the
+    db_utils module (same pattern as test_077/test_082)."""
+    import sys
+    db_utils_mod = sys.modules["migrations.db_utils"]
+    with patch.object(db_utils_mod, "is_postgres", return_value=False):
+        yield
 
 
 # ---------------------------------------------------------------------------
