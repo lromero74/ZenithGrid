@@ -25,6 +25,21 @@ def mock_bot_scan_telemetry():
         yield
 
 
+@pytest.fixture(autouse=True)
+async def _isolate_bot_runner_sessions(monkeypatch, db_session):
+    """Route bot_runner's own session maker to the test DB.
+
+    _process_single_bot and pair tasks open sessions via app.monitor.bot_runner's
+    module-level async_session_maker (production engine), not the
+    multi_bot_monitor reference most tests patch — leaking real prod connections
+    (RuntimeWarning: Connection._cancel never awaited)."""
+    maker = MagicMock()
+    maker.return_value.__aenter__ = AsyncMock(return_value=db_session)
+    maker.return_value.__aexit__ = AsyncMock(return_value=False)
+    monkeypatch.setattr("app.monitor.bot_runner.async_session_maker", maker)
+    yield
+
+
 # ---------------------------------------------------------------------------
 # Helpers — factory functions for mock objects
 # ---------------------------------------------------------------------------

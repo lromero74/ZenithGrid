@@ -79,6 +79,46 @@ _threading.excepthook = _thread_excepthook
 
 
 # ---------------------------------------------------------------------------
+# Rate-limiter DB isolation
+# ---------------------------------------------------------------------------
+
+@pytest.fixture(autouse=True)
+def _isolate_rate_limit_db(monkeypatch):
+    """Route rate-limit DB writes to per-test memory instead of production.
+
+    PostgresRateLimitBackend opens sessions on the app engine, whose URL comes
+    from the ambient .env — in a production checkout that is the PRODUCTION
+    database. Auth tests would otherwise write real rate_limit_attempts rows
+    (observed: test keys like ghost@example.com landing in prod) and leak
+    un-awaited asyncpg teardown coroutines (RuntimeWarning: Connection._cancel
+    never awaited). The in-memory fake preserves counting semantics, so tests
+    that trip limits still exercise them.
+    """
+    import time
+    from app.auth_routers import rate_limit_backend as rlb
+
+    attempts: dict[tuple[str, str], list[float]] = {}
+
+    async def _record(category: str, key: str) -> None:
+        attempts.setdefault((category, key), []).append(time.monotonic())
+
+    async def _count(category: str, key: str, window_seconds: int) -> int:
+        cutoff = time.monotonic() - window_seconds
+        return sum(1 for ts in attempts.get((category, key), ()) if ts >= cutoff)
+
+    async def _cleanup() -> None:
+        cutoff = time.monotonic() - 3600
+        for k in list(attempts):
+            attempts[k] = [ts for ts in attempts[k] if ts >= cutoff]
+            if not attempts[k]:
+                del attempts[k]
+
+    monkeypatch.setattr(rlb, "_db_record", _record)
+    monkeypatch.setattr(rlb, "_db_count", _count)
+    monkeypatch.setattr(rlb, "_db_cleanup", _cleanup)
+
+
+# ---------------------------------------------------------------------------
 # Database fixtures
 # ---------------------------------------------------------------------------
 
