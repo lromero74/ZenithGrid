@@ -126,6 +126,45 @@ async def test_save_telegram_settings_creates_new(db_session):
     assert settings.chat_id == "new-chat"
     assert settings.notify_order_filled is True
     assert settings.commands_enabled is False  # default
+    assert settings.webhook_secret is None  # commands disabled, no secret needed
+
+
+async def test_save_telegram_settings_generates_webhook_secret_when_commands_enabled(db_session):
+    """Enabling command dispatch must mint an unguessable webhook_secret.
+
+    Security: the webhook is matched by this secret (not just chat_id, which is
+    not secret) so a spoofed request can't trigger /start or /stop on a bot.
+    """
+    from app.services.telegram_service import save_telegram_settings
+    user = await _make_user(db_session)
+
+    settings = await save_telegram_settings(
+        db_session, user.id,
+        bot_token="new-token",
+        chat_id="new-chat",
+        commands_enabled=True,
+    )
+
+    assert settings.webhook_secret is not None
+    assert len(settings.webhook_secret) >= 32
+
+
+async def test_save_telegram_settings_keeps_webhook_secret_stable_across_updates(db_session):
+    """Re-saving settings must not rotate the secret out from under the user's
+    already-configured Telegram webhook URL."""
+    from app.services.telegram_service import save_telegram_settings
+    user = await _make_user(db_session)
+
+    first = await save_telegram_settings(
+        db_session, user.id, bot_token="t1", chat_id="c1", commands_enabled=True,
+    )
+    secret = first.webhook_secret
+
+    second = await save_telegram_settings(
+        db_session, user.id, bot_token="t2", chat_id="c2", commands_enabled=True,
+    )
+
+    assert second.webhook_secret == secret
 
 
 async def test_save_telegram_settings_updates_existing(db_session):

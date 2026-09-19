@@ -40,6 +40,9 @@ async def _make_user(db_session, email="tg-router@example.com"):
     return user
 
 
+WEBHOOK_SECRET = "test-webhook-secret-abc123"
+
+
 async def _make_settings(db_session, user, **kwargs):
     defaults = dict(
         user_id=user.id,
@@ -51,6 +54,7 @@ async def _make_settings(db_session, user, **kwargs):
         notify_bot_started=True,
         notify_bot_stopped=True,
         commands_enabled=True,
+        webhook_secret=WEBHOOK_SECRET,
     )
     defaults.update(kwargs)
     settings = TelegramSettings(
@@ -168,17 +172,17 @@ class TestTelegramSettingsCrud:
 
 
 # =============================================================================
-# Webhook (unauthenticated, matched by chat_id)
+# Webhook (authenticated by the unguessable webhook_secret path segment)
 # =============================================================================
 
 
 class TestTelegramWebhook:
-    """POST /webhook dispatch and ignore paths."""
+    """POST /webhook/{secret} dispatch and ignore paths."""
 
     @pytest.mark.asyncio
     async def test_webhook_ignores_update_without_message(self, db_session):
         result = await telegram_webhook(
-            update=TelegramWebhookUpdate(update_id=1), db=db_session
+            secret=WEBHOOK_SECRET, update=TelegramWebhookUpdate(update_id=1), db=db_session
         )
         assert result == {"status": "ignored"}
 
@@ -188,6 +192,7 @@ class TestTelegramWebhook:
         await _make_settings(db_session, user)
 
         result = await telegram_webhook(
+            secret=WEBHOOK_SECRET,
             update=TelegramWebhookUpdate(
                 update_id=2,
                 message={"text": "hello there", "chat": {"id": 987654321}},
@@ -207,9 +212,32 @@ class TestTelegramWebhook:
             new_callable=AsyncMock,
         ) as mock_handle:
             result = await telegram_webhook(
+                secret=WEBHOOK_SECRET,
                 update=TelegramWebhookUpdate(
                     update_id=3,
                     message={"text": "/status", "chat": {"id": 555000555}},
+                ),
+                db=db_session,
+            )
+        assert result == {"status": "ignored"}
+        mock_handle.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_webhook_ignores_wrong_secret(self, db_session):
+        """Security: a correct chat_id with the wrong (or guessed) secret is dropped —
+        chat_id alone must never be sufficient to dispatch a command."""
+        user = await _make_user(db_session)
+        await _make_settings(db_session, user)
+
+        with patch(
+            "app.routers.telegram_router.handle_telegram_command",
+            new_callable=AsyncMock,
+        ) as mock_handle:
+            result = await telegram_webhook(
+                secret="attacker-guessed-secret",
+                update=TelegramWebhookUpdate(
+                    update_id=7,
+                    message={"text": "/stop mybot", "chat": {"id": 987654321}},
                 ),
                 db=db_session,
             )
@@ -227,6 +255,7 @@ class TestTelegramWebhook:
             new_callable=AsyncMock,
         ) as mock_handle:
             result = await telegram_webhook(
+                secret=WEBHOOK_SECRET,
                 update=TelegramWebhookUpdate(
                     update_id=4,
                     message={"text": "/status", "chat": {"id": 987654321}},
@@ -238,7 +267,8 @@ class TestTelegramWebhook:
 
     @pytest.mark.asyncio
     async def test_webhook_dispatches_command_and_replies(self, db_session):
-        """Happy path: known chat with commands enabled dispatches and replies."""
+        """Happy path: known chat + correct secret with commands enabled dispatches
+        and replies."""
         user = await _make_user(db_session)
         await _make_settings(db_session, user)
 
@@ -255,6 +285,7 @@ class TestTelegramWebhook:
             ) as mock_send,
         ):
             result = await telegram_webhook(
+                secret=WEBHOOK_SECRET,
                 update=TelegramWebhookUpdate(
                     update_id=5,
                     message={"text": "/status", "chat": {"id": 987654321}},
@@ -283,6 +314,7 @@ class TestTelegramWebhook:
             ) as mock_send,
         ):
             result = await telegram_webhook(
+                secret=WEBHOOK_SECRET,
                 update=TelegramWebhookUpdate(
                     update_id=6,
                     message={"text": "/bogus", "chat": {"id": 987654321}},
