@@ -4425,6 +4425,7 @@
         "_check_bid_fallback",
         "_check_post_only_reprice",
         "_get_bot_name",
+        "_get_cached_bot",
         "_process_order_completion",
         "_process_partial_fills",
         "check_single_position_limit_order"
@@ -4609,6 +4610,7 @@
       "_compute_balance_breakdown",
       "_compute_position_pnl",
       "aggregate_pnl_rows",
+      "apply_holding_percentages",
       "compute_untracked_usd"
     ]
   },

@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## [v3.43.24] - 2026-09-19
+
+### Fixed
+
+- Resynced the symbol-registry snapshot with the shipped code. It was stale after the limit-order
+  bot-row cache (`_get_cached_bot`) and the shared holding-percentages helper
+  (`apply_holding_percentages`) landed, which the registry drift test flags. No behavior changed.
+
 ## [v3.43.23] - 2026-09-19
 
 ### Changed
