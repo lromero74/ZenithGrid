@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [v3.43.23] - 2026-09-19
+
+### Changed
+
+- Diagnostic console output (websocket lifecycle, TTS tracing) now goes through a dev-only `devLog`
+  helper and stays out of production browsers. Errors and warnings are untouched.
+
 ## [v3.43.22] - 2026-09-19
 
 ### Fixed

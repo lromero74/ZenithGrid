@@ -10,6 +10,7 @@ import { markdownToPlainText } from '../utils/newsHelpers'
 import { isTransientTtsError } from '../utils/ttsRetry'
 import { isEditableHotkeyTarget, isMediaSpaceKey } from '../utils/mediaHotkeys'
 import { registerArticleReader, stopVideoPlayer } from './mediaCoordinator'
+import { devLog } from '../utils/devLog'
 import {
   CHILD_VOICE_IDS,
   containsAdultContent,
@@ -322,7 +323,7 @@ export function ArticleReaderProvider({ children }: ArticleReaderProviderProps) 
     // When user explicitly clicked this article, show it so retry button is visible.
     // When retryBrokenRef is true (e.g., "Read All" from Broken filter), try them instead of skipping.
     if (article.has_issue && !userInitiated && !retryBrokenRef.current) {
-      console.log(`[TTS] Skipping known-bad article: ${article.title}`)
+      devLog(`[TTS] Skipping known-bad article: ${article.title}`)
       if (autoAdvanceTimerRef.current) clearTimeout(autoAdvanceTimerRef.current)
       autoAdvanceTimerRef.current = setTimeout(() => {
         autoAdvanceTimerRef.current = null
@@ -367,7 +368,7 @@ export function ArticleReaderProvider({ children }: ArticleReaderProviderProps) 
 
     // If no content AND no summary, flag as issue and skip
     if (!content && !article.summary) {
-      console.log(`[TTS] No content or summary for article: ${article.title}`)
+      devLog(`[TTS] No content or summary for article: ${article.title}`)
       flagArticleIssue(article.id)
       article.has_issue = true
       if (autoAdvanceTimerRef.current) clearTimeout(autoAdvanceTimerRef.current)
@@ -405,7 +406,7 @@ export function ArticleReaderProvider({ children }: ArticleReaderProviderProps) 
         // Manual voice selection — pick the default adult voice
         voiceToUse = 'aria'
       }
-      console.log(`[TTS] Child voice skipped for adult content, using ${voiceToUse} instead`)
+      devLog(`[TTS] Child voice skipped for adult content, using ${voiceToUse} instead`)
     }
 
     // Cache voice for display purposes
@@ -419,7 +420,7 @@ export function ArticleReaderProvider({ children }: ArticleReaderProviderProps) 
       setArticleContent(content)
       const plainText = markdownToPlainText(content)
       if (!plainText.trim()) {
-        console.log(`[TTS] Empty readable text for article: ${article.title}`)
+        devLog(`[TTS] Empty readable text for article: ${article.title}`)
         flagArticleIssue(article.id)
         article.has_issue = true
         if (autoAdvanceTimerRef.current) clearTimeout(autoAdvanceTimerRef.current)
@@ -625,7 +626,7 @@ export function ArticleReaderProvider({ children }: ArticleReaderProviderProps) 
         return
       }
 
-      console.log('[TTS] Found saved session:', session.playlist.length, 'articles, index', session.currentIndex)
+      devLog('[TTS] Found saved session:', session.playlist.length, 'articles, index', session.currentIndex)
       setPendingResume(session)
     } catch { /* ignore parse errors */ }
    
@@ -831,7 +832,7 @@ export function ArticleReaderProvider({ children }: ArticleReaderProviderProps) 
     const transient = isTransientTtsError(tts.error)
 
     if (transient) {
-      console.log(`[TTS] Transient error on "${article.title}": ${tts.error} — skipping without flagging`)
+      devLog(`[TTS] Transient error on "${article.title}": ${tts.error} — skipping without flagging`)
       const timer = setTimeout(() => {
         if (currentIndex < playlistRef.current.length - 1) {
           playArticle(currentIndex + 1)
@@ -845,7 +846,7 @@ export function ArticleReaderProvider({ children }: ArticleReaderProviderProps) 
     // First content failure: retry the article before flagging
     if (!retriedArticlesRef.current.has(articleKey)) {
       retriedArticlesRef.current.add(articleKey)
-      console.log(`[TTS] Error on article "${article.title}": ${tts.error} — retrying...`)
+      devLog(`[TTS] Error on article "${article.title}": ${tts.error} — retrying...`)
 
       const timer = setTimeout(() => {
         tts.stop()
@@ -858,7 +859,7 @@ export function ArticleReaderProvider({ children }: ArticleReaderProviderProps) 
     }
 
     // Second content failure: flag and skip
-    console.log(`[TTS] Retry also failed for "${article.title}": ${tts.error} — flagging and skipping`)
+    devLog(`[TTS] Retry also failed for "${article.title}": ${tts.error} — flagging and skipping`)
 
     flagArticleIssue(article.id)
     article.has_issue = true

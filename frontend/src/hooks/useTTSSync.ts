@@ -6,6 +6,7 @@
 
 import { useState, useRef, useCallback, useEffect } from 'react'
 import { authFetch } from '../services/api'
+import { devLog } from '../utils/devLog'
 import {
   isRetryableTtsStatus,
   isTransientTtsError,
@@ -445,7 +446,7 @@ export function useTTSSync(options: UseTTSSyncOptions = {}): UseTTSSyncReturn {
           const backoffMs = Number.isFinite(retryAfter) && retryAfter > 0
             ? retryAfter * 1000
             : BACKOFF_BASE_MS * Math.pow(2, attempt) + Math.random() * 500
-          console.log(
+          devLog(
             `TTS attempt ${attempt + 1} failed (${response.status}), retrying in ${Math.round(backoffMs)}ms...`,
           )
           await new Promise(resolve => setTimeout(resolve, backoffMs))
@@ -568,7 +569,7 @@ export function useTTSSync(options: UseTTSSyncOptions = {}): UseTTSSyncReturn {
         }
 
         const backoffMs = BACKOFF_BASE_MS * Math.pow(2, attempt) + Math.random() * 500
-        console.log(`TTS attempt ${attempt + 1} failed, retrying in ${Math.round(backoffMs)}ms...`)
+        devLog(`TTS attempt ${attempt + 1} failed, retrying in ${Math.round(backoffMs)}ms...`)
         await new Promise(resolve => setTimeout(resolve, backoffMs))
       }
     }
