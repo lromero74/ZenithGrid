@@ -11,6 +11,9 @@ import {
   botUsesBullFlagIndicator,
   botUsesNonAIIndicators,
   buildRebalancerBotsRevision,
+  botToFormData,
+  botToTemplatePayload,
+  countConditions,
 } from './helpers'
 import type { Bot } from '../../types'
 
@@ -183,5 +186,101 @@ describe('buildRebalancerBotsRevision', () => {
     expect(buildRebalancerBotsRevision([second, unrelatedUpdate])).toBe(
       buildRebalancerBotsRevision([bot, second])
     )
+  })
+})
+
+describe('botToFormData', () => {
+  const bot = {
+    id: 7,
+    name: 'My Live Bot',
+    description: 'desc',
+    market_type: 'spot',
+    strategy_type: 'indicator_based',
+    strategy_config: { max_safety_orders: 3 },
+    product_id: 'BTC-USD',
+    product_ids: ['BTC-USD', 'ETH-USD'],
+    split_budget_across_pairs: true,
+    reserved_btc_balance: 0,
+    reserved_usd_balance: 0,
+    budget_percentage: 15,
+    check_interval_seconds: 600,
+    exchange_type: 'cex',
+  } as unknown as Bot
+
+  test('maps all scalar and config fields', () => {
+    expect(botToFormData(bot)).toEqual({
+      name: 'My Live Bot',
+      description: 'desc',
+      market_type: 'spot',
+      reserved_btc_balance: 0,
+      reserved_usd_balance: 0,
+      budget_percentage: 15,
+      check_interval_seconds: 600,
+      strategy_type: 'indicator_based',
+      product_id: 'BTC-USD',
+      product_ids: ['BTC-USD', 'ETH-USD'],
+      split_budget_across_pairs: true,
+      strategy_config: { max_safety_orders: 3 },
+      exchange_type: 'cex',
+    })
+  })
+
+  test('falls back to single product_id when product_ids is absent', () => {
+    const legacy = { ...bot, product_ids: undefined } as unknown as Bot
+    expect(botToFormData(legacy).product_ids).toEqual(['BTC-USD'])
+  })
+
+  test('defaults exchange_type to cex when unset', () => {
+    const noExchange = { ...bot, exchange_type: undefined } as unknown as Bot
+    expect(botToFormData(noExchange).exchange_type).toBe('cex')
+  })
+})
+
+describe('botToTemplatePayload', () => {
+  const bot = {
+    name: 'My Live Bot',
+    description: 'desc',
+    strategy_type: 'indicator_based',
+    strategy_config: { max_safety_orders: 3 },
+    product_id: 'BTC-USD',
+    product_ids: ['BTC-USD', 'ETH-USD'],
+    split_budget_across_pairs: true,
+  } as unknown as Bot
+
+  test('maps fields to the TemplateCreate payload shape', () => {
+    expect(botToTemplatePayload(bot)).toEqual({
+      name: 'My Live Bot',
+      description: 'desc',
+      strategy_type: 'indicator_based',
+      strategy_config: { max_safety_orders: 3 },
+      product_ids: ['BTC-USD', 'ETH-USD'],
+      split_budget_across_pairs: true,
+    })
+  })
+
+  test('omits description when the bot has none', () => {
+    const noDesc = { ...bot, description: null } as unknown as Bot
+    expect(botToTemplatePayload(noDesc).description).toBeUndefined()
+  })
+})
+
+describe('countConditions', () => {
+  test('counts a flat array', () => {
+    expect(countConditions([{ type: 'rsi' }, { type: 'macd' }])).toBe(2)
+  })
+
+  test('counts a grouped shape across multiple groups', () => {
+    const grouped = {
+      groups: [
+        { conditions: [{ type: 'rsi' }] },
+        { conditions: [{ type: 'macd' }, { type: 'bb_percent' }] },
+      ],
+    }
+    expect(countConditions(grouped)).toBe(3)
+  })
+
+  test('returns 0 for undefined/empty', () => {
+    expect(countConditions(undefined)).toBe(0)
+    expect(countConditions({ groups: [] })).toBe(0)
   })
 })

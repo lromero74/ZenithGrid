@@ -2,6 +2,24 @@
 
 ## [Unreleased]
 
+## [v3.45.0] - 2026-09-19
+
+### Added
+
+- Bots page has a new Quick-Start Bot Repo: a compact, mobile-friendly modal
+  (opened from a header button) that replaces the old always-visible Sample
+  Bots section. Browse your own bots alongside curated BTC/USD sample
+  strategies, preview any of them with a nicely formatted read-only summary
+  instead of opening the full editor, copy one into a new bot, or save one of
+  your own bots as a reusable template.
+
+### Fixed
+
+- Positions page's SO marker-cap toggle (added in v3.43.41) was invisible on
+  desktop in the default table view — it lived inside a control bar that hid
+  itself there, even though the price bar it controls still shows in table
+  rows. It's now reachable in every view mode and screen width.
+
 ## [v3.44.0] - 2026-09-19
 
 ### Added

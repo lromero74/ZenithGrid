@@ -8,12 +8,12 @@
     {
       "file": "pages/Bots.tsx",
       "route": "/bots",
-      "purpose": "Create, edit, delete, and manage trading bots with strategy configuration. v3.39.40 derives the BotBudgetRebalancer revision from each bot's ID, derived quote currency, legacy product_id, and primary product_ids entry, so a saved USD-to-USDC pair conversion refreshes server-authoritative currency groups even when an earlier response still exposes the old derived quote. The revision remains stable across unrelated bot edits and adds no duplicate polling loop."
+      "purpose": "Create, edit, delete, and manage trading bots with strategy configuration. v3.39.40 derives the BotBudgetRebalancer revision from each bot's ID, derived quote currency, legacy product_id, and primary product_ids entry, so a saved USD-to-USDC pair conversion refreshes server-authoritative currency groups even when an earlier response still exposes the old derived quote. The revision remains stable across unrelated bot edits and adds no duplicate polling loop. v3.45.0: replaces the old always-visible inline Sample Bots section with a header 'Quick-Start' button (next to Import Bot/Create Bot) that opens QuickStartBotModal; adds showQuickStart state, handleQuickStartCopy/handleSaveAsTemplate handlers, and extends Escape-key handling to also close the Quick-Start modal. Edit, Clone-success, and the Dashboard-navigation deep link now share pages/bots/helpers.ts's botToFormData instead of three separate inline Bot-to-BotFormData mappings."
     },
     {
       "file": "pages/Positions.tsx",
       "route": "/positions",
-      "purpose": "Open positions with real-time P&L, limit close, edit settings, add funds; supports grouping by category (renders group headers), client-side pagination (page size 10 or 100, prev/next controls, total filtered count), and category filter; Panic Sell button visible in top-right header when canWritePositions && openPositions > 0 && selectedAccount, opens PanicSellModal; inline slippage override confirm dialog shown when manual force-close returns slippageBlocked:true \u2014 state: showSlippageOverride, slippageOverrideWarning, slippageOverridePositionId; handler handleSlippageOverrideConfirm re-invokes force-close with override flag. v2.164.10: secondary summary widgets now refresh every 2 minutes instead of every minute, while the main open-deals feed remains adaptive. v2.166.16: open-positions list is virtualized via VirtualizedPositionList (@tanstack/react-virtual, window scrolling, dynamic row measurement) so only visible PositionCards render at the 100-per-page setting; LightweightChartModal and DealChart (inside PositionCard) are code-split via React.lazy so the chart library loads only when a chart is opened. Adds a 3-way view-mode toggle (Table / Cards / Grid) driven by usePositionFilters viewMode; Grid mode tiles PositionCards responsively at 1/2/3 columns (breakpoints resolved via useMediaQuery) using buildVisualRows from pages/positions/utils/visualRows.ts."
+      "purpose": "Open positions with real-time P&L, limit close, edit settings, add funds; supports grouping by category (renders group headers), client-side pagination (page size 10 or 100, prev/next controls, total filtered count), and category filter; Panic Sell button visible in top-right header when canWritePositions && openPositions > 0 && selectedAccount, opens PanicSellModal; inline slippage override confirm dialog shown when manual force-close returns slippageBlocked:true \u2014 state: showSlippageOverride, slippageOverrideWarning, slippageOverridePositionId; handler handleSlippageOverrideConfirm re-invokes force-close with override flag. v2.164.10: secondary summary widgets now refresh every 2 minutes instead of every minute, while the main open-deals feed remains adaptive. v2.166.16: open-positions list is virtualized via VirtualizedPositionList (@tanstack/react-virtual, window scrolling, dynamic row measurement) so only visible PositionCards render at the 100-per-page setting; LightweightChartModal and DealChart (inside PositionCard) are code-split via React.lazy so the chart library loads only when a chart is opened. Adds a 3-way view-mode toggle (Table / Cards / Grid) driven by usePositionFilters viewMode; Grid mode tiles PositionCards responsively at 1/2/3 columns (breakpoints resolved via useMediaQuery) using buildVisualRows from pages/positions/utils/visualRows.ts. v3.45.0: fixes the v3.43.41 page-wide SO marker-cap toggle being invisible on desktop table view \u2014 the outer control bar is now always visible regardless of view mode/viewport; only the redundant-in-desktop-table-mode Sort dropdown/order-direction button is nested inside the sm:hidden-when-table wrapper."
     },
     {
       "file": "pages/ClosedPositions.tsx",
@@ -124,8 +124,16 @@
         "purpose": "Bot card component for bot list. v2.167.10: reads the typed bot.soft_ceiling_effective_max field directly (dropped the previous as any cast)."
       },
       {
-        "file": "pages/bots/components/SampleBotsSection.tsx",
-        "purpose": "Pre-configured sample bot templates for quick setup"
+        "file": "pages/bots/components/QuickStartBotModal.tsx",
+        "purpose": "v3.45.0: modal opened via the Bots page header 'Quick-Start' button, replacing the old always-visible inline SampleBotsSection. Shows 'My Bots' (the user's own live bots on the selected account, only when non-empty), 'BTC Market', and 'USD Market' (the existing curated SAMPLE_BOTS catalog from data/sampleBots.ts, unchanged). Each card offers View (opens an inline compact summary via BotConfigSummary within the same modal, replacing reuse of the full create/edit form just to preview a read-only sample), Copy (opens the full create-bot form prefilled and closes the Quick-Start modal), and for 'My Bots' cards a 'Save as template' action (via useTemplateMutations); the superuser Edit action for samples is unchanged, gated to superusers. Mobile-responsive using the same dvh-based full-height modal pattern as IndicatorLogs.tsx."
+      },
+      {
+        "file": "pages/bots/components/BotConfigSummary.tsx",
+        "purpose": "v3.45.0: compact read-only bot config summary renderer (stat tiles for sizing/exit/conditions, pair chips) used by QuickStartBotModal's View action."
+      },
+      {
+        "file": "pages/bots/hooks/useTemplateMutations.ts",
+        "purpose": "v3.45.0: saveAsTemplate mutation wrapping the existing POST /api/templates endpoint (via templatesApi.create), invalidating the shared ['templates'] query on success. No backend changes — reuses the existing per-user Templates API."
       },
       {
         "file": "pages/bots/data/sampleBots.ts",
@@ -133,7 +141,7 @@
       },
       {
         "file": "pages/bots/helpers.ts",
-        "purpose": "Bot page helper functions, including the stable account-visible rebalancer revision derived from bot ID, backend quote, legacy primary product, and current multi-pair primary product. v3.39.40 tests each quote-change source directly so a stale derived quote cannot suppress a required rebalancer refresh."
+        "purpose": "Bot page helper functions, including the stable account-visible rebalancer revision derived from bot ID, backend quote, legacy primary product, and current multi-pair primary product. v3.39.40 tests each quote-change source directly so a stale derived quote cannot suppress a required rebalancer refresh. v3.45.0 adds botToFormData(bot) (maps a live Bot to the create/edit form's BotFormData shape; extracted to deduplicate three previously-separate inline copies in Bots.tsx — Edit, Clone-success, and the Dashboard-navigation deep link — now also used by the Quick-Start Copy action), botToTemplatePayload(bot) (maps a live Bot to the POST /templates payload shape for the Save-as-template action), and countConditions(conditions) (counts entry/DCA/exit conditions in either the flat-array or grouped {groups:[{conditions:[...]}]} shape, used by BotConfigSummary)."
       }
     ],
     "position_management": [

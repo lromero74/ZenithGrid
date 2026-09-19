@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef, useMemo } from 'react'
 import { useLocation } from 'react-router-dom'
 import { Bot, StrategyConfig } from '../types'
-import { Plus, Activity, Building2, Wallet, Upload, ClipboardPaste, X, CheckCircle, AlertCircle } from 'lucide-react'
+import { Plus, Activity, Building2, Wallet, Upload, ClipboardPaste, X, CheckCircle, AlertCircle, Rocket } from 'lucide-react'
 import { useConfirm } from '../contexts/ConfirmContext'
 import { useNotifications } from '../contexts/NotificationContext'
 import AIBotLogs from '../components/settings/AIBotLogs'
@@ -19,15 +19,16 @@ import {
 import { useValidation } from './bots/hooks/useValidation'
 import { useBotsData } from './bots/hooks/useBotsData'
 import { useBotMutations } from './bots/hooks/useBotMutations'
+import { useTemplateMutations } from './bots/hooks/useTemplateMutations'
 import { BotFormModal } from './bots/components/BotFormModal'
 import { BotListItem } from './bots/components/BotListItem'
-import { SampleBotsSection } from './bots/components/SampleBotsSection'
+import { QuickStartBotModal } from './bots/components/QuickStartBotModal'
 import type { SampleBot } from './bots/data/sampleBots'
 import { usePermission } from '../hooks/usePermission'
 import { useAuth } from '../contexts/AuthContext'
 import { BotBudgetRebalancer } from '../components/account/BotBudgetRebalancer'
 import { markStartupMilestone } from '../utils/startupPerformance'
-import { buildRebalancerBotsRevision } from './bots/helpers'
+import { buildRebalancerBotsRevision, botToFormData, botToTemplatePayload } from './bots/helpers'
 
 // Shape of a bot-config JSON blob pasted/uploaded via the import modal. All
 // fields are optional — the source is untrusted user JSON, validated before use.
@@ -65,6 +66,8 @@ function Bots() {
   })
   const [readOnly, setReadOnly] = useState(false)
   const [readOnlyTitle, setReadOnlyTitle] = useState('')
+  const [showQuickStart, setShowQuickStart] = useState(false)
+  const [savingTemplateBotId, setSavingTemplateBotId] = useState<number | null>(null)
   const [showImportModal, setShowImportModal] = useState(false)
   const [importMode, setImportMode] = useState<'file' | 'paste'>('file')
   const [pasteInput, setPasteInput] = useState('')
@@ -116,23 +119,7 @@ function Bots() {
       setEditingBot(bot)
       setReadOnly(false)
       setReadOnlyTitle('')
-      // Handle both legacy single pair and new multi-pair bots
-      const productIds = bot.product_ids || (bot.product_id ? [bot.product_id] : [])
-      setFormData({
-        name: bot.name,
-        description: bot.description || '',
-        market_type: bot.market_type || 'spot',
-        reserved_btc_balance: bot.reserved_btc_balance || 0,
-        reserved_usd_balance: bot.reserved_usd_balance || 0,
-        budget_percentage: bot.budget_percentage || 0,
-        check_interval_seconds: bot.check_interval_seconds || 300,
-        strategy_type: bot.strategy_type,
-        product_id: bot.product_id,  // Keep for backward compatibility
-        product_ids: productIds,
-        split_budget_across_pairs: bot.split_budget_across_pairs || false,
-        strategy_config: bot.strategy_config,
-        exchange_type: bot.exchange_type || 'cex',
-      })
+      setFormData(botToFormData(bot))
       setShowModal(true)
       // Clear navigation state to prevent reopening on refresh
       window.history.replaceState({}, '')
@@ -158,25 +145,10 @@ function Bots() {
   // Handle opening cloned bot in edit modal
   const handleCloneSuccess = (clonedBot: Bot) => {
     // Open the cloned bot in edit modal so user can review/modify
-    const productIds = clonedBot.product_ids || (clonedBot.product_id ? [clonedBot.product_id] : [])
     setEditingBot(clonedBot)
     setReadOnly(false)
     setReadOnlyTitle('')
-    setFormData({
-      name: clonedBot.name,
-      description: clonedBot.description || '',
-      market_type: clonedBot.market_type || 'spot',
-      reserved_btc_balance: clonedBot.reserved_btc_balance || 0,
-      reserved_usd_balance: clonedBot.reserved_usd_balance || 0,
-      budget_percentage: clonedBot.budget_percentage || 0,
-      check_interval_seconds: clonedBot.check_interval_seconds || 300,
-      strategy_type: clonedBot.strategy_type,
-      product_id: clonedBot.product_id,
-      product_ids: productIds,
-      split_budget_across_pairs: clonedBot.split_budget_across_pairs || false,
-      strategy_config: clonedBot.strategy_config,
-      exchange_type: clonedBot.exchange_type || 'cex',
-    })
+    setFormData(botToFormData(clonedBot))
     setShowModal(true)
   }
 
@@ -193,6 +165,8 @@ function Bots() {
     cancelAllPositions,
     sellAllPositions
   } = useBotMutations({ selectedAccount, bots, setShowModal, resetForm, onCloneSuccess: handleCloneSuccess, projectionTimeframe: projectionBasis })
+
+  const { saveAsTemplate } = useTemplateMutations()
 
   // Pre-compute Sets for O(1) lookups in validateImportedBot (F8)
   const strategyIdSet = useMemo(() => new Set(strategies.map(s => s.id)), [strategies])
@@ -237,19 +211,22 @@ function Bots() {
   // ESC key handler to close modal
   useEffect(() => {
     const handleEscape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && showModal) {
+      if (event.key !== 'Escape') return
+      if (showModal) {
         setShowModal(false)
         resetForm()
+      } else if (showQuickStart) {
+        setShowQuickStart(false)
       }
     }
 
-    if (showModal) {
+    if (showModal || showQuickStart) {
       document.addEventListener('keydown', handleEscape)
       return () => {
         document.removeEventListener('keydown', handleEscape)
       }
     }
-  }, [showModal])
+  }, [showModal, showQuickStart])
 
   const handleOpenCreate = () => {
     resetForm()
@@ -264,23 +241,7 @@ function Bots() {
     const forceReadOnly = !canWriteBots || isObserverAccount
     setReadOnly(forceReadOnly)
     setReadOnlyTitle(forceReadOnly ? `View Bot: ${bot.name}` : '')
-    // Handle both legacy single pair and new multi-pair bots
-    const productIds = bot.product_ids || (bot.product_id ? [bot.product_id] : [])
-    setFormData({
-      name: bot.name,
-      description: bot.description || '',
-      market_type: bot.market_type || 'spot',
-      reserved_btc_balance: bot.reserved_btc_balance || 0,
-      reserved_usd_balance: bot.reserved_usd_balance || 0,
-      budget_percentage: bot.budget_percentage || 0,
-      check_interval_seconds: bot.check_interval_seconds || 300,
-      strategy_type: bot.strategy_type,
-      product_id: bot.product_id,  // Keep for backward compatibility
-      product_ids: productIds,
-      split_budget_across_pairs: bot.split_budget_across_pairs || false,
-      strategy_config: bot.strategy_config,
-      exchange_type: bot.exchange_type || 'cex',
-    })
+    setFormData(botToFormData(bot))
     setShowModal(true)
   }
 
@@ -449,36 +410,14 @@ function Bots() {
     setImportMode('file')
   }
 
-  // Sample bot handlers
-  const handleSampleView = (sample: SampleBot) => {
-    // Resolve pairs for display
-    const fd = { ...sample.formData }
-    if (sample.selectAllMarket) {
-      const marketPairs = TRADING_PAIRS.filter(p => p.group === sample.selectAllMarket).map(p => p.value)
-      fd.product_ids = marketPairs
-      fd.product_id = marketPairs[0] || fd.product_id
-    }
-    setFormData(fd)
-    setEditingBot(null)
-    setReadOnly(true)
-    setReadOnlyTitle(`Sample Bot: ${sample.name}`)
-    setShowModal(true)
-  }
-
-  const handleSampleCopy = (sample: SampleBot) => {
-    const fd = { ...sample.formData }
-    fd.name = `${sample.name} (Copy)`
-    fd.exchange_type = selectedAccount?.type === 'dex' ? 'dex' : 'cex'
-    // Resolve pairs for selectAllMarket samples
-    if (sample.selectAllMarket) {
-      const marketPairs = TRADING_PAIRS.filter(p => p.group === sample.selectAllMarket).map(p => p.value)
-      fd.product_ids = marketPairs
-      fd.product_id = marketPairs[0] || fd.product_id
-    }
-    setFormData(fd)
+  // Quick-Start Bot Repo handlers — the modal resolves sample/bot config into
+  // a BotFormData and hands it back here to open in the (editable) create form.
+  const handleQuickStartCopy = (fd: BotFormData) => {
+    setFormData({ ...fd, exchange_type: selectedAccount?.type === 'dex' ? 'dex' : 'cex' })
     setEditingBot(null)
     setReadOnly(false)
     setReadOnlyTitle('')
+    setShowQuickStart(false)
     setShowModal(true)
   }
 
@@ -495,7 +434,15 @@ function Bots() {
     setEditingBot(null)
     setReadOnly(false)
     setReadOnlyTitle('')
+    setShowQuickStart(false)
     setShowModal(true)
+  }
+
+  const handleSaveAsTemplate = (bot: Bot) => {
+    setSavingTemplateBotId(bot.id)
+    saveAsTemplate.mutate(botToTemplatePayload(bot), {
+      onSettled: () => setSavingTemplateBotId(null),
+    })
   }
 
   if (botsLoading && bots.length === 0) {
@@ -532,27 +479,38 @@ function Bots() {
             </p>
           </div>
         </div>
-        {canWriteBots && (
-          <div className="flex items-center gap-2 flex-wrap">
-            <button
-              onClick={() => setShowImportModal(true)}
-              className="flex items-center space-x-2 bg-slate-700 hover:bg-slate-600 px-3 sm:px-4 py-2 rounded font-medium transition-colors text-sm sm:text-base"
-              title="Import bot from file or clipboard"
-            >
-              <Upload className="w-4 h-4" />
-              <span className="hidden sm:inline">Import Bot</span>
-              <span className="sm:hidden">Import</span>
-            </button>
-            <button
-              onClick={handleOpenCreate}
-              className="flex items-center space-x-2 bg-blue-600 hover:bg-blue-700 px-3 sm:px-4 py-2 rounded font-medium transition-colors text-sm sm:text-base"
-            >
-              <Plus className="w-4 h-4" />
-              <span className="hidden sm:inline">Create Bot</span>
-              <span className="sm:hidden">Create</span>
-            </button>
-          </div>
-        )}
+        <div className="flex items-center gap-2 flex-wrap">
+          <button
+            onClick={() => setShowQuickStart(true)}
+            className="flex items-center space-x-2 bg-slate-700 hover:bg-slate-600 px-3 sm:px-4 py-2 rounded font-medium transition-colors text-sm sm:text-base"
+            title="Browse ready-made bot configs"
+          >
+            <Rocket className="w-4 h-4" />
+            <span className="hidden sm:inline">Quick-Start</span>
+            <span className="sm:hidden">Quick-Start</span>
+          </button>
+          {canWriteBots && (
+            <>
+              <button
+                onClick={() => setShowImportModal(true)}
+                className="flex items-center space-x-2 bg-slate-700 hover:bg-slate-600 px-3 sm:px-4 py-2 rounded font-medium transition-colors text-sm sm:text-base"
+                title="Import bot from file or clipboard"
+              >
+                <Upload className="w-4 h-4" />
+                <span className="hidden sm:inline">Import Bot</span>
+                <span className="sm:hidden">Import</span>
+              </button>
+              <button
+                onClick={handleOpenCreate}
+                className="flex items-center space-x-2 bg-blue-600 hover:bg-blue-700 px-3 sm:px-4 py-2 rounded font-medium transition-colors text-sm sm:text-base"
+              >
+                <Plus className="w-4 h-4" />
+                <span className="hidden sm:inline">Create Bot</span>
+                <span className="sm:hidden">Create</span>
+              </button>
+            </>
+          )}
+        </div>
       </div>
 
       {/* Seasonality Toggle */}
@@ -565,14 +523,6 @@ function Bots() {
           onTimeRangeChange={setProjectionBasis}
         />
       </div>
-
-      {/* Sample Bots */}
-      <SampleBotsSection
-        onView={handleSampleView}
-        onCopy={handleSampleCopy}
-        onEdit={isSuperuser ? handleSampleEdit : undefined}
-        canWrite={canWriteBots}
-      />
 
       {/* Bot List Table */}
       {bots.length === 0 ? (
@@ -699,6 +649,22 @@ function Bots() {
         readOnly={readOnly}
         readOnlyTitle={readOnlyTitle}
       />
+
+      {/* Quick-Start Bot Repo */}
+      {showQuickStart && (
+        <QuickStartBotModal
+          isOpen={showQuickStart}
+          onClose={() => setShowQuickStart(false)}
+          bots={bots}
+          templates={templates}
+          TRADING_PAIRS={TRADING_PAIRS}
+          onCopy={handleQuickStartCopy}
+          onEditSample={isSuperuser ? handleSampleEdit : undefined}
+          onSaveAsTemplate={handleSaveAsTemplate}
+          savingTemplateBotId={savingTemplateBotId}
+          canWrite={canWriteBots}
+        />
+      )}
 
       {/* AI Bot Logs Modal */}
       {aiLogsBotId !== null && (
