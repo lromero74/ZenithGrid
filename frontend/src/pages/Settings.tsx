@@ -10,6 +10,7 @@ import { SpeculativeAllocationSection } from '../components/settings/Speculative
 import { SpeculativeWeightsHistory } from '../components/settings/SpeculativeWeightsHistory'
 import { BlacklistManager } from '../components/settings/BlacklistManager'
 import { RiskAlertsManager } from '../components/settings/RiskAlertsManager'
+import { PrivacyCookiesSection } from '../components/privacy/PrivacyCookiesSection'
 import { ActiveSessions } from '../components/settings/ActiveSessions'
 import { AdminDisplayNameField } from '../components/settings/AdminDisplayNameField'
 import { useAccount } from '../contexts/AccountContext'
@@ -481,6 +482,16 @@ export default function Settings() {
             />
           </button>
         </div>
+      </div>
+
+      {/* Privacy & Cookies Section */}
+      <div className="card p-6">
+        <div className="flex items-center space-x-3 mb-6">
+          <Shield className="w-6 h-6 text-cyan-400" />
+          <h3 className="text-xl font-semibold">Privacy & Cookies</h3>
+        </div>
+
+        <PrivacyCookiesSection />
       </div>
 
       {/* Risk Alerts Section */}
