@@ -99,11 +99,18 @@ class SimpleCache:
             self._not_found.clear()
 
     async def delete_prefix(self, prefix: str):
-        """Delete all cache entries whose keys start with the given prefix"""
+        """Delete all cache entries whose keys start with the given prefix.
+
+        Covers the negative cache too — otherwise an invalidated scope
+        keeps serving stale "not found" verdicts past the invalidation.
+        """
         with self._lock:
             keys_to_delete = [key for key in self._cache if key.startswith(prefix)]
             for key in keys_to_delete:
                 del self._cache[key]
+            nf_to_delete = [key for key in self._not_found if key.startswith(prefix)]
+            for key in nf_to_delete:
+                del self._not_found[key]
 
     async def cleanup_expired(self):
         """Remove all expired entries"""
