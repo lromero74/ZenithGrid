@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+## [v3.45.2] - 2026-09-19
+
+### Fixed
+
+- Deal price bars: the Target (MP) label could still stay stuck overlapping
+  the Buy label even after v3.45.1's overlap fix, specifically when Current
+  was already pushed below the bar — a same-render check compared Target's
+  about-to-move position against Current's rect before Target had actually
+  repainted there, which flipped Target straight back to where it started.
+  Each overlap is now resolved one at a time, always against the label's
+  actual freshly-rendered position.
+
 ## [v3.45.1] - 2026-09-19
 
 ### Fixed

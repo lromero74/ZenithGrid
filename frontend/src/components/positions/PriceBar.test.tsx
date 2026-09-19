@@ -253,6 +253,44 @@ describe('PriceBar soDisplayLimit', () => {
       const currentWrapper = currentLabel?.parentElement as HTMLElement | null
       expect(currentWrapper?.style.bottom).toBe('100%')
     })
+
+    test('flips Target below the bar when it overlaps Buy, even with Current already at the bottom (reported regression)', () => {
+      // entry 100, current 101, target 102: Buy/Current and Current/Target
+      // are both close enough (%-gap heuristic) to push Current to 'bottom'
+      // and, because of that, Target back to 'top' alongside Buy — matching
+      // the exact case reported: Buy and MP (target) collide while Current
+      // sits fine on its own below the bar.
+      mockLabelRects({
+        Buy: { left: 100, right: 220 },
+        MP: { left: 180, right: 300 }, // overlaps Buy
+        '%': { left: 500, right: 600 }, // Current — nowhere near either
+      })
+
+      const { container } = render(
+        <PriceBar
+          position={makePosition(0)}
+          currentPrice={101}
+          pnl={{ currentPrice: 101, percent: 1 } as never}
+          strategyConfig={{
+            max_safety_orders: 3,
+            price_deviation: 2.5,
+            safety_order_step_scale: 1.0,
+            take_profit_percentage: 2,
+          }}
+          fundsUsedPercent={0}
+        />
+      )
+
+      const targetLabel = Array.from(container.querySelectorAll('.text-emerald-400')).find((el) =>
+        el.textContent?.startsWith('MP')
+      )
+      const targetWrapper = targetLabel?.parentElement as HTMLElement | null
+      // Must have actually moved off the top (where it would still collide
+      // with Buy) — the regression left it stuck at 'top' because a
+      // same-pass check compared Target's stale pre-flip rect to Current's.
+      expect(targetWrapper?.style.top).toBe('100%')
+      expect(targetWrapper?.style.bottom).toBe('')
+    })
   })
 
   test('limit slices across the SO/grace boundary grace-first deals need', () => {
