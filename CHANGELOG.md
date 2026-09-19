@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## [v3.43.37] - 2026-09-19
+
+### Fixed
+
+- News router tests route all three news session makers (router, news service, fetch
+  service) to the test DB. Unmocked paths opened real production sessions, leaking
+  unclosed asyncpg connections. No production behavior changed.
+
 ## [v3.43.36] - 2026-09-19
 
 ### Fixed

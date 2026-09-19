@@ -24,6 +24,23 @@ from app.models import (
 # =============================================================================
 
 
+@pytest.fixture(autouse=True)
+async def _isolate_news_db_sessions(monkeypatch, db_session):
+    """Route the news stack's session makers to the test DB.
+
+    news_router, news_service and news_fetch_service each open sessions via
+    their own module-level session maker (production engine), not the test
+    session most endpoints receive — leaking real prod connections
+    (ResourceWarning: unclosed asyncpg connection)."""
+    maker = MagicMock()
+    maker.return_value.__aenter__ = AsyncMock(return_value=db_session)
+    maker.return_value.__aexit__ = AsyncMock(return_value=False)
+    monkeypatch.setattr("app.news_routers.news_router.async_session_maker", maker)
+    monkeypatch.setattr("app.services.news_service.async_session_maker", maker)
+    monkeypatch.setattr("app.services.news_fetch_service._default_session_maker", maker)
+    yield
+
+
 @pytest.fixture
 async def test_user(db_session):
     user = User(
