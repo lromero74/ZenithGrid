@@ -5,6 +5,7 @@ Ensures the JWT secret key default cannot accidentally ship to production.
 """
 
 import logging
+import os
 
 import pytest
 from pydantic import ValidationError
@@ -60,6 +61,15 @@ class TestSingleUserMode:
 
 
 class TestStreamMarketDataSettings:
+    @pytest.fixture(autouse=True)
+    def _clean_stream_env(self, monkeypatch):
+        """Delete ambient STREAM_* env vars for each test. Import-time dotenv
+        loading (e.g. migrations.db_utils pulling in the production .env) writes
+        them into os.environ, where they outrank defaults — _env_file=None only
+        blocks the dotenv source, not real environ."""
+        for key in [k for k in os.environ if k.upper().startswith("STREAM_")]:
+            monkeypatch.delenv(key, raising=False)
+
     def test_defaults_are_disabled_shadow_mode_with_no_canaries(self):
         # Ignore any ambient .env (e.g. production checkout) so defaults are asserted.
         settings = Settings(_env_file=None)
