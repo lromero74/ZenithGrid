@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## [v3.43.22] - 2026-09-19
+
+### Fixed
+
+- Cache prefix invalidation now also clears negative-cache entries, so an invalidated scope (e.g. balances)
+  stops serving stale "not found" verdicts. Stream pipeline and candle store reviewed — bounded and guarded,
+  no change.
+
 ## [v3.43.21] - 2026-09-19
 
 ### Fixed
