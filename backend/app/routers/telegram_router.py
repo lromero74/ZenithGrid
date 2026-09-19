@@ -53,6 +53,7 @@ class TelegramSettingsResponse(BaseModel):
     notify_bot_started: bool
     notify_bot_stopped: bool
     commands_enabled: bool
+    webhook_secret: Optional[str] = None
 
 
 class TestNotificationRequest(BaseModel):
@@ -89,6 +90,7 @@ async def get_settings(
         notify_bot_started=settings.notify_bot_started,
         notify_bot_stopped=settings.notify_bot_stopped,
         commands_enabled=settings.commands_enabled,
+        webhook_secret=settings.webhook_secret,
     )
 
 
@@ -119,6 +121,7 @@ async def update_settings(
         notify_bot_started=settings.notify_bot_started,
         notify_bot_stopped=settings.notify_bot_stopped,
         commands_enabled=settings.commands_enabled,
+        webhook_secret=settings.webhook_secret,
     )
 
 
@@ -162,17 +165,21 @@ async def send_test_notification(
 # Telegram webhook (for receiving commands)
 # ---------------------------------------------------------------------------
 
-@router.post("/webhook")
+@router.post("/webhook/{secret}")
 async def telegram_webhook(
+    secret: str,
     update: TelegramWebhookUpdate,
     db: AsyncSession = Depends(get_db),
 ):
     """Receive Telegram webhook updates and process commands.
 
-    This endpoint is called by Telegram when a user sends a message to the bot.
-    The bot token is passed in the URL path by Telegram's webhook configuration,
-    but since we configure the webhook URL per-user, we look up the user by
-    matching the bot_token from the settings table.
+    Authenticated by the unguessable ``webhook_secret`` path segment that
+    ``save_telegram_settings`` mints when the user enables command dispatch — the
+    user configures Telegram's webhook URL as
+    ``.../api/telegram/webhook/{webhook_secret}``. chat_id alone is NOT a valid
+    credential here: it's visible in forwarded messages and t.me links, so
+    matching on it alone would let anyone who learns a user's chat_id spoof
+    /start and /stop commands against that user's live trading bots.
     """
     if not update.message:
         return {"status": "ignored"}
@@ -184,11 +191,10 @@ async def telegram_webhook(
     if not text.startswith("/"):
         return {"status": "ignored"}
 
-    # Find the user by matching the chat_id (each user has unique chat_id)
-    # The bot_token is not in the Telegram update payload, so we match by chat_id.
     result = await db.execute(
         select(TelegramSettings).where(
             TelegramSettings.chat_id == chat_id,
+            TelegramSettings.webhook_secret == secret,
             TelegramSettings.commands_enabled.is_(True),
         )
     )
