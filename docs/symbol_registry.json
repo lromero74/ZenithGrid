@@ -2224,11 +2224,9 @@
     "classes": {
       "StreamCandlePipeline": [
         "__init__",
-        "_expire_quarantined_buckets",
         "_load_checkpoint",
         "_load_history",
         "_mature_missing_candle_window",
-        "_record_restart_gap_bucket",
         "_remember_authoritative_history",
         "_repair_gap_buckets",
         "_rollup_ready_candles",
@@ -2254,8 +2252,6 @@
         "mark_products_gap",
         "process_tickers",
         "process_trades",
-        "quarantine_buckets",
-        "quarantine_products",
         "replace_requirements",
         "restore",
         "set_close_source_active",
@@ -2274,6 +2270,17 @@
         "checkpoint_telemetry",
         "flush_checkpoints",
         "stop_checkpoint_writer"
+      ]
+    },
+    "functions": []
+  },
+  "backend/app/market_stream/pipeline_quarantine.py": {
+    "classes": {
+      "StreamQuarantineMixin": [
+        "_expire_quarantined_buckets",
+        "_record_restart_gap_bucket",
+        "quarantine_buckets",
+        "quarantine_products"
       ]
     },
     "functions": []
