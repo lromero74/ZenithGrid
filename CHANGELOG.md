@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+## [v3.45.3] - 2026-09-19
+
+### Changed
+
+- Deal price bars: replaced the Buy/Current/Target overlap fix's "flip to the
+  opposite side of the bar" behavior with a simpler two-tier stagger — a
+  colliding label now shifts to a shorter tick with no margin so it settles
+  into its own row right against the price line, directly beneath the label
+  it was overlapping, instead of jumping across the bar. Same approach the
+  SO/grace tick labels already use.
+
 ## [v3.45.2] - 2026-09-19
 
 ### Fixed
