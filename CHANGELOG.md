@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+## [v3.43.35] - 2026-09-19
+
+### Fixed
+
+- Stream-settings tests also clear ambient `STREAM_*` environment variables, not just the
+  dotenv file. Import-time dotenv loading (migrations `db_utils` pulling in the production
+  `.env`) writes them into `os.environ`, where they outrank defaults and re-broke four tests
+  in full-suite runs. No production behavior changed.
+
 ## [v3.43.34] - 2026-09-19
 
 ### Changed
