@@ -181,6 +181,11 @@ class TelegramSettings(Base):
     # Whether the Telegram webhook is active for receiving commands
     commands_enabled = Column(Boolean, default=False)
 
+    # Unguessable token required in the webhook URL path (POST /webhook/{webhook_secret})
+    # so that command dispatch can't be spoofed by anyone who learns this user's chat_id
+    # (chat_id is not a secret — it's visible in forwarded messages, t.me links, etc.)
+    webhook_secret = Column(String, nullable=True)
+
     # Timestamps
     created_at = Column(DateTime, default=utcnow)
     updated_at = Column(DateTime, default=utcnow, onupdate=utcnow)
