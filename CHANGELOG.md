@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## [v3.43.25] - 2026-09-19
+
+### Fixed
+
+- Ban-monitor tests route their `fail2ban-client` mocks on command suffix instead of exact length,
+  so they pass with the `distrobox-host-exec` prefix inside `zenith-box` as well as on bare hosts.
+  No production behavior changed.
+
 ## [v3.43.24] - 2026-09-19
 
 ### Fixed
