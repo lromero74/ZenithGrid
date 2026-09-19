@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [v3.43.21] - 2026-09-19
+
+### Fixed
+
+- Limit-close uses the shared order-id extractor (was top-level-first). Coverage for limit-close placement
+  (priority, flooring, flags) and partial-sell fee allocation.
+
 ## [v3.43.20] - 2026-09-19
 
 ### Fixed
