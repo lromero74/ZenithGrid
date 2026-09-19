@@ -4517,6 +4517,9 @@ async def test_supervisor_fails_closed_and_restarts_acceptance_window_when_telem
     pipeline.get_acceptance_state_for = AsyncMock(return_value=(set(), set(), ({}, False)))
     pipeline.get_repair_fences = MagicMock(return_value={})
     pipeline.get_repair_gap_windows = MagicMock(return_value={})
+    # latest_one_minute_closes is sync on the real pipeline; keep the mock faithful
+    # so the canonical-prior seeding in start() gets an iterable, not a coroutine.
+    pipeline.latest_one_minute_closes = MagicMock(return_value=())
     requirement_loader = AsyncMock()
     subscription_index = MagicMock()
     subscription_index.requirements = requirements
@@ -5411,6 +5414,9 @@ async def test_start_configures_repair_from_the_pinned_alias_plan():
     requirement_loader.load_subscription_index.return_value = empty
     pipeline = AsyncMock(configure_product_transports=MagicMock())
     pipeline.configure_requirements = MagicMock(return_value={})
+    # latest_one_minute_closes is sync on the real pipeline; keep the mock faithful
+    # so the canonical-prior seeding in start() gets an iterable, not a coroutine.
+    pipeline.latest_one_minute_closes = MagicMock(return_value=())
     repair = BoundedCandleBackfill(fetch_candles=AsyncMock(), max_requests_per_run=1)
     parity_backfill = BoundedCandleBackfill(
         fetch_candles=AsyncMock(),
@@ -6855,6 +6861,15 @@ async def test_real_quiet_rest_proof_releases_parity_and_dispatches_complete_thr
         parity_service=parity, requirement_loader=AsyncMock(), backfill=backfill, canonical_backfill=backfill,
     )
     supervisor._requirements = requirements
+    # Mirror start(): seed a causally preceding prior so the seedless-quiet skip
+    # (v3.42.14) does not suppress the quiet REST proof this test drives directly.
+    supervisor.canonical_close_finalizer.seed_canonical_priors((
+        ClosedCandle(
+            product_id="BTC-USD", timeframe="ONE_MINUTE", start=60,
+            open=Decimal("1"), high=Decimal("1"), low=Decimal("1"),
+            close=Decimal("1"), volume=Decimal("0"), trade_count=0,
+        ),
+    ))
     supervisor.shadow_close_capture_writer = MagicMock()
     supervisor.acceptance_tracker = MagicMock()
     for stamp in (360, 420, 480):
