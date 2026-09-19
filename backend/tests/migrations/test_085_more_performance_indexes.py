@@ -17,6 +17,8 @@ import sqlite3
 import tempfile
 from unittest.mock import patch
 
+import pytest
+
 
 # ---------------------------------------------------------------------------
 # Import the migration module (name starts with a digit, so use importlib)
@@ -55,6 +57,21 @@ def _load_migration():
 
 
 migration = _load_migration()
+
+
+@pytest.fixture(autouse=True)
+def _force_sqlite_mode():
+    """Every test here uses real SQLite connections. db_utils loads the ambient
+    .env at import, which flips is_postgres() and routes _index_exists to a pg
+    query SQLite rejects. Force both the migration and db_utils modules (same
+    pattern as test_077/test_082) so helper calls outside run()'s patch blocks
+    stay on the SQLite path."""
+    import sys
+    db_utils_mod = sys.modules["migrations.db_utils"]
+    with patch.object(migration, "is_postgres", return_value=False), \
+         patch.object(db_utils_mod, "is_postgres", return_value=False):
+        yield
+
 
 _INDEX_NAMES = (
     "ix_trades_position_timestamp",
