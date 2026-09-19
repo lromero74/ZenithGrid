@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [v3.43.18] - 2026-09-18
+
+### Fixed
+
+- Seasonality status is cached for 5 minutes (single-flight) instead of firing 3 external API calls per
+  bot per cycle. The grid rotation wrapper was verified as pure delegation and left alone.
+
 ## [v3.43.17] - 2026-09-18
 
 ### Removed
