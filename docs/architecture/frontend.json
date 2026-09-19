@@ -212,8 +212,8 @@
     ],
     "charts": [
       {
-        "file": "components/TradingViewChartModal.tsx",
-        "purpose": "TradingView integration for technical analysis. v3.40.7: header close uses shared ModalClose. v3.41.0: studies catalog includes ATR@tv-basicstudies under Volatility."
+        "file": "components/trading/TradingViewChartModal.tsx",
+        "purpose": "TradingView integration for technical analysis. v3.40.7: header close uses shared ModalClose. v3.41.0: studies catalog includes ATR@tv-basicstudies under Volatility. Consent-gated: tv.js never loads without functional-cookie consent; an inline allow-once / always-allow prompt renders instead."
       },
       {
         "file": "components/LightweightChartModal.tsx",
@@ -738,7 +738,33 @@
       "name": "rebalancerMath",
       "description": "Pure allocation logic for Bot Budget Rebalancer slider redistribution",
       "dependencies": []
-    }
+    },
+    "privacy": [
+      {
+        "file": "components/privacy/consentStorage.ts",
+        "purpose": "Remembered cookie-consent record (version, decidedAt, functional flag) in the visitor's own local storage; stale policy versions are ignored so visitors are re-prompted."
+      },
+      {
+        "file": "components/privacy/CookieConsentContext.tsx",
+        "purpose": "Consent context object + useCookieConsent hook (no components; Provider split out per contexts/*Provider convention)."
+      },
+      {
+        "file": "components/privacy/CookieConsentProvider.tsx",
+        "purpose": "Consent Provider: accept-all / reject-non-essential / custom choices, session-only allow, and functional-consent withdrawal."
+      },
+      {
+        "file": "components/privacy/cookieCatalog.ts",
+        "purpose": "Required cookie disclosures: always-on Cloudflare security cookies (__cf_bm, _cfuvid) and opt-in TradingView embed cookies; notes the app itself sets no cookies."
+      },
+      {
+        "file": "components/privacy/CookieConsentBanner.tsx",
+        "purpose": "First-visit banner (Accept all / Reject non-essential / Customize, equal prominence) + preferences modal with per-category cookie tables; owns the single modal instance."
+      },
+      {
+        "file": "components/privacy/PrivacyCookiesSection.tsx",
+        "purpose": "Settings -> Privacy & Cookies: consent status, re-entry to preferences, and warned withdrawal of functional consent (TradingView charts stop until re-allowed)."
+      }
+    ]
   },
   "contexts": [
     {
