@@ -16,9 +16,16 @@ interface PriceBarProps {
   pnl: CachedPnL | null | undefined
   strategyConfig: StrategyConfig
   fundsUsedPercent: number
+  /**
+   * Page-wide cap on how many upcoming safety/grace levels the bar draws.
+   * 'all' (default) keeps the full ladder; a number keeps breached levels
+   * plus the next N below them, so far-off grace orders stop compressing
+   * the bar.
+   */
+  soDisplayLimit?: number | 'all'
 }
 
-export const PriceBar = memo(({ position, currentPrice: _currentPrice, pnl, strategyConfig, fundsUsedPercent }: PriceBarProps) => {
+export const PriceBar = memo(({ position, currentPrice: _currentPrice, pnl, strategyConfig, fundsUsedPercent, soDisplayLimit = 'all' }: PriceBarProps) => {
   // Memoize all price calculations to avoid recalculating on every render
   const priceData = useMemo(() => {
     if (!pnl) return null
@@ -66,18 +73,39 @@ export const PriceBar = memo(({ position, currentPrice: _currentPrice, pnl, stra
 
     // Locked ATR targets (frozen at base-order fill) win over live deviation math.
     const lockedTargets = position.safety_order_plan?.targets
-    const dcaPrices = lockedTargets && lockedTargets.length > 0
+    const allDcaPrices = lockedTargets && lockedTargets.length > 0
       ? lockedTargets
         .filter((target) => target.order_number > completedDCAs)
         .map((target) => ({ level: target.order_number, price: target.price }))
       : calculateDCAPrices(completedDCAs, maxDCAOrders, priceDeviation, stepScale, referencePrice)
 
-    // Get lowest DCA price for range calculation
+    // Page-wide "next N" cap: the array is already ordered nearest-first, so
+    // slicing keeps the upcoming levels and drops the far-off tail. Levels the
+    // price has already fallen to/below always stay visible, even past the cap
+    // — hiding a breached threshold would mislead about filled-vs-pending.
+    let breachedCount = 0
+    while (
+      breachedCount < allDcaPrices.length &&
+      allDcaPrices[breachedCount].price >= currentPriceValue
+    ) {
+      breachedCount++
+    }
+    // The "up to N" cap applies to the levels BELOW the breached ones: every
+    // breached threshold stays visible, plus the next N unbreached levels.
+    const upcomingCount = soDisplayLimit === 'all'
+      ? allDcaPrices.length - breachedCount
+      : Math.min(soDisplayLimit, allDcaPrices.length - breachedCount)
+    const dcaPrices = allDcaPrices.slice(0, breachedCount + upcomingCount)
+    const hiddenDcaCount = allDcaPrices.length - dcaPrices.length
+
+    // Get lowest VISIBLE DCA price for range calculation, so hidden far-off
+    // levels don't compress the bar into the screenshot's flat line.
     const lowestDCAPrice = dcaPrices.length > 0 ? dcaPrices[dcaPrices.length - 1].price : null
 
     const defaultMin = entryPrice * 0.95
     const defaultMax = entryPrice * 1.05
-    // Include lowest DCA price in range calculation so all DCAs are visible
+    // Include lowest visible DCA price so every drawn level stays on the bar
+    // (hidden far-off levels no longer stretch the range)
     const minPrice = lowestDCAPrice
       ? Math.min(defaultMin, currentPriceValue * 0.98, lowestDCAPrice * 0.98)
       : Math.min(defaultMin, currentPriceValue * 0.98)
@@ -126,6 +154,7 @@ export const PriceBar = memo(({ position, currentPrice: _currentPrice, pnl, stra
       currentPriceValue,
       targetPrice,
       dcaPrices,
+      hiddenDcaCount,
       configuredMaxDCA,
       minPrice,
       priceRange,
@@ -139,7 +168,7 @@ export const PriceBar = memo(({ position, currentPrice: _currentPrice, pnl, stra
       currentPos,
       targetPos,
     }
-  }, [position, pnl, strategyConfig])
+  }, [position, pnl, strategyConfig, soDisplayLimit])
 
   if (!pnl || !priceData) {
     return null
@@ -147,8 +176,16 @@ export const PriceBar = memo(({ position, currentPrice: _currentPrice, pnl, stra
 
   return (
     <div>
-      <div className="mb-1">
+      <div className="mb-1 flex items-center gap-1">
         <span className="text-[10px] text-blue-400">Filled {fundsUsedPercent.toFixed(2)}%</span>
+        {priceData.hiddenDcaCount > 0 && (
+          <span
+            className="text-[10px] text-slate-500"
+            title={`${priceData.hiddenDcaCount} farther safety/grace order${priceData.hiddenDcaCount > 1 ? 's' : ''} hidden — set SO to All to show the full ladder`}
+          >
+            · <span className="text-purple-400/80">+{priceData.hiddenDcaCount} more</span>
+          </span>
+        )}
       </div>
       {/* Price Bar */}
       <div className="relative w-full pt-6 pb-6">

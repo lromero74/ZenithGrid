@@ -7,6 +7,13 @@ export type GroupByMode = 'none' | 'category' | 'market' | 'bot' | 'pair'
 export type DealsViewMode = 'table' | 'list' | 'grid'
 const DEALS_VIEW_MODES: DealsViewMode[] = ['table', 'list', 'grid']
 
+/**
+ * Page-wide cap on upcoming safety/grace markers per card price bar.
+ * 'all' draws the full ladder; a number draws breached levels plus the next
+ * N below them. Persisted like the other display preferences.
+ */
+export type SoDisplayLimit = 'all' | 1 | 2 | 3
+
 interface UsePositionFiltersProps {
   positionsWithPnL: PositionWithPnL[]
   bots?: { id: number; name: string }[]
@@ -58,6 +65,16 @@ export const usePositionFilters = ({ positionsWithPnL, bots }: UsePositionFilter
     } catch { return 'table' }
   })
 
+  // Price-bar SO/grace marker cap (display preference, not a filter)
+  const [soDisplayLimit, setSoDisplayLimit] = useState<SoDisplayLimit>(() => {
+    try {
+      const v = localStorage.getItem('zenith-positions-so-limit')
+      if (v === 'all' || v === null) return 'all'
+      const n = Number(v)
+      return n === 1 || n === 2 || n === 3 ? n : 'all'
+    } catch { return 'all' }
+  })
+
   // Pagination
   const [pageSize, setPageSize] = useState<10 | 100>(() => {
     try { const v = localStorage.getItem('zenith-positions-page-size'); return v === '100' ? 100 : 10 } catch { return 10 }
@@ -74,6 +91,7 @@ export const usePositionFilters = ({ positionsWithPnL, bots }: UsePositionFilter
   useEffect(() => { try { localStorage.setItem('zenith-positions-sort-order', sortOrder) } catch { /* ignored */ } }, [sortOrder])
   useEffect(() => { try { localStorage.setItem('zenith-positions-page-size', String(pageSize)) } catch { /* ignored */ } }, [pageSize])
   useEffect(() => { try { localStorage.setItem('zenith-positions-view-mode', viewMode) } catch { /* ignored */ } }, [viewMode])
+  useEffect(() => { try { localStorage.setItem('zenith-positions-so-limit', String(soDisplayLimit)) } catch { /* ignored */ } }, [soDisplayLimit])
 
   // Reset to page 1 when filters or page size change
   useEffect(() => { setCurrentPage(1) }, [filterBot, filterMarket, filterPair, filterCategory, groupBy, sortBy, sortOrder, pageSize])
@@ -279,6 +297,9 @@ export const usePositionFilters = ({ positionsWithPnL, bots }: UsePositionFilter
 
     // View mode
     viewMode, setViewMode,
+
+    // Price-bar SO/grace marker cap
+    soDisplayLimit, setSoDisplayLimit,
 
     // Pagination state
     pageSize, setPageSize,

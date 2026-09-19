@@ -69,6 +69,8 @@ vi.mock('./positions/hooks/usePositionFilters', () => ({
     setSortBy: vi.fn(),
     sortOrder: 'desc',
     setSortOrder: vi.fn(),
+    soDisplayLimit: 'all',
+    setSoDisplayLimit: vi.fn(),
     pageSize: 10,
     setPageSize: vi.fn(),
     currentPage: 1,
