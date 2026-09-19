@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, useCallback } from 'react'
 import { ChevronDown } from 'lucide-react'
 import { ModalClose } from '../shared/ModalClose'
 import { calculateSOLevels, getFeeAdjustedProfitMultiplier, getTakeProfitPercent } from '../positions/positionUtils'
+import { useCookieConsent } from '../privacy/CookieConsentContext'
 import type { Position } from '../../types'
 
 const TV_EXCHANGE_PREFIX: Record<string, string> = {
@@ -105,6 +106,8 @@ export default function TradingViewChartModal({
   const containerRef = useRef<HTMLDivElement>(null)
   const widgetRef = useRef<TradingViewWidget | null>(null)
   const [isWidgetLoading, setIsWidgetLoading] = useState(false)
+  // TradingView sets third-party cookies — never load it without consent.
+  const { canUseFunctional, allowFunctionalOnce, saveChoices, setPreferencesOpen } = useCookieConsent()
 
   // Persisted chart settings
   const [interval, setIntervalState]   = useState<string>(() => loadLS('tv-interval', '15'))
@@ -143,9 +146,11 @@ export default function TradingViewChartModal({
     return () => document.removeEventListener('mousedown', handle)
   }, [indicatorOpen, pendingStudies, applyStudies])
 
-  // Build/rebuild widget
+  // Build/rebuild widget — gated on functional-cookie consent so no
+  // TradingView request (and no third-party cookie) happens before consent.
   useEffect(() => {
     if (!isOpen || !containerRef.current) return
+    if (!canUseFunctional) return
 
     setIsWidgetLoading(true)
 
@@ -203,7 +208,7 @@ export default function TradingViewChartModal({
         widgetRef.current = null
       }
     }
-  }, [isOpen, symbol, position, interval, style, studies, exchange])
+  }, [isOpen, symbol, position, interval, style, studies, exchange, canUseFunctional])
 
   const toggleStudy = (id: string) => {
     setPendingStudies(prev =>
@@ -364,10 +369,50 @@ export default function TradingViewChartModal({
           </div>
         </div>
 
-        {/* TradingView Chart Container */}
+        {/* TradingView Chart Container — replaced by a consent prompt until
+            functional cookies are allowed, so no third-party request fires. */}
         <div className="flex-1 relative">
-          <div id="tradingview_chart" ref={containerRef} className="absolute inset-0" />
-          {isWidgetLoading && (
+          {canUseFunctional ? (
+            <div id="tradingview_chart" ref={containerRef} className="absolute inset-0" />
+          ) : (
+            <div className="absolute inset-0 flex items-center justify-center p-6 overflow-y-auto">
+              <div className="max-w-md text-center bg-slate-800 rounded-lg border border-slate-700 p-6">
+                <h3 className="text-base font-semibold text-white mb-2">Allow TradingView charts?</h3>
+                <p className="text-sm text-slate-400 mb-1">
+                  This chart loads from TradingView, which sets its own cookies
+                  on your device. Nothing loads until you allow it.
+                </p>
+                <p className="text-xs text-slate-500 mb-4">
+                  The built-in lightweight chart (Positions → chart icon) needs
+                  no extra cookies and keeps working either way.
+                </p>
+                <div className="flex flex-wrap justify-center gap-2">
+                  <button
+                    type="button"
+                    onClick={allowFunctionalOnce}
+                    className="px-4 py-2 rounded bg-slate-700 text-slate-200 hover:bg-slate-600 text-sm"
+                  >
+                    Load chart once
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => saveChoices({ functional: true })}
+                    className="px-4 py-2 rounded bg-blue-600 text-white hover:bg-blue-500 text-sm font-medium"
+                  >
+                    Always allow
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPreferencesOpen(true)}
+                    className="px-4 py-2 rounded text-slate-400 hover:text-white text-sm"
+                  >
+                    Cookie settings
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+          {canUseFunctional && isWidgetLoading && (
             <div className="absolute inset-0 flex items-center justify-center bg-slate-900/80 z-10">
               <div className="flex flex-col items-center space-y-3">
                 <svg className="animate-spin h-8 w-8 text-blue-400" viewBox="0 0 24 24">
