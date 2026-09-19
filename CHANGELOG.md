@@ -2,6 +2,25 @@
 
 ## [Unreleased]
 
+## [v3.45.4] - 2026-09-19
+
+### Security
+
+- Telegram command webhook: commands (`/start`, `/stop`, `/status`, `/positions`,
+  `/pnl`) are now authenticated by an unguessable per-user secret in the webhook
+  URL, not just the sender's Telegram chat ID. Chat IDs aren't secret, so this
+  closes a spoofing gap where anyone who learned a user's chat ID could have
+  triggered bot start/stop commands without proving the request came from
+  Telegram. Users with command dispatch already enabled need to re-save their
+  Telegram settings and update their webhook URL with Telegram to keep commands
+  working.
+
+### Changed
+
+- Removed two stray virtualenv directories (`.venv`, `.venv311`) that were
+  accidentally committed to the repo; local copies are untouched, just no
+  longer tracked.
+
 ## [v3.45.3] - 2026-09-19
 
 ### Changed

@@ -48,7 +48,7 @@
     {
       "file": "routers/telegram_router.py",
       "prefix": "/api/telegram",
-      "purpose": "Per-user Telegram notification settings CRUD and the unauthenticated Telegram webhook endpoint for bot commands; delegates business logic to services.telegram_service."
+      "purpose": "Per-user Telegram notification settings CRUD (TelegramSettingsResponse includes webhook_secret) and the Telegram webhook endpoint for bot commands at POST /api/telegram/webhook/{secret}, where {secret} is matched against TelegramSettings.webhook_secret to authenticate the request (previously authenticated by chat_id alone); delegates business logic to services.telegram_service."
     },
     {
       "file": "routers/blacklist_router.py",
@@ -1823,7 +1823,7 @@
     },
     {
       "file": "services/telegram_service.py",
-      "purpose": "Telegram Bot API notification service. Subscribes to the event bus (ORDER_FILLED, POSITION_OPENED, POSITION_CLOSED, BOT_STARTED, BOT_STOPPED) and sends per-user Telegram messages via send_telegram_message(bot_token, chat_id, ...) when the user has TelegramSettings configured. Also handles bot commands received via the Telegram webhook (/status, /positions, /pnl, /start <bot_name>, /stop <bot_name>); start/stop commands delegate through services.bot_lifecycle so seasonality gates and running-time stats stay consistent with the HTTP/automation entry points. Backs routers/telegram_router.py.",
+      "purpose": "Telegram Bot API notification service. Subscribes to the event bus (ORDER_FILLED, POSITION_OPENED, POSITION_CLOSED, BOT_STARTED, BOT_STOPPED) and sends per-user Telegram messages via send_telegram_message(bot_token, chat_id, ...) when the user has TelegramSettings configured. save_telegram_settings mints an unguessable secrets.token_urlsafe(32) TelegramSettings.webhook_secret the first time commands_enabled is set True for a user, and keeps it stable across later updates; the webhook path must include this secret to authenticate. Also handles bot commands received via the Telegram webhook (/status, /positions, /pnl, /start <bot_name>, /stop <bot_name>); start/stop commands delegate through services.bot_lifecycle so seasonality gates and running-time stats stay consistent with the HTTP/automation entry points. Backs routers/telegram_router.py.",
       "type": "infrastructure"
     },
     {
@@ -3016,7 +3016,7 @@
     }
   ],
   "migrations": {
-    "count": 114,
+    "count": 115,
     "naming_pattern": "snake_case descriptive names (e.g., add_account_value_snapshots.py)",
     "directory": "backend/migrations/",
     "discovery": "Auto-discovered by update.py",
@@ -3063,6 +3063,7 @@
       "add_session_limits.py",
       "add_snapshot_unrealized_pnl.py",
       "add_subscription_category_retention.py",
+      "add_telegram_webhook_secret.py",
       "add_transfer_original_type.py",
       "add_tts_content_hash.py",
       "add_tts_tables.py",
