@@ -686,7 +686,7 @@
         },
         {
           "file": "components/positions/PriceBar.tsx",
-          "purpose": "Price bar with entry/exit levels; DCA price calculation delegated to calculateDCAPrices() in positionUtils.ts (replaces former O(d\u00b2) nested loop). v3.40.0: prefers Position.safety_order_plan.targets when the deal locked ATR spacing at fill."
+          "purpose": "Price bar with entry/exit levels; DCA price calculation delegated to calculateDCAPrices() in positionUtils.ts (replaces former O(d\u00b2) nested loop). v3.40.0: prefers Position.safety_order_plan.targets when the deal locked ATR spacing at fill. v3.45.1: the Buy/Current/Target top/bottom placement guess (based on marker position % gaps) is refined after layout by measuring each label's real getBoundingClientRect() and flipping one to the other side of the bar when the actual rendered text overlaps \u2014 the %-gap heuristic alone can't know real label width, which varies by pair price precision. Resolves via useLayoutEffect, keyed off a revision string of the computed positions so a stale flip from a prior price snapshot doesn't stick once it's no longer needed."
         },
         {
           "file": "components/positions/positionUtils.ts",
