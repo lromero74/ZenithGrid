@@ -318,9 +318,11 @@ class TestQueryFail2ban:
         def mock_subprocess_run(cmd, **kwargs):
             result = MagicMock()
             result.returncode = 0
-            if cmd == ["sudo", "fail2ban-client", "status"]:
+            # Suffix-based routing: the real command may carry a platform prefix
+            # (e.g. distrobox-host-exec), so never match on exact length/shape.
+            if cmd[-2:] == ["fail2ban-client", "status"]:
                 result.stdout = status_output
-            elif cmd == ["sudo", "fail2ban-client", "status", "sshd"]:
+            elif cmd[-1] == "sshd":
                 result.stdout = jail_output
             return result
 
@@ -366,7 +368,7 @@ class TestQueryFail2ban:
         def mock_run(cmd, **kwargs):
             result = MagicMock()
             result.returncode = 0
-            if cmd[-1] == "status" and len(cmd) == 3:
+            if cmd[-2:] == ["fail2ban-client", "status"]:
                 result.stdout = status_output
             elif "sshd" in cmd:
                 result.stdout = sshd_output
@@ -442,7 +444,7 @@ class TestQueryFail2ban:
         def mock_run(cmd, **kwargs):
             result = MagicMock()
             result.returncode = 0
-            if len(cmd) == 3:
+            if cmd[-1] == "status":
                 result.stdout = status_output
             else:
                 result.stdout = jail_output
@@ -469,7 +471,7 @@ class TestQueryFail2ban:
         def mock_run(cmd, **kwargs):
             result = MagicMock()
             result.returncode = 0
-            if len(cmd) == 3:
+            if cmd[-1] == "status":
                 result.stdout = status_output
             else:
                 result.stdout = jail_output
@@ -496,7 +498,7 @@ class TestQueryFail2ban:
         def mock_run(cmd, **kwargs):
             result = MagicMock()
             result.returncode = 0
-            if len(cmd) == 3:
+            if cmd[-1] == "status":
                 result.stdout = status_output
             else:
                 result.stdout = jail_output
