@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+## [v3.43.26] - 2026-09-19
+
+### Fixed
+
+- Supervisor stream tests follow the canonical-prior seeding the starter performs. Two tests mocked
+  the candle pipeline with `AsyncMock`, so the (sync) `latest_one_minute_closes` returned a coroutine
+  instead of an iterable; the mocks now return `()` like the real method. A third test drives quiet
+  REST proof directly, so it seeds a causally preceding prior (start=60) mirroring `start()` —
+  without it the seedless-quiet skip (v3.42.14) correctly suppresses verification and parity stays
+  quarantined. No production behavior changed.
+
 ## [v3.43.25] - 2026-09-19
 
 ### Fixed
