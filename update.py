@@ -1005,7 +1005,7 @@ def select_migration_files(migrations_dir):
     see migration 098's fix)."""
     return sorted([
         f for f in migrations_dir.iterdir()
-        if f.suffix == '.py' and f.name not in {'__init__.py', 'db_utils.py'}
+        if f.suffix == '.py' and f.name not in {'__init__.py', 'db_utils.py', '_runner.py'}
     ])
 
 
@@ -1112,7 +1112,7 @@ def run_migrations(project_root, dry_run=False):
 
             try:
                 result = run_command(
-                    f'{venv_python} migrations/{migration_name}',
+                    f'{venv_python} migrations/_runner.py migrations/{migration_name}',
                     cwd=backend_dir,
                     capture_output=True,
                     env=migration_env
