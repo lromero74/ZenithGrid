@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## [v3.43.29] - 2026-09-19
+
+### Fixed
+
+- Shadow-comparison telemetry test pins `stream_execution_enabled` off. An ambient `.env`
+  enabling execution made the shadow-ingestion config invalid, failing the test.
+  No production behavior changed.
+
 ## [v3.43.28] - 2026-09-19
 
 ### Fixed
