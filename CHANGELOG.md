@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+## [v3.45.5] - 2026-09-19
+
+### Fixed
+
+- Migration runner: deployment tooling could silently record a schema
+  migration as successfully applied without ever running it, if that
+  migration used the current `async def run_migration(db)` pattern instead
+  of the older script style. This is how v3.45.4's own `webhook_secret`
+  column migration failed to actually apply on its first production deploy.
+  Migrations now run through a runner that executes both styles for real.
+
 ## [v3.45.4] - 2026-09-19
 
 ### Security

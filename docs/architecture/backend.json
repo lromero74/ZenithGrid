@@ -3020,6 +3020,7 @@
     "naming_pattern": "snake_case descriptive names (e.g., add_account_value_snapshots.py)",
     "directory": "backend/migrations/",
     "discovery": "Auto-discovered by update.py",
+    "execution": "update.py shells out to backend/migrations/_runner.py per file — it triggers legacy `if __name__ == \"__main__\": run()` scripts via runpy AND, if the module instead defines an async `run_migration(db)` (the current pattern per db_utils.py's docstring), awaits it for real against app.database.async_session_maker. Fixed 2026-09-19: previously running an async-style file directly did nothing (silent no-op, ledger-recorded as applied anyway).",
     "idempotent": true,
     "files": [
       "add_account_id_to_goals_and_reports.py",
