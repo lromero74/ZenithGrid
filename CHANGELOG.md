@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+## [v3.43.33] - 2026-09-19
+
+### Changed
+
+- Extracted bucket-quarantine bookkeeping (`quarantine_products`, `quarantine_buckets`,
+  `_expire_quarantined_buckets`, `_record_restart_gap_bucket`) from the streaming candle
+  pipeline into a `StreamQuarantineMixin` (`pipeline_quarantine.py`), following the existing
+  checkpoint/readiness mixin precedent. Method bodies are unchanged; `pipeline.py` drops
+  from 1200 to 1121 lines, back under the 1130 file-size ratchet. No behavior changed.
+
 ## [v3.43.32] - 2026-09-19
 
 ### Fixed
