@@ -191,6 +191,14 @@ export const PriceBar = memo(({ position, currentPrice: _currentPrice, pnl, stra
       + `${priceData.entryPosition.toFixed(2)}:${priceData.currentPosition.toFixed(2)}:${priceData.targetPosition.toFixed(2)}`
     : null
   const lastRevisionRef = useRef<string | null>(null)
+  // Caps how many flips a single layout is allowed to resolve. A rect only
+  // reflects where a label is ACTUALLY painted right now, so a flip that
+  // just happened this pass can't be trusted for a same-pass comparison —
+  // each pass below resolves at most one conflict and lets the resulting
+  // re-render supply fresh, accurate rects for the next. That's normally
+  // 1-3 passes; the cap just stops a pathological 3-way conflict (all three
+  // labels want the same spot) from re-rendering forever.
+  const passCountRef = useRef(0)
 
   useLayoutEffect(() => {
     if (!priceData || revision === null) return
@@ -199,14 +207,18 @@ export const PriceBar = memo(({ position, currentPrice: _currentPrice, pnl, stra
     // re-render with the plain heuristic guess before measuring again.
     if (lastRevisionRef.current !== revision) {
       lastRevisionRef.current = revision
+      passCountRef.current = 0
       if (overrides.current !== null || overrides.target !== null) {
         setOverrides({ current: null, target: null })
         return
       }
     }
 
+    if (passCountRef.current >= 6) return
+
     const overlapsHorizontally = (a: DOMRect | null, b: DOMRect | null) =>
       !!a && !!b && a.left < b.right && a.right > b.left
+    const flip = (pos: 'top' | 'bottom') => (pos === 'top' ? 'bottom' : 'top')
 
     const buyRect = buyLabelRef.current?.getBoundingClientRect() ?? null
     const currentRect = currentLabelRef.current?.getBoundingClientRect() ?? null
@@ -215,23 +227,23 @@ export const PriceBar = memo(({ position, currentPrice: _currentPrice, pnl, stra
     const currentPos = overrides.current ?? priceData.currentPos
     const targetPos = overrides.target ?? priceData.targetPos
 
-    // Buy is the fixed anchor (always 'top'). Flip Current away from it
-    // first if their real label widths collide.
-    const nextCurrent = currentPos === 'top' && overlapsHorizontally(currentRect, buyRect)
-      ? 'bottom'
-      : currentPos
-
-    // Target: avoid Buy, then avoid Current — but only check against
-    // Current's rect when Current isn't also flipping this same pass (its
-    // rect is stale relative to a same-pass flip; that case resolves itself
-    // next pass once Current's new position has actually painted).
-    let nextTarget = targetPos === 'top' && overlapsHorizontally(targetRect, buyRect) ? 'bottom' : targetPos
-    if (nextTarget === currentPos && nextCurrent === currentPos && overlapsHorizontally(targetRect, currentRect)) {
-      nextTarget = nextTarget === 'top' ? 'bottom' : 'top'
+    // Resolve exactly one conflict per pass, highest priority first (Buy is
+    // the fixed anchor and never moves). Stopping after the first flip means
+    // every check always compares rects as they're actually rendered right
+    // now, never a same-pass value from a label that hasn't repainted yet.
+    if (currentPos === 'top' && overlapsHorizontally(currentRect, buyRect)) {
+      passCountRef.current += 1
+      setOverrides({ current: 'bottom', target: targetPos })
+      return
     }
-
-    if (nextCurrent !== currentPos || nextTarget !== targetPos) {
-      setOverrides({ current: nextCurrent, target: nextTarget })
+    if (targetPos === 'top' && overlapsHorizontally(targetRect, buyRect)) {
+      passCountRef.current += 1
+      setOverrides({ current: currentPos, target: 'bottom' })
+      return
+    }
+    if (targetPos === currentPos && overlapsHorizontally(targetRect, currentRect)) {
+      passCountRef.current += 1
+      setOverrides({ current: currentPos, target: flip(targetPos) })
     }
   }, [priceData, revision, overrides])
 
