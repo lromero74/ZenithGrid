@@ -20,6 +20,7 @@ Command handling (via Telegram webhook):
 """
 
 import logging
+import secrets
 from typing import Optional
 
 from sqlalchemy import or_, select
@@ -92,6 +93,11 @@ async def save_telegram_settings(
     commands_enabled: bool = False,
 ) -> TelegramSettings:
     """Create or update a user's Telegram settings."""
+    # A fresh, unguessable secret whenever commands are (re-)enabled without one yet.
+    # Stable across updates so it doesn't invalidate a webhook URL the user already
+    # configured with Telegram — see webhook_secret's docstring on the model.
+    webhook_secret = secrets.token_urlsafe(32) if commands_enabled else None
+
     existing = await get_telegram_settings(db, user_id)
     if existing:
         existing.bot_token = bot_token
@@ -102,6 +108,8 @@ async def save_telegram_settings(
         existing.notify_bot_started = notify_bot_started
         existing.notify_bot_stopped = notify_bot_stopped
         existing.commands_enabled = commands_enabled
+        if commands_enabled and not existing.webhook_secret:
+            existing.webhook_secret = webhook_secret
         await db.commit()
         await db.refresh(existing)
         return existing
@@ -116,6 +124,7 @@ async def save_telegram_settings(
         notify_bot_started=notify_bot_started,
         notify_bot_stopped=notify_bot_stopped,
         commands_enabled=commands_enabled,
+        webhook_secret=webhook_secret,
     )
     db.add(settings)
     await db.commit()
