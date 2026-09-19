@@ -493,6 +493,15 @@ class TestFetchBtcDominance:
 class TestGetSeasonalityStatus:
     """Tests for get_seasonality_status()."""
 
+    @pytest.fixture(autouse=True)
+    async def _clear_status_cache(self):
+        """Status is cached — isolate tests from each other."""
+        from app.cache import api_cache
+
+        await api_cache.delete("seasonality_status")
+        yield
+        await api_cache.delete("seasonality_status")
+
     @pytest.mark.asyncio
     async def test_returns_full_status(self):
         """Happy path: returns full SeasonalityStatus with all fields."""
@@ -509,3 +518,44 @@ class TestGetSeasonalityStatus:
         assert isinstance(result.usd_bots_allowed, bool)
         # risk_on allows BTC bots, risk_off allows USD bots
         assert result.btc_bots_allowed != result.usd_bots_allowed
+
+    @pytest.mark.asyncio
+    async def test_second_call_within_ttl_skips_fetch(self):
+        """Failure (pre-fix): every call fired 3 external HTTP requests."""
+        from app.services import season_detector as sd
+
+        calls = {"fear": 0, "ath": 0, "dom": 0}
+
+        async def fear():
+            calls["fear"] += 1
+            return 50
+
+        async def ath():
+            calls["ath"] += 1
+            return None
+
+        async def dom():
+            calls["dom"] += 1
+            return 50.0
+
+        with patch.object(sd, "fetch_fear_greed", side_effect=fear), \
+             patch.object(sd, "fetch_ath_data", side_effect=ath), \
+             patch.object(sd, "fetch_btc_dominance", side_effect=dom):
+            first = await get_seasonality_status()
+            second = await get_seasonality_status()
+
+        assert calls == {"fear": 1, "ath": 1, "dom": 1}
+        assert second is first
+
+    @pytest.mark.asyncio
+    async def test_force_refresh_bypasses_cache(self):
+        """Failure (pre-fix): no way to force a fresh read."""
+        from app.services import season_detector as sd
+
+        with patch.object(sd, "fetch_fear_greed", new_callable=AsyncMock, return_value=50), \
+             patch.object(sd, "fetch_ath_data", new_callable=AsyncMock, return_value=None), \
+             patch.object(sd, "fetch_btc_dominance", new_callable=AsyncMock, return_value=50.0) as mock_dom:
+            await get_seasonality_status()
+            await get_seasonality_status(force_refresh=True)
+
+        assert mock_dom.await_count == 2
