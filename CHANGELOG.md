@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## [v3.43.32] - 2026-09-19
+
+### Fixed
+
+- Ban refresh test patches the `_query_bans` dispatch entry point instead of `_query_fail2ban`.
+  With `BAN_SOURCE=cloudflare` (ambient `.env` loaded by an earlier import) refresh never calls
+  the fail2ban query, so the test failed depending on import order. No production behavior changed.
+
 ## [v3.43.31] - 2026-09-19
 
 ### Fixed

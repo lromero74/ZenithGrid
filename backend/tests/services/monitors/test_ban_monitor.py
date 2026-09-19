@@ -538,7 +538,10 @@ class TestRefreshBanSnapshot:
         """Happy path: refresh updates the module-level snapshot."""
         new_snapshot = BanSnapshot(currently_banned=5, total_banned=20, last_updated=time.time())
 
-        with patch.object(ban_mod, '_query_fail2ban', return_value=new_snapshot):
+        # Patch the dispatch entry point refresh() actually calls. Patching
+        # _query_fail2ban is order-dependent: when BAN_SOURCE=cloudflare (e.g.
+        # ambient .env loaded by an earlier import), refresh() never calls it.
+        with patch.object(ban_mod, '_query_bans', return_value=new_snapshot):
             result = await refresh_ban_snapshot()
 
         assert result.currently_banned == 5
