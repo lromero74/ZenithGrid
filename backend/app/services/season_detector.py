@@ -30,7 +30,14 @@ from datetime import datetime, timezone
 from typing import Literal, Optional
 
 import aiohttp
+from app.cache import api_cache
 from app.services.market_metrics_service import get_shared_session
+
+# Seasonality moves slowly (fear/greed is hourly, CoinGecko global minutely)
+# but status is read per bot per cycle — cache briefly to avoid hammering
+# external APIs and to collapse concurrent reads into one fetch.
+SEASON_STATUS_TTL_SECONDS = 300
+_SEASON_STATUS_CACHE_KEY = "seasonality_status"
 
 logger = logging.getLogger(__name__)
 
@@ -459,19 +466,31 @@ async def get_current_season() -> SeasonInfo:
     return determine_season(fear_greed, ath_data, btc_dominance)
 
 
-async def get_seasonality_status() -> SeasonalityStatus:
-    """Get full seasonality status including mode and bot permissions."""
-    season_info = await get_current_season()
-    mode, threshold_crossed = get_seasonality_mode(season_info)
+async def get_seasonality_status(force_refresh: bool = False) -> SeasonalityStatus:
+    """Get full seasonality status including mode and bot permissions.
 
-    # Determine what's allowed based on mode
-    btc_bots_allowed = mode == "risk_on"
-    usd_bots_allowed = mode == "risk_off"
+    Cached for SEASON_STATUS_TTL_SECONDS (single-flight: concurrent
+    callers share one fetch). Pass force_refresh=True to bypass.
+    """
+    if force_refresh:
+        await api_cache.delete(_SEASON_STATUS_CACHE_KEY)
 
-    return SeasonalityStatus(
-        season_info=season_info,
-        mode=mode,
-        btc_bots_allowed=btc_bots_allowed,
-        usd_bots_allowed=usd_bots_allowed,
-        threshold_crossed=threshold_crossed
+    async def _compute() -> SeasonalityStatus:
+        season_info = await get_current_season()
+        mode, threshold_crossed = get_seasonality_mode(season_info)
+
+        # Determine what's allowed based on mode
+        btc_bots_allowed = mode == "risk_on"
+        usd_bots_allowed = mode == "risk_off"
+
+        return SeasonalityStatus(
+            season_info=season_info,
+            mode=mode,
+            btc_bots_allowed=btc_bots_allowed,
+            usd_bots_allowed=usd_bots_allowed,
+            threshold_crossed=threshold_crossed
+        )
+
+    return await api_cache.get_or_fetch(
+        _SEASON_STATUS_CACHE_KEY, _compute, SEASON_STATUS_TTL_SECONDS
     )
