@@ -218,6 +218,11 @@ class TestGetIndicatorScanTelemetry:
         monkeypatch.setattr(
             "app.bot_routers.bot_indicator_logs_router.settings.stream_shadow_evaluation_enabled", True,
         )
+        # Ambient .env may enable execution, which is invalid combined with shadow
+        # ingestion — pin it off (same family as the Settings _env_file isolation).
+        monkeypatch.setattr(
+            "app.bot_routers.bot_indicator_logs_router.settings.stream_execution_enabled", False,
+        )
         stream_telemetry = {
             "account_id": 1,
             "bot_id": 1,
