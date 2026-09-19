@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
 from app.models import AIBotLog, AIOpinionLog, BlacklistedCoin, Bot, PendingOrder, Position, Trade, User
-from app.auth.dependencies import get_current_user
+from app.auth.dependencies import get_current_user, get_current_user_cached
 from app.services.account.account_access import accessible_account_ids, wealth_account_ids
 from app.services.portfolio_aggregate_service import get_account_balances
 from app.schemas import AIBotLogResponse, AIOpinionLogResponse, PositionResponse, TradeResponse
@@ -94,7 +94,8 @@ async def get_positions(
     offset: int = Query(0, ge=0),
     account_id: Optional[int] = Query(None),
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    # Hot poll (10s): read-only cached identity; writes stay on the live dep.
+    current_user: User = Depends(get_current_user_cached),
 ):
     """Get positions with optional status and account_id filters."""
     # Prevent browser HTTP caching of position data (force fresh data on every request)
