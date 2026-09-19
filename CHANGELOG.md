@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## [v3.43.31] - 2026-09-19
+
+### Fixed
+
+- Installer homebrew-rejection test reads the SSE stream incrementally. A read-to-EOF
+  blocks forever on the intentionally open keep-alive stream, so the test timed out
+  instead of asserting the macOS-only error event. No production behavior changed.
+
 ## [v3.43.30] - 2026-09-19
 
 ### Fixed
