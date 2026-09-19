@@ -170,90 +170,102 @@ export const PriceBar = memo(({ position, currentPrice: _currentPrice, pnl, stra
     }
   }, [position, pnl, strategyConfig, soDisplayLimit])
 
-  // The buyPos/currentPos/targetPos above are only a starting guess based on
-  // how far apart the levels are as a % of the bar — it has no idea how WIDE
-  // the actual rendered label text is (which varies a lot: different pairs
-  // format prices with different precision). So two labels placed on the
-  // same side can still visually overlap even though their % gap looked
-  // "safe". Refine the guess after layout by measuring the real label
-  // rects and flipping one to the other side of the bar when they actually
-  // collide.
+  // buyPos/currentPos/targetPos above put each label above or below the bar
+  // based on how far apart the levels are as a % of the bar width — but that
+  // heuristic has no idea how WIDE the actual rendered label text is (price
+  // precision varies a lot by pair), so two labels sharing the same side can
+  // still visually collide even though their % gap looked "safe". Rather
+  // than moving a label all the way to the opposite side of the bar, pull
+  // the lower-priority one to a "near" tier — closer to the price line, with
+  // a shorter tick and no margin — so it settles into its own row just
+  // beneath the other label. Same two-tier stagger already used for the
+  // SO/grace tick labels below the bar.
   const buyLabelRef = useRef<HTMLDivElement>(null)
   const currentLabelRef = useRef<HTMLDivElement>(null)
   const targetLabelRef = useRef<HTMLDivElement>(null)
-  const [overrides, setOverrides] = useState<{ current: 'top' | 'bottom' | null; target: 'top' | 'bottom' | null }>(
-    { current: null, target: null }
+  const [tiers, setTiers] = useState<{ current: 'near' | 'far'; target: 'near' | 'far' }>(
+    { current: 'far', target: 'far' }
   )
-  // Identifies "this layout" so a flip from a past price snapshot never
-  // stays stuck once the levels move somewhere that no longer collides.
+  // Identifies "this layout" so a tier pulled in for a past price snapshot
+  // never stays stuck once the levels move somewhere that no longer collides.
   const revision = priceData
     ? `${priceData.buyPos}:${priceData.currentPos}:${priceData.targetPos}:`
       + `${priceData.entryPosition.toFixed(2)}:${priceData.currentPosition.toFixed(2)}:${priceData.targetPosition.toFixed(2)}`
     : null
   const lastRevisionRef = useRef<string | null>(null)
-  // Caps how many flips a single layout is allowed to resolve. A rect only
-  // reflects where a label is ACTUALLY painted right now, so a flip that
-  // just happened this pass can't be trusted for a same-pass comparison —
-  // each pass below resolves at most one conflict and lets the resulting
-  // re-render supply fresh, accurate rects for the next. That's normally
-  // 1-3 passes; the cap just stops a pathological 3-way conflict (all three
-  // labels want the same spot) from re-rendering forever.
+  // Caps how many tier changes a single layout is allowed to resolve. A rect
+  // only reflects where a label is ACTUALLY painted right now, so a tier
+  // change that just happened this pass can't be trusted for a same-pass
+  // comparison — each pass below resolves at most one conflict and lets the
+  // resulting re-render supply fresh, accurate rects for the next. That's
+  // normally 1-3 passes; the cap just stops a pathological 3-way conflict
+  // (all three labels want the same spot) from re-rendering forever.
   const passCountRef = useRef(0)
 
   useLayoutEffect(() => {
     if (!priceData || revision === null) return
 
-    // Layout changed since the last measurement — drop any stale flip and
-    // re-render with the plain heuristic guess before measuring again.
+    // Layout changed since the last measurement — drop any stale tier pull
+    // and re-render with the plain heuristic guess before measuring again.
     if (lastRevisionRef.current !== revision) {
       lastRevisionRef.current = revision
       passCountRef.current = 0
-      if (overrides.current !== null || overrides.target !== null) {
-        setOverrides({ current: null, target: null })
+      if (tiers.current !== 'far' || tiers.target !== 'far') {
+        setTiers({ current: 'far', target: 'far' })
         return
       }
     }
 
-    if (passCountRef.current >= 6) return
+    if (passCountRef.current >= 4) return
 
     const overlapsHorizontally = (a: DOMRect | null, b: DOMRect | null) =>
       !!a && !!b && a.left < b.right && a.right > b.left
-    const flip = (pos: 'top' | 'bottom') => (pos === 'top' ? 'bottom' : 'top')
 
     const buyRect = buyLabelRef.current?.getBoundingClientRect() ?? null
     const currentRect = currentLabelRef.current?.getBoundingClientRect() ?? null
     const targetRect = targetLabelRef.current?.getBoundingClientRect() ?? null
 
-    const currentPos = overrides.current ?? priceData.currentPos
-    const targetPos = overrides.target ?? priceData.targetPos
+    const buySide = priceData.buyPos
+    const currentSide = priceData.currentPos
+    const targetSide = priceData.targetPos
 
     // Resolve exactly one conflict per pass, highest priority first (Buy is
-    // the fixed anchor and never moves). Stopping after the first flip means
-    // every check always compares rects as they're actually rendered right
-    // now, never a same-pass value from a label that hasn't repainted yet.
-    if (currentPos === 'top' && overlapsHorizontally(currentRect, buyRect)) {
+    // the fixed anchor and always stays 'far'). Stopping after the first
+    // change means every check always compares rects as they're actually
+    // rendered right now, never a same-pass value that hasn't repainted yet.
+    if (tiers.current === 'far' && currentSide === buySide && overlapsHorizontally(currentRect, buyRect)) {
       passCountRef.current += 1
-      setOverrides({ current: 'bottom', target: targetPos })
+      setTiers({ current: 'near', target: tiers.target })
       return
     }
-    if (targetPos === 'top' && overlapsHorizontally(targetRect, buyRect)) {
+    if (tiers.target === 'far' && targetSide === buySide && overlapsHorizontally(targetRect, buyRect)) {
       passCountRef.current += 1
-      setOverrides({ current: currentPos, target: 'bottom' })
+      setTiers({ current: tiers.current, target: 'near' })
       return
     }
-    if (targetPos === currentPos && overlapsHorizontally(targetRect, currentRect)) {
+    if (tiers.target === 'far' && targetSide === currentSide && overlapsHorizontally(targetRect, currentRect)) {
       passCountRef.current += 1
-      setOverrides({ current: currentPos, target: flip(targetPos) })
+      setTiers({ current: tiers.current, target: 'near' })
     }
-  }, [priceData, revision, overrides])
+  }, [priceData, revision, tiers])
 
   if (!pnl || !priceData) {
     return null
   }
 
   const buyPos = priceData.buyPos
-  const currentPos = overrides.current ?? priceData.currentPos
-  const targetPos = overrides.target ?? priceData.targetPos
+  const currentPos = priceData.currentPos
+  const targetPos = priceData.targetPos
+  // "far" (the default) keeps the original tick+margin; "near" shortens both
+  // so the label settles into its own row right against the price line.
+  const tierClasses = (tier: 'near' | 'far', side: 'top' | 'bottom') => ({
+    tick: tier === 'far' ? 'h-3' : 'h-1',
+    margin: tier === 'far'
+      ? (side === 'top' ? 'mb-0.5' : 'mt-0.5')
+      : (side === 'top' ? 'mb-0' : 'mt-0'),
+  })
+  const currentTier = tierClasses(tiers.current, currentPos)
+  const targetTier = tierClasses(tiers.target, targetPos)
 
   return (
     <div>
@@ -304,11 +316,11 @@ export const PriceBar = memo(({ position, currentPrice: _currentPrice, pnl, stra
               ...(currentPos === 'top' ? { bottom: '100%' } : { top: '100%' })
             }}
           >
-            {currentPos === 'bottom' && <div className={`w-px h-3 ${priceData.isProfit ? 'bg-green-400' : 'bg-red-400'}`} />}
-            <div ref={currentLabelRef} className={`text-[9px] whitespace-nowrap font-semibold ${priceData.isProfit ? 'text-green-400' : 'text-red-400'} ${currentPos === 'top' ? 'mb-0.5' : 'mt-0.5'}`}>
+            {currentPos === 'bottom' && <div className={`w-px ${currentTier.tick} ${priceData.isProfit ? 'bg-green-400' : 'bg-red-400'}`} />}
+            <div ref={currentLabelRef} className={`text-[9px] whitespace-nowrap font-semibold ${priceData.isProfit ? 'text-green-400' : 'text-red-400'} ${currentTier.margin}`}>
               {pnl.percent >= 0 ? '+' : ''}{pnl.percent.toFixed(2)}% {formatPrice(priceData.currentPriceValue, position.product_id || 'ETH-BTC')}
             </div>
-            {currentPos === 'top' && <div className={`w-px h-3 ${priceData.isProfit ? 'bg-green-400' : 'bg-red-400'}`} />}
+            {currentPos === 'top' && <div className={`w-px ${currentTier.tick} ${priceData.isProfit ? 'bg-green-400' : 'bg-red-400'}`} />}
           </div>
 
           {/* Target Price (MP) */}
@@ -320,11 +332,11 @@ export const PriceBar = memo(({ position, currentPrice: _currentPrice, pnl, stra
               ...(targetPos === 'top' ? { bottom: '100%' } : { top: '100%' })
             }}
           >
-            {targetPos === 'bottom' && <div className="w-px h-3 bg-emerald-400" />}
-            <div ref={targetLabelRef} className={`text-[9px] text-emerald-400 whitespace-nowrap ${targetPos === 'top' ? 'mb-0.5' : 'mt-0.5'}`}>
+            {targetPos === 'bottom' && <div className={`w-px ${targetTier.tick} bg-emerald-400`} />}
+            <div ref={targetLabelRef} className={`text-[9px] text-emerald-400 whitespace-nowrap ${targetTier.margin}`}>
               MP {formatPrice(priceData.targetPrice, position.product_id || 'ETH-BTC')}
             </div>
-            {targetPos === 'top' && <div className="w-px h-3 bg-emerald-400" />}
+            {targetPos === 'top' && <div className={`w-px ${targetTier.tick} bg-emerald-400`} />}
           </div>
 
           {/* DCA Level Tick Marks - show all remaining DCA targets */}
