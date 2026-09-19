@@ -31,7 +31,7 @@ export default function Settings() {
   const { user, changePassword, getAccessToken, updateUser, enableEmailMFA, disableEmailMFA } = useAuth()
   const { accounts, selectedAccount } = useAccount()
   const { theme, toggleTheme } = useTheme()
-  const { addToast, suppressPaperWhenReal, setSuppressPaperWhenReal } = useNotifications()
+  const { addToast, suppressPaperWhenReal, setSuppressPaperWhenReal, tradeSoundSettings, setTradeSoundEnabled } = useNotifications()
   const isAdmin = useIsAdmin()
 
   // Speculative calibration link handlers — runs once on mount.
@@ -481,6 +481,41 @@ export default function Settings() {
               }`}
             />
           </button>
+        </div>
+
+        <div className="mt-6 pt-6 border-t border-slate-700 space-y-4">
+          <p className="text-sm font-medium text-white">Trade order sounds</p>
+          {([
+            { key: 'base_order', label: 'Base order', description: 'Sound when a new position is opened.' },
+            { key: 'dca_order', label: 'DCA order', description: 'Sound when a safety/DCA order fills.' },
+            { key: 'sell_order', label: 'Take profit', description: 'Sound when a position closes.' },
+          ] as const).map(({ key, label, description }) => {
+            const enabled = tradeSoundSettings[key]
+            return (
+              <div key={key} className="flex items-center justify-between">
+                <div className="pr-4">
+                  <p className="text-sm text-white">{label}</p>
+                  <p className="text-xs text-slate-400 mt-0.5">{description}</p>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={enabled}
+                  aria-label={`${label} sound`}
+                  onClick={() => setTradeSoundEnabled(key, !enabled)}
+                  className={`relative inline-flex h-6 w-11 flex-shrink-0 items-center rounded-full transition-colors ${
+                    enabled ? 'bg-cyan-600' : 'bg-slate-600'
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-5 w-5 transform rounded-full bg-white transition-transform ${
+                      enabled ? 'translate-x-5' : 'translate-x-0.5'
+                    }`}
+                  />
+                </button>
+              </div>
+            )
+          })}
         </div>
       </div>
 

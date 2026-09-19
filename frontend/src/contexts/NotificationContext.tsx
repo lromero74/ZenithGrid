@@ -7,12 +7,21 @@
 import { createContext, useContext } from 'react'
 import { ToastData } from '../components/shared/Toast'
 
+// Per-order-type trade sound toggles, settable independently in Settings.
+export interface TradeSoundSettings {
+  base_order: boolean
+  dca_order: boolean
+  sell_order: boolean
+}
+
 export interface NotificationContextType {
   addToast: (toast: Omit<ToastData, 'id' | 'timestamp'>) => void
   dismissToast: (id: string) => void
   isConnected: boolean
   audioEnabled: boolean
   setAudioEnabled: (enabled: boolean) => void
+  tradeSoundSettings: TradeSoundSettings
+  setTradeSoundEnabled: (orderType: keyof TradeSoundSettings, enabled: boolean) => void
   // When true, paper-trading order notifications are hidden while the active
   // account is a real (non-paper) account. See setActiveAccountIsPaper.
   suppressPaperWhenReal: boolean
