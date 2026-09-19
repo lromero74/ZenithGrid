@@ -7,7 +7,7 @@ import { useState, useEffect, useCallback, useMemo, useRef, ReactNode } from 're
 import { ToastContainer, ToastData, ToastType } from '../components/shared/Toast'
 import { useAudio, OrderFillType } from '../hooks/useAudio'
 import { tryRefreshToken } from '../services/api'
-import { NotificationContext, NotificationContextType } from './NotificationContext'
+import { NotificationContext, NotificationContextType, TradeSoundSettings } from './NotificationContext'
 import { devLog } from '../utils/devLog'
 
 interface OrderFillEvent {
@@ -42,6 +42,22 @@ interface NotificationProviderProps {
 
 const VERSION_CHECK_INTERVAL = 5 * 60 * 1000 // 5 minutes
 
+// Per-order-type sound toggle localStorage keys (independent of the master
+// audio-notifications-enabled switch, which gates all sounds at once).
+const TRADE_SOUND_STORAGE_KEYS: Record<keyof TradeSoundSettings, string> = {
+  base_order: 'sound-notifications-base-order-enabled',
+  dca_order: 'sound-notifications-dca-order-enabled',
+  sell_order: 'sound-notifications-take-profit-enabled',
+}
+
+function loadTradeSoundSettings(): TradeSoundSettings {
+  const entries = Object.entries(TRADE_SOUND_STORAGE_KEYS) as [keyof TradeSoundSettings, string][]
+  return entries.reduce((acc, [orderType, key]) => {
+    acc[orderType] = localStorage.getItem(key) !== 'false' // Default to true
+    return acc
+  }, {} as TradeSoundSettings)
+}
+
 export function NotificationProvider({ children }: NotificationProviderProps) {
   const [toasts, setToasts] = useState<ToastData[]>([])
   const [isConnected, setIsConnected] = useState(false)
@@ -49,6 +65,7 @@ export function NotificationProvider({ children }: NotificationProviderProps) {
     const saved = localStorage.getItem('audio-notifications-enabled')
     return saved !== 'false' // Default to true
   })
+  const [tradeSoundSettings, setTradeSoundSettingsState] = useState<TradeSoundSettings>(loadTradeSoundSettings)
   const [suppressPaperWhenReal, setSuppressPaperWhenRealState] = useState(() => {
     // Default OFF — paper notifications show unless the user opts to mute them.
     return localStorage.getItem('suppress-paper-notifications-when-real') === 'true'
@@ -56,6 +73,7 @@ export function NotificationProvider({ children }: NotificationProviderProps) {
   // Read inside handleOrderFill (which the socket captures once), so use refs to
   // dodge stale closures rather than relying on callback identity.
   const audioEnabledRef = useRef(audioEnabled)
+  const tradeSoundSettingsRef = useRef(tradeSoundSettings)
   const suppressPaperWhenRealRef = useRef(suppressPaperWhenReal)
   const activeAccountIsPaperRef = useRef<boolean | null>(null)
   const wsRef = useRef<WebSocket | null>(null)
@@ -96,6 +114,17 @@ export function NotificationProvider({ children }: NotificationProviderProps) {
     setAudioHookEnabled(enabled)
     localStorage.setItem('audio-notifications-enabled', enabled ? 'true' : 'false')
   }, [setAudioHookEnabled])
+
+  // Toggle sound for a single order type (base/DCA/take-profit), independent
+  // of the master audio switch above.
+  const setTradeSoundEnabled = useCallback((orderType: keyof TradeSoundSettings, enabled: boolean) => {
+    setTradeSoundSettingsState((prev) => {
+      const next = { ...prev, [orderType]: enabled }
+      tradeSoundSettingsRef.current = next
+      return next
+    })
+    localStorage.setItem(TRADE_SOUND_STORAGE_KEYS[orderType], enabled ? 'true' : 'false')
+  }, [])
 
   // Toggle "hide paper notifications while on a real account"
   const setSuppressPaperWhenReal = useCallback((enabled: boolean) => {
@@ -248,8 +277,11 @@ export function NotificationProvider({ children }: NotificationProviderProps) {
       })
     }
 
-    // Play audio if enabled
-    if (audioEnabledRef.current) {
+    // Play audio if enabled — gated by both the master switch and, for
+    // base/DCA/take-profit fills, the per-order-type toggle in Settings.
+    const perTypeSetting = tradeSoundSettingsRef.current[event.fill_type as keyof TradeSoundSettings]
+    const perTypeAllowed = perTypeSetting === undefined || perTypeSetting
+    if (audioEnabledRef.current && perTypeAllowed) {
       playOrderSound(event.fill_type as OrderFillType)
     }
 
@@ -440,10 +472,13 @@ export function NotificationProvider({ children }: NotificationProviderProps) {
     isConnected,
     audioEnabled,
     setAudioEnabled,
+    tradeSoundSettings,
+    setTradeSoundEnabled,
     suppressPaperWhenReal,
     setSuppressPaperWhenReal,
     setActiveAccountIsPaper,
   }), [addToast, dismissToast, isConnected, audioEnabled, setAudioEnabled,
+       tradeSoundSettings, setTradeSoundEnabled,
        suppressPaperWhenReal, setSuppressPaperWhenReal, setActiveAccountIsPaper])
 
   return (

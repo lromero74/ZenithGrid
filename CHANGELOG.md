@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## [v3.44.0] - 2026-09-19
+
+### Added
+
+- Settings → Notifications now has independent switches for base order, DCA
+  order, and take-profit trade sounds, so any of the three can be silenced
+  without turning off trade sound notifications entirely.
+
 ## [v3.43.42] - 2026-09-19
 
 ### Added

@@ -38,7 +38,7 @@
     {
       "file": "pages/Settings.tsx",
       "route": "/settings",
-      "purpose": "User settings, password, accounts, AI credentials, blacklist config. v2.165.0 renders SpeculativeAllocationSection for the per-account speculative bucket cap (0-50%) and adds a mount-time effect that detects ?dismiss_token=&account_id= on the URL (deep link from the calibration alert email) and POSTs to speculativeBucketApi.dismissCalibrationAlert to stamp the 30-day cooldown. v2.166.0 extends the same mount-time effect to also recognize ?apply_token=&account_id=&proposal_id= URLs (the one-click apply link from the calibration alert email) and POSTs to speculativeBucketApi.applyWeightsProposal, and renders <SpeculativeWeightsHistory accountId={a.id}/> inside the Speculative Bucket card below each account's allocation section. v3.17.0 renders <RiskAlertsManager/> for user-configured risk-alert rules. v3.39.25 PortfolioManagement loads its configuration independently from expensive full bot portfolio statistics. v3.40.6 Appearance section uses ThemeToggle, which stacks on phones and shortens Neon/Classic labels below sm."
+      "purpose": "User settings, password, accounts, AI credentials, blacklist config. v2.165.0 renders SpeculativeAllocationSection for the per-account speculative bucket cap (0-50%) and adds a mount-time effect that detects ?dismiss_token=&account_id= on the URL (deep link from the calibration alert email) and POSTs to speculativeBucketApi.dismissCalibrationAlert to stamp the 30-day cooldown. v2.166.0 extends the same mount-time effect to also recognize ?apply_token=&account_id=&proposal_id= URLs (the one-click apply link from the calibration alert email) and POSTs to speculativeBucketApi.applyWeightsProposal, and renders <SpeculativeWeightsHistory accountId={a.id}/> inside the Speculative Bucket card below each account's allocation section. v3.17.0 renders <RiskAlertsManager/> for user-configured risk-alert rules. v3.39.25 PortfolioManagement loads its configuration independently from expensive full bot portfolio statistics. v3.40.6 Appearance section uses ThemeToggle, which stacks on phones and shortens Neon/Classic labels below sm. Notifications card has a 'Trade order sounds' subsection with three switches (Base order, DCA order, Take profit), reading/writing tradeSoundSettings/setTradeSoundEnabled from useNotifications(), alongside the existing master audio-notifications-enabled switch and the 'hide paper notifications on real accounts' toggle."
     },
     {
       "file": "pages/Login.tsx",
@@ -833,14 +833,14 @@
         "useNotifications",
         "useNotificationsOptional"
       ],
-      "purpose": "WebSocket order fill notifications, toast alerts, and audio — hooks + createContext only. Before connecting it refreshes expired auth tokens and skips the socket if no valid session remains. Handles speculative calibration alerts and surfaces a persistent warning when an automatic exit is reported from an unexpected process or host. v3.14.10: Provider moved to NotificationProvider.tsx."
+      "purpose": "WebSocket order fill notifications, toast alerts, and audio — hooks + createContext only. Before connecting it refreshes expired auth tokens and skips the socket if no valid session remains. Handles speculative calibration alerts and surfaces a persistent warning when an automatic exit is reported from an unexpected process or host. v3.14.10: Provider moved to NotificationProvider.tsx. Adds a TradeSoundSettings type ({ base_order, dca_order, sell_order }: boolean) and tradeSoundSettings/setTradeSoundEnabled(orderType, enabled) on NotificationContextType, for per-order-type trade sound toggles shown on the Settings page."
     },
     {
       "file": "contexts/NotificationProvider.tsx",
       "exports": [
         "NotificationProvider"
       ],
-      "purpose": "Provider component for NotificationContext; extracted from NotificationContext.tsx in v3.14.10 lint-debt refactor. v3.17.0 adds a WS message handler for type 'risk_alert' which surfaces an info toast to the user."
+      "purpose": "Provider component for NotificationContext; extracted from NotificationContext.tsx in v3.14.10 lint-debt refactor. v3.17.0 adds a WS message handler for type 'risk_alert' which surfaces an info toast to the user. Adds per-order-type trade sound toggle state (tradeSoundSettings, persisted to localStorage keys sound-notifications-base-order-enabled / sound-notifications-dca-order-enabled / sound-notifications-take-profit-enabled, default true each); handleOrderFill gates playOrderSound for base_order/dca_order/sell_order fill types on both the master audioEnabled switch and the matching per-type setting (partial_fill fills only follow the master switch)."
     },
     {
       "file": "contexts/VideoPlayerContext.tsx",
