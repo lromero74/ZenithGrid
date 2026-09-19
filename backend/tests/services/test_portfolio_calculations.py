@@ -3,7 +3,11 @@
 import pytest
 from types import SimpleNamespace
 
-from app.services.portfolio_calculations import compute_untracked_usd, _compute_position_pnl
+from app.services.portfolio_calculations import (
+    apply_holding_percentages,
+    compute_untracked_usd,
+    _compute_position_pnl,
+)
 
 
 def _pos(product_id, direction="long", **kw):
@@ -24,24 +28,27 @@ class TestComputePositionPnl:
     """_compute_position_pnl must handle shorts (own cost basis) and USDC pairs."""
 
     def test_usdc_pair_included(self):
-        # USDC-quoted long: bought 1 SOL for $100, now worth $150 → +$50 USD.
+        # USDC-quoted long: bought 1 SOL for $100, now worth $150.
+        # Net of the 0.6% fallback exit fee: 150 - 0.9 - 100 = 49.1.
         pos = _pos("SOL-USDC", total_base_acquired=1.0, total_quote_spent=100.0)
         result = _compute_position_pnl([pos], {"SOL": 150.0}, btc_usd_price=60000.0)
-        assert result["SOL"]["pnl_usd"] == pytest.approx(50.0)
+        assert result["SOL"]["pnl_usd"] == pytest.approx(49.1)
         assert result["SOL"]["cost_usd"] == pytest.approx(100.0)
 
     def test_short_uses_short_cost_basis(self):
-        # Short: sold 1 ETH for $2000; price fell to $1800 → +$200 profit.
+        # Short: sold 1 ETH for $2000; price fell to $1800.
+        # Net of the 0.6% fallback exit fee: 2000 - 1800 - 10.8 = 189.2.
         pos = _pos("ETH-USD", direction="short",
                    short_total_sold_base=1.0, short_total_sold_quote=2000.0)
         result = _compute_position_pnl([pos], {"ETH": 1800.0}, btc_usd_price=60000.0)
-        assert result["ETH"]["pnl_usd"] == pytest.approx(200.0)
+        assert result["ETH"]["pnl_usd"] == pytest.approx(189.2)
         assert result["ETH"]["cost_usd"] == pytest.approx(2000.0)
 
     def test_long_usd_unchanged(self):
+        # Net of the 0.6% fallback exit fee: 650 - 3.9 - 600 = 46.1.
         pos = _pos("BTC-USD", total_base_acquired=0.01, total_quote_spent=600.0)
         result = _compute_position_pnl([pos], {"BTC": 65000.0}, btc_usd_price=65000.0)
-        assert result["BTC"]["pnl_usd"] == pytest.approx(0.01 * 65000.0 - 600.0)
+        assert result["BTC"]["pnl_usd"] == pytest.approx(0.01 * 65000.0 - 650 * 0.006 - 600.0)
 
 
 class TestComputeUntrackedUsd:
@@ -95,3 +102,36 @@ class TestComputeUntrackedUsd:
         """Missing in_positions/usd_value default to 0 without raising."""
         holdings = [{"asset": "BAR", "total_balance": 10.0}]
         assert compute_untracked_usd(holdings) == 0.0
+
+
+class TestApplyHoldingPercentages:
+    """Tests for the shared percentage helper (build + merge paths)."""
+
+    def test_sets_percentage_and_pnl_percentage(self):
+        """Happy path: pro-rata share plus cost-basis pnl percent."""
+        holdings = [{"asset": "ETH", "usd_value": 3000.0, "unrealized_pnl_usd": 18.0}]
+        apply_holding_percentages(holdings, 6000.0)
+        assert holdings[0]["percentage"] == 50.0
+        assert holdings[0]["unrealized_pnl_percentage"] == (
+            18.0 / (3000.0 - 18.0) * 100.0
+        )
+
+    def test_zero_total_and_zero_cost_guard_divide_by_zero(self):
+        """Edge case: empty portfolio never raises."""
+        holdings = [{"asset": "ETH", "usd_value": 0.0, "unrealized_pnl_usd": 0.0}]
+        apply_holding_percentages(holdings, 0.0)
+        assert holdings[0]["percentage"] == 0.0
+        assert holdings[0]["unrealized_pnl_percentage"] == 0.0
+
+    def test_zero_pnl_writes_zero_not_stale(self):
+        """Edge case: no pnl yields 0.0 even with positive cost."""
+        holdings = [{"asset": "BTC", "usd_value": 1000.0, "unrealized_pnl_usd": 0.0}]
+        apply_holding_percentages(holdings, 1000.0)
+        assert holdings[0]["percentage"] == 100.0
+        assert holdings[0]["unrealized_pnl_percentage"] == 0.0
+
+    def test_loss_pnl_goes_negative(self):
+        """Edge case: underwater holdings show negative pnl percent."""
+        holdings = [{"asset": "SOL", "usd_value": 900.0, "unrealized_pnl_usd": -100.0}]
+        apply_holding_percentages(holdings, 900.0)
+        assert holdings[0]["unrealized_pnl_percentage"] == (-100.0 / 1000.0 * 100.0)

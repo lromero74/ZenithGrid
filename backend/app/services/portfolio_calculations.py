@@ -106,16 +106,35 @@ def _build_portfolio_holdings(
             "unrealized_pnl_percentage": 0.0,
         })
 
-    # Calculate percentages
-    for holding in portfolio_holdings:
-        if total_usd_value > 0:
-            holding["percentage"] = (holding["usd_value"] / total_usd_value) * 100
+    # Pro-rata shares (pnl stays at the 0.0 preset: no positions yet).
+    apply_holding_percentages(portfolio_holdings, total_usd_value)
 
     return (
         portfolio_holdings, total_usd_value, total_btc_value,
         actual_usd_balance, actual_usdc_balance, actual_btc_balance,
         breakdown_prices,
     )
+
+
+def apply_holding_percentages(holdings: list, total_usd_value: float) -> None:
+    """Set percentage + unrealized_pnl_percentage on each holding, in place.
+
+    Single home for the guarded divisions previously inlined in both the
+    per-account build below and the multi-account merge in
+    portfolio_aggregate_service (equivalent to the pnl half of
+    _apply_asset_pnl_to_holdings): zero totals and zero/negative costs
+    yield 0.0, never a divide-by-zero, and zero pnl writes 0.0.
+    """
+    for holding in holdings:
+        usd_value = float(holding.get("usd_value") or 0.0)
+        pnl_usd = float(holding.get("unrealized_pnl_usd") or 0.0)
+        holding["percentage"] = (
+            (usd_value / total_usd_value * 100.0) if total_usd_value > 0 else 0.0
+        )
+        cost = usd_value - pnl_usd
+        holding["unrealized_pnl_percentage"] = (
+            (pnl_usd / cost * 100.0) if cost > 0 else 0.0
+        )
 
 
 def _compute_position_pnl(
