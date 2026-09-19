@@ -114,6 +114,7 @@ export default function Positions() {
     sortBy, setSortBy,
     sortOrder, setSortOrder,
     viewMode, setViewMode,
+    soDisplayLimit, setSoDisplayLimit,
     pageSize, setPageSize,
     currentPage, setCurrentPage,
     totalCount, totalPages,
@@ -426,8 +427,9 @@ export default function Positions() {
         ) : (
           <div className="space-y-2">
             {/* Sort Controls — shown on mobile in table mode (no column headers
-                there), and at all widths in card/grid modes (no headers at all). */}
-            <div className={`${viewMode === 'table' ? 'sm:hidden ' : ''}flex items-center gap-2 px-3 py-2 bg-slate-800/50 rounded-lg border border-slate-700/50`}>
+                there), and at all widths in card/grid modes (no headers at all).
+                Also hosts the page-wide SO marker cap for the card price bars. */}
+            <div className={`${viewMode === 'table' ? 'sm:hidden ' : ''}flex flex-wrap items-center gap-2 px-3 py-2 bg-slate-800/50 rounded-lg border border-slate-700/50`}>
               <span className="text-xs text-slate-400 whitespace-nowrap">Sort:</span>
               <select
                 value={sortBy}
@@ -446,6 +448,29 @@ export default function Positions() {
               >
                 {sortOrder === 'asc' ? '↑ Asc' : '↓ Desc'}
               </button>
+              {/* SO marker cap: how many upcoming safety/grace pips each card's
+                  price bar draws. Breached levels always stay visible; the cap
+                  covers the next N below them. Far-off grace orders otherwise
+                  compress the bar into a flat line. */}
+              <div
+                className="flex items-center gap-1 ml-1 pl-2 border-l border-slate-700/60"
+                title="How many upcoming safety/grace orders each card's price bar shows. Levels the price already reached always stay visible."
+              >
+                <span className="text-xs text-slate-400 whitespace-nowrap hidden sm:inline">SO:</span>
+                {(['all', 1, 2, 3] as const).map((opt) => (
+                  <button
+                    key={String(opt)}
+                    onClick={() => setSoDisplayLimit(opt)}
+                    aria-pressed={soDisplayLimit === opt}
+                    title={opt === 'all'
+                      ? 'Show every remaining safety/grace order'
+                      : `Show breached levels plus the next ${opt} per deal`}
+                    className={`px-1.5 py-1 rounded text-xs font-medium transition-colors ${soDisplayLimit === opt ? 'bg-blue-600 text-white' : 'text-slate-400 hover:text-white hover:bg-slate-700'}`}
+                  >
+                    {opt === 'all' ? 'All' : opt}
+                  </button>
+                ))}
+              </div>
             </div>
 
             {/* Column Headers — table mode only (hidden on mobile) */}
@@ -578,6 +603,7 @@ export default function Positions() {
                         aiOpinion={aiOpinionsByPosition?.[position.id] ?? null}
                         aiOpinionFetched={aiOpinionsFetched}
                         forceCardLayout={viewMode !== 'table'}
+                        soDisplayLimit={soDisplayLimit}
                       />
                     ))}
                   </div>
