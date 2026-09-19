@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+## [v3.43.30] - 2026-09-19
+
+### Fixed
+
+- Dropped the dead `auth.chat_message_reactions` table. The Phase 2.1 schema move left the
+  pre-move copy behind, so the table existed in both `auth` and `social` — and with `auth`
+  first in `search_path`, unqualified SQL would resolve to the dead copy. The leftover was
+  empty and unreferenced; the live `social` copy is untouched.
+
 ## [v3.43.29] - 2026-09-19
 
 ### Fixed
