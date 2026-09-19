@@ -1,4 +1,5 @@
 import { Bot } from '../../types'
+import type { BotFormData } from '../../components/bots'
 
 // A single entry/DCA/exit condition. The backend stores these as open dicts;
 // only the indicator identity is needed here.
@@ -118,10 +119,63 @@ function buildRebalancerBotsRevision(bots: Bot[]): string {
   )).sort().join('|')
 }
 
+// Maps a live bot to the BotFormData shape the create/edit form expects.
+// Single source of truth for "open this bot in the form" — used by the Edit
+// action, the Dashboard-navigation deep link, Clone, and the Quick-Start
+// repo's "Use this config" action, so all four stay in sync.
+function botToFormData(bot: Bot): BotFormData {
+  const productIds = bot.product_ids || (bot.product_id ? [bot.product_id] : [])
+  return {
+    name: bot.name,
+    description: bot.description || '',
+    market_type: bot.market_type || 'spot',
+    reserved_btc_balance: bot.reserved_btc_balance || 0,
+    reserved_usd_balance: bot.reserved_usd_balance || 0,
+    budget_percentage: bot.budget_percentage || 0,
+    check_interval_seconds: bot.check_interval_seconds || 300,
+    strategy_type: bot.strategy_type,
+    product_id: bot.product_id,
+    product_ids: productIds,
+    split_budget_across_pairs: bot.split_budget_across_pairs || false,
+    strategy_config: bot.strategy_config,
+    exchange_type: bot.exchange_type || 'cex',
+  }
+}
+
+// Maps a live bot to the payload shape the backend's POST /templates
+// endpoint expects (TemplateCreate), for the Quick-Start repo's
+// "Save as template" action.
+function botToTemplatePayload(bot: Bot) {
+  const productIds = bot.product_ids || (bot.product_id ? [bot.product_id] : [])
+  return {
+    name: bot.name,
+    description: bot.description || undefined,
+    strategy_type: bot.strategy_type,
+    strategy_config: bot.strategy_config,
+    product_ids: productIds,
+    split_budget_across_pairs: bot.split_budget_across_pairs || false,
+  }
+}
+
+// Counts entry/DCA/exit conditions in either the flat-array or grouped
+// ({ groups: [{ conditions: [...] }] }) shape the backend accepts.
+function countConditions(conditions: unknown): number {
+  if (Array.isArray(conditions)) return conditions.length
+  if (conditions && typeof conditions === 'object' && 'groups' in conditions) {
+    return (conditions as ConditionGroups).groups?.reduce(
+      (sum, group) => sum + (group.conditions?.length ?? 0), 0
+    ) ?? 0
+  }
+  return 0
+}
+
 export {
   conditionUsesAI,
   botUsesAIIndicators,
   botUsesBullFlagIndicator,
   botUsesNonAIIndicators,
   buildRebalancerBotsRevision,
+  botToFormData,
+  botToTemplatePayload,
+  countConditions,
 }
