@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+## [v3.45.1] - 2026-09-19
+
+### Fixed
+
+- Deal price bars: the Buy/Current/Target price labels could still overlap
+  each other even when their marker positions looked far enough apart,
+  because the old spacing check only compared positions as a % of the bar
+  width and had no idea how wide the actual price text was (precision varies
+  a lot by pair). Labels now measure their real rendered width and shift up
+  or down to avoid colliding, settling automatically as prices move.
+
 ## [v3.45.0] - 2026-09-19
 
 ### Added
