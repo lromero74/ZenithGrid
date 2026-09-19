@@ -5,7 +5,7 @@
  * Memoized to avoid recalculating complex price positions on every render.
  */
 
-import { memo, useMemo } from 'react'
+import { memo, useMemo, useRef, useState, useLayoutEffect } from 'react'
 import { formatPrice, calculateDCAPrices } from './index'
 import type { Position, StrategyConfig } from '../../types'
 import type { CachedPnL } from '../../pages/positions/helpers'
@@ -127,8 +127,8 @@ export const PriceBar = memo(({ position, currentPrice: _currentPrice, pnl, stra
 
     // Determine positioning: top or bottom
     const buyPos: 'top' | 'bottom' = 'top'
-    let currentPos = 'top'
-    let targetPos = 'top'
+    let currentPos: 'top' | 'bottom' = 'top'
+    let targetPos: 'top' | 'bottom' = 'top'
 
     // If buy and current are close, put current below
     if (buyCurrentGap < 15) {
@@ -170,9 +170,78 @@ export const PriceBar = memo(({ position, currentPrice: _currentPrice, pnl, stra
     }
   }, [position, pnl, strategyConfig, soDisplayLimit])
 
+  // The buyPos/currentPos/targetPos above are only a starting guess based on
+  // how far apart the levels are as a % of the bar — it has no idea how WIDE
+  // the actual rendered label text is (which varies a lot: different pairs
+  // format prices with different precision). So two labels placed on the
+  // same side can still visually overlap even though their % gap looked
+  // "safe". Refine the guess after layout by measuring the real label
+  // rects and flipping one to the other side of the bar when they actually
+  // collide.
+  const buyLabelRef = useRef<HTMLDivElement>(null)
+  const currentLabelRef = useRef<HTMLDivElement>(null)
+  const targetLabelRef = useRef<HTMLDivElement>(null)
+  const [overrides, setOverrides] = useState<{ current: 'top' | 'bottom' | null; target: 'top' | 'bottom' | null }>(
+    { current: null, target: null }
+  )
+  // Identifies "this layout" so a flip from a past price snapshot never
+  // stays stuck once the levels move somewhere that no longer collides.
+  const revision = priceData
+    ? `${priceData.buyPos}:${priceData.currentPos}:${priceData.targetPos}:`
+      + `${priceData.entryPosition.toFixed(2)}:${priceData.currentPosition.toFixed(2)}:${priceData.targetPosition.toFixed(2)}`
+    : null
+  const lastRevisionRef = useRef<string | null>(null)
+
+  useLayoutEffect(() => {
+    if (!priceData || revision === null) return
+
+    // Layout changed since the last measurement — drop any stale flip and
+    // re-render with the plain heuristic guess before measuring again.
+    if (lastRevisionRef.current !== revision) {
+      lastRevisionRef.current = revision
+      if (overrides.current !== null || overrides.target !== null) {
+        setOverrides({ current: null, target: null })
+        return
+      }
+    }
+
+    const overlapsHorizontally = (a: DOMRect | null, b: DOMRect | null) =>
+      !!a && !!b && a.left < b.right && a.right > b.left
+
+    const buyRect = buyLabelRef.current?.getBoundingClientRect() ?? null
+    const currentRect = currentLabelRef.current?.getBoundingClientRect() ?? null
+    const targetRect = targetLabelRef.current?.getBoundingClientRect() ?? null
+
+    const currentPos = overrides.current ?? priceData.currentPos
+    const targetPos = overrides.target ?? priceData.targetPos
+
+    // Buy is the fixed anchor (always 'top'). Flip Current away from it
+    // first if their real label widths collide.
+    const nextCurrent = currentPos === 'top' && overlapsHorizontally(currentRect, buyRect)
+      ? 'bottom'
+      : currentPos
+
+    // Target: avoid Buy, then avoid Current — but only check against
+    // Current's rect when Current isn't also flipping this same pass (its
+    // rect is stale relative to a same-pass flip; that case resolves itself
+    // next pass once Current's new position has actually painted).
+    let nextTarget = targetPos === 'top' && overlapsHorizontally(targetRect, buyRect) ? 'bottom' : targetPos
+    if (nextTarget === currentPos && nextCurrent === currentPos && overlapsHorizontally(targetRect, currentRect)) {
+      nextTarget = nextTarget === 'top' ? 'bottom' : 'top'
+    }
+
+    if (nextCurrent !== currentPos || nextTarget !== targetPos) {
+      setOverrides({ current: nextCurrent, target: nextTarget })
+    }
+  }, [priceData, revision, overrides])
+
   if (!pnl || !priceData) {
     return null
   }
+
+  const buyPos = priceData.buyPos
+  const currentPos = overrides.current ?? priceData.currentPos
+  const targetPos = overrides.target ?? priceData.targetPos
 
   return (
     <div>
@@ -205,13 +274,13 @@ export const PriceBar = memo(({ position, currentPrice: _currentPrice, pnl, stra
             style={{
               left: `${Math.max(0, Math.min(100, priceData.entryPosition))}%`,
               transform: 'translateX(-50%)',
-              ...(priceData.buyPos === 'top' ? { bottom: '100%' } : { top: '100%' })
+              ...(buyPos === 'top' ? { bottom: '100%' } : { top: '100%' })
             }}
           >
-            <div className={`text-[9px] text-slate-400 whitespace-nowrap ${priceData.buyPos === 'top' ? 'mb-0.5' : 'mt-0.5'}`}>
+            <div ref={buyLabelRef} className={`text-[9px] text-slate-400 whitespace-nowrap ${buyPos === 'top' ? 'mb-0.5' : 'mt-0.5'}`}>
               Buy {formatPrice(priceData.entryPrice, position.product_id || 'ETH-BTC')}
             </div>
-            {priceData.buyPos === 'top' && <div className="w-px h-3 bg-slate-400" />}
+            {buyPos === 'top' && <div className="w-px h-3 bg-slate-400" />}
           </div>
 
           {/* Current Price */}
@@ -220,14 +289,14 @@ export const PriceBar = memo(({ position, currentPrice: _currentPrice, pnl, stra
             style={{
               left: `${Math.max(0, Math.min(100, priceData.currentPosition))}%`,
               transform: 'translateX(-50%)',
-              ...(priceData.currentPos === 'top' ? { bottom: '100%' } : { top: '100%' })
+              ...(currentPos === 'top' ? { bottom: '100%' } : { top: '100%' })
             }}
           >
-            {priceData.currentPos === 'bottom' && <div className={`w-px h-3 ${priceData.isProfit ? 'bg-green-400' : 'bg-red-400'}`} />}
-            <div className={`text-[9px] whitespace-nowrap font-semibold ${priceData.isProfit ? 'text-green-400' : 'text-red-400'} ${priceData.currentPos === 'top' ? 'mb-0.5' : 'mt-0.5'}`}>
+            {currentPos === 'bottom' && <div className={`w-px h-3 ${priceData.isProfit ? 'bg-green-400' : 'bg-red-400'}`} />}
+            <div ref={currentLabelRef} className={`text-[9px] whitespace-nowrap font-semibold ${priceData.isProfit ? 'text-green-400' : 'text-red-400'} ${currentPos === 'top' ? 'mb-0.5' : 'mt-0.5'}`}>
               {pnl.percent >= 0 ? '+' : ''}{pnl.percent.toFixed(2)}% {formatPrice(priceData.currentPriceValue, position.product_id || 'ETH-BTC')}
             </div>
-            {priceData.currentPos === 'top' && <div className={`w-px h-3 ${priceData.isProfit ? 'bg-green-400' : 'bg-red-400'}`} />}
+            {currentPos === 'top' && <div className={`w-px h-3 ${priceData.isProfit ? 'bg-green-400' : 'bg-red-400'}`} />}
           </div>
 
           {/* Target Price (MP) */}
@@ -236,14 +305,14 @@ export const PriceBar = memo(({ position, currentPrice: _currentPrice, pnl, stra
             style={{
               left: `${Math.max(0, Math.min(100, priceData.targetPosition))}%`,
               transform: 'translateX(-50%)',
-              ...(priceData.targetPos === 'top' ? { bottom: '100%' } : { top: '100%' })
+              ...(targetPos === 'top' ? { bottom: '100%' } : { top: '100%' })
             }}
           >
-            {priceData.targetPos === 'bottom' && <div className="w-px h-3 bg-emerald-400" />}
-            <div className={`text-[9px] text-emerald-400 whitespace-nowrap ${priceData.targetPos === 'top' ? 'mb-0.5' : 'mt-0.5'}`}>
+            {targetPos === 'bottom' && <div className="w-px h-3 bg-emerald-400" />}
+            <div ref={targetLabelRef} className={`text-[9px] text-emerald-400 whitespace-nowrap ${targetPos === 'top' ? 'mb-0.5' : 'mt-0.5'}`}>
               MP {formatPrice(priceData.targetPrice, position.product_id || 'ETH-BTC')}
             </div>
-            {priceData.targetPos === 'top' && <div className="w-px h-3 bg-emerald-400" />}
+            {targetPos === 'top' && <div className="w-px h-3 bg-emerald-400" />}
           </div>
 
           {/* DCA Level Tick Marks - show all remaining DCA targets */}

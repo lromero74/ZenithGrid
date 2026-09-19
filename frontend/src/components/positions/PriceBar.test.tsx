@@ -2,7 +2,7 @@
  * Tests for PriceBar — specifically the safety-order label regression where deals
  * with 4+ SOs hid every middle SO label (only first + last rendered).
  */
-import { describe, test, expect } from 'vitest'
+import { describe, test, expect, vi, afterEach } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import { PriceBar } from './PriceBar'
 
@@ -174,6 +174,85 @@ describe('PriceBar soDisplayLimit', () => {
     expect(screen.getByText('SO2')).toBeTruthy()
     for (const n of [3, 4, 5]) expect(screen.queryByText(`SO${n}`)).toBeNull()
     expect(screen.getByText('+3 more')).toBeTruthy()
+  })
+
+  describe('label overlap detection', () => {
+    // jsdom never lays anything out, so getBoundingClientRect defaults to an
+    // all-zero rect — the component's own overlap-detection logic must be
+    // exercised by mocking real rects for each label, keyed by its text so
+    // Buy/Current/Target can each get a distinct one.
+    function mockLabelRects(rectsByTextMatch: Record<string, { left: number; right: number }>) {
+      return vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+        this: HTMLElement
+      ) {
+        const text = this.textContent || ''
+        const match = Object.keys(rectsByTextMatch).find((key) => text.includes(key))
+        const rect = match ? rectsByTextMatch[match] : { left: 0, right: 0 }
+        return {
+          left: rect.left, right: rect.right, top: 0, bottom: 0,
+          width: rect.right - rect.left, height: 0, x: rect.left, y: 0,
+          toJSON() { return this },
+        } as DOMRect
+      })
+    }
+
+    afterEach(() => {
+      vi.restoreAllMocks()
+    })
+
+    // entry 100 -> +50% current (150) keeps Buy/Current far apart as a % of
+    // the bar (so the existing %-gap heuristic leaves both at 'top'), while
+    // target (102) lands close enough to Buy that the heuristic already
+    // pushes it to 'bottom' — isolating Buy vs. Current as the only pair
+    // that can still be 'top'/'top' for this test to exercise.
+    const wideMoveConfig = {
+      max_safety_orders: 3,
+      price_deviation: 2.5,
+      safety_order_step_scale: 1.0,
+      take_profit_percentage: 2,
+    }
+    const wideMovePosition = makePosition(0)
+    const wideMovePnl = { currentPrice: 150, percent: 50 } as never
+
+    test('flips Current below the bar when its real label width overlaps Buy', () => {
+      // Overlapping rects: Buy spans [100,220], Current spans [180,320].
+      mockLabelRects({ Buy: { left: 100, right: 220 }, '%': { left: 180, right: 320 } })
+
+      const { container } = render(
+        <PriceBar
+          position={wideMovePosition}
+          currentPrice={150}
+          pnl={wideMovePnl}
+          strategyConfig={wideMoveConfig}
+          fundsUsedPercent={0}
+        />
+      )
+
+      // The Current label is the only one styled font-semibold.
+      const currentLabel = container.querySelector('.font-semibold')
+      const currentWrapper = currentLabel?.parentElement as HTMLElement | null
+      expect(currentWrapper?.style.top).toBe('100%')
+      expect(currentWrapper?.style.bottom).toBe('')
+    })
+
+    test('leaves Current above the bar when the real label widths do not overlap', () => {
+      // Same gap-based heuristic as above, but non-overlapping rects this time.
+      mockLabelRects({ Buy: { left: 0, right: 50 }, '%': { left: 400, right: 500 } })
+
+      const { container } = render(
+        <PriceBar
+          position={wideMovePosition}
+          currentPrice={150}
+          pnl={wideMovePnl}
+          strategyConfig={wideMoveConfig}
+          fundsUsedPercent={0}
+        />
+      )
+
+      const currentLabel = container.querySelector('.font-semibold')
+      const currentWrapper = currentLabel?.parentElement as HTMLElement | null
+      expect(currentWrapper?.style.bottom).toBe('100%')
+    })
   })
 
   test('limit slices across the SO/grace boundary grace-first deals need', () => {
