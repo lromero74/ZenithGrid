@@ -2,6 +2,19 @@
 
 ## [Unreleased]
 
+## [v3.43.40] - 2026-09-19
+
+### Fixed
+
+- Bots page stays up when one exchange account's balance fetch fails: that
+  account reads unavailable (same as missing credentials) instead of failing
+  the whole list.
+
+### Changed
+
+- Per-account balance fetches on the bots list run concurrently (the slowest
+  account sets latency, not the sum); per-account scoping is unchanged.
+
 ## [v3.43.39] - 2026-09-19
 
 ### Changed
