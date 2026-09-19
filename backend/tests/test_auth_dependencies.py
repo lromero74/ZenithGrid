@@ -307,6 +307,157 @@ class TestGetCurrentUser:
 
 
 # ---------------------------------------------------------------------------
+# get_current_user_cached (read-only hot-path identity)
+# ---------------------------------------------------------------------------
+
+class TestGetCurrentUserCached:
+    """Read-only cached identity for hot GETs: the user+permissions load is
+    cached briefly; JTI revocation and session checks stay live every request.
+    Deactivation / password-change / role edits apply after the TTL — the
+    accepted short enforcing delay."""
+
+    @pytest.fixture(autouse=True)
+    def _clear_cache(self):
+        from app.auth import dependencies as depmod
+        depmod.clear_cached_users()
+        yield
+        depmod.clear_cached_users()
+
+    async def _real_user(self, db_session, email, is_active=True):
+        from app.models import User
+        user = User(
+            email=email, hashed_password="h", is_active=is_active,
+            created_at=utcnow(),
+        )
+        db_session.add(user)
+        await db_session.flush()
+        return user
+
+    def _creds(self, token):
+        creds = MagicMock()
+        creds.credentials = token
+        return creds
+
+    def _token_for(self, user, jti="cache-jti"):
+        return _make_token({
+            "sub": str(user.id), "type": "access", "jti": jti,
+            "iat": int(utcnow().replace(tzinfo=timezone.utc).timestamp()),
+            "exp": utcnow() + timedelta(hours=1),
+        })
+
+    @pytest.mark.asyncio
+    async def test_second_request_skips_user_load(self, mock_settings, db_session):
+        from unittest.mock import AsyncMock, patch
+        from sqlalchemy import inspect as sa_inspect
+        from app.auth import dependencies as depmod
+
+        user = await self._real_user(db_session, "cache1@example.com")
+        creds = self._creds(self._token_for(user))
+
+        real_loader = depmod.get_user_by_id
+        calls = 0
+
+        async def counting(db, uid):
+            nonlocal calls
+            calls += 1
+            return await real_loader(db, uid)
+
+        with patch.object(depmod, "get_user_by_id", new=AsyncMock(side_effect=counting)):
+            first = await depmod.get_current_user_cached(credentials=creds, db=db_session)
+            second = await depmod.get_current_user_cached(credentials=creds, db=db_session)
+
+        assert calls == 1
+        assert (first.id, second.id) == (user.id, user.id)
+        # Permission chain travels with the cached identity (no lazy IO later).
+        assert "groups" not in sa_inspect(second).unloaded
+        assert depmod._get_user_permissions(second) == depmod._get_user_permissions(first)
+
+    @pytest.mark.asyncio
+    async def test_revoked_token_rejected_despite_warm_cache(
+        self, mock_settings, db_session
+    ):
+        from datetime import timedelta as _td
+        from app.models import RevokedToken
+        from app.auth import dependencies as depmod
+
+        user = await self._real_user(db_session, "cache2@example.com")
+        creds = self._creds(self._token_for(user, jti="rev-jti"))
+
+        first = await depmod.get_current_user_cached(credentials=creds, db=db_session)
+        assert first.id == user.id
+
+        db_session.add(RevokedToken(
+            jti="rev-jti", user_id=user.id,
+            expires_at=utcnow() + _td(hours=1),
+        ))
+        await db_session.flush()
+
+        with pytest.raises(HTTPException) as exc_info:
+            await depmod.get_current_user_cached(credentials=creds, db=db_session)
+        assert exc_info.value.status_code == 401
+
+    @pytest.mark.asyncio
+    async def test_deactivation_applies_after_cache_expiry(
+        self, mock_settings, db_session, monkeypatch
+    ):
+        from sqlalchemy import select
+        from app.models import User
+        from app.auth import dependencies as depmod
+
+        user = await self._real_user(db_session, "cache3@example.com")
+        creds = self._creds(self._token_for(user))
+
+        first = await depmod.get_current_user_cached(credentials=creds, db=db_session)
+        assert first.is_active is True
+
+        fresh = (await db_session.execute(
+            select(User).where(User.id == user.id))).scalar_one()
+        fresh.is_active = False
+        await db_session.flush()
+
+        # Accepted delay: still served from cache within the TTL.
+        second = await depmod.get_current_user_cached(credentials=creds, db=db_session)
+        assert second.is_active is True
+
+        # Past the TTL the fresh (deactivated) row is enforced.
+        monkeypatch.setattr(depmod, "CACHED_USER_TTL_SECONDS", 0)
+        depmod.clear_cached_users()
+        with pytest.raises(HTTPException) as exc_info:
+            await depmod.get_current_user_cached(credentials=creds, db=db_session)
+        assert exc_info.value.status_code == 403
+
+    def test_cached_dep_never_guards_writes(self):
+        """Guardrail: the stale-tolerant dependency may only guard GET routes.
+        Writes must use the live get_current_user."""
+        import ast
+        import pathlib
+
+        app_root = pathlib.Path(__file__).resolve().parent.parent / "app"
+        offenders = []
+        for path in sorted(app_root.rglob("*.py")):
+            if "tests" in path.parts:
+                continue
+            tree = ast.parse(path.read_text())
+            for node in ast.walk(tree):
+                if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    continue
+                uses_cached = any(
+                    isinstance(n, ast.Name) and n.id == "get_current_user_cached"
+                    for n in ast.walk(node)
+                )
+                if not uses_cached:
+                    continue
+                methods = {
+                    d.func.attr.lower()
+                    for d in node.decorator_list
+                    if isinstance(d, ast.Call) and isinstance(d.func, ast.Attribute)
+                }
+                if methods - {"get"}:
+                    offenders.append(f"{path.relative_to(app_root)}:{node.name}{sorted(methods)}")
+        assert not offenders, f"cached auth dep guards writes: {offenders}"
+
+
+# ---------------------------------------------------------------------------
 # require_superuser
 # ---------------------------------------------------------------------------
 

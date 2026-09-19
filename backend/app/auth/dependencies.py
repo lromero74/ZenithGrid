@@ -8,8 +8,9 @@ creating circular dependencies.
 """
 
 import logging
+import time
 from enum import StrEnum
-from typing import Optional
+from typing import Dict, Optional, Tuple
 
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -150,6 +151,116 @@ async def get_current_user(
             )
 
     # Check active session if token has sid claim
+    sid = payload.get("sid")
+    if sid:
+        from app.services.session_service import check_session_valid
+        if not await check_session_valid(sid, db):
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Session expired — please log in again",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+
+    return user
+
+
+# ---------------------------------------------------------------------------
+# Cached read-only identity for hot GETs
+# ---------------------------------------------------------------------------
+
+#: Seconds a loaded identity may be reused. JTI revocation and sid session
+#: checks run live on every request regardless; only the user+permissions load
+#: is cached, so deactivation, password-change bulk revocation, and role edits
+#: apply after this delay (accepted short enforcing delay). TTL-only on
+#: purpose: uniform and predictable beats partial invalidation that fails open
+#: unevenly.
+CACHED_USER_TTL_SECONDS = 60.0
+
+# user_id -> (expires_monotonic, detached User with groups/roles/permissions
+# loaded). Detached on purpose: request code mutates current_user (password,
+# preferences, display name) and must never write through a shared instance —
+# the cached copy is reused read-only.
+_cached_users: Dict[int, Tuple[float, User]] = {}
+
+
+def clear_cached_users() -> None:
+    """Drop all cached identities (tests force a fresh load this way)."""
+    _cached_users.clear()
+
+
+async def get_current_user_cached(
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(security),
+    db: AsyncSession = Depends(get_db),
+) -> User:
+    """Read-only cached variant of get_current_user for hot GET endpoints.
+
+    Identical contract, except the user+permissions load is reused for
+    CACHED_USER_TTL_SECONDS. JTI revocation and sid session checks still run
+    live on every request, so logout and session kill take effect immediately.
+
+    READ-ONLY: the returned User is detached and shared — never mutate it
+    (mutations would leak across requests and never persist). Writes must use
+    get_current_user. Enforced by
+    TestGetCurrentUserCached::test_cached_dep_never_guards_writes.
+    """
+    if credentials is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Not authenticated",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    token = credentials.credentials
+    payload = decode_token(token)
+
+    if payload.get("type") != "access":
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid token type",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    # Live every request: logout must take effect immediately.
+    await check_token_revocation(payload, db)
+
+    user_id = int(payload.get("sub"))
+    now = time.monotonic()
+    cached = _cached_users.get(user_id)
+    if cached is not None and cached[0] > now and isinstance(cached[1], User):
+        user = cached[1]
+    else:
+        user = await get_user_by_id(db, user_id)
+        if user is None:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="User not found",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+
+        if not user.is_active:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="User account is disabled",
+            )
+
+        # Check bulk revocation (password change sets tokens_valid_after)
+        iat = payload.get("iat")
+        if user.tokens_valid_after and iat:
+            token_issued = utcfromtimestamp(iat)
+            if token_issued < user.tokens_valid_after:
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="Session expired — please log in again",
+                    headers={"WWW-Authenticate": "Bearer"},
+                )
+
+        # Cache only real ORM instances; detach so later session commits can't
+        # expire the shared copy. (Non-ORM doubles in unit tests skip caching.)
+        if isinstance(user, User):
+            db.expunge(user)
+            _cached_users[user_id] = (now + CACHED_USER_TTL_SECONDS, user)
+
+    # Live every request: killed sessions take effect immediately.
     sid = payload.get("sid")
     if sid:
         from app.services.session_service import check_session_valid

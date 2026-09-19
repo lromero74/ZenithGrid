@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+## [v3.43.39] - 2026-09-19
+
+### Changed
+
+- Hot read endpoints (positions and bots lists) reuse the loaded identity for
+  60 seconds instead of reloading user + permissions on every poll. Logout and
+  session kill still take effect immediately; deactivation, password-change
+  revocation, and role edits apply within 60 seconds. Writes always use the
+  live identity check.
+
 ## [v3.43.38] - 2026-09-19
 
 ### Fixed

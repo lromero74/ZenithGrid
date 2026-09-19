@@ -19,7 +19,7 @@ from app.bot_routers.schemas import BotCreate, BotResponse, BotStats, BotUpdate
 from app.database import get_db
 from app.exceptions import ExchangeUnavailableError
 from app.models import Account, Bot, BotProduct, Position, User
-from app.auth.dependencies import get_current_user, require_permission, Perm
+from app.auth.dependencies import get_current_user, get_current_user_cached, require_permission, Perm
 from app.services.rebalance.rebalancer_gates import (
     clear_gated,
     clear_overweight,
@@ -299,7 +299,8 @@ async def list_bots(
     projection_timeframe: Optional[str] = "all",
     account_id: Optional[int] = None,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    # Hot poll (30s): read-only cached identity; writes stay on the live dep.
+    current_user: User = Depends(get_current_user_cached)
 ):
     """Get list of all bots with projection stats based on selected timeframe"""
     from app.services.bot_stats_service import calculate_bot_pnl
