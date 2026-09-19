@@ -156,6 +156,44 @@ class TestGetPositions:
         assert result == []
 
     @pytest.mark.asyncio
+    async def test_open_position_without_buy_trades_does_not_fail_list(self, db_session):
+        """Regression: one open deal with no filled buys (entry pending) must not
+        fail the whole open-positions list (page showed 0).
+
+        Uses the REAL compute_resize_budget (no mock): a percentage-sized config
+        yields an expected budget of 0, which fell through to a lazy
+        `position.trades` load — sync IO that raises MissingGreenlet under
+        AsyncSession and turned the entire list into a 500.
+        """
+        from app.position_routers.position_query_router import get_positions
+
+        user, account = await _create_user_with_account(db_session)
+        pos = await _create_position(
+            db_session,
+            account,
+            status="open",
+            strategy_config_snapshot={
+                "base_order_type": "percentage",
+                "base_order_value": 1.0,
+                "max_safety_orders": 3,
+            },
+        )
+
+        response_mock = MagicMock()
+        response_mock.headers = {}
+
+        result = await get_positions(
+            response=response_mock,
+            status="open",
+            limit=50,
+            offset=0,
+            db=db_session,
+            account_id=None,
+            current_user=user,
+        )
+        assert [r.id for r in result] == [pos.id]
+
+    @pytest.mark.asyncio
     @patch("app.position_routers.helpers.compute_resize_budget", return_value=0.0)
     async def test_filters_by_status(self, mock_resize, db_session):
         """Happy path: filters positions by status parameter."""

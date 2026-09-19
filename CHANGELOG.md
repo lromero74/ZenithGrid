@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+## [v3.43.38] - 2026-09-19
+
+### Fixed
+
+- Positions page no longer shows 0 open deals when a single deal has no filled
+  buys yet (e.g. entry still pending). Estimating that deal's budget triggered a
+  lazy database load inside the async list endpoint, which failed the entire
+  request while the bots and portfolio pages (different code paths) kept working.
+  The estimate now only uses already-loaded data. Verified against production
+  logs showing the same failure on every page poll.
+
 ## [v3.43.37] - 2026-09-19
 
 ### Fixed
