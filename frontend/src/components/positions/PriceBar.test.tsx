@@ -214,7 +214,7 @@ describe('PriceBar soDisplayLimit', () => {
     const wideMovePosition = makePosition(0)
     const wideMovePnl = { currentPrice: 150, percent: 50 } as never
 
-    test('flips Current below the bar when its real label width overlaps Buy', () => {
+    test('pulls Current to the near tier (shorter tick, no margin) when its real label width overlaps Buy', () => {
       // Overlapping rects: Buy spans [100,220], Current spans [180,320].
       mockLabelRects({ Buy: { left: 100, right: 220 }, '%': { left: 180, right: 320 } })
 
@@ -229,13 +229,12 @@ describe('PriceBar soDisplayLimit', () => {
       )
 
       // The Current label is the only one styled font-semibold.
-      const currentLabel = container.querySelector('.font-semibold')
-      const currentWrapper = currentLabel?.parentElement as HTMLElement | null
-      expect(currentWrapper?.style.top).toBe('100%')
-      expect(currentWrapper?.style.bottom).toBe('')
+      const currentLabel = container.querySelector('.font-semibold') as HTMLElement | null
+      expect(currentLabel?.className).toContain('mb-0')
+      expect(currentLabel?.className).not.toContain('mb-0.5')
     })
 
-    test('leaves Current above the bar when the real label widths do not overlap', () => {
+    test('leaves Current at the far tier when the real label widths do not overlap', () => {
       // Same gap-based heuristic as above, but non-overlapping rects this time.
       mockLabelRects({ Buy: { left: 0, right: 50 }, '%': { left: 400, right: 500 } })
 
@@ -249,17 +248,16 @@ describe('PriceBar soDisplayLimit', () => {
         />
       )
 
-      const currentLabel = container.querySelector('.font-semibold')
-      const currentWrapper = currentLabel?.parentElement as HTMLElement | null
-      expect(currentWrapper?.style.bottom).toBe('100%')
+      const currentLabel = container.querySelector('.font-semibold') as HTMLElement | null
+      expect(currentLabel?.className).toContain('mb-0.5')
     })
 
-    test('flips Target below the bar when it overlaps Buy, even with Current already at the bottom (reported regression)', () => {
+    test('pulls Target to the near tier when it overlaps Buy, even with Current already below the bar (reported regression)', () => {
       // entry 100, current 101, target 102: Buy/Current and Current/Target
-      // are both close enough (%-gap heuristic) to push Current to 'bottom'
-      // and, because of that, Target back to 'top' alongside Buy — matching
-      // the exact case reported: Buy and MP (target) collide while Current
-      // sits fine on its own below the bar.
+      // are both close enough (%-gap heuristic) to push Current below the
+      // bar and, because of that, Target back to the top alongside Buy —
+      // matching the exact case reported: Buy and MP (target) collide while
+      // Current sits fine on its own below the bar.
       mockLabelRects({
         Buy: { left: 100, right: 220 },
         MP: { left: 180, right: 300 }, // overlaps Buy
@@ -283,13 +281,41 @@ describe('PriceBar soDisplayLimit', () => {
 
       const targetLabel = Array.from(container.querySelectorAll('.text-emerald-400')).find((el) =>
         el.textContent?.startsWith('MP')
+      ) as HTMLElement | undefined
+      // Must have actually moved to the near tier (shorter tick, no margin)
+      // — the earlier side-flip approach left it stuck overlapping Buy
+      // because a same-pass check compared Target's stale pre-flip rect to
+      // Current's.
+      expect(targetLabel?.className).toContain('mb-0')
+      expect(targetLabel?.className).not.toContain('mb-0.5')
+    })
+
+    test('Buy always stays at the far tier (fixed anchor)', () => {
+      mockLabelRects({
+        Buy: { left: 100, right: 220 },
+        MP: { left: 180, right: 300 },
+        '%': { left: 500, right: 600 },
+      })
+
+      const { container } = render(
+        <PriceBar
+          position={makePosition(0)}
+          currentPrice={101}
+          pnl={{ currentPrice: 101, percent: 1 } as never}
+          strategyConfig={{
+            max_safety_orders: 3,
+            price_deviation: 2.5,
+            safety_order_step_scale: 1.0,
+            take_profit_percentage: 2,
+          }}
+          fundsUsedPercent={0}
+        />
       )
-      const targetWrapper = targetLabel?.parentElement as HTMLElement | null
-      // Must have actually moved off the top (where it would still collide
-      // with Buy) — the regression left it stuck at 'top' because a
-      // same-pass check compared Target's stale pre-flip rect to Current's.
-      expect(targetWrapper?.style.top).toBe('100%')
-      expect(targetWrapper?.style.bottom).toBe('')
+
+      const buyLabel = Array.from(container.querySelectorAll('.text-slate-400')).find((el) =>
+        el.textContent?.startsWith('Buy')
+      ) as HTMLElement | undefined
+      expect(buyLabel?.className).toContain('mb-0.5')
     })
   })
 
