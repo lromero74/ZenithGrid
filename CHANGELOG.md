@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## [v3.43.28] - 2026-09-19
+
+### Fixed
+
+- Migration tests 078/085 force SQLite dialect like 077/082 already do. `db_utils` loads the
+  ambient `.env` at import, flipping `is_postgres()` so helper calls outside `run()`'s patch
+  blocks hit PostgreSQL-only queries that SQLite rejects. No production behavior changed.
+
 ## [v3.43.27] - 2026-09-19
 
 ### Fixed
