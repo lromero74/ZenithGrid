@@ -189,9 +189,11 @@
     "functions": [
       "_get_user_permissions",
       "check_token_revocation",
+      "clear_cached_users",
       "decode_token",
       "get_account_role",
       "get_current_user",
+      "get_current_user_cached",
       "get_user_by_id",
       "require_account_access",
       "require_permission",
