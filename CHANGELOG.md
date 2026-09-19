@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+## [v3.43.36] - 2026-09-19
+
+### Fixed
+
+- Rate-limit DB writes are isolated to per-test memory via a conftest fixture. Auth tests
+  were opening sessions on the app engine (ambient `.env` points at production), writing
+  real `rate_limit_attempts` rows and leaking un-awaited asyncpg coroutines
+  (`Connection._cancel` warnings). Counting semantics are preserved so limit-tripping
+  tests still exercise limits. Monitor tests route `bot_runner`'s own session maker to
+  the test DB for the same reason. No production behavior changed.
+
 ## [v3.43.35] - 2026-09-19
 
 ### Fixed
