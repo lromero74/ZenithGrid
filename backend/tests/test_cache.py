@@ -130,6 +130,16 @@ class TestSimpleCache:
         assert await cache.get("key1") == "value1"
 
     @pytest.mark.asyncio
+    async def test_delete_prefix_clears_negative_cache(self):
+        """Failure (pre-fix): invalidation left stale not-found verdicts."""
+        cache = SimpleCache()
+        await cache.mark_not_found("balance_USD", 60)
+        await cache.mark_not_found("other_USD", 60)
+        await cache.delete_prefix("balance_")
+        assert await cache.is_not_found("balance_USD") is False
+        assert await cache.is_not_found("other_USD") is True
+
+    @pytest.mark.asyncio
     async def test_cleanup_expired(self):
         """Happy path: cleanup_expired removes expired entries only."""
         cache = SimpleCache()
