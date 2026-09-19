@@ -61,7 +61,8 @@ class TestSingleUserMode:
 
 class TestStreamMarketDataSettings:
     def test_defaults_are_disabled_shadow_mode_with_no_canaries(self):
-        settings = Settings()
+        # Ignore any ambient .env (e.g. production checkout) so defaults are asserted.
+        settings = Settings(_env_file=None)
 
         assert settings.stream_market_data_enabled is False
         assert settings.stream_shadow_mode is True
@@ -76,6 +77,7 @@ class TestStreamMarketDataSettings:
 
     def test_acceptance_routes_parse_exact_account_bot_and_category_user_scope(self):
         settings = Settings(
+            _env_file=None,
             stream_market_data_enabled=True,
             stream_shadow_evaluation_enabled=True,
             stream_acceptance_routes="10:41:7, 11:42:8",
@@ -122,6 +124,7 @@ class TestStreamMarketDataSettings:
 
     def test_nonshadow_mode_without_explicit_execution_gate_remains_rest_owned(self):
         settings = Settings(
+            _env_file=None,
             stream_market_data_enabled=True,
             stream_shadow_mode=False,
             stream_canary_routes="10:41:7",
@@ -131,6 +134,7 @@ class TestStreamMarketDataSettings:
 
     def test_execution_gate_allows_explicit_bot_preferences_without_legacy_routes(self):
         settings = Settings(
+            _env_file=None,
             stream_market_data_enabled=True,
             stream_shadow_mode=False,
             stream_execution_enabled=True,

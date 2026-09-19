@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## [v3.43.27] - 2026-09-19
+
+### Fixed
+
+- Stream-settings tests ignore any ambient `.env`, so they assert true defaults even when run from
+  a checkout carrying production values (which enable streaming and set canary routes).
+  No production behavior changed.
+
 ## [v3.43.26] - 2026-09-19
 
 ### Fixed
