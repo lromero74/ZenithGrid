@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.services import order_validation
 from app.exchange_clients.base import ExchangeClient
 from app.models import PendingOrder, Position
+from app.trading_engine.order_submit import extract_order_id
 
 logger = logging.getLogger(__name__)
 
@@ -61,7 +62,7 @@ async def place_limit_close(
         end_time=end_time,
     )
 
-    order_id = order_result.get("order_id") or order_result.get("success_response", {}).get("order_id")
+    order_id = extract_order_id(order_result)
     if not order_id:
         err = order_result.get("error_response", {}) or {}
         raise ValueError(err.get("message") or err.get("error") or "Failed to create limit order")
