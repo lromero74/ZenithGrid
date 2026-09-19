@@ -38,6 +38,9 @@ class LimitOrderMonitor:
         # Bot display names looked up for fill notifications — cached for the
         # life of this monitor (one cycle) so repeated fills don't re-query.
         self._bot_name_cache: Dict[int, Optional[str]] = {}
+        # Full bot rows (strategy_config reads) — same one-cycle cache so
+        # every position of a bot doesn't re-query it (N+1).
+        self._bot_row_cache: Dict[int, Any] = {}
 
     async def _get_bot_name(self, bot_id: Optional[int]) -> Optional[str]:
         """Bot display name for notifications, cached per monitor instance."""
@@ -48,6 +51,21 @@ class LimitOrderMonitor:
             result = await self.db.execute(select(Bot.name).where(Bot.id == bot_id))
             self._bot_name_cache[bot_id] = result.scalars().first()
         return self._bot_name_cache[bot_id]
+
+    async def _get_cached_bot(self, bot_id: Optional[int]) -> Any:
+        """Full bot row, cached per monitor instance (one cycle).
+
+        Caches the row itself (including a missing-bot None) so callers
+        keep their exact missing-vs-empty-config semantics with one
+        query per bot per cycle instead of one per position.
+        """
+        if not bot_id:
+            return None
+        if bot_id not in self._bot_row_cache:
+            from app.models import Bot
+            bot = (await self.db.execute(select(Bot).where(Bot.id == bot_id))).scalars().first()
+            self._bot_row_cache[bot_id] = bot
+        return self._bot_row_cache[bot_id]
 
     async def check_single_position_limit_order(
         self, position: Position, pre_fetched_order_data: Any = _PREFETCH_NOT_PROVIDED,
@@ -241,10 +259,7 @@ class LimitOrderMonitor:
         profit floor (so we never chase profit away) or if partially filled.
         """
         try:
-            from app.models import Bot
-            from sqlalchemy import select
-
-            bot = (await self.db.execute(select(Bot).where(Bot.id == position.bot_id))).scalars().first()
+            bot = await self._get_cached_bot(position.bot_id)
             bot_config = (bot.strategy_config if bot else {}) or {}
             position_config = position.strategy_config_snapshot or {}
 
@@ -342,12 +357,7 @@ class LimitOrderMonitor:
                 await self._check_post_only_reprice(position, pending_order, order_data)
                 return
             # Get bot configuration for timeout and profit threshold
-            from app.models import Bot
-            from sqlalchemy import select
-
-            bot_query = select(Bot).where(Bot.id == position.bot_id)
-            bot_result = await self.db.execute(bot_query)
-            bot = bot_result.scalars().first()
+            bot = await self._get_cached_bot(position.bot_id)
 
             if not bot:
                 return

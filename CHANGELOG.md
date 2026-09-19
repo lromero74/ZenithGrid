@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [v3.43.19] - 2026-09-19
+
+### Fixed
+
+- Limit-order monitor caches the bot row per cycle instead of re-querying it for every position (N+1).
+  Missing-bot vs empty-config semantics preserved. Remaining perf notes need profiling before any change.
+
 ## [v3.43.18] - 2026-09-18
 
 ### Fixed

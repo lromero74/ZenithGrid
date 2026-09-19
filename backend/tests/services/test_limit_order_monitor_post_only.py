@@ -39,6 +39,17 @@ def _order(reprice_count=0, age_s=120, limit_price=100.0):
     )
 
 
+async def test_bot_config_loaded_once_per_monitor_cycle():
+    """Failure (pre-fix): every position re-queried the full Bot row (N+1)."""
+    bot = _bot({"limit_order_fallback_enabled": False})
+    db = _mock_db(bot)
+    exch = AsyncMock()
+    mon = LimitOrderMonitor(db, exch)
+    await mon._check_post_only_reprice(_position(), _order(), {"filled_size": "0"})
+    await mon._check_post_only_reprice(_position(), _order(), {"filled_size": "0"})
+    assert db.execute.await_count == 1
+
+
 @pytest.mark.asyncio
 async def test_reprices_to_the_ask_and_increments_chase():
     """Happy: stale post-only close repriced to the best ask; count bumped."""
