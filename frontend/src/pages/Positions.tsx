@@ -428,26 +428,32 @@ export default function Positions() {
           <div className="space-y-2">
             {/* Sort Controls — shown on mobile in table mode (no column headers
                 there), and at all widths in card/grid modes (no headers at all).
-                Also hosts the page-wide SO marker cap for the card price bars. */}
-            <div className={`${viewMode === 'table' ? 'sm:hidden ' : ''}flex flex-wrap items-center gap-2 px-3 py-2 bg-slate-800/50 rounded-lg border border-slate-700/50`}>
-              <span className="text-xs text-slate-400 whitespace-nowrap">Sort:</span>
-              <select
-                value={sortBy}
-                onChange={e => setSortBy(e.target.value as typeof sortBy)}
-                className="flex-1 bg-slate-700 text-white text-sm rounded px-2 py-1 border border-slate-600 focus:outline-none focus:border-blue-500"
-              >
-                <option value="created">Date</option>
-                <option value="pnl">PnL</option>
-                <option value="invested">Volume</option>
-                <option value="pair">Pair</option>
-                <option value="bot">Bot</option>
-              </select>
-              <button
-                onClick={() => setSortOrder(sortOrder === 'asc' ? 'desc' : 'asc')}
-                className="px-2 py-1 bg-slate-700 border border-slate-600 rounded text-sm text-slate-300 hover:text-white"
-              >
-                {sortOrder === 'asc' ? '↑ Asc' : '↓ Desc'}
-              </button>
+                Also hosts the page-wide SO marker cap for the card price bars.
+                The outer bar itself always stays visible (never sm:hidden) so
+                the SO cap remains reachable in desktop table mode too — the
+                price bar it controls renders in both card and table layouts,
+                only the redundant Sort dropdown/order button hide there. */}
+            <div className="flex flex-wrap items-center gap-2 px-3 py-2 bg-slate-800/50 rounded-lg border border-slate-700/50">
+              <div className={`${viewMode === 'table' ? 'sm:hidden ' : ''}flex flex-wrap items-center gap-2 flex-1 min-w-0`}>
+                <span className="text-xs text-slate-400 whitespace-nowrap">Sort:</span>
+                <select
+                  value={sortBy}
+                  onChange={e => setSortBy(e.target.value as typeof sortBy)}
+                  className="flex-1 bg-slate-700 text-white text-sm rounded px-2 py-1 border border-slate-600 focus:outline-none focus:border-blue-500"
+                >
+                  <option value="created">Date</option>
+                  <option value="pnl">PnL</option>
+                  <option value="invested">Volume</option>
+                  <option value="pair">Pair</option>
+                  <option value="bot">Bot</option>
+                </select>
+                <button
+                  onClick={() => setSortOrder(sortOrder === 'asc' ? 'desc' : 'asc')}
+                  className="px-2 py-1 bg-slate-700 border border-slate-600 rounded text-sm text-slate-300 hover:text-white"
+                >
+                  {sortOrder === 'asc' ? '↑ Asc' : '↓ Desc'}
+                </button>
+              </div>
               {/* SO marker cap: how many upcoming safety/grace pips each card's
                   price bar draws. Breached levels always stay visible; the cap
                   covers the next N below them. Far-off grace orders otherwise
