@@ -211,7 +211,15 @@ def test_api_install_homebrew_rejects_on_linux():
             f"http://127.0.0.1:{port}/api/install-homebrew?token={web_server.TOKEN}", timeout=5
         ) as r:
             assert r.status == 200
-            body = r.read().decode()
+            # SSE streams stay open by design (HTTP/1.1 keep-alive), so a
+            # read-to-EOF would block until timeout. Read incrementally until
+            # the terminal error event instead.
+            body = ""
+            while "macOS-only" not in body and "error" not in body:
+                chunk = r.readline().decode()
+                if not chunk:
+                    break
+                body += chunk
         assert "macOS-only" in body or "error" in body
 
 
