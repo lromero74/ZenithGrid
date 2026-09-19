@@ -11,6 +11,7 @@ import { useNavigate } from 'react-router-dom'
 import { UserPlus, Users, X } from 'lucide-react'
 import { gameSocket, type LobbyMessage } from '../../../../services/gameSocket'
 import { useAuth } from '../../../../contexts/AuthContext'
+import { devLog } from '../../../../utils/devLog'
 
 interface PendingInvite {
   roomId: string
@@ -34,7 +35,7 @@ export function GameInviteNotification() {
       if (token && !gameSocket.connected) {
         gameSocket.connect(token)
       }
-    } catch (err) { console.debug('GameInviteNotification: WS connect skipped', err) }
+    } catch (err) { devLog('GameInviteNotification: WS connect skipped', err) }
   }, [auth])
 
   // Listen for incoming invites

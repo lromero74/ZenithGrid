@@ -8,6 +8,7 @@ import { ToastContainer, ToastData, ToastType } from '../components/shared/Toast
 import { useAudio, OrderFillType } from '../hooks/useAudio'
 import { tryRefreshToken } from '../services/api'
 import { NotificationContext, NotificationContextType } from './NotificationContext'
+import { devLog } from '../utils/devLog'
 
 interface OrderFillEvent {
   type: 'order_fill'
@@ -277,14 +278,14 @@ export function NotificationProvider({ children }: NotificationProviderProps) {
 
     const wsUrl = `${protocol}//${host}/ws?token=${encodeURIComponent(token)}`
 
-    console.debug('Connecting to notification WebSocket')
+    devLog('Connecting to notification WebSocket')
 
     try {
       const ws = new WebSocket(wsUrl)
       wsRef.current = ws
 
       ws.onopen = () => {
-        console.debug('WebSocket connected')
+        devLog('WebSocket connected')
         setIsConnected(true)
         // Clear any pending reconnect
         if (reconnectTimeoutRef.current) {
@@ -298,7 +299,7 @@ export function NotificationProvider({ children }: NotificationProviderProps) {
       ws.onmessage = (event) => {
         try {
           const data: WebSocketMessage = JSON.parse(event.data)
-          console.debug('📨 WebSocket message received, type:', data.type)
+          devLog('📨 WebSocket message received, type:', data.type)
 
           if (data.type === 'order_fill') {
             handleOrderFill(data as unknown as OrderFillEvent)
@@ -379,13 +380,13 @@ export function NotificationProvider({ children }: NotificationProviderProps) {
       }
 
       ws.onclose = () => {
-        console.debug('WebSocket disconnected')
+        devLog('WebSocket disconnected')
         setIsConnected(false)
         wsRef.current = null
 
         // Attempt to reconnect after 5 seconds
         reconnectTimeoutRef.current = window.setTimeout(() => {
-          console.debug('Attempting WebSocket reconnection...')
+          devLog('Attempting WebSocket reconnection...')
           connect()
         }, 5000)
       }
