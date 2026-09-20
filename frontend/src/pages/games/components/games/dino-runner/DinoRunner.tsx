@@ -17,7 +17,8 @@ import {
   getWeatherMultiplier, GROUND_LAYER_SPEEDS,
   type GameState, type InputState,
 } from './dinoRunnerEngine'
-import { Eye, EyeOff, HelpCircle, Music, X } from 'lucide-react'
+import { Eye, EyeOff, HelpCircle, Music } from 'lucide-react'
+import { HelpModal } from '../../HelpModal'
 import type { GameStatus } from '../../../types'
 import { useGameMusic } from '../../../audio/useGameMusic'
 import { getSongForGame } from '../../../audio/songRegistry'
@@ -66,6 +67,43 @@ function buildFramePalette(desat: number): Record<number, string> {
     p[k] = k === 0 ? 'transparent' : desaturateHex(PALETTE[k], desat)
   }
   return p
+}
+
+// Single-entry cache: desat varies smoothly, so most frames reuse the last
+// palette instead of allocating a fresh object per frame.
+let paletteCacheKey = NaN
+let paletteCacheValue: Record<number, string> = PALETTE
+
+function framePaletteFor(desat: number): Record<number, string> {
+  if (desat <= 0) return PALETTE
+  const key = Math.round(desat * 200)
+  if (key !== paletteCacheKey) {
+    paletteCacheKey = key
+    paletteCacheValue = buildFramePalette(desat)
+  }
+  return paletteCacheValue
+}
+
+// Reusable offscreen canvas for the wind-lean dino sprite. Allocating a
+// canvas element per frame churns GC; this one is resized only when the
+// sprite dimensions change (setting width/height clears it, and we redraw
+// fully on every use, so reuse is safe).
+let leanCanvas: HTMLCanvasElement | null = null
+let leanCtx: CanvasRenderingContext2D | null = null
+
+function getLeanCanvas(w: number, h: number): CanvasRenderingContext2D {
+  if (!leanCanvas) {
+    leanCanvas = document.createElement('canvas')
+    leanCtx = leanCanvas.getContext('2d')!
+  }
+  if (leanCanvas.width !== w || leanCanvas.height !== h) {
+    leanCanvas.width = w
+    leanCanvas.height = h
+  }
+  // Always start clean: sprite frames differ in shape, and drawSprite skips
+  // transparent pixels, so a reused canvas would ghost the previous frame.
+  leanCtx!.clearRect(0, 0, w, h)
+  return leanCtx!
 }
 
 /**
@@ -185,7 +223,7 @@ function renderDinoState(ctx: CanvasRenderingContext2D, state: GameState): void 
     flashReduction = Math.max(flashReduction, weather.lightning / 18)
   }
   const desat = Math.max(0, baseDesat - flashReduction)
-  const framePalette = buildFramePalette(desat)
+  const framePalette = framePaletteFor(desat)
 
   // --- Background ---
   let skyColor = getSkyColor(nt)
@@ -331,10 +369,7 @@ function renderDinoState(ctx: CanvasRenderingContext2D, state: GameState): void 
     const lean = windPush * 0.08
     const sprW = dinoSize.w * PIXEL_SCALE
     const sprH = dinoSize.h * PIXEL_SCALE
-    const offscreen = document.createElement('canvas')
-    offscreen.width = sprW
-    offscreen.height = sprH
-    const offCtx = offscreen.getContext('2d')!
+    const offCtx = getLeanCanvas(sprW, sprH)
     drawSprite(offCtx, dinoSprite, 0, 0, PIXEL_SCALE, framePalette)
     const footX = dinoDrawX + sprW / 2
     const footY = dinoDrawY + sprH
@@ -343,7 +378,7 @@ function renderDinoState(ctx: CanvasRenderingContext2D, state: GameState): void 
     ctx.translate(footX, footY)
     ctx.rotate(-lean)
     ctx.translate(-footX, -footY)
-    ctx.drawImage(offscreen, dinoDrawX, dinoDrawY)
+    ctx.drawImage(leanCanvas!, dinoDrawX, dinoDrawY)
     ctx.restore()
   } else {
     drawSprite(ctx, dinoSprite, dinoDrawX, dinoDrawY, PIXEL_SCALE, framePalette)
@@ -457,14 +492,7 @@ function renderDinoState(ctx: CanvasRenderingContext2D, state: GameState): void 
 
 function DinoRunnerHelp({ onClose }: { onClose: () => void }) {
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70" onClick={onClose}>
-      <div
-        className="relative w-full max-w-lg max-h-[85vh] overflow-y-auto bg-slate-900 border border-slate-700 rounded-xl shadow-2xl p-5 sm:p-6"
-        onClick={e => e.stopPropagation()}
-      >
-        <button onClick={onClose} className="absolute top-3 right-3 text-slate-400 hover:text-white">
-          <X className="w-5 h-5" />
-        </button>
+    <HelpModal onClose={onClose}>
 
         <h2 className="text-lg font-bold text-white mb-4">How to Play Dino Runner</h2>
 
@@ -620,8 +648,7 @@ function DinoRunnerHelp({ onClose }: { onClose: () => void }) {
             Got it!
           </button>
         </div>
-      </div>
-    </div>
+    </HelpModal>
   )
 }
 

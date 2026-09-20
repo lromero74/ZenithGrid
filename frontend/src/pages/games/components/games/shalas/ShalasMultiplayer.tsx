@@ -7,7 +7,8 @@
  */
 
 import { useState, useCallback, useMemo, useEffect, useRef } from 'react'
-import { HelpCircle, X, ArrowLeft } from 'lucide-react'
+import { HelpCircle, ArrowLeft } from 'lucide-react'
+import { HelpModal } from '../../HelpModal'
 import { GameLayout } from '../../GameLayout'
 import { GameOverModal } from '../../GameOverModal'
 import { CardFace, CardBack, CARD_SIZE_COMPACT } from '../../PlayingCard'
@@ -37,26 +38,22 @@ import {
   getFourOfAKindRanks,
   rankName,
   applyAsPlayer,
+  WILD_CHOICES,
   type PlaySource,
 } from './shalasEngine'
 import type { ShalasState } from './shalasEngine'
 
-// ── Wild value choices ───────────────────────────────────────────────
+// ── Multiplayer-only help variant ────────────────────────────────────────
+// (The full rules live in ShalasHelp in ./Shalas — this covers just the
+// multiplayer deltas, so the two are intentionally not shared.)
 
-const WILD_CHOICES = [1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]
+// WILD_CHOICES is imported from ./shalasEngine above — do not redeclare here.
 
-// ── Help modal (reused from Shalas.tsx) ─────────────────────────────
+// ── Help modal ───────────────────────────────────────────────────────
 
 function ShalasHelp({ onClose }: { onClose: () => void }) {
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70" onClick={onClose}>
-      <div
-        className="relative w-full max-w-lg max-h-[85vh] overflow-y-auto bg-slate-900 border border-slate-700 rounded-xl shadow-2xl p-5 sm:p-6"
-        onClick={e => e.stopPropagation()}
-      >
-        <button onClick={onClose} className="absolute top-3 right-3 text-slate-400 hover:text-white">
-          <X className="w-5 h-5" />
-        </button>
+    <HelpModal onClose={onClose}>
         <h2 className="text-lg font-bold text-white mb-3">Shalas — Multiplayer</h2>
         <div className="text-xs text-slate-400 space-y-2">
           <p>Both players share the same board and take turns playing cards.</p>
@@ -74,8 +71,7 @@ function ShalasHelp({ onClose }: { onClose: () => void }) {
             Got it!
           </button>
         </div>
-      </div>
-    </div>
+    </HelpModal>
   )
 }
 

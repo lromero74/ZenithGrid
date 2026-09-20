@@ -27,6 +27,27 @@ export const SUIT_SYMBOLS: Record<Suit, string> = {
   spades: '\u2660',
 }
 
+// ── Hand sorting ─────────────────────────────────────────────────────
+
+/** Display suit order shared by hand sorting (clubs, diamonds, hearts, spades). */
+export const SORT_SUIT_ORDER: Suit[] = ['clubs', 'diamonds', 'hearts', 'spades']
+
+/**
+ * Sort a hand by suit then rank (returns a new array).
+ * Single source of truth for hand sorting across card games — pass
+ * `aceHigh` for games where aces rank above kings (spades, bridge);
+ * default ace-low suits rummy-style games (rummy, gin).
+ */
+export function sortHand(hand: Card[], aceHigh = false): Card[] {
+  return [...hand].sort((a, b) => {
+    const si = SORT_SUIT_ORDER.indexOf(a.suit) - SORT_SUIT_ORDER.indexOf(b.suit)
+    if (si !== 0) return si
+    const va = a.rank === 1 && aceHigh ? 14 : a.rank
+    const vb = b.rank === 1 && aceHigh ? 14 : b.rank
+    return va - vb
+  })
+}
+
 // ── Deck creation & shuffling ────────────────────────────────────────
 
 /** Create a standard 52-card deck, all face-down. */

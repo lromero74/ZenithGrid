@@ -21,7 +21,8 @@ import { useGameMusic } from '../../../audio/useGameMusic'
 import { getSongForGame } from '../../../audio/songRegistry'
 import { MusicToggle } from '../../MusicToggle'
 import { useGameSFX } from '../../../audio/useGameSFX'
-import { HelpCircle, X, Eye } from 'lucide-react'
+import { HelpCircle, Eye } from 'lucide-react'
+import { HelpModal } from '../../HelpModal'
 import { MultiplayerWrapper } from '../../multiplayer/MultiplayerWrapper'
 import { RaceOverlay } from '../../multiplayer/RaceOverlay'
 import { useRaceMode } from '../../multiplayer/useRaceMode'
@@ -57,14 +58,7 @@ const DIG_BLAST_DURATION = 0.25
 
 function LodeRunnerHelp({ onClose }: { onClose: () => void }) {
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70" onClick={onClose}>
-      <div
-        className="relative w-full max-w-lg max-h-[85vh] overflow-y-auto bg-slate-900 border border-slate-700 rounded-xl shadow-2xl p-5 sm:p-6"
-        onClick={e => e.stopPropagation()}
-      >
-        <button onClick={onClose} className="absolute top-3 right-3 text-slate-400 hover:text-white">
-          <X className="w-5 h-5" />
-        </button>
+    <HelpModal onClose={onClose}>
 
         <h2 className="text-lg font-bold text-white mb-4">How to Play Lode Runner</h2>
 
@@ -166,8 +160,7 @@ function LodeRunnerHelp({ onClose }: { onClose: () => void }) {
             Got it
           </button>
         </div>
-      </div>
-    </div>
+    </HelpModal>
   )
 }
 
@@ -286,6 +279,9 @@ function drawBackground(ctx: CanvasRenderingContext2D): void {
 }
 
 function drawTiles(ctx: CanvasRenderingContext2D, gs: GameState): void {
+  // Index dug bricks once per frame: the per-tile `.find` below used to make
+  // this loop O(tiles × dug) every frame.
+  const dugByCell = new Map(gs.dugBricks.map(db => [db.row * COLS + db.col, db]))
   for (let r = 0; r < ROWS; r++) {
     for (let c = 0; c < COLS; c++) {
       const tile = gs.grid[r][c]
@@ -294,7 +290,7 @@ function drawTiles(ctx: CanvasRenderingContext2D, gs: GameState): void {
 
       switch (tile) {
         case Tile.Brick: {
-          const dug = gs.dugBricks.find(db => db.col === c && db.row === r)
+          const dug = dugByCell.get(r * COLS + c)
           if (dug) {
             if (dug.phase === 'digging') {
               // A12: Brick partially dissolving from top to bottom
