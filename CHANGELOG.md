@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+## [v3.45.7] - 2026-09-19
+
+### Fixed
+
+- Paper/demo account portfolio value (polled every 60s by the frontend) could
+  take up to a minute or more to calculate for accounts with a long trade
+  history, because it priced every currency ever held — one at a time — with
+  no caching. Now batched into two requests and cached for 5 minutes, the
+  same approach already used for real exchange accounts.
+
 ## [v3.45.6] - 2026-09-19
 
 ### Fixed

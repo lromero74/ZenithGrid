@@ -100,7 +100,6 @@ class PaperTradingClient(ExchangeClient):
         self.real_client = real_client  # For fetching real prices
         self._session_maker = session_maker  # None → falls back to global async_session_maker
         self._order_cache: Dict[str, Dict[str, Any]] = {}
-        self._available_product_ids_cache: Optional[set[str]] = None
 
         # Load virtual balances
         if account.paper_balances:
@@ -627,102 +626,101 @@ class PaperTradingClient(ExchangeClient):
         except ImportError:
             return False
 
-    async def _available_product_ids(self) -> Optional[set[str]]:
-        """Return known exchange product IDs, or None if the product list is unavailable."""
-        if self._available_product_ids_cache is not None:
-            return self._available_product_ids_cache
+    def _priceable_balances(self, exclude: set) -> Dict[str, float]:
+        """Balances above dust, excluding fiat/stables and any caller-given currencies.
 
-        try:
-            products = await self.list_products()
-        except Exception:
-            logger.debug("Product list unavailable while pricing paper balances", exc_info=True)
-            return None
-
-        product_ids = {
-            str(product.get("product_id"))
-            for product in products
-            if product.get("product_id")
+        Also drops coins already flagged unresolvable (no tradeable pair) —
+        no point including them in a bulk price request.
+        """
+        return {
+            currency: balance
+            for currency, balance in self.balances.items()
+            if currency not in exclude
+            and currency not in self._FIAT_AND_STABLES
+            and balance >= self._DUST_THRESHOLD
+            and not self._is_known_unresolvable(currency)
         }
-        if not product_ids:
-            return None
-        self._available_product_ids_cache = product_ids
-        return product_ids
 
-    async def _product_exists(self, product_id: str) -> bool:
-        """Return False only when the cached product list proves the pair is absent."""
-        product_ids = await self._available_product_ids()
-        return product_ids is None or product_id in product_ids
+    async def _bulk_price_total(
+        self,
+        priceable: Dict[str, float],
+        primary_quote: str,
+        fallback_quote: str,
+        fallback_rate: float,
+        fallback_multiply: bool,
+    ) -> float:
+        """Value ``priceable`` balances against ``primary_quote``, two-hop
+        falling back through ``fallback_quote`` for anything the primary bulk
+        fetch doesn't cover.
 
-    async def _price_product_if_available(self, product_id: str) -> Optional[float]:
-        """Fetch a product price only when the product list says the pair exists."""
-        if not await self._product_exists(product_id):
-            logger.debug("Skipping unavailable paper valuation pair %s", product_id)
-            return None
-        return await self.get_price(product_id)
-
-    async def _price_in_usd(self, currency: str, balance: float, btc_usd: float) -> float:
-        """Convert a crypto balance to USD.  Try direct pair first, fall back via BTC."""
-        if self._is_known_unresolvable(currency):
-            logger.debug("Skipping price fetch for %s — known unresolvable (delisted)", currency)
+        Exactly two bulk price fetches total, regardless of how many
+        currencies are being priced — never one network call per currency.
+        Coins missing from BOTH bulk fetches (e.g. genuinely delisted dust)
+        are valued at 0 rather than falling back to a serial per-coin fetch,
+        which is what made this scale badly in the first place.
+        """
+        if not priceable:
             return 0.0
-        # Try direct USD pair
-        try:
-            price = await self._price_product_if_available(f"{currency}-USD")
-            if price and price > 0:
-                return balance * price
-        except Exception:
-            logger.debug("paper_trading USD price fetch failed for %s", currency, exc_info=True)
-        # Fallback: convert via BTC (for coins with only a BTC pair)
-        if btc_usd and btc_usd > 0:
-            try:
-                btc_price = await self._price_product_if_available(f"{currency}-BTC")
-                if btc_price and btc_price > 0:
-                    return balance * btc_price * btc_usd
-            except Exception:
-                logger.debug("paper_trading BTC price fallback failed for %s", currency, exc_info=True)
-        logger.debug("Could not price %s in USD (no USD or BTC pair)", currency)
-        return 0.0
 
-    async def _price_in_btc(self, currency: str, balance: float, btc_usd: float) -> float:
-        """Convert a crypto balance to BTC.  Try direct pair first, fall back via USD."""
-        if self._is_known_unresolvable(currency):
-            logger.debug("Skipping price fetch for %s — known unresolvable (delisted)", currency)
-            return 0.0
-        # Try direct BTC pair
-        try:
-            price = await self._price_product_if_available(f"{currency}-BTC")
-            if price and price > 0:
-                return balance * price
-        except Exception:
-            logger.debug("%s-BTC pair unavailable, falling back to USD pair", currency, exc_info=True)
-        # Fallback: convert via USD (for coins with only a USD pair)
-        if btc_usd and btc_usd > 0:
-            try:
-                usd_price = await self._price_product_if_available(f"{currency}-USD")
-                if usd_price and usd_price > 0:
-                    return balance * usd_price / btc_usd
-            except Exception:
-                logger.debug("%s-USD pair unavailable", currency, exc_info=True)
-        logger.debug("Could not price %s in BTC (no BTC or USD pair)", currency)
-        return 0.0
+        from app.coinbase_api.public_market_data import bulk_prices_for_products
+
+        total = 0.0
+        primary_map = await bulk_prices_for_products(
+            [f"{currency}-{primary_quote}" for currency in priceable]
+        )
+
+        missing = [
+            currency for currency in priceable
+            if f"{currency}-{primary_quote}" not in primary_map
+        ]
+        fallback_map: Dict[str, float] = {}
+        if missing and fallback_rate and fallback_rate > 0:
+            fallback_map = await bulk_prices_for_products(
+                [f"{currency}-{fallback_quote}" for currency in missing]
+            )
+
+        for currency, balance in priceable.items():
+            primary_price = primary_map.get(f"{currency}-{primary_quote}")
+            if primary_price:
+                total += balance * primary_price
+                continue
+            fallback_price = fallback_map.get(f"{currency}-{fallback_quote}")
+            if fallback_price and fallback_rate and fallback_rate > 0:
+                total += (
+                    balance * fallback_price * fallback_rate
+                    if fallback_multiply
+                    else balance * fallback_price / fallback_rate
+                )
+
+        return total
 
     async def calculate_aggregate_btc_value(self, bypass_cache: bool = False) -> float:
         """
         Calculate total portfolio value in BTC.
 
-        Iterates all balances in paper_balances and converts each to BTC.
-        Uses two-hop fallback (coin → USD → BTC) for coins without a direct BTC pair.
+        Prices all non-BTC balances in TWO batched fetches (BTC pairs, then a
+        USD-pair fallback for anything the first fetch missed) instead of one
+        network call per currency — cached for AGGREGATE_VALUE_CACHE_TTL like
+        the real-Coinbase equivalent (account_balance_api.
+        calculate_aggregate_btc_value).
         """
+        from app.cache import api_cache
+        from app.constants import AGGREGATE_VALUE_CACHE_TTL
+
+        cache_key = f"aggregate_btc_{self.account_id}"
+        if not bypass_cache:
+            cached = await api_cache.get(cache_key)
+            if cached is not None:
+                return cached
+
         total_btc = self.balances.get("BTC", 0.0)
 
-        # Get BTC-USD price once for stablecoin conversion and fallback pricing
         btc_usd = 0.0
         try:
             btc_usd = await self.get_btc_usd_price()
         except Exception as e:
             logger.warning(f"Failed to get BTC-USD price for aggregate calculation: {e}")
 
-        # Convert USD/stablecoins to BTC
         usd_balance = (
             await self.get_usd_balance()
             + await self.get_usdc_balance()
@@ -731,44 +729,54 @@ class PaperTradingClient(ExchangeClient):
         if usd_balance > 0 and btc_usd and btc_usd > 0:
             total_btc += usd_balance / btc_usd
 
-        # Convert all other crypto holdings to BTC
-        for currency, balance in self.balances.items():
-            if currency == "BTC" or currency in self._FIAT_AND_STABLES:
-                continue
-            if balance < self._DUST_THRESHOLD:
-                continue
-            total_btc += await self._price_in_btc(currency, balance, btc_usd)
+        priceable = self._priceable_balances(exclude={"BTC"})
+        total_btc += await self._bulk_price_total(
+            priceable, primary_quote="BTC", fallback_quote="USD",
+            fallback_rate=btc_usd, fallback_multiply=False,
+        )
 
+        await api_cache.set(cache_key, total_btc, ttl_seconds=AGGREGATE_VALUE_CACHE_TTL)
         return total_btc
 
     async def calculate_aggregate_usd_value(self) -> float:
         """
         Calculate total portfolio value in USD.
 
-        Iterates all balances in paper_balances and converts each to USD.
-        Uses two-hop fallback (coin → BTC → USD) for coins without a direct USD pair.
+        Prices all non-fiat balances in TWO batched fetches (USD pairs, then
+        a BTC-pair fallback for anything the first fetch missed) instead of
+        one network call per currency — cached for AGGREGATE_VALUE_CACHE_TTL
+        like the real-Coinbase equivalent (account_balance_api.
+        calculate_aggregate_usd_value). Regression: on a paper account with
+        267 distinct balances accrued over its trade history, the old serial
+        loop took ~80 seconds for one call to this method alone.
         """
+        from app.cache import api_cache
+        from app.constants import AGGREGATE_VALUE_CACHE_TTL
+
+        cache_key = f"aggregate_usd_{self.account_id}"
+        cached = await api_cache.get(cache_key)
+        if cached is not None:
+            return cached
+
         total_usd = (
             await self.get_usd_balance()
             + await self.get_usdc_balance()
             + await self.get_usdt_balance()
         )
 
-        # Get BTC-USD price once for fallback pricing
         btc_usd = 0.0
         try:
             btc_usd = await self.get_btc_usd_price()
         except Exception as e:
             logger.warning(f"Failed to get BTC-USD price for aggregate calculation: {e}")
 
-        # Convert all crypto holdings to USD
-        for currency, balance in self.balances.items():
-            if currency in self._FIAT_AND_STABLES:
-                continue
-            if balance < self._DUST_THRESHOLD:
-                continue
-            total_usd += await self._price_in_usd(currency, balance, btc_usd)
+        priceable = self._priceable_balances(exclude=set())
+        total_usd += await self._bulk_price_total(
+            priceable, primary_quote="USD", fallback_quote="BTC",
+            fallback_rate=btc_usd, fallback_multiply=True,
+        )
 
+        await api_cache.set(cache_key, total_usd, ttl_seconds=AGGREGATE_VALUE_CACHE_TTL)
         return total_usd
 
     async def calculate_market_budget(

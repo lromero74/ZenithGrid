@@ -757,8 +757,8 @@ class TradingPairMonitor(SessionMakerMixin):
 
 # Module-level set of coin tickers known to have no tradeable pair on the exchange.
 # Populated by TradingPairMonitor.check_and_sync_pairs() after each daily run.
-# Read by paper_trading_client._price_in_usd / _price_in_btc to suppress repeated
-# 404 requests for coins that can never be priced (e.g. RONIN after delisting).
+# Read by paper_trading_client._priceable_balances() to exclude coins that
+# can never be priced (e.g. RONIN after delisting) from bulk price requests.
 # Balances for these coins are intentionally kept — mirrors real-exchange behaviour.
 _unresolvable_paper_coins: set[str] = set()
 
