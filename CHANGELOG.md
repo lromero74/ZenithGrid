@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+## [v3.45.9] - 2026-09-19
+
+### Fixed
+
+- The shared pricing helper behind the Portfolio page, account summary tile,
+  and account-detail portfolio for paper/demo accounts still took ~2 minutes
+  for accounts with a long trade history (v3.45.8 pointed the Portfolio page
+  at this shared path, but the path itself hadn't been batched yet). Now
+  prices every held asset in at most two batched requests instead of one
+  network call per asset, matching the fix already applied to budget and
+  aggregate-value calculations.
+
 ## [v3.45.8] - 2026-09-19
 
 ### Fixed
