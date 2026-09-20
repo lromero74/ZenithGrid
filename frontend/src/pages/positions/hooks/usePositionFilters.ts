@@ -65,14 +65,18 @@ export const usePositionFilters = ({ positionsWithPnL, bots }: UsePositionFilter
     } catch { return 'table' }
   })
 
-  // Price-bar SO/grace marker cap (display preference, not a filter)
+  // Price-bar SO/grace marker cap (display preference, not a filter).
+  // Defaults to 1 (not 'all') — most decks only need the next level down,
+  // and 'all' compresses the price bar into a flat line on far-off grace
+  // orders. Persisted once the user picks a different value.
   const [soDisplayLimit, setSoDisplayLimit] = useState<SoDisplayLimit>(() => {
     try {
       const v = localStorage.getItem('zenith-positions-so-limit')
-      if (v === 'all' || v === null) return 'all'
+      if (v === null) return 1
+      if (v === 'all') return 'all'
       const n = Number(v)
-      return n === 1 || n === 2 || n === 3 ? n : 'all'
-    } catch { return 'all' }
+      return n === 1 || n === 2 || n === 3 ? n : 1
+    } catch { return 1 }
   })
 
   // Pagination

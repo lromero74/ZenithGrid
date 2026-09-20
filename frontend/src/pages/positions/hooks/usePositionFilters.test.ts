@@ -53,7 +53,7 @@ describe('usePositionFilters default values', () => {
     expect(result.current.sortBy).toBe('created')
     expect(result.current.sortOrder).toBe('desc')
     expect(result.current.viewMode).toBe('table')
-    expect(result.current.soDisplayLimit).toBe('all')
+    expect(result.current.soDisplayLimit).toBe(1)
   })
 
   test('returns empty openPositions for empty input', () => {
@@ -187,8 +187,18 @@ describe('usePositionFilters localStorage persistence', () => {
     expect(result.current.soDisplayLimit).toBe(2)
   })
 
-  test('falls back to all for an invalid stored soDisplayLimit', () => {
+  test('falls back to the default (1) for an invalid stored soDisplayLimit', () => {
     localStorage.setItem('zenith-positions-so-limit', 'bogus')
+
+    const { result } = renderHook(() =>
+      usePositionFilters({ positionsWithPnL: [] })
+    )
+
+    expect(result.current.soDisplayLimit).toBe(1)
+  })
+
+  test('restores an explicit "all" choice from localStorage', () => {
+    localStorage.setItem('zenith-positions-so-limit', 'all')
 
     const { result } = renderHook(() =>
       usePositionFilters({ positionsWithPnL: [] })

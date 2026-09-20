@@ -2,6 +2,19 @@
 
 ## [Unreleased]
 
+## [v3.46.1] - 2026-09-19
+
+### Fixed
+
+- A base-order (new deal) that got cancelled by the pair watchdog right as
+  the exchange definitively rejected it (e.g. Coinbase's "Orderbook is in
+  limit only mode") could be left "open" forever with $0 spent, 0 coins
+  acquired, and no error recorded — the real rejection reason was silently
+  discarded. The deal now correctly gets marked failed with the actual
+  reason instead of sitting stuck.
+- Positions page: the price-bar safety-order marker cap now defaults to 1
+  instead of "All" (still adjustable and remembered once changed).
+
 ## [v3.46.0] - 2026-09-19
 
 ### Changed
