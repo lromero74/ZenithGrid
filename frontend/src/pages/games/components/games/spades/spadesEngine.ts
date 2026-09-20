@@ -5,7 +5,7 @@
  * Spades are always trump. Bidding + bag penalties.
  */
 
-import { createDeck, shuffleDeck, type Card, type Suit } from '../../../utils/cardUtils'
+import { createDeck, shuffleDeck, sortHand, type Card, type Suit } from '../../../utils/cardUtils'
 
 // ── Types ────────────────────────────────────────────────────────────
 
@@ -52,15 +52,6 @@ function cardValue(card: Card): number {
   return card.rank === 1 ? 14 : card.rank
 }
 
-export function sortHand(hand: Card[]): Card[] {
-  const suitOrder: Suit[] = ['clubs', 'diamonds', 'hearts', 'spades']
-  return [...hand].sort((a, b) => {
-    const si = suitOrder.indexOf(a.suit) - suitOrder.indexOf(b.suit)
-    if (si !== 0) return si
-    return cardValue(a) - cardValue(b)
-  })
-}
-
 function trickWinner(trick: Play[]): number {
   let best = trick[0]
   for (let i = 1; i < trick.length; i++) {
@@ -103,7 +94,7 @@ function dealRound(state: SpadesState): SpadesState {
     hands[i % 4].push(deck[i])
   }
   for (let p = 0; p < 4; p++) {
-    hands[p] = sortHand(hands[p])
+    hands[p] = sortHand(hands[p], true)
   }
 
   const next: SpadesState = {

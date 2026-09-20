@@ -7,7 +7,8 @@
  */
 
 import { useState, useCallback, useEffect, useMemo, useRef} from 'react'
-import { HelpCircle, Share2, X } from 'lucide-react'
+import { HelpCircle, Share2 } from 'lucide-react'
+import { HelpModal } from '../../HelpModal'
 import { GameLayout } from '../../GameLayout'
 import { GameOverModal } from '../../GameOverModal'
 import { useGameState } from '../../../hooks/useGameState'
@@ -54,9 +55,7 @@ function WordleHelp({ onClose }: { onClose: () => void }) {
   )
   const B = ({ children }: { children: React.ReactNode }) => <span className="text-white font-medium">{children}</span>
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70" onClick={onClose}>
-      <div className="relative w-full max-w-lg max-h-[85vh] overflow-y-auto bg-slate-900 border border-slate-700 rounded-xl shadow-2xl p-5 sm:p-6" onClick={e => e.stopPropagation()}>
-        <button onClick={onClose} className="absolute top-3 right-3 text-slate-400 hover:text-white"><X className="w-5 h-5" /></button>
+    <HelpModal onClose={onClose}>
         <h2 className="text-lg font-bold text-white mb-4">How to Play Wordle</h2>
         <Sec title="Goal"><p>Guess the hidden 5-letter word in <B>6 tries</B> or fewer.</p></Sec>
         <Sec title="How to Play"><ul className="space-y-1">
@@ -78,8 +77,7 @@ function WordleHelp({ onClose }: { onClose: () => void }) {
           <Li>Use your second guess to test new letters, not repeat confirmed ones.</Li>
           <Li>Pay attention to the keyboard colors — they track all your guesses.</Li>
         </ul></Sec>
-      </div>
-    </div>
+    </HelpModal>
   )
 }
 

@@ -267,6 +267,12 @@ export function firePlayerBullet(state: GameState): GameState {
 // Main update
 // ---------------------------------------------------------------------------
 
+/**
+ * Advance the simulation by `dt` seconds. Mutates `state` in place and returns
+ * it — the game loop owns the state object in a ref and discards the previous
+ * frame, so per-tick cloning would only churn GC. Do not reuse the input
+ * after calling (treat the return value as the new state).
+ */
 export function updateGame(
   state: GameState,
   dt: number,
@@ -274,7 +280,6 @@ export function updateGame(
 ): GameState {
   if (state.gameOver) return state
 
-  // Deep-copy mutable arrays to keep pure function semantics
   const { wave } = state
   let {
     player, aliens, playerBullets, alienBullets,
@@ -282,13 +287,6 @@ export function updateGame(
     alienDirection, alienStepDown, alienSpeed,
     moveTimer, fireTimer, ufoTimer,
   } = state
-
-  // Shallow clone entities that will be mutated
-  player = { ...player }
-  aliens = aliens.map(a => ({ ...a }))
-  playerBullets = playerBullets.map(b => ({ ...b }))
-  alienBullets = alienBullets.map(b => ({ ...b }))
-  bunkers = bunkers.map(bunker => bunker.map(bl => ({ ...bl })))
 
   // -----------------------------------------------------------------------
   // Move player
@@ -394,7 +392,6 @@ export function updateGame(
   }
 
   if (ufo) {
-    ufo = { ...ufo }
     ufo.x += ufo.dx * dt
     // Remove if off screen
     if (ufo.x < -60 || ufo.x > GAME_WIDTH + 60) {
@@ -527,22 +524,19 @@ export function updateGame(
     }
   }
 
-  return {
-    player,
-    aliens,
-    playerBullets,
-    alienBullets,
-    bunkers,
-    ufo,
-    score,
-    lives,
-    wave,
-    alienDirection,
-    alienStepDown,
-    alienSpeed,
-    moveTimer,
-    gameOver,
-    fireTimer,
-    ufoTimer,
-  }
+  // Write back the locals that were reassigned (entities were mutated via
+  // their shared references, so they need no write-back).
+  state.playerBullets = playerBullets
+  state.alienBullets = alienBullets
+  state.ufo = ufo
+  state.score = score
+  state.lives = lives
+  state.alienDirection = alienDirection
+  state.alienStepDown = alienStepDown
+  state.alienSpeed = alienSpeed
+  state.moveTimer = moveTimer
+  state.gameOver = gameOver
+  state.fireTimer = fireTimer
+  state.ufoTimer = ufoTimer
+  return state
 }

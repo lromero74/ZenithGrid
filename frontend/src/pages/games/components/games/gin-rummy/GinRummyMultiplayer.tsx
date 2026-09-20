@@ -20,6 +20,7 @@ import { useAuth } from '../../../../../contexts/AuthContext'
 import {
   createDeck,
   shuffleDeck,
+  sortHand,
   type Card,
   type Suit,
 } from '../../../utils/cardUtils'
@@ -150,10 +151,6 @@ function findWorstDeadwoodCard(hand: Card[]): number {
     }
   }
   return worstIdx
-}
-
-function sortHand(hand: Card[]): Card[] {
-  return [...hand].sort((a, b) => a.suit.localeCompare(b.suit) || a.rank - b.rank)
 }
 
 function createGame(): GinRummyVsState {

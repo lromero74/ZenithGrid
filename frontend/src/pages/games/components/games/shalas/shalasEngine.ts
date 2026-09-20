@@ -25,6 +25,11 @@
 import type { Card } from '../../../utils/cardUtils'
 import { createDeck, shuffleDeck } from '../../../utils/cardUtils'
 
+// ── Shared UI constants ──────────────────────────────────────────────
+
+/** Ranks a wildcard-2 can be declared as (2 itself is the wildcard). Single source of truth for both UIs. */
+export const WILD_CHOICES = [1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]
+
 // ── Types ────────────────────────────────────────────────────────────
 
 export interface PairStack {
