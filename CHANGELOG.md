@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+## [v3.45.8] - 2026-09-19
+
+### Fixed
+
+- Portfolio page for paper/demo accounts with a long trade history could take
+  over two minutes to load. It re-priced every balance the account had ever
+  held with its own one-at-a-time lookup instead of using the same batched,
+  concurrency-limited pricing already used by the dashboard summary. Now
+  shares that same path, so both stay fast and consistent.
+
 ## [v3.45.7] - 2026-09-19
 
 ### Fixed
