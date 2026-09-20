@@ -5566,7 +5566,11 @@
     ]
   },
   "backend/app/trading_engine/cancel_safe.py": {
-    "classes": {},
+    "classes": {
+      "OrderFinalizeFailedDuringCancellation": [
+        "__init__"
+      ]
+    },
     "functions": [
       "buy_budget_exhausted",
       "remaining_pair_budget",
@@ -5707,6 +5711,7 @@
       "_dispatch_buy_order",
       "_evaluate_blacklist_category",
       "_execute_buy_trade",
+      "_fail_new_position",
       "_log_budget_blocker_if_applicable",
       "_prevalidate_buy_order",
       "_prevalidate_new_entry_slippage",
