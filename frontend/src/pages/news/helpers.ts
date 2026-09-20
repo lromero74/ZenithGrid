@@ -21,37 +21,6 @@ export const cleanupHoverHighlights = (): void => {
   })
 }
 
-/**
- * Filter news items by selected source
- * @param news - Array of news items
- * @param source - Source ID to filter by ('all' shows all sources)
- * @returns Filtered news array
- */
-export const filterNewsBySource = (
-  news: NewsItem[],
-  sources: Set<string>
-): NewsItem[] => {
-  if (sources.size === 0) return news
-  return news.filter((item) => sources.has(item.source))
-}
-
-/**
- * Filter news items by selected category
- * @param news - Array of news items
- * @param category - Category to filter by ('all' shows all categories)
- * @returns Filtered news array
- */
-export const filterNewsByCategory = (
-  news: NewsItem[],
-  category: string | Set<string>
-): NewsItem[] => {
-  if (category instanceof Set) {
-    if (category.size === 0) return []
-    return news.filter((item) => category.has(item.category))
-  }
-  if (category === 'all' || category === 'All') return news
-  return news.filter((item) => item.category === category)
-}
 
 /**
  * Filter videos by selected source
@@ -247,9 +216,3 @@ export const filterBySeen = <T extends { is_seen?: boolean; has_issue?: boolean 
   if (filter === 'broken') return items.filter(item => item.has_issue)
   return items.filter(item => item.is_seen)
 }
-
-/**
- * Filter to only full-article sources (exclude summary-only sources that block scraping)
- */
-export const filterByFullArticle = (items: NewsItem[]): NewsItem[] =>
-  items.filter(item => item.content_scrape_allowed !== false)

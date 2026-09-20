@@ -8,6 +8,7 @@ from typing import Optional
 
 from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from redis.exceptions import RedisError
@@ -195,6 +196,10 @@ app.add_middleware(SecurityHeadersMiddleware)
 app.add_middleware(ServerTimingMiddleware)
 app.add_middleware(PublicEndpointRateLimiter)
 app.add_middleware(IntrusionDetector)
+# Outermost middleware (added last) so it compresses the final response body,
+# including headers set by everything above. 1KB floor skips compressing
+# tiny responses where gzip's own overhead isn't worth it.
+app.add_middleware(GZipMiddleware, minimum_size=1000)
 
 
 # Global exception handler for domain exceptions raised by service layer

@@ -178,6 +178,58 @@ class TestGetNews:
         assert exc_info.value.status_code == 400
 
     @pytest.mark.asyncio
+    async def test_get_news_zero_page_size_raises_400(self, test_user):
+        """Regression: page_size=0 ("return everything, filter client-side")
+        is no longer accepted — that produced a 20+ MB response for accounts
+        with a large retention window."""
+        from app.news_routers.news_router import get_news
+        with pytest.raises(HTTPException) as exc_info:
+            await get_news(
+                force_refresh=False, page=1, page_size=0,
+                category=None, current_user=test_user,
+            )
+        assert exc_info.value.status_code == 400
+
+    @pytest.mark.asyncio
+    async def test_get_news_invalid_seen_value_raises_400(self, test_user):
+        """Failure case: an unrecognized `seen` value raises 400."""
+        from app.news_routers.news_router import get_news
+        with pytest.raises(HTTPException) as exc_info:
+            await get_news(
+                force_refresh=False, page=1, page_size=50,
+                seen="maybe", current_user=test_user,
+            )
+        assert exc_info.value.status_code == 400
+
+    @pytest.mark.asyncio
+    @patch("app.news_routers.news_router.get_news_from_db", new_callable=AsyncMock)
+    async def test_get_news_splits_comma_separated_categories_and_sources(
+        self, mock_get, test_user,
+    ):
+        """Happy path: comma-separated `categories`/`sources` query params are
+        split into lists before reaching the DB layer, and `full_articles_only`
+        is passed through."""
+        mock_get.return_value = {
+            "news": [], "sources": [], "cached_at": "2026-01-01T00:00:00Z",
+            "cache_expires_at": "2026-01-01T00:30:00Z", "total_items": 1,
+            "page": 1, "page_size": 50, "total_pages": 1, "retention_days": 7,
+        }
+        from app.news_routers.news_router import get_news
+        await get_news(
+            force_refresh=False, page=1, page_size=50,
+            categories="CryptoCurrency, Technology",
+            sources="coindesk,theblock",
+            full_articles_only=True,
+            current_user=test_user,
+        )
+        mock_get.assert_awaited_once_with(
+            page=1, page_size=50,
+            categories=["CryptoCurrency", "Technology"],
+            sources=["coindesk", "theblock"],
+            seen=None, full_articles_only=True, user_id=test_user.id,
+        )
+
+    @pytest.mark.asyncio
     @patch("app.news_routers.news_router.get_news_from_db", new_callable=AsyncMock)
     @patch("app.news_routers.news_router.CACHE_FILE")
     @patch("app.news_routers.news_router.get_last_news_refresh", return_value=None)
@@ -423,7 +475,7 @@ class TestGetArticlesFromDb:
         """Edge case: category filter works."""
         from app.services.news_service import get_articles_from_db
         articles, total = await get_articles_from_db(
-            db=db_session, page=1, page_size=50, category="NonExistent",
+            db=db_session, page=1, page_size=50, categories=["NonExistent"],
         )
         assert total == 0
 
@@ -528,10 +580,390 @@ class TestGetArticlesForUser:
         from app.services.news_service import get_articles_for_user
         articles, total = await get_articles_for_user(
             db_session, user_id=test_user.id, page=1, page_size=50,
-            category="NonExistent",
+            categories=["NonExistent"],
         )
         assert total == 0
         assert len(articles) == 0
+
+    @pytest.mark.asyncio
+    async def test_sources_filter(
+        self, db_session, test_user, articles_with_source,
+    ):
+        """Happy path: sources filter narrows to matching source only."""
+        from app.services.news_service import get_articles_for_user
+        articles, total = await get_articles_for_user(
+            db_session, user_id=test_user.id, page=1, page_size=50,
+            sources=["coindesk"],
+        )
+        assert total == 3
+        assert all(a.source == "coindesk" for a in articles)
+
+        _, none_total = await get_articles_for_user(
+            db_session, user_id=test_user.id, page=1, page_size=50,
+            sources=["some-other-source"],
+        )
+        assert none_total == 0
+
+    @pytest.mark.asyncio
+    async def test_excluded_sources_filter(
+        self, db_session, test_user, articles_with_source,
+    ):
+        """Happy path: excluded_sources (full_articles_only) drops matching source."""
+        from app.services.news_service import get_articles_for_user
+        articles, total = await get_articles_for_user(
+            db_session, user_id=test_user.id, page=1, page_size=50,
+            excluded_sources=["coindesk"],
+        )
+        assert total == 0
+        assert articles == []
+
+    @pytest.mark.asyncio
+    async def test_seen_filter_unseen_excludes_marked_articles(
+        self, db_session, test_user, articles_with_source,
+    ):
+        """Happy path: seen='unseen' excludes articles marked seen by this user."""
+        from app.services.news_service import get_articles_for_user
+
+        seen_status = UserContentSeenStatus(
+            user_id=test_user.id, content_id=articles_with_source[0].id,
+            content_type="article",
+        )
+        db_session.add(seen_status)
+        await db_session.flush()
+
+        unseen_articles, unseen_total = await get_articles_for_user(
+            db_session, user_id=test_user.id, page=1, page_size=50, seen="unseen",
+        )
+        assert unseen_total == 2
+        assert articles_with_source[0].id not in {a.id for a in unseen_articles}
+
+        seen_articles, seen_total = await get_articles_for_user(
+            db_session, user_id=test_user.id, page=1, page_size=50, seen="seen",
+        )
+        assert seen_total == 1
+        assert seen_articles[0].id == articles_with_source[0].id
+
+    @pytest.mark.asyncio
+    async def test_seen_filter_broken_matches_has_issue(
+        self, db_session, test_user, articles_with_source,
+    ):
+        """Edge case: seen='broken' filters on the has_issue column, not seen status."""
+        from app.services.news_service import get_articles_for_user
+
+        articles_with_source[1].has_issue = True
+        await db_session.flush()
+
+        broken_articles, broken_total = await get_articles_for_user(
+            db_session, user_id=test_user.id, page=1, page_size=50, seen="broken",
+        )
+        assert broken_total == 1
+        assert broken_articles[0].id == articles_with_source[1].id
+
+
+# =============================================================================
+# get_article_page_number — "jump to article" page lookup
+# =============================================================================
+
+
+class TestGetArticlePageNumber:
+    """Tests for get_article_page_number (SQLite retention-fallback path).
+
+    articles_with_source is ordered newest-first by published_at (index 0 =
+    newest, published `now`; index 2 = oldest, published 2 days ago) — see
+    the fixture on TestGetArticlesForUser.
+    """
+
+    @pytest.fixture
+    async def source_with_subscription(self, db_session, test_user):
+        source = ContentSource(
+            id=1, name="CoinDesk", source_key="coindesk",
+            type="news", url="https://coindesk.com/rss",
+            category="CryptoCurrency", is_system=True, is_enabled=True,
+        )
+        db_session.add(source)
+        await db_session.flush()
+        sub = UserSourceSubscription(
+            user_id=test_user.id, source_id=source.id,
+            is_subscribed=True, retention_days=None,
+        )
+        db_session.add(sub)
+        await db_session.flush()
+        return source
+
+    @pytest.fixture
+    async def articles_with_source(self, db_session, source_with_subscription):
+        from datetime import timedelta
+        now = datetime.now(timezone.utc)
+        articles = []
+        for i in range(3):
+            a = NewsArticle(
+                title=f"Article {i}", url=f"https://example.com/{i}",
+                source="coindesk", source_id=source_with_subscription.id,
+                published_at=now - timedelta(days=i),
+                category="CryptoCurrency",
+            )
+            db_session.add(a)
+            articles.append(a)
+        await db_session.flush()
+        return articles
+
+    @pytest.mark.asyncio
+    async def test_finds_page_containing_article(
+        self, db_session, test_user, articles_with_source,
+    ):
+        """Happy path: with page_size=1, each article is on its own page,
+        in newest-first order."""
+        from app.services.news_service import get_article_page_number
+
+        page0 = await get_article_page_number(
+            db_session, test_user.id, articles_with_source[0].id, page_size=1,
+        )
+        page2 = await get_article_page_number(
+            db_session, test_user.id, articles_with_source[2].id, page_size=1,
+        )
+        assert page0 == 1  # newest article
+        assert page2 == 3  # oldest article
+
+    @pytest.mark.asyncio
+    async def test_larger_page_size_groups_articles(
+        self, db_session, test_user, articles_with_source,
+    ):
+        """Happy path: page_size=2 puts the 3rd-newest article on page 2."""
+        from app.services.news_service import get_article_page_number
+
+        page = await get_article_page_number(
+            db_session, test_user.id, articles_with_source[2].id, page_size=2,
+        )
+        assert page == 2
+
+    @pytest.mark.asyncio
+    async def test_nonexistent_article_returns_none(
+        self, db_session, test_user, articles_with_source,
+    ):
+        """Failure case: an unknown article ID returns None, not an error."""
+        from app.services.news_service import get_article_page_number
+
+        page = await get_article_page_number(
+            db_session, test_user.id, 999999, page_size=50,
+        )
+        assert page is None
+
+    @pytest.mark.asyncio
+    async def test_article_excluded_by_filter_returns_none(
+        self, db_session, test_user, articles_with_source,
+    ):
+        """Edge case: an article that exists but doesn't match the active
+        filters (e.g. wrong category) returns None, matching get_articles_for_user."""
+        from app.services.news_service import get_article_page_number
+
+        page = await get_article_page_number(
+            db_session, test_user.id, articles_with_source[0].id, page_size=50,
+            categories=["Technology"],
+        )
+        assert page is None
+
+    @pytest.mark.asyncio
+    async def test_postgres_branch_computes_rank_from_mocked_rows(self):
+        """PG happy path: the SQL-rank branch executes and returns a page
+        number from mocked query results (SQLite can't exercise this branch
+        directly — same pattern as TestGetVideosForUserPostgresDialect)."""
+        from app.services.news_service import get_article_page_number
+
+        dialect = type("FakeDialect", (), {"name": "postgresql"})()
+        bind = type("FakeBind", (), {"dialect": dialect})()
+
+        mock_db = AsyncMock()
+        mock_db.bind = bind
+
+        target_result = MagicMock()
+        target_result.first.return_value = (utcnow(),)
+        rank_result = MagicMock()
+        rank_result.scalar.return_value = 7  # 7 articles rank ahead of this one
+
+        mock_db.execute = AsyncMock(side_effect=[target_result, rank_result])
+
+        page = await get_article_page_number(
+            mock_db, user_id=1, article_id=42, page_size=5,
+        )
+        assert page == 7 // 5 + 1
+        assert mock_db.execute.await_count == 2
+
+
+class TestGetArticlePageEndpoint:
+    """Tests for the GET /article-page router endpoint."""
+
+    @pytest.mark.asyncio
+    @patch("app.news_routers.news_router.get_article_page_from_db", new_callable=AsyncMock)
+    async def test_returns_page_from_service(self, mock_get_page, test_user):
+        """Happy path: returns {"page": N} from the service layer."""
+        mock_get_page.return_value = 3
+        from app.news_routers.news_router import get_article_page
+
+        result = await get_article_page(article_id=42, current_user=test_user)
+        assert result == {"page": 3}
+        mock_get_page.assert_awaited_once_with(
+            article_id=42, user_id=test_user.id, page_size=50,
+            categories=None, sources=None, seen=None, full_articles_only=False,
+        )
+
+    @pytest.mark.asyncio
+    @patch("app.news_routers.news_router.get_article_page_from_db", new_callable=AsyncMock)
+    async def test_not_found_raises_404(self, mock_get_page, test_user):
+        """Failure case: article not found or filtered out raises 404."""
+        mock_get_page.return_value = None
+        from app.news_routers.news_router import get_article_page
+
+        with pytest.raises(HTTPException) as exc_info:
+            await get_article_page(article_id=999, current_user=test_user)
+        assert exc_info.value.status_code == 404
+
+    @pytest.mark.asyncio
+    async def test_invalid_seen_value_raises_400(self, test_user):
+        """Failure case: an unrecognized `seen` value raises 400."""
+        from app.news_routers.news_router import get_article_page
+
+        with pytest.raises(HTTPException) as exc_info:
+            await get_article_page(article_id=1, seen="nope", current_user=test_user)
+        assert exc_info.value.status_code == 400
+
+    @pytest.mark.asyncio
+    async def test_neither_article_id_nor_url_raises_400(self, test_user):
+        """Failure case: at least one of article_id/url is required."""
+        from app.news_routers.news_router import get_article_page
+
+        with pytest.raises(HTTPException) as exc_info:
+            await get_article_page(current_user=test_user)
+        assert exc_info.value.status_code == 400
+
+    @pytest.mark.asyncio
+    @patch("app.news_routers.news_router.get_article_page_from_db", new_callable=AsyncMock)
+    async def test_looks_up_by_url_when_no_article_id(
+        self, mock_get_page, db_session, test_user, sample_article,
+    ):
+        """Happy path: playlist/hover-sync events key by URL, not ID —
+        resolve the article's ID from its URL before delegating."""
+        mock_get_page.return_value = 2
+        from app.news_routers.news_router import get_article_page
+
+        result = await get_article_page(url=sample_article.url, current_user=test_user)
+        assert result == {"page": 2}
+        mock_get_page.assert_awaited_once_with(
+            article_id=sample_article.id, user_id=test_user.id, page_size=50,
+            categories=None, sources=None, seen=None, full_articles_only=False,
+        )
+
+    @pytest.mark.asyncio
+    async def test_unknown_url_raises_404(self, db_session, test_user):
+        """Failure case: a URL matching no article raises 404."""
+        from app.news_routers.news_router import get_article_page
+
+        with pytest.raises(HTTPException) as exc_info:
+            await get_article_page(url="https://no-such-article.test", current_user=test_user)
+        assert exc_info.value.status_code == 404
+
+    @pytest.mark.asyncio
+    @patch("app.news_routers.news_router.get_article_page_from_db", new_callable=AsyncMock)
+    async def test_splits_comma_separated_categories_and_sources(self, mock_get_page, test_user):
+        """Happy path: comma-separated filters are parsed the same way as GET /."""
+        mock_get_page.return_value = 1
+        from app.news_routers.news_router import get_article_page
+
+        await get_article_page(
+            article_id=42, categories="A, B", sources="x,y",
+            full_articles_only=True, current_user=test_user,
+        )
+        mock_get_page.assert_awaited_once_with(
+            article_id=42, user_id=test_user.id, page_size=50,
+            categories=["A", "B"], sources=["x", "y"], seen=None,
+            full_articles_only=True,
+        )
+
+
+class TestGetMatchingArticleIds:
+    """Tests for get_matching_article_ids (SQLite retention-fallback path)."""
+
+    @pytest.fixture
+    async def source_with_subscription(self, db_session, test_user):
+        source = ContentSource(
+            id=1, name="CoinDesk", source_key="coindesk",
+            type="news", url="https://coindesk.com/rss",
+            category="CryptoCurrency", is_system=True, is_enabled=True,
+        )
+        db_session.add(source)
+        await db_session.flush()
+        sub = UserSourceSubscription(
+            user_id=test_user.id, source_id=source.id,
+            is_subscribed=True, retention_days=None,
+        )
+        db_session.add(sub)
+        await db_session.flush()
+        return source
+
+    @pytest.fixture
+    async def articles_with_source(self, db_session, source_with_subscription):
+        from datetime import timedelta
+        now = datetime.now(timezone.utc)
+        articles = []
+        for i in range(3):
+            a = NewsArticle(
+                title=f"Article {i}", url=f"https://example.com/{i}",
+                source="coindesk", source_id=source_with_subscription.id,
+                published_at=now - timedelta(days=i),
+                category="CryptoCurrency",
+            )
+            db_session.add(a)
+            articles.append(a)
+        await db_session.flush()
+        return articles
+
+    @pytest.mark.asyncio
+    async def test_returns_all_matching_ids_unpaginated(
+        self, db_session, test_user, articles_with_source,
+    ):
+        """Happy path: returns every matching article ID, not just one page."""
+        from app.services.news_service import get_matching_article_ids
+
+        ids = await get_matching_article_ids(db_session, test_user.id)
+        assert set(ids) == {a.id for a in articles_with_source}
+
+    @pytest.mark.asyncio
+    async def test_respects_category_filter(
+        self, db_session, test_user, articles_with_source,
+    ):
+        """Edge case: a non-matching category returns an empty list."""
+        from app.services.news_service import get_matching_article_ids
+
+        ids = await get_matching_article_ids(
+            db_session, test_user.id, categories=["NonExistent"],
+        )
+        assert ids == []
+
+
+class TestGetMatchingArticleIdsEndpoint:
+    """Tests for GET /matching-ids."""
+
+    @pytest.mark.asyncio
+    @patch("app.news_routers.news_router.get_matching_article_ids_from_db", new_callable=AsyncMock)
+    async def test_returns_ids(self, mock_get_ids, test_user):
+        """Happy path: returns {"ids": [...]} from the service layer."""
+        mock_get_ids.return_value = [1, 2, 3]
+        from app.news_routers.news_router import get_matching_article_ids_endpoint
+
+        result = await get_matching_article_ids_endpoint(current_user=test_user)
+        assert result == {"ids": [1, 2, 3]}
+        mock_get_ids.assert_awaited_once_with(
+            user_id=test_user.id, categories=None, sources=None,
+            seen=None, full_articles_only=False,
+        )
+
+    @pytest.mark.asyncio
+    async def test_invalid_seen_value_raises_400(self, test_user):
+        """Failure case: an unrecognized `seen` value raises 400."""
+        from app.news_routers.news_router import get_matching_article_ids_endpoint
+
+        with pytest.raises(HTTPException) as exc_info:
+            await get_matching_article_ids_endpoint(seen="nope", current_user=test_user)
+        assert exc_info.value.status_code == 400
 
 
 # =============================================================================

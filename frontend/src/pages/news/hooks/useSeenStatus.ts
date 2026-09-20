@@ -16,23 +16,20 @@ export interface UseSeenStatusReturn {
   bulkMarkSeen: (contentType: 'article' | 'video', contentIds: number[], seen?: boolean) => Promise<void>
 }
 
-function getCacheKey(contentType: 'article' | 'video'): string[] {
-  return contentType === 'article' ? ['crypto-news'] : ['crypto-videos']
-}
-
 export const useSeenStatus = (): UseSeenStatusReturn => {
   const queryClient = useQueryClient()
 
-  // Optimistically update a single item's is_seen in the cache
+  // Optimistically update a single item's is_seen in the cache.
+  // Articles are cached under ['crypto-news', articleParams] — a prefix
+  // match via setQueriesData is required since the exact key now varies
+  // with the active filter/page selection.
   const optimisticUpdate = useCallback((
     contentType: 'article' | 'video',
     contentId: number,
     seen: boolean,
   ) => {
-    const key = getCacheKey(contentType)
-
     if (contentType === 'article') {
-      queryClient.setQueryData<NewsResponse>(key, (old) => {
+      queryClient.setQueriesData<NewsResponse>({ queryKey: ['crypto-news'] }, (old) => {
         if (!old) return old
         return {
           ...old,
@@ -42,7 +39,7 @@ export const useSeenStatus = (): UseSeenStatusReturn => {
         }
       })
     } else {
-      queryClient.setQueryData<VideoResponse>(key, (old) => {
+      queryClient.setQueryData<VideoResponse>(['crypto-videos'], (old) => {
         if (!old) return old
         return {
           ...old,
@@ -61,10 +58,9 @@ export const useSeenStatus = (): UseSeenStatusReturn => {
     seen: boolean,
   ) => {
     const idSet = new Set(contentIds)
-    const key = getCacheKey(contentType)
 
     if (contentType === 'article') {
-      queryClient.setQueryData<NewsResponse>(key, (old) => {
+      queryClient.setQueriesData<NewsResponse>({ queryKey: ['crypto-news'] }, (old) => {
         if (!old) return old
         return {
           ...old,
@@ -74,7 +70,7 @@ export const useSeenStatus = (): UseSeenStatusReturn => {
         }
       })
     } else {
-      queryClient.setQueryData<VideoResponse>(key, (old) => {
+      queryClient.setQueryData<VideoResponse>(['crypto-videos'], (old) => {
         if (!old) return old
         return {
           ...old,

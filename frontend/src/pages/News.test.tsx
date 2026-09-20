@@ -14,6 +14,7 @@ vi.mock('../contexts/ArticleReaderContext', () => ({
 vi.mock('./news/hooks', () => ({
   useNewsData: vi.fn(),
   useArticleContent: vi.fn(),
+  useNewsFilterState: vi.fn(),
   useNewsFilters: vi.fn(),
   useSeenStatus: vi.fn(),
   useTTSSync: vi.fn(),
@@ -34,6 +35,7 @@ import News from './News'
 import {
   useNewsData,
   useArticleContent,
+  useNewsFilterState,
   useNewsFilters,
   useSeenStatus,
   useTTSSync,
@@ -41,14 +43,17 @@ import {
 
 const mockedUseNewsData = vi.mocked(useNewsData)
 const mockedUseArticleContent = vi.mocked(useArticleContent)
+const mockedUseNewsFilterState = vi.mocked(useNewsFilterState)
 const mockedUseNewsFilters = vi.mocked(useNewsFilters)
 const mockedUseSeenStatus = vi.mocked(useSeenStatus)
 const mockedUseTTSSync = vi.mocked(useTTSSync)
 
-function filterState(overrides: Record<string, unknown> = {}) {
+function filterStateReturn(overrides: Record<string, unknown> = {}) {
   return {
     selectedSources: new Set<string>(),
-    toggleSource: vi.fn(),
+    sourceSelectAll: true,
+    setSelectedSources: vi.fn(),
+    setSourceSelectAll: vi.fn(),
     toggleAllSources: vi.fn(),
     allSourcesSelected: true,
     selectedCategories: new Set<string>(),
@@ -56,7 +61,9 @@ function filterState(overrides: Record<string, unknown> = {}) {
     toggleAllCategories: vi.fn(),
     allCategoriesSelected: true,
     selectedVideoSources: new Set<string>(),
-    toggleVideoSource: vi.fn(),
+    videoSourceSelectAll: true,
+    setSelectedVideoSources: vi.fn(),
+    setVideoSourceSelectAll: vi.fn(),
     toggleAllVideoSources: vi.fn(),
     allVideoSourcesSelected: true,
     selectedVideoCategories: new Set<string>(),
@@ -73,13 +80,17 @@ function filterState(overrides: Record<string, unknown> = {}) {
     setCurrentPage: vi.fn(),
     videoPage: 1,
     setVideoPage: vi.fn(),
-    filteredNews: [],
+    ...overrides,
+  }
+}
+
+function newsFiltersReturn(overrides: Record<string, unknown> = {}) {
+  return {
+    toggleSource: vi.fn(),
+    toggleVideoSource: vi.fn(),
     filteredVideos: [],
-    paginatedNews: [],
     paginatedVideos: [],
-    totalPages: 0,
     videoTotalPages: 0,
-    totalFilteredItems: 0,
     ...overrides,
   }
 }
@@ -103,7 +114,8 @@ function newsDataState(overrides: Record<string, unknown> = {}) {
 
 beforeEach(() => {
   localStorage.clear()
-  mockedUseNewsFilters.mockReturnValue(filterState() as ReturnType<typeof useNewsFilters>)
+  mockedUseNewsFilterState.mockReturnValue(filterStateReturn() as ReturnType<typeof useNewsFilterState>)
+  mockedUseNewsFilters.mockReturnValue(newsFiltersReturn() as ReturnType<typeof useNewsFilters>)
   mockedUseArticleContent.mockReturnValue({
     articleContent: null,
     articleContentLoading: false,

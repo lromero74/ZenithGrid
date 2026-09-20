@@ -3,10 +3,13 @@
  */
 
 export { useNewsData } from './useNewsData'
-export type { UseNewsDataReturn } from './useNewsData'
+export type { UseNewsDataReturn, ArticleQueryParams } from './useNewsData'
 
 export { useArticleContent } from './useArticleContent'
 export type { UseArticleContentReturn } from './useArticleContent'
+
+export { useNewsFilterState } from './useNewsFilterState'
+export type { UseNewsFilterStateReturn } from './useNewsFilterState'
 
 export { useNewsFilters } from './useNewsFilters'
 export type { UseNewsFiltersReturn } from './useNewsFilters'
