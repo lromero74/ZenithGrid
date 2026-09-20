@@ -38,6 +38,32 @@ logger = logging.getLogger(__name__)
 # deferred when less than this remains in the pair budget. 0 disables deferral.
 ORDER_FINALIZE_RESERVE_SECONDS = 45
 
+
+class OrderFinalizeFailedDuringCancellation(asyncio.CancelledError):
+    """The pair watchdog cancelled the caller while an order finalize was in
+    flight, and the finalize then failed outright (e.g. the exchange
+    rejected the order) rather than merely being slow.
+
+    Subclasses CancelledError so every existing ``except
+    asyncio.CancelledError`` handler up the stack keeps working unchanged.
+    A caller that needs to know whether a brand-new position's order
+    definitely failed — as opposed to "fate unknown, wait for
+    reconciliation" — can check ``isinstance(exc,
+    OrderFinalizeFailedDuringCancellation)`` instead of assuming an unknown
+    fate just because some CancelledError surfaced. Without this, a
+    definite rejection (e.g. Coinbase's "Orderbook is in limit only mode")
+    was indistinguishable from "still pending", so the new position was
+    never marked failed and sat open with zero fill forever.
+    """
+
+    def __init__(self, label: str, original_exception: BaseException):
+        super().__init__(
+            f"Order finalize ({label}) failed after cancellation: {original_exception}"
+        )
+        self.label = label
+        self.original_exception = original_exception
+
+
 # Absolute loop-time deadline of the current pair task (None = no watchdog).
 pair_deadline_ctx: contextvars.ContextVar[Optional[float]] = contextvars.ContextVar(
     "pair_deadline", default=None,
@@ -63,13 +89,17 @@ async def run_order_finalize(coro, *, label: str):
 
     Returns the coroutine's result; propagates its exceptions unchanged. If
     the caller is cancelled mid-finalize, the finalize still runs to
-    completion (its failure, if any, is logged — the order booking was
-    best-effort at that point) and the CancelledError is then re-raised.
+    completion and a CancelledError is then re-raised — but if the finalize
+    itself failed (as opposed to merely being slow), that re-raised error is
+    OrderFinalizeFailedDuringCancellation (still an asyncio.CancelledError),
+    carrying the real failure, instead of a bare CancelledError that erases
+    it. See that class's docstring for why this distinction matters.
     """
     task = asyncio.ensure_future(coro)
     try:
         return await asyncio.shield(task)
     except asyncio.CancelledError:
+        finalize_exc: Optional[BaseException] = None
         if not task.cancelled() and not task.done():
             logger.warning(
                 "Cancelled during order finalize (%s) — completing booking before propagating",
@@ -77,13 +107,17 @@ async def run_order_finalize(coro, *, label: str):
             )
             try:
                 await task
-            except Exception:
+            except Exception as exc:
                 logger.error(
                     "Order finalize (%s) failed after cancellation", label, exc_info=True,
                 )
+                finalize_exc = exc
         elif task.done() and not task.cancelled() and task.exception() is not None:
+            finalize_exc = task.exception()
             logger.error(
                 "Order finalize (%s) failed before cancellation: %s",
-                label, task.exception(),
+                label, finalize_exc,
             )
+        if finalize_exc is not None:
+            raise OrderFinalizeFailedDuringCancellation(label, finalize_exc) from finalize_exc
         raise

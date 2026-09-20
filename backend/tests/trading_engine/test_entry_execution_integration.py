@@ -13,6 +13,7 @@ from app.market_stream.entry_authorizer import (
 )
 from app.market_stream.execution_fence import ExecutionDecision
 from app.market_stream.route_ownership import OwnershipEngine
+from app.trading_engine.cancel_safe import OrderFinalizeFailedDuringCancellation
 from app.trading_engine.signal_processor.buy_decision import _execute_buy_trade
 from app.trading_engine.trade_context import TradeContext
 
@@ -427,6 +428,70 @@ async def test_cancellation_after_submission_never_releases_or_completes_attempt
         with pytest.raises(asyncio.CancelledError):
             await task
 
+    authorizer.release.assert_not_awaited()
+    authorizer.complete.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_cancellation_after_submission_with_definite_failure_fails_position():
+    """Regression: position #3942 on fedora.local sat open with $0 spent /
+    0 coins for 17+ hours because a cancellation landing after submission
+    started was ALWAYS treated as "fate unknown, don't touch the position"
+    — even when the finalize had, in fact, definitively failed (Coinbase's
+    "Orderbook is in limit only mode" rejection). OrderFinalizeFailedDuringCancellation
+    (still an asyncio.CancelledError) lets this be distinguished from the
+    genuinely-unknown-fate case in the sibling test above, which must keep
+    behaving as before (no position mutation)."""
+    authorizer = AsyncMock()
+    session = _session(authorizer)
+    ctx = _context(session)
+    position = MagicMock(id=3942, status="open")
+    submitted = asyncio.Event()
+    rejection = ValueError("Orderbook is in limit only mode - please use limit order type")
+
+    async def _dispatch(*_args, **_kwargs):
+        await session.begin_submission()
+        submitted.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            raise OrderFinalizeFailedDuringCancellation("market buy XSGD-USDC", rejection) from None
+
+    with (
+        patch(
+            "app.trading_engine.signal_processor.buy_decision._prevalidate_buy_order",
+            new_callable=AsyncMock,
+            return_value=None,
+        ),
+        patch(
+            "app.trading_engine.signal_processor.buy_decision._verify_buy_balance_toctou",
+            new_callable=AsyncMock,
+            return_value=None,
+        ),
+        patch(
+            "app.trading_engine.signal_processor.buy_decision._create_position_for_buy",
+            new_callable=AsyncMock,
+            return_value=position,
+        ),
+        patch(
+            "app.trading_engine.signal_processor.buy_decision._dispatch_buy_order",
+            side_effect=_dispatch,
+        ),
+    ):
+        task = asyncio.create_task(_execute_buy_trade(
+            ctx, None, 25.0, 100.0, {"direction": "long"}, 100.0, "entry matched",
+        ))
+        await submitted.wait()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    assert position.status == "failed"
+    assert position.closed_at is not None
+    assert "limit only mode" in position.last_error_message.lower()
+    ctx.db.commit.assert_awaited()
+    # Submission had started — we still don't own releasing/completing the
+    # Redis-side attempt state cleanly; it expires via the authorizer's TTL.
     authorizer.release.assert_not_awaited()
     authorizer.complete.assert_not_awaited()
 
