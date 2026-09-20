@@ -1107,13 +1107,10 @@
     "classes": {
       "PaperTradingClient": [
         "__init__",
-        "_available_product_ids",
+        "_bulk_price_total",
         "_calculate_vwap_fill_price",
         "_is_known_unresolvable",
-        "_price_in_btc",
-        "_price_in_usd",
-        "_price_product_if_available",
-        "_product_exists",
+        "_priceable_balances",
         "_reload_balances",
         "_save_balances",
         "adjust_balance",
