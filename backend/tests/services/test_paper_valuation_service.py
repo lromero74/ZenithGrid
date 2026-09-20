@@ -2,23 +2,30 @@
 Tests for backend/app/services/paper_valuation_service.py
 
 Covers:
-- shared paper-account valuation totals
-- negative-cache reuse for unsupported symbols
+- shared paper-account valuation totals, priced via batched bulk fetches
+- fallback and dust-skipping behavior
 """
 
 import json
 from unittest.mock import AsyncMock, MagicMock, patch
 
-import httpx
 import pytest
 
 
 class TestBuildPaperHoldingsAndTotals:
-    """Tests for build_paper_holdings_and_totals()."""
+    """Tests for build_paper_holdings_and_totals().
+
+    Regression: this used to price each altcoin with its own bounded-
+    concurrency (semaphore=5) but still per-currency network call —
+    confirmed live on fedora.local at 123s for a demo account with 267
+    balances. Now priced via at most two batched bulk_prices_for_products()
+    calls total, regardless of how many currencies are held.
+    """
 
     @pytest.mark.asyncio
     async def test_builds_holdings_and_totals_for_mixed_balances(self):
-        """Happy path: shared helper returns holdings and totals for mixed assets."""
+        """Happy path: shared helper returns holdings and totals for mixed assets,
+        pricing every altcoin in ONE bulk call."""
         from app.services.paper_valuation_service import build_paper_holdings_and_totals
 
         account = MagicMock()
@@ -28,55 +35,105 @@ class TestBuildPaperHoldingsAndTotals:
             "USDC": 500.0,
         })
 
-        async def fake_price(product_id: str):
-            prices = {
-                "ETH-USD": 3000.0,
-            }
-            return prices[product_id]
-
         with patch(
             "app.services.paper_valuation_service.get_public_btc_usd_price",
             new=AsyncMock(return_value=100000.0),
         ), patch(
-            "app.services.paper_valuation_service.get_public_price",
-            new=AsyncMock(side_effect=fake_price),
-        ):
+            "app.services.paper_valuation_service.bulk_prices_for_products",
+            new=AsyncMock(return_value={"ETH-USD": 3000.0}),
+        ) as mock_bulk:
             result = await build_paper_holdings_and_totals(account)
 
         assert result["holdings_count"] == 3
         assert result["total_usd_value"] == pytest.approx(16500.0)
         assert result["total_btc_value"] == pytest.approx(0.165)
+        mock_bulk.assert_awaited_once_with(["ETH-USD"])
 
     @pytest.mark.asyncio
-    async def test_unsupported_symbols_use_negative_cache_on_repeat_valuations(self):
-        """Failure case: repeated valuations do not re-hit Coinbase for cached 404 pairs."""
-        from app.cache import api_cache
+    async def test_falls_back_to_btc_pair_when_usd_bulk_misses(self):
+        """Happy path: a coin missing from the USD bulk fetch is priced via a
+        second, also-batched BTC bulk fetch."""
         from app.services.paper_valuation_service import build_paper_holdings_and_totals
 
         account = MagicMock()
-        account.paper_balances = json.dumps({"RONIN": 10.0, "USD": 50.0})
+        account.paper_balances = json.dumps({"USD": 100.0, "OBSCURE": 10.0})
 
-        error_response = MagicMock()
-        error_response.status_code = 404
-        error_response.text = "Not Found"
-        http_error = httpx.HTTPStatusError("404", request=MagicMock(), response=error_response)
+        with patch(
+            "app.services.paper_valuation_service.get_public_btc_usd_price",
+            new=AsyncMock(return_value=80000.0),
+        ), patch(
+            "app.services.paper_valuation_service.bulk_prices_for_products",
+            new=AsyncMock(side_effect=[{}, {"OBSCURE-BTC": 0.001}]),
+        ) as mock_bulk:
+            result = await build_paper_holdings_and_totals(account)
 
-        async def fake_public_request(endpoint: str, params=None):
-            if endpoint.endswith("/BTC-USD/ticker"):
-                return {"best_bid": "100000", "best_ask": "100000"}
-            raise http_error
+        # 100 USD + 10 * 0.001 BTC * 80000 USD/BTC = 100 + 800 = 900
+        assert result["total_usd_value"] == pytest.approx(900.0)
+        assert mock_bulk.call_count == 2
+        assert mock_bulk.call_args_list[0].args[0] == ["OBSCURE-USD"]
+        assert mock_bulk.call_args_list[1].args[0] == ["OBSCURE-BTC"]
 
-        await api_cache.clear()
-        try:
-            with patch(
-                "app.coinbase_api.public_market_data._public_request",
-                new=AsyncMock(side_effect=fake_public_request),
-            ) as mock_request:
-                first = await build_paper_holdings_and_totals(account)
-                second = await build_paper_holdings_and_totals(account)
+    @pytest.mark.asyncio
+    async def test_coin_missing_from_both_bulk_fetches_valued_at_zero(self):
+        """Failure case: a coin unpriceable via either hop (e.g. delisted)
+        contributes zero rather than crashing or blocking on a per-coin retry."""
+        from app.services.paper_valuation_service import build_paper_holdings_and_totals
 
-            assert first["total_usd_value"] == pytest.approx(50.0)
-            assert second["total_usd_value"] == pytest.approx(50.0)
-            assert mock_request.await_count == 3
-        finally:
-            await api_cache.clear()
+        account = MagicMock()
+        account.paper_balances = json.dumps({"USD": 50.0, "RONIN": 10.0})
+
+        with patch(
+            "app.services.paper_valuation_service.get_public_btc_usd_price",
+            new=AsyncMock(return_value=80000.0),
+        ), patch(
+            "app.services.paper_valuation_service.bulk_prices_for_products",
+            new=AsyncMock(return_value={}),
+        ):
+            first = await build_paper_holdings_and_totals(account)
+            second = await build_paper_holdings_and_totals(account)
+
+        assert first["total_usd_value"] == pytest.approx(50.0)
+        assert second["total_usd_value"] == pytest.approx(50.0)
+
+    @pytest.mark.asyncio
+    async def test_skips_dust_balances(self):
+        """Edge case: balances below the dust threshold are excluded from
+        holdings entirely and never enter the bulk price request."""
+        from app.services.paper_valuation_service import build_paper_holdings_and_totals
+
+        account = MagicMock()
+        account.paper_balances = json.dumps({"USD": 100.0, "SHIB": 1e-8})
+
+        with patch(
+            "app.services.paper_valuation_service.get_public_btc_usd_price",
+            new=AsyncMock(return_value=80000.0),
+        ), patch(
+            "app.services.paper_valuation_service.bulk_prices_for_products",
+            new=AsyncMock(return_value={}),
+        ) as mock_bulk:
+            result = await build_paper_holdings_and_totals(account)
+
+        assert result["holdings_count"] == 1
+        assert result["total_usd_value"] == pytest.approx(100.0)
+        mock_bulk.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_no_altcoins_never_calls_bulk_fetch(self):
+        """Edge case: an account holding only BTC/fiat never triggers a bulk
+        price request at all."""
+        from app.services.paper_valuation_service import build_paper_holdings_and_totals
+
+        account = MagicMock()
+        account.paper_balances = json.dumps({"BTC": 1.0, "USD": 100.0})
+
+        with patch(
+            "app.services.paper_valuation_service.get_public_btc_usd_price",
+            new=AsyncMock(return_value=80000.0),
+        ), patch(
+            "app.services.paper_valuation_service.bulk_prices_for_products",
+            new=AsyncMock(),
+        ) as mock_bulk:
+            result = await build_paper_holdings_and_totals(account)
+
+        assert result["total_usd_value"] == pytest.approx(80100.0)
+        mock_bulk.assert_not_called()
