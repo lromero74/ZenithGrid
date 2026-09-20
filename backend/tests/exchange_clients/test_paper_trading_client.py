@@ -129,6 +129,18 @@ def _patch_session_maker():
         yield
 
 
+@pytest.fixture(autouse=True)
+async def _clear_api_cache():
+    """calculate_aggregate_{usd,btc}_value cache by account_id in the
+    process-wide api_cache — clear it so tests using the same mock account_id
+    don't read a previous test's cached result.
+    """
+    from app.cache import api_cache
+    await api_cache.clear()
+    yield
+    await api_cache.clear()
+
+
 def _make_mock_real_client(price=50000.0):
     """Create a mock real exchange client for price data."""
     client = AsyncMock()
@@ -561,24 +573,39 @@ class TestBalanceMethods:
 # =========================================================
 
 
+def _patch_bulk_prices(price_maps):
+    """Patch bulk_prices_for_products with a sequence of return values —
+    one per call, in order (primary fetch first, then fallback fetch).
+    A single dict is fine when the code only makes one bulk call.
+    """
+    if isinstance(price_maps, dict):
+        price_maps = [price_maps]
+    return patch(
+        "app.coinbase_api.public_market_data.bulk_prices_for_products",
+        AsyncMock(side_effect=list(price_maps) + [{}] * 10),
+    )
+
+
 class TestAggregateValues:
-    """Tests for aggregate BTC/USD value calculations."""
+    """Tests for aggregate BTC/USD value calculations.
+
+    These are priced via TWO batched bulk_prices_for_products() calls (primary
+    quote, then a fallback quote for anything missing) — never a per-currency
+    get_current_price() call. See TestCalculateMarketBudgetPricing for the
+    sibling budget-calculation fix this mirrors.
+    """
 
     @pytest.mark.asyncio
     async def test_calculate_aggregate_btc_value(self):
         """Happy path: calculates total portfolio value in BTC."""
         balances = {"BTC": 1.0, "ETH": 10.0, "USD": 50000.0, "USDC": 0.0, "USDT": 0.0}
         account = _make_mock_account(paper_balances=balances)
-        db = _make_mock_db()
         real_client = AsyncMock()
-
-        async def fake_price(product_id):
-            return {"ETH-BTC": 0.05}.get(product_id, 0.0)
-        real_client.get_current_price = AsyncMock(side_effect=fake_price)
         real_client.get_btc_usd_price = AsyncMock(return_value=50000.0)
-        client = PaperTradingClient(account, db, real_client=real_client)
+        client = PaperTradingClient(account, real_client=real_client)
 
-        result = await client.calculate_aggregate_btc_value()
+        with _patch_bulk_prices({"ETH-BTC": 0.05}):
+            result = await client.calculate_aggregate_btc_value()
         # 1.0 BTC + (10 ETH * 0.05 BTC/ETH) + (50000 USD / 50000 USD/BTC)
         # = 1.0 + 0.5 + 1.0 = 2.5
         assert result == pytest.approx(2.5)
@@ -588,23 +615,20 @@ class TestAggregateValues:
         """Happy path: calculates total portfolio value in USD."""
         balances = {"BTC": 1.0, "ETH": 10.0, "USD": 10000.0, "USDC": 0.0, "USDT": 0.0}
         account = _make_mock_account(paper_balances=balances)
-        db = _make_mock_db()
         real_client = AsyncMock()
         real_client.get_btc_usd_price = AsyncMock(return_value=50000.0)
+        client = PaperTradingClient(account, real_client=real_client)
 
-        async def fake_price(product_id):
-            return {"BTC-USD": 50000.0, "ETH-USD": 3000.0}.get(product_id, 0.0)
-        real_client.get_current_price = AsyncMock(side_effect=fake_price)
-        client = PaperTradingClient(account, db, real_client=real_client)
-
-        result = await client.calculate_aggregate_usd_value()
+        with _patch_bulk_prices({"BTC-USD": 50000.0, "ETH-USD": 3000.0}):
+            result = await client.calculate_aggregate_usd_value()
         # 10000 USD + (1 BTC * 50000) + (10 ETH * 3000)
         # = 10000 + 50000 + 30000 = 90000
         assert result == pytest.approx(90000.0)
 
     @pytest.mark.asyncio
     async def test_calculate_aggregate_usd_value_includes_altcoins(self):
-        """Happy path: altcoin balances are included in USD aggregate value."""
+        """Happy path: altcoin balances are included in USD aggregate value,
+        priced in ONE bulk call covering all of them at once."""
         balances = {
             "USD": 800.0, "USDC": 0.0, "USDT": 0.0,
             "BTC": 0.0, "ETH": 0.0,
@@ -613,19 +637,16 @@ class TestAggregateValues:
         account = _make_mock_account(paper_balances=balances)
         real_client = AsyncMock()
         real_client.get_btc_usd_price = AsyncMock(return_value=80000.0)
-        real_client.get_eth_usd_price = AsyncMock(return_value=3000.0)
-
-        # get_current_price returns different prices per pair
-        async def fake_price(product_id):
-            prices = {"HBAR-USD": 0.10, "DOT-USD": 5.0, "AMP-USD": 0.005}
-            return prices.get(product_id, 0.0)
-        real_client.get_current_price = AsyncMock(side_effect=fake_price)
-
         client = PaperTradingClient(account, real_client=real_client)
-        result = await client.calculate_aggregate_usd_value()
+
+        prices = {"HBAR-USD": 0.10, "DOT-USD": 5.0, "AMP-USD": 0.005}
+        with _patch_bulk_prices(prices) as mock_bulk:
+            result = await client.calculate_aggregate_usd_value()
         # 800 USD + 500*0.10 HBAR + 10*5.0 DOT + 3000*0.005 AMP
         # = 800 + 50 + 50 + 15 = 915
         assert result == pytest.approx(915.0)
+        assert mock_bulk.call_count == 1  # everything covered by the primary fetch
+        assert set(mock_bulk.call_args[0][0]) == {"HBAR-USD", "DOT-USD", "AMP-USD"}
 
     @pytest.mark.asyncio
     async def test_calculate_aggregate_btc_value_includes_altcoins(self):
@@ -638,20 +659,17 @@ class TestAggregateValues:
         account = _make_mock_account(paper_balances=balances)
         real_client = AsyncMock()
         real_client.get_btc_usd_price = AsyncMock(return_value=80000.0)
-
-        async def fake_price(product_id):
-            prices = {"SOL-BTC": 0.002}
-            return prices.get(product_id, 0.0)
-        real_client.get_current_price = AsyncMock(side_effect=fake_price)
-
         client = PaperTradingClient(account, real_client=real_client)
-        result = await client.calculate_aggregate_btc_value()
+
+        with _patch_bulk_prices({"SOL-BTC": 0.002}):
+            result = await client.calculate_aggregate_btc_value()
         # 1.0 BTC + 5*0.002 SOL-BTC = 1.0 + 0.01 = 1.01
         assert result == pytest.approx(1.01)
 
     @pytest.mark.asyncio
     async def test_aggregate_usd_value_uses_btc_fallback(self):
-        """Happy path: coin with no USD pair falls back via BTC → USD."""
+        """Happy path: coin missing from the USD bulk fetch falls back via a
+        second, also-batched BTC bulk fetch → USD."""
         balances = {
             "USD": 1000.0, "USDC": 0.0, "USDT": 0.0,
             "BTC": 0.0, "ETH": 0.0,
@@ -660,24 +678,21 @@ class TestAggregateValues:
         account = _make_mock_account(paper_balances=balances)
         real_client = AsyncMock()
         real_client.get_btc_usd_price = AsyncMock(return_value=80000.0)
-
-        # OBSCURE-USD fails, OBSCURE-BTC works
-        async def fake_price(product_id):
-            if product_id == "OBSCURE-USD":
-                return None  # no direct USD pair
-            if product_id == "OBSCURE-BTC":
-                return 0.001  # 0.001 BTC per OBSCURE
-            return 0.0
-        real_client.get_current_price = AsyncMock(side_effect=fake_price)
-
         client = PaperTradingClient(account, real_client=real_client)
-        result = await client.calculate_aggregate_usd_value()
+
+        # First (USD) bulk call misses OBSCURE-USD; second (BTC) call covers it
+        with _patch_bulk_prices([{}, {"OBSCURE-BTC": 0.001}]) as mock_bulk:
+            result = await client.calculate_aggregate_usd_value()
         # 1000 USD + 10 * 0.001 BTC * 80000 USD/BTC = 1000 + 800 = 1800
         assert result == pytest.approx(1800.0)
+        assert mock_bulk.call_count == 2
+        assert mock_bulk.call_args_list[0].args[0] == ["OBSCURE-USD"]
+        assert mock_bulk.call_args_list[1].args[0] == ["OBSCURE-BTC"]
 
     @pytest.mark.asyncio
     async def test_aggregate_btc_value_uses_usd_fallback(self):
-        """Happy path: coin with no BTC pair falls back via USD → BTC."""
+        """Happy path: coin missing from the BTC bulk fetch falls back via a
+        second, also-batched USD bulk fetch → BTC."""
         balances = {
             "BTC": 1.0, "ETH": 0.0,
             "USD": 0.0, "USDC": 0.0, "USDT": 0.0,
@@ -686,70 +701,18 @@ class TestAggregateValues:
         account = _make_mock_account(paper_balances=balances)
         real_client = AsyncMock()
         real_client.get_btc_usd_price = AsyncMock(return_value=80000.0)
-
-        # HBAR-BTC fails, HBAR-USD works
-        async def fake_price(product_id):
-            if product_id == "HBAR-BTC":
-                return None
-            if product_id == "HBAR-USD":
-                return 0.10
-            return 0.0
-        real_client.get_current_price = AsyncMock(side_effect=fake_price)
-
         client = PaperTradingClient(account, real_client=real_client)
-        result = await client.calculate_aggregate_btc_value()
+
+        with _patch_bulk_prices([{}, {"HBAR-USD": 0.10}]) as mock_bulk:
+            result = await client.calculate_aggregate_btc_value()
         # 1.0 BTC + 1000 * 0.10 USD / 80000 USD/BTC = 1.0 + 0.00125 = 1.00125
         assert result == pytest.approx(1.00125)
-
-    @pytest.mark.asyncio
-    async def test_aggregate_btc_value_skips_unlisted_btc_pair_before_usd_fallback(self):
-        """USD-only coins should not probe missing COIN-BTC pairs before USD fallback."""
-        balances = {
-            "BTC": 1.0, "ETH": 0.0,
-            "USD": 0.0, "USDC": 0.0, "USDT": 0.0,
-            "HBAR": 1000.0,
-        }
-        account = _make_mock_account(paper_balances=balances)
-        real_client = AsyncMock()
-        real_client.get_btc_usd_price = AsyncMock(return_value=80000.0)
-        real_client.list_products = AsyncMock(return_value=[
-            {"product_id": "BTC-USD"},
-            {"product_id": "HBAR-USD"},
-        ])
-        real_client.get_current_price = AsyncMock(return_value=0.10)
-
-        client = PaperTradingClient(account, real_client=real_client)
-        result = await client.calculate_aggregate_btc_value()
-
-        assert result == pytest.approx(1.00125)
-        real_client.get_current_price.assert_awaited_once_with("HBAR-USD")
-
-    @pytest.mark.asyncio
-    async def test_aggregate_usd_value_skips_unlisted_usd_pair_before_btc_fallback(self):
-        """BTC-only coins should not probe missing COIN-USD pairs before BTC fallback."""
-        balances = {
-            "USD": 1000.0, "USDC": 0.0, "USDT": 0.0,
-            "BTC": 0.0, "ETH": 0.0,
-            "OBSCURE": 10.0,
-        }
-        account = _make_mock_account(paper_balances=balances)
-        real_client = AsyncMock()
-        real_client.get_btc_usd_price = AsyncMock(return_value=80000.0)
-        real_client.list_products = AsyncMock(return_value=[
-            {"product_id": "BTC-USD"},
-            {"product_id": "OBSCURE-BTC"},
-        ])
-        real_client.get_current_price = AsyncMock(return_value=0.001)
-
-        client = PaperTradingClient(account, real_client=real_client)
-        result = await client.calculate_aggregate_usd_value()
-
-        assert result == pytest.approx(1800.0)
-        real_client.get_current_price.assert_awaited_once_with("OBSCURE-BTC")
+        assert mock_bulk.call_count == 2
 
     @pytest.mark.asyncio
     async def test_aggregate_usd_value_altcoin_price_failure_skipped(self):
-        """Edge case: failing altcoin price doesn't break aggregate calculation."""
+        """Failure case: a coin missing from BOTH bulk fetches (e.g. genuinely
+        delisted) contributes 0 rather than breaking the aggregate calc."""
         balances = {
             "USD": 1000.0, "USDC": 0.0, "USDT": 0.0,
             "BTC": 0.0, "ETH": 0.0,
@@ -758,16 +721,16 @@ class TestAggregateValues:
         account = _make_mock_account(paper_balances=balances)
         real_client = AsyncMock()
         real_client.get_btc_usd_price = AsyncMock(return_value=80000.0)
-        real_client.get_current_price = AsyncMock(side_effect=Exception("No price"))
-
         client = PaperTradingClient(account, real_client=real_client)
-        result = await client.calculate_aggregate_usd_value()
-        # HBAR price fails on both paths, but USD balance is still counted
+
+        with _patch_bulk_prices([{}, {}]):
+            result = await client.calculate_aggregate_usd_value()
+        # HBAR priced 0 on both hops, but USD balance is still counted
         assert result == pytest.approx(1000.0)
 
     @pytest.mark.asyncio
     async def test_aggregate_usd_value_skips_dust(self):
-        """Edge case: tiny dust balances are skipped (not worth pricing)."""
+        """Edge case: tiny dust balances are excluded from the bulk price request entirely."""
         balances = {
             "USD": 1000.0, "USDC": 0.0, "USDT": 0.0,
             "BTC": 1e-9, "ETH": 0.0,
@@ -776,30 +739,64 @@ class TestAggregateValues:
         account = _make_mock_account(paper_balances=balances)
         real_client = AsyncMock()
         real_client.get_btc_usd_price = AsyncMock(return_value=80000.0)
-        real_client.get_eth_usd_price = AsyncMock(return_value=3000.0)
-        # Should NOT be called for dust amounts
-        real_client.get_current_price = AsyncMock(return_value=100.0)
-
         client = PaperTradingClient(account, real_client=real_client)
-        result = await client.calculate_aggregate_usd_value()
+
+        with _patch_bulk_prices({}) as mock_bulk:
+            result = await client.calculate_aggregate_usd_value()
         assert result == pytest.approx(1000.0, abs=0.01)
-        # get_current_price should not be called for dust
-        real_client.get_current_price.assert_not_called()
+        # Dust balances (BTC/DASH/UNI, all below _DUST_THRESHOLD) never enter
+        # the priceable set, so no bulk fetch is even attempted.
+        mock_bulk.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_aggregate_btc_value_price_failure_graceful(self):
-        """Edge case: price fetch failure is handled gracefully."""
+        """Edge case: bulk price fetch failure is handled gracefully."""
         balances = {"BTC": 1.0, "USD": 0.0, "USDC": 0.0, "USDT": 0.0}
         account = _make_mock_account(paper_balances=balances)
-        db = _make_mock_db()
         real_client = AsyncMock()
-        real_client.get_current_price = AsyncMock(side_effect=Exception("Network error"))
         real_client.get_btc_usd_price = AsyncMock(side_effect=Exception("Network error"))
-        client = PaperTradingClient(account, db, real_client=real_client)
+        client = PaperTradingClient(account, real_client=real_client)
 
-        # Should still return BTC balance even if price fetches fail
+        # No other non-fiat balances, so no bulk fetch is even attempted —
+        # should still return the raw BTC balance even if BTC-USD price fails.
         result = await client.calculate_aggregate_btc_value()
         assert result == pytest.approx(1.0)
+
+    @pytest.mark.asyncio
+    async def test_aggregate_usd_value_is_cached(self):
+        """Happy path: a second call within the TTL reuses the cached value
+        instead of hitting bulk_prices_for_products again — this is what
+        keeps a 60s-polled endpoint from repeating an expensive calculation.
+        """
+        balances = {"USD": 1000.0, "USDC": 0.0, "USDT": 0.0, "BTC": 0.0, "ETH": 0.0, "HBAR": 500.0}
+        account = _make_mock_account(paper_balances=balances)
+        real_client = AsyncMock()
+        real_client.get_btc_usd_price = AsyncMock(return_value=80000.0)
+        client = PaperTradingClient(account, real_client=real_client)
+
+        with _patch_bulk_prices({"HBAR-USD": 0.10}) as mock_bulk:
+            first = await client.calculate_aggregate_usd_value()
+            second = await client.calculate_aggregate_usd_value()
+
+        assert first == second == pytest.approx(1050.0)
+        assert mock_bulk.call_count == 1  # second call served from cache
+
+    @pytest.mark.asyncio
+    async def test_aggregate_btc_value_bypass_cache_refetches(self):
+        """Edge case: bypass_cache=True skips the cached value and refetches."""
+        balances = {"BTC": 1.0, "USD": 0.0, "USDC": 0.0, "USDT": 0.0, "ETH": 0.0, "SOL": 5.0}
+        account = _make_mock_account(paper_balances=balances)
+        real_client = AsyncMock()
+        real_client.get_btc_usd_price = AsyncMock(return_value=80000.0)
+        client = PaperTradingClient(account, real_client=real_client)
+
+        with _patch_bulk_prices([{"SOL-BTC": 0.002}, {"SOL-BTC": 0.003}]) as mock_bulk:
+            first = await client.calculate_aggregate_btc_value()
+            second = await client.calculate_aggregate_btc_value(bypass_cache=True)
+
+        assert first == pytest.approx(1.01)
+        assert second == pytest.approx(1.015)
+        assert mock_bulk.call_count == 2
 
 
 # =========================================================
