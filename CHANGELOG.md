@@ -2,6 +2,22 @@
 
 ## [Unreleased]
 
+## [v3.46.2] - 2026-09-20
+
+### Fixed
+
+- Rummy 500 round scoring now follows the standard rules: each player scores
+  the cards they melded or laid off, minus the cards left in their own hand.
+  Previously all meld points went to whoever went out, regardless of who
+  melded them.
+- Canasta multiplayer now has a How to Play button showing the full rules;
+  previously the rules were only reachable from single-player mode.
+- Cleaned up duplicated game code behind shared modules (one rules-modal
+  shell, one hand-sorting helper, one wild-value list), fixed per-frame
+  memory churn in Dino Runner and Space Invaders, and split the oversized
+  Canasta multiplayer file into a game component plus a game-logic module.
+  No gameplay or visual changes besides the fixes above.
+
 ## [v3.46.1] - 2026-09-19
 
 ### Fixed

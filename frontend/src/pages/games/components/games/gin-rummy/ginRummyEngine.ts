@@ -4,7 +4,7 @@
  * 2-player (human vs AI). Draw, discard, form melds, knock or go gin.
  */
 
-import { createDeck, shuffleDeck, type Card, type Suit } from '../../../utils/cardUtils'
+import { createDeck, shuffleDeck, sortHand, type Card, type Suit } from '../../../utils/cardUtils'
 
 // ── Types ────────────────────────────────────────────────────────────
 
@@ -152,10 +152,6 @@ export function createGinRummyGame(): GinRummyState {
     message: 'Draw from the pile or discard pile',
     targetScore: TARGET_SCORE,
   }
-}
-
-function sortHand(hand: Card[]): Card[] {
-  return [...hand].sort((a, b) => a.suit.localeCompare(b.suit) || a.rank - b.rank)
 }
 
 // ── Actions ──────────────────────────────────────────────────────────

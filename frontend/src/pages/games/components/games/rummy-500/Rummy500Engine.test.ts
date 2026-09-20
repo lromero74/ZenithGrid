@@ -206,22 +206,22 @@ describe('isValidMeld', () => {
 
 describe('canLayOff', () => {
   test('can add 6 of hearts to run 3-4-5 of hearts', () => {
-    const meld: Meld = { cards: [card(3, 'hearts'), card(4, 'hearts'), card(5, 'hearts')], type: 'run' }
+    const meld: Meld = { cards: [card(3, 'hearts'), card(4, 'hearts'), card(5, 'hearts')], type: 'run', byPlayer: [0, 0, 0] }
     expect(canLayOff(card(6, 'hearts'), meld)).toBe(true)
   })
 
   test('can add 2 of hearts to run 3-4-5 of hearts (prepend)', () => {
-    const meld: Meld = { cards: [card(3, 'hearts'), card(4, 'hearts'), card(5, 'hearts')], type: 'run' }
+    const meld: Meld = { cards: [card(3, 'hearts'), card(4, 'hearts'), card(5, 'hearts')], type: 'run', byPlayer: [0, 0, 0] }
     expect(canLayOff(card(2, 'hearts'), meld)).toBe(true)
   })
 
   test('cannot add 7 of diamonds to run 3-4-5 of hearts (wrong suit)', () => {
-    const meld: Meld = { cards: [card(3, 'hearts'), card(4, 'hearts'), card(5, 'hearts')], type: 'run' }
+    const meld: Meld = { cards: [card(3, 'hearts'), card(4, 'hearts'), card(5, 'hearts')], type: 'run', byPlayer: [0, 0, 0] }
     expect(canLayOff(card(7, 'diamonds'), meld)).toBe(false)
   })
 
   test('can add 4th card of same rank to a set', () => {
-    const meld: Meld = { cards: [card(9, 'hearts'), card(9, 'diamonds'), card(9, 'clubs')], type: 'set' }
+    const meld: Meld = { cards: [card(9, 'hearts'), card(9, 'diamonds'), card(9, 'clubs')], type: 'set', byPlayer: [0, 0, 0] }
     expect(canLayOff(card(9, 'spades'), meld)).toBe(true)
   })
 
@@ -229,22 +229,23 @@ describe('canLayOff', () => {
     const meld: Meld = {
       cards: [card(9, 'hearts'), card(9, 'diamonds'), card(9, 'clubs'), card(9, 'spades')],
       type: 'set',
+      byPlayer: [0, 0, 0, 0],
     }
     expect(canLayOff(card(9, 'hearts'), meld)).toBe(false)
   })
 
   test('cannot add wrong rank to a set', () => {
-    const meld: Meld = { cards: [card(9, 'hearts'), card(9, 'diamonds'), card(9, 'clubs')], type: 'set' }
+    const meld: Meld = { cards: [card(9, 'hearts'), card(9, 'diamonds'), card(9, 'clubs')], type: 'set', byPlayer: [0, 0, 0] }
     expect(canLayOff(card(10, 'spades'), meld)).toBe(false)
   })
 
   test('can add Ace high to J-Q-K run', () => {
-    const meld: Meld = { cards: [card(11, 'spades'), card(12, 'spades'), card(13, 'spades')], type: 'run' }
+    const meld: Meld = { cards: [card(11, 'spades'), card(12, 'spades'), card(13, 'spades')], type: 'run', byPlayer: [0, 0, 0] }
     expect(canLayOff(card(1, 'spades'), meld)).toBe(true)
   })
 
   test('can add Ace low to 2-3-4 run', () => {
-    const meld: Meld = { cards: [card(2, 'clubs'), card(3, 'clubs'), card(4, 'clubs')], type: 'run' }
+    const meld: Meld = { cards: [card(2, 'clubs'), card(3, 'clubs'), card(4, 'clubs')], type: 'run', byPlayer: [0, 0, 0] }
     expect(canLayOff(card(1, 'clubs'), meld)).toBe(true)
   })
 })
@@ -462,6 +463,7 @@ describe('layOff', () => {
     const existingMeld: Meld = {
       cards: [card(3, 'hearts'), card(4, 'hearts'), card(5, 'hearts')],
       type: 'run',
+      byPlayer: [0, 0, 0],
     }
     const hand = [card(6, 'hearts'), card(9, 'clubs'), card(12, 'spades'),
                   card(1, 'diamonds'), card(7, 'clubs'), card(10, 'spades'),
@@ -481,6 +483,7 @@ describe('layOff', () => {
     const existingMeld: Meld = {
       cards: [card(9, 'hearts'), card(9, 'diamonds'), card(9, 'clubs')],
       type: 'set',
+      byPlayer: [0, 0, 0],
     }
     const hand = [card(9, 'spades'), card(5, 'clubs'), card(12, 'spades'),
                   card(1, 'diamonds'), card(7, 'clubs'), card(10, 'spades'),
@@ -500,6 +503,7 @@ describe('layOff', () => {
     const existingMeld: Meld = {
       cards: [card(3, 'hearts'), card(4, 'hearts'), card(5, 'hearts')],
       type: 'run',
+      byPlayer: [0, 0, 0],
     }
     const hand = [card(9, 'clubs'), card(5, 'spades'), card(12, 'hearts'),
                   card(1, 'diamonds'), card(7, 'clubs'), card(10, 'spades'),
@@ -519,6 +523,7 @@ describe('layOff', () => {
     const existingMeld: Meld = {
       cards: [card(3, 'hearts'), card(4, 'hearts'), card(5, 'hearts')],
       type: 'run',
+      byPlayer: [0, 0, 0],
     }
     const hand = [card(6, 'hearts')]
     const state = makeState({
@@ -598,6 +603,7 @@ describe('scoring', () => {
     const meld: Meld = {
       cards: [card(10, 'hearts'), card(10, 'diamonds'), card(10, 'clubs')],
       type: 'set',
+      byPlayer: [0, 0, 0],
     }
     // Player has melded 30 points (three 10s), AI has 0 melded and cards in hand
     const hand: Card[] = [card(9, 'hearts'), card(9, 'diamonds'), card(9, 'clubs')]
@@ -617,12 +623,103 @@ describe('scoring', () => {
     expect(next.scores[0]).toBeGreaterThan(0)
   })
 
+  test('each player scores only their own melds minus their own hand', () => {
+    // AI already melded three 10s (30 pts). Player melds three 9s (27 pts) to go out.
+    const aiMeld: Meld = {
+      cards: [card(10, 'hearts'), card(10, 'diamonds'), card(10, 'clubs')],
+      type: 'set',
+      byPlayer: [1, 1, 1],
+    }
+    const hand: Card[] = [card(9, 'hearts'), card(9, 'diamonds'), card(9, 'clubs')]
+    const state = makeState({
+      hands: [hand, [card(5, 'spades')]],
+      melds: [aiMeld],
+      phase: 'meld',
+      hasDrawn: true,
+      selectedCards: [0, 1, 2],
+    })
+    const next = meldCards(state)
+    expect(next.phase).toBe('roundOver')
+    // Player: 27 melded, empty hand → +27. AI: 30 melded, 5 in hand → +25.
+    expect(next.scores).toEqual([27, 25])
+  })
+
+  test('lay-off credit goes to the player who laid off, not the meld owner', () => {
+    // AI owns a set of three 9s; player holds the 9 of spades and lays it off to go out.
+    const aiMeld: Meld = {
+      cards: [card(9, 'hearts'), card(9, 'diamonds'), card(9, 'clubs')],
+      type: 'set',
+      byPlayer: [1, 1, 1],
+    }
+    const state = makeState({
+      hands: [[card(9, 'spades')], [card(5, 'spades')]],
+      melds: [aiMeld],
+      phase: 'meld',
+      hasDrawn: true,
+    })
+    const next = layOff(state, 0, 0)
+    expect(next.phase).toBe('roundOver')
+    // Player: 9 laid off, empty hand → +9. AI: 27 melded, 5 in hand → +22.
+    expect(next.scores).toEqual([9, 22])
+  })
+
+  test('lay-off onto a run keeps ownership aligned through the re-sort', () => {
+    // AI owns 3-4-5 of hearts; player lays off the 2, which sorts to the front.
+    // Ownership must travel with the card, not stay at the appended index.
+    const aiMeld: Meld = {
+      cards: [card(3, 'hearts'), card(4, 'hearts'), card(5, 'hearts')],
+      type: 'run',
+      byPlayer: [1, 1, 1],
+    }
+    const state = makeState({
+      hands: [[card(2, 'hearts')], [card(5, 'spades')]],
+      melds: [aiMeld],
+      phase: 'meld',
+      hasDrawn: true,
+    })
+    const next = layOff(state, 0, 0)
+    expect(next.phase).toBe('roundOver')
+    expect(next.melds[0].cards.map(c => c.rank)).toEqual([2, 3, 4, 5])
+    expect(next.melds[0].byPlayer).toEqual([0, 1, 1, 1])
+    // Player: 2 laid off, empty hand → +2. AI: 12 melded, 5 in hand → +7.
+    expect(next.scores).toEqual([2, 7])
+  })
+
+  test('stock-out round scores each side own melds minus own hand', () => {
+    // No one goes out: each side keeps own meld credit, loses own deadwood.
+    const melds: Meld[] = [
+      {
+        cards: [card(7, 'hearts'), card(7, 'diamonds'), card(7, 'clubs')],
+        type: 'set',
+        byPlayer: [0, 0, 0],
+      },
+      {
+        cards: [card(3, 'spades'), card(4, 'spades'), card(5, 'spades')],
+        type: 'run',
+        byPlayer: [1, 1, 1],
+      },
+    ]
+    const state = makeState({
+      hands: [[card(13, 'hearts'), card(2, 'clubs')], [card(11, 'diamonds')]],
+      melds,
+      stock: [],
+      phase: 'meld',
+      hasDrawn: true,
+    })
+    // Discard the 2 of clubs with an empty stock → round ends, no going-out player.
+    const next = discard(state, 1)
+    expect(next.phase).toBe('roundOver')
+    // Player: 21 melded, K(10) left after discarding the 2 → +11. AI: 12 melded, 10 left → +2.
+    expect(next.scores).toEqual([11, 2])
+  })
+
   test('unmelded cards in hand count negative', () => {
     // Set up a round-over where player has cards remaining
     // Use empty stock to trigger round over
     const meld: Meld = {
       cards: [card(10, 'hearts'), card(10, 'diamonds'), card(10, 'clubs')],
       type: 'set',
+      byPlayer: [0, 0, 0],
     }
     const hand = [card(13, 'hearts'), card(12, 'spades'), card(11, 'diamonds'),
                   card(5, 'clubs'), card(7, 'hearts'), card(9, 'diamonds'),
@@ -690,6 +787,7 @@ describe('game over at 500 points', () => {
       melds: [{
         cards: [card(10, 'hearts'), card(10, 'diamonds'), card(10, 'clubs')],
         type: 'set' as const,
+        byPlayer: [0, 0, 0],
       }],
       phase: 'meld',
       hasDrawn: true,
@@ -734,6 +832,7 @@ describe('Ace value context', () => {
     const meld: Meld = {
       cards: [card(12, 'hearts'), card(13, 'hearts'), card(1, 'hearts')],
       type: 'run',
+      byPlayer: [0, 0, 0],
     }
     // High ace in a run: A=15, K=10, Q=10 = 35 total
     // We need a function to score a meld. cardValue returns base value;

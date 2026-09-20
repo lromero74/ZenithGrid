@@ -5,7 +5,7 @@
  * First to 500 cumulative points wins.
  */
 
-import { createDeck, shuffleDeck, type Card, type Suit } from '../../../utils/cardUtils'
+import { createDeck, shuffleDeck, sortHand, type Card, type Suit } from '../../../utils/cardUtils'
 
 // ── Types ────────────────────────────────────────────────────────────
 
@@ -14,6 +14,8 @@ export type Phase = 'draw' | 'meld' | 'discard' | 'roundOver' | 'gameOver'
 export interface Meld {
   cards: Card[]
   type: 'set' | 'run'
+  /** Owner per card, parallel to `cards`: the player who melded or laid off each card. */
+  byPlayer: number[]
 }
 
 export interface Rummy500State {
@@ -148,12 +150,6 @@ export function canLayOff(card: Card, meld: Meld): boolean {
   return false
 }
 
-// ── Hand sorting ─────────────────────────────────────────────────────
-
-function sortHand(hand: Card[]): Card[] {
-  return [...hand].sort((a, b) => a.suit.localeCompare(b.suit) || a.rank - b.rank)
-}
-
 // ── Game creation ────────────────────────────────────────────────────
 
 export function createRummy500Game(): Rummy500State {
@@ -178,65 +174,28 @@ export function createRummy500Game(): Rummy500State {
 
 // ── Score calculation ────────────────────────────────────────────────
 
-/** Score melds for their point values. Ace in high run = 15. */
-function scoreMelds(melds: Meld[]): number {
-  let total = 0
-  for (const meld of melds) {
-    for (const c of meld.cards) {
-      total += meldCardValue(c, meld)
-    }
-  }
-  return total
-}
-
-/** Calculate scores at round end. Player who goes out gets meld points. Both lose hand points. */
-function resolveRoundScores(state: Rummy500State, goingOutPlayer: number | null): number[] {
+/**
+ * Calculate scores at round end. Each player scores the cards they melded
+ * or laid off (positive) minus the cards left in their own hand (negative).
+ * Going out earns no extra bonus — the reward is an empty hand.
+ */
+function resolveRoundScores(state: Rummy500State): number[] {
   const newScores = [...state.scores]
 
   for (let p = 0; p < 2; p++) {
-    // Subtract hand penalty
+    // Subtract hand penalty: unmelded cards left in this player's hand count negative.
     const handPenalty = state.hands[p].reduce((sum, c) => sum + cardValue(c), 0)
-
-    // Add meld bonus — in Rummy 500, each player scores their own melds positively.
-    // Since we don't track per-player meld ownership in this simplified version,
-    // we give meld credit to the player who went out (they formed the most melds typically).
-    // For fairness: each card in a meld counts for the player who put it there.
-    // Since we can't track that, we'll just do: both players subtract hand cards,
-    // and the melds score goes to no one (net zero effect), OR:
-    //
-    // Standard Rummy 500: EACH player scores their OWN melded cards as positive,
-    // their OWN hand cards as negative. Since we share the melds array,
-    // we'll track "meldedByPlayer" on each meld. But to keep it simple for now:
-    //
-    // Actually the most common approach: score = (value of cards you melded/laid off)
-    //   minus (value of cards left in your hand).
-    // We don't have per-card ownership in the melds, so:
-    // - Going out player: all their cards are melded → score all melds positive, 0 hand penalty
-    // - Other player: score 0 melds (they may have some), but lose hand penalty
-    //
-    // Simplest correct approach that matches real Rummy 500:
-    // Since we DON'T track who melded what, we'll use:
-    // - The round winner (goes out) scores the total of OPPONENT's remaining hand cards
-    //   as bonus. This rewards going out.
-    // - Both players: melded cards count positive, hand cards count negative.
-    // Since we can't separate player's melds, we just use hand penalty only.
-
     newScores[p] -= handPenalty
   }
 
-  // The player who went out gets a bonus: total value of opponent's remaining hand
-  if (goingOutPlayer !== null) {
-    const opponent = 1 - goingOutPlayer
-    const opponentHandValue = state.hands[opponent].reduce((sum, c) => sum + cardValue(c), 0)
-    newScores[goingOutPlayer] += opponentHandValue
-  }
-
-  // Add meld values to scores for both players proportionally
-  // Since we can't track ownership, give all meld value to both equally (not ideal)
-  // Better approach: give meld value to going-out player since they completed the melds
-  if (goingOutPlayer !== null) {
-    const meldValue = scoreMelds(state.melds)
-    newScores[goingOutPlayer] += meldValue
+  // Add meld credit to whoever put each card there (melder or lay-er).
+  for (const meld of state.melds) {
+    meld.cards.forEach((c, i) => {
+      const owner = meld.byPlayer[i]
+      if (owner === 0 || owner === 1) {
+        newScores[owner] += meldCardValue(c, meld)
+      }
+    })
   }
 
   return newScores
@@ -245,7 +204,7 @@ function resolveRoundScores(state: Rummy500State, goingOutPlayer: number | null)
 // ── Check for round/game end ─────────────────────────────────────────
 
 function checkRoundEnd(state: Rummy500State, goingOutPlayer: number | null): Rummy500State {
-  const scores = resolveRoundScores(state, goingOutPlayer)
+  const scores = resolveRoundScores(state)
   const gameOver = scores.some(s => s >= WINNING_SCORE)
 
   let message: string
@@ -344,7 +303,11 @@ export function meldCards(state: Rummy500State): Rummy500State {
     newHand.splice(idx, 1)
   }
 
-  const newMeld: Meld = { cards: selectedCardObjs, type: validation.type }
+  const newMeld: Meld = {
+    cards: selectedCardObjs,
+    type: validation.type,
+    byPlayer: selectedCardObjs.map(() => state.currentPlayer),
+  }
   const melds = [...state.melds, newMeld]
 
   const hands = state.hands.map((h, i) =>
@@ -379,20 +342,27 @@ export function layOff(state: Rummy500State, cardIndex: number, meldIndex: numbe
 
   if (!canLayOff(card, meld)) return state
 
-  // Add card to meld
-  const newMeldCards = [...meld.cards, card]
+  // Add card to meld, keeping per-card ownership aligned with the cards
+  // (run melds re-sort, which would strand a plain appended owner entry).
+  const paired = [
+    ...meld.cards.map((c, idx) => ({ card: c, owner: meld.byPlayer[idx] })),
+    { card, owner: state.currentPlayer },
+  ]
   // Sort run cards by rank for consistency
   if (meld.type === 'run') {
-    newMeldCards.sort((a, b) => {
-      // Handle high ace: if run has a king, ace sorts high (14)
-      const rankA = a.rank === 1 && newMeldCards.some(c => c.rank === 13) ? 14 : a.rank
-      const rankB = b.rank === 1 && newMeldCards.some(c => c.rank === 13) ? 14 : b.rank
+    // Handle high ace: if run has a king, ace sorts high (14)
+    const hasKing = paired.some(p => p.card.rank === 13)
+    paired.sort((a, b) => {
+      const rankA = a.card.rank === 1 && hasKing ? 14 : a.card.rank
+      const rankB = b.card.rank === 1 && hasKing ? 14 : b.card.rank
       return rankA - rankB
     })
   }
 
   const melds = state.melds.map((m, i) =>
-    i === meldIndex ? { ...m, cards: newMeldCards } : m
+    i === meldIndex
+      ? { ...m, cards: paired.map(p => p.card), byPlayer: paired.map(p => p.owner) }
+      : m
   )
 
   const newHand = [...hand]
@@ -645,7 +615,7 @@ function aiMeldAll(state: Rummy500State): Rummy500State {
       current = {
         ...current,
         hands: [current.hands[0], sortHand(newHand)],
-        melds: [...current.melds, { cards, type: best.type }],
+        melds: [...current.melds, { cards, type: best.type, byPlayer: cards.map(() => 1) }],
       }
       foundMeld = true
     }
@@ -666,14 +636,18 @@ function aiLayOffAll(state: Rummy500State): Rummy500State {
     for (let ci = 0; ci < aiHand.length; ci++) {
       for (let mi = 0; mi < current.melds.length; mi++) {
         if (canLayOff(aiHand[ci], current.melds[mi])) {
-          // Lay off this card
+          // Lay off this card, keeping per-card ownership aligned (see layOff).
           const card = aiHand[ci]
           const meld = current.melds[mi]
-          const newMeldCards = [...meld.cards, card]
+          const paired = [
+            ...meld.cards.map((c, idx) => ({ card: c, owner: meld.byPlayer[idx] })),
+            { card, owner: 1 },
+          ]
           if (meld.type === 'run') {
-            newMeldCards.sort((a, b) => {
-              const rankA = a.rank === 1 && newMeldCards.some(c => c.rank === 13) ? 14 : a.rank
-              const rankB = b.rank === 1 && newMeldCards.some(c => c.rank === 13) ? 14 : b.rank
+            const hasKing = paired.some(p => p.card.rank === 13)
+            paired.sort((a, b) => {
+              const rankA = a.card.rank === 1 && hasKing ? 14 : a.card.rank
+              const rankB = b.card.rank === 1 && hasKing ? 14 : b.card.rank
               return rankA - rankB
             })
           }
@@ -685,7 +659,7 @@ function aiLayOffAll(state: Rummy500State): Rummy500State {
             ...current,
             hands: [current.hands[0], sortHand(newHand)],
             melds: current.melds.map((m, i) =>
-              i === mi ? { ...m, cards: newMeldCards } : m
+              i === mi ? { ...m, cards: paired.map(p => p.card), byPlayer: paired.map(p => p.owner) } : m
             ),
           }
           foundLayOff = true

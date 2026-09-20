@@ -6,7 +6,8 @@
  */
 
 import { useState, useCallback, useRef, useEffect, useMemo } from 'react'
-import { HelpCircle, X } from 'lucide-react'
+import { HelpCircle } from 'lucide-react'
+import { HelpModal } from '../../HelpModal'
 import { GameLayout } from '../../GameLayout'
 import { GameOverModal } from '../../GameOverModal'
 import { CardFace, CardBack } from '../../PlayingCard'
@@ -69,9 +70,7 @@ function SolitaireHelp({ onClose }: { onClose: () => void }) {
   const B = ({ children }: { children: React.ReactNode }) => <span className="text-white font-medium">{children}</span>
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70" onClick={onClose}>
-      <div className="relative w-full max-w-lg max-h-[85vh] overflow-y-auto bg-slate-900 border border-slate-700 rounded-xl shadow-2xl p-5 sm:p-6" onClick={e => e.stopPropagation()}>
-        <button onClick={onClose} className="absolute top-3 right-3 text-slate-400 hover:text-white"><X className="w-5 h-5" /></button>
+    <HelpModal onClose={onClose}>
         <h2 className="text-lg font-bold text-white mb-4">How to Play Solitaire</h2>
 
         <Sec title="Goal">
@@ -115,8 +114,7 @@ function SolitaireHelp({ onClose }: { onClose: () => void }) {
             <Li>Use Undo freely to explore different move sequences.</Li>
           </ul>
         </Sec>
-      </div>
-    </div>
+    </HelpModal>
   )
 }
 
