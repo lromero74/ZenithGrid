@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+## [v3.45.6] - 2026-09-19
+
+### Fixed
+
+- Bots page: loading it for an account with many open positions (demo/paper
+  accounts especially, but any heavily-DCA'd account) could take 10+ seconds.
+  The paper-trading budget calculation priced each open position with its own
+  price lookup one at a time instead of fetching them all in a single batch —
+  now fixed to match the batched approach already used for real exchange
+  accounts.
+
 ## [v3.45.5] - 2026-09-19
 
 ### Fixed
