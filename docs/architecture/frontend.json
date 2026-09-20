@@ -28,7 +28,7 @@
     {
       "file": "pages/News.tsx",
       "route": "/news",
-      "purpose": "Aggregated news, video player, article reader with TTS, sentiment cards. v3.40.4: header and Articles/Videos tabs stay visible during load and error so a slow or failed feed does not trap the other tab; leftover All News heading removed. v3.40.5: Sources button has aria-label 'Manage news sources'."
+      "purpose": "Aggregated news, video player, article reader with TTS, sentiment cards. v3.40.4: header and Articles/Videos tabs stay visible during load and error so a slow or failed feed does not trap the other tab; leftover All News heading removed. v3.40.5: Sources button has aria-label 'Manage news sources'. Articles are now server-side paginated: findArticle is an async lookup via GET /api/news/article-page (instead of an in-memory search over every loaded article) used for jump-to-article from the TTS mini-player/playlist hover-sync, and bulk mark-all-as-seen for articles fetches the full matching ID set from GET /api/news/matching-ids first since the browser only holds the current page."
     },
     {
       "file": "pages/Charts.tsx",
@@ -325,7 +325,7 @@
       },
       {
         "file": "pages/news/helpers.ts",
-        "purpose": "News page helper functions"
+        "purpose": "News page helper functions (video filtering/pagination, seen-status filtering, hover-highlight helpers). Article filtering (filterNewsByCategory, filterNewsBySource, filterByFullArticle) was removed — article filtering now happens server-side (news_service.py), so only video-side helpers remain client-side."
       }
     ],
     "market_sentiment_cards": [
@@ -1013,11 +1013,15 @@
         },
         {
           "file": "pages/news/hooks/useNewsData.ts",
-          "purpose": "Fetch news and video articles with caching"
+          "purpose": "Fetch news and video articles with caching. Articles are fetched via page/pageSize/categories/sources/seen/fullArticlesOnly query params (ArticleQueryParams, sent through buildArticleQueryString) so filtering happens server-side and pagination reflects the filtered set — replaces the old page_size=0 'fetch everything, filter client-side' approach."
+        },
+        {
+          "file": "pages/news/hooks/useNewsFilterState.ts",
+          "purpose": "Owns raw filter/pagination SELECTION state (selected categories/sources, seen filter, current page) and its localStorage persistence. Deliberately has no dependency on fetched news/video data, since articles are now fetched using this state; extracted from useNewsFilters.ts so it's usable before the fetch that depends on it."
         },
         {
           "file": "pages/news/hooks/useNewsFilters.ts",
-          "purpose": "Filter news by source, date, category"
+          "purpose": "Runs after articles/videos are fetched (needs newsData/videoData). Now limited to toggleSource/toggleVideoSource (need the full source-ID list from the fetched data to implement deselect-one-from-select-all) plus video-side client filtering/pagination (videos are not server-paginated); article filtering/pagination moved server-side into useNewsData + news_service.py."
         },
         {
           "file": "pages/news/hooks/useSeenStatus.ts",

@@ -5,6 +5,14 @@
  * Sources include Reddit, CoinDesk, CoinTelegraph, Decrypt, The Block, and CryptoSlate.
  * Also includes video news from reputable crypto YouTube channels.
  *
+ * Articles are paginated + filtered server-side (see useNewsData/ArticleQueryParams) —
+ * the browser only ever holds the current page, not the whole retention window.
+ * Videos remain fetched in full and filtered client-side (much smaller dataset).
+ * Because of this split, a few features that used to operate over "every filtered
+ * article" now operate over the current page only for articles (see ArticleSection's
+ * "Read All"/"Start from article" playlist) or go through a dedicated lightweight
+ * endpoint (bulk mark-all-as-seen uses /api/news/matching-ids, not the loaded page).
+ *
  * UI sections are extracted into subcomponents under pages/news/components/:
  *   - NewsFilterBar: seen/unseen filter pills and bulk actions
  *   - ArticleSection: articles tab (filters, grid, pagination)
@@ -12,7 +20,7 @@
  *   - ArticlePreviewModal: article reader modal with TTS
  */
 
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useMemo } from 'react'
 import { Newspaper, RefreshCw, Clock, Video, Settings } from 'lucide-react'
 import { LoadingSpinner } from '../components/shared/LoadingSpinner'
 import { useVideoPlayer } from '../contexts/VideoPlayerContext'
@@ -20,7 +28,11 @@ import { useArticleReader } from '../contexts/ArticleReaderContext'
 import { SourceSubscriptionsModal } from '../components/news/SourceSubscriptionsModal'
 import { formatRelativeTime } from '../components/news'
 import { NewsItem, TabType, NEWS_CATEGORIES } from '../types/newsTypes'
-import { useNewsData, useArticleContent, useNewsFilters, useSeenStatus, useTTSSync } from './news/hooks'
+import { authFetch } from '../services/api'
+import {
+  useNewsData, useArticleContent, useNewsFilterState, useNewsFilters, useSeenStatus, useTTSSync,
+  type ArticleQueryParams,
+} from './news/hooks'
 import { cleanupArticleHoverHighlights, scrollToArticle, highlightArticle, unhighlightArticle, scrollToVideo } from './news/helpers'
 import { NewsFilterBar, ArticleSection, VideoSection, ArticlePreviewModal } from './news/components'
 import { markdownToPlainText } from './news/helpers'
@@ -56,6 +68,37 @@ export default function News() {
   // Suppress auto-refetch when user is actively engaged (reading, listening)
   const isUserEngaged = !!previewArticle || tts.isPlaying || isArticleReaderPlaying || isPlaylistPlaying
 
+  // Filter/pagination SELECTION state — must exist before fetching, since the
+  // article fetch's query params are derived from it.
+  const filterState = useNewsFilterState()
+  const {
+    selectedSources, sourceSelectAll, setSelectedSources, setSourceSelectAll, toggleAllSources, allSourcesSelected,
+    selectedCategories, toggleCategory, toggleAllCategories, allCategoriesSelected,
+    selectedVideoSources, videoSourceSelectAll, setSelectedVideoSources, setVideoSourceSelectAll,
+    toggleAllVideoSources, allVideoSourcesSelected,
+    selectedVideoCategories, toggleVideoCategory, toggleAllVideoCategories, allVideoCategoriesSelected,
+    seenFilter, setSeenFilter, seenVideoFilter, setSeenVideoFilter,
+    fullArticlesOnly, setFullArticlesOnly,
+    currentPage, setCurrentPage, videoPage, setVideoPage,
+  } = filterState
+
+  // Build the server-side article query from the current selection.
+  // null means "matches nothing" (e.g. zero categories/sources selected) —
+  // skip the network round trip entirely rather than asking the server for
+  // an empty result.
+  const articleParams = useMemo<ArticleQueryParams | null>(() => {
+    if (selectedCategories.size === 0) return null
+    if (!sourceSelectAll && selectedSources.size === 0) return null
+    return {
+      page: currentPage,
+      pageSize: PAGE_SIZE,
+      categories: allCategoriesSelected ? undefined : Array.from(selectedCategories),
+      sources: sourceSelectAll ? undefined : Array.from(selectedSources),
+      seen: seenFilter === 'all' ? undefined : seenFilter,
+      fullArticlesOnly,
+    }
+  }, [selectedCategories, sourceSelectAll, selectedSources, currentPage, allCategoriesSelected, seenFilter, fullArticlesOnly])
+
   // Fetch news and video data
   const {
     newsData,
@@ -69,7 +112,7 @@ export default function News() {
     refetchNews,
     refetchVideos,
     handleForceRefresh,
-  } = useNewsData({ isUserEngaged })
+  } = useNewsData({ isUserEngaged, articleParams })
 
   // Article content for reader mode
   const {
@@ -83,45 +126,51 @@ export default function News() {
   // Get plain text for TTS from article content
   const articlePlainText = articleContent?.content ? markdownToPlainText(articleContent.content) : ''
 
-  // Filtering and pagination
+  // Toggle callbacks needing fetched source lists, + video-side client filtering
   const {
-    selectedSources,
     toggleSource,
-    toggleAllSources,
-    allSourcesSelected,
-    selectedCategories,
-    toggleCategory,
-    toggleAllCategories,
-    allCategoriesSelected,
-    selectedVideoSources,
     toggleVideoSource,
-    toggleAllVideoSources,
-    allVideoSourcesSelected,
-    selectedVideoCategories,
-    toggleVideoCategory,
-    toggleAllVideoCategories,
-    allVideoCategoriesSelected,
-    seenFilter,
-    setSeenFilter,
-    seenVideoFilter,
-    setSeenVideoFilter,
-    fullArticlesOnly,
-    setFullArticlesOnly,
-    currentPage,
-    setCurrentPage,
-    videoPage,
-    setVideoPage,
-    filteredNews,
     filteredVideos,
-    paginatedNews,
     paginatedVideos,
-    totalPages,
     videoTotalPages,
-    totalFilteredItems,
-  } = useNewsFilters({ newsData, videoData, pageSize: PAGE_SIZE })
+  } = useNewsFilters({
+    newsData, videoData, pageSize: PAGE_SIZE,
+    currentPage, setCurrentPage, videoPage, setVideoPage,
+    selectedSources, sourceSelectAll, setSourceSelectAll, setSelectedSources,
+    videoSourceSelectAll, setVideoSourceSelectAll, setSelectedVideoSources, selectedVideoSources,
+    selectedVideoCategories, seenVideoFilter,
+  })
+
+  // Articles are already paginated + filtered server-side.
+  const paginatedNews = newsData?.news || []
+  const totalFilteredItems = newsData?.total_items || 0
+  const totalPages = newsData?.total_pages || 1
 
   // Seen status mutations
   const { markSeen, bulkMarkSeen } = useSeenStatus()
+
+  // Bulk mark-all: articles fetch the full matching ID set server-side
+  // (matching-ids endpoint) since the browser only holds the current page;
+  // videos still use the fully-loaded, client-filtered set directly.
+  const handleBulkMarkAll = useCallback(async (markAsRead: boolean) => {
+    if (activeTab === 'videos') {
+      const ids = filteredVideos.map(v => v.id).filter((id): id is number => id != null)
+      await bulkMarkSeen('video', ids, markAsRead)
+      return
+    }
+    if (!articleParams) return
+    const qs = new URLSearchParams()
+    if (articleParams.categories?.length) qs.set('categories', articleParams.categories.join(','))
+    if (articleParams.sources?.length) qs.set('sources', articleParams.sources.join(','))
+    if (articleParams.seen) qs.set('seen', articleParams.seen)
+    if (articleParams.fullArticlesOnly) qs.set('full_articles_only', 'true')
+    try {
+      const response = await authFetch(`/api/news/matching-ids?${qs.toString()}`)
+      if (!response.ok) return
+      const { ids } = await response.json() as { ids: number[] }
+      await bulkMarkSeen('article', ids, markAsRead)
+    } catch { /* leave as-is on failure — no optimistic update was applied */ }
+  }, [activeTab, articleParams, filteredVideos, bulkMarkSeen])
 
   // Reset reader mode when closing modal and stop TTS
   const handleCloseModal = useCallback(() => {
@@ -152,19 +201,31 @@ export default function News() {
     return () => clearInterval(interval)
   }, [isUserEngaged])
 
-  // Navigate to the page containing an article, then scroll to it
-  const findArticle = useCallback((articleUrl: string, addPulse = false) => {
-    const idx = filteredNews.findIndex(n => n.url === articleUrl)
-    if (idx === -1) return
-    const targetPage = Math.floor(idx / PAGE_SIZE) + 1
-    if (targetPage !== currentPage) {
-      setCurrentPage(targetPage)
-      // Wait for re-render then scroll
-      setTimeout(() => scrollToArticle(articleUrl, addPulse), 100)
-    } else {
-      scrollToArticle(articleUrl, addPulse)
-    }
-  }, [filteredNews, currentPage, setCurrentPage])
+  // Navigate to the page containing an article, then scroll to it. Articles
+  // are paginated server-side now, so "which page is this article on" is a
+  // network lookup (/api/news/article-page) instead of an in-memory search.
+  const findArticle = useCallback(async (articleUrl: string, addPulse = false) => {
+    if (!articleParams) return
+    const qs = new URLSearchParams()
+    qs.set('url', articleUrl)
+    qs.set('page_size', String(articleParams.pageSize))
+    if (articleParams.categories?.length) qs.set('categories', articleParams.categories.join(','))
+    if (articleParams.sources?.length) qs.set('sources', articleParams.sources.join(','))
+    if (articleParams.seen) qs.set('seen', articleParams.seen)
+    if (articleParams.fullArticlesOnly) qs.set('full_articles_only', 'true')
+
+    try {
+      const response = await authFetch(`/api/news/article-page?${qs.toString()}`)
+      if (!response.ok) return
+      const { page: targetPage } = await response.json() as { page: number }
+      if (targetPage !== currentPage) {
+        setCurrentPage(targetPage)
+        setTimeout(() => scrollToArticle(articleUrl, addPulse), 250)
+      } else {
+        scrollToArticle(articleUrl, addPulse)
+      }
+    } catch { /* article not found under current filters — no-op */ }
+  }, [articleParams, currentPage, setCurrentPage])
 
   // Listen for playlist hover events from the TTS mini player
   useEffect(() => {
@@ -172,19 +233,7 @@ export default function News() {
       const url = (e as CustomEvent).detail?.url
       if (!url || activeTab !== 'articles') return
       cleanupArticleHoverHighlights()
-      const idx = filteredNews.findIndex(n => n.url === url)
-      if (idx === -1) return
-      const targetPage = Math.floor(idx / PAGE_SIZE) + 1
-      if (targetPage !== currentPage) {
-        setCurrentPage(targetPage)
-        setTimeout(() => {
-          scrollToArticle(url)
-          highlightArticle(url)
-        }, 100)
-      } else {
-        scrollToArticle(url)
-        highlightArticle(url)
-      }
+      findArticle(url, false).then(() => highlightArticle(url))
     }
     const handleLeave = (e: Event) => {
       const url = (e as CustomEvent).detail?.url
@@ -200,7 +249,7 @@ export default function News() {
       window.removeEventListener('article-playlist-hover-leave', handleLeave)
       window.removeEventListener('article-playlist-hover-cleanup', handleCleanup)
     }
-  }, [filteredNews, currentPage, setCurrentPage, activeTab])
+  }, [activeTab, findArticle])
 
   // Navigate to the page containing a video, then scroll to it
   const findVideo = useCallback((videoId: string, addPulse = false) => {
@@ -285,7 +334,7 @@ export default function News() {
           <Newspaper className="w-4 h-4" />
           <span>Articles</span>
           <span className="bg-slate-700 px-1.5 py-0.5 rounded text-xs">
-            {totalFilteredItems || newsData?.total_items || 0}
+            {totalFilteredItems}
           </span>
         </button>
         <button
@@ -331,16 +380,14 @@ export default function News() {
             setVideoPage={setVideoPage}
             fullArticlesOnly={fullArticlesOnly}
             setFullArticlesOnly={setFullArticlesOnly}
-            filteredNews={filteredNews}
-            filteredVideos={filteredVideos}
-            bulkMarkSeen={bulkMarkSeen}
+            hasVisibleItems={activeTab === 'articles' ? totalFilteredItems > 0 : filteredVideos.length > 0}
+            onBulkMarkAll={handleBulkMarkAll}
           />
 
           {/* Articles Tab */}
           {activeTab === 'articles' && (
             <ArticleSection
               newsData={newsData}
-              filteredNews={filteredNews}
               paginatedNews={paginatedNews}
               selectedCategories={selectedCategories}
               toggleCategory={toggleCategory}

@@ -48,6 +48,8 @@ from app.news_data import (
 from app.news_routers.news_metrics_router import router as metrics_router
 from app.news_routers.news_tts_router import router as tts_router
 from app.services.news_service import (
+    get_article_page_from_db,
+    get_matching_article_ids_from_db,
     get_news_from_db,
     get_seen_content_ids,
 )
@@ -235,12 +237,107 @@ async def get_videos_from_db(
 # =============================================================================
 
 
+def _split_csv(value: Optional[str]) -> Optional[List[str]]:
+    """Split a comma-separated query param into a stripped, non-empty list."""
+    if not value:
+        return None
+    items = [v.strip() for v in value.split(",") if v.strip()]
+    return items or None
+
+
+def _parse_category_filter(category: Optional[str], categories: Optional[str]) -> Optional[List[str]]:
+    """`categories` (comma-separated) takes precedence over the single `category`."""
+    return _split_csv(categories) or ([category] if category else None)
+
+
+def _validate_seen(seen: Optional[str]) -> None:
+    if seen is not None and seen not in ("seen", "unseen", "broken"):
+        raise HTTPException(400, "seen must be one of: seen, unseen, broken")
+
+
+@router.get("/article-page")
+async def get_article_page(
+    article_id: Optional[int] = None,
+    url: Optional[str] = None,
+    page_size: int = 50,
+    category: Optional[str] = None,
+    categories: Optional[str] = None,
+    sources: Optional[str] = None,
+    seen: Optional[str] = None,
+    full_articles_only: bool = False,
+    current_user: User = Depends(get_current_user),
+):
+    """Return which page an article is on under the given filters, looked up
+    by `article_id` or `url` (playlist/hover-sync events key by URL, not ID).
+
+    Used to jump to (and scroll to) a specific article from the TTS
+    mini-player or playlist hover-sync now that the news list is paginated
+    server-side and the browser no longer holds every article in memory.
+    """
+    if article_id is None and not url:
+        raise HTTPException(400, "article_id or url is required")
+
+    page_size = max(1, min(page_size, 200))
+    _validate_seen(seen)
+
+    if article_id is None:
+        async with async_session_maker() as db:
+            result = await db.execute(select(NewsArticle.id).where(NewsArticle.url == url))
+            row = result.first()
+        if row is None:
+            raise HTTPException(404, "Article not found or excluded by current filters")
+        article_id = row[0]
+
+    page = await get_article_page_from_db(
+        article_id=article_id,
+        user_id=current_user.id,
+        page_size=page_size,
+        categories=_parse_category_filter(category, categories),
+        sources=_split_csv(sources),
+        seen=seen,
+        full_articles_only=full_articles_only,
+    )
+    if page is None:
+        raise HTTPException(404, "Article not found or excluded by current filters")
+    return {"page": page}
+
+
+@router.get("/matching-ids")
+async def get_matching_article_ids_endpoint(
+    category: Optional[str] = None,
+    categories: Optional[str] = None,
+    sources: Optional[str] = None,
+    seen: Optional[str] = None,
+    full_articles_only: bool = False,
+    current_user: User = Depends(get_current_user),
+):
+    """Return EVERY article ID matching the given filters (unpaginated).
+
+    Used by bulk actions ("mark all as seen") that need the whole filtered
+    set — IDs only, not full article rows, so this stays cheap regardless
+    of how many articles match (a few hundred KB even at 30k+ articles).
+    """
+    _validate_seen(seen)
+    ids = await get_matching_article_ids_from_db(
+        user_id=current_user.id,
+        categories=_parse_category_filter(category, categories),
+        sources=_split_csv(sources),
+        seen=seen,
+        full_articles_only=full_articles_only,
+    )
+    return {"ids": ids}
+
+
 @router.get("/", response_model=NewsResponse)
 async def get_news(
     force_refresh: bool = False,
     page: int = 1,
     page_size: int = 50,
-    category: Optional[str] = Query(None, description="Filter by category (e.g., CryptoCurrency, Technology)"),
+    category: Optional[str] = None,
+    categories: Optional[str] = None,
+    sources: Optional[str] = None,
+    seen: Optional[str] = None,
+    full_articles_only: bool = False,
     current_user: User = Depends(get_current_user),
 ):
     """
@@ -249,13 +346,29 @@ async def get_news(
     News is fetched from multiple sources by background service and stored in database.
     Returns immediately from database. Background refresh runs every 30 minutes.
     Use force_refresh=true to trigger immediate refresh (runs in background).
+
+    Filtering (categories/sources/seen/full_articles_only) happens in the
+    database query itself, so pagination reflects the filtered result set —
+    NOT the full retention window. A page_size of 0 ("return everything,
+    filter client-side") is intentionally not supported: for accounts with
+    tens of thousands of articles in the retention window, that produced a
+    20+ MB response on every page load.
+
+    Args:
+        category: filter by a single category (e.g. CryptoCurrency, Technology)
+        categories: comma-separated categories; overrides `category` if given
+        sources: comma-separated source IDs to include
+        seen: "seen", "unseen", "broken", or omit for all
+        full_articles_only: exclude sources that block full-article scraping
     """
-    # S8: Clamp page_size to prevent resource exhaustion (0 = return all for client-side pagination)
-    if page_size < 0:
-        raise HTTPException(400, "page_size must be non-negative")
-    if page_size > 0:
-        page_size = min(page_size, 200)
+    if page_size < 1:
+        raise HTTPException(400, "page_size must be at least 1")
+    page_size = min(page_size, 200)
     page = max(1, page)
+
+    _validate_seen(seen)
+    category_list = _parse_category_filter(category, categories)
+    source_list = _split_csv(sources)
 
     if force_refresh:
         logger.info("Force refresh requested - triggering news fetch...")
@@ -264,7 +377,8 @@ async def get_news(
     try:
         data = await get_news_from_db(
             page=page, page_size=page_size,
-            category=category, user_id=current_user.id,
+            categories=category_list, sources=source_list, seen=seen,
+            full_articles_only=full_articles_only, user_id=current_user.id,
         )
         if data["news"] or data["total_items"] > 0:
             logger.debug(f"Serving page {page} with {len(data['news'])} news articles from database")
