@@ -7,7 +7,7 @@
  * Simplified contract bridge: bidding, declarer/dummy, trick-taking, scoring.
  */
 
-import { createDeck, shuffleDeck, type Card, type Suit } from '../../../utils/cardUtils'
+import { createDeck, shuffleDeck, sortHand, type Card, type Suit } from '../../../utils/cardUtils'
 
 // ── Types ────────────────────────────────────────────────────────────
 
@@ -60,14 +60,6 @@ function cardValue(card: Card): number {
 }
 
 /** Sort hand by suit then rank for display. */
-export function sortHand(hand: Card[]): Card[] {
-  const suitOrder: Suit[] = ['clubs', 'diamonds', 'hearts', 'spades']
-  return [...hand].sort((a, b) => {
-    const si = suitOrder.indexOf(a.suit) - suitOrder.indexOf(b.suit)
-    if (si !== 0) return si
-    return cardValue(a) - cardValue(b)
-  })
-}
 
 /** Get team index for a player: 0 = players 0+2, 1 = players 1+3. */
 function playerTeam(player: number): number {
@@ -149,7 +141,7 @@ function dealHand(state: BridgeState): BridgeState {
     hands[i % 4].push(deck[i])
   }
   for (let p = 0; p < 4; p++) {
-    hands[p] = sortHand(hands[p])
+    hands[p] = sortHand(hands[p], true)
   }
 
   const dealer = state.dealer

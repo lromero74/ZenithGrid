@@ -7,7 +7,8 @@ import { MUSHROOM_SPRITE, PLAYER_SHIP_SPRITE, CENTIPEDE_HEAD_SPRITE, CENTIPEDE_B
  */
 
 import { useState, useCallback, useRef, useEffect, useMemo } from 'react'
-import { HelpCircle, X } from 'lucide-react'
+import { HelpCircle } from 'lucide-react'
+import { HelpModal } from '../../HelpModal'
 import { GameLayout } from '../../GameLayout'
 import { GameOverModal } from '../../GameOverModal'
 import { useGameScores } from '../../../hooks/useGameScores'
@@ -206,14 +207,7 @@ function drawHUD(
 
 function CentipedeHelp({ onClose }: { onClose: () => void }) {
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70" onClick={onClose}>
-      <div
-        className="relative w-full max-w-lg max-h-[85vh] overflow-y-auto bg-slate-900 border border-slate-700 rounded-xl shadow-2xl p-5 sm:p-6"
-        onClick={e => e.stopPropagation()}
-      >
-        <button onClick={onClose} className="absolute top-3 right-3 text-slate-400 hover:text-white">
-          <X className="w-5 h-5" />
-        </button>
+    <HelpModal onClose={onClose}>
 
         <h2 className="text-lg font-bold text-white mb-4">How to Play Centipede</h2>
 
@@ -350,8 +344,7 @@ function CentipedeHelp({ onClose }: { onClose: () => void }) {
             Got it!
           </button>
         </div>
-      </div>
-    </div>
+    </HelpModal>
   )
 }
 
