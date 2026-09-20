@@ -434,10 +434,6 @@ class TestBuildPaperPortfolio:
             "app.services.paper_valuation_service.get_public_btc_usd_price",
             new_callable=AsyncMock,
             return_value=100000.0,
-        ), patch(
-            "app.services.paper_valuation_service.get_public_price",
-            new_callable=AsyncMock,
-            return_value=0.0,
         ):
             result = await _build_paper_portfolio(account)
 
@@ -456,10 +452,6 @@ class TestBuildPaperPortfolio:
             "app.services.paper_valuation_service.get_public_btc_usd_price",
             new_callable=AsyncMock,
             return_value=100000.0,
-        ), patch(
-            "app.services.paper_valuation_service.get_public_price",
-            new_callable=AsyncMock,
-            return_value=0.0,
         ):
             result = await _build_paper_portfolio(account)
 
@@ -477,10 +469,6 @@ class TestBuildPaperPortfolio:
             "app.services.paper_valuation_service.get_public_btc_usd_price",
             new_callable=AsyncMock,
             return_value=100000.0,
-        ), patch(
-            "app.services.paper_valuation_service.get_public_price",
-            new_callable=AsyncMock,
-            return_value=0.0,
         ):
             result = await _build_paper_portfolio(account)
 
@@ -499,10 +487,6 @@ class TestBuildPaperPortfolio:
             "app.services.paper_valuation_service.get_public_btc_usd_price",
             new_callable=AsyncMock,
             return_value=100000.0,
-        ), patch(
-            "app.services.paper_valuation_service.get_public_price",
-            new_callable=AsyncMock,
-            return_value=0.0,
         ):
             result = await _build_paper_portfolio(account)
 
@@ -524,19 +508,12 @@ class TestBuildPaperPortfolio:
             "USDC": 500.0,
         })
 
-        async def fake_price(product_id: str):
-            prices = {
-                "ETH-USD": 3000.0,
-                "SOL-USD": 150.0,
-            }
-            return prices[product_id]
-
         with patch(
             "app.services.paper_valuation_service.get_public_btc_usd_price",
             new=AsyncMock(return_value=100000.0),
         ), patch(
-            "app.services.paper_valuation_service.get_public_price",
-            new=AsyncMock(side_effect=fake_price),
+            "app.services.paper_valuation_service.bulk_prices_for_products",
+            new=AsyncMock(return_value={"ETH-USD": 3000.0, "SOL-USD": 150.0}),
         ):
             portfolio = await _build_paper_portfolio(account)
             summary = await _build_live_paper_account_value_summary(account)
@@ -545,32 +522,19 @@ class TestBuildPaperPortfolio:
         assert portfolio["total_btc_value"] == pytest.approx(summary["total_btc_value"])
 
     @pytest.mark.asyncio
-    async def test_uses_bounded_concurrency_for_altcoin_price_fetches(self):
-        """Edge case: paper portfolio repricing fans out concurrently but stays capped."""
+    async def test_prices_many_altcoins_in_one_bulk_call(self):
+        """Edge case: N altcoins are priced with ONE bulk fetch, not N calls."""
         account = MagicMock()
         account.paper_balances = json.dumps({f"COIN{i}": 1.0 for i in range(12)})
-
-        in_flight = 0
-        max_in_flight = 0
-
-        async def fake_price(product_id: str):
-            nonlocal in_flight, max_in_flight
-            if product_id == "BTC-USD":
-                return 100000.0
-            in_flight += 1
-            max_in_flight = max(max_in_flight, in_flight)
-            await __import__("asyncio").sleep(0.01)
-            in_flight -= 1
-            return 10.0
 
         with patch(
             "app.services.paper_valuation_service.get_public_btc_usd_price",
             new=AsyncMock(return_value=100000.0),
         ), patch(
-            "app.services.paper_valuation_service.get_public_price",
-            new=AsyncMock(side_effect=fake_price),
-        ):
+            "app.services.paper_valuation_service.bulk_prices_for_products",
+            new=AsyncMock(return_value={f"COIN{i}-USD": 10.0 for i in range(12)}),
+        ) as mock_bulk:
             result = await _build_paper_portfolio(account)
 
         assert result["holdings_count"] == 12
-        assert 1 < max_in_flight <= 5
+        mock_bulk.assert_awaited_once()

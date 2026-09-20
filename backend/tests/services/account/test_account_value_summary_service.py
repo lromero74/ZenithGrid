@@ -199,11 +199,16 @@ class TestGetAccountValueSummary:
 
 
 class TestBuildLivePaperAccountValueSummary:
-    """Tests for _build_live_paper_account_value_summary()."""
+    """Tests for _build_live_paper_account_value_summary().
+
+    Pricing is delegated to paper_valuation_service.build_paper_holdings_and_totals,
+    which batches all altcoin pricing into at most two bulk_prices_for_products()
+    calls — never one network call per currency.
+    """
 
     @pytest.mark.asyncio
-    async def test_limits_concurrent_price_fetches(self):
-        """Happy path: live summary never exceeds the configured concurrency cap."""
+    async def test_prices_many_coins_in_one_bulk_call(self):
+        """Happy path: N coins are priced with ONE bulk fetch, not N calls."""
         from app.services.account.account_value_summary_service import _build_live_paper_account_value_summary
 
         balances = {f"COIN{i}": 1.0 for i in range(12)}
@@ -211,31 +216,18 @@ class TestBuildLivePaperAccountValueSummary:
         account.id = 42
         account.paper_balances = json.dumps(balances)
 
-        in_flight = 0
-        max_in_flight = 0
-
-        async def fake_price(product_id: str):
-            nonlocal in_flight, max_in_flight
-            if product_id == "BTC-USD":
-                return 100000.0
-            in_flight += 1
-            max_in_flight = max(max_in_flight, in_flight)
-            await __import__("asyncio").sleep(0.01)
-            in_flight -= 1
-            return 10.0
-
         with patch(
             "app.services.paper_valuation_service.get_public_btc_usd_price",
             new=AsyncMock(return_value=100000.0),
         ), patch(
-            "app.services.paper_valuation_service.get_public_price",
-            new=AsyncMock(side_effect=fake_price),
-        ):
+            "app.services.paper_valuation_service.bulk_prices_for_products",
+            new=AsyncMock(return_value={f"COIN{i}-USD": 10.0 for i in range(12)}),
+        ) as mock_bulk:
             result = await _build_live_paper_account_value_summary(account)
 
         assert result["account_id"] == 42
         assert result["is_stale"] is False
-        assert max_in_flight <= 5
+        mock_bulk.assert_awaited_once()
 
     @pytest.mark.asyncio
     async def test_unsupported_symbol_uses_negative_cached_zero(self):
@@ -246,17 +238,12 @@ class TestBuildLivePaperAccountValueSummary:
         account.id = 99
         account.paper_balances = json.dumps({"RONIN": 10.0, "USD": 50.0})
 
-        async def fake_price(product_id: str):
-            if product_id == "BTC-USD":
-                return 100000.0
-            raise ValueError(f"{product_id} not found (negative cached)")
-
         with patch(
             "app.services.paper_valuation_service.get_public_btc_usd_price",
             new=AsyncMock(return_value=100000.0),
         ), patch(
-            "app.services.paper_valuation_service.get_public_price",
-            new=AsyncMock(side_effect=fake_price),
+            "app.services.paper_valuation_service.bulk_prices_for_products",
+            new=AsyncMock(return_value={}),
         ):
             result = await _build_live_paper_account_value_summary(account)
 

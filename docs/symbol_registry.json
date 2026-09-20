@@ -4570,7 +4570,7 @@
   "backend/app/services/paper_valuation_service.py": {
     "classes": {},
     "functions": [
-      "_get_asset_valuation",
+      "_price_altcoins_usd",
       "build_paper_holdings_and_totals",
       "load_paper_balances"
     ]
