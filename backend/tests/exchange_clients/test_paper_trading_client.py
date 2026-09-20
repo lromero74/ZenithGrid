@@ -1700,3 +1700,122 @@ class TestSessionMakerInjection:
 
         assert injected_calls, "injected session_maker was not called"
         assert result == 5000.0  # Just the balance, no positions
+
+
+def _make_position(product_id, base_acquired, avg_price):
+    pos = MagicMock()
+    pos.product_id = product_id
+    pos.total_base_acquired = base_acquired
+    pos.average_buy_price = avg_price
+    return pos
+
+
+def _make_positions_session_maker(positions):
+    """session_maker whose db.execute() returns the given open positions —
+    calculate_market_budget ignores the deprecated ``db`` constructor arg and
+    always goes through ``self._session_maker or async_session_maker``.
+    """
+    mock_result = MagicMock()
+    mock_result.scalars.return_value.all.return_value = positions
+    mock_db = AsyncMock()
+    mock_db.execute = AsyncMock(return_value=mock_result)
+
+    @asynccontextmanager
+    async def ctx():
+        yield mock_db
+
+    return lambda: ctx()
+
+
+class TestCalculateMarketBudgetPricing:
+    """calculate_market_budget must price open positions with ONE batched
+    fetch, not one ``get_current_price`` call per position.
+
+    Regression: on accounts with many open positions (demo/paper accounts
+    that accumulate history fast, or heavily-DCA'd live accounts), the old
+    serial per-position loop made the Bots page take 10+ seconds to load —
+    each ticker call pays a ~150-300ms round trip. The real-Coinbase path
+    (app.coinbase_api.account_balance_api.calculate_market_budget) already
+    batches via bulk_prices_for_products; the paper client had its own,
+    unbatched copy of this calculation (CLAUDE.md rule 13: one authoritative
+    implementation, mirrored copies drift).
+    """
+
+    @pytest.mark.asyncio
+    async def test_batches_price_fetch_instead_of_one_call_per_position(self):
+        """Happy path: N open positions in the quote currency's pairs are
+        priced with a single bulk fetch, not N serial get_current_price calls.
+        """
+        account = _make_mock_account(paper_balances={"USD": 0.0})
+        positions = [
+            _make_position(f"COIN{i}-USD", base_acquired=2.0, avg_price=1.0)
+            for i in range(20)
+        ]
+        sm = _make_positions_session_maker(positions)
+
+        real_client = AsyncMock()
+        real_client.get_current_price = AsyncMock(
+            side_effect=AssertionError("get_current_price should not be called when bulk covers everything")
+        )
+        client = PaperTradingClient(account, real_client=real_client, session_maker=sm)
+
+        bulk_prices = {f"COIN{i}-USD": 10.0 for i in range(20)}
+        with patch(
+            "app.coinbase_api.public_market_data.bulk_prices_for_products",
+            AsyncMock(return_value=bulk_prices),
+        ) as mock_bulk:
+            result = await client.calculate_market_budget("USD")
+
+        mock_bulk.assert_called_once()
+        # One call covering all 20 products, not 20 individual calls
+        fetched_products = set(mock_bulk.call_args[0][0])
+        assert fetched_products == set(bulk_prices.keys())
+        assert result == pytest.approx(20 * 2.0 * 10.0)  # 20 positions * 2 base * $10
+
+    @pytest.mark.asyncio
+    async def test_dedupes_positions_sharing_the_same_product(self):
+        """Edge case: two positions in the same product only cost one price lookup."""
+        account = _make_mock_account(paper_balances={"USD": 0.0})
+        positions = [
+            _make_position("ETH-USD", base_acquired=1.0, avg_price=3000.0),
+            _make_position("ETH-USD", base_acquired=2.0, avg_price=3000.0),
+        ]
+        sm = _make_positions_session_maker(positions)
+
+        client = PaperTradingClient(account, real_client=AsyncMock(), session_maker=sm)
+
+        with patch(
+            "app.coinbase_api.public_market_data.bulk_prices_for_products",
+            AsyncMock(return_value={"ETH-USD": 3500.0}),
+        ) as mock_bulk:
+            result = await client.calculate_market_budget("USD")
+
+        assert mock_bulk.call_count == 1
+        assert mock_bulk.call_args[0][0] == ["ETH-USD"]
+        assert result == pytest.approx(1.0 * 3500.0 + 2.0 * 3500.0)
+
+    @pytest.mark.asyncio
+    async def test_falls_back_to_average_buy_price_when_bulk_misses_a_product(self):
+        """Failure case: a product missing from the bulk result (e.g. delisted)
+        falls back to the position's stored average_buy_price, not a crash
+        or a zeroed-out valuation.
+        """
+        account = _make_mock_account(paper_balances={"USD": 0.0})
+        positions = [
+            _make_position("ETH-USD", base_acquired=1.0, avg_price=3000.0),
+            _make_position("DELISTED-USD", base_acquired=5.0, avg_price=2.0),
+        ]
+        sm = _make_positions_session_maker(positions)
+
+        real_client = AsyncMock()
+        real_client.get_current_price = AsyncMock(side_effect=Exception("delisted"))
+        client = PaperTradingClient(account, real_client=real_client, session_maker=sm)
+
+        with patch(
+            "app.coinbase_api.public_market_data.bulk_prices_for_products",
+            AsyncMock(return_value={"ETH-USD": 3200.0}),  # DELISTED-USD missing
+        ):
+            result = await client.calculate_market_budget("USD")
+
+        # ETH priced fresh (3200), DELISTED falls back to avg_price (2.0)
+        assert result == pytest.approx(1.0 * 3200.0 + 5.0 * 2.0)
