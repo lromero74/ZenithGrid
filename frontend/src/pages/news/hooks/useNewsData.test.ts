@@ -1,15 +1,17 @@
 /**
  * Tests for useNewsData hook
  *
- * Verifies news and video feed fetching via React Query,
- * loading/error states, refetch behavior, and force refresh.
+ * Verifies news and video feed fetching via React Query, loading/error
+ * states, refetch behavior, force refresh, and the server-side article
+ * query-param building (articles are no longer fetched in full —
+ * page/pageSize/filters are sent to the server).
  */
 
 import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest'
 import { renderHook, waitFor } from '@testing-library/react'
 import React from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { useNewsData } from './useNewsData'
+import { useNewsData, buildArticleQueryString, type ArticleQueryParams } from './useNewsData'
 
 vi.mock('../../../services/api', () => ({
   authFetch: vi.fn(),
@@ -28,6 +30,8 @@ function createWrapper() {
   }
 }
 
+const defaultArticleParams: ArticleQueryParams = { page: 1, pageSize: 50 }
+
 const mockNewsResponse = {
   news: [
     { id: 1, title: 'BTC up', url: 'https://example.com/1', source: 'src1', source_name: 'Source 1', published: '2026-01-01', summary: 'Summary', thumbnail: null, category: 'CryptoCurrency' },
@@ -38,7 +42,7 @@ const mockNewsResponse = {
   cache_expires_at: '2026-01-01T01:00:00Z',
   total_items: 2,
   page: 1,
-  page_size: 0,
+  page_size: 50,
   total_pages: 1,
 }
 
@@ -55,16 +59,45 @@ const mockVideoResponse = {
 beforeEach(() => {
   localStorage.clear()
   vi.restoreAllMocks()
+  mockedAuthFetch.mockClear()
 })
 
 afterEach(() => {
   vi.restoreAllMocks()
 })
 
+describe('buildArticleQueryString', () => {
+  test('always includes page and page_size', () => {
+    expect(buildArticleQueryString({ page: 2, pageSize: 50 })).toBe('page=2&page_size=50')
+  })
+
+  test('includes categories/sources/seen/full_articles_only when set', () => {
+    const qs = buildArticleQueryString({
+      page: 1, pageSize: 50,
+      categories: ['CryptoCurrency', 'Finance'],
+      sources: ['coindesk'],
+      seen: 'unseen',
+      fullArticlesOnly: true,
+    })
+    expect(qs).toContain('categories=CryptoCurrency%2CFinance')
+    expect(qs).toContain('sources=coindesk')
+    expect(qs).toContain('seen=unseen')
+    expect(qs).toContain('full_articles_only=true')
+  })
+
+  test('omits empty/falsy filter fields', () => {
+    const qs = buildArticleQueryString({ page: 1, pageSize: 50, fullArticlesOnly: false })
+    expect(qs).toBe('page=1&page_size=50')
+  })
+})
+
 describe('useNewsData initial state', () => {
   test('starts with loading state and undefined data', () => {
     mockedAuthFetch.mockImplementation(() => new Promise(() => {})) // Never resolves
-    const { result } = renderHook(() => useNewsData(), { wrapper: createWrapper() })
+    const { result } = renderHook(
+      () => useNewsData({ articleParams: defaultArticleParams }),
+      { wrapper: createWrapper() },
+    )
 
     expect(result.current.newsLoading).toBe(true)
     expect(result.current.videosLoading).toBe(true)
@@ -84,7 +117,10 @@ describe('useNewsData successful fetch', () => {
       return { ok: true, json: async () => mockNewsResponse } as Response
     })
 
-    const { result } = renderHook(() => useNewsData(), { wrapper: createWrapper() })
+    const { result } = renderHook(
+      () => useNewsData({ articleParams: defaultArticleParams }),
+      { wrapper: createWrapper() },
+    )
 
     await waitFor(() => {
       expect(result.current.newsLoading).toBe(false)
@@ -102,7 +138,10 @@ describe('useNewsData successful fetch', () => {
       return { ok: true, json: async () => mockNewsResponse } as Response
     })
 
-    const { result } = renderHook(() => useNewsData(), { wrapper: createWrapper() })
+    const { result } = renderHook(
+      () => useNewsData({ articleParams: defaultArticleParams }),
+      { wrapper: createWrapper() },
+    )
 
     await waitFor(() => {
       expect(result.current.videosLoading).toBe(false)
@@ -112,18 +151,44 @@ describe('useNewsData successful fetch', () => {
     expect(result.current.videosError).toBeNull()
   })
 
-  test('calls authFetch with correct URLs', async () => {
+  test('calls authFetch with correct URLs including page/filters', async () => {
     mockedAuthFetch.mockResolvedValue({
       ok: true,
       json: async () => mockNewsResponse,
     } as Response)
 
-    renderHook(() => useNewsData(), { wrapper: createWrapper() })
+    renderHook(
+      () => useNewsData({
+        articleParams: { page: 2, pageSize: 50, categories: ['CryptoCurrency'], seen: 'unseen' },
+      }),
+      { wrapper: createWrapper() },
+    )
 
     await waitFor(() => {
-      expect(mockedAuthFetch).toHaveBeenCalledWith('/api/news/?page_size=0')
+      expect(mockedAuthFetch).toHaveBeenCalledWith(
+        '/api/news/?page=2&page_size=50&categories=CryptoCurrency&seen=unseen',
+      )
       expect(mockedAuthFetch).toHaveBeenCalledWith('/api/news/videos')
     })
+  })
+
+  test('does not call the news endpoint when articleParams is null (no matching filters)', async () => {
+    mockedAuthFetch.mockResolvedValue({
+      ok: true,
+      json: async () => mockVideoResponse,
+    } as Response)
+
+    const { result } = renderHook(
+      () => useNewsData({ articleParams: null }),
+      { wrapper: createWrapper() },
+    )
+
+    await waitFor(() => {
+      expect(result.current.newsLoading).toBe(false)
+    })
+
+    expect(result.current.newsData?.news).toEqual([])
+    expect(mockedAuthFetch).not.toHaveBeenCalledWith(expect.stringContaining('/api/news/?'))
   })
 })
 
@@ -136,7 +201,10 @@ describe('useNewsData error handling', () => {
       return { ok: false, status: 500 } as Response
     })
 
-    const { result } = renderHook(() => useNewsData(), { wrapper: createWrapper() })
+    const { result } = renderHook(
+      () => useNewsData({ articleParams: defaultArticleParams }),
+      { wrapper: createWrapper() },
+    )
 
     await waitFor(() => {
       expect(result.current.newsError).toBeTruthy()
@@ -153,7 +221,10 @@ describe('useNewsData error handling', () => {
       return { ok: true, json: async () => mockNewsResponse } as Response
     })
 
-    const { result } = renderHook(() => useNewsData(), { wrapper: createWrapper() })
+    const { result } = renderHook(
+      () => useNewsData({ articleParams: defaultArticleParams }),
+      { wrapper: createWrapper() },
+    )
 
     await waitFor(() => {
       expect(result.current.videosError).toBeTruthy()
@@ -165,7 +236,10 @@ describe('useNewsData error handling', () => {
   test('sets error when authFetch throws', async () => {
     mockedAuthFetch.mockRejectedValue(new Error('Network error'))
 
-    const { result } = renderHook(() => useNewsData(), { wrapper: createWrapper() })
+    const { result } = renderHook(
+      () => useNewsData({ articleParams: defaultArticleParams }),
+      { wrapper: createWrapper() },
+    )
 
     await waitFor(() => {
       expect(result.current.newsError).toBeTruthy()
@@ -182,7 +256,10 @@ describe('useNewsData handleForceRefresh', () => {
       json: async () => mockNewsResponse,
     } as Response)
 
-    const { result } = renderHook(() => useNewsData(), { wrapper: createWrapper() })
+    const { result } = renderHook(
+      () => useNewsData({ articleParams: defaultArticleParams }),
+      { wrapper: createWrapper() },
+    )
 
     await waitFor(() => {
       expect(result.current.newsLoading).toBe(false)
@@ -205,7 +282,10 @@ describe('useNewsData handleForceRefresh', () => {
       json: async () => mockVideoResponse,
     } as Response)
 
-    const { result } = renderHook(() => useNewsData(), { wrapper: createWrapper() })
+    const { result } = renderHook(
+      () => useNewsData({ articleParams: defaultArticleParams }),
+      { wrapper: createWrapper() },
+    )
 
     await waitFor(() => {
       expect(result.current.videosLoading).toBe(false)
@@ -230,7 +310,10 @@ describe('useNewsData refetch functions', () => {
       json: async () => mockNewsResponse,
     } as Response)
 
-    const { result } = renderHook(() => useNewsData(), { wrapper: createWrapper() })
+    const { result } = renderHook(
+      () => useNewsData({ articleParams: defaultArticleParams }),
+      { wrapper: createWrapper() },
+    )
 
     await waitFor(() => {
       expect(result.current.newsLoading).toBe(false)
@@ -249,7 +332,7 @@ describe('useNewsData isUserEngaged option', () => {
     } as Response)
 
     const { result } = renderHook(
-      () => useNewsData({ isUserEngaged: true }),
+      () => useNewsData({ isUserEngaged: true, articleParams: defaultArticleParams }),
       { wrapper: createWrapper() },
     )
 

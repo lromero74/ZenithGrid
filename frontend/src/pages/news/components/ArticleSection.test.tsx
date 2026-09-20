@@ -48,7 +48,6 @@ function renderSection() {
   return render(
     <ArticleSection
       newsData={newsData}
-      filteredNews={[article]}
       paginatedNews={[article]}
       selectedCategories={new Set(['CryptoCurrency'])}
       toggleCategory={vi.fn()}

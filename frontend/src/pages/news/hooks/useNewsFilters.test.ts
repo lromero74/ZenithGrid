@@ -1,24 +1,19 @@
 /**
  * Tests for useNewsFilters hook
  *
- * Verifies client-side filter state management, localStorage persistence,
- * category/source toggling, pagination, and filter reset behavior.
+ * This hook runs AFTER articles/videos are fetched. It covers:
+ * - toggleSource/toggleVideoSource (need the fetched source list to
+ *   implement "deselect one, keep the rest" from select-all)
+ * - video-side client-side filtering + pagination (articles are now
+ *   server-paginated, so there's no equivalent article-filtering logic here)
+ * - resetting to page 1 if the server reports fewer pages than expected
  */
 
-import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest'
+import { describe, test, expect, vi } from 'vitest'
 import { renderHook, act } from '@testing-library/react'
 import { useNewsFilters } from './useNewsFilters'
 import { NEWS_CATEGORIES } from '../../../types/newsTypes'
 import type { NewsResponse, VideoResponse } from '../../../types/newsTypes'
-
-beforeEach(() => {
-  localStorage.clear()
-  vi.restoreAllMocks()
-})
-
-afterEach(() => {
-  vi.restoreAllMocks()
-})
 
 const makeNewsData = (count: number): NewsResponse => ({
   news: Array.from({ length: count }, (_, i) => ({
@@ -31,8 +26,6 @@ const makeNewsData = (count: number): NewsResponse => ({
     summary: `Summary ${i + 1}`,
     thumbnail: null,
     category: NEWS_CATEGORIES[i % NEWS_CATEGORIES.length],
-    is_seen: i % 3 === 0,
-    content_scrape_allowed: i % 4 !== 0,
   })),
   sources: [
     { id: 'src-a', name: 'Source A', website: 'https://a.com' },
@@ -42,7 +35,7 @@ const makeNewsData = (count: number): NewsResponse => ({
   cache_expires_at: '2026-01-01T01:00:00Z',
   total_items: count,
   page: 1,
-  page_size: 0,
+  page_size: 50,
   total_pages: 1,
 })
 
@@ -70,316 +63,126 @@ const makeVideoData = (count: number): VideoResponse => ({
   total_items: count,
 })
 
-const defaultProps = {
-  newsData: makeNewsData(24),
-  videoData: makeVideoData(10),
-  pageSize: 10,
+function makeProps(overrides: Partial<Parameters<typeof useNewsFilters>[0]> = {}) {
+  return {
+    newsData: makeNewsData(24),
+    videoData: makeVideoData(10),
+    pageSize: 10,
+    currentPage: 1,
+    setCurrentPage: vi.fn(),
+    videoPage: 1,
+    setVideoPage: vi.fn(),
+    selectedSources: new Set<string>(),
+    sourceSelectAll: true,
+    setSourceSelectAll: vi.fn(),
+    setSelectedSources: vi.fn(),
+    videoSourceSelectAll: true,
+    setVideoSourceSelectAll: vi.fn(),
+    selectedVideoSources: new Set<string>(),
+    setSelectedVideoSources: vi.fn(),
+    selectedVideoCategories: new Set(NEWS_CATEGORIES),
+    seenVideoFilter: 'all' as const,
+    ...overrides,
+  }
 }
 
-describe('useNewsFilters initial state', () => {
-  test('starts with all categories selected', () => {
-    const { result } = renderHook(() => useNewsFilters(defaultProps))
-
-    expect(result.current.allCategoriesSelected).toBe(true)
-    expect(result.current.selectedCategories.size).toBe(NEWS_CATEGORIES.length)
-  })
-
-  test('starts with all sources selected (selectAll mode)', () => {
-    const { result } = renderHook(() => useNewsFilters(defaultProps))
-
-    expect(result.current.allSourcesSelected).toBe(true)
-  })
-
-  test('starts on page 1 with seenFilter "all"', () => {
-    const { result } = renderHook(() => useNewsFilters(defaultProps))
-
-    expect(result.current.currentPage).toBe(1)
-    expect(result.current.seenFilter).toBe('all')
-    expect(result.current.fullArticlesOnly).toBe(false)
-  })
-})
-
-describe('useNewsFilters category toggling', () => {
-  test('toggleCategory removes a category from selection', () => {
-    const { result } = renderHook(() => useNewsFilters(defaultProps))
-
-    act(() => {
-      result.current.toggleCategory('CryptoCurrency')
-    })
-
-    expect(result.current.selectedCategories.has('CryptoCurrency')).toBe(false)
-    expect(result.current.allCategoriesSelected).toBe(false)
-  })
-
-  test('toggleCategory adds a previously removed category', () => {
-    const { result } = renderHook(() => useNewsFilters(defaultProps))
-
-    act(() => {
-      result.current.toggleCategory('CryptoCurrency')
-    })
-    expect(result.current.selectedCategories.has('CryptoCurrency')).toBe(false)
-
-    act(() => {
-      result.current.toggleCategory('CryptoCurrency')
-    })
-    expect(result.current.selectedCategories.has('CryptoCurrency')).toBe(true)
-  })
-
-  test('toggleAllCategories deselects all when all are selected', () => {
-    const { result } = renderHook(() => useNewsFilters(defaultProps))
-
-    act(() => {
-      result.current.toggleAllCategories()
-    })
-
-    expect(result.current.selectedCategories.size).toBe(0)
-    expect(result.current.allCategoriesSelected).toBe(false)
-  })
-
-  test('toggleAllCategories selects all when none are selected', () => {
-    const { result } = renderHook(() => useNewsFilters(defaultProps))
-
-    // First deselect all
-    act(() => { result.current.toggleAllCategories() })
-    expect(result.current.selectedCategories.size).toBe(0)
-
-    // Then select all
-    act(() => { result.current.toggleAllCategories() })
-    expect(result.current.selectedCategories.size).toBe(NEWS_CATEGORIES.length)
-    expect(result.current.allCategoriesSelected).toBe(true)
-  })
-
-  test('toggleCategory resets current page to 1', () => {
-    const { result } = renderHook(() => useNewsFilters(defaultProps))
-
-    act(() => { result.current.setCurrentPage(3) })
-
-    act(() => { result.current.toggleCategory('Finance') })
-    expect(result.current.currentPage).toBe(1)
-  })
-})
-
-describe('useNewsFilters source toggling', () => {
-  test('toggleSource in selectAll mode switches to individual selection', () => {
-    const { result } = renderHook(() => useNewsFilters(defaultProps))
-
-    expect(result.current.allSourcesSelected).toBe(true)
+describe('useNewsFilters toggleSource', () => {
+  test('in selectAll mode, selects all sources except the toggled one', () => {
+    const setSourceSelectAll = vi.fn()
+    const setSelectedSources = vi.fn()
+    const { result } = renderHook(() => useNewsFilters(makeProps({ setSourceSelectAll, setSelectedSources })))
 
     act(() => { result.current.toggleSource('src-a') })
 
-    // Should now be in individual mode with all EXCEPT the toggled one
-    expect(result.current.allSourcesSelected).toBe(false)
-    expect(result.current.selectedSources.has('src-a')).toBe(false)
-    expect(result.current.selectedSources.has('src-b')).toBe(true)
+    expect(setSourceSelectAll).toHaveBeenCalledWith(false)
+    expect(setSelectedSources).toHaveBeenCalledWith(new Set(['src-b']))
   })
 
-  test('toggleAllSources switches from all to none', () => {
-    const { result } = renderHook(() => useNewsFilters(defaultProps))
+  test('outside selectAll mode, toggles a single source in the existing set', () => {
+    const setSelectedSources = vi.fn()
+    const { result } = renderHook(() => useNewsFilters(makeProps({
+      sourceSelectAll: false,
+      selectedSources: new Set(['src-a']),
+      setSelectedSources,
+    })))
 
-    act(() => { result.current.toggleAllSources() })
+    act(() => { result.current.toggleSource('src-b') })
 
-    expect(result.current.allSourcesSelected).toBe(false)
-    expect(result.current.selectedSources.size).toBe(0)
-  })
-
-  test('toggleAllSources switches from none to all', () => {
-    const { result } = renderHook(() => useNewsFilters(defaultProps))
-
-    // Go to none
-    act(() => { result.current.toggleAllSources() })
-    expect(result.current.allSourcesSelected).toBe(false)
-
-    // Back to all
-    act(() => { result.current.toggleAllSources() })
-    expect(result.current.allSourcesSelected).toBe(true)
+    expect(setSelectedSources).toHaveBeenCalledWith(new Set(['src-a', 'src-b']))
   })
 })
 
-describe('useNewsFilters video toggles', () => {
-  test('toggleVideoCategory removes a video category', () => {
-    const { result } = renderHook(() => useNewsFilters(defaultProps))
-
-    act(() => { result.current.toggleVideoCategory('Technology') })
-
-    expect(result.current.selectedVideoCategories.has('Technology')).toBe(false)
-  })
-
-  test('toggleAllVideoCategories toggles all video categories', () => {
-    const { result } = renderHook(() => useNewsFilters(defaultProps))
-
-    act(() => { result.current.toggleAllVideoCategories() })
-    expect(result.current.allVideoCategoriesSelected).toBe(false)
-    expect(result.current.selectedVideoCategories.size).toBe(0)
-
-    act(() => { result.current.toggleAllVideoCategories() })
-    expect(result.current.allVideoCategoriesSelected).toBe(true)
-  })
-
-  test('toggleVideoSource in selectAll mode deselects one source', () => {
-    const { result } = renderHook(() => useNewsFilters(defaultProps))
-
-    expect(result.current.allVideoSourcesSelected).toBe(true)
+describe('useNewsFilters toggleVideoSource', () => {
+  test('in selectAll mode, selects all video sources except the toggled one', () => {
+    const setVideoSourceSelectAll = vi.fn()
+    const setSelectedVideoSources = vi.fn()
+    const { result } = renderHook(() => useNewsFilters(makeProps({ setVideoSourceSelectAll, setSelectedVideoSources })))
 
     act(() => { result.current.toggleVideoSource('yt-a') })
 
-    expect(result.current.allVideoSourcesSelected).toBe(false)
-    expect(result.current.selectedVideoSources.has('yt-a')).toBe(false)
-    expect(result.current.selectedVideoSources.has('yt-b')).toBe(true)
-  })
-
-  test('toggleAllVideoSources toggles between all and none', () => {
-    const { result } = renderHook(() => useNewsFilters(defaultProps))
-
-    act(() => { result.current.toggleAllVideoSources() })
-    expect(result.current.allVideoSourcesSelected).toBe(false)
-
-    act(() => { result.current.toggleAllVideoSources() })
-    expect(result.current.allVideoSourcesSelected).toBe(true)
+    expect(setVideoSourceSelectAll).toHaveBeenCalledWith(false)
+    expect(setSelectedVideoSources).toHaveBeenCalledWith(new Set(['yt-b']))
   })
 })
 
-describe('useNewsFilters seen filter', () => {
-  test('setSeenFilter changes filter value', () => {
-    const { result } = renderHook(() => useNewsFilters(defaultProps))
+describe('useNewsFilters video filtering', () => {
+  test('filters videos by category', () => {
+    const { result } = renderHook(() => useNewsFilters(makeProps({
+      selectedVideoCategories: new Set(['CryptoCurrency']),
+    })))
 
-    act(() => { result.current.setSeenFilter('unseen') })
-    expect(result.current.seenFilter).toBe('unseen')
-
-    act(() => { result.current.setSeenFilter('seen') })
-    expect(result.current.seenFilter).toBe('seen')
+    expect(result.current.filteredVideos.length).toBeGreaterThan(0)
+    result.current.filteredVideos.forEach(v => expect(v.category).toBe('CryptoCurrency'))
   })
 
-  test('setSeenVideoFilter changes video filter value', () => {
-    const { result } = renderHook(() => useNewsFilters(defaultProps))
+  test('empty video source selection with selectAll off returns empty', () => {
+    const { result } = renderHook(() => useNewsFilters(makeProps({
+      videoSourceSelectAll: false,
+      selectedVideoSources: new Set(),
+    })))
 
-    act(() => { result.current.setSeenVideoFilter('unseen') })
-    expect(result.current.seenVideoFilter).toBe('unseen')
-  })
-})
-
-describe('useNewsFilters filtering', () => {
-  test('filteredNews returns all news when all filters are default', () => {
-    const { result } = renderHook(() => useNewsFilters(defaultProps))
-
-    expect(result.current.filteredNews.length).toBe(defaultProps.newsData!.news.length)
+    expect(result.current.filteredVideos.length).toBe(0)
   })
 
-  test('filtering by category narrows results', () => {
-    const { result } = renderHook(() => useNewsFilters(defaultProps))
+  test('returns empty filteredVideos when videoData is undefined', () => {
+    const { result } = renderHook(() => useNewsFilters(makeProps({ videoData: undefined })))
 
-    // Deselect all, then select only CryptoCurrency
-    act(() => { result.current.toggleAllCategories() })
-    act(() => { result.current.toggleCategory('CryptoCurrency') })
-
-    expect(result.current.filteredNews.length).toBeGreaterThan(0)
-    result.current.filteredNews.forEach(item => {
-      expect(item.category).toBe('CryptoCurrency')
-    })
-  })
-
-  test('empty source selection with selectAll off returns empty', () => {
-    const { result } = renderHook(() => useNewsFilters(defaultProps))
-
-    // Toggle all sources off
-    act(() => { result.current.toggleAllSources() })
-
-    expect(result.current.filteredNews.length).toBe(0)
-  })
-
-  test('fullArticlesOnly filters to only scrape-allowed articles', () => {
-    const { result } = renderHook(() => useNewsFilters(defaultProps))
-
-    const totalBefore = result.current.filteredNews.length
-
-    act(() => { result.current.setFullArticlesOnly(true) })
-
-    expect(result.current.filteredNews.length).toBeLessThanOrEqual(totalBefore)
-    result.current.filteredNews.forEach(item => {
-      expect(item.content_scrape_allowed).not.toBe(false)
-    })
-  })
-
-  test('returns empty filteredNews when newsData is undefined', () => {
-    const { result } = renderHook(() => useNewsFilters({
-      newsData: undefined,
-      videoData: undefined,
-      pageSize: 10,
-    }))
-
-    expect(result.current.filteredNews).toEqual([])
     expect(result.current.filteredVideos).toEqual([])
   })
 })
 
-describe('useNewsFilters pagination', () => {
-  test('paginatedNews returns correct page size', () => {
-    const { result } = renderHook(() => useNewsFilters({
-      ...defaultProps,
-      newsData: makeNewsData(25),
-      pageSize: 10,
-    }))
-
-    expect(result.current.paginatedNews.length).toBe(10)
-    expect(result.current.totalPages).toBe(3)
-  })
-
-  test('totalFilteredItems reflects filtered count', () => {
-    const { result } = renderHook(() => useNewsFilters(defaultProps))
-
-    expect(result.current.totalFilteredItems).toBe(defaultProps.newsData!.news.length)
-  })
-
-  test('videoTotalPages calculates correctly', () => {
-    const { result } = renderHook(() => useNewsFilters({
-      ...defaultProps,
+describe('useNewsFilters video pagination', () => {
+  test('paginatedVideos returns correct page size', () => {
+    const { result } = renderHook(() => useNewsFilters(makeProps({
       videoData: makeVideoData(25),
       pageSize: 10,
-    }))
+    })))
 
+    expect(result.current.paginatedVideos.length).toBe(10)
     expect(result.current.videoTotalPages).toBe(3)
   })
 })
 
-describe('useNewsFilters localStorage persistence', () => {
-  test('saves filter state to localStorage', () => {
-    const { result } = renderHook(() => useNewsFilters(defaultProps))
+describe('useNewsFilters page reset', () => {
+  test('resets currentPage to 1 if newsData reports fewer total_pages', () => {
+    const setCurrentPage = vi.fn()
+    renderHook(() => useNewsFilters(makeProps({
+      currentPage: 5,
+      newsData: { ...makeNewsData(1), total_pages: 2 },
+      setCurrentPage,
+    })))
 
-    act(() => { result.current.setSeenFilter('unseen') })
-
-    const saved = JSON.parse(localStorage.getItem('zenith-news-filters') || '{}')
-    expect(saved.seenFilter).toBe('unseen')
+    expect(setCurrentPage).toHaveBeenCalledWith(1)
   })
 
-  test('restores filter state from localStorage', () => {
-    localStorage.setItem('zenith-news-filters', JSON.stringify({
-      selectedCategories: ['CryptoCurrency', 'Finance'],
-      seenFilter: 'seen',
-      currentPage: 2,
-      fullArticlesOnly: true,
-      sourceSelectAll: true,
-      selectedSources: [],
-      selectedVideoSources: [],
-      videoSourceSelectAll: true,
-      selectedVideoCategories: NEWS_CATEGORIES,
-      videoPage: 1,
-      seenVideoFilter: 'all',
-    }))
+  test('resets videoPage to 1 if it exceeds videoTotalPages', () => {
+    const setVideoPage = vi.fn()
+    renderHook(() => useNewsFilters(makeProps({
+      videoPage: 5,
+      videoData: makeVideoData(10), // 1 page at pageSize 10
+      setVideoPage,
+    })))
 
-    const { result } = renderHook(() => useNewsFilters(defaultProps))
-
-    expect(result.current.seenFilter).toBe('seen')
-    expect(result.current.selectedCategories.size).toBe(2)
-    expect(result.current.selectedCategories.has('CryptoCurrency')).toBe(true)
-    expect(result.current.fullArticlesOnly).toBe(true)
-  })
-
-  test('handles corrupted localStorage gracefully', () => {
-    localStorage.setItem('zenith-news-filters', '{invalid json')
-
-    const { result } = renderHook(() => useNewsFilters(defaultProps))
-
-    // Should fall back to defaults without throwing
-    expect(result.current.allCategoriesSelected).toBe(true)
-    expect(result.current.seenFilter).toBe('all')
+    expect(setVideoPage).toHaveBeenCalledWith(1)
   })
 })

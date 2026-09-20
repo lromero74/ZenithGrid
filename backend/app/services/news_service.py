@@ -69,21 +69,57 @@ async def get_all_sources_from_db() -> Dict[str, List[Dict]]:
 # =============================================================================
 
 
-async def get_articles_for_user(
-    db: AsyncSession,
-    user_id: int,
-    page: int = 1,
-    page_size: int = 50,
-    category: Optional[str] = None,
-) -> tuple[List[NewsArticle], int]:
-    """Get paginated news articles filtered by user's subscriptions and retention.
-
-    - System sources: shown unless user explicitly unsubscribed
-    - Custom sources: shown only if user is subscribed
-    - Per-user retention_days: applied post-query in Python for DB portability
-    - user_category override applied in response layer, not here
+def _apply_news_filters(
+    query,
+    *,
+    categories: Optional[List[str]] = None,
+    sources: Optional[List[str]] = None,
+    seen: Optional[str] = None,
+    excluded_sources: Optional[List[str]] = None,
+    user_id: Optional[int] = None,
+):
+    """Apply the shared category/source/seen/full-article filters to a
+    NewsArticle query. Shared by get_articles_for_user and
+    get_articles_from_db so pagination + filtering happen in ONE SQL query
+    instead of fetching everything and filtering in Python (the latter
+    defeats pagination entirely — see the page_size=0 regression this
+    replaced: a 20.8MB payload for one News-page load).
     """
+    if categories:
+        query = query.where(NewsArticle.category.in_(categories))
+    if sources:
+        query = query.where(NewsArticle.source.in_(sources))
+    if excluded_sources:
+        query = query.where(NewsArticle.source.notin_(excluded_sources))
+    if seen == "broken":
+        query = query.where(NewsArticle.has_issue.is_(True))
+    elif seen in ("seen", "unseen") and user_id is not None:
+        seen_subquery = select(UserContentSeenStatus.content_id).where(
+            UserContentSeenStatus.user_id == user_id,
+            UserContentSeenStatus.content_type == "article",
+        )
+        if seen == "seen":
+            query = query.where(NewsArticle.id.in_(seen_subquery))
+        else:
+            query = query.where(NewsArticle.id.notin_(seen_subquery))
+    return query
 
+
+def _build_user_articles_query(
+    user_id: int,
+    categories: Optional[List[str]] = None,
+    sources: Optional[List[str]] = None,
+    seen: Optional[str] = None,
+    excluded_sources: Optional[List[str]] = None,
+):
+    """Build the filtered-but-unordered, unpaginated article query for a user.
+
+    Single source of truth for "which articles is this user allowed to see,
+    under these filters" — shared by get_articles_for_user (listing) and
+    get_article_page_number (locating which page a specific article falls
+    on). They must never diverge, or "jump to article" could compute a page
+    number that doesn't actually contain the article once fetched.
+    """
     default_cutoff = utcnow() - timedelta(days=NEWS_ITEM_MAX_AGE_DAYS)
 
     query = (
@@ -113,8 +149,35 @@ async def get_articles_for_user(
         .where(NewsArticle.published_at >= default_cutoff)
     )
 
-    if category:
-        query = query.where(NewsArticle.category == category)
+    return _apply_news_filters(
+        query, categories=categories, sources=sources, seen=seen,
+        excluded_sources=excluded_sources, user_id=user_id,
+    )
+
+
+async def get_articles_for_user(
+    db: AsyncSession,
+    user_id: int,
+    page: int = 1,
+    page_size: int = 50,
+    categories: Optional[List[str]] = None,
+    sources: Optional[List[str]] = None,
+    seen: Optional[str] = None,
+    excluded_sources: Optional[List[str]] = None,
+) -> tuple[List[NewsArticle], int]:
+    """Get paginated news articles filtered by user's subscriptions and retention.
+
+    - System sources: shown unless user explicitly unsubscribed
+    - Custom sources: shown only if user is subscribed
+    - Per-user retention_days: applied post-query in Python for DB portability
+    - user_category override applied in response layer, not here
+    - categories/sources/seen/excluded_sources are applied in SQL so
+      pagination reflects the filtered set, not the whole table
+    """
+    query = _build_user_articles_query(
+        user_id, categories=categories, sources=sources, seen=seen,
+        excluded_sources=excluded_sources,
+    )
 
     now = utcnow()
     use_sql_retention = db.bind.dialect.name == "postgresql" if db.bind else False
@@ -126,7 +189,9 @@ async def get_articles_for_user(
             | (NewsArticle.published_at >= now - UserSourceSubscription.retention_days * interval_1day)
         )
 
-    query = query.order_by(desc(NewsArticle.published_at))
+    # Secondary sort key: published_at alone doesn't break ties deterministically,
+    # which get_article_page_number's rank computation depends on.
+    query = query.order_by(desc(NewsArticle.published_at), desc(NewsArticle.id))
 
     if use_sql_retention:
         count_query = select(func.count()).select_from(query.subquery())
@@ -155,30 +220,163 @@ async def get_articles_for_user(
     return filtered, total_count
 
 
+async def get_article_page_number(
+    db: AsyncSession,
+    user_id: int,
+    article_id: int,
+    page_size: int = 50,
+    categories: Optional[List[str]] = None,
+    sources: Optional[List[str]] = None,
+    seen: Optional[str] = None,
+    excluded_sources: Optional[List[str]] = None,
+) -> Optional[int]:
+    """Return the 1-indexed page containing `article_id` under these filters,
+    or None if the article doesn't exist or is excluded by the current
+    filters (e.g. it's in a category the user just deselected).
+
+    Lets the frontend jump to (and scroll to) a specific article — e.g. from
+    the TTS mini-player or playlist hover-sync — without keeping every
+    filtered article in memory just to compute its page, which is what
+    page_size=0 existed for before it was removed for being a 20MB payload.
+    """
+    query = _build_user_articles_query(
+        user_id, categories=categories, sources=sources, seen=seen,
+        excluded_sources=excluded_sources,
+    )
+
+    now = utcnow()
+    use_sql_retention = db.bind.dialect.name == "postgresql" if db.bind else False
+    interval_1day = literal_column("INTERVAL '1 day'")
+    if use_sql_retention:
+        query = query.where(
+            (UserSourceSubscription.retention_days.is_(None))
+            | (NewsArticle.published_at >= now - UserSourceSubscription.retention_days * interval_1day)
+        )
+
+    if use_sql_retention:
+        target_subq = query.where(NewsArticle.id == article_id).subquery()
+        target_result = await db.execute(select(target_subq.c.published_at))
+        target_row = target_result.first()
+        if target_row is None:
+            return None
+        target_published_at = target_row[0]
+
+        rank_query = query.where(
+            (NewsArticle.published_at > target_published_at)
+            | (
+                (NewsArticle.published_at == target_published_at)
+                & (NewsArticle.id > article_id)
+            )
+        )
+        rank_result = await db.execute(select(func.count()).select_from(rank_query.subquery()))
+        rank = rank_result.scalar() or 0
+        return rank // page_size + 1
+
+    # SQLite dev/test path: retention is filtered in Python, so rank must be
+    # too — mirrors get_articles_for_user's fallback branch exactly.
+    result = await db.execute(query.order_by(desc(NewsArticle.published_at), desc(NewsArticle.id)))
+    ordered_ids = []
+    for article, retention_days in result.all():
+        if retention_days is not None:
+            cutoff = now - timedelta(days=retention_days)
+            if article.published_at and article.published_at < cutoff:
+                continue
+        ordered_ids.append(article.id)
+
+    try:
+        index = ordered_ids.index(article_id)
+    except ValueError:
+        return None
+    return index // page_size + 1
+
+
+async def get_matching_article_ids(
+    db: AsyncSession,
+    user_id: int,
+    categories: Optional[List[str]] = None,
+    sources: Optional[List[str]] = None,
+    seen: Optional[str] = None,
+    excluded_sources: Optional[List[str]] = None,
+) -> List[int]:
+    """Return EVERY article ID matching the given filters (no pagination).
+
+    Used for "mark all as seen" — a bulk action inherently needs every
+    matching ID, not one page's worth. IDs only (a few hundred KB even at
+    30k+ articles) rather than full article rows, which is what made
+    page_size=0 a 20MB response.
+    """
+    query = _build_user_articles_query(
+        user_id, categories=categories, sources=sources, seen=seen,
+        excluded_sources=excluded_sources,
+    )
+
+    now = utcnow()
+    use_sql_retention = db.bind.dialect.name == "postgresql" if db.bind else False
+    if use_sql_retention:
+        interval_1day = literal_column("INTERVAL '1 day'")
+        query = query.where(
+            (UserSourceSubscription.retention_days.is_(None))
+            | (NewsArticle.published_at >= now - UserSourceSubscription.retention_days * interval_1day)
+        )
+        id_subq = query.subquery()
+        result = await db.execute(select(id_subq.c.id))
+        return [row[0] for row in result.all()]
+
+    result = await db.execute(query)
+    ids = []
+    for article, retention_days in result.all():
+        if retention_days is not None:
+            cutoff = now - timedelta(days=retention_days)
+            if article.published_at and article.published_at < cutoff:
+                continue
+        ids.append(article.id)
+    return ids
+
+
+async def get_matching_article_ids_from_db(
+    user_id: int,
+    categories: Optional[List[str]] = None,
+    sources: Optional[List[str]] = None,
+    seen: Optional[str] = None,
+    full_articles_only: bool = False,
+) -> List[int]:
+    """Session-management wrapper for get_matching_article_ids, mirroring
+    get_article_page_from_db."""
+    _sources_to_use, excluded_sources = await _resolve_news_sources_and_exclusions(
+        full_articles_only
+    )
+    async with async_session_maker() as db:
+        return await get_matching_article_ids(
+            db, user_id, categories=categories, sources=sources, seen=seen,
+            excluded_sources=excluded_sources,
+        )
+
+
 async def get_articles_from_db(
     db: AsyncSession,
     page: int = 1,
     page_size: int = 50,
-    category: Optional[str] = None,
+    categories: Optional[List[str]] = None,
+    sources: Optional[List[str]] = None,
+    seen: Optional[str] = None,
+    excluded_sources: Optional[List[str]] = None,
 ) -> tuple[List[NewsArticle], int]:
     """Get articles without user filtering (for internal use)."""
 
     cutoff = utcnow() - timedelta(days=NEWS_ITEM_MAX_AGE_DAYS)
 
-    conditions = [NewsArticle.published_at >= cutoff]
-    if category:
-        conditions.append(NewsArticle.category == category)
+    base_query = select(NewsArticle).where(NewsArticle.published_at >= cutoff)
+    base_query = _apply_news_filters(
+        base_query, categories=categories, sources=sources, seen=seen,
+        excluded_sources=excluded_sources,
+    )
 
-    count_query = select(func.count(NewsArticle.id))
-    for condition in conditions:
-        count_query = count_query.where(condition)
-    count_result = await db.execute(count_query)
+    count_result = await db.execute(
+        select(func.count()).select_from(base_query.subquery())
+    )
     total_count = count_result.scalar() or 0
 
-    query = select(NewsArticle)
-    for condition in conditions:
-        query = query.where(condition)
-    query = query.order_by(desc(NewsArticle.published_at))
+    query = base_query.order_by(desc(NewsArticle.published_at))
     if page_size > 0:
         offset = (page - 1) * page_size
         query = query.offset(offset).limit(page_size)
@@ -280,25 +478,37 @@ def build_news_response(
 async def get_news_from_db(
     page: int = 1,
     page_size: int = 50,
-    category: Optional[str] = None,
+    categories: Optional[List[str]] = None,
+    sources: Optional[List[str]] = None,
+    seen: Optional[str] = None,
+    full_articles_only: bool = False,
     user_id: Optional[int] = None,
 ) -> Dict[str, Any]:
-    """Get paginated news articles from database and format for API response."""
-    from app.services.news_fetch_service import get_news_sources_from_db
+    """Get paginated news articles from database and format for API response.
 
-    db_sources = await get_news_sources_from_db()
-    sources_to_use = db_sources if db_sources else NEWS_SOURCES
+    categories/sources/seen/full_articles_only are applied in SQL, alongside
+    the page/page_size pagination — the frontend's active filter selections
+    must be sent here rather than fetched-then-filtered client-side, or
+    pagination against the filtered set is wrong (page 2 of "unseen" would
+    otherwise skip items the client filtered out of page 1).
+    """
+    sources_to_use, excluded_sources = await _resolve_news_sources_and_exclusions(
+        full_articles_only
+    )
 
     async with async_session_maker() as db:
         if user_id:
             articles, total_count = await get_articles_for_user(
                 db, user_id, page=page, page_size=page_size,
-                category=category,
+                categories=categories, sources=sources, seen=seen,
+                excluded_sources=excluded_sources,
             )
             seen_ids = await get_seen_content_ids(db, user_id, "article")
         else:
             articles, total_count = await get_articles_from_db(
-                db, page=page, page_size=page_size, category=category,
+                db, page=page, page_size=page_size,
+                categories=categories, sources=sources, seen=seen,
+                excluded_sources=excluded_sources,
             )
             seen_ids = set()
 
@@ -314,3 +524,50 @@ async def get_news_from_db(
         page=page,
         page_size=page_size,
     )
+
+
+async def _resolve_news_sources_and_exclusions(
+    full_articles_only: bool,
+) -> tuple[Dict[str, Dict], Optional[List[str]]]:
+    """Return (sources_to_use, excluded_sources) — the configured news
+    sources and, when full_articles_only is set, the source keys that block
+    full-article scraping. Shared by get_news_from_db and
+    get_article_page_from_db so both apply the identical exclusion set.
+    """
+    from app.services.news_fetch_service import get_news_sources_from_db
+
+    db_sources = await get_news_sources_from_db()
+    sources_to_use = db_sources if db_sources else NEWS_SOURCES
+
+    excluded_sources = None
+    if full_articles_only:
+        excluded_sources = [
+            key for key, meta in sources_to_use.items()
+            if not meta.get("content_scrape_allowed", True)
+        ]
+    return sources_to_use, excluded_sources
+
+
+async def get_article_page_from_db(
+    article_id: int,
+    user_id: int,
+    page_size: int = 50,
+    categories: Optional[List[str]] = None,
+    sources: Optional[List[str]] = None,
+    seen: Optional[str] = None,
+    full_articles_only: bool = False,
+) -> Optional[int]:
+    """Resolve which page `article_id` falls on for a user's current filters.
+
+    Mirrors get_news_from_db's session + exclusion-resolution setup so the
+    lookup always agrees with what get_news_from_db would actually paginate.
+    """
+    _sources_to_use, excluded_sources = await _resolve_news_sources_and_exclusions(
+        full_articles_only
+    )
+    async with async_session_maker() as db:
+        return await get_article_page_number(
+            db, user_id, article_id, page_size=page_size,
+            categories=categories, sources=sources, seen=seen,
+            excluded_sources=excluded_sources,
+        )

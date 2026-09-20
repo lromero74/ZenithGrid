@@ -6,7 +6,7 @@
  */
 
 import { BookOpen, CheckCheck } from 'lucide-react'
-import { NewsItem, VideoItem, SeenFilter } from '../../../types/newsTypes'
+import { SeenFilter } from '../../../types/newsTypes'
 
 interface NewsFilterBarProps {
   activeTab: 'articles' | 'videos'
@@ -18,9 +18,15 @@ interface NewsFilterBarProps {
   setVideoPage: (page: number | ((prev: number) => number)) => void
   fullArticlesOnly: boolean
   setFullArticlesOnly: (value: boolean) => void
-  filteredNews: NewsItem[]
-  filteredVideos: VideoItem[]
-  bulkMarkSeen: (contentType: 'article' | 'video', ids: number[], markAsRead: boolean) => void
+  /** Whether the current tab's filtered set is non-empty — gates showing
+   * the bulk-mark button. Articles: newsData.total_items > 0 (the FULL
+   * server-side-filtered count, not just the loaded page). Videos:
+   * filteredVideos.length > 0 (still client-filtered). */
+  hasVisibleItems: boolean
+  /** Mark every item matching the current filter as read/unread — for
+   * articles this covers the whole filtered set server-side (via
+   * /api/news/matching-ids), not just the currently loaded page. */
+  onBulkMarkAll: (markAsRead: boolean) => void
 }
 
 export function NewsFilterBar({
@@ -33,9 +39,8 @@ export function NewsFilterBar({
   setVideoPage,
   fullArticlesOnly,
   setFullArticlesOnly,
-  filteredNews,
-  filteredVideos,
-  bulkMarkSeen,
+  hasVisibleItems,
+  onBulkMarkAll,
 }: NewsFilterBarProps) {
   return (
     <div className="flex flex-wrap items-center gap-3">
@@ -96,10 +101,7 @@ export function NewsFilterBar({
 
       {/* Bulk mark all read/unread */}
       {(() => {
-        const items = activeTab === 'articles' ? filteredNews : filteredVideos
         const currentSeenFilter = activeTab === 'articles' ? seenFilter : seenVideoFilter
-        const contentType = activeTab === 'articles' ? 'article' as const : 'video' as const
-        const ids = items.map(i => i.id).filter((id): id is number => id != null)
         // Show "Mark all read/watched" when not filtering to only seen items, otherwise "Mark all unread/unwatched"
         const markAsRead = currentSeenFilter !== 'seen'
         const isVideo = activeTab === 'videos'
@@ -109,9 +111,9 @@ export function NewsFilterBar({
         const seenTitle = markAsRead
           ? (isVideo ? 'Mark all visible as watched' : 'Mark all visible as read')
           : (isVideo ? 'Mark all visible as unwatched' : 'Mark all visible as unread')
-        return ids.length > 0 ? (
+        return hasVisibleItems ? (
           <button
-            onClick={() => bulkMarkSeen(contentType, ids, markAsRead)}
+            onClick={() => onBulkMarkAll(markAsRead)}
             className="min-h-11 flex items-center space-x-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-800 text-slate-400 hover:text-white hover:bg-slate-700 transition-colors border border-slate-700"
             title={seenTitle}
           >

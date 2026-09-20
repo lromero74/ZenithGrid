@@ -7,8 +7,6 @@
 
 import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest'
 import {
-  filterNewsBySource,
-  filterNewsByCategory,
   filterVideosBySource,
   filterVideosByCategory,
   paginateItems,
@@ -19,7 +17,6 @@ import {
   countItemsBySource,
   filterBySeen,
   markdownToPlainText,
-  filterByFullArticle,
   cleanupHoverHighlights,
   scrollToVideo,
   highlightVideo,
@@ -44,64 +41,6 @@ const news = (
 
 const video = (source: string, category: string) =>
   ({ source, category }) as unknown as VideoItem
-
-describe('filterNewsBySource', () => {
-  test('returns all when sources set is empty', () => {
-    const items = [news('a', 'crypto'), news('b', 'tech')]
-    expect(filterNewsBySource(items, new Set())).toHaveLength(2)
-  })
-
-  test('filters by source set', () => {
-    const items = [news('a', 'crypto'), news('b', 'tech'), news('a', 'markets')]
-    const result = filterNewsBySource(items, new Set(['a']))
-    expect(result).toHaveLength(2)
-    expect(result.every((i: NewsItem) => i.source === 'a')).toBe(true)
-  })
-
-  test('returns empty when no sources match', () => {
-    const items = [news('a', 'crypto'), news('b', 'tech')]
-    expect(filterNewsBySource(items, new Set(['z']))).toHaveLength(0)
-  })
-
-  test('handles multiple sources in set', () => {
-    const items = [news('a', 'crypto'), news('b', 'tech'), news('c', 'fin')]
-    const result = filterNewsBySource(items, new Set(['a', 'c']))
-    expect(result).toHaveLength(2)
-  })
-})
-
-describe('filterNewsByCategory', () => {
-  test('returns all for "all" string', () => {
-    const items = [news('a', 'crypto'), news('b', 'tech')]
-    expect(filterNewsByCategory(items, 'all')).toHaveLength(2)
-  })
-
-  test('returns all for "All" string', () => {
-    expect(filterNewsByCategory([news('a', 'crypto')], 'All')).toHaveLength(1)
-  })
-
-  test('filters by specific category string', () => {
-    const items = [news('a', 'crypto'), news('b', 'tech')]
-    const result = filterNewsByCategory(items, 'crypto')
-    expect(result).toHaveLength(1)
-    expect(result[0].category).toBe('crypto')
-  })
-
-  test('filters by category Set', () => {
-    const items = [news('a', 'crypto'), news('b', 'tech'), news('c', 'markets')]
-    const result = filterNewsByCategory(items, new Set(['crypto', 'markets']))
-    expect(result).toHaveLength(2)
-  })
-
-  test('returns empty for empty Set', () => {
-    expect(filterNewsByCategory([news('a', 'crypto')], new Set())).toHaveLength(0)
-  })
-
-  test('returns empty for non-matching category string', () => {
-    const items = [news('a', 'crypto')]
-    expect(filterNewsByCategory(items, 'nonexistent')).toHaveLength(0)
-  })
-})
 
 describe('filterVideosBySource', () => {
   test('returns all when sources set is empty', () => {
@@ -276,33 +215,6 @@ describe('filterBySeen', () => {
     const undefinedItems = [news('d', 'w')]
     expect(filterBySeen(undefinedItems, 'unseen')).toHaveLength(1)
     expect(filterBySeen(undefinedItems, 'seen')).toHaveLength(0)
-  })
-})
-
-describe('filterByFullArticle', () => {
-  test('filters out scrape-blocked items', () => {
-    const items = [
-      news('a', 'x', { content_scrape_allowed: true }),
-      news('b', 'y', { content_scrape_allowed: false }),
-      news('c', 'z'), // undefined = allowed
-    ]
-    const result = filterByFullArticle(items)
-    expect(result).toHaveLength(2)
-  })
-
-  test('returns all when all are allowed', () => {
-    const items = [
-      news('a', 'x', { content_scrape_allowed: true }),
-      news('b', 'y'),
-    ]
-    expect(filterByFullArticle(items)).toHaveLength(2)
-  })
-
-  test('returns empty when all blocked', () => {
-    const items = [
-      news('a', 'x', { content_scrape_allowed: false }),
-    ]
-    expect(filterByFullArticle(items)).toHaveLength(0)
   })
 })
 
