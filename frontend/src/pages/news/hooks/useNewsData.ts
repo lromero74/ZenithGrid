@@ -3,15 +3,32 @@
  *
  * Manages data fetching for news articles and videos.
  * Uses React Query for caching and automatic refetching.
+ *
+ * Articles are paginated + filtered server-side (categories/sources/seen/
+ * full_articles_only sent as query params) — NOT fetched in full and
+ * filtered client-side. That used to mean one 20+ MB response per page
+ * load/15-min refresh for accounts with a large retention window.
  */
 
 import { useQuery } from '@tanstack/react-query'
 import { authFetch } from '../../../services/api'
 import { NewsResponse, VideoResponse } from '../../../types/newsTypes'
 
+/** null means "the current filter selection matches nothing" (e.g. zero
+ * categories selected) — skip the network round trip entirely. */
+export interface ArticleQueryParams {
+  page: number
+  pageSize: number
+  categories?: string[]
+  sources?: string[]
+  seen?: 'seen' | 'unseen' | 'broken'
+  fullArticlesOnly?: boolean
+}
+
 interface UseNewsDataOptions {
   /** When true, suppresses auto-refetch to avoid disrupting the user */
   isUserEngaged?: boolean
+  articleParams: ArticleQueryParams | null
 }
 
 export interface UseNewsDataReturn {
@@ -30,15 +47,30 @@ export interface UseNewsDataReturn {
 
 const REFETCH_INTERVAL = 1000 * 60 * 15 // 15 minutes
 
+const EMPTY_NEWS_RESPONSE: NewsResponse = {
+  news: [], sources: [], cached_at: '', cache_expires_at: '',
+  total_items: 0, page: 1, page_size: 50, total_pages: 1,
+}
+
+export function buildArticleQueryString(params: ArticleQueryParams): string {
+  const qs = new URLSearchParams()
+  qs.set('page', String(params.page))
+  qs.set('page_size', String(params.pageSize))
+  if (params.categories?.length) qs.set('categories', params.categories.join(','))
+  if (params.sources?.length) qs.set('sources', params.sources.join(','))
+  if (params.seen) qs.set('seen', params.seen)
+  if (params.fullArticlesOnly) qs.set('full_articles_only', 'true')
+  return qs.toString()
+}
+
 /**
  * Hook to fetch news articles and videos with caching.
  * Auto-refetch is suppressed when user is engaged (reading/listening).
  */
-export const useNewsData = (options?: UseNewsDataOptions): UseNewsDataReturn => {
+export const useNewsData = (options: UseNewsDataOptions): UseNewsDataReturn => {
   const isUserEngaged = options?.isUserEngaged ?? false
+  const { articleParams } = options
 
-  // Fetch all news articles within retention period (page_size=0 = no limit)
-  // Client-side filtering + pagination handles display (50 per page)
   const {
     data: newsData,
     isLoading: newsLoading,
@@ -46,9 +78,10 @@ export const useNewsData = (options?: UseNewsDataOptions): UseNewsDataReturn => 
     refetch: refetchNews,
     isFetching: newsFetching,
   } = useQuery<NewsResponse>({
-    queryKey: ['crypto-news'],
+    queryKey: ['crypto-news', articleParams],
     queryFn: async () => {
-      const response = await authFetch('/api/news/?page_size=0')
+      if (!articleParams) return EMPTY_NEWS_RESPONSE
+      const response = await authFetch(`/api/news/?${buildArticleQueryString(articleParams)}`)
       if (!response.ok) throw new Error('Failed to fetch news')
       return response.json()
     },

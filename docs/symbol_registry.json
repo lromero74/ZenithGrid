@@ -2929,12 +2929,17 @@
   "backend/app/news_routers/news_router.py": {
     "classes": {},
     "functions": [
+      "_parse_category_filter",
+      "_split_csv",
+      "_validate_seen",
       "bulk_mark_content_seen",
       "cleanup_cache",
       "get_article_content",
       "get_article_image",
+      "get_article_page",
       "get_cache_stats",
       "get_categories",
+      "get_matching_article_ids_endpoint",
       "get_news",
       "get_sources",
       "get_video_sources",
@@ -4549,11 +4554,18 @@
   "backend/app/services/news_service.py": {
     "classes": {},
     "functions": [
+      "_apply_news_filters",
+      "_build_user_articles_query",
+      "_resolve_news_sources_and_exclusions",
       "article_to_news_item",
       "build_news_response",
       "get_all_sources_from_db",
+      "get_article_page_from_db",
+      "get_article_page_number",
       "get_articles_for_user",
       "get_articles_from_db",
+      "get_matching_article_ids",
+      "get_matching_article_ids_from_db",
       "get_news_from_db",
       "get_seen_content_ids"
     ]

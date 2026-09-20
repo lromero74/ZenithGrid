@@ -13,11 +13,10 @@ import {
   sortSourcesByCategory,
 } from '../../../components/news'
 import { NewsItem, NewsResponse, NEWS_CATEGORIES, CATEGORY_COLORS, SeenFilter } from '../../../types/newsTypes'
-import { cleanupArticleHoverHighlights, highlightArticle, unhighlightArticle, countItemsBySource } from '../helpers'
+import { cleanupArticleHoverHighlights, highlightArticle, unhighlightArticle } from '../helpers'
 
 interface ArticleSectionProps {
   newsData: NewsResponse | undefined
-  filteredNews: NewsItem[]
   paginatedNews: NewsItem[]
   selectedCategories: Set<string>
   toggleCategory: (category: string) => void
@@ -39,7 +38,6 @@ interface ArticleSectionProps {
 
 export function ArticleSection({
   newsData,
-  filteredNews,
   paginatedNews,
   selectedCategories,
   toggleCategory,
@@ -90,12 +88,6 @@ export function ArticleSection({
 
   const availableSources = newsData?.sources || []
 
-  // Pre-compute category-filtered news once (F11)
-  const categoryFilteredNews = useMemo(
-    () => (newsData?.news || []).filter(n => selectedCategories.has(n.category)),
-    [newsData?.news, selectedCategories]
-  )
-
   /** Convert a NewsItem to ArticleItem for the reader context */
   const toArticleItem = (item: NewsItem): ArticleItem => ({
     id: item.id,
@@ -110,7 +102,7 @@ export function ArticleSection({
     has_issue: item.has_issue,
   })
 
-  const allArticleItems = useMemo(() => filteredNews.map(toArticleItem), [filteredNews])
+  const allArticleItems = useMemo(() => paginatedNews.map(toArticleItem), [paginatedNews])
 
   return (
     <>
@@ -124,7 +116,7 @@ export function ArticleSection({
             const isBrokenFilter = seenFilter === 'broken'
             startArticlePlaylist(allArticleItems, 0, false, true, false, isBrokenFilter)
           }}
-          disabled={filteredNews.length === 0}
+          disabled={paginatedNews.length === 0}
           className="flex items-center space-x-2 px-4 py-2 bg-green-600 hover:bg-green-500 disabled:bg-slate-600 disabled:cursor-not-allowed rounded-lg text-white font-medium transition-colors"
         >
           <Volume2 className="w-4 h-4" />
@@ -190,7 +182,7 @@ export function ArticleSection({
               <div className="p-2 border-b border-slate-700 sticky top-0 bg-slate-800 z-10">
                 <p className="text-xs text-slate-400">Click to start reading from article</p>
               </div>
-              {filteredNews.map((article, idx) => {
+              {paginatedNews.map((article, idx) => {
                 const isCurrentlyReading = isArticleReaderPlaying && currentArticle?.url === article.url
                 return (
                   <button
@@ -278,12 +270,7 @@ export function ArticleSection({
         >
           All
         </button>
-        {sortSourcesByCategory(
-          availableSources.filter(source => {
-            return categoryFilteredNews.some(n => n.source === source.id)
-          }),
-        ).map((source) => {
-          const count = countItemsBySource(categoryFilteredNews, source.id)
+        {sortSourcesByCategory(availableSources).map((source) => {
           return (
             <button
               key={source.id}
@@ -294,7 +281,7 @@ export function ArticleSection({
                   : 'bg-slate-700/50 text-slate-400 hover:bg-slate-700 border-transparent'
               }`}
             >
-              {source.name.replace('Reddit ', 'r/')} ({count})
+              {source.name.replace('Reddit ', 'r/')}
             </button>
           )
         })}
@@ -496,7 +483,7 @@ export function ArticleSection({
       )}
 
       {/* Empty state */}
-      {filteredNews.length === 0 && (
+      {paginatedNews.length === 0 && (
         <div className="text-center py-12">
           <Newspaper className="w-12 h-12 text-slate-600 mx-auto mb-4" />
           <p className="text-slate-400">No news articles found</p>

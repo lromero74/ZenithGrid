@@ -83,7 +83,7 @@
     {
       "file": "news_routers/news_router.py",
       "prefix": "/api/news",
-      "purpose": "Aggregated crypto news, video feeds, article content, source management"
+      "purpose": "Aggregated crypto news, video feeds, article content, source management. GET / (get_news) paginates and filters server-side via categories/sources/seen/full_articles_only query params applied in the SQL query itself; page_size must be >= 1 (the page_size=0 'return everything, filter client-side' mode was removed — it produced 20+ MB responses for accounts with large retention windows). GET /article-page (get_article_page) resolves which page an article (by article_id or url) falls on under the given filters, for jump-to-article from the TTS mini-player/playlist hover-sync. GET /matching-ids (get_matching_article_ids_endpoint) returns every article ID matching given filters, unpaginated, for bulk actions (mark-all-as-seen)."
     },
     {
       "file": "news_routers/news_metrics_router.py",
@@ -1617,7 +1617,7 @@
     },
     {
       "file": "services/news_service.py",
-      "purpose": "Business logic for news article queries and response assembly: database query functions, article-to-response-dict transformation, paginated response assembly; extracted from news_router.py",
+      "purpose": "Business logic for news article queries and response assembly: database query functions, article-to-response-dict transformation, paginated response assembly; extracted from news_router.py. Filtering (categories/sources/seen/full_articles_only) is applied server-side in SQL via _apply_news_filters, shared by _build_user_articles_query (single source of truth for 'which articles is this user allowed to see under these filters', used by both listing and page-lookup) and get_articles_from_db. get_article_page_number / get_article_page_from_db resolve which page a given article_id falls on under the current filters (backs GET /article-page). get_matching_article_ids / get_matching_article_ids_from_db return every matching article ID unpaginated (backs GET /matching-ids, bulk mark-all-as-seen). _resolve_news_sources_and_exclusions centralizes source-config lookup plus the full_articles_only exclusion set so get_news_from_db and get_article_page_from_db never diverge.",
       "type": "infrastructure"
     },
     {
@@ -2687,6 +2687,10 @@
     {
       "file": "middleware/intrusion_detect.py",
       "purpose": "Scans POST/PUT/PATCH bodies and GET query strings for injection patterns (SQL, XSS, shell, path traversal); logs attempts and triggers fail2ban after threshold \u2014 does NOT block requests to avoid false positives on legitimate content"
+    },
+    {
+      "file": "main.py (GZipMiddleware)",
+      "purpose": "Starlette/FastAPI GZipMiddleware, minimum_size=1000, added last (outermost) in main.py so it compresses the final response body after every other middleware has run; skips bodies under 1000 bytes where gzip overhead isn't worth it"
     }
   ],
   "security_headers": "SecurityHeadersMiddleware (pure ASGI, inline in main.py) sets X-Content-Type-Options: nosniff, X-Frame-Options: DENY, Referrer-Policy: strict-origin-when-cross-origin on normal responses; unhandled_exception_handler applies the same SECURITY_HEADERS on 500s. CSP and HSTS are intentionally NOT set here \u2014 they are owned by nginx (tradebot.conf) to avoid header stacking that would break TradingView chart embeds.",
