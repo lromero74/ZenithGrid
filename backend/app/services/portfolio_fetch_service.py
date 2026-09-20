@@ -10,6 +10,7 @@ from app.exceptions import ExchangeUnavailableError
 from app.cache import api_cache, portfolio_cache
 from app.models import Account, Bot, Position
 from app.services.dex_wallet_service import dex_wallet_service
+from app.services.paper_valuation_service import build_paper_holdings_and_totals
 from app.services.portfolio_service import _query_closed_pnl
 from app.services.portfolio_calculations import (
     BalanceBreakdownParams,
@@ -427,62 +428,16 @@ async def get_generic_cex_portfolio(
     }
 
 
-async def _get_paper_portfolio(client, btc_usd_price: float) -> dict:
-    """Build portfolio data for a paper trading account."""
-    altcoin_btc_prices = {}
-    for currency in client.balances:
-        if currency in ("BTC", "USD", "USDC", "USDT"):
-            continue
-        try:
-            price = await client.get_current_price(f"{currency}-BTC")
-            if price is not None:
-                altcoin_btc_prices[currency] = price
-                continue
-        except Exception:
-            logger.debug("Paper portfolio: %s-BTC price lookup failed", currency, exc_info=True)
-        try:
-            usd_price = await client.get_current_price(f"{currency}-USD")
-            if usd_price is not None and btc_usd_price > 0:
-                altcoin_btc_prices[currency] = usd_price / btc_usd_price
-                continue
-        except Exception:
-            logger.debug("Paper portfolio: %s-USD price lookup failed", currency, exc_info=True)
-        altcoin_btc_prices[currency] = 0.0
+async def _get_paper_portfolio(client) -> dict:
+    """Build portfolio data for a paper trading account.
 
-    holdings = []
-    total_btc = 0.0
-    total_usd = 0.0
-    for currency, balance in client.balances.items():
-        if balance > 0:
-            if currency == "BTC":
-                btc_value = balance
-                usd_value = balance * btc_usd_price
-                price_usd = btc_usd_price
-            elif currency in ("USD", "USDC", "USDT"):
-                btc_value = balance / btc_usd_price if btc_usd_price > 0 else 0.0
-                usd_value = balance
-                price_usd = 1.0
-            else:
-                btc_price = altcoin_btc_prices.get(currency, 0.0)
-                btc_value = balance * btc_price
-                usd_value = btc_value * btc_usd_price
-                price_usd = btc_price * btc_usd_price
-
-            total_btc += btc_value
-            total_usd += usd_value
-            holdings.append({
-                "asset": currency, "total_balance": balance,
-                "available": balance, "hold": 0.0,
-                "current_price_usd": price_usd, "usd_value": usd_value,
-                "btc_value": btc_value, "percentage": 0.0,
-            })
-
-    for h in holdings:
-        if total_usd > 0:
-            h["percentage"] = (h["usd_value"] / total_usd) * 100
-
-    return {
-        "holdings": holdings, "holdings_count": len(holdings),
-        "total_usd_value": total_usd, "total_btc_value": total_btc,
-        "btc_usd_price": btc_usd_price, "is_paper_trading": True,
-    }
+    Delegates to the shared bounded-concurrency valuation path
+    (paper_valuation_service.build_paper_holdings_and_totals) instead of
+    re-pricing every balance with its own serial per-currency fetch.
+    Regression: this used to try a COIN-BTC then COIN-USD lookup, one at a
+    time, for every currency the account had ever held — confirmed live on
+    fedora.local at 155s for a demo account with 267 distinct balances.
+    """
+    result = await build_paper_holdings_and_totals(client.account)
+    result["is_paper_trading"] = True
+    return result
