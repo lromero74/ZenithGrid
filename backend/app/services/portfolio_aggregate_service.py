@@ -328,14 +328,7 @@ async def get_account_portfolio_data(
         if paper_account and paper_account.user_id == current_user.id:
             client = await get_exchange_client_for_account(db, paper_account.id)
             if client and hasattr(client, "balances"):
-                btc_usd_price = 0.0
-                try:
-                    btc_usd_price = await client.get_btc_usd_price()
-                except Exception:
-                    logger.warning(
-                        "Paper portfolio: BTC/USD price lookup failed", exc_info=True,
-                    )
-                result = await _get_paper_portfolio(client, btc_usd_price)
+                result = await _get_paper_portfolio(client)
                 result["scope"] = "paper_only"
                 result["account_ids"] = [paper_account.id]
                 await api_cache.set(cache_key, result, 60)
