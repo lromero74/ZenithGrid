@@ -796,16 +796,34 @@ class PaperTradingClient(ExchangeClient):
             )
             positions = result.scalars().all()
 
-        for pos in positions:
-            amount = pos.total_base_acquired or 0.0
-            if amount:
+        priced_positions = [pos for pos in positions if pos.total_base_acquired]
+        if priced_positions:
+            # Batch the price lookup instead of one get_current_price() call
+            # per position — with many open positions (demo/paper accounts
+            # accumulate these fast) the serial version turned a bots-page
+            # load into 10+ seconds. Mirrors the real-Coinbase path's
+            # calculate_market_budget in app.coinbase_api.account_balance_api.
+            from app.coinbase_api.public_market_data import bulk_prices_for_products
+
+            unique_products = list({pos.product_id for pos in priced_positions if pos.product_id})
+            price_map = await bulk_prices_for_products(unique_products)
+
+            missing = [pid for pid in unique_products if pid not in price_map]
+            for product_id in missing:
                 try:
-                    price = await self.get_current_price(pos.product_id)
-                    total += amount * price
+                    price = await self.get_current_price(product_id)
+                    if price:
+                        price_map[product_id] = price
                 except Exception:
-                    avg = pos.average_buy_price or 0.0
-                    if avg:
-                        total += amount * avg
+                    logger.debug("Paper budget price fetch failed for %s", product_id, exc_info=True)
+
+            for pos in priced_positions:
+                amount = pos.total_base_acquired
+                price = price_map.get(pos.product_id)
+                if price:
+                    total += amount * price
+                elif pos.average_buy_price:
+                    total += amount * pos.average_buy_price
 
         return total
 
