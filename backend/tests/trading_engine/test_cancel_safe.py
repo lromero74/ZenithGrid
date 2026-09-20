@@ -5,6 +5,14 @@ Covers:
 - Cancellation — a cancel landing mid-finalize lets the finalize COMPLETE,
   then still propagates CancelledError to the caller (the orphan-order fix)
 - Failure — a real exception from the finalize propagates un-swallowed
+- Cancel + finalize failure — raises OrderFinalizeFailedDuringCancellation
+  (still an asyncio.CancelledError) instead of silently discarding the real
+  failure. Regression: a position's initial buy failing this way (e.g.
+  Coinbase's "Orderbook is in limit only mode" rejection) used to surface
+  as a bare CancelledError, and the caller's "was this definitely a
+  failure?" check (submission_started) always said "unknown, don't touch
+  the position" — leaving a $0/0-coin position open forever with no error
+  recorded. Confirmed live on fedora.local: position #3942, stuck 17+ hours.
 - Deadline helpers — no context / fresh deadline / expired deadline
 """
 
@@ -14,6 +22,7 @@ import pytest
 
 from app.trading_engine.cancel_safe import (
     ORDER_FINALIZE_RESERVE_SECONDS,
+    OrderFinalizeFailedDuringCancellation,
     buy_budget_exhausted,
     pair_deadline_ctx,
     remaining_pair_budget,
@@ -64,15 +73,20 @@ class TestRunOrderFinalize:
             await run_order_finalize(_finalize(), label="test")
 
     @pytest.mark.asyncio
-    async def test_cancel_with_failing_finalize_still_raises_cancelled(self):
+    async def test_cancel_with_failing_finalize_raises_distinguishable_cancelled_error(self):
         """If the finalize itself fails after we were cancelled, the caller
-        must still see CancelledError (the failure is logged, not raised)."""
+        must still see a CancelledError (so every existing `except
+        asyncio.CancelledError` handler up the stack keeps working) — but
+        it must be the OrderFinalizeFailedDuringCancellation subtype,
+        carrying the real failure, so a caller that needs to know "did this
+        definitely fail?" doesn't have to guess."""
         entered = asyncio.Event()
+        original = RuntimeError("commit failed")
 
         async def _finalize():
             entered.set()
             await asyncio.sleep(0.05)
-            raise RuntimeError("commit failed")
+            raise original
 
         async def _caller():
             return await run_order_finalize(_finalize(), label="test")
@@ -81,8 +95,43 @@ class TestRunOrderFinalize:
         await entered.wait()
         task.cancel()
 
-        with pytest.raises(asyncio.CancelledError):
+        with pytest.raises(OrderFinalizeFailedDuringCancellation) as exc_info:
             await task
+
+        assert isinstance(exc_info.value, asyncio.CancelledError)
+        assert exc_info.value.original_exception is original
+        assert exc_info.value.label == "test"
+        assert exc_info.value.__cause__ is original
+
+    @pytest.mark.asyncio
+    async def test_cancel_with_task_already_failed_raises_distinguishable_cancelled_error(self):
+        """Edge case: the shielded task already completed with an exception
+        by the time shield's CancelledError reaches the awaiter (a narrow
+        asyncio scheduling race) — same distinguishable-failure treatment
+        applies, exercising the function's other "already done" branch."""
+        from unittest.mock import MagicMock, patch
+
+        original = ValueError("already failed")
+        fake_task = MagicMock()
+        fake_task.cancelled.return_value = False
+        fake_task.done.return_value = True
+        fake_task.exception.return_value = original
+
+        async def _fake_shield(_task):
+            raise asyncio.CancelledError()
+
+        # ensure_future is mocked to ignore this and return fake_task, so a
+        # real coroutine here would just trigger a "never awaited" warning.
+        unused_coro_placeholder = object()
+
+        with (
+            patch("app.trading_engine.cancel_safe.asyncio.ensure_future", return_value=fake_task),
+            patch("app.trading_engine.cancel_safe.asyncio.shield", side_effect=_fake_shield),
+        ):
+            with pytest.raises(OrderFinalizeFailedDuringCancellation) as exc_info:
+                await run_order_finalize(unused_coro_placeholder, label="race-test")
+
+        assert exc_info.value.original_exception is original
 
 
 class TestPairDeadline:

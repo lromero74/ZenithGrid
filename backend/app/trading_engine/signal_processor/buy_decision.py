@@ -12,6 +12,7 @@ from app.utils.timeutil import utcnow
 from typing import Any, Dict, Optional, Tuple
 
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.currency_utils import format_with_usd, get_quote_currency
@@ -20,7 +21,10 @@ from app.services.exchange_paper import exchange_is_paper
 from app.services.indicator_log_service import log_indicator_evaluation
 from app.trading_engine.book_depth_guard import check_buy_slippage
 from app.trading_engine.buy_executor import execute_buy
-from app.trading_engine.cancel_safe import buy_budget_exhausted
+from app.trading_engine.cancel_safe import (
+    OrderFinalizeFailedDuringCancellation,
+    buy_budget_exhausted,
+)
 from app.trading_engine.order_logger import OrderLogEntry, log_order_to_history
 from app.trading_engine.perps_executor import execute_perps_open
 from app.trading_engine.position_manager import (
@@ -39,6 +43,48 @@ from app.trading_engine.soft_ceiling_config import is_soft_ceiling_enabled
 from app.trading_engine.trade_context import TradeContext
 
 logger = logging.getLogger(__name__)
+
+
+async def _fail_new_position(
+    db: AsyncSession,
+    position: Position,
+    message: str,
+    *,
+    protect_commit_from_cancellation: bool = False,
+) -> None:
+    """Mark a newly-created position as failed instead of leaving it
+    orphaned open with zero fill and no recorded reason.
+
+    Single source of truth (CLAUDE.md rule 13) for "the initial buy did not
+    happen" across every path that can produce that outcome: a pre-trade
+    guard (e.g. slippage) declining to proceed, a cancellation landing
+    before order submission, a cancellation landing after submission where
+    the finalize then definitively failed (see
+    cancel_safe.OrderFinalizeFailedDuringCancellation), and any other
+    exception during the buy attempt. Without this, a position sits open
+    with $0 spent / 0 coins acquired forever — confirmed live on
+    fedora.local: position #3942, stuck 17+ hours after Coinbase rejected
+    the base order ("Orderbook is in limit only mode").
+
+    protect_commit_from_cancellation=True shields the commit itself with
+    asyncio.shield — use only from inside a CancelledError handler, where a
+    second cancellation could otherwise interrupt the commit and leave the
+    position stuck open anyway.
+    """
+    position.status = "failed"
+    position.last_error_message = message
+    position.last_error_timestamp = utcnow()
+    position.closed_at = utcnow()
+    if protect_commit_from_cancellation:
+        try:
+            await asyncio.shield(db.commit())
+        except Exception:
+            logger.critical(
+                "Could not fail cancelled position %s", position.id, exc_info=True,
+            )
+    else:
+        await db.commit()
+
 
 # Per-bot locks to prevent concurrent pair tasks from exceeding
 # max_concurrent_deals. When multiple pair tasks for the same bot run
@@ -574,24 +620,31 @@ async def _execute_buy_trade(
             # Market order executed immediately
             logger.info(f"  ✅ Trade executed: ID={trade.id}, Order={trade.order_id}")
 
-    except asyncio.CancelledError:
+    except asyncio.CancelledError as ce:
         if entry_authorization is not None:
             await entry_authorization.stop_renewal()
             if not entry_authorization.submission_started:
                 if is_new_position and position:
-                    position.status = "failed"
-                    position.last_error_message = "Initial buy cancelled before submission"
-                    position.last_error_timestamp = utcnow()
-                    position.closed_at = utcnow()
-                    try:
-                        await asyncio.shield(db.commit())
-                    except Exception:
-                        logger.critical(
-                            "Could not fail pre-submit cancelled position %s",
-                            position.id,
-                            exc_info=True,
-                        )
+                    await _fail_new_position(
+                        db, position, "Initial buy cancelled before submission",
+                        protect_commit_from_cancellation=True,
+                    )
                 await entry_authorization.release_pre_submit()
+            elif isinstance(ce, OrderFinalizeFailedDuringCancellation):
+                # Submission had already started, so the "unknown fate, wait
+                # for reconciliation" assumption normally applies — but here
+                # we KNOW it failed (the exchange definitively rejected the
+                # order), so leaving the position open forever is wrong.
+                # Deliberately does NOT call release_pre_submit/finish_booked:
+                # submission_started means we no longer own that Redis-side
+                # attempt state cleanly: same as the "unknown fate" case,
+                # it expires via the authorizer's own attempt TTL.
+                if is_new_position and position:
+                    await _fail_new_position(
+                        db, position,
+                        f"Initial buy failed during cancellation: {ce.original_exception}",
+                        protect_commit_from_cancellation=True,
+                    )
         raise
     except Exception as e:
         if entry_authorization is not None:
@@ -606,13 +659,7 @@ async def _execute_buy_trade(
         if is_new_position:
             if position:
                 logger.warning(f"  🗑️ Marking position {position.id} as failed (initial buy failed)")
-                # Mark position as failed instead of expunging
-                # This prevents orphaned positions showing as "open" with 0 trades
-                position.status = "failed"
-                position.last_error_message = f"Initial buy failed: {str(e)}"
-                position.last_error_timestamp = utcnow()
-                position.closed_at = utcnow()
-                await db.commit()
+                await _fail_new_position(db, position, f"Initial buy failed: {str(e)}")
             return {
                 "action": "none",
                 "reason": f"Buy failed: {str(e)}",
@@ -876,11 +923,7 @@ async def _dispatch_buy_order(
             if not proceed:
                 logger.warning(f"  🛡️ Slippage guard blocked buy: {guard_reason}")
                 if is_new_position and position:
-                    position.status = "failed"
-                    position.last_error_message = f"Slippage guard: {guard_reason}"
-                    position.last_error_timestamp = utcnow()
-                    position.closed_at = utcnow()
-                    await db.commit()
+                    await _fail_new_position(db, position, f"Slippage guard: {guard_reason}")
                 return None, position, {
                     "action": "hold",
                     "reason": f"Slippage guard: {guard_reason}",
