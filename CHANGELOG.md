@@ -2,6 +2,24 @@
 
 ## [Unreleased]
 
+## [v3.46.0] - 2026-09-19
+
+### Changed
+
+- News page articles are now paginated and filtered on the server instead of
+  fetching every article in the retention window at once. On accounts with a
+  large article history this cut the response size from 20+ MB to a normal
+  page-sized response, and the page now loads promptly instead of stalling
+  on every load and every 15-minute auto-refresh.
+- API responses are now gzip-compressed, which further shrinks payloads for
+  news, reports, and any other larger JSON response.
+
+### Fixed
+
+- "Jump to article" (from the TTS mini-player and playlist hover-sync) and
+  "mark all as seen" continue to work correctly against the full filtered
+  article set, not just the currently loaded page.
+
 ## [v3.45.9] - 2026-09-19
 
 ### Fixed
