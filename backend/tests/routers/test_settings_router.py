@@ -289,6 +289,15 @@ class TestTestConnection:
 # =============================================================================
 
 
+def test_get_coinbase_is_shared_resolver():
+    """Single source of truth: settings reuses the shared user-client
+    dependency instead of carrying an identical copy (drift risk)."""
+    from app.position_routers import dependencies as shared_deps
+    from app.routers import settings_router
+
+    assert settings_router.get_coinbase is shared_deps.get_coinbase
+
+
 class TestGetCoinbaseDependency:
     """Tests for the get_coinbase() dependency function."""
 
