@@ -1,5 +1,15 @@
 # Changelog
 
+## [v3.53.1] - 2026-09-21
+
+### Fixed
+
+- Unified a duplicated `get_coinbase` dependency: settings reuses the
+  shared position-routers resolver (identical behavior, pinned by a
+  parity test). No behavior change.
+- Silenced a third-party `DeprecationWarning` from starlette 1.6's
+  test client (upstream `anyio` alias) with a scoped pytest filter.
+
 ## [v3.53.0] - 2026-09-21
 
 ### Added
