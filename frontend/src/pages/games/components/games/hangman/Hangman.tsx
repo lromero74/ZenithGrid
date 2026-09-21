@@ -12,7 +12,7 @@ import { GameOverModal } from '../../GameOverModal'
 import { HangmanDrawing } from './HangmanDrawing'
 import { HangmanKeyboard } from './HangmanKeyboard'
 import { selectWord, getDisplayWord, processGuess, isGameWon, isGameLost, getWrongGuesses } from './hangmanEngine'
-import { CATEGORIES, MAX_WRONG_GUESSES } from './wordLists'
+import { CATEGORIES, MAX_WRONG_GUESSES, WORD_LISTS } from './wordLists'
 import { useKeyboard } from '../../../hooks/useKeyboard'
 import { useGameState } from '../../../hooks/useGameState'
 import type { GameStatus } from '../../../types'
@@ -168,7 +168,7 @@ function HangmanSinglePlayer({ onGameEnd, onStateChange: _onStateChange, isMulti
   const sfx = useGameSFX('hangman')
 
   const [category, setCategory] = useState(saved?.category ?? CATEGORIES[0])
-  const [word, setWord] = useState(() => saved?.word ?? selectWord(CATEGORIES[0]))
+  const [word, setWord] = useState(() => saved?.word ?? selectWord(WORD_LISTS[CATEGORIES[0]]))
   const [guessedLetters, setGuessedLetters] = useState<Set<string>>(
     () => saved?.guessedLetters ? new Set(saved.guessedLetters) : new Set()
   )
@@ -181,7 +181,7 @@ function HangmanSinglePlayer({ onGameEnd, onStateChange: _onStateChange, isMulti
     save({ category, word, guessedLetters: Array.from(guessedLetters), gameStatus, streak })
   }, [category, word, guessedLetters, gameStatus, streak, save])
 
-  const wrongGuessCount = getWrongGuesses(word, guessedLetters)
+  const wrongGuessCount = getWrongGuesses(word, [...guessedLetters])
   const correctLetters = new Set(
     [...guessedLetters].filter(l => word.includes(l))
   )
@@ -200,12 +200,12 @@ function HangmanSinglePlayer({ onGameEnd, onStateChange: _onStateChange, isMulti
 
     const isCorrect = processGuess(word, upper)
 
-    if (isGameWon(word, newGuessed)) {
+    if (isGameWon(word, [...newGuessed])) {
       sfx.play('win')
       setGameStatus('won')
       setStreak(s => s + 1)
       onGameEnd?.('win')
-    } else if (!isCorrect && isGameLost(getWrongGuesses(word, newGuessed))) {
+    } else if (!isCorrect && isGameLost(getWrongGuesses(word, [...newGuessed]), MAX_WRONG_GUESSES)) {
       sfx.play('lose')
       setGameStatus('lost')
       setStreak(0)
@@ -227,7 +227,7 @@ function HangmanSinglePlayer({ onGameEnd, onStateChange: _onStateChange, isMulti
   const handleNewGame = useCallback((newCategory?: string) => {
     const cat = newCategory || category
     setCategory(cat)
-    setWord(selectWord(cat))
+    setWord(selectWord(WORD_LISTS[cat]))
     setGuessedLetters(new Set())
     setGameStatus('playing')
     music.start()
@@ -288,7 +288,7 @@ function HangmanSinglePlayer({ onGameEnd, onStateChange: _onStateChange, isMulti
 
           {/* Word display */}
           <p className="text-2xl sm:text-3xl font-mono tracking-widest text-white text-center min-h-[40px]">
-            {getDisplayWord(word, guessedLetters)}
+            {getDisplayWord(word, [...guessedLetters])}
           </p>
 
           {/* Keyboard */}
