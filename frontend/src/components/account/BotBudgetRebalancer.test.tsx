@@ -4,13 +4,18 @@ import { beforeEach, describe, expect, test, vi } from 'vitest'
 import { BotBudgetRebalancer } from './BotBudgetRebalancer'
 import { getRebalancerState, saveRebalancerGroup } from '../../services/botRebalancerApi'
 
-const { mockAddToast } = vi.hoisted(() => ({
+const { mockAddToast, mockConfirm } = vi.hoisted(() => ({
   mockAddToast: vi.fn(),
+  mockConfirm: vi.fn(),
 }))
 
 vi.mock('../../services/botRebalancerApi', () => ({
   getRebalancerState: vi.fn(),
   saveRebalancerGroup: vi.fn(),
+}))
+
+vi.mock('../../contexts/ConfirmContext', () => ({
+  useConfirm: () => mockConfirm,
 }))
 
 vi.mock('../../contexts/NotificationContext', () => ({
@@ -287,5 +292,111 @@ describe('BotBudgetRebalancer quote revisions', () => {
       resolveUsdcSave([])
     })
     await waitFor(() => expect(mockGetRebalancerState).toHaveBeenCalledTimes(3))
+  })
+})
+
+describe('ceiling-change redistribute prompt', () => {
+  beforeEach(() => {
+    vi.resetAllMocks()
+  })
+
+  const fourBots = (target: number) => [{
+    base_currency: 'USDC',
+    max_total_pct: 160,
+    overweight_tolerance_pct: 5,
+    enabled: true,
+    bots: [1, 2, 3, 4].map((id) => ({
+      id, name: `Bot ${id}`, is_active: false,
+      budget_percentage: target,
+      bot_rebalancer_enabled: true,
+      bot_rebalancer_target_pct: target,
+      rebalancer_bot_overweight: false,
+      quote_currency: 'USDC',
+      open_positions_count: 0,
+    })),
+  }]
+
+  test('raising the ceiling offers redistribution and applies it on confirm', async () => {
+    mockGetRebalancerState.mockResolvedValue(fourBots(40))
+    mockConfirm.mockResolvedValue(true)
+    mockSaveRebalancerGroup.mockResolvedValue([])
+
+    render(<BotBudgetRebalancer accountId={1} botsRevision="39:USDC" />)
+    fireEvent.click(await screen.findByText('USDC Bots'))
+
+    const maxInput = await screen.findByDisplayValue('160') as HTMLInputElement
+    fireEvent.change(maxInput, { target: { value: '180' } })
+    fireEvent.blur(maxInput)
+
+    await waitFor(() => expect(mockConfirm).toHaveBeenCalledTimes(1))
+    expect(mockConfirm).toHaveBeenCalledWith(expect.objectContaining({
+      title: 'Redistribute sliders?',
+    }))
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Save USDC Group' }))
+    await waitFor(() => expect(mockSaveRebalancerGroup).toHaveBeenCalledTimes(1))
+    const payload = mockSaveRebalancerGroup.mock.calls[0][0]
+    expect(payload.max_total_pct).toBe(180)
+    expect(payload.bots.map((b: { target_pct: number }) => b.target_pct)).toEqual([45, 45, 45, 45])
+  })
+
+  test('declining keeps existing sliders', async () => {
+    mockGetRebalancerState.mockResolvedValue(fourBots(40))
+    mockConfirm.mockResolvedValue(false)
+    mockSaveRebalancerGroup.mockResolvedValue([])
+
+    render(<BotBudgetRebalancer accountId={1} botsRevision="39:USDC" />)
+    fireEvent.click(await screen.findByText('USDC Bots'))
+
+    const maxInput = await screen.findByDisplayValue('160') as HTMLInputElement
+    fireEvent.change(maxInput, { target: { value: '180' } })
+    fireEvent.blur(maxInput)
+
+    await waitFor(() => expect(mockConfirm).toHaveBeenCalledTimes(1))
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Save USDC Group' }))
+    await waitFor(() => expect(mockSaveRebalancerGroup).toHaveBeenCalledTimes(1))
+    const payload = mockSaveRebalancerGroup.mock.calls[0][0]
+    expect(payload.bots.map((b: { target_pct: number }) => b.target_pct)).toEqual([40, 40, 40, 40])
+  })
+})
+
+describe('proportionalFill', () => {
+  const slot = (bot_id: number, target_pct: number, extra = {}) => ({
+    bot_id, enabled: true, target_pct, locked: false, bound: false, ...extra,
+  })
+
+  test('scales up evenly to the new ceiling', async () => {
+    const { proportionalFill } = await import('./rebalancerMath')
+    const out = proportionalFill([slot(1, 40), slot(2, 40), slot(3, 40), slot(4, 40)], 180)
+    expect(out.map((s) => s.target_pct)).toEqual([45, 45, 45, 45])
+  })
+
+  test('scales down to a lowered ceiling', async () => {
+    const { proportionalFill } = await import('./rebalancerMath')
+    const out = proportionalFill([slot(1, 50), slot(2, 50)], 80)
+    expect(out.map((s) => s.target_pct)).toEqual([40, 40])
+  })
+
+  test('preserves ratios and skips locked bots', async () => {
+    const { proportionalFill } = await import('./rebalancerMath')
+    const out = proportionalFill(
+      [slot(1, 40, { locked: true }), slot(2, 20), slot(3, 60)], 180)
+    expect(out[0].target_pct).toBe(40)
+    // Remaining 140 shared 20:60 → 35 + 105
+    expect(out[1].target_pct).toBe(35)
+    expect(out[2].target_pct).toBe(105)
+  })
+
+  test('all-zero slots split evenly', async () => {
+    const { proportionalFill } = await import('./rebalancerMath')
+    const out = proportionalFill([slot(1, 0), slot(2, 0)], 100)
+    expect(out.map((s) => s.target_pct)).toEqual([50, 50])
+  })
+
+  test('nothing adjustable returns slots unchanged', async () => {
+    const { proportionalFill } = await import('./rebalancerMath')
+    const slots = [slot(1, 40, { locked: true }), slot(2, 40, { enabled: false })]
+    expect(proportionalFill(slots, 180)).toBe(slots)
   })
 })

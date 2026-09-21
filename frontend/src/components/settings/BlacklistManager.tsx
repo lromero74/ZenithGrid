@@ -365,6 +365,18 @@ export function BlacklistManager() {
           <div>
             <h4 className="font-medium text-white text-sm">Coin Categorization</h4>
             <p className="text-xs text-slate-400">AI-reviewed coin safety categories. Category filters are set per-bot when creating/editing bots.</p>
+            {aiProviderSettings && (
+              <p className="text-xs text-slate-500 mt-1">
+                {aiProviderSettings.last_run_at ? (
+                  <>Last run: {new Date(aiProviderSettings.last_run_at).toLocaleString()}
+                  {aiProviderSettings.last_run_provider
+                    ? ` · ${aiProviderSettings.last_run_provider.charAt(0).toUpperCase() + aiProviderSettings.last_run_provider.slice(1)}`
+                    : ''}</>
+                ) : (
+                  'Never run'
+                )}
+              </p>
+            )}
           </div>
           {user?.is_superuser && (
             <div className="flex items-center gap-2">

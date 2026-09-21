@@ -11,6 +11,7 @@ import pytest
 from app.models import Settings
 from app.services.settings_service import (
     get_allowed_categories,
+    get_configured_ai_providers,
     DEFAULT_ALLOWED_CATEGORIES,
     ALLOWED_CATEGORIES_KEY,
 )
@@ -149,3 +150,21 @@ class TestGetAllowedCategories:
     async def test_key_constant_value(self):
         """Sanity check: key constant matches expected string."""
         assert ALLOWED_CATEGORIES_KEY == "allowed_coin_categories"
+
+
+class TestGetConfiguredAiProviders:
+    """Muse joins the configured set exactly when its key is present."""
+
+    def test_muse_listed_when_key_set(self, monkeypatch):
+        from app import config as config_mod
+        monkeypatch.setattr(config_mod.settings, "muse_api_key", "meta-key")
+        monkeypatch.setattr(config_mod.settings, "anthropic_api_key", "")
+        monkeypatch.setattr(config_mod.settings, "openai_api_key", "")
+        monkeypatch.setattr(config_mod.settings, "gemini_api_key", "")
+        monkeypatch.setattr(config_mod.settings, "grok_api_key", "")
+        assert "muse" in get_configured_ai_providers()
+
+    def test_muse_absent_without_key(self, monkeypatch):
+        from app import config as config_mod
+        monkeypatch.setattr(config_mod.settings, "muse_api_key", "")
+        assert "muse" not in get_configured_ai_providers()

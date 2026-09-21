@@ -599,6 +599,47 @@ class TestUpdateBlacklistReason:
         assert result.reason == "[APPROVED] Reversed decision"
 
     @pytest.mark.asyncio
+    async def test_update_reason_without_prefix_keeps_existing_category(
+        self, db_session, admin_user, global_blacklist_entry,
+    ):
+        """Admin edits text without a [CATEGORY] prefix → the row's existing
+        prefix is re-attached, so the weekly review / delist classifier keep
+        reading it as a categorized row instead of a human note."""
+        from app.routers.blacklist_router import (
+            update_blacklist_reason, BlacklistUpdateRequest,
+        )
+        request = BlacklistUpdateRequest(reason="still sketchy, seeing red flags")
+        result = await update_blacklist_reason(
+            symbol="DOGE", request=request,
+            db=db_session, current_user=admin_user,
+        )
+        assert result.reason == "[QUESTIONABLE] still sketchy, seeing red flags"
+
+    @pytest.mark.asyncio
+    async def test_update_reason_without_prefix_preserves_delist_risk_chain(
+        self, db_session, admin_user,
+    ):
+        """Editing a DELIST_RISK row's text must not break the '(was X)'
+        restore chain the classifier depends on."""
+        from app.models import BlacklistedCoin
+        from app.routers.blacklist_router import (
+            update_blacklist_reason, BlacklistUpdateRequest,
+        )
+        from app.utils.timeutil import utcnow
+        db_session.add(BlacklistedCoin(
+            symbol="PIRATE", reason="[DELIST_RISK] thin book (was QUESTIONABLE)",
+            user_id=None, created_at=utcnow(),
+        ))
+        await db_session.flush()
+        request = BlacklistUpdateRequest(reason="thin book (was QUESTIONABLE), watching")
+        result = await update_blacklist_reason(
+            symbol="PIRATE", request=request,
+            db=db_session, current_user=admin_user,
+        )
+        assert result.reason.startswith("[DELIST_RISK] ")
+        assert "(was QUESTIONABLE)" in result.reason
+
+    @pytest.mark.asyncio
     async def test_update_reason_not_found_raises_404(
         self, db_session, admin_user,
     ):

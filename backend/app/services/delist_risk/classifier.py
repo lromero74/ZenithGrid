@@ -20,7 +20,11 @@ from sqlalchemy import select
 from app.constants import DELIST_RISK_CATEGORY, VALID_CATEGORIES
 from app.models import BlacklistedCoin, Settings
 from app.services.coin_review_service import ai_review_delist_candidates, get_tracked_coins
-from app.services.delist_risk.metrics import compute_coin_metrics, is_metric_candidate
+from app.services.delist_risk.metrics import (
+    compute_coin_metrics,
+    fetch_book_context,
+    is_metric_candidate,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -131,6 +135,14 @@ async def run_delist_risk_classifier_once(
         universe = tracked | set(existing_by_sym.keys())
 
         # 2. Metrics screen (per-coin resilient) — never let one bad coin abort the run.
+        # Book/catalog context comes from ONE cached call, not per coin.
+        try:
+            book_context = await fetch_book_context(sorted(universe))
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            logger.debug(f"Delist-risk: book context unavailable: {e}")
+            book_context = {}
         candidates: Dict[str, List[str]] = {}
         for sym in sorted(universe):
             # Skip human blacklist — final, never re-evaluated.
@@ -147,7 +159,7 @@ async def run_delist_risk_classifier_once(
                 # NULL reason → human blacklist with no reason text
                 continue
             try:
-                m = await compute_coin_metrics(f"{sym}-USD")
+                m = await compute_coin_metrics(f"{sym}-USD", book_ctx=book_context.get(sym))
             except asyncio.CancelledError:
                 raise
             except Exception as e:

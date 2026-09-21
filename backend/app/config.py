@@ -43,6 +43,8 @@ class Settings(BaseSettings):
     grok_api_key: str = ""  # x.AI Grok API
     groq_api_key: str = ""  # Groq API (Llama models - 14,400 RPD free tier)
     openai_api_key: str = ""
+    muse_api_key: str = ""  # Meta Model API (dev.meta.ai) — OpenAI-compatible
+    muse_model: str = "muse-spark-1.2"  # override via MUSE_MODEL env
 
     # Database
     database_url: str = "sqlite+aiosqlite:///./trading.db"
@@ -277,4 +279,5 @@ AI_PROVIDER_BILLING_URLS = {
     "grok": "https://console.x.ai/",
     "groq": "https://console.groq.com/keys",
     "openai": "https://platform.openai.com/usage",
+    "muse": "https://dev.meta.ai/",
 }

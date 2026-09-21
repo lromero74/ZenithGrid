@@ -20,7 +20,7 @@ DEFAULT_ALLOWED_CATEGORIES = ["APPROVED"]
 ALLOWED_CATEGORIES_KEY = "allowed_coin_categories"
 
 # AI Provider constants (single source of truth)
-VALID_AI_PROVIDERS = ["claude", "openai", "gemini", "grok"]
+VALID_AI_PROVIDERS = ["claude", "openai", "gemini", "grok", "muse"]
 DEFAULT_AI_PROVIDER = "claude"
 AI_REVIEW_PROVIDER_KEY = "ai_review_provider"
 
@@ -50,6 +50,7 @@ def get_configured_ai_providers() -> List[str]:
         "openai": app_settings.openai_api_key,
         "gemini": app_settings.gemini_api_key,
         "grok": app_settings.grok_api_key,
+        "muse": app_settings.muse_api_key,
     }
 
     for provider, key in provider_keys.items():

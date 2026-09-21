@@ -8,8 +8,8 @@ single source of truth.
 """
 import logging
 import time
-from dataclasses import dataclass
-from typing import List, Optional, Tuple
+from dataclasses import dataclass, field
+from typing import Dict, List, Optional, Tuple
 
 from app.coinbase_api import public_market_data
 
@@ -23,9 +23,30 @@ DELIST_RISK_THRESHOLDS = {
     "volume_decline_pct_90d": -60.0,     # volume collapse over ~90d
     "price_decline_pct_90d": -70.0,      # deep, sustained price decline
     "max_spread_pct": 1.5,               # wide spread ⇒ poor liquidity
+    "min_volume_rank_pctile_24h": 5.0,   # bottom 5% of USD-book volume (regime-relative)
 }
 
+# Product flags that mean "this book is being wound down" short of delisting.
+_RESTRICTED_MODE_KEYS = ("cancel_only", "limit_only", "post_only", "auction_mode", "view_only")
+
 _SECONDS_PER_DAY = 86_400
+
+
+@dataclass
+class BookContext:
+    """Per-asset snapshot from the (cached) product catalog: book status,
+    pair-level breadth, and regime-relative volume rank. Built ONCE per
+    classifier run via fetch_book_context — never per coin."""
+    symbol: str
+    # Set when the catalog fetch succeeded but {SYM}-USD is gone (delisted).
+    absent_from_catalog: bool = False
+    book_status: Optional[str] = None
+    trading_disabled: Optional[bool] = None
+    restricted_modes: List[str] = field(default_factory=list)
+    # Other ONLINE books for the same base asset (pair-level breadth).
+    other_online_books: Optional[int] = None
+    # 0–100: % of USD books with 24h quote volume <= this book's.
+    volume_rank_pctile_24h: Optional[float] = None
 
 
 @dataclass
@@ -36,8 +57,87 @@ class CoinMetrics:
     volume_change_90d_pct: Optional[float] = None
     price_change_90d_pct: Optional[float] = None
     spread_pct: Optional[float] = None
+    # Book/catalog signals (copied from BookContext by compute_coin_metrics).
+    absent_from_catalog: bool = False
+    book_status: Optional[str] = None
+    trading_disabled: Optional[bool] = None
+    restricted_modes: List[str] = field(default_factory=list)
+    other_online_books: Optional[int] = None
+    volume_rank_pctile_24h: Optional[float] = None
     # False when we couldn't get the primary signal — NEVER flag on missing data.
+    # (Exception: absent_from_catalog, which IS data — the catalog answered.)
     has_data: bool = False
+
+
+async def fetch_book_context(symbols: List[str]) -> Dict[str, BookContext]:
+    """Build per-symbol catalog context from ONE cached list_products() call.
+
+    Fail-safe: any fetch/parse problem → {} (callers treat missing context
+    as 'no book signal', never as a flag).
+    """
+    out: Dict[str, BookContext] = {}
+    wanted = {s.upper() for s in symbols}
+    if not wanted:
+        return out
+    try:
+        products = await public_market_data.list_products()
+    except Exception as e:
+        logger.debug(f"delist metrics: product catalog unavailable: {e}")
+        return out
+
+    try:
+        usd_books: Dict[str, dict] = {}
+        online_counts: Dict[str, int] = {}
+        universe_volumes: List[float] = []
+        for p in products or []:
+            try:
+                base = str(p.get("base_currency_id") or "").upper()
+                quote = str(p.get("quote_currency_id") or "").upper()
+                if not base:
+                    continue
+                status = str(p.get("status") or "").lower()
+                if status == "online":
+                    online_counts[base] = online_counts.get(base, 0) + 1
+                pid = str(p.get("product_id") or "").upper()
+                if quote == "USD" and pid == f"{base}-USD":
+                    usd_books[base] = p
+                    try:
+                        qvol = float(p.get("approximate_quote_24h_volume") or 0)
+                    except (TypeError, ValueError):
+                        qvol = 0
+                    if qvol > 0:
+                        universe_volumes.append(qvol)
+            except Exception:
+                continue
+
+        for sym in wanted:
+            ctx = BookContext(symbol=sym)
+            book = usd_books.get(sym)
+            if book is None:
+                ctx.absent_from_catalog = True
+                out[sym] = ctx
+                continue
+            ctx.book_status = str(book.get("status") or "").lower() or None
+            ctx.trading_disabled = bool(book.get("trading_disabled"))
+            ctx.restricted_modes = [
+                k for k in _RESTRICTED_MODE_KEYS if book.get(k) is True
+            ]
+            others = online_counts.get(sym, 0)
+            if ctx.book_status == "online":
+                others -= 1  # don't count the USD book itself
+            ctx.other_online_books = max(others, 0)
+            try:
+                mine = float(book.get("approximate_quote_24h_volume") or 0)
+            except (TypeError, ValueError):
+                mine = 0
+            if mine > 0 and universe_volumes:
+                at_or_below = sum(1 for v in universe_volumes if v <= mine)
+                ctx.volume_rank_pctile_24h = at_or_below / len(universe_volumes) * 100
+            out[sym] = ctx
+    except Exception as e:
+        logger.debug(f"delist metrics: book context build failed: {e}")
+        return {}
+    return out
 
 
 def is_metric_candidate(
@@ -69,15 +169,46 @@ def is_metric_candidate(
     if m.spread_pct is not None and m.spread_pct > t["max_spread_pct"]:
         reasons.append(f"spread {m.spread_pct:.2f}% > {t['max_spread_pct']}% (thin book)")
 
+    # Book/catalog signals — the catalog answered, so these are data, not gaps.
+    if m.absent_from_catalog:
+        reasons.append("no longer listed on Coinbase (USD book gone from catalog)")
+        return True, reasons
+    if m.book_status is not None and m.book_status != "online":
+        reasons.append(f"USD book status={m.book_status} (winding down)")
+        return True, reasons
+    if m.trading_disabled:
+        reasons.append("USD book trading disabled")
+        return True, reasons
+    if m.restricted_modes:
+        reasons.append(f"restricted modes: {','.join(m.restricted_modes)}")
+    if m.other_online_books is not None and m.other_online_books == 0:
+        reasons.append("sole remaining book (all other pairs gone)")
+    pct = m.volume_rank_pctile_24h
+    if pct is not None and pct <= t["min_volume_rank_pctile_24h"]:
+        reasons.append(f"bottom {pct:.1f}th percentile of USD-book volume (regime-relative)")
+
     flagged = low_volume or len(reasons) >= 2
     return flagged, reasons
 
 
-async def compute_coin_metrics(product_id: str) -> CoinMetrics:
+async def compute_coin_metrics(
+    product_id: str, book_ctx: Optional[BookContext] = None
+) -> CoinMetrics:
     """Best-effort metrics for a product. Primary (volume_24h_usd) drives
     has_data; secondaries (candle-derived, spread) are None on failure so a
-    data hiccup never produces a false flag."""
+    data hiccup never produces a false flag. book_ctx (from fetch_book_context)
+    layers catalog signals on top; absence from a successfully-fetched catalog
+    IS data, so it sets has_data by itself."""
     m = CoinMetrics(product_id=product_id)
+    if book_ctx is not None:
+        m.absent_from_catalog = book_ctx.absent_from_catalog
+        m.book_status = book_ctx.book_status
+        m.trading_disabled = book_ctx.trading_disabled
+        m.restricted_modes = list(book_ctx.restricted_modes)
+        m.other_online_books = book_ctx.other_online_books
+        m.volume_rank_pctile_24h = book_ctx.volume_rank_pctile_24h
+        if book_ctx.absent_from_catalog:
+            m.has_data = True
     try:
         stats = await public_market_data.get_product_stats(product_id)
         price = await public_market_data.get_current_price(product_id)
