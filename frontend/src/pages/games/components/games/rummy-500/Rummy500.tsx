@@ -31,7 +31,7 @@ import {
   canLayOff,
   newRound,
   type Rummy500State,
-} from './Rummy500Engine'
+} from 'shared-games/engines/rummy-500'
 
 interface SavedState {
   gameState: Rummy500State

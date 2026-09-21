@@ -35,7 +35,7 @@ import {
   PLAYER_NAMES as _PNAMES,
   TEAM_NAMES as _TNAMES,
   type EuchreState,
-} from './EuchreEngine'
+} from 'shared-games/engines/euchre'
 
 // ── Constants ────────────────────────────────────────────────────────
 

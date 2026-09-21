@@ -1,5 +1,5 @@
 import { useMemo } from 'react'
-import type { BackgammonState, Player } from './backgammonEngine'
+import type { BackgammonState, Player } from 'shared-games/engines/backgammon'
 
 interface BackgammonBoardProps {
   state: BackgammonState

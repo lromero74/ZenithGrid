@@ -27,7 +27,7 @@ import {
   getValidPlays,
   PLAYER_NAMES,
   type HeartsState,
-} from './heartsEngine'
+} from 'shared-games/engines/hearts'
 
 // ── Help modal ─────────────────────────────────────────────────────
 

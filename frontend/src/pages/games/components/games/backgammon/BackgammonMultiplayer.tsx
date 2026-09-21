@@ -14,7 +14,7 @@ import { BackgammonBoard } from './BackgammonBoard'
 import {
   createBoard, rollDice, applyMove, getFilteredMoves, hasValidMoves, checkWin,
   type BackgammonState, type Player,
-} from './backgammonEngine'
+} from 'shared-games/engines/backgammon'
 import type { GameStatus } from '../../../types'
 import { useGameMusic } from '../../../audio/useGameMusic'
 import { useGameSFX } from '../../../audio/useGameSFX'

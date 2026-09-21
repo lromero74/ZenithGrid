@@ -29,7 +29,7 @@ import {
   MAX_BET,
   MIN_BET,
   type VideoPokerState,
-} from './videoPokerEngine'
+} from 'shared-games/engines/video-poker'
 
 interface SavedState {
   gameState: VideoPokerState

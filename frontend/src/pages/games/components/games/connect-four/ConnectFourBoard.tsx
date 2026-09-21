@@ -10,7 +10,7 @@
  */
 
 import { useEffect, useRef, useState, useLayoutEffect, useCallback } from 'react'
-import type { Board, WinResult } from './connectFourEngine'
+import type { Board, WinResult } from 'shared-games/engines/connect-four'
 
 interface ConnectFourBoardProps {
   board: Board

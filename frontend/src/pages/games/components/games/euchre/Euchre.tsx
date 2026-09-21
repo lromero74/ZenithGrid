@@ -39,7 +39,7 @@ import {
   PLAYER_NAMES,
   TEAM_NAMES,
   type EuchreState,
-} from './EuchreEngine'
+} from 'shared-games/engines/euchre'
 
 interface SavedState {
   gameState: EuchreState

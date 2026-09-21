@@ -3,7 +3,7 @@
  */
 
 import { Delete } from 'lucide-react'
-import type { KeyboardState } from './wordleEngine'
+import type { KeyboardState } from 'shared-games/engines/wordle'
 
 const ROWS = [
   ['Q', 'W', 'E', 'R', 'T', 'Y', 'U', 'I', 'O', 'P'],

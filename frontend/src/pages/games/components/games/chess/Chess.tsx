@@ -16,7 +16,7 @@ import {
   createBoard, getValidMoves, isInCheck, isCheckmate, isStalemate, isDraw,
   applyMove, getAIMove, getPieceSymbol,
   type ChessState, type Move, type PieceType,
-} from './chessEngine'
+} from 'shared-games/engines/chess'
 import { ChessBoard } from './ChessBoard'
 import { useGameState } from '../../../hooks/useGameState'
 import type { GameStatus, Difficulty } from '../../../types'

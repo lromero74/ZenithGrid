@@ -36,7 +36,7 @@ import {
   takeEvenMoney,
   type BlackjackState,
   type Difficulty,
-} from './blackjackEngine'
+} from 'shared-games/engines/blackjack'
 import { MultiplayerWrapper } from '../../multiplayer/MultiplayerWrapper'
 import { RaceOverlay } from '../../multiplayer/RaceOverlay'
 import { useRaceMode } from '../../multiplayer/useRaceMode'

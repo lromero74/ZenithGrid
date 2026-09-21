@@ -35,7 +35,7 @@ import {
   submitRoomBid,
   type RoomSpadesAction,
   type RoomSpadesState,
-} from './spadesEngine'
+} from 'shared-games/engines/spades'
 
 const AI_DELAY = 800
 const TEAM_NAMES = ['Humans', 'AI Team']

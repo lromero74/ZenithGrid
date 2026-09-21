@@ -15,7 +15,7 @@ import { useGameState } from '../../../hooks/useGameState'
 import {
   createBoard, move, addRandomTile, hasValidMoves, isGameWon,
   type Board, type MoveDirection,
-} from './twenFoEiEngine'
+} from 'shared-games/engines/twenty-forty-eight'
 import { TileGrid } from './TileGrid'
 import type { GameStatus } from '../../../types'
 import { useGameMusic } from '../../../audio/useGameMusic'

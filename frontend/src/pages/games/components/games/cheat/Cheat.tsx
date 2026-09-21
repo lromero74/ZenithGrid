@@ -29,7 +29,7 @@ import {
   aiPlayTurn,
   aiDecideChallenge,
   type CheatState,
-} from './cheatEngine'
+} from 'shared-games/engines/cheat'
 
 interface SavedState {
   gameState: CheatState

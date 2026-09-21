@@ -27,7 +27,7 @@ import {
   PLAYER_NAMES,
   TEAM_NAMES,
   type SpadesState,
-} from './spadesEngine'
+} from 'shared-games/engines/spades'
 
 interface SavedState {
   gameState: SpadesState

@@ -35,7 +35,7 @@ import {
   nextHand,
   setBlinds,
   type TexasHoldemState,
-} from './TexasHoldemEngine'
+} from 'shared-games/engines/texas-holdem'
 
 interface Props {
   roomId: string
