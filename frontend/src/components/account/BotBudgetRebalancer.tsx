@@ -18,7 +18,8 @@ import {
   type RebalancerBot,
 } from '../../services/botRebalancerApi'
 import { useNotifications } from '../../contexts/NotificationContext'
-import { redistributeSlots } from './rebalancerMath'
+import { proportionalFill, redistributeSlots } from './rebalancerMath'
+import { useConfirm } from '../../contexts/ConfirmContext'
 
 interface BotBudgetRebalancerProps {
   accountId: number
@@ -63,6 +64,7 @@ function totalEnabled(slots: BotSlotState[]): number {
 
 export function BotBudgetRebalancer({ accountId, botsRevision }: BotBudgetRebalancerProps) {
   const { addToast } = useNotifications()
+  const confirm = useConfirm()
   const [groups, setGroups] = useState<GroupState[]>([])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -130,6 +132,7 @@ export function BotBudgetRebalancer({ accountId, botsRevision }: BotBudgetRebala
   }
 
   function commitDraft(idx: number, field: 'maxTotalDraft' | 'toleranceDraft') {
+    const before = groups[idx]
     setGroups((prev) =>
       prev.map((g, i) => {
         if (i !== idx) return g
@@ -142,6 +145,29 @@ export function BotBudgetRebalancer({ accountId, botsRevision }: BotBudgetRebala
         }
       })
     )
+    // After a ceiling change, offer to rescale sliders proportionally. The
+    // ceiling alone never moves sliders (by design), so without this prompt a
+    // raised max silently does nothing until every slider is dragged by hand.
+    if (field === 'maxTotalDraft' && before) {
+      const v = Math.min(300, Math.max(1, parseFloat(before.maxTotalDraft) || 100))
+      if (v !== before.max_total_pct) {
+        const filled = proportionalFill(before.slots, v)
+        const changed = filled.some((s, i) => s.target_pct !== before.slots[i].target_pct)
+        if (changed) {
+          const saveScope = currentScope
+          const verb = v > before.max_total_pct ? 'fill' : 'fit into'
+          void Promise.resolve(confirm({
+            title: 'Redistribute sliders?',
+            message: `Ceiling changed ${before.max_total_pct}% → ${v}%. Scale sliders proportionally to ${verb} ${v}%? (Locked bots keep their values. Nothing is saved until you press Save.)`,
+            confirmLabel: 'Redistribute',
+            variant: 'default',
+          })).then((ok) => {
+            if (!ok || currentScopeRef.current !== saveScope) return
+            setGroups((prev) => prev.map((g, i) => (i === idx ? { ...g, slots: filled } : g)))
+          })
+        }
+      }
+    }
   }
 
   function toggleBotEnabled(groupIdx: number, botId: number) {

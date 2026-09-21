@@ -325,12 +325,17 @@ class TestAIProvidersStatus:
         mock_settings.grok_api_key = None
         mock_settings.groq_api_key = "gsk-system"
         mock_settings.openai_api_key = None
+        mock_settings.muse_api_key = None
 
         from app.routers.ai_credentials_router import get_ai_providers_status
         result = await get_ai_providers_status(
             db=db_session, current_user=test_user,
         )
-        assert len(result) == 5
+        assert len(result) == 6
+
+        muse_status = next(s for s in result if s.provider == "muse")
+        assert muse_status.has_user_key is False
+        assert muse_status.has_system_key is False
 
         claude_status = next(s for s in result if s.provider == "claude")
         assert claude_status.has_user_key is True

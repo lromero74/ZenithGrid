@@ -263,6 +263,71 @@ class TestCallAiForReview:
         assert "BTC" in result
         mock_call.assert_awaited_once()
 
+    @pytest.mark.asyncio
+    async def test_muse_provider(self):
+        """Happy path: Muse provider is dispatched correctly."""
+        ai_response = json.dumps({
+            "BTC": {"category": "APPROVED", "reason": "Digital gold"},
+        })
+
+        with patch(
+            "app.services.coin_review_service.get_ai_review_provider_from_db",
+            new_callable=AsyncMock,
+            return_value="muse",
+        ):
+            with patch(
+                "app.services.coin_review_service._call_muse",
+                new_callable=AsyncMock,
+                return_value=ai_response,
+            ) as mock_call:
+                result = await call_ai_for_review(["BTC"], batch_size=50)
+
+        assert "BTC" in result
+        mock_call.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    async def test_call_muse_uses_meta_endpoint_and_model(self, monkeypatch):
+        """_call_muse targets Meta's OpenAI-compatible endpoint with the
+        configured model (facts verified against Meta's Model API docs)."""
+        from types import SimpleNamespace
+        from app.services import coin_review_service as svc
+
+        monkeypatch.setattr(svc.settings, "muse_api_key", "meta-key")
+        monkeypatch.setattr(svc.settings, "muse_model", "muse-spark-1.2")
+
+        captured = {}
+
+        class _Completions:
+            async def create(self, **kwargs):
+                captured.update(kwargs)
+                return SimpleNamespace(
+                    usage=SimpleNamespace(prompt_tokens=1, completion_tokens=1),
+                    choices=[SimpleNamespace(message=SimpleNamespace(content="{}"))],
+                )
+
+        class _Chat:
+            completions = _Completions()
+
+        class _Client:
+            def __init__(self, **kwargs):
+                captured["client_kwargs"] = kwargs
+                self.chat = _Chat()
+
+        with patch("openai.AsyncOpenAI", _Client):
+            out = await svc._call_muse("hello")
+
+        assert out == "{}"
+        assert captured["client_kwargs"]["base_url"] == "https://api.meta.ai/v1"
+        assert captured["client_kwargs"]["api_key"] == "meta-key"
+        assert captured["model"] == "muse-spark-1.2"
+
+    @pytest.mark.asyncio
+    async def test_call_muse_without_key_raises(self, monkeypatch):
+        from app.services import coin_review_service as svc
+        monkeypatch.setattr(svc.settings, "muse_api_key", "")
+        with pytest.raises(ValueError, match="MUSE_API_KEY"):
+            await svc._call_muse("hello")
+
 
 # ---------------------------------------------------------------------------
 # update_coin_statuses
@@ -441,6 +506,63 @@ class TestUpdateCoinStatuses:
         assert stats["updated"] == 0
 
     @pytest.mark.asyncio
+    async def test_unknown_ai_category_fails_closed_to_blacklisted(self, db_session):
+        """AI returns a category outside the known five → stored as BLACKLISTED
+        (unprefixed, same shape as AI-BLACKLISTED), never as raw mystery text
+        that downstream readers would mistake for a human note."""
+        from app.models import BlacklistedCoin
+        from sqlalchemy import select
+
+        analysis = {"XYZ": {"category": "HOLD", "reason": "Model invented a label"}}
+
+        def make_session():
+            from contextlib import asynccontextmanager
+
+            @asynccontextmanager
+            async def _ctx():
+                yield db_session
+            return _ctx()
+
+        stats = await update_coin_statuses(analysis, session_maker=make_session)
+
+        assert stats["added"] == 1
+        result = await db_session.execute(
+            select(BlacklistedCoin).where(BlacklistedCoin.symbol == "XYZ")
+        )
+        coin = result.scalars().first()
+        assert coin.reason == "Model invented a label"  # no mystery prefix
+
+    @pytest.mark.asyncio
+    async def test_legacy_lowercase_symbol_updates_in_place(self, db_session):
+        """A legacy mixed-case global row is matched case-insensitively —
+        no duplicate row, no unique-constraint blowup."""
+        from app.models import BlacklistedCoin
+        from sqlalchemy import select
+
+        existing = BlacklistedCoin(symbol="btc", reason="[APPROVED] Old", user_id=None)
+        db_session.add(existing)
+        await db_session.flush()
+
+        analysis = {"BTC": {"category": "APPROVED", "reason": "New"}}
+
+        def make_session():
+            from contextlib import asynccontextmanager
+
+            @asynccontextmanager
+            async def _ctx():
+                yield db_session
+            return _ctx()
+
+        stats = await update_coin_statuses(analysis, session_maker=make_session)
+
+        assert stats["updated"] == 1
+        assert stats["added"] == 0
+        rows = (await db_session.execute(
+            select(BlacklistedCoin).where(BlacklistedCoin.user_id.is_(None))
+        )).scalars().all()
+        assert len([r for r in rows if r.symbol.upper() == "BTC"]) == 1
+
+    @pytest.mark.asyncio
     async def test_does_not_overwrite_null_reason_blacklist(self, db_session):
         """REGRESSION: a coin blacklisted via the UI with no reason text
         stores reason=NULL. The guard must protect these too — not just
@@ -578,6 +700,73 @@ class TestRunWeeklyReview:
 # ---------------------------------------------------------------------------
 # Constants
 # ---------------------------------------------------------------------------
+
+
+class TestReviewCompletionRecord:
+    """run_weekly_review durably records last success (time + AI) for the UI card."""
+
+    def _sm(self, db_session):
+        class _Ctx:
+            async def __aenter__(self_):
+                return db_session
+
+            async def __aexit__(self_, *a):
+                return False
+        return _Ctx()
+
+    @pytest.mark.asyncio
+    async def test_success_records_timestamp_and_provider(self, db_session):
+        """Happy path: success stores completion time + provider in Settings."""
+        from sqlalchemy import select
+        from app.models import Settings
+
+        with patch(
+            "app.services.coin_review_service.get_tracked_coins",
+            new_callable=AsyncMock,
+            return_value=["BTC"],
+        ):
+            with patch(
+                "app.services.coin_review_service.call_ai_for_review",
+                new_callable=AsyncMock,
+                return_value={"BTC": {"category": "APPROVED", "reason": "King"}},
+            ):
+                with patch(
+                    "app.services.coin_review_service.update_coin_statuses",
+                    new_callable=AsyncMock,
+                    return_value={"added": 1, "updated": 0, "unchanged": 0},
+                ):
+                    with patch(
+                        "app.services.coin_review_service.get_ai_review_provider",
+                        new_callable=AsyncMock,
+                        return_value="grok",
+                    ):
+                        result = await run_weekly_review(
+                            standalone=False, session_maker=lambda: self._sm(db_session))
+
+        assert result["status"] == "success"
+        rows = {r.key: r.value for r in (await db_session.execute(
+            select(Settings).where(Settings.key.like("coin_review_last_%")))).scalars().all()}
+        assert rows["coin_review_last_provider"] == "grok"
+        assert rows["coin_review_last_completed_at"]  # ISO timestamp present
+
+    @pytest.mark.asyncio
+    async def test_failure_records_nothing(self, db_session):
+        """Error runs leave no completion record (card shows prior or never)."""
+        from sqlalchemy import select
+        from app.models import Settings
+
+        with patch(
+            "app.services.coin_review_service.get_tracked_coins",
+            new_callable=AsyncMock,
+            side_effect=RuntimeError("boom"),
+        ):
+            result = await run_weekly_review(
+                standalone=False, session_maker=lambda: self._sm(db_session))
+
+        assert result["status"] == "error"
+        rows = (await db_session.execute(
+            select(Settings).where(Settings.key.like("coin_review_last_%")))).scalars().all()
+        assert rows == []
 
 
 class TestConstants:

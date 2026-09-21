@@ -11,11 +11,11 @@ import json
 import logging
 from typing import Dict, List, Any
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from app.config import settings
 from app.database import async_session_maker as _default_session_maker, init_db
-from app.models import Account, BlacklistedCoin
+from app.models import Account, BlacklistedCoin, Settings
 from app.exchange_clients.coinbase_unified_client import CoinbaseClient
 from app.encryption import decrypt_value, is_encrypted
 from app.exchange_clients.factory import create_exchange_client, ExchangeClientConfig, CoinbaseCredentials
@@ -24,9 +24,16 @@ from app.services.settings_service import (
     VALID_AI_PROVIDERS,
     DEFAULT_AI_PROVIDER,
     AI_REVIEW_PROVIDER_KEY,
+    get_ai_review_provider,
 )
 
 logger = logging.getLogger(__name__)
+
+# Durable record of the last successful categorization run, shown on the
+# Coin Categorization card (datetime + which AI ran it). Success-only: a
+# failed run leaves the prior record (or nothing) in place.
+COIN_REVIEW_LAST_COMPLETED_KEY = "coin_review_last_completed_at"
+COIN_REVIEW_LAST_PROVIDER_KEY = "coin_review_last_provider"
 
 
 async def get_ai_review_provider_from_db() -> str:
@@ -274,6 +281,35 @@ async def _call_grok(prompt: str) -> str:
     return response.choices[0].message.content or ""
 
 
+async def _call_muse(prompt: str) -> str:
+    """Call Meta Muse API (OpenAI-compatible Model API at api.meta.ai).
+
+    Key from the Meta developer console (dev.meta.ai → API keys); model
+    overridable via MUSE_MODEL env. Same chat-completions shape as OpenAI.
+    """
+    from openai import AsyncOpenAI
+
+    api_key = settings.muse_api_key
+    if not api_key:
+        raise ValueError("MUSE_API_KEY not configured")
+
+    client = AsyncOpenAI(
+        api_key=api_key,
+        base_url="https://api.meta.ai/v1",
+    )
+    response = await client.chat.completions.create(
+        model=settings.muse_model,
+        max_tokens=8192,
+        temperature=0,
+        messages=[{"role": "user", "content": prompt}]
+    )
+
+    usage = response.usage
+    if usage:
+        logger.info(f"  Muse tokens: {usage.prompt_tokens} in, {usage.completion_tokens} out")
+    return response.choices[0].message.content or ""
+
+
 async def _resolve_ai_call_func():
     """Resolve (provider_name, call_func) for the configured AI provider.
     Single source of truth for the provider dispatch."""
@@ -284,17 +320,32 @@ async def _resolve_ai_call_func():
         "chatgpt": _call_openai,  # Alias
         "gemini": _call_gemini,
         "grok": _call_grok,
+        "muse": _call_muse,
     }
     call_func = provider_funcs.get(provider)
     if not call_func:
-        raise ValueError(f"Unknown AI provider: {provider}. Valid options: claude, openai, gemini, grok")
+        raise ValueError(f"Unknown AI provider: {provider}. Valid options: claude, openai, gemini, grok, muse")
     return provider, call_func
 
 
 DELIST_REVIEW_PROMPT = """You are assessing whether cryptocurrencies are at risk of being DELISTED from \
-Coinbase. Each coin below already shows WEAK Coinbase liquidity/volume metrics (the trigger). Re-check \
-each coin's FUNDAMENTALS — development activity, roadmap progress, team, known problems, whether it looks \
-abandoned/dying — and decide whether it is genuinely at risk of a Coinbase delisting.
+Coinbase. Today is {as_of_date}. Each coin below already shows WEAK Coinbase liquidity/volume metrics \
+(the trigger). Re-check each coin's FUNDAMENTALS and decide whether it is genuinely at risk of a \
+Coinbase delisting. Check ALL of these axes, not just liquidity:
+
+1. Fundamentals — development activity, roadmap progress, team, known problems, abandoned/dying signs.
+2. Regulatory / compliance — SEC actions or lawsuits, sanctions exposure, privacy-coin crackdowns, \
+securities-designation risk, or loss of licenses that would force an exchange to drop the asset.
+3. Token migration / swap / redenomination — if the project migrated to a new ticker or contract \
+(e.g. MATIC→POL, ANT→ARAGON-style swaps), the OLD ticker dies on purpose: that is "yes" for the old \
+symbol even though the project itself is healthy. Say so in the reason.
+4. Pair-level wind-down — the flag reasons may note restricted book modes, a sole remaining book, or \
+an odd book status. A coin losing non-USD pairs while the USD book thins is further along the path \
+than a coin with many healthy pairs.
+
+Freshness rule: your training data has a knowledge cutoff and goes stale on listings news. The \
+liquidity/book metrics beside each coin are CURRENT (as of {as_of_date}) — weigh them ABOVE your \
+memory. If you are unsure about a coin's current status, say "no" rather than guessing "yes".
 
 Coins (with the liquidity concern that flagged them):
 {candidates_block}
@@ -320,7 +371,10 @@ async def ai_review_delist_candidates(candidates: Dict[str, List[str]]) -> Dict[
         return {}
     _, call_func = await _resolve_ai_call_func()
     block = "\n".join(f"- {sym}: {'; '.join(reasons)}" for sym, reasons in candidates.items())
-    prompt = DELIST_REVIEW_PROMPT.format(candidates_block=block)
+    prompt = DELIST_REVIEW_PROMPT.format(
+        candidates_block=block,
+        as_of_date=utcnow().date().isoformat(),
+    )
     response_text = await call_func(prompt)
     raw = _parse_ai_response(response_text)
     out: Dict[str, Dict[str, object]] = {}
@@ -381,14 +435,22 @@ async def update_coin_statuses(analysis: Dict[str, Dict[str, str]], session_make
         # instead of O(N) individual SELECT per symbol
         all_symbols = [s.upper() for s in analysis.keys()]
         prefetch_query = select(BlacklistedCoin).where(
-            BlacklistedCoin.symbol.in_(all_symbols),
+            func.upper(BlacklistedCoin.symbol).in_(all_symbols),
             BlacklistedCoin.user_id.is_(None)
         )
         prefetch_result = await db.execute(prefetch_query)
-        existing_by_symbol = {coin.symbol: coin for coin in prefetch_result.scalars().all()}
+        existing_by_symbol = {
+            coin.symbol.upper(): coin for coin in prefetch_result.scalars().all()
+        }
 
         for symbol, data in analysis.items():
             category = data.get("category", "BLACKLISTED").upper()
+            if category not in category_prefix:
+                # Fail closed: an invented/unknown label must never be stored
+                # as unprefixed mystery text (downstream readers treat that
+                # as a human note). Unknown = do not trade.
+                logger.warning(f"Unknown AI category '{category}' for {symbol}; storing as BLACKLISTED")
+                category = "BLACKLISTED"
             reason = data.get("reason", "No reason provided")
 
             # Build full reason with prefix
@@ -491,6 +553,21 @@ async def _get_last_review_timestamp(session_maker=None):
         return None
 
 
+async def _record_review_completion(db, provider: str, completed_at) -> None:
+    """Upsert the last-success record (never raises — bookkeeping only)."""
+    for key, value, vtype in (
+        (COIN_REVIEW_LAST_COMPLETED_KEY, completed_at.isoformat(), "datetime"),
+        (COIN_REVIEW_LAST_PROVIDER_KEY, provider, "string"),
+    ):
+        result = await db.execute(select(Settings).where(Settings.key == key))
+        row = result.scalars().first()
+        if row is None:
+            db.add(Settings(key=key, value=value, value_type=vtype))
+        else:
+            row.value = value
+            row.value_type = vtype
+
+
 async def run_weekly_review(standalone: bool = False, session_maker=None) -> Dict[str, Any]:
     """
     Main entry point for weekly coin review.
@@ -543,6 +620,17 @@ async def run_weekly_review(standalone: bool = False, session_maker=None) -> Dic
         logger.info(f"  Added: {stats['added']}, Updated: {stats['updated']}, Unchanged: {stats['unchanged']}")
         logger.info(f"  Categories: {category_counts}")
         logger.info("=" * 60)
+
+        # Durable last-success record for the UI card. Bookkeeping only —
+        # never fail a good review over it.
+        try:
+            sm = session_maker or _default_session_maker
+            async with sm() as db:
+                provider = await get_ai_review_provider(db)
+                await _record_review_completion(db, provider, end_time)
+                await db.commit()
+        except Exception:
+            logger.warning("Coin review: could not record completion", exc_info=True)
 
         return {
             "status": "success",

@@ -1,6 +1,34 @@
 # Changelog
 
-## [Unreleased]
+## [v3.53.0] - 2026-09-21
+
+### Added
+
+- Meta Muse is now a coin-review AI provider. Add the key (Meta Model
+  API dashboard at dev.meta.ai) via Settings → AI credentials or the
+  MUSE_API_KEY env var, then pick "Muse" as the review provider.
+  Uses Meta's OpenAI-compatible endpoint (https://api.meta.ai/v1,
+  `muse-spark-1.2` default, overridable via MUSE_MODEL).
+- The Coin Categorization card now shows the last successful
+  categorization run (date/time plus which AI ran it).
+- The Bot Budget Rebalancer now offers a confirmation dialogue to
+  proportionally rescale all bot sliders after the ceiling changes
+  (up or down), respecting locked bots.
+
+### Fixed
+
+- Delist-risk screen closes five gaps: exchange book-status signals
+  (offline / trading-disabled books flag directly; restricted modes
+  support a flag), pair-level breadth (a sole remaining book supports
+  a flag), regime-relative volume rank (bottom 5% of USD-book volume
+  instead of a fixed dollar line in every market), missing-product
+  detection (a coin gone from the catalog is flagged, never skipped),
+  and a wider AI brief (regulatory/compliance, token migrations and
+  swaps, pair wind-down, and a freshness rule with the current date).
+- Category assignment hardening: free-text reason edits keep the
+  row's category prefix (the delist-restore chain survives), unknown
+  AI labels fail closed to BLACKLISTED, and legacy mixed-case symbols
+  update in place instead of risking duplicate rows.
 
 ## [v3.52.0] - 2026-09-21
 
