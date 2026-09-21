@@ -133,6 +133,7 @@ class CoinbaseStreamSupervisor(
         self._acceptance_requirements: dict[tuple[str, str], int] = {}
         self._repair_failures: dict[tuple[str, str], int] = {}
         self._repair_not_before: dict[tuple[str, str], float] = {}
+        self._repair_quiet_keys: set[tuple[str, str]] = set()
         self.repair_telemetry = LiveRepairTelemetry(logger=logger)
         self._rebalance_rest_budget = lambda *, at=None: rebalance_rest_budget(
             self.rest_budget,
@@ -1036,6 +1037,9 @@ class CoinbaseStreamSupervisor(
                 }
                 self._repair_not_before = {
                     key: value for key, value in self._repair_not_before.items() if key in requirements
+                }
+                self._repair_quiet_keys = {
+                    key for key in self._repair_quiet_keys if key in requirements
                 }
             if self.route_ownership_controller is not None:
                 await self.route_ownership_controller.replace_subscription_index(updated)

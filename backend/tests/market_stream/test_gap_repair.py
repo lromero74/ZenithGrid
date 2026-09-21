@@ -1194,6 +1194,31 @@ async def test_empty_requirement_response_still_reports_authoritative_window():
 
 
 @pytest.mark.asyncio
+async def test_empty_requirement_response_marks_series_quiet_without_changing_errors():
+    fetch = AsyncMock(return_value=[])
+    service = BoundedCandleBackfill(fetch_candles=fetch, max_requests_per_run=1)
+
+    result = await service.backfill_requirements({("QUIET-USD", "ONE_MINUTE"): 2}, end=180)
+
+    assert result.quiet_windows == {("QUIET-USD", "ONE_MINUTE"): (60, 180)}
+    assert ("QUIET-USD", "ONE_MINUTE") in result.errors
+    assert result.completed == {}
+
+
+@pytest.mark.asyncio
+async def test_nonempty_requirement_response_marks_no_quiet_series():
+    async def fetch(_product_id, start, end, _granularity):
+        return [_rest_candle(stamp) for stamp in range(start, end, 60)]
+
+    service = BoundedCandleBackfill(fetch_candles=fetch, max_requests_per_run=1)
+
+    result = await service.backfill_requirements({("ACTIVE-USD", "ONE_MINUTE"): 2}, end=180)
+
+    assert result.quiet_windows == {}
+    assert ("ACTIVE-USD", "ONE_MINUTE") in result.completed
+
+
+@pytest.mark.asyncio
 async def test_fully_quiet_requirement_uses_prior_context_to_build_authoritative_history():
     fetch = AsyncMock(return_value=[_rest_candle(0)])
     service = BoundedCandleBackfill(fetch_candles=fetch, max_requests_per_run=1)
