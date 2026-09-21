@@ -1,38 +1,10 @@
 /**
- * Hangman game engine — pure functions, no React dependencies.
+ * Hangman engine — canonical implementation lives in the `shared-games`
+ * package. This module is a thin re-export shim so existing imports keep
+ * working; add new logic upstream, never here.
+ *
+ * Seam notes: guessed letters cross as `string[]` (JSON-safe; the old
+ * local engine took `Set`), `selectWord` takes the word list (host
+ * content) plus a threaded RNG, and `isGameLost` takes the max explicitly.
  */
-
-import { WORD_LISTS, MAX_WRONG_GUESSES } from './wordLists'
-
-export function selectWord(category: string): string {
-  const words = WORD_LISTS[category]
-  return words[Math.floor(Math.random() * words.length)]
-}
-
-export function getDisplayWord(word: string, guessedLetters: Set<string>): string {
-  return word
-    .split('')
-    .map(letter => guessedLetters.has(letter.toUpperCase()) ? letter : '_')
-    .join(' ')
-}
-
-export function processGuess(word: string, letter: string): boolean {
-  return word.toUpperCase().includes(letter.toUpperCase())
-}
-
-export function isGameWon(word: string, guessedLetters: Set<string>): boolean {
-  return word.toUpperCase().split('').every(letter => guessedLetters.has(letter.toUpperCase()))
-}
-
-export function isGameLost(wrongGuessCount: number): boolean {
-  return wrongGuessCount >= MAX_WRONG_GUESSES
-}
-
-export function getWrongGuesses(word: string, guessedLetters: Set<string>): number {
-  const wordLetters = new Set(word.toUpperCase().split(''))
-  let count = 0
-  for (const letter of guessedLetters) {
-    if (!wordLetters.has(letter.toUpperCase())) count++
-  }
-  return count
-}
+export * from 'shared-games/engines/hangman'

@@ -18,6 +18,7 @@ import {
 } from './mahjongEngine'
 import { MahjongTile, type TileTheme } from './MahjongTile'
 import { TURTLE_LAYOUT, PYRAMID_LAYOUT } from './layouts'
+import { UNIQUE_TILES } from './tileSet'
 import type { GameStatus } from '../../../types'
 import { useGameMusic } from '../../../audio/useGameMusic'
 import { useGameSFX } from '../../../audio/useGameSFX'
@@ -166,7 +167,7 @@ function MahjongSinglePlayer({ onGameEnd, onStateChange: _onStateChange, isMulti
   const [layoutName, setLayoutName] = useState<LayoutName>(initLayout)
   const [tileTheme, setTileTheme] = useState<TileTheme>(saved?.tileTheme ?? 'kanji')
   const [game, setGame] = useState(() =>
-    saved?.tiles ? { tiles: saved.tiles } : createGame(LAYOUTS[initLayout])
+    saved?.tiles ? { tiles: saved.tiles } : createGame(LAYOUTS[initLayout], UNIQUE_TILES)
   )
   const [selectedId, setSelectedId] = useState<number | null>(null)
   const [hintPair, setHintPair] = useState<[number, number] | null>(null)
@@ -260,7 +261,7 @@ function MahjongSinglePlayer({ onGameEnd, onStateChange: _onStateChange, isMulti
   const handleNewGame = useCallback((layout?: LayoutName) => {
     const l = layout ?? layoutName
     setLayoutName(l)
-    setGame(createGame(LAYOUTS[l]))
+    setGame(createGame(LAYOUTS[l], UNIQUE_TILES))
     setSelectedId(null)
     setHintPair(null)
     setGameStatus('playing')
