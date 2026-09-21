@@ -2,6 +2,23 @@
 
 ## [Unreleased]
 
+## [v3.47.0] - 2026-09-21
+
+### Added
+
+- Spades VS multiplayer now runs on the shared-games room engine
+  (`shared-games@1.1.0`): host-authoritative rooms with validated intents,
+  sanitized guest views, rejoin resync, and the human team's result recorded
+  to high scores. No visual or rules changes.
+- Two long-standing VS gameplay fixes from the engine merge: AI partners no
+  longer waste trumps on tricks their teammate already wins, and blind nil
+  bids follow the variant rules like single-player mode.
+
+### Changed
+
+- Bumped the `shared-games` dependency to `^1.1.0` (canonical multi-seat
+  spades engine, shared round scorer, `HostRoom.setState`).
+
 ## [v3.46.2] - 2026-09-20
 
 ### Fixed
