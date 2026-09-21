@@ -3514,7 +3514,6 @@
   "backend/app/routers/settings_router.py": {
     "classes": {},
     "functions": [
-      "get_coinbase",
       "get_setting_by_key",
       "get_settings",
       "test_connection",
