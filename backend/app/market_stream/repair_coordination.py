@@ -215,6 +215,28 @@ def rebalance_rest_budget(
         rest_budget.set_owner_limits(repair=0, canonical=available - parity, parity=parity, replay=replay)
 
 
+def select_due_repairs(
+    pending: dict[tuple[str, str], int],
+    *,
+    live_gap_keys: set[tuple[str, str]],
+    quiet_keys: set[tuple[str, str]],
+    not_before: dict[tuple[str, str], float],
+    now_timestamp: float,
+) -> dict[tuple[str, str], int]:
+    """Filter repair requirements to the series owed an attempt right now.
+
+    Live gaps bypass backoff — unless the series already proved itself quiet
+    (REST returned zero candles without error), in which case it waits out
+    its backoff like any stale series.
+    """
+    return {
+        key: lookback
+        for key, lookback in pending.items()
+        if (key in live_gap_keys and key not in quiet_keys)
+        or not_before.get(key, 0) <= now_timestamp
+    }
+
+
 def update_repair_backoff(
     attempted: set[tuple[str, str]],
     degraded: dict[tuple[str, str], int],
@@ -224,8 +246,10 @@ def update_repair_backoff(
     interval_seconds: int,
     checked_at: datetime,
     live_gap_keys: set[tuple[str, str]] | None = None,
+    quiet_keys: set[tuple[str, str]] | None = None,
 ) -> None:
     live_gap_keys = live_gap_keys or set()
+    quiet_keys = quiet_keys or set()
     for key in attempted:
         if key not in degraded:
             failures.pop(key, None)
@@ -233,7 +257,11 @@ def update_repair_backoff(
             continue
         failure_count = failures.get(key, 0) + 1
         failures[key] = failure_count
-        delay = interval_seconds if key in live_gap_keys else min(
+        # Live gaps retry at full cadence — unless the series just proved
+        # itself quiet (REST returned zero candles without error), in which
+        # case it backs off like any stale series. Any real trade closes the
+        # gap, clears the requirement, and resets this state.
+        delay = interval_seconds if key in live_gap_keys and key not in quiet_keys else min(
             interval_seconds * (2 ** min(failure_count - 1, 6)),
             3600,
         )
@@ -297,10 +325,11 @@ class StreamCandleRepairMixin:
                     live_gap_keys | restart_gap_keys if restart_recovery_pending else live_gap_keys
                 )
                 self.repair_telemetry.retain(live_gap_keys)
-                pending = {
-                    key: lookback for key, lookback in pending.items()
-                    if key in live_gap_keys or self._repair_not_before.get(key, 0) <= checked_at.timestamp()
-                }
+                requested = set(pending)
+                pending = select_due_repairs(
+                    pending, live_gap_keys=live_gap_keys, quiet_keys=self._repair_quiet_keys,
+                    not_before=self._repair_not_before, now_timestamp=checked_at.timestamp(),
+                )
                 restart_gap_keys &= set(pending)
                 batch_request_limit = None
                 if self.rest_budget is not None:
@@ -339,12 +368,19 @@ class StreamCandleRepairMixin:
                         authoritative_empty_starts=result.authoritative_empty_starts,
                     )
                     log_repair_result(result, logger=logger)
+                    # Remember proven-quiet series across cycles; drop the
+                    # marker as soon as a series produces data or its
+                    # requirement clears (e.g. a real trade closes the gap).
+                    self._repair_quiet_keys |= set(result.quiet_windows)
+                    self._repair_quiet_keys -= set(result.completed)
+                    self._repair_quiet_keys &= requested
                     update_repair_backoff(
                         set(result.completed) | set(result.errors), degraded_after_apply,
                         failures=self._repair_failures, not_before=self._repair_not_before,
                         interval_seconds=self.config.repair_interval_seconds,
                         checked_at=checked_at,
                         live_gap_keys=active_recovery_gap_keys | (gap_keys & set(result.completed)),
+                        quiet_keys=set(result.quiet_windows),
                     )
                     self.repair_telemetry.record_result(
                         live_gap_keys=live_gap_keys, gap_windows=gap_windows,
