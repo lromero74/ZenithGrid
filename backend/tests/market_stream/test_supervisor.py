@@ -21,7 +21,7 @@ from app.market_stream.pipeline import StreamCandlePipeline
 from app.market_stream.coinbase_protocol import parse_coinbase_message
 from app.market_stream.recovery_exercise import STREAM_RECOVERY_EXERCISE_CHANNEL
 from app.market_stream.rest_budget import StreamRestRequestBudget
-from app.market_stream.repair_coordination import publish_parity_forever, update_repair_backoff
+from app.market_stream.repair_coordination import publish_parity_forever, select_due_repairs, update_repair_backoff
 from app.market_stream.close_finalizer import (
     CANONICAL_CLOSE_LOOKBACK,
     CANONICAL_CLOSE_PUBLICATION_GRACE_SECONDS,
@@ -5338,6 +5338,40 @@ def test_live_gap_backoff_stays_at_repair_cadence_while_restart_gap_backs_off():
     assert failures == {live: 4, restart: 4}
     assert not_before[live] == 1_060
     assert not_before[restart] == 1_480
+
+
+def test_due_repair_selection_gates_quiet_live_gaps_behind_backoff():
+    live = ("LIVE-USD", "ONE_MINUTE")
+    quiet = ("QUIET-BTC", "ONE_MINUTE")
+    stale = ("STALE-USD", "ONE_MINUTE")
+    pending = {live: 5, quiet: 5, stale: 5}
+
+    selected = select_due_repairs(
+        pending, live_gap_keys={live, quiet}, quiet_keys={quiet},
+        not_before={quiet: 2_000.0, stale: 500.0}, now_timestamp=1_000.0,
+    )
+
+    assert selected == {live: 5, stale: 5}
+
+
+def test_quiet_live_gap_backs_off_while_active_live_gap_stays_at_cadence():
+    quiet = ("QUIET-BTC", "ONE_MINUTE")
+    live = ("LIVE-USD", "ONE_MINUTE")
+    checked_at = MagicMock()
+    checked_at.timestamp.return_value = 1_000
+    failures = {quiet: 3, live: 3}
+    not_before = {}
+
+    update_repair_backoff(
+        {quiet, live}, {quiet: 1, live: 1},
+        failures=failures, not_before=not_before,
+        interval_seconds=60, checked_at=checked_at,
+        live_gap_keys={quiet, live}, quiet_keys={quiet},
+    )
+
+    assert failures == {quiet: 4, live: 4}
+    assert not_before[live] == 1_060
+    assert not_before[quiet] == 1_480
 
 
 @pytest.mark.asyncio
