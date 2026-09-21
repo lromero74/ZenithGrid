@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+## [v3.52.0] - 2026-09-21
+
+### Changed
+
+- Phase 6 port deletion: removed 46 local engine shim files plus the
+  space-invaders sprites module and test (now canonical upstream); 70
+  component files import `shared-games/engines/*` directly. No
+  gameplay or visual changes.
+- Bumped the `shared-games` dependency to `^1.6.0`.
+
 ## [v3.51.0] - 2026-09-21
 
 ### Changed
