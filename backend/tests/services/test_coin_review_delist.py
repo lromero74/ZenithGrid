@@ -18,6 +18,30 @@ async def test_empty_candidates_makes_no_ai_call():
     resolver.assert_not_awaited()
 
 
+def test_delist_prompt_covers_compliance_migration_and_freshness():
+    """The AI pass must ask about the non-liquidity delist axes: regulatory /
+    compliance pressure, token migrations / swaps / redenominations (the old
+    ticker dies on purpose), pair-level wind-down, and a freshness rule that
+    the provided metrics outrank training memory."""
+    prompt = svc.DELIST_REVIEW_PROMPT
+    lowered = prompt.lower()
+    assert "regulat" in lowered or "compliance" in lowered
+    assert "migrat" in lowered or "swap" in lowered
+    assert "training" in lowered or "knowledge cutoff" in lowered
+    assert "{as_of_date}" in prompt
+
+
+@pytest.mark.asyncio
+async def test_ai_pass_injects_current_date_into_prompt():
+    """The prompt carries today's date so the model reasons about recency."""
+    from datetime import date
+    call_func = AsyncMock(return_value=json.dumps({"OMNI": {"risk": "no", "reason": "fine"}}))
+    with patch.object(svc, "_resolve_ai_call_func", AsyncMock(return_value=("claude", call_func))):
+        await svc.ai_review_delist_candidates({"OMNI": ["low 24h volume"]})
+    sent_prompt = call_func.await_args.args[0]
+    assert date.today().isoformat() in sent_prompt
+
+
 @pytest.mark.asyncio
 async def test_ai_pass_parses_risk_yes_no():
     """Parses the AI verdict into a bool risk + reason for each candidate."""

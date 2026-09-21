@@ -48,6 +48,110 @@ def test_single_secondary_signal_does_not_flag():
     assert is_metric_candidate(m)[0] is False
 
 
+# ---- book-status / pair-level / regime-relative signals (pure) ---------------
+
+def test_absent_from_catalog_is_a_candidate():
+    """Delisted already: successful catalog fetch, product gone → flag."""
+    m = CoinMetrics(product_id="GONE-USD", absent_from_catalog=True, has_data=True)
+    flagged, reasons = is_metric_candidate(m)
+    assert flagged is True
+    assert any("no longer listed" in r for r in reasons)
+
+
+def test_offline_book_status_is_a_candidate():
+    m = CoinMetrics(product_id="X-USD", volume_24h_usd=1_000_000,
+                    book_status="offline", has_data=True)
+    flagged, reasons = is_metric_candidate(m)
+    assert flagged is True
+    assert any("offline" in r for r in reasons)
+
+
+def test_trading_disabled_is_a_candidate():
+    m = CoinMetrics(product_id="X-USD", volume_24h_usd=1_000_000,
+                    book_status="online", trading_disabled=True, has_data=True)
+    flagged, reasons = is_metric_candidate(m)
+    assert flagged is True
+    assert any("trading disabled" in r for r in reasons)
+
+
+def test_restricted_modes_are_supporting_signal_only():
+    """Limit-only / auction / view-only alone doesn't flag; +1 more does."""
+    m = CoinMetrics(product_id="X-USD", volume_24h_usd=1_000_000,
+                    restricted_modes=["limit_only"], has_data=True)
+    assert is_metric_candidate(m)[0] is False
+    m.price_change_90d_pct = -80
+    flagged, reasons = is_metric_candidate(m)
+    assert flagged is True
+    assert any("limit_only" in r for r in reasons)
+
+
+def test_sole_remaining_book_is_supporting_signal_only():
+    m = CoinMetrics(product_id="X-USD", volume_24h_usd=1_000_000,
+                    other_online_books=0, has_data=True)
+    assert is_metric_candidate(m)[0] is False
+    m.price_change_90d_pct = -80
+    assert is_metric_candidate(m)[0] is True
+
+
+def test_bottom_percentile_volume_is_supporting_signal_only():
+    m = CoinMetrics(product_id="X-USD", volume_24h_usd=1_000_000,
+                    volume_rank_pctile_24h=2.0, has_data=True)
+    assert is_metric_candidate(m)[0] is False
+    m.price_change_90d_pct = -80
+    flagged, reasons = is_metric_candidate(m)
+    assert flagged is True
+    assert any("percentile" in r for r in reasons)
+
+
+# ---- fetch_book_context (mocked catalog) ------------------------------------
+
+def _catalog_product(pid, base, quote, status="online", disabled=False,
+                     qvol="1000", **modes):
+    d = {"product_id": pid, "base_currency_id": base,
+         "quote_currency_id": quote, "status": status,
+         "trading_disabled": disabled, "cancel_only": False,
+         "limit_only": False, "post_only": False, "auction_mode": False,
+         "view_only": False, "approximate_quote_24h_volume": qvol}
+    d.update(modes)
+    return d
+
+
+@pytest.mark.asyncio
+async def test_book_context_builds_status_count_and_percentile():
+    catalog = [
+        _catalog_product("BTC-USD", "BTC", "USD", qvol="1000000000"),
+        _catalog_product("MID-USD", "MID", "USD", qvol="100000"),
+        _catalog_product("MID-BTC", "MID", "BTC", qvol="50000"),
+        _catalog_product("LOW-USD", "LOW", "USD", qvol="1000", limit_only=True),
+        _catalog_product("OLD-USD", "OLD", "USD", status="delisted"),
+        _catalog_product("OLD-EUR", "OLD", "EUR", status="online"),
+    ]
+    with patch.object(mod.public_market_data, "list_products",
+                      AsyncMock(return_value=catalog)):
+        ctx = await mod.fetch_book_context(["BTC", "MID", "LOW", "OLD", "GONE"])
+    assert ctx["BTC"].other_online_books == 0  # USD-only listing is normal
+    assert ctx["MID"].other_online_books == 1
+    assert ctx["LOW"].restricted_modes == ["limit_only"]
+    assert ctx["OLD"].book_status == "delisted"
+    assert ctx["GONE"].absent_from_catalog is True
+    assert ctx["LOW"].volume_rank_pctile_24h < ctx["MID"].volume_rank_pctile_24h
+
+
+@pytest.mark.asyncio
+async def test_book_context_failure_returns_empty():
+    with patch.object(mod.public_market_data, "list_products",
+                      AsyncMock(side_effect=RuntimeError("down"))):
+        assert await mod.fetch_book_context(["BTC"]) == {}
+
+
+@pytest.mark.asyncio
+async def test_book_context_empty_symbols_skips_fetch():
+    with patch.object(mod.public_market_data, "list_products",
+                      AsyncMock(return_value=[])) as m:
+        assert await mod.fetch_book_context([]) == {}
+        m.assert_not_called()
+
+
 # ---- compute_coin_metrics (mocked market data) -----------------------------
 
 @pytest.mark.asyncio

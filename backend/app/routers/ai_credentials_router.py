@@ -35,7 +35,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/ai-credentials", tags=["ai-credentials"])
 
 # Valid AI providers
-VALID_PROVIDERS = ["claude", "gemini", "grok", "groq", "openai"]
+VALID_PROVIDERS = ["claude", "gemini", "grok", "groq", "muse", "openai"]
 
 
 # =============================================================================
@@ -45,7 +45,7 @@ VALID_PROVIDERS = ["claude", "gemini", "grok", "groq", "openai"]
 
 class AICredentialCreate(BaseModel):
     """Model for creating/updating an AI credential"""
-    provider: str = Field(..., description="AI provider: claude, gemini, grok, groq, openai")
+    provider: str = Field(..., description="AI provider: claude, gemini, grok, groq, muse, openai")
     api_key: str = Field(..., description="API key for the provider")
 
 
@@ -175,6 +175,12 @@ async def get_ai_providers_status(
             "name": "OpenAI (GPT)",
             "billing_url": _urls["openai"],
             "system_key": settings.openai_api_key,
+            "free_tier": None,
+        },
+        "muse": {
+            "name": "Meta (Muse)",
+            "billing_url": _urls["muse"],
+            "system_key": settings.muse_api_key,
             "free_tier": None,
         },
     }

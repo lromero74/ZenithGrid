@@ -3290,6 +3290,7 @@
     "classes": {},
     "functions": [
       "_extract_category",
+      "_last_review_info",
       "add_single_to_blacklist",
       "add_to_blacklist",
       "check_if_blacklisted",
@@ -4075,9 +4076,11 @@
       "_call_claude",
       "_call_gemini",
       "_call_grok",
+      "_call_muse",
       "_call_openai",
       "_get_last_review_timestamp",
       "_parse_ai_response",
+      "_record_review_completion",
       "_resolve_ai_call_func",
       "ai_review_delist_candidates",
       "call_ai_for_review",
@@ -4137,6 +4140,7 @@
     "classes": {},
     "functions": [
       "compute_coin_metrics",
+      "fetch_book_context",
       "is_metric_candidate"
     ]
   },
