@@ -1,46 +1,6 @@
-export type PixelSprite = number[][]
-
-export const MUSHROOM_SPRITE: PixelSprite = [
-  [0, 0, 0, 1, 1, 0, 0, 0],
-  [0, 0, 1, 1, 1, 1, 0, 0],
-  [0, 1, 1, 2, 2, 1, 1, 0],
-  [1, 1, 2, 2, 2, 2, 1, 1],
-  [0, 0, 1, 2, 2, 1, 0, 0],
-  [0, 0, 1, 2, 2, 1, 0, 0],
-  [0, 0, 1, 1, 1, 1, 0, 0],
-  [0, 0, 0, 2, 2, 0, 0, 0],
-]
-
-export const PLAYER_SHIP_SPRITE: PixelSprite = [
-  [0, 0, 0, 1, 1, 0, 0, 0],
-  [0, 0, 1, 1, 1, 1, 0, 0],
-  [0, 1, 1, 2, 2, 1, 1, 0],
-  [1, 1, 1, 1, 1, 1, 1, 1],
-  [0, 0, 1, 1, 1, 1, 0, 0],
-  [0, 0, 0, 1, 1, 0, 0, 0],
-  [0, 0, 1, 0, 1, 0, 1, 0],
-  [0, 1, 0, 0, 0, 0, 0, 1],
-]
-
-export const CENTIPEDE_HEAD_SPRITE: PixelSprite = [
-  [0, 1, 1, 1, 1, 1, 1, 0],
-  [1, 1, 2, 2, 2, 2, 1, 1],
-  [1, 2, 1, 1, 1, 1, 2, 1],
-  [1, 2, 1, 1, 1, 1, 2, 1],
-  [1, 2, 1, 1, 1, 1, 2, 1],
-  [1, 1, 2, 2, 2, 2, 1, 1],
-  [0, 1, 1, 1, 1, 1, 1, 0],
-  [0, 1, 0, 0, 0, 0, 1, 0],
-]
-
-export const CENTIPEDE_BODY_SPRITE: PixelSprite = [
-  [0, 1, 1, 1, 1, 1, 1, 0],
-  [1, 1, 2, 2, 2, 2, 1, 1],
-  [1, 2, 1, 1, 1, 1, 2, 1],
-  [1, 2, 1, 2, 2, 1, 2, 1],
-  [1, 2, 1, 1, 1, 1, 2, 1],
-  [1, 1, 2, 2, 2, 2, 1, 1],
-  [0, 1, 1, 1, 1, 1, 1, 0],
-  [0, 1, 0, 0, 0, 0, 1, 0],
-]
-
+/**
+ * Centipede sprite data — canonical copy lives in the `shared-games`
+ * package (re-exported through the engine barrel). Thin re-export shim;
+ * edit upstream, never here.
+ */
+export * from 'shared-games/engines/centipede'
