@@ -32,6 +32,15 @@ Why this is non-negotiable here:
 If `git pull --ff-only` is rejected (diverged history), **stop and reconcile**
 before touching code. Do not force anything.
 
+## Evidence-driven audit-fix authority
+
+When the `evidence-driven-audit-fix` skill is running and an issue is resolved
+(failing test first, minimal root-cause fix, touched-area suite green with zero
+failures AND zero warnings, `git diff` self-checked), it may commit, tag, and
+deploy without asking — this satisfies the git safety default for that flow.
+Releases still go through this file's own protocol (dev branches, CHANGELOG,
+both health endpoints). Outside the skill, leave work uncommitted for review.
+
 ## Core rules (see CLAUDE.md for the full set)
 
 - **New work in dev branches** — never commit directly to `main`. After required
