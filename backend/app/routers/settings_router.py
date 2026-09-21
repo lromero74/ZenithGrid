@@ -21,25 +21,13 @@ from app.exchange_clients.coinbase_unified_client import CoinbaseClient
 from app.config import settings
 from app.database import get_db
 from app.models import Settings, User
-from app.services.coinbase_resolver import resolve_user_coinbase_client
 from app.auth.dependencies import get_current_user, require_permission, require_superuser, Perm
+from app.position_routers.dependencies import get_coinbase
 from app.schemas import SettingsUpdate, TestConnectionRequest
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api", tags=["settings"])
-
-
-async def get_coinbase(
-    db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
-) -> CoinbaseClient:
-    """Coinbase client for the user's own active real CEX account.
-
-    Owner-only; paper accounts excluded (they have no real API credentials —
-    previously a default paper account shadowed the real one here and 503'd).
-    """
-    return await resolve_user_coinbase_client(db, current_user.id, include_shared=False)
 
 
 def update_env_file(key: str, value: str):
