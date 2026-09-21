@@ -14,7 +14,7 @@ import { useGameState } from '../../../hooks/useGameState'
 import {
   createBoards, createMetaBoard, makeMove, getValidMoves, getAIMove,
   type SubBoard as SubBoardType, type MetaCell, type Player,
-} from './ultimateEngine'
+} from 'shared-games/engines/ultimate-tic-tac-toe'
 import { SubBoard } from './SubBoard'
 import type { GameStatus } from '../../../types'
 import { useGameMusic } from '../../../audio/useGameMusic'

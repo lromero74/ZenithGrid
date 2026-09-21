@@ -15,7 +15,7 @@ import {
   createDeck, flipCard, checkMatch, checkGameComplete,
   getGridDimensions, countMoves,
   type Card, type GridSize,
-} from './memoryEngine'
+} from 'shared-games/engines/memory'
 import { useGameState } from '../../../hooks/useGameState'
 import type { GameStatus, Difficulty } from '../../../types'
 import { useGameMusic } from '../../../audio/useGameMusic'

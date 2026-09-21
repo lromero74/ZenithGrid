@@ -16,7 +16,7 @@ import {
   getSlotIndex,
   type Ball, type Peg, type RiskLevel, type PegLayout,
   PEG_RADIUS, BALL_RADIUS, BOARD_WIDTH, BOARD_HEIGHT, SLOT_COUNT,
-} from './plinkoEngine'
+} from 'shared-games/engines/plinko'
 import { useGameState } from '../../../hooks/useGameState'
 import type { GameStatus } from '../../../types'
 import { useGameMusic } from '../../../audio/useGameMusic'

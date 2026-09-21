@@ -20,7 +20,7 @@ import {
   resolveCompare,
   resolveWar,
   type WarState,
-} from './WarEngine'
+} from 'shared-games/engines/war'
 import { MultiplayerWrapper } from '../../multiplayer/MultiplayerWrapper'
 import { RaceOverlay } from '../../multiplayer/RaceOverlay'
 import { useRaceMode } from '../../multiplayer/useRaceMode'

@@ -37,7 +37,7 @@ import {
   TEAM_NAMES,
   type CanastaState,
   type CanastaMeld,
-} from './CanastaEngine'
+} from 'shared-games/engines/canasta'
 
 // ── Types ────────────────────────────────────────────────────────────
 

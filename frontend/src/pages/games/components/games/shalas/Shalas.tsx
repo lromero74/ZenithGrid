@@ -33,8 +33,8 @@ import {
   isConsecutiveRun,
   rankName,
   WILD_CHOICES,
-} from './shalasEngine'
-import type { ShalasState } from './shalasEngine'
+} from 'shared-games/engines/shalas'
+import type { ShalasState } from 'shared-games/engines/shalas'
 
 // ── Persistence ──────────────────────────────────────────────────────
 

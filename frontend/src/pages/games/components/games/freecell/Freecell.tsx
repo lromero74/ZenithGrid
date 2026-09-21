@@ -28,7 +28,7 @@ import {
   getHint,
   type FreecellState,
   type FreecellHint,
-} from './freecellEngine'
+} from 'shared-games/engines/freecell'
 
 interface SavedState {
   gameState: FreecellState

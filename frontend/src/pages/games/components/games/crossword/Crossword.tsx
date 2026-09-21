@@ -32,8 +32,8 @@ import {
   type PlacedWord,
   type Difficulty,
   type Direction,
-} from './crosswordEngine'
-import { CROSSWORD_THEMES } from './crosswordThemes'
+} from 'shared-games/engines/crossword'
+import { CROSSWORD_THEMES } from 'shared-games/engines/crossword'
 
 // ── Leaderboard ─────────────────────────────────────────────────────
 

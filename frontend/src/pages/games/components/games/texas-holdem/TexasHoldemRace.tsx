@@ -29,7 +29,7 @@ import {
   nextHand,
   setBlinds,
   type TexasHoldemState,
-} from './TexasHoldemEngine'
+} from 'shared-games/engines/texas-holdem'
 import { RaceOverlay } from '../../multiplayer/RaceOverlay'
 import { useRaceMode } from '../../multiplayer/useRaceMode'
 

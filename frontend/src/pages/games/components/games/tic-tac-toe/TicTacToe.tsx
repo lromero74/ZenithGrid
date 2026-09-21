@@ -23,7 +23,7 @@ import {
   type Board,
   type WinResult,
   type Difficulty,
-} from './ticTacToeEngine'
+} from 'shared-games/engines/tic-tac-toe'
 import type { GameStatus } from '../../../types'
 import { useGameMusic } from '../../../audio/useGameMusic'
 import { useGameSFX } from '../../../audio/useGameSFX'
