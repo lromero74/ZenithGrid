@@ -6,6 +6,8 @@ import type {
 export interface AIProviderSettings {
   provider: string;
   available_providers: string[];
+  last_run_at: string | null;
+  last_run_provider: string | null;
 }
 
 export interface BanInfo {

@@ -11,7 +11,7 @@ Handles coin blacklist management:
 
 import json
 import logging
-from typing import List, Optional
+from typing import Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict
@@ -177,10 +177,33 @@ class AIProviderSettingsRequest(BaseModel):
     provider: str
 
 
+async def _last_review_info(db: AsyncSession) -> Dict[str, Optional[str]]:
+    """Last successful categorization run (time + AI) for the UI card."""
+    from app.services.coin_review_service import (
+        COIN_REVIEW_LAST_COMPLETED_KEY,
+        COIN_REVIEW_LAST_PROVIDER_KEY,
+    )
+    out: Dict[str, Optional[str]] = {"last_run_at": None, "last_run_provider": None}
+    try:
+        for key, field in (
+            (COIN_REVIEW_LAST_COMPLETED_KEY, "last_run_at"),
+            (COIN_REVIEW_LAST_PROVIDER_KEY, "last_run_provider"),
+        ):
+            result = await db.execute(select(Settings).where(Settings.key == key))
+            row = result.scalars().first()
+            if row and row.value:
+                out[field] = row.value
+    except Exception:
+        logger.warning("Failed to read last review info", exc_info=True)
+    return out
+
+
 class AIProviderSettingsResponse(BaseModel):
     """Response model for AI provider settings"""
     provider: str
     available_providers: List[str] = VALID_AI_PROVIDERS
+    last_run_at: Optional[str] = None
+    last_run_provider: Optional[str] = None
 
 
 @router.get("/ai-provider", response_model=AIProviderSettingsResponse)
@@ -201,6 +224,7 @@ async def get_ai_provider_setting(db: AsyncSession = Depends(get_db), current_us
     return AIProviderSettingsResponse(
         provider=provider,
         available_providers=configured_providers,
+        **await _last_review_info(db),
     )
 
 
@@ -239,7 +263,7 @@ async def update_ai_provider_setting(
             key=AI_REVIEW_PROVIDER_KEY,
             value=provider,
             value_type="string",
-            description="AI provider for coin review (claude, openai, gemini, grok)"
+            description="AI provider for coin review (claude, openai, gemini, grok, muse)"
         )
         db.add(setting)
 
@@ -250,6 +274,7 @@ async def update_ai_provider_setting(
     return AIProviderSettingsResponse(
         provider=provider,
         available_providers=configured_providers,
+        **await _last_review_info(db),
     )
 
 
@@ -598,7 +623,17 @@ async def update_blacklist_reason(
     if not entry:
         raise HTTPException(status_code=404, detail=f"{normalized_symbol} is not categorized")
 
-    entry.reason = request.reason
+    new_reason = request.reason
+    if new_reason and not any(
+        new_reason.startswith(f"[{cat}]") for cat in VALID_CATEGORIES
+    ):
+        # Free-text edit with no category prefix: keep the row's existing
+        # category (weekly review + delist classifier key off the prefix;
+        # dropping it would silently convert a categorized row — or a
+        # DELIST_RISK restore chain — into a human note).
+        existing_cat = _extract_category(entry.reason)
+        new_reason = f"[{existing_cat}] {new_reason}".strip()
+    entry.reason = new_reason
     await db.commit()
     await db.refresh(entry)
 

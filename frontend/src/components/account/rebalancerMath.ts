@@ -21,6 +21,30 @@ export interface RebalancerSlot {
 const snap = (v: number): number => Math.round(v * 2) / 2
 
 /**
+ * Proportionally scale enabled, unlocked slots to fill `maxPct` (used by the
+ * "redistribute after ceiling change?" confirmation). Locked bots keep their
+ * values and the remainder is shared among the rest; all-zero or no
+ * adjustable slots fall back to an even split (or no change when nothing is
+ * adjustable). Ratios are preserved; results snap to 0.5.
+ */
+export function proportionalFill(slots: RebalancerSlot[], maxPct: number): RebalancerSlot[] {
+  const adjustable = slots.filter((s) => s.enabled && !s.locked)
+  if (adjustable.length === 0) return slots
+  const lockedTotal = slots
+    .filter((s) => s.enabled && s.locked)
+    .reduce((sum, s) => sum + s.target_pct, 0)
+  const budget = Math.max(0, maxPct - lockedTotal)
+  const currentTotal = adjustable.reduce((sum, s) => sum + s.target_pct, 0)
+  const evenShare = budget / adjustable.length
+  const byId = new Map<number, number>()
+  for (const s of adjustable) {
+    const share = currentTotal > 0 ? (s.target_pct / currentTotal) * budget : evenShare
+    byId.set(s.bot_id, snap(Math.max(0, share)))
+  }
+  return slots.map((s) => (byId.has(s.bot_id) ? { ...s, target_pct: byId.get(s.bot_id)! } : s))
+}
+
+/**
  * Compute the next slot states after dragging one bot's slider.
  */
 export function redistributeSlots(

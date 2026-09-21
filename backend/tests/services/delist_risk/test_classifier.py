@@ -55,6 +55,14 @@ def _high():  # healthy
     return CoinMetrics(product_id="X-USD", volume_24h_usd=1_000_000_000, has_data=True)
 
 
+@pytest.fixture(autouse=True)
+def _stub_book_context():
+    """Keep orchestrator tests hermetic: the catalog fetch is stubbed to {}
+    (no book signal) unless a test overrides it with its own patch."""
+    with patch.object(cl, "fetch_book_context", AsyncMock(return_value={})):
+        yield
+
+
 @pytest.mark.asyncio
 async def test_flags_confirmed_candidate_and_records_prior(db_session):
     db_session.add(BlacklistedCoin(symbol="OMNI", user_id=None, reason="[APPROVED] interoperability L2"))
@@ -272,3 +280,47 @@ async def test_failed_ai_pass_does_not_advance_durable_completion_timestamp(db_s
         select(Settings).where(Settings.key == cl.DELIST_RISK_LAST_COMPLETED_KEY)
     )).scalars().one()
     assert setting.value == prior_at.isoformat()
+
+
+@pytest.mark.asyncio
+async def test_book_context_passed_through_to_metrics(db_session):
+    """The once-per-run catalog context reaches compute_coin_metrics per coin."""
+    from app.services.delist_risk.metrics import BookContext
+    db_session.add(BlacklistedCoin(symbol="ETH", user_id=None, reason="[APPROVED] #2 crypto"))
+    await db_session.flush()
+    ctx = {"ETH": BookContext(symbol="ETH", book_status="online", other_online_books=2)}
+    metrics = AsyncMock(return_value=_high())
+    with patch.object(cl, "get_tracked_coins", AsyncMock(return_value=["ETH"])), \
+         patch.object(cl, "fetch_book_context", AsyncMock(return_value=ctx)), \
+         patch.object(cl, "compute_coin_metrics", metrics), \
+         patch.object(cl, "ai_review_delist_candidates", AsyncMock()):
+        await cl.run_delist_risk_classifier_once(session_maker=_sm(db_session))
+    metrics.assert_awaited_once_with("ETH-USD", book_ctx=ctx["ETH"])
+
+
+@pytest.mark.asyncio
+async def test_absent_from_catalog_coin_gets_flagged(db_session):
+    """A coin gone from the catalog is flagged even with no volume data —
+    catalog absence IS data (fail-closed the other way would hide delists)."""
+    from app.coinbase_api import public_market_data as mod_public
+    from app.services.delist_risk.metrics import (
+        BookContext, compute_coin_metrics, is_metric_candidate,
+    )
+    with patch.object(mod_public, "get_product_stats",
+                      AsyncMock(side_effect=RuntimeError("404"))), \
+         patch.object(mod_public, "get_current_price",
+                      AsyncMock(side_effect=RuntimeError("404"))):
+        m = await compute_coin_metrics(
+            "GONE-USD", book_ctx=BookContext(symbol="GONE", absent_from_catalog=True))
+    assert m.has_data is True
+    flagged, reasons = is_metric_candidate(m)
+    assert flagged is True
+    # And the orchestrator confirms + flags it end to end.
+    db_session.add(BlacklistedCoin(symbol="GONE", user_id=None, reason="[APPROVED] was fine"))
+    await db_session.flush()
+    with patch.object(cl, "get_tracked_coins", AsyncMock(return_value=["GONE"])), \
+         patch.object(cl, "compute_coin_metrics", AsyncMock(return_value=m)), \
+         patch.object(cl, "ai_review_delist_candidates",
+                      AsyncMock(return_value={"GONE": {"risk": True, "reason": "gone" }})):
+        stats = await cl.run_delist_risk_classifier_once(session_maker=_sm(db_session))
+    assert stats["flagged"] == 1
