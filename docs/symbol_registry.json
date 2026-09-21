@@ -2344,6 +2344,7 @@
       "log_repair_result",
       "publish_parity_forever",
       "rebalance_rest_budget",
+      "select_due_repairs",
       "update_repair_backoff"
     ]
   },

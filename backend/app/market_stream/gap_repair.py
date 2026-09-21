@@ -45,6 +45,7 @@ class RequirementBackfillResult:
     request_count: int
     coverage_windows: dict[tuple[str, str], tuple[int, int]] = field(default_factory=dict)
     authoritative_empty_starts: dict[tuple[str, str], frozenset[int]] = field(default_factory=dict)
+    quiet_windows: dict[tuple[str, str], tuple[int, int]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -302,8 +303,20 @@ class BoundedCandleBackfill:
             for key, _candles, empty_starts, error, _window in results
             if error is None and empty_starts
         }
+        # A clean empty fetch (no transport/validation exception) proves the
+        # series traded nothing in the requested window. Report it separately
+        # so repair coordination can back the series off instead of retrying
+        # the next quiet window at full live-gap cadence.
+        quiet_windows = {
+            key: window
+            for key, _candles, _empty_starts, error, window in results
+            if error is not None
+            and error.startswith("REST backfill returned no candles")
+            and window is not None
+        }
         return RequirementBackfillResult(
             completed, tuple(deferred), errors, request_count, coverage_windows, authoritative_empty_starts,
+            quiet_windows,
         )
 
     def _select_backfill_plans(
