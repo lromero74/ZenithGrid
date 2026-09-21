@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+## [v3.51.0] - 2026-09-21
+
+### Changed
+
+- Canasta VS multiplayer now runs on the canonical `shared-games`
+  multiplayer engine (`shared-games@1.5.0`) via a thin re-export shim.
+  No gameplay or visual changes; the upstream merge is proven
+  behavior-identical by a differential parity test, team-independent
+  helpers now have a single implementation, and the engine gains an
+  optional seeded RNG behind default-live randomness.
+- Bumped the `shared-games` dependency to `^1.5.0`.
+
 ## [v3.50.0] - 2026-09-21
 
 ### Changed
