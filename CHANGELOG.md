@@ -2,6 +2,22 @@
 
 ## [Unreleased]
 
+## [v3.49.0] - 2026-09-21
+
+### Changed
+
+- All remaining games now run on `shared-games` engines
+  (`shared-games@1.3.0`) via thin re-export shims, with their tests moved
+  upstream: blackjack, canasta, chess, euchre, bridge, texas-holdem,
+  cribbage, rummy-500, dino-runner, centipede, lode-runner, crossword
+  (plus backgammon, cheat, checkers, gin-rummy, go-fish, hearts, plinko,
+  shalas, spoons). Every one of the 41 games is now canonical in
+  `shared-games`. No gameplay or visual changes; several engines gained
+  seeded determinism behind default-live randomness.
+- Leftover local suites moved upstream where they had unique coverage:
+  spades blind-nil bidding, space-invaders update loop.
+- Bumped the `shared-games` dependency to `^1.3.0`.
+
 ## [v3.48.0] - 2026-09-21
 
 ### Changed
