@@ -4,7 +4,7 @@
  */
 
 import { useEffect, useRef, useState } from 'react'
-import { type ChessState, type Move, type Piece, type PieceType } from './chessEngine'
+import { type ChessState, type Move, type Piece, type PieceType } from 'shared-games/engines/chess'
 
 /** Always use filled glyphs — CSS color + stroke control white vs black appearance */
 const FILLED: Record<PieceType, string> = {

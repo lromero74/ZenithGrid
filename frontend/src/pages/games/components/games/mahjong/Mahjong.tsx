@@ -15,7 +15,7 @@ import {
   createGame, canMatch, isTileFree, findAllMatches,
   removePair, shuffleTiles, isGameWon, isGameOver,
   type GameTile,
-} from './mahjongEngine'
+} from 'shared-games/engines/mahjong'
 import { MahjongTile, type TileTheme } from './MahjongTile'
 import { TURTLE_LAYOUT, PYRAMID_LAYOUT } from './layouts'
 import { UNIQUE_TILES } from './tileSet'

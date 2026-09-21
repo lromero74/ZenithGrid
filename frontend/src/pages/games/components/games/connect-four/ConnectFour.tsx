@@ -16,7 +16,7 @@ import {
   createBoard, dropDisc, checkWinner, getValidColumns,
   isBoardFull, getAIMove,
   type Board, type Player, type WinResult,
-} from './connectFourEngine'
+} from 'shared-games/engines/connect-four'
 import { ConnectFourBoard } from './ConnectFourBoard'
 import type { GameStatus, Difficulty } from '../../../types'
 import { useGameMusic } from '../../../audio/useGameMusic'

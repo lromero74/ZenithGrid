@@ -2,7 +2,7 @@
  * 2048 tile grid — renders the 4x4 board with colored tiles.
  */
 
-import type { Board } from './twenFoEiEngine'
+import type { Board } from 'shared-games/engines/twenty-forty-eight'
 
 const TILE_COLORS: Record<number, string> = {
   0: 'bg-slate-700/50',

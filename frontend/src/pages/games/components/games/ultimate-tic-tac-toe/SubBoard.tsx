@@ -2,7 +2,7 @@
  * Sub-board — a single 3x3 tic-tac-toe board within the meta-board.
  */
 
-import type { SubBoard as SubBoardType, MetaCell } from './ultimateEngine'
+import type { SubBoard as SubBoardType, MetaCell } from 'shared-games/engines/ultimate-tic-tac-toe'
 
 interface SubBoardProps {
   board: SubBoardType

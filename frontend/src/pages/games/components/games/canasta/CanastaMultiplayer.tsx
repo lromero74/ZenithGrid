@@ -24,7 +24,7 @@ import { getRankDisplay, getSuitSymbol, getCardColor } from '../../../utils/card
 import type { Card } from '../../../utils/cardUtils'
 import {
   isWild,
-} from './CanastaEngine'
+} from 'shared-games/engines/canasta'
 
 import {
   AI_DELAY,
@@ -39,7 +39,7 @@ import {
   vsAiTurn,
   type CanastaVsMeld,
   type CanastaVsState,
-} from './CanastaVsEngine'
+} from 'shared-games/engines/canasta'
 import { CanastaHelp } from './CanastaHelp'
 
 function JokerCard() {

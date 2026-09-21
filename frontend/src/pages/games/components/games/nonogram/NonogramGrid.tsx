@@ -2,7 +2,7 @@
  * Nonogram grid — renders the puzzle board with row/column clues.
  */
 
-import type { Grid, CellState } from './nonogramEngine'
+import type { Grid, CellState } from 'shared-games/engines/nonogram'
 
 interface NonogramGridProps {
   grid: Grid

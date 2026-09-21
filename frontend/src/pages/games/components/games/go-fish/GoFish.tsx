@@ -26,7 +26,7 @@ import {
   aiTurn,
   getAskableRanks,
   type GoFishState,
-} from './goFishEngine'
+} from 'shared-games/engines/go-fish'
 
 interface SavedState {
   gameState: GoFishState

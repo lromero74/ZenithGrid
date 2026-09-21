@@ -4,7 +4,7 @@
  */
 
 import { useEffect, useRef, useState } from 'react'
-import type { Board, Move, Piece } from './checkersEngine'
+import type { Board, Move, Piece } from 'shared-games/engines/checkers'
 
 interface CheckersBoardProps {
   board: Board

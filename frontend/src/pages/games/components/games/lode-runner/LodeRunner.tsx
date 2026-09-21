@@ -14,7 +14,7 @@ import {
   GAME_WIDTH, GAME_HEIGHT, CELL, COLS, ROWS, TOTAL_LEVELS,
   Tile, BRICK_FILL_TIME,
   type AnimState, type GameState, type Input, type Player, type Guard,
-} from './lodeRunnerEngine'
+} from 'shared-games/engines/lode-runner'
 import { useGameState } from '../../../hooks/useGameState'
 import type { GameStatus } from '../../../types'
 import { useGameMusic } from '../../../audio/useGameMusic'

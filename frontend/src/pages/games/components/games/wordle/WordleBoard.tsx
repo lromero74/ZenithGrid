@@ -2,7 +2,7 @@
  * Wordle board — 6x5 grid of letter tiles with color coding.
  */
 
-import type { LetterResult } from './wordleEngine'
+import type { LetterResult } from 'shared-games/engines/wordle'
 
 interface WordleBoardProps {
   guesses: string[]

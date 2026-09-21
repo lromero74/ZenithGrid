@@ -3,7 +3,7 @@
  * Supports two visual themes: "classic" (Unicode/emoji) and "kanji" (CJK characters).
  */
 
-import type { GameTile } from './mahjongEngine'
+import type { GameTile } from 'shared-games/engines/mahjong'
 import { TILE_DISPLAY, UNIQUE_TILES } from './tileSet'
 
 export type TileTheme = 'classic' | 'kanji'

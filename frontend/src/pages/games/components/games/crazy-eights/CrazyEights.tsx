@@ -23,7 +23,7 @@ import {
   newRound,
   getHumanPlayableCards,
   type CrazyEightsState,
-} from './crazyEightsEngine'
+} from 'shared-games/engines/crazy-eights'
 import { MultiplayerWrapper } from '../../multiplayer/MultiplayerWrapper'
 import { RaceOverlay } from '../../multiplayer/RaceOverlay'
 import { useRaceMode } from '../../multiplayer/useRaceMode'

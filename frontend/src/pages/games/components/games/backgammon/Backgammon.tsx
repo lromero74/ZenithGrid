@@ -8,7 +8,7 @@ import {
   createBoard, rollDice, getFilteredMoves, applyMove,
   hasValidMoves, checkWin, getAIMove,
   type BackgammonState,
-} from './backgammonEngine'
+} from 'shared-games/engines/backgammon'
 import { BackgammonBoard } from './BackgammonBoard'
 import { useGameState } from '../../../hooks/useGameState'
 import type { GameStatus, Difficulty } from '../../../types'

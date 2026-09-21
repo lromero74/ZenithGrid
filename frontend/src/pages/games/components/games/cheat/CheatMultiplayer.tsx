@@ -24,7 +24,7 @@ import {
   passChallenge,
   resolveChallenge,
   type CheatState,
-} from './cheatEngine'
+} from 'shared-games/engines/cheat'
 
 // ── Types ────────────────────────────────────────────────────────────
 

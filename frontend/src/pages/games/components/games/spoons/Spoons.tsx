@@ -37,7 +37,7 @@ import {
   type SpoonsState,
   type GameMode,
   type AiDifficulty,
-} from './spoonsEngine'
+} from 'shared-games/engines/spoons'
 
 interface SavedState {
   gameState: SpoonsState

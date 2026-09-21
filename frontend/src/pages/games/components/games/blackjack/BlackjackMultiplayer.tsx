@@ -24,7 +24,7 @@ import {
   vsIsGameOver, vsGetWinner, vsCanSplit, vsCanDoubleDown,
   scoreHand, BET_SIZES,
   type VsBlackjackState, type Difficulty,
-} from './blackjackVsEngine'
+} from 'shared-games/engines/blackjack'
 
 // ── Component ────────────────────────────────────────────────────────
 

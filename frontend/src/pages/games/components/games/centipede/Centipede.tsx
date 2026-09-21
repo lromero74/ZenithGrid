@@ -1,4 +1,4 @@
-import { MUSHROOM_SPRITE, PLAYER_SHIP_SPRITE, CENTIPEDE_HEAD_SPRITE, CENTIPEDE_BODY_SPRITE, type PixelSprite } from './sprites'
+import { MUSHROOM_SPRITE, PLAYER_SHIP_SPRITE, CENTIPEDE_HEAD_SPRITE, CENTIPEDE_BODY_SPRITE, type PixelSprite } from 'shared-games/engines/centipede'
 /**
  * Centipede game -- canvas-based arcade game.
  *
@@ -19,7 +19,7 @@ import {
   PLAYER_ZONE_ROWS,
   type GameState, type CentipedeSegment, type Mushroom,
   type Spider, type Player,
-} from './centipedeEngine'
+} from 'shared-games/engines/centipede'
 import type { GameStatus } from '../../../types'
 import { useGameMusic } from '../../../audio/useGameMusic'
 import { getSongForGame } from '../../../audio/songRegistry'

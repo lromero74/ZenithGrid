@@ -1,4 +1,4 @@
-import { PLAYER_SPRITE, UFO_SPRITE, ALIEN_SPRITES, type PixelSprite } from './sprites'
+import { PLAYER_SPRITE, UFO_SPRITE, ALIEN_SPRITES, type PixelSprite } from 'shared-games/engines/space-invaders'
 /**
  * Space Invaders — canvas-based arcade game.
  *
@@ -17,7 +17,7 @@ import {
   GAME_WIDTH, GAME_HEIGHT,
   type GameState, type Player, type Alien, type Bullet,
   type BunkerBlock, type UFO,
-} from './spaceInvadersEngine'
+} from 'shared-games/engines/space-invaders'
 import type { GameStatus } from '../../../types'
 import { useGameMusic } from '../../../audio/useGameMusic'
 import { getSongForGame } from '../../../audio/songRegistry'
