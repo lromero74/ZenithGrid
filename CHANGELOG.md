@@ -1,5 +1,19 @@
 # Changelog
 
+## [v3.53.2] - 2026-09-21
+
+### Fixed
+
+- Quote-stream repair no longer re-fetches proven-quiet series at full
+  live-gap cadence. When REST cleanly returns zero candles for a series
+  (e.g. thin BTC-quoted pairs with no trades in the window), the series
+  is now remembered and backed off exponentially (existing 1-hour cap)
+  instead of retried every repair cycle. The marker clears as soon as
+  the series produces data or its gap closes, so genuinely active gaps
+  still repair at full speed. Cuts the empty-window REST churn to a
+  fraction of previous volume with no behavior change for trading
+  series.
+
 ## [v3.53.1] - 2026-09-21
 
 ### Fixed
