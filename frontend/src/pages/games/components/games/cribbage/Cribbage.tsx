@@ -31,7 +31,7 @@ import {
   humanMustGo,
   isCardPlayed,
   type CribbageState,
-} from './CribbageEngine'
+} from 'shared-games/engines/cribbage'
 
 interface SavedState {
   gameState: CribbageState

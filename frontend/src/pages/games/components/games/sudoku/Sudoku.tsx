@@ -17,7 +17,7 @@ import {
   generatePuzzle, cloneBoard, getConflicts,
   type SudokuBoard as Board,
   type Difficulty,
-} from './sudokuEngine'
+} from 'shared-games/engines/sudoku'
 import { SudokuBoard } from './SudokuBoard'
 import { SudokuControls } from './SudokuControls'
 import type { GameStatus } from '../../../types'

@@ -15,7 +15,7 @@ import { useGameState } from '../../../hooks/useGameState'
 import {
   evaluateGuess, isValidWord, getDailyWord, updateKeyboardState, checkHardMode,
   type LetterResult, type KeyboardState,
-} from './wordleEngine'
+} from 'shared-games/engines/wordle'
 import { WordleBoard } from './WordleBoard'
 import { WordleKeyboard } from './WordleKeyboard'
 import { ANSWER_LIST } from './answerList'

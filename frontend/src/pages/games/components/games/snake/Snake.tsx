@@ -16,7 +16,7 @@ import {
   getNextHead, moveSnake, checkWallCollision, checkSelfCollision,
   isOppositeDirection, wrapPosition, generateFood, getSpeed,
   type Position, type Direction,
-} from './snakeEngine'
+} from 'shared-games/engines/snake'
 import type { GameStatus } from '../../../types'
 import { useGameMusic } from '../../../audio/useGameMusic'
 import { getSongForGame } from '../../../audio/songRegistry'

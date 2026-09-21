@@ -15,7 +15,7 @@ import {
   createBoard, applyMove, getValidMoves, isCheckmate, isStalemate, isDraw, isInCheck,
   getPieceSymbol,
   type ChessState, type Move, type PieceType, type PieceColor,
-} from './chessEngine'
+} from 'shared-games/engines/chess'
 import type { GameStatus } from '../../../types'
 import { useGameMusic } from '../../../audio/useGameMusic'
 import { useGameSFX } from '../../../audio/useGameSFX'

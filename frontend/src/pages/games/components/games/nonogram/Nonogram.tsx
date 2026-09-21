@@ -16,7 +16,7 @@ import {
   generateClues, createGrid, setCell, validateRow, validateColumn,
   isPuzzleComplete,
   type Grid, type CellState,
-} from './nonogramEngine'
+} from 'shared-games/engines/nonogram'
 import { NonogramGrid } from './NonogramGrid'
 import { PUZZLES_5X5, PUZZLES_10X10, PUZZLES_15X15 } from './puzzles'
 import type { GameStatus } from '../../../types'

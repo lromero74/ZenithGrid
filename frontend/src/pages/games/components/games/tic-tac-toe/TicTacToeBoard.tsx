@@ -2,7 +2,7 @@
  * Tic-Tac-Toe board rendering — 3x3 grid of clickable cells.
  */
 
-import type { Board, WinResult } from './ticTacToeEngine'
+import type { Board, WinResult } from 'shared-games/engines/tic-tac-toe'
 
 interface TicTacToeBoardProps {
   board: Board

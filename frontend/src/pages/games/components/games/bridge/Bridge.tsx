@@ -37,7 +37,7 @@ import {
   STRAIN_ORDER,
   type BridgeState,
   type Strain,
-} from './BridgeEngine'
+} from 'shared-games/engines/bridge'
 
 interface SavedState {
   gameState: BridgeState

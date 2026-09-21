@@ -17,7 +17,7 @@ import {
   createBoard, applyMove, promoteKings, checkGameOver,
   getAllMoves, getCaptureMoves,
   type Board, type Move, type Player,
-} from './checkersEngine'
+} from 'shared-games/engines/checkers'
 import type { GameStatus } from '../../../types'
 import { useGameMusic } from '../../../audio/useGameMusic'
 import { useGameSFX } from '../../../audio/useGameSFX'

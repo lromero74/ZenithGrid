@@ -31,7 +31,7 @@ import {
   generateAiPlayDelay,
   type SpeedState,
   type AiDifficulty,
-} from './speedEngine'
+} from 'shared-games/engines/speed'
 
 interface SavedState {
   gameState: SpeedState

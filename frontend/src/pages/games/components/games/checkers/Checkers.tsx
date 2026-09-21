@@ -18,7 +18,7 @@ import {
   createBoard, getAllMoves, applyMove, promoteKings,
   checkGameOver, getAIMove, getCaptureMoves,
   type Board, type Move,
-} from './checkersEngine'
+} from 'shared-games/engines/checkers'
 import { CheckersBoard } from './CheckersBoard'
 import { CheckersMultiplayer } from './CheckersMultiplayer'
 import { useGameState } from '../../../hooks/useGameState'

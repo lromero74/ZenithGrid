@@ -29,7 +29,7 @@ import {
   getPlayerDeadwood,
   findBestMelds,
   type GinRummyState,
-} from './ginRummyEngine'
+} from 'shared-games/engines/gin-rummy'
 
 interface SavedState {
   gameState: GinRummyState

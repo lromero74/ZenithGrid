@@ -40,8 +40,8 @@ import {
   applyAsPlayer,
   WILD_CHOICES,
   type PlaySource,
-} from './shalasEngine'
-import type { ShalasState } from './shalasEngine'
+} from 'shared-games/engines/shalas'
+import type { ShalasState } from 'shared-games/engines/shalas'
 
 // ── Multiplayer-only help variant ────────────────────────────────────────
 // (The full rules live in ShalasHelp in ./Shalas — this covers just the

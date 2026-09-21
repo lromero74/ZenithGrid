@@ -4,7 +4,7 @@
 
 import { useRef } from 'react'
 import { Flag, Bomb } from 'lucide-react'
-import type { MineBoard } from './minesweeperEngine'
+import type { MineBoard } from 'shared-games/engines/minesweeper'
 
 const NUMBER_COLORS: Record<number, string> = {
   1: 'text-blue-400',

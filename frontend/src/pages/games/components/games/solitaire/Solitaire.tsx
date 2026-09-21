@@ -38,7 +38,7 @@ import {
   type SolitaireState,
   type Suit,
   type Hint,
-} from './solitaireEngine'
+} from 'shared-games/engines/solitaire'
 
 // ── Persistence shape ────────────────────────────────────────────────
 

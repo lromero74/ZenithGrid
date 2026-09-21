@@ -2,7 +2,7 @@
  * Sudoku 9x9 board — renders cells with conflict/peer/selection highlighting.
  */
 
-import type { SudokuBoard as Board } from './sudokuEngine'
+import type { SudokuBoard as Board } from 'shared-games/engines/sudoku'
 
 interface SudokuBoardProps {
   board: Board

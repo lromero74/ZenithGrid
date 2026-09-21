@@ -16,7 +16,7 @@ import {
   RAIN_CLOUD_SPRITES, STORM_CLOUD_SPRITES, WEATHER_CLOUD_SCALE,
   getWeatherMultiplier, GROUND_LAYER_SPEEDS,
   type GameState, type InputState,
-} from './dinoRunnerEngine'
+} from 'shared-games/engines/dino-runner'
 import { Eye, EyeOff, HelpCircle, Music } from 'lucide-react'
 import { HelpModal } from '../../HelpModal'
 import type { GameStatus } from '../../../types'
@@ -27,7 +27,7 @@ import { useGameSFX } from '../../../audio/useGameSFX'
 import { MultiplayerWrapper, type RoomConfig } from '../../multiplayer/MultiplayerWrapper'
 import { RaceOverlay, CountdownOverlay } from '../../multiplayer/RaceOverlay'
 import { useRaceMode } from '../../multiplayer/useRaceMode'
-import { setGameRngStreams, resetGameRng } from './dinoRunnerEngine'
+import { setGameRngStreams, resetGameRng } from 'shared-games/engines/dino-runner'
 import { createSeededRandom } from '../../../utils/seededRandom'
 
 // ---------------------------------------------------------------------------

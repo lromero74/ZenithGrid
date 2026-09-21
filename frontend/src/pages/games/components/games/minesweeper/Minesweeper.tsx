@@ -16,7 +16,7 @@ import { useGameState } from '../../../hooks/useGameState'
 import {
   generateBoard, revealCell, toggleFlag, checkWin,
   type MineBoard,
-} from './minesweeperEngine'
+} from 'shared-games/engines/minesweeper'
 import { MinesweeperGrid } from './MinesweeperGrid'
 import type { GameStatus } from '../../../types'
 import { useGameMusic } from '../../../audio/useGameMusic'
