@@ -1,7 +1,9 @@
 /**
  * Spades VS Multiplayer — 2 humans + 2 AI in a 4-player partnership game.
  *
- * Host-authoritative: host runs the engine, broadcasts state.
+ * Host-authoritative over the shared-games room engine: the host is the only
+ * side that executes the engine (own seat directly, AI seats via
+ * `HostRoom.runAiSeat`); the guest sends intents through gameSocket.
  * Player 0 (host) = South, Player 1 (guest) = North.
  * Teams: Host(0) + Guest(1) vs AI-East(2) + AI-West(3).
  * Spades are always trump.
@@ -16,319 +18,34 @@ import { useGameMusic } from '../../../audio/useGameMusic'
 import { useGameSFX } from '../../../audio/useGameSFX'
 import { getSongForGame } from '../../../audio/songRegistry'
 import { MusicToggle } from '../../MusicToggle'
+import { useGameScores } from '../../../hooks/useGameScores'
 import { gameSocket } from '../../../../../services/gameSocket'
 import { useAuth } from '../../../../../contexts/AuthContext'
 import type { GameStatus } from '../../../types'
+import { createHostRoom, type HostRoom, type NetTransport, type RoomMessage, type SeatDecl } from 'shared-games/protocol'
 import {
-  createDeck, shuffleDeck, sortHand, type Card, type Suit,
-} from '../../../utils/cardUtils'
+  applyRoomAction,
+  buildRoomMatchResult,
+  createRoomGame,
+  getRoomValidPlays,
+  nextRoomRound,
+  playRoomCard,
+  seatRef,
+  spadesRoomEngine,
+  submitRoomBid,
+  type RoomSpadesAction,
+  type RoomSpadesState,
+} from './spadesEngine'
 
-// ── Types ────────────────────────────────────────────────────────────
-
-interface Play { player: number; card: Card }
-
-interface SpadesVsState {
-  hands: Card[][]
-  currentTrick: Play[]
-  completedTricks: Play[][]
-  bids: (number | null)[]
-  tricksTaken: number[]
-  teamScores: [number, number]   // [humans, AI]
-  teamBags: [number, number]
-  phase: 'bidding' | 'playing' | 'roundOver' | 'gameOver'
-  currentPlayer: number
-  leadPlayer: number
-  spadesBroken: boolean
-  roundNumber: number
-  blindNilBids: boolean[]   // which players bid blind nil
-  bidsSubmitted: boolean[]  // which human players have submitted bids
-  message: string
-}
-
-// ── Constants ────────────────────────────────────────────────────────
-
-const WINNING_SCORE = 500
-const BAG_PENALTY_THRESHOLD = 10
-const BAG_PENALTY = -100
-const NIL_BONUS = 100
-const BLIND_NIL_BONUS = 200
 const AI_DELAY = 800
-const SEAT_NAMES = ['South', 'North', 'East', 'West']
 const TEAM_NAMES = ['Humans', 'AI Team']
 
-// ── Card helpers ─────────────────────────────────────────────────────
-
-function cardValue(card: Card): number {
-  return card.rank === 1 ? 14 : card.rank
-}
-
-function trickWinner(trick: Play[]): number {
-  let best = trick[0]
-  for (let i = 1; i < trick.length; i++) {
-    const c = trick[i].card
-    if (c.suit === 'spades' && best.card.suit !== 'spades') {
-      best = trick[i]
-    } else if (c.suit === best.card.suit && cardValue(c) > cardValue(best.card)) {
-      best = trick[i]
-    }
-  }
-  return best.player
-}
-
-// ── Engine ───────────────────────────────────────────────────────────
-
-function createVsSpadesGame(): SpadesVsState {
-  return dealRound({
-    hands: [[], [], [], []],
-    currentTrick: [],
-    completedTricks: [],
-    bids: [null, null, null, null],
-    tricksTaken: [0, 0, 0, 0],
-    teamScores: [0, 0],
-    teamBags: [0, 0],
-    phase: 'bidding',
-    currentPlayer: 0,
-    leadPlayer: 0,
-    spadesBroken: false,
-    roundNumber: 0,
-    blindNilBids: [false, false, false, false],
-    bidsSubmitted: [false, false],
-    message: '',
-  })
-}
-
-function dealRound(state: SpadesVsState): SpadesVsState {
-  const deck = shuffleDeck(createDeck()).map(c => ({ ...c, faceUp: true }))
-  const hands: Card[][] = [[], [], [], []]
-  for (let i = 0; i < 52; i++) hands[i % 4].push(deck[i])
-  for (let p = 0; p < 4; p++) hands[p] = sortHand(hands[p], true)
-
-  return {
-    ...state,
-    hands,
-    currentTrick: [],
-    completedTricks: [],
-    bids: [null, null, null, null],
-    tricksTaken: [0, 0, 0, 0],
-    phase: 'bidding',
-    spadesBroken: false,
-    blindNilBids: [false, false, false, false],
-    bidsSubmitted: [false, false],
-    currentPlayer: 0,
-    message: 'Place your bid',
-  }
-}
-
-function aiBid(hand: Card[]): number {
-  let bid = 0
-  const spades = hand.filter(c => c.suit === 'spades')
-  for (const s of spades) { if (cardValue(s) >= 12) bid++ }
-  for (const c of hand) { if (c.suit !== 'spades' && c.rank === 1) bid++ }
-  const suits: Suit[] = ['hearts', 'diamonds', 'clubs']
-  for (const suit of suits) {
-    const sc = hand.filter(c => c.suit === suit)
-    if (sc.length >= 3 && sc.some(c => c.rank === 13)) bid++
-  }
-  if (spades.length >= 4) bid++
-  return Math.max(1, Math.min(bid, 7))
-}
-
-function submitBid(state: SpadesVsState, player: number, bid: number, blindNil?: boolean): SpadesVsState {
-  if (state.phase !== 'bidding') return state
-  if (player > 1) return state // only humans bid via this
-
-  const bids = [...state.bids] as (number | null)[]
-  bids[player] = bid
-  const blindNilBids = [...state.blindNilBids]
-  blindNilBids[player] = bid === 0 && !!blindNil
-  const bidsSubmitted = [...state.bidsSubmitted]
-  bidsSubmitted[player] = true
-
-  // Check if both humans have bid
-  if (bidsSubmitted[0] && bidsSubmitted[1]) {
-    // AI bids
-    bids[2] = aiBid(state.hands[2])
-    bids[3] = aiBid(state.hands[3])
-
-    const leadPlayer = (state.roundNumber) % 4
-
-    return {
-      ...state,
-      bids: bids as number[],
-      blindNilBids,
-      bidsSubmitted,
-      phase: 'playing',
-      currentPlayer: leadPlayer,
-      leadPlayer,
-      message: `Bids placed. ${SEAT_NAMES[leadPlayer]} leads.`,
-    }
-  }
-
-  return {
-    ...state,
-    bids,
-    blindNilBids,
-    bidsSubmitted,
-    message: `Waiting for ${bidsSubmitted[0] ? SEAT_NAMES[1] : SEAT_NAMES[0]} to bid...`,
-  }
-}
-
-function isValidPlay(card: Card, hand: Card[], state: SpadesVsState): boolean {
-  const isLeading = state.currentTrick.length === 0
-  if (isLeading) {
-    if (card.suit === 'spades' && !state.spadesBroken) {
-      return !hand.some(c => c.suit !== 'spades')
-    }
-    return true
-  }
-  const leadSuit = state.currentTrick[0].card.suit
-  const hasSuit = hand.some(c => c.suit === leadSuit)
-  if (hasSuit) return card.suit === leadSuit
-  return true
-}
-
-function getValidPlays(state: SpadesVsState, player: number): number[] {
-  if (state.phase !== 'playing' || state.currentPlayer !== player) return []
-  const hand = state.hands[player]
-  return hand.map((c, i) => isValidPlay(c, hand, state) ? i : -1).filter(i => i >= 0)
-}
-
-function playCardInState(state: SpadesVsState, player: number, cardIndex: number): SpadesVsState {
-  if (state.phase !== 'playing' || state.currentPlayer !== player) return state
-  const hand = state.hands[player]
-  const card = hand[cardIndex]
-  if (!card || !isValidPlay(card, hand, state)) return state
-
-  const newHands = state.hands.map(h => [...h])
-  newHands[player].splice(cardIndex, 1)
-  const newTrick = [...state.currentTrick, { player, card }]
-  const spadesBroken = state.spadesBroken || card.suit === 'spades'
-
-  const next: SpadesVsState = { ...state, hands: newHands, currentTrick: newTrick, spadesBroken }
-  if (newTrick.length === 4) return completeTrick(next)
-  return { ...next, currentPlayer: (player + 1) % 4 }
-}
-
-function completeTrick(state: SpadesVsState): SpadesVsState {
-  const winner = trickWinner(state.currentTrick)
-  const tricksTaken = [...state.tricksTaken]
-  tricksTaken[winner]++
-  const completedTricks = [...state.completedTricks, state.currentTrick]
-
-  if (completedTricks.length === 13) {
-    return resolveRound({ ...state, currentTrick: [], completedTricks, tricksTaken })
-  }
-
-  return {
-    ...state,
-    currentTrick: [],
-    completedTricks,
-    tricksTaken,
-    currentPlayer: winner,
-    leadPlayer: winner,
-    phase: 'playing',
-    message: `${SEAT_NAMES[winner]} won the trick`,
-  }
-}
-
-function resolveRound(state: SpadesVsState): SpadesVsState {
-  const teamScores: [number, number] = [...state.teamScores]
-  const teamBags: [number, number] = [...state.teamBags]
-  const bids = state.bids as number[]
-
-  // Team 0 = players 0+1 (humans), Team 1 = players 2+3 (AI)
-  for (let team = 0; team < 2; team++) {
-    const p1 = team === 0 ? 0 : 2
-    const p2 = team === 0 ? 1 : 3
-    const teamBid = bids[p1] + bids[p2]
-    const teamTricks = state.tricksTaken[p1] + state.tricksTaken[p2]
-
-    let nilBonus = 0
-    for (const p of [p1, p2]) {
-      if (bids[p] === 0) {
-        const bonus = state.blindNilBids[p] ? BLIND_NIL_BONUS : NIL_BONUS
-        if (state.tricksTaken[p] === 0) nilBonus += bonus
-        else nilBonus -= bonus
-      }
-    }
-
-    const nonNilBid = (bids[p1] === 0 ? 0 : bids[p1]) + (bids[p2] === 0 ? 0 : bids[p2])
-    const actualBid = nonNilBid || teamBid
-
-    if (teamTricks >= actualBid) {
-      const bags = teamTricks - actualBid
-      teamScores[team as 0 | 1] += actualBid * 10 + bags
-      teamBags[team as 0 | 1] += bags
-      if (teamBags[team as 0 | 1] >= BAG_PENALTY_THRESHOLD) {
-        teamScores[team as 0 | 1] += BAG_PENALTY
-        teamBags[team as 0 | 1] -= BAG_PENALTY_THRESHOLD
-      }
-    } else {
-      teamScores[team as 0 | 1] -= actualBid * 10
-    }
-    teamScores[team as 0 | 1] += nilBonus
-  }
-
-  const gameOver = teamScores[0] >= WINNING_SCORE || teamScores[1] >= WINNING_SCORE
-
-  if (gameOver) {
-    const humanWin = teamScores[0] > teamScores[1]
-    return {
-      ...state, teamScores, teamBags,
-      phase: 'gameOver',
-      message: humanWin ? 'Your team wins!' : 'AI team wins!',
-    }
-  }
-
-  return {
-    ...state, teamScores, teamBags,
-    phase: 'roundOver',
-    roundNumber: state.roundNumber + 1,
-    message: `Round over! ${TEAM_NAMES[0]}: ${teamScores[0]} | ${TEAM_NAMES[1]}: ${teamScores[1]}`,
-  }
-}
-
-function nextRound(state: SpadesVsState): SpadesVsState {
-  return dealRound(state)
-}
-
-function aiChooseCard(hand: Card[], state: SpadesVsState): number {
-  const isLeading = state.currentTrick.length === 0
-  const valid = hand.map((c, i) => isValidPlay(c, hand, state) ? i : -1).filter(i => i >= 0)
-  if (valid.length === 1) return valid[0]
-
-  if (isLeading) {
-    const nonSpades = valid.filter(i => hand[i].suit !== 'spades')
-    const pool = nonSpades.length > 0 ? nonSpades : valid
-    return pool.sort((a, b) => cardValue(hand[b]) - cardValue(hand[a]))[0]
-  }
-
-  const leadSuit = state.currentTrick[0].card.suit
-  const following = valid.filter(i => hand[i].suit === leadSuit)
-  if (following.length > 0) {
-    const partnerIdx = (state.currentPlayer + 2) % 4
-    const currentWinner = trickWinner([...state.currentTrick])
-    if (currentWinner === partnerIdx) {
-      return following.sort((a, b) => cardValue(hand[a]) - cardValue(hand[b]))[0]
-    }
-    return following.sort((a, b) => cardValue(hand[b]) - cardValue(hand[a]))[0]
-  }
-
-  const spades = valid.filter(i => hand[i].suit === 'spades')
-  if (spades.length > 0) {
-    const partnerIdx = (state.currentPlayer + 2) % 4
-    const currentWinner = trickWinner([...state.currentTrick])
-    if (currentWinner === partnerIdx) {
-      const nonSpades = valid.filter(i => hand[i].suit !== 'spades')
-      if (nonSpades.length > 0) return nonSpades.sort((a, b) => cardValue(hand[a]) - cardValue(hand[b]))[0]
-    }
-    return spades.sort((a, b) => cardValue(hand[a]) - cardValue(hand[b]))[0]
-  }
-
-  return valid.sort((a, b) => cardValue(hand[a]) - cardValue(hand[b]))[0]
-}
-
-// ── Props ────────────────────────────────────────────────────────────
+const ROOM_SEATS: SeatDecl[] = [
+  { ref: seatRef(0), kind: 'human' },
+  { ref: seatRef(1), kind: 'human' },
+  { ref: seatRef(2), kind: 'ai', difficulty: 'default' },
+  { ref: seatRef(3), kind: 'ai', difficulty: 'default' },
+]
 
 interface Props {
   roomId: string
@@ -337,20 +54,66 @@ interface Props {
   onLeave?: () => void
 }
 
-// ── Component ────────────────────────────────────────────────────────
+// ── Component ────────────────────────────────────────────────────────────
 
 export function SpadesMultiplayer({ roomId, players, playerNames, onLeave }: Props) {
   const { user } = useAuth()
   const isHost = players[0] === user?.id
-  const myPlayerIndex = isHost ? 0 : 1
+  const mySeat = isHost ? 0 : 1
 
   const song = useMemo(() => getSongForGame('spades'), [])
   const music = useGameMusic(song)
   const sfx = useGameSFX('spades')
+  const { saveScore } = useGameScores()
 
-  const [gameState, setGameState] = useState<SpadesVsState>(() => createVsSpadesGame())
-  const stateRef = useRef(gameState)
-  stateRef.current = gameState
+  // HostRoom owns the match state machine; React mirrors the latest snapshot.
+  // The host drives its own seat directly (no socket round-trip, so host
+  // moves never depend on the server echoing its own messages).
+  const roomRef = useRef<HostRoom<RoomSpadesState> | null>(null)
+  if (!roomRef.current) {
+    const transport: NetTransport = {
+      playerRef: seatRef(mySeat),
+      isHost,
+      send: msg => {
+        gameSocket.sendAction(roomId, msg)
+      },
+      sendTo: (_ref, msg) => {
+        gameSocket.sendAction(roomId, msg)
+      },
+      onMessage: cb => gameSocket.on('game:action', (msg: { playerId?: number; action?: unknown }) => {
+        if (msg.playerId === user?.id) return
+        const seat = msg.playerId === players[0] ? 0 : msg.playerId === players[1] ? 1 : null
+        if (seat === null) return
+        const body = msg.action
+        if (!body || typeof body !== 'object') return
+        const rec = body as Record<string, unknown>
+        if (!('state' in rec) && !('gameId' in rec)) {
+          // App-level message (not a HostRoom envelope) — handled below.
+          if (isHost && rec.type === 'request_next_round') {
+            const room = roomRef.current
+            if (room && room.state.phase === 'roundOver') room.setState(nextRoomRound(room.state))
+          } else if (isHost && rec.type === 'request_sync') {
+            roomRef.current?.syncGuest(seatRef(1))
+          }
+          return
+        }
+        cb(seatRef(seat), rec as unknown as RoomMessage)
+      }),
+    }
+    roomRef.current = createHostRoom(createRoomGame(), {
+      engine: spadesRoomEngine,
+      transport,
+      seats: ROOM_SEATS,
+      apply: (state, action, ref) => applyRoomAction(state, action as RoomSpadesAction, ref),
+      onState: state => {
+        setGameState(state)
+      },
+      onIllegalIntent: (ref, action) => {
+        console.warn('[spades-vs] illegal intent rejected', ref, action)
+      },
+    })
+  }
+  const [gameState, setGameState] = useState<RoomSpadesState>(() => roomRef.current!.state)
 
   const [gameStatus, setGameStatus] = useState<GameStatus>('playing')
   const [selectedBid, setSelectedBid] = useState(3)
@@ -360,137 +123,115 @@ export function SpadesMultiplayer({ roomId, players, playerNames, onLeave }: Pro
   const opponentName = playerNames[players[isHost ? 1 : 0]] ?? 'Partner'
   const seatNames = [myName, opponentName, 'AI East', 'AI West']
 
-  // ── Broadcast ──────────────────────────────────────────────────
+  // ── Room lifecycle ─────────────────────────────────────────────
 
-  const broadcastState = useCallback((state: SpadesVsState) => {
-    if (!isHost) return
-    const sanitized = {
-      ...state,
-      hands: state.hands.map((h, i) => i === 1 ? h : []),
+  useEffect(() => {
+    const room = roomRef.current!
+    if (isHost) {
+      // Seed (or repair, on rejoin) the guest view.
+      room.syncGuest(seatRef(1))
+    } else {
+      gameSocket.sendAction(roomId, { type: 'request_sync' })
     }
-    gameSocket.sendAction(roomId, { type: 'state_sync', state: sanitized })
+    return () => {
+      room.dispose()
+      roomRef.current = null
+    }
   }, [isHost, roomId])
 
-  useEffect(() => {
-    if (!isHost) return
-    const state = createVsSpadesGame()
-    setGameState(state)
-    broadcastState(state)
-  }, [isHost]) // eslint-disable-line react-hooks/exhaustive-deps
-
-  const hostApply = useCallback((fn: (s: SpadesVsState) => SpadesVsState) => {
-    setGameState(prev => {
-      const next = fn(prev)
-      broadcastState(next)
-      return next
-    })
-  }, [broadcastState])
-
-  // ── WebSocket ──────────────────────────────────────────────────
-
-  useEffect(() => {
-    const unsub = gameSocket.on('game:action', (msg: { playerId?: number; action?: Record<string, unknown> }) => {
-      if (msg.playerId === user?.id) return
-      const action = msg.action
-      if (!action) return
-
-      if (action.type === 'state_sync' && !isHost) {
-        const synced = action.state as SpadesVsState
-        setGameState(prev => ({
-          ...synced,
-          hands: synced.hands.map((h, i) => {
-            if (i === 1 && h.length > 0) return h
-            if (i === 1) return prev.hands[1]
-            return h
-          }),
-        }))
-        return
-      }
-
-      if (isHost) {
-        if (action.type === 'submit_bid') {
-          hostApply(s => submitBid(s, 1, action.bid as number, action.blindNil as boolean | undefined))
-        } else if (action.type === 'play_card') {
-          hostApply(s => playCardInState(s, 1, action.cardIndex as number))
-        } else if (action.type === 'next_round') {
-          hostApply(s => nextRound(s))
-        }
-      }
-    })
-    return unsub
-  }, [roomId, isHost, user?.id, hostApply])
-
-  // ── AI turns ───────────────────────────────────────────────────
+  // ── Host AI driver ─────────────────────────────────────────────
 
   useEffect(() => {
     if (!isHost) return
-    if (gameState.phase !== 'playing') return
-    const cp = gameState.currentPlayer
+    const room = roomRef.current
+    if (!room) return
+    const s = room.state
+    if (s.phase === 'bidding') {
+      // Instant AI bids (matches the old embedded behavior).
+      if (s.bids[2] === null) room.runAiSeat(seatRef(2))
+      if (room.state.bids[3] === null) room.runAiSeat(seatRef(3))
+      return
+    }
+    if (s.phase !== 'playing') return
+    const cp = s.currentPlayer
     if (cp !== 2 && cp !== 3) return
 
     const timer = setTimeout(() => {
-      setGameState(prev => {
-        let current = prev
-        while ((current.currentPlayer === 2 || current.currentPlayer === 3) && current.phase === 'playing') {
-          const hand = current.hands[current.currentPlayer]
-          const cardIdx = aiChooseCard(hand, current)
-          current = playCardInState(current, current.currentPlayer, cardIdx)
-        }
-        broadcastState(current)
-        return current
-      })
+      const r = roomRef.current
+      if (!r) return
+      let guard = 0
+      while (
+        (r.state.currentPlayer === 2 || r.state.currentPlayer === 3) &&
+        r.state.phase === 'playing' &&
+        guard++ < 8
+      ) {
+        if (!r.runAiSeat(seatRef(r.state.currentPlayer))) break
+      }
     }, AI_DELAY)
     return () => clearTimeout(timer)
-  }, [isHost, gameState.phase, gameState.currentPlayer, gameState.currentTrick.length, broadcastState])
+  }, [isHost, gameState])
 
-  // ── Game over ──────────────────────────────────────────────────
+  // ── Game over (Phase 4: host records the human team's MatchResult) ──
 
+  const recordedRef = useRef(false)
   useEffect(() => {
-    if (gameState.phase === 'gameOver') {
-      setGameStatus(gameState.teamScores[0] > gameState.teamScores[1] ? 'won' : 'lost')
+    if (gameState.phase !== 'gameOver') return
+    setGameStatus(gameState.teamScores[0] > gameState.teamScores[1] ? 'won' : 'lost')
+    if (isHost && !recordedRef.current) {
+      recordedRef.current = true
+      const result = buildRoomMatchResult(gameState, 'zenith-grid', ROOM_SEATS)
+      saveScore('spades-vs', result.seats[0].score)
     }
-  }, [gameState.phase, gameState.teamScores])
+  }, [gameState, isHost, saveScore])
 
   // ── Handlers ───────────────────────────────────────────────────
+
+  const hostSet = useCallback((fn: (s: RoomSpadesState) => RoomSpadesState) => {
+    const room = roomRef.current
+    if (room) room.setState(fn(room.state))
+  }, [])
 
   const handleBid = useCallback(() => {
     music.init(); sfx.init(); music.start()
     sfx.play('deal')
     if (isHost) {
-      hostApply(s => submitBid(s, 0, selectedBid, blindNil))
+      hostSet(s => submitRoomBid(s, 0, selectedBid, blindNil))
     } else {
-      gameSocket.sendAction(roomId, { type: 'submit_bid', bid: selectedBid, blindNil })
-      setGameState(prev => submitBid(prev, 1, selectedBid, blindNil))
+      roomRef.current?.sendIntent({
+        type: 'bid',
+        bid: selectedBid,
+        ...(blindNil ? { blind: true } : {}),
+      })
     }
     setBlindNil(false)
-  }, [isHost, roomId, hostApply, selectedBid, blindNil, music, sfx])
+  }, [isHost, hostSet, selectedBid, blindNil, music, sfx])
 
   const handlePlayCard = useCallback((cardIndex: number) => {
     sfx.play('place')
     if (isHost) {
-      hostApply(s => playCardInState(s, 0, cardIndex))
+      hostSet(s => playRoomCard(s, 0, cardIndex))
     } else {
-      gameSocket.sendAction(roomId, { type: 'play_card', cardIndex })
+      roomRef.current?.sendIntent({ type: 'play', cardIndex })
     }
-  }, [isHost, roomId, hostApply, sfx])
+  }, [isHost, hostSet, sfx])
 
   const handleNextRound = useCallback(() => {
     sfx.play('deal')
     if (isHost) {
-      hostApply(s => nextRound(s))
+      hostSet(s => nextRoomRound(s))
     } else {
-      gameSocket.sendAction(roomId, { type: 'next_round' })
+      gameSocket.sendAction(roomId, { type: 'request_next_round' })
     }
-  }, [isHost, roomId, hostApply, sfx])
+  }, [isHost, roomId, hostSet, sfx])
 
   // ── Derived ────────────────────────────────────────────────────
 
-  const myHand = gameState.hands[myPlayerIndex]
-  const isBidding = gameState.phase === 'bidding' && !gameState.bidsSubmitted[myPlayerIndex]
-  const isMyTurn = gameState.phase === 'playing' && gameState.currentPlayer === myPlayerIndex
-  const validPlays = isMyTurn ? getValidPlays(gameState, myPlayerIndex) : []
+  const myHand = gameState.hands[mySeat]
+  const isBidding = gameState.phase === 'bidding' && gameState.bids[mySeat] === null
+  const isMyTurn = gameState.phase === 'playing' && gameState.currentPlayer === mySeat
+  const validPlays = isMyTurn ? getRoomValidPlays(gameState, mySeat) : []
 
-  const opponentIdx = myPlayerIndex === 0 ? 1 : 0
+  const opponentIdx = mySeat === 0 ? 1 : 0
 
   // ── Render ─────────────────────────────────────────────────────
 
@@ -543,7 +284,7 @@ export function SpadesMultiplayer({ roomId, players, playerNames, onLeave }: Pro
           <div className="flex-1 relative h-36 sm:h-48">
             {gameState.currentTrick.map((play) => {
               const posMap: Record<number, string> = {
-                [myPlayerIndex]: 'bottom-0 left-1/2 -translate-x-1/2',
+                [mySeat]: 'bottom-0 left-1/2 -translate-x-1/2',
                 [opponentIdx]: 'top-0 left-1/2 -translate-x-1/2',
                 2: 'right-0 top-1/2 -translate-y-1/2',
                 3: 'left-0 top-1/2 -translate-y-1/2',
@@ -623,7 +364,7 @@ export function SpadesMultiplayer({ roomId, players, playerNames, onLeave }: Pro
           </div>
         )}
 
-        {gameState.phase === 'bidding' && gameState.bidsSubmitted[myPlayerIndex] && (
+        {gameState.phase === 'bidding' && gameState.bids[mySeat] !== null && (
           <p className="text-xs text-slate-400">Waiting for partner to bid...</p>
         )}
 
