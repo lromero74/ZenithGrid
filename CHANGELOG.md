@@ -2,6 +2,19 @@
 
 ## [Unreleased]
 
+## [v3.48.0] - 2026-09-21
+
+### Changed
+
+- Sixteen more games now run on `shared-games` engines
+  (`shared-games@1.2.1`) via thin re-export shims, with their tests moved
+  upstream: hangman, snake, nonogram, memory, tic-tac-toe, wordle,
+  minesweeper, mahjong, 2048, ultimate tic-tac-toe, video poker,
+  connect-four, war, freecell, sudoku, solitaire, crazy-eights, speed.
+  No gameplay or visual changes; several engines gained seeded
+  determinism behind default-live randomness.
+- Bumped the `shared-games` dependency to `^1.2.1`.
+
 ## [v3.47.0] - 2026-09-21
 
 ### Added
