@@ -7,7 +7,9 @@
 ## Tagged release procedure
 
 1. Merge the reviewed release branch into `main`, create and push the annotated
-   version tag, and confirm the checkout is clean.
+   version tag, and confirm the checkout is clean. Bump the `version`/`updated`
+   header in `docs/architecture/index.json` to the tag and verify with
+   `python scripts/check_version_consistency.py` (exit 0).
 2. Build the frontend **off-host** from the tagged checkout. Use an isolated
    output directory, never the live production `dist` directory:
 
