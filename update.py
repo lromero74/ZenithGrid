@@ -24,6 +24,7 @@ Usage:
   python3 update.py --changelog    # Show changelog for last 5 versions
   python3 update.py --changelog 10 # Show changelog for last 10 versions
   python3 update.py --changelog v0.86.0  # Show what changed in v0.86.0
+  python3 update.py --changelog 2026-03-28  # Show versions tagged since a date
   python3 update.py --help         # Show help
 """
 
@@ -324,7 +325,7 @@ def show_changelog(project_root, changelog_arg):
     Args:
         project_root: Path to project root
         changelog_arg: Either a number (show last N versions), a version string (show that version),
-                      or None (default to last 5 versions)
+                      a date (show versions tagged on/after YYYY-MM-DD), or None (default to last 5 versions)
     """
     print_header("Changelog")
 
@@ -424,22 +425,55 @@ def show_changelog(project_root, changelog_arg):
             print_warning(f"{changelog_arg} is the first tag - no previous version to compare")
             return
         tags_to_show = [tags[tag_idx - 1], changelog_arg]
+    elif re.match(r'^\d{4}-\d{2}-\d{2}$', changelog_arg):
+        # Show all versions tagged on/after a date, e.g. 2026-03-28.
+        # The preceding tag is included as the lower bound so the first
+        # shown version lists its full commit range (it is not rendered).
+        try:
+            since_date = datetime.strptime(changelog_arg, '%Y-%m-%d').date().isoformat()
+        except ValueError:
+            print_error(f"Invalid changelog date: {changelog_arg} (use YYYY-MM-DD)")
+            return
+        dated = []
+        for tag in tags:
+            date_result = run_command(
+                f'git log -1 --format="%as" {tag}',
+                cwd=project_root,
+                capture_output=True,
+                check=False
+            )
+            tag_day = date_result.stdout.strip() if date_result.stdout else ''
+            dated.append((tag, tag_day))
+        in_range = [(tag, day) for tag, day in dated if day and day >= since_date]
+        if not in_range:
+            print_warning(f"No versions tagged on/after {since_date}")
+            return
+        first_idx = tags.index(in_range[0][0])
+        if first_idx == 0:
+            # Range starts at the first tag ever: no lower bound exists.
+            # None tells the render loop to list the version's full history.
+            tags_to_show = [None] + [tag for tag, _day in in_range]
+        else:
+            tags_to_show = tags[first_idx - 1:first_idx] + [tag for tag, _day in in_range]
     else:
         print_error(f"Invalid changelog argument: {changelog_arg}")
-        print_info("Use a number (e.g., 10) or a version (e.g., v0.86.0)")
+        print_info("Use a number (e.g., 10), a version (e.g., v0.86.0), or a date (e.g., 2026-03-28)")
         return
 
     print(f"{Colors.HEADER}{Colors.BOLD}Version History:{Colors.ENDC}")
     print()
 
-    # Show commits between consecutive tags (newest first)
+    # Show commits between consecutive tags (newest first).
+    # A None lower bound (date range starting at the first tag ever) lists
+    # that version's full reachable history.
     for i in range(len(tags_to_show) - 1, 0, -1):
         prev_tag = tags_to_show[i - 1]
         curr_tag = tags_to_show[i]
 
         # Get commits between these tags
+        rev_range = curr_tag if prev_tag is None else f'{prev_tag}..{curr_tag}'
         result = run_command(
-            f'git log --format="%s" {prev_tag}..{curr_tag}',
+            f'git log --format="%s" {rev_range}',
             cwd=project_root,
             capture_output=True,
             check=False
@@ -1269,6 +1303,7 @@ Examples:
   python3 update.py --changelog      # Show last 5 versions' changes
   python3 update.py --changelog 10   # Show last 10 versions' changes
   python3 update.py --changelog v0.86.0  # Show what changed in v0.86.0
+  python3 update.py --changelog 2026-03-28  # Show versions tagged since a date
         """
     )
     parser.add_argument('--yes', '-y', action='store_true',
