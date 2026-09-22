@@ -162,11 +162,14 @@ class TestRouterDelegation:
 
     @pytest.mark.asyncio
     async def test_settings_dependency_is_owner_only(self, db_session):
+        # settings_router reuses the shared position-routers dependency, so
+        # the resolver must be patched where it is looked up, not where the
+        # alias is imported.
         from app.routers import settings_router
 
         user = await _make_user(db_session, "flags-settings@example.com")
         with patch(
-            "app.routers.settings_router.resolve_user_coinbase_client"
+            "app.position_routers.dependencies.resolve_user_coinbase_client"
         ) as mock_resolve:
             await settings_router.get_coinbase(db=db_session, current_user=user)
         mock_resolve.assert_awaited_once_with(db_session, user.id, include_shared=False)
