@@ -1,5 +1,22 @@
 # Changelog
 
+## [v3.53.3] - 2026-09-21
+
+### Added
+
+- `python3 update.py --changelog YYYY-MM-DD` lists every version tagged
+  on/after a date, each with its full commit range in the same
+  version-and-bullets format the About modal shows.
+
+### Fixed
+
+- Architecture docs version header restored to the release tag and the
+  bump pinned in the tagged release procedure (the consistency gate
+  passes again).
+- Owner-only resolver test patched at the real lookup seam after the
+  settings `get_coinbase` unification (whole-tree audit caught the
+  suite red).
+
 ## [v3.53.2] - 2026-09-21
 
 ### Fixed
