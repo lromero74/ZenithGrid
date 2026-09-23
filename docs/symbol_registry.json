@@ -1844,6 +1844,8 @@
       ]
     },
     "functions": [
+      "_cached_logical_products_for",
+      "_cached_reverse_map",
       "assign_logical_products_to_shards",
       "build_product_subscription_plan",
       "build_subscription_messages",
@@ -2607,10 +2609,12 @@
         "_run_canonical_close_finalizer",
         "_run_close_sweep",
         "_run_guarded",
+        "_run_trade_replay",
         "_scope_loaded_subscription_index",
         "_stop_execution_components",
         "_validate_execution_capacity",
         "capture_initial_evidence_restart_backlog",
+        "drain_trade_replays",
         "finalize_canonical_closes",
         "handle_published_candles",
         "quarantine_startup_first_live_buckets",

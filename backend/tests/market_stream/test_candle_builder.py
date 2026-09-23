@@ -526,3 +526,35 @@ def test_quarantine_open_drops_only_disconnected_shard_products():
 
     closed = builder.close_ready(now=BASE_TIME + timedelta(seconds=62))
     assert [candle.product_id for candle in closed] == ["ETH-USD"]
+
+
+def test_readiness_scans_treat_set_and_tuple_product_ids_identically():
+    first = OneMinuteCandleBuilder(allowed_lateness_seconds=2)
+    second = OneMinuteCandleBuilder(allowed_lateness_seconds=2)
+    for builder in (first, second):
+        builder.ingest_trade(_trade("btc", 1, "100"), received_at=BASE_TIME + timedelta(seconds=1))
+    now = BASE_TIME + timedelta(seconds=62)
+
+    assert first.close_ready(now=now, product_ids={"BTC-USD"}) == second.close_ready(
+        now=now, product_ids=("BTC-USD",)
+    )
+    assert first.preview_ready(now=now, product_ids={"BTC-USD"}) == second.preview_ready(
+        now=now, product_ids=("BTC-USD",)
+    )
+
+
+def test_readiness_scans_track_minimum_deadline_and_skip_early_calls():
+    builder = OneMinuteCandleBuilder(allowed_lateness_seconds=2)
+    builder.ingest_trade(_trade("btc", 1, "100"), received_at=BASE_TIME + timedelta(seconds=1))
+
+    bucket_start = int(BASE_TIME.timestamp()) // 60 * 60
+    assert builder._min_preview_deadline == bucket_start + 60 + 2
+
+    assert builder.preview_ready(now=BASE_TIME + timedelta(seconds=30)) == ()
+    assert builder.close_ready(now=BASE_TIME + timedelta(seconds=30)) == ()
+    assert builder._min_preview_deadline == bucket_start + 60 + 2
+
+    now = BASE_TIME + timedelta(seconds=95)
+    assert [c.product_id for c in builder.preview_ready(now=now)] == ["BTC-USD"]
+    assert [c.product_id for c in builder.close_ready(now=now)] == ["BTC-USD"]
+    assert builder._min_preview_deadline is None
