@@ -1,6 +1,7 @@
 """Deterministic connection sharding and Coinbase subscription planning."""
 
 import asyncio
+import functools
 import json
 from collections.abc import Iterable
 from dataclasses import dataclass, replace
@@ -10,6 +11,37 @@ from app.market_stream.coinbase_protocol import ParsedProtocolMessage
 
 
 SUBSCRIPTION_CHANNELS = ("market_trades", "ticker", "status", "heartbeats")
+
+
+@functools.lru_cache(maxsize=64)
+def _cached_reverse_map(
+    logical_to_transport: tuple[tuple[str, str], ...],
+    allowed: frozenset[str],
+) -> dict[str, list[str]]:
+    """Transport-to-logical product map for one plan and allowed set.
+
+    Rebuilt only when the plan or allowed set changes; per-message expansion
+    reuses the cached map. Treat the result as read-only.
+    """
+    reverse: dict[str, list[str]] = {}
+    for logical_product, transport_product in logical_to_transport:
+        if logical_product in allowed:
+            reverse.setdefault(transport_product, []).append(logical_product)
+    return reverse
+
+
+@functools.lru_cache(maxsize=1024)
+def _cached_logical_products_for(
+    logical_to_transport: tuple[tuple[str, str], ...],
+    transport_ids: frozenset[str],
+    allowed: frozenset[str],
+) -> tuple[str, ...]:
+    """Sorted logical products for one plan, transport set, and allowed set."""
+    return tuple(sorted(
+        logical_product
+        for logical_product, transport_product in logical_to_transport
+        if logical_product in allowed and transport_product in transport_ids
+    ))
 
 
 def channels_for_source(shard_id: int, source_id: int) -> tuple[str, ...]:
@@ -46,13 +78,17 @@ class ProductSubscriptionPlan:
         *,
         allowed_products: Iterable[str] | None = None,
     ) -> tuple[str, ...]:
-        transport_ids = set(transport_product_ids)
-        allowed = set(allowed_products) if allowed_products is not None else set(self.logical_products)
-        return tuple(sorted(
-            logical_product
-            for logical_product, transport_product in self.logical_to_transport
-            if logical_product in allowed and transport_product in transport_ids
-        ))
+        if allowed_products is None:
+            allowed = frozenset(self.logical_products)
+        elif isinstance(allowed_products, frozenset):
+            allowed = allowed_products
+        else:
+            allowed = frozenset(allowed_products)
+        return _cached_logical_products_for(
+            self.logical_to_transport,
+            frozenset(transport_product_ids),
+            allowed,
+        )
 
     def expand_message(
         self,
@@ -62,11 +98,8 @@ class ProductSubscriptionPlan:
     ) -> ParsedProtocolMessage:
         """Replace physical product IDs with the required logical product identities."""
         allowed = tuple(allowed_products) if allowed_products is not None else self.logical_products
-        allowed_set = set(allowed)
-        reverse: dict[str, list[str]] = {}
-        for logical_product, transport_product in self.logical_to_transport:
-            if logical_product in allowed_set:
-                reverse.setdefault(transport_product, []).append(logical_product)
+        allowed_set = frozenset(allowed)
+        reverse = _cached_reverse_map(self.logical_to_transport, allowed_set)
 
         def expand_events(events: Iterable[Any]) -> tuple[Any, ...]:
             expanded = []

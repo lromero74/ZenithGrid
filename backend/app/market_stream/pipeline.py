@@ -794,6 +794,7 @@ class StreamCandlePipeline(
                 )
             repair_events = self.builder.drain_repair_events()
             self.repair_event_count += len(repair_events)
+            received_at_epoch = received_at.timestamp()
             for event in repair_events:
                 if event.reason != "late_after_close":
                     continue
@@ -801,7 +802,7 @@ class StreamCandlePipeline(
                     interval = TIMEFRAME_MAP[timeframe]
                     affected_start = (event.bucket_start // interval) * interval
                     publication_deadline = affected_start + interval + self.builder.allowed_lateness_seconds
-                    if received_at.timestamp() < publication_deadline:
+                    if received_at_epoch < publication_deadline:
                         continue
                     self.store.mark_gap(
                         event.product_id,
