@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from app.market_stream.connection import (
+    _cached_reverse_map,
     assign_logical_products_to_shards,
     build_product_subscription_plan,
     build_subscription_messages,
@@ -388,3 +389,41 @@ async def test_subscription_sender_skips_sleep_for_single_exchange_subscription(
     sent = [json.loads(call.args[0]) for call in websocket.send.await_args_list]
     assert sent == list(messages)
     assert sleep.await_count == len(messages) - 1
+
+
+def test_expand_message_reuses_cached_reverse_map_for_same_allowed_set():
+    plan = build_product_subscription_plan([
+        {"product_id": "BTC-USD", "status": "online", "trading_disabled": False},
+        {
+            "product_id": "BTC-USDC",
+            "status": "online",
+            "trading_disabled": False,
+            "alias": "BTC-USD",
+        },
+    ])
+    message = parse_coinbase_message(json.dumps({
+        "channel": "market_trades",
+        "sequence_num": 1,
+        "timestamp": "2026-07-27T12:00:01Z",
+        "events": [{
+            "type": "update",
+            "trades": [{
+                "product_id": "BTC-USD",
+                "trade_id": "trade-1",
+                "price": "100",
+                "size": "1",
+                "side": "BUY",
+                "time": "2026-07-27T12:00:00Z",
+            }],
+        }],
+    }))
+
+    _cached_reverse_map.cache_clear()
+    first = plan.expand_message(message, allowed_products=("BTC-USD", "BTC-USDC"))
+    misses_after_first = _cached_reverse_map.cache_info().misses
+    second = plan.expand_message(message, allowed_products=("BTC-USD", "BTC-USDC"))
+
+    assert [trade.product_id for trade in first.trades] == ["BTC-USD", "BTC-USDC"]
+    assert [trade.product_id for trade in second.trades] == ["BTC-USD", "BTC-USDC"]
+    assert misses_after_first == 1
+    assert _cached_reverse_map.cache_info().hits >= 1
