@@ -61,6 +61,11 @@ logger = logging.getLogger(__name__)
 SHUTDOWN_HEALTH_TIMEOUT_SECONDS = 2.0
 CLOSE_SWEEP_INTERVAL_SECONDS = 0.1
 CANONICAL_RAW_CLOSE_SETTLE_SECONDS = 3.5
+# Concurrent background trade replays. The replay does bounded REST fetches
+# that must never run inline in the websocket receive loop: one slow budget
+# wait holds pongs past the ping timeout and drops every shard. Excess demand
+# queues as tasks; the loop itself never waits.
+MAX_CONCURRENT_TRADE_REPLAYS = 4
 
 
 class CoinbaseStreamSupervisor(
@@ -200,6 +205,8 @@ class CoinbaseStreamSupervisor(
         self._failed_source_trade_gaps: set[tuple[tuple[int, int], str]] = set()
         self._source_trade_recoveries: set[tuple[tuple[int, int], str]] = set()
         self._trade_replay_telemetry = {"started": 0, "completed": 0, "failed": 0, "in_flight": 0}
+        self._replay_tasks: set[asyncio.Task[None]] = set()
+        self._replay_semaphore = asyncio.Semaphore(MAX_CONCURRENT_TRADE_REPLAYS)
         self._active_websockets: dict[tuple[int, int], Any] = {}
         self._connection_start_lock = asyncio.Lock()
         self._source_locks = {key: asyncio.Lock() for key in self._socket_products}
@@ -388,7 +395,13 @@ class CoinbaseStreamSupervisor(
         source_published_at: datetime | None,
         subscribed_products: tuple[str, ...],
     ) -> None:
-        """Replay a heartbeat or raw-ID candidate only after Exchange proves full coverage."""
+        """Schedule heartbeat/raw-ID gap replays as background tasks.
+
+        The replay does bounded REST fetches behind a budget wait that can
+        stall for many seconds. Awaiting it here would hold the websocket
+        receive loop past the ping timeout and drop every shard, so this
+        method only deduplicates and schedules; the loop never waits.
+        """
         gap_targets = self._source_trade_gap_targets[source_key]
         for product_id in product_ids:
             observed_trade_id = self._source_last_trade_ids[source_key].get(product_id)
@@ -405,7 +418,40 @@ class CoinbaseStreamSupervisor(
             self._trade_replay_telemetry["started"] += 1
             self._trade_replay_telemetry["in_flight"] = len(self._source_trade_recoveries)
             self.health.record_trade_replay(self._trade_replay_telemetry)
-            outcome = None
+            task = asyncio.create_task(self._run_trade_replay(
+                recovery_key=recovery_key,
+                product_id=product_id,
+                observed_trade_id=observed_trade_id,
+                target_trade_id=target_trade_id,
+                received_at=received_at,
+                source_published_at=source_published_at,
+                subscribed_products=subscribed_products,
+            ))
+            self._replay_tasks.add(task)
+            task.add_done_callback(self._replay_tasks.discard)
+
+    async def drain_trade_replays(self) -> None:
+        """Wait for all scheduled gap replays (tests and orderly shutdown)."""
+        tasks = tuple(self._replay_tasks)
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+
+    async def _run_trade_replay(
+        self,
+        *,
+        recovery_key: tuple[tuple[int, int], str],
+        product_id: str,
+        observed_trade_id: int,
+        target_trade_id: int,
+        received_at: datetime,
+        source_published_at: datetime | None,
+        subscribed_products: tuple[str, ...],
+    ) -> None:
+        """Replay a heartbeat or raw-ID candidate only after Exchange proves full coverage."""
+        source_key = recovery_key[0]
+        gap_targets = self._source_trade_gap_targets[source_key]
+        outcome = None
+        async with self._replay_semaphore:
             try:
                 if self.trade_replay is None:
                     raise ExchangeTradeReplayUnavailable("Exchange trade replay is unavailable")
@@ -670,6 +716,11 @@ class CoinbaseStreamSupervisor(
             except Exception:
                 logger.exception("Coinbase shadow stream task failed during shutdown")
             self._task = None
+        if self._replay_tasks:
+            for task in tuple(self._replay_tasks):
+                task.cancel()
+            await asyncio.gather(*self._replay_tasks, return_exceptions=True)
+            self._replay_tasks.clear()
         self._record_candle_health()
         try:
             await self.wait_for(
