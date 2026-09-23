@@ -133,8 +133,9 @@ python scripts/symbol_registry.py --verify         # exit non-zero if snapshot i
 
 ## Environment note
 
-- **Production is the AWS Lightsail instance `zenithgrid`** (us-east-1a,
-  Ubuntu 24.04, `medium_3_0`, static IP `REDACTED-IP`) — moved back from
+- **Production is the AWS Lightsail instance `zenithgrid-large`** (us-east-1a,
+  Ubuntu 24.04, `large_3_0` (2 vCPU / 8 GB / 160 GB, $44/mo),
+  static IP `REDACTED-IP`) — moved back from
   fedora.local on 2026-09-23 after a fedora outage. Native systemd **system**
   units: `zenithgrid-web.service` (web, `127.0.0.1:8100`) and
   `zenithgrid-trader.service` (trader, `127.0.0.1:8101`), plus native
