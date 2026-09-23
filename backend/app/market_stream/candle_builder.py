@@ -97,6 +97,10 @@ class OneMinuteCandleBuilder:
         self.max_late_source_overage_seconds = 0.0
         self.late_deadline_count = 0
         self._buckets: dict[tuple[str, int], _OpenBucket] = {}
+        # Lower bound on the earliest preview deadline across open buckets.
+        # Stale-low is always safe (it only skips scans when nothing can be
+        # ready); removal paths other than close_ready leave it untouched.
+        self._min_preview_deadline: float | None = None
         self._recent_ids: dict[str, set[str]] = defaultdict(set)
         self._recent_order: dict[str, deque[str]] = defaultdict(deque)
         self._last_closed_start: dict[str, int] = {}
@@ -178,6 +182,9 @@ class OneMinuteCandleBuilder:
         if bucket is None:
             bucket = _OpenBucket(product_id=trade.product_id, start=bucket_start)
             self._buckets[key] = bucket
+            deadline = bucket_start + ONE_MINUTE_SECONDS + self.allowed_lateness_seconds
+            if self._min_preview_deadline is None or deadline < self._min_preview_deadline:
+                self._min_preview_deadline = deadline
         bucket.trades[trade.trade_id] = trade
         return TradeIngestResult(True, False, False, False, bucket_start)
 
@@ -190,7 +197,17 @@ class OneMinuteCandleBuilder:
         if now.tzinfo is None or now.utcoffset() is None:
             raise ValueError("now must be timezone-aware")
         now_epoch = now.timestamp()
-        permitted = set(product_ids) if product_ids is not None else None
+        if (
+            self._min_preview_deadline is not None
+            and now_epoch < self._min_preview_deadline
+        ):
+            return ()
+        if product_ids is None:
+            permitted = None
+        elif isinstance(product_ids, (set, frozenset)):
+            permitted = product_ids
+        else:
+            permitted = set(product_ids)
         ready_keys = sorted(
             key
             for key in self._buckets
@@ -212,6 +229,13 @@ class OneMinuteCandleBuilder:
             self._closed_dedup_trade_id_count += len(trade_ids)
             heapq.heappush(self._closed_bucket_expiry, (expires_at, key))
             self._enforce_closed_dedup_capacity()
+        if ready_keys:
+            preview_offset = ONE_MINUTE_SECONDS + self.allowed_lateness_seconds
+            remaining = (
+                start + preview_offset
+                for _, start in self._buckets
+            )
+            self._min_preview_deadline = min(remaining, default=None)
         return tuple(closed)
 
     def preview_ready(
@@ -223,12 +247,23 @@ class OneMinuteCandleBuilder:
         """Return SLA-timely candle snapshots without closing their mutable buckets."""
         if now.tzinfo is None or now.utcoffset() is None:
             raise ValueError("now must be timezone-aware")
-        permitted = set(product_ids) if product_ids is not None else None
+        now_epoch = now.timestamp()
+        if (
+            self._min_preview_deadline is not None
+            and now_epoch < self._min_preview_deadline
+        ):
+            return ()
+        if product_ids is None:
+            permitted = None
+        elif isinstance(product_ids, (set, frozenset)):
+            permitted = product_ids
+        else:
+            permitted = set(product_ids)
         deadline_offset = ONE_MINUTE_SECONDS + self.allowed_lateness_seconds
         return tuple(
             self._buckets[key].close()
             for key in sorted(self._buckets)
-            if key[1] + deadline_offset <= now.timestamp()
+            if key[1] + deadline_offset <= now_epoch
             and (permitted is None or key[0] in permitted)
         )
 
