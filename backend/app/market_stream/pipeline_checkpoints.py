@@ -9,7 +9,11 @@ from app.market_stream.models import ClosedCandle
 
 
 logger = logging.getLogger(__name__)
-LIVE_CHECKPOINT_WRITE_BATCH_SIZE = 100
+# Small enough that one chunk's full-history encode plus its Redis
+# round-trip fits inside the 1s write timeout on a throttled host.
+# Larger chunks encode thousands of candles, blow the deadline, fail
+# the whole remainder, and retry the same giant batch forever.
+LIVE_CHECKPOINT_WRITE_BATCH_SIZE = 10
 MIN_CHECKPOINT_WRITE_SECONDS = 0.001
 
 
