@@ -13,6 +13,7 @@ Two complementary persistence shapes share one encoding:
 """
 
 import asyncio
+import functools
 import json
 from collections.abc import Iterable, Mapping
 from decimal import Decimal
@@ -78,7 +79,13 @@ class CheckpointBatchError(RuntimeError):
         self.failed_count = failed_count
 
 
+@functools.lru_cache(maxsize=16384)
 def _encode_candle(candle: ClosedCandle) -> str:
+    """Deterministic candle encoding; cached (ClosedCandle is frozen).
+
+    Retry-heavy paths re-encode the same retained candles on every flush;
+    the cache makes repeats free. Pure function of the candle.
+    """
     interval = TIMEFRAME_MAP.get(candle.timeframe)
     if interval is None:
         raise ValueError("checkpoint timeframe is unsupported")
