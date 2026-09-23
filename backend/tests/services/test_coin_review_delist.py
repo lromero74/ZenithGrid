@@ -34,12 +34,14 @@ def test_delist_prompt_covers_compliance_migration_and_freshness():
 @pytest.mark.asyncio
 async def test_ai_pass_injects_current_date_into_prompt():
     """The prompt carries today's date so the model reasons about recency."""
-    from datetime import date
+    from app.utils.timeutil import utcnow
     call_func = AsyncMock(return_value=json.dumps({"OMNI": {"risk": "no", "reason": "fine"}}))
     with patch.object(svc, "_resolve_ai_call_func", AsyncMock(return_value=("claude", call_func))):
         await svc.ai_review_delist_candidates({"OMNI": ["low 24h volume"]})
     sent_prompt = call_func.await_args.args[0]
-    assert date.today().isoformat() in sent_prompt
+    # Production stamps UTC (utcnow); a local date.today() disagrees near the
+    # UTC-midnight boundary for timezones west of Greenwich.
+    assert utcnow().date().isoformat() in sent_prompt
 
 
 @pytest.mark.asyncio
