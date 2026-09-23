@@ -241,3 +241,14 @@ async def test_checkpoint_batch_failure_reports_only_current_and_unattempted_can
     assert error.value.failed_count == 1
     first_pipeline.execute.assert_awaited_once_with()
     second_pipeline.execute.assert_awaited_once_with()
+
+
+def test_encode_candle_reuses_cache_for_identical_candles():
+    from app.market_stream.checkpoint import _encode_candle
+
+    _encode_candle.cache_clear()
+    first = _encode_candle(_candle())
+    assert _encode_candle.cache_info().misses == 1
+    second = _encode_candle(_candle())
+    assert first == second
+    assert _encode_candle.cache_info().hits >= 1
