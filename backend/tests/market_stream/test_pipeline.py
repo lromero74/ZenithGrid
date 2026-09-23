@@ -497,8 +497,8 @@ async def test_large_checkpoint_flush_retries_only_failed_writer_chunk():
 
     failed = await pipeline._save_checkpoints(candles)
 
-    assert failed == candles[100:]
-    assert persisted == list(candles[:100])
+    assert failed == candles[10:]
+    assert persisted == list(candles[:10])
     assert checkpoints.save_checkpoints.await_count == 2
     assert all(0 < call.kwargs["timeout_seconds"] <= 1 for call in checkpoints.save_checkpoints.await_args_list)
 
@@ -519,7 +519,7 @@ async def test_large_checkpoint_flush_splits_production_sized_backlog_into_small
 
     assert failed == ()
     assert persisted == list(candles)
-    assert [len(call.args[0]) for call in checkpoints.save_checkpoints.await_args_list] == [100, 100, 63]
+    assert [len(call.args[0]) for call in checkpoints.save_checkpoints.await_args_list] == [10] * 26 + [3]
     assert all(0 < call.kwargs["timeout_seconds"] <= 1 for call in checkpoints.save_checkpoints.await_args_list)
 
 
