@@ -6655,6 +6655,9 @@ async def test_supervisor_replays_raw_trade_gap_before_processing_later_trade():
             break
         await asyncio.sleep(0.01)
 
+    # Replays now run as background tasks; drain before asserting outcomes.
+    await supervisor.drain_trade_replays()
+
     assert replay.replay_missing_exchange_trades.await_count == 2
     assert all(
         invocation.kwargs["observed_trade_id"] == 100 and invocation.kwargs["heartbeat_trade_id"] == 102
@@ -6745,7 +6748,50 @@ async def test_supervisor_does_not_start_a_second_replay_for_repeated_heartbeat_
     )
     release_replay.set()
     await recovery
+    await supervisor.drain_trade_replays()
 
+    replay.replay_missing_exchange_trades.assert_awaited_once()
+    assert supervisor._source_last_trade_ids[(0, 0)]["BTC-USD"] == 102
+
+
+@pytest.mark.asyncio
+async def test_gap_replay_does_not_block_the_receive_loop():
+    """A stalled REST replay must not stall websocket pongs.
+
+    Regression: recover_source_trade_gaps awaited the replay inline, so one
+    slow budget wait / page fetch held the receive loop past the 20s ping
+    timeout and every shard reconnected in a storm.
+    """
+    release_replay = asyncio.Event()
+
+    async def gated_replay(**_kwargs):
+        await release_replay.wait()
+        return ()
+
+    replay = MagicMock()
+    replay.replay_missing_exchange_trades = AsyncMock(side_effect=gated_replay)
+    pipeline = AsyncMock(configure_product_transports=MagicMock())
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True),
+        redis=AsyncMock(),
+        candle_pipeline=pipeline,
+        trade_replay=replay,
+    )
+    supervisor._source_last_trade_ids[(0, 0)]["BTC-USD"] = 100
+    supervisor._source_trade_gap_targets[(0, 0)]["BTC-USD"] = 102
+
+    # Must return promptly even though the replay itself is still blocked.
+    await asyncio.wait_for(supervisor.recover_source_trade_gaps(
+        source_key=(0, 0),
+        product_ids=("BTC-USD",),
+        received_at=datetime(2026, 8, 9, 14, 0, tzinfo=timezone.utc),
+        source_published_at=datetime(2026, 8, 9, 14, 0, tzinfo=timezone.utc),
+        subscribed_products=("BTC-USD",),
+    ), timeout=2)
+
+    # The replay still completes with identical outcomes once released.
+    release_replay.set()
+    await supervisor.drain_trade_replays()
     replay.replay_missing_exchange_trades.assert_awaited_once()
     assert supervisor._source_last_trade_ids[(0, 0)]["BTC-USD"] == 102
 
@@ -6773,6 +6819,7 @@ async def test_supervisor_does_not_retry_failed_raw_gap_replay_until_source_reco
 
     await supervisor.recover_source_trade_gaps(**recovery_args)
     await supervisor.recover_source_trade_gaps(**recovery_args)
+    await supervisor.drain_trade_replays()
 
     replay.replay_missing_exchange_trades.assert_awaited_once()
     pipeline.quarantine_products.assert_awaited_once()
