@@ -100,7 +100,7 @@ npm run dev
 View logs directly:
 ```bash
 ./bot.sh logs                               # Local service logs
-ssh fedora.local 'journalctl --user -u zenithgrid-local.service -f'  # Production manager logs
+ssh -i ~/.ssh/lightsail/zenithgrid-2026-09.pem ubuntu@98.82.198.202 'sudo journalctl -u zenithgrid-web.service -f'  # Production web logs (trader: -u zenithgrid-trader.service)
 ```
 
 ---
