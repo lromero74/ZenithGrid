@@ -89,7 +89,7 @@ The first and only DCA bot platform with built-in AI decision-making:
 - **Exchanges**: Coinbase Advanced Trade (HMAC/CDP), ByBit V5 (linear perps), MT5 Bridge, DEX (Ethereum/L2s)
 - **AI**: Multi-provider support (Claude, GPT, Gemini, Grok, Groq)
 - **Auth**: JWT + TOTP MFA + Email MFA + email verification + trusted devices
-- **Deployment**: Nginx + Cloudflare Tunnel + `zenithgrid-local.service` in Fedora's `zenith-box` Distrobox (current production: `fedora.local`)
+- **Deployment**: Nginx + Cloudflare + native systemd units on AWS Lightsail (current production: `zenithgrid`, us-east-1 — see [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md))
 
 ## 📋 Prerequisites
 
@@ -443,8 +443,8 @@ python3 update.py --yes
 
 ### Backend won't start
 ```bash
-# Check production logs on fedora.local
-ssh fedora.local 'journalctl --user -u zenithgrid-local.service -f'
+# Check production logs on Lightsail
+ssh -i ~/.ssh/lightsail/zenithgrid-2026-09.pem ubuntu@REDACTED-IP 'sudo journalctl -u zenithgrid-web.service -f'
 
 # Common issues:
 # - Missing API credentials (add to backend/.env)
