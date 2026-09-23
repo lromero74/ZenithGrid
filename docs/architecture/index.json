@@ -28,7 +28,7 @@
       "routing": "react-router-dom"
     },
     "deployment": {
-      "platform": "AWS Lightsail instance zenithgrid (us-east-1a, Ubuntu 24.04, medium_3_0, static IP 98.82.198.202). Moved back from fedora.local on 2026-09-23; fedora stack is a stopped/disabled warm spare.",
+      "platform": "AWS Lightsail instance zenithgrid-large (us-east-1a, Ubuntu 24.04, large_3_0: 2vCPU/8GB/160GB/$44mo, static IP 98.82.198.202). Moved back from fedora.local on 2026-09-23, upsized from medium_3_0 (burst exhaustion) same day; fedora stack is a stopped/disabled warm spare.",
       "process_manager": "native systemd system units zenithgrid-web.service + zenithgrid-trader.service",
       "services": [
         "zenithgrid-web.service (web; Uvicorn on 127.0.0.1:8100) + zenithgrid-trader.service (trader; Uvicorn on 127.0.0.1:8101)",
