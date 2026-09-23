@@ -1,7 +1,7 @@
 # ZenithGrid — Scalability & Microservices Roadmap
 
 **Written:** 2026-03-21
-**Context:** App is a layered monolith. Production runs on `fedora.local` in the dedicated `zenith-box` Distrobox, managed by `zenithgrid-local.service`, with local PostgreSQL 16 and Valkey. Good internal structure, tight coupling at the data layer.
+**Context:** App is a layered monolith. Production runs on the AWS Lightsail `zenithgrid` host (native systemd units, local PostgreSQL 16 and Redis). Good internal structure, tight coupling at the data layer.
 
 This document is divided into three phases:
 - **Phase 1 — Immediate wins** (low risk, high bang-for-buck, no architecture change)
@@ -208,7 +208,7 @@ when touching the relevant area; none warrant a release on their own.
 **Performance (non-blocking):**
 - [x] **Finish parent transaction split for limit/safety order monitors.** v3.13.19 closed the MultiBotMonitor scheduler's parent DB session before launching concurrent bot work. v3.13.20 moved `check_all_pending_limit_orders()` and `check_all_pending_safety_orders()` onto a scoped read-poll-write path: snapshot pending order/position IDs per account in a short read session, close it, poll exchange order status outside any DB transaction, then reopen a fresh short write session per fill/status update. Remaining nuance: rare bid-fallback cancel/replace still performs its exchange edit/cancel/create sequence from inside the per-order write helper; if `idle in transaction` persists specifically around aged limit-close repricing, split that sub-flow next with focused cancel+replace tests.
 - [ ] **Split remaining trader read sessions that still show as idle in transaction.** After v3.13.21 deploy, PostgreSQL was healthy overall (26/100 connections, no pool errors), but 30-second samples still showed 3-4 `idle in transaction` rows. The longest recurring query was `bot_rebalancer_groups`, with shorter `blacklisted_coins`, `positions`, and `trades` reads. Next no-infrastructure cleanup: apply the same scoped read/compute/write pattern to rebalancer-group/blacklist/position refresh paths, starting with focused tests around `bot_rebalancer_groups` so background reads do not sit in open transactions while trader work continues.
-- [ ] **Historical CPU-steal observation (retired Lightsail host).** On 2026-06-26 after the v3.13.12/v3.13.13 loading fixes, the previous production host showed high CPU steal (`st`) during noisy-host windows. This no longer describes the active Fedora deployment. Continue monitoring API latency, trader-loop lag, database pools, and host contention on `fedora.local`; reassess capacity from current Fedora measurements before choosing any infrastructure change.
+- [ ] **CPU-steal watch (Lightsail host).** On 2026-06-26 the then-production host showed high CPU steal (`st`) during noisy-host windows. Production is back on Lightsail as of 2026-09-23 — continue monitoring API latency, trader-loop lag, database pools, and host contention there; reassess capacity from current Lightsail measurements before choosing any infrastructure change.
 - [ ] Non-Coinbase portfolio paths hydrate all closed positions in Python — aggregate in SQL like the Coinbase path's `_query_closed_pnl`. *Deferred: non-Coinbase only; account is Coinbase.* `portfolio_service.py` (`get_generic_cex_portfolio`), `account_snapshot_service.py` (`get_daily_activity`)
 - [ ] `get_account_balances` does a 2nd full Coinbase breakdown for `untracked_usd` — fetch once. *Deferred: cache usually warm.* `portfolio_service.py`
 - [ ] Frontend: charts re-create the instance every poll tick (init once + `setData`); `batch_price` query re-keyed by a new array ref each render; broad react-query `['positions']` invalidations touch other accounts. *Deferred: micro-perf; regression risk > benefit.* `AccountValueChart.tsx`, `usePositionsData.ts`, `useBotMutations.ts`
@@ -527,7 +527,7 @@ Extract services **in this order** — easiest to hardest. Each one requires Pha
 ## Infrastructure Required Per Phase
 
 ### Phase 1 — No new infrastructure
-All changes are code-only. Already on the `fedora.local` host with PostgreSQL in `postgres-box`.
+All changes are code-only. Already on the Lightsail host with native PostgreSQL.
 
 ### Phase 2 — Add Redis
 Redis is the only new dependency for Phase 2. It enables:
@@ -535,7 +535,7 @@ Redis is the only new dependency for Phase 2. It enables:
 - Distributed rate limiting (2.6)
 - APScheduler job store (1.2) — optional, SQLAlchemy store also works
 
-A single Redis/Valkey instance on the same `fedora.local` host is sufficient at current scale.
+A single Redis instance on the same Lightsail host is sufficient at current scale.
 
 ### Phase 3 — Container orchestration + service mesh
 Each extracted service runs as its own process (Docker container). You'll need:
@@ -549,7 +549,7 @@ Each extracted service runs as its own process (Docker container). You'll need:
 At the point you're doing Phase 3, you're likely also moving off t2.micro. The natural upgrade path is:
 ```
 t2.micro (now)
-  → larger self-hosted Fedora box or VM (more RAM/CPU), handles ~1K users
+  → larger Lightsail bundle or VM (more RAM/CPU), handles ~1K users
   → managed PostgreSQL plus larger app host, handles ~5K users
   → ECS Fargate (per-service containers) — scales on demand
 ```

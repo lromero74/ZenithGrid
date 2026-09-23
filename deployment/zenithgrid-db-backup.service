@@ -1,0 +1,14 @@
+[Unit]
+Description=ZenithGrid production DB backup (nightly full to S3)
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=ubuntu
+Group=ubuntu
+Environment=S3_BUCKET=zenithgrid-db-backups
+Environment=S3_PREFIX=zenithgrid
+Environment=AWS_SHARED_CREDENTIALS_FILE=/home/ubuntu/.config/zenithgrid-backup/aws-creds
+Environment=BACKEND_ENV=/home/ubuntu/ZenithGrid/backend/.env
+ExecStart=/home/ubuntu/ZenithGrid/scripts/prod-db-backup.sh

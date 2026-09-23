@@ -28,17 +28,17 @@
       "routing": "react-router-dom"
     },
     "deployment": {
-      "platform": "fedora.local (Tailscale-backed Fedora host) using the zenith-box Distrobox container. AWS Lightsail was retired on 2026-07-29.",
-      "process_manager": "systemd user unit zenithgrid-local.service",
+      "platform": "AWS Lightsail instance zenithgrid (us-east-1a, Ubuntu 24.04, medium_3_0, static IP 98.82.198.202). Moved back from fedora.local on 2026-09-23; fedora stack is a stopped/disabled warm spare.",
+      "process_manager": "native systemd system units zenithgrid-web.service + zenithgrid-trader.service",
       "services": [
-        "zenithgrid-local.service (combined web and trader processes in zenith-box; Uvicorn on 127.0.0.1:8100 and :8101)",
-        "PostgreSQL 16 and Valkey in zenith-box",
-        "nginx on the Fedora host serves the frontend and proxies the web API"
+        "zenithgrid-web.service (web; Uvicorn on 127.0.0.1:8100) + zenithgrid-trader.service (trader; Uvicorn on 127.0.0.1:8101)",
+        "native PostgreSQL 16 (:5432) and redis-server (:6379)",
+        "nginx on the host serves the frontend and proxies the web API"
       ],
-      "reverse_proxy": "Cloudflare Tunnel -> Fedora nginx -> FastAPI web process on :8100",
-      "public_url": "https://tradebot.romerotechsolutions.com (+ bigtruckincrypto.com / bigtruckincryptobot.com, each +www)",
+      "reverse_proxy": "Cloudflare (proxied A records) -> host nginx :443 -> FastAPI web process on :8100",
+      "public_url": "https://bigtruckincrypto.com + https://bigtruckincryptobot.com (each +www)",
       "frontend_serving": "Production frontend releases are built into frontend/releases and atomically activated for nginx; development uses Vite with HMR.",
-      "warm_standby": "None. Production rollback uses the previous frontend release and git-tagged application releases."
+      "warm_standby": "fedora.local (retired): units disabled, zenith-box stopped, untouched .env + full dump. Failback runbook in docs/DEPLOYMENT.md. Production DB backups: nightly pg_dump + WAL to s3://zenithgrid-db-backups (docs/DB_BACKUPS.md)."
     }
   },
   "data_flow": {
