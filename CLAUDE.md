@@ -246,7 +246,7 @@ It does NOT sell holdings — liquidate first if you want the wallet flat. Alway
 
 | Item | Value |
 |------|-------|
-| **Prod host** | AWS Lightsail `zenithgrid`, us-east-1a, Ubuntu 24.04 (`medium_3_0`, static IP `98.82.198.202`), as of 2026-09-23. SSH: `ssh -i ~/.ssh/lightsail/zenithgrid-2026-09.pem ubuntu@98.82.198.202`. |
+| **Prod host** | AWS Lightsail `zenithgrid-large`, us-east-1a, Ubuntu 24.04 (`large_3_0`: 2 vCPU / 8 GB / 160 GB, $44/mo; static IP `98.82.198.202`), as of 2026-09-23. SSH: `ssh -i ~/.ssh/lightsail/zenithgrid-2026-09.pem ubuntu@98.82.198.202`. |
 | **Service** | Native system units `zenithgrid-web.service` (web `:8100`) + `zenithgrid-trader.service` (trader `:8101`); native PostgreSQL 16 (`:5432`) + redis-server (`:6379`). `sudo systemctl restart zenithgrid-web.service zenithgrid-trader.service` |
 | **URL** | https://bigtruckincrypto.com / https://bigtruckincryptobot.com (each +www; tradebot.romerotechsolutions.com unchanged) |
 | **Nginx** | `/etc/nginx/sites-available/zenithgrid` → :80 redirect + :443 origin cert → proxy :8100 / serve `/var/www/zenithgrid/current` |
