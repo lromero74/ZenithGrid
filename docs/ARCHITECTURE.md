@@ -13,12 +13,12 @@
 | Auth | JWT (python-jose) + bcrypt + TOTP MFA (pyotp) + Email MFA (AWS SES) |
 | Encryption | MultiFernet (AES-128-CBC + HMAC-SHA256) with key rotation |
 | Email | AWS SES (IAM role auth, us-east-1) |
-| Deployment | `fedora.local` Fedora host + `zenith-box` Distrobox + Nginx + systemd user service; Cloudflare Tunnel-proxied. |
+| Deployment | AWS Lightsail `zenithgrid` (Ubuntu 24.04) + Nginx + native systemd units; Cloudflare-proxied A records. |
 | Exchange | Coinbase (HMAC/CDP), ByBit V5, MT5 Bridge |
 | AI | Anthropic Claude, OpenAI GPT, Google Gemini |
 
-The backend runs in the `zenith-box` Distrobox container as the systemd user service `zenithgrid-local.service`, with web and trader processes serving FastAPI on `127.0.0.1:8100` and `127.0.0.1:8101`.
-Fedora nginx proxies public Cloudflare Tunnel traffic to the web process; frontend releases are built into `frontend/releases` and atomically activated for nginx.
+The backend runs natively on the Lightsail host as the systemd system units `zenithgrid-web.service` and `zenithgrid-trader.service`, with web and trader processes serving FastAPI on `127.0.0.1:8100` and `127.0.0.1:8101`.
+Host nginx proxies public Cloudflare traffic to the web process; frontend releases are built into `frontend/releases` and atomically activated for nginx.
 Public URL: `https://tradebot.romerotechsolutions.com`
 In **PROD mode**, nginx serves the atomically activated frontend release and proxies API traffic to the web process.
 In **DEV mode**, a separate Vite dev server provides HMR for frontend development.
@@ -34,10 +34,10 @@ graph TB
         FE[React Frontend<br/>production build]
     end
 
-    subgraph "fedora.local / zenith-box Distrobox"
-        CF[Cloudflare Tunnel edge]
+    subgraph "Lightsail zenithgrid (Ubuntu 24.04)"
+        CF[Cloudflare edge<br/>proxied A records]
         NGX[Nginx<br/>TLS :443 reverse proxy<br/>serves frontend release]
-        MGR[zenithgrid-local.service<br/>systemd user manager]
+        MGR[systemd system units<br/>zenithgrid-web + zenithgrid-trader]
         WEB[Web process<br/>FastAPI :8100]
         TRADER[Trader process<br/>FastAPI :8101]
         DB[(PostgreSQL 16<br/>local<br/>zenithgrid)]
