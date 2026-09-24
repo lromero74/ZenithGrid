@@ -43,6 +43,7 @@ def _mock_http_request(ip: str = "127.0.0.1"):
     req.headers = {"X-Forwarded-For": ip}
     req.client = MagicMock()
     req.client.host = ip
+    req.scope = {"headers": [(b"x-forwarded-for", ip.encode())], "client": (ip, 0)}
     return req
 
 

@@ -2705,6 +2705,10 @@
       "purpose": "Checks robots.txt compliance before scraping article content"
     },
     {
+      "file": "utils/client_ip.py",
+      "purpose": "Single authoritative client-IP resolver for every IP-keyed control (auth rate limits, public endpoint limiter, intrusion log/fail2ban): CF-Connecting-IP, else the rightmost (proxy-appended) X-Forwarded-For hop, else the socket peer. Never trusts the client-written leftmost X-Forwarded-For entry. Adapters: client_ip_from_scope (ASGI) and client_ip_from_request (Starlette)."
+    },
+    {
       "file": "utils/url_utils.py",
       "purpose": "URL normalization, feed deduplication, and SSRF protection (validates URLs do not target internal/private/loopback/link-local addresses or AWS metadata endpoint)"
     },
