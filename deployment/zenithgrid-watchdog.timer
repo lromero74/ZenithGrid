@@ -1,0 +1,8 @@
+[Unit]
+Description=ZenithGrid watchdog — real HTTP health probe (30s interval)
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=30s
+Unit=zenithgrid-watchdog.service
+[Install]
+WantedBy=timers.target

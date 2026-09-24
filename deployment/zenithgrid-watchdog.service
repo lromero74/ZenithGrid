@@ -1,0 +1,5 @@
+[Unit]
+Description=ZenithGrid watchdog service
+[Service]
+Type=oneshot
+ExecStart=/home/louis/ZenithGrid/deployment/zenithgrid-watchdog.sh
