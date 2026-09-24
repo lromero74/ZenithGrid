@@ -14,7 +14,6 @@ export function isDevLogEnabled(): boolean {
 
 export function devLog(...args: unknown[]): void {
   if (isDevLogEnabled()) {
-    // eslint-disable-next-line no-console
     console.debug(...args)
   }
 }
