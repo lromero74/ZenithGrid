@@ -1,5 +1,22 @@
 # Changelog
 
+## [v3.53.7] - 2026-09-24
+
+### Fixed
+
+- The public batch-price lookup no longer turns one request into hundreds of
+  exchange calls: repeated coins are looked up once, and at most 20 coins that
+  aren't in the bulk price list are fetched individually per request. This
+  protects the exchange rate limit the trading engine relies on.
+- The Lightsail ship script now refuses to run unless a target host is named
+  explicitly, instead of defaulting to a host that no longer exists.
+
+### Changed
+
+- Internal cleanup with no behavior change: the game-music generator's genre
+  presets and timbre tables now live in their own modules. Docs now name
+  fedora.local as production.
+
 ## [v3.53.6] - 2026-09-24
 
 ### Changed
