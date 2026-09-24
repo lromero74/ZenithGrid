@@ -165,8 +165,8 @@ python scripts/symbol_registry.py --verify         # exit non-zero if snapshot i
   on `:5432`. It has no GitHub credentials, so it uses the off-host artifact
   deploy. All of that stays documented in
   [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md). Move hosts only with the
-  `switch_bigtruckincrypto_to` skill. `deployment/ship-lightsail.sh` still
-  defaults to the dead `zenithgrid-ls` alias, so override `SSH_TARGET`.
+  `switch_bigtruckincrypto_to` skill. `deployment/ship-lightsail.sh` has no
+  default host: it refuses to run unless `SSH_TARGET` is set explicitly.
 - `PROCESS_ROLE` defaults to `combined`. A `web` process cannot start trading
   loops; a `trader`/`combined` process must own the Redis
   `zenith:trading-leader` lease. Never run a second trading role by bypassing
