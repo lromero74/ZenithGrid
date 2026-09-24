@@ -102,6 +102,45 @@ class TestGetPricesBatch:
         }
 
     @pytest.mark.asyncio
+    async def test_duplicate_products_fetched_once(self):
+        """Edge case: a product repeated in the list costs one lookup, not one per copy."""
+        from app.routers.market_data_router import get_prices_batch
+
+        mock_coinbase = MagicMock()
+        mock_coinbase.get_current_price = AsyncMock(return_value=1.0)
+
+        with patch(
+            "app.routers.market_data_router.bulk_prices_for_products",
+            new_callable=AsyncMock,
+            return_value={},
+        ) as bulk_prices:
+            result = await get_prices_batch(products="X-USD,X-USD,X-USD", coinbase=mock_coinbase)
+
+        bulk_prices.assert_awaited_once_with(["X-USD"])
+        mock_coinbase.get_current_price.assert_awaited_once_with("X-USD")
+        assert result["prices"] == {"X-USD": 1.0}
+
+    @pytest.mark.asyncio
+    async def test_unauthenticated_fanout_is_capped(self):
+        """Failure case: a public request naming hundreds of unknown products must not
+        fan out one exchange ticker call per product (shared rate budget with the trader)."""
+        from app.routers.market_data_router import MAX_BATCH_TICKER_FALLBACK, get_prices_batch
+
+        mock_coinbase = MagicMock()
+        mock_coinbase.get_current_price = AsyncMock(return_value=1.0)
+        products = ",".join(f"FAKE{i}-USD" for i in range(500))
+
+        with patch(
+            "app.routers.market_data_router.bulk_prices_for_products",
+            new_callable=AsyncMock,
+            return_value={},
+        ):
+            result = await get_prices_batch(products=products, coinbase=mock_coinbase)
+
+        assert mock_coinbase.get_current_price.await_count == MAX_BATCH_TICKER_FALLBACK
+        assert len(result["prices"]) == MAX_BATCH_TICKER_FALLBACK
+
+    @pytest.mark.asyncio
     async def test_empty_products_returns_400(self):
         """Failure: empty products string returns 400."""
         from fastapi import HTTPException
