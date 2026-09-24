@@ -9,6 +9,8 @@ import { Play, Pause, SkipBack, SkipForward, X, Maximize2, Minimize2, ListVideo,
 import { useVideoPlayer } from '../../contexts/VideoPlayerContext'
 import { isEditableHotkeyTarget, isMediaSpaceKey } from '../../utils/mediaHotkeys'
 import { CATEGORY_COLORS } from '../../types/newsTypes'
+import { useCookieConsent } from '../privacy/CookieConsentContext'
+import { YouTubeConsentBar } from './YouTubeConsentBar'
 
 // Format seconds to MM:SS or HH:MM:SS
 function formatTime(seconds: number): string {
@@ -36,6 +38,7 @@ export function MiniPlayer() {
     closeMiniPlayer,
     playVideo,
   } = useVideoPlayer()
+  const { canUseFunctional } = useCookieConsent()
   const [showPlaylistDropdown, setShowPlaylistDropdown] = useState(false)
   const [isPaused, setIsPaused] = useState(false)
   const [currentTime, setCurrentTime] = useState(0)
@@ -268,6 +271,11 @@ export function MiniPlayer() {
   // Don't render if not playing or mini-player is hidden
   if (!isPlaying || !showMiniPlayer || !currentVideo) {
     return null
+  }
+
+  // The YouTube embed sets third-party cookies — never load it without consent.
+  if (!canUseFunctional) {
+    return <YouTubeConsentBar title={currentVideo.title} onClose={closeMiniPlayer} />
   }
 
   return (

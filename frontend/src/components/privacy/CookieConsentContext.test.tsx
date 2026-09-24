@@ -47,6 +47,14 @@ describe('loadConsent', () => {
     expect(loadConsent()).toBeNull()
   })
 
+  test('re-prompts visitors whose grant predates the YouTube disclosure (policy v1)', () => {
+    localStorage.setItem(
+      CONSENT_STORAGE_KEY,
+      JSON.stringify({ version: 1, decidedAt: new Date().toISOString(), choices: { functional: true } })
+    )
+    expect(loadConsent()).toBeNull()
+  })
+
   test('returns the record when version matches', () => {
     const saved = saveConsent({ functional: false })
     expect(loadConsent()).toEqual(saved)
