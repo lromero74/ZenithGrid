@@ -11,6 +11,7 @@ Handles system-level endpoints:
 - Market data history
 """
 
+import asyncio
 import logging
 from app.utils.timeutil import utcnow
 import subprocess
@@ -389,7 +390,8 @@ async def get_changelog(
             needs_rebuild = True
 
     if needs_rebuild:
-        build_changelog_cache()
+        # Blocking git fetch/log (up to ~10s) — keep it off the event loop.
+        await asyncio.to_thread(build_changelog_cache)
 
     current_version = get_git_version()
     latest_tag = _changelog_cache["latest_tag"]
