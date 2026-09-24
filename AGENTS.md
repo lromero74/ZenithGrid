@@ -139,19 +139,19 @@ python scripts/symbol_registry.py --verify         # exit non-zero if snapshot i
   PostgreSQL 16 (`127.0.0.1:5433`), valkey (`:6379`), a web Uvicorn
   (`PROCESS_ROLE=web`, `127.0.0.1:8100`), and a trader Uvicorn
   (`PROCESS_ROLE=trader`, `127.0.0.1:8101`). Ingress is the Cloudflare Tunnel
-  (`cloudflared` user unit → `localhost:8100`). There is no nginx: the backend
-  serves `frontend/dist`, a symlink into `frontend/releases/vX.Y.Z`. SSH with
+  (`cloudflared` user unit) → nginx `:80` (`/etc/nginx/conf.d/zenithgrid.conf`),
+  which serves `/var/www/zenithgrid/current` and proxies `/api/`, `/ws`,
+  `/static/` to `:8100`. SSH with
   `ssh fedora.local`. (History: Lightsail 2026-06-13 → fedora.local
   2026-07-29 → Lightsail 2026-09-23 after a fedora outage → fedora.local
   2026-09-24.)
 - **Canonical deploy (fedora):** on the host, `cd ~/ZenithGrid && git fetch
   --tags origin && git checkout main && git pull --ff-only` (the host has
   GitHub credentials), then verify `git describe --tags --exact-match`. Build
-  the frontend inside `zenith-box` into `frontend/releases/vX.Y.Z/` and
-  atomically repoint `frontend/dist`, recording the old target in
-  `frontend/.previous-frontend-release`. `activate-frontend-release.sh` also
-  publishes to an nginx root with `sudo`, which fedora lacks, so there do
-  only the symlink swap. Then `systemctl --user restart zenithgrid-local`,
+  the frontend off-host into `frontend/releases/vX.Y.Z/`, rsync it to the
+  host, and activate with `bash deployment/activate-frontend-release.sh
+  vX.Y.Z` (symlink swap + nginx root publish; rollback with `--rollback`).
+  Then `systemctl --user restart zenithgrid-local`,
   which also restarts Postgres/valkey (batch releases). **After every restart,
   check for distrobox orphans**
   (`distrobox enter zenith-box -- ps aux | grep uvicorn`) and kill any
