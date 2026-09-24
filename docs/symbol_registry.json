@@ -249,8 +249,7 @@
       "create_device_trust_token",
       "create_mfa_token",
       "create_refresh_token",
-      "decode_device_trust_token",
-      "get_client_ip"
+      "decode_device_trust_token"
     ]
   },
   "backend/app/auth_routers/mfa_email_router.py": {
@@ -2683,7 +2682,6 @@
     },
     "functions": [
       "_check_body",
-      "_get_client_ip",
       "_write_log"
     ]
   },
@@ -5803,6 +5801,14 @@
       "next_check_time_aligned",
       "prepare_market_context",
       "timeframe_to_seconds"
+    ]
+  },
+  "backend/app/utils/client_ip.py": {
+    "classes": {},
+    "functions": [
+      "client_ip_from_request",
+      "client_ip_from_scope",
+      "resolve_client_ip"
     ]
   },
   "backend/app/utils/db_corruption.py": {
