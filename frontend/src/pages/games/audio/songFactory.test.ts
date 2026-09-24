@@ -1,5 +1,7 @@
 import { describe, it, expect } from 'vitest'
-import { mulberry32, generateSong, GENRE_PRESETS } from './songFactory'
+import { mulberry32, generateSong } from './songFactory'
+import { GENRE_PRESETS } from './songPresets'
+import { getSectionCharacter, getRestProbability } from './genreTimbres'
 import { nearestChordTone, getChord } from './musicTheory'
 
 // ---------------------------------------------------------------------------
@@ -441,5 +443,27 @@ describe('nearestChordTone', () => {
     // But 415 Hz should be closer to 440 Hz than to 220 Hz
     const result = nearestChordTone(415, [220, 440])
     expect(result).toBe(440) // 415 is much closer to 440 in log space
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Genre timbres / section character (genreTimbres.ts)
+// ---------------------------------------------------------------------------
+
+describe('genreTimbres', () => {
+  it('gives intros a sparse bass+drums texture', () => {
+    expect(getSectionCharacter('intro')).toEqual({
+      activeChannels: ['bass', 'drums'], velocityMul: 0.6, density: 'sparse', drumFill: false,
+    })
+  })
+
+  it('falls back to a verse-like character for unknown sections', () => {
+    expect(getSectionCharacter('mystery').density).toBe('medium')
+  })
+
+  it('raises rests in intros, floors them in choruses, defaults unknown genres', () => {
+    expect(getRestProbability('ambient', 'intro')).toBeCloseTo(0.55)
+    expect(getRestProbability('metal', 'chorus')).toBeCloseTo(0.05)
+    expect(getRestProbability('nonexistent', 'verse')).toBeCloseTo(0.15)
   })
 })
