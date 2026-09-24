@@ -1,5 +1,14 @@
 # Changelog
 
+## [v3.53.12] - 2026-09-24
+
+### Fixed
+
+- Generating a PDF report while AI insights are unavailable no longer
+  crashes. The "temporarily unavailable" note is now sanitized for the
+  PDF font, so the report-history Download option works again in that
+  case.
+
 ## [v3.53.11] - 2026-09-24
 
 ### Fixed
