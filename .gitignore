@@ -135,6 +135,7 @@ VERSION
 backend/trading.db.local.backup*
 backend/trading.db.prod
 backend/backups/
+/backups/
 CLAUDE.md
 .claude-musings.md
 backend/db_backups/
