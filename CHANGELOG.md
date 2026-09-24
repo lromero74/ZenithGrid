@@ -1,5 +1,28 @@
 # Changelog
 
+## [v3.53.4] - 2026-09-23
+
+### Security
+
+- Rate limits on login, signup, password reset, and the public market-data
+  endpoints can no longer be bypassed by sending a fake `X-Forwarded-For`
+  header. Intrusion logging also records the real visitor address, so a
+  forged header can no longer point a ban at someone else's IP.
+
+### Fixed
+
+- The file-size check in the backend test suite passes again (the stream
+  supervisor is split into a smaller trade-gap module; no behavior change).
+- The frontend lint check passes again (no behavior change).
+
+### Changed
+
+- Game rules pop-ups now share one set of section, bullet, and bold text
+  styles instead of 23 separate copies. They look the same as before.
+- Frontend files now have the same size limit the backend already had.
+  The four files still over the limit are capped at their current size,
+  and plans to split them are in `docs/TECH_DEBT.md`.
+
 ## [v3.53.3] - 2026-09-21
 
 ### Added
