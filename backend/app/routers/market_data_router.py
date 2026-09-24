@@ -35,6 +35,10 @@ logger = logging.getLogger(__name__)
 # Tradeable quote currencies for product filtering (frozenset for O(1) lookup)
 _TRADEABLE_QUOTES = frozenset({"USD", "USDC", "BTC", "USDT", "ETH"})
 
+# /prices/batch is public: cap the per-product ticker fallback so one request can't
+# fan out hundreds of exchange calls against the rate budget the trader shares.
+MAX_BATCH_TICKER_FALLBACK = 20
+
 # Cache for expensive market data (product listings don't change often)
 _market_data_cache = SimpleCache()
 
@@ -93,13 +97,13 @@ async def get_prices_batch(products: str, coinbase: CoinbaseClient = Depends(get
         Dict mapping product_id to price
     """
     try:
-        product_list = [p.strip() for p in products.split(",") if p.strip()]
+        product_list = list(dict.fromkeys(p.strip() for p in products.split(",") if p.strip()))
 
         if not product_list:
             raise HTTPException(status_code=400, detail="No products specified")
 
         prices = await bulk_prices_for_products(product_list)
-        missing_products = [p for p in product_list if p not in prices]
+        missing_products = [p for p in product_list if p not in prices][:MAX_BATCH_TICKER_FALLBACK]
 
         # Fall back to per-product ticker calls only for products missing from
         # the bulk public list, keeping the common path to one cached API fetch.
