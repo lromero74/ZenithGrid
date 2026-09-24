@@ -20,6 +20,24 @@ from app.models import MarketData, User
 # =============================================================================
 
 
+def _record_git_fetches(monkeypatch):
+    """Stub `git fetch` (GitHub, rewrites the checkout's tags) and record attempts;
+    every other git command still runs for real against the local repo."""
+    import subprocess
+    from app.routers import system_router
+    real_run = subprocess.run
+    fetches = []
+
+    def run(args, *a, **k):
+        if list(args[:2]) == ["git", "fetch"]:
+            fetches.append(list(args))
+            return subprocess.CompletedProcess(args, 0, "", "")
+        return real_run(args, *a, **k)
+
+    monkeypatch.setattr(system_router.subprocess, "run", run)
+    return fetches
+
+
 class TestGetRepoRoot:
     """Tests for get_repo_root()"""
 
@@ -114,18 +132,18 @@ class TestRootEndpoint:
         assert "update_available" in result
 
     @pytest.mark.asyncio
-    async def test_root_never_fetches_git_tags_on_the_request_path(self):
+    async def test_root_never_fetches_git_tags_on_the_request_path(self, monkeypatch):
         """Hard refresh metadata must not wait on a remote git network call."""
         from app.routers.system_router import root
 
+        git_fetches = _record_git_fetches(monkeypatch)
         with (
             patch("app.routers.system_router.get_git_version_cached", return_value="v3.4.4"),
             patch("app.routers.system_router.get_latest_git_tag_cached", return_value="v3.4.4"),
-            patch("app.routers.system_router.get_latest_git_tag") as remote_fetch,
         ):
             result = await root()
 
-        remote_fetch.assert_not_called()
+        assert git_fetches == []
         assert result["version"] == "v3.4.4"
         assert result["latest_version"] == "v3.4.4"
 
@@ -288,6 +306,44 @@ class TestAiProviderInfo:
 
 class TestChangelogEndpoint:
     """Tests for GET /api/changelog"""
+
+    @pytest.fixture(autouse=True)
+    def git_fetches(self, monkeypatch):
+        return _record_git_fetches(monkeypatch)
+
+    @pytest.fixture
+    def warm_cache(self, monkeypatch):
+        from app.routers import system_router
+        monkeypatch.setattr(system_router, "_changelog_cache", {
+            "latest_tag": "v1.1.0",
+            "versions": [{"version": "v1.1.0", "commits": []}, {"version": "v1.0.0", "commits": []}],
+            "current_version": "v1.1.0",
+        })
+
+    @pytest.mark.asyncio
+    async def test_warm_cache_page_never_fetches_remote(self, warm_cache, git_fetches):
+        """Pagination on a warm cache must not run `git fetch` (blocking, network) per request."""
+        from app.routers.system_router import get_changelog
+
+        with patch("app.routers.system_router.get_latest_git_tag_cached", return_value="v1.1.0"), \
+             patch("app.routers.system_router.build_changelog_cache") as rebuild:
+            result = await get_changelog(limit=1, offset=1, refresh=False, current_user=MagicMock(spec=User))
+
+        rebuild.assert_not_called()
+        assert git_fetches == []
+        assert [v["version"] for v in result["versions"]] == ["v1.0.0"]
+
+    @pytest.mark.asyncio
+    async def test_new_local_tag_still_invalidates_cache(self, warm_cache, git_fetches):
+        """Edge case: a tag newer than the cached one (deploys fetch tags) triggers a rebuild."""
+        from app.routers.system_router import get_changelog
+
+        with patch("app.routers.system_router.get_latest_git_tag_cached", return_value="v1.2.0"), \
+             patch("app.routers.system_router.build_changelog_cache") as rebuild:
+            await get_changelog(limit=5, offset=0, refresh=False, current_user=MagicMock(spec=User))
+
+        rebuild.assert_called_once()
+        assert git_fetches == []
 
     @pytest.mark.asyncio
     async def test_changelog_returns_structure(self):
