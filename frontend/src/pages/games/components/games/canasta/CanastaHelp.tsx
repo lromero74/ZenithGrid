@@ -3,8 +3,7 @@
  * Extracted verbatim from Canasta.tsx (only CanastaHelp is exported).
  */
 
-import type { ReactNode } from 'react'
-import { HelpModal } from '../../HelpModal'
+import { HelpModal, B, Li, Sec } from '../../HelpModal'
 
 // ── Help modal ──────────────────────────────────────────────────────
 
@@ -186,19 +185,3 @@ export function CanastaHelp({ onClose }: { onClose: () => void }) {
   )
 }
 
-function Sec({ title, children }: { title: string; children: ReactNode }) {
-  return (
-    <div className="mb-4">
-      <h3 className="text-sm font-semibold text-slate-200 mb-1">{title}</h3>
-      <div className="text-xs leading-relaxed text-slate-400">{children}</div>
-    </div>
-  )
-}
-
-function Li({ children }: { children: ReactNode }) {
-  return <li className="flex gap-1.5 text-xs"><span className="text-slate-600 mt-0.5">&bull;</span><span>{children}</span></li>
-}
-
-function B({ children }: { children: ReactNode }) {
-  return <span className="text-white font-medium">{children}</span>
-}
