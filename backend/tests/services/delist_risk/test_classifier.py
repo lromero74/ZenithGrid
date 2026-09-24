@@ -157,8 +157,8 @@ async def test_completed_run_durably_suppresses_restart_rerun_within_daily_windo
         select(Settings).where(Settings.key == cl.DELIST_RISK_LAST_COMPLETED_KEY)
     )).scalars().one()
     assert setting.value == completed_at.isoformat()
-    assert first == {"flagged": 0, "restored": 0, "candidates": 0}
-    assert second == {"flagged": 0, "restored": 0, "candidates": 0}
+    assert first == {"flagged": 0, "restored": 0, "candidates": 0, "delisted": 0}
+    assert second == {"flagged": 0, "restored": 0, "candidates": 0, "delisted": 0}
     metrics.assert_awaited_once()
     ai.assert_not_awaited()
 
@@ -182,7 +182,7 @@ async def test_scheduled_run_bootstraps_missing_marker_without_reclassifying(db_
         select(Settings).where(Settings.key == cl.DELIST_RISK_LAST_COMPLETED_KEY)
     )).scalars().one()
     assert setting.value == started_at.isoformat()
-    assert stats == {"flagged": 0, "restored": 0, "candidates": 0}
+    assert stats == {"flagged": 0, "restored": 0, "candidates": 0, "delisted": 0}
     tracked.assert_not_awaited()
     metrics.assert_not_awaited()
     ai.assert_not_awaited()
@@ -246,8 +246,8 @@ async def test_hourly_due_check_runs_promptly_after_pre_threshold_skip(db_sessio
         select(Settings).where(Settings.key == cl.DELIST_RISK_LAST_COMPLETED_KEY)
     )).scalars().one()
     assert setting.value == (completed_at + timedelta(hours=23, minutes=30)).isoformat()
-    assert skipped == {"flagged": 0, "restored": 0, "candidates": 0}
-    assert completed == {"flagged": 0, "restored": 0, "candidates": 0}
+    assert skipped == {"flagged": 0, "restored": 0, "candidates": 0, "delisted": 0}
+    assert completed == {"flagged": 0, "restored": 0, "candidates": 0, "delisted": 0}
     metrics.assert_awaited_once()
 
 
@@ -324,3 +324,87 @@ async def test_absent_from_catalog_coin_gets_flagged(db_session):
                       AsyncMock(return_value={"GONE": {"risk": True, "reason": "gone"}})):
         stats = await cl.run_delist_risk_classifier_once(session_maker=_sm(db_session))
     assert stats["flagged"] == 1
+
+
+# ---- exchange scope + AI-confirmed delisting ----------------------------------
+
+@pytest.mark.asyncio
+async def test_flagged_row_is_stamped_with_exchange_scope(db_session):
+    """Rows the classifier flags carry exchange='coinbase'."""
+    db_session.add(BlacklistedCoin(symbol="OMNI", user_id=None, reason="[APPROVED] L2"))
+    await db_session.flush()
+    with patch.object(cl, "get_tracked_coins", AsyncMock(return_value=["OMNI"])), \
+         patch.object(cl, "compute_coin_metrics", AsyncMock(return_value=_low())), \
+         patch.object(cl, "ai_review_delist_candidates",
+                      AsyncMock(return_value={"OMNI": {"risk": True, "reason": "x"}})):
+        await cl.run_delist_risk_classifier_once(session_maker=_sm(db_session))
+    row = (await db_session.execute(select(BlacklistedCoin).where(BlacklistedCoin.symbol == "OMNI"))).scalars().first()
+    assert row.reason.startswith("[DELIST_RISK]")
+    assert row.exchange == "coinbase"
+
+
+@pytest.mark.asyncio
+async def test_binance_run_is_noop_until_wired(db_session):
+    """A non-coinbase run must not read, write, or bill AI (metrics are Coinbase-wired)."""
+    db_session.add(BlacklistedCoin(symbol="OMNI", user_id=None, reason="[APPROVED] L2"))
+    await db_session.flush()
+    with patch.object(cl, "get_tracked_coins", AsyncMock()) as tracked, \
+         patch.object(cl, "compute_coin_metrics", AsyncMock()) as metrics, \
+         patch.object(cl, "ai_review_delist_candidates", AsyncMock()) as ai:
+        stats = await cl.run_delist_risk_classifier_once(session_maker=_sm(db_session), exchange="binance")
+    assert stats == {"flagged": 0, "restored": 0, "candidates": 0, "delisted": 0}
+    tracked.assert_not_awaited()
+    metrics.assert_not_awaited()
+    ai.assert_not_awaited()
+    row = (await db_session.execute(select(BlacklistedCoin).where(BlacklistedCoin.symbol == "OMNI"))).scalars().first()
+    assert row.reason == "[APPROVED] L2"
+    assert row.exchange is None
+
+
+@pytest.mark.asyncio
+async def test_ai_confirmed_delisted_becomes_scoped_blacklist(db_session):
+    """AI-confirmed actually-delisted coins are blacklisted (exchange-scoped)."""
+    db_session.add(BlacklistedCoin(symbol="GONE", user_id=None, reason="[APPROVED] once fine"))
+    await db_session.flush()
+    with patch.object(cl, "get_tracked_coins", AsyncMock(return_value=["GONE"])), \
+         patch.object(cl, "compute_coin_metrics", AsyncMock(return_value=_low())), \
+         patch.object(cl, "ai_review_delist_candidates", AsyncMock(return_value={
+             "GONE": {"risk": True, "delisted": True, "reason": "delisting completed Jan 5"}})):
+        stats = await cl.run_delist_risk_classifier_once(session_maker=_sm(db_session))
+    assert stats["delisted"] == 1
+    row = (await db_session.execute(select(BlacklistedCoin).where(BlacklistedCoin.symbol == "GONE"))).scalars().first()
+    assert row.exchange == "coinbase"
+    assert "Coinbase" in row.reason
+    assert "(was APPROVED)" in row.reason
+    assert not row.reason.startswith("[")
+
+
+@pytest.mark.asyncio
+async def test_ai_delisted_never_touches_human_blacklist(db_session):
+    """A human NULL-reason ban stays final even when AI says delisted."""
+    db_session.add(BlacklistedCoin(symbol="SCAM", user_id=None, reason=None))
+    await db_session.flush()
+    with patch.object(cl, "get_tracked_coins", AsyncMock(return_value=["SCAM"])), \
+         patch.object(cl, "compute_coin_metrics", AsyncMock(return_value=_low())), \
+         patch.object(cl, "ai_review_delist_candidates", AsyncMock(return_value={
+             "SCAM": {"risk": True, "delisted": True, "reason": "x"}})) as ai:
+        await cl.run_delist_risk_classifier_once(session_maker=_sm(db_session))
+    row = (await db_session.execute(select(BlacklistedCoin).where(BlacklistedCoin.symbol == "SCAM"))).scalars().first()
+    assert row.reason is None
+    ai.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_delisted_blacklist_row_is_never_auto_restored(db_session):
+    """AI-blacklisted rows are final: healthy metrics must not restore or re-flag them."""
+    db_session.add(BlacklistedCoin(symbol="GONE", user_id=None, exchange="coinbase",
+                                   reason="Delisted from Coinbase per AI review: gone (was APPROVED)"))
+    await db_session.flush()
+    with patch.object(cl, "get_tracked_coins", AsyncMock(return_value=["GONE"])), \
+         patch.object(cl, "compute_coin_metrics", AsyncMock(return_value=_high())), \
+         patch.object(cl, "ai_review_delist_candidates", AsyncMock(return_value={})):
+        stats = await cl.run_delist_risk_classifier_once(session_maker=_sm(db_session))
+    assert stats["restored"] == 0
+    assert stats["flagged"] == 0
+    row = (await db_session.execute(select(BlacklistedCoin).where(BlacklistedCoin.symbol == "GONE"))).scalars().first()
+    assert row.reason.startswith("Delisted from Coinbase")

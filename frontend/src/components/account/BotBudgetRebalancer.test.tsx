@@ -31,6 +31,7 @@ function group(baseCurrency: string, botId?: number, botName?: string) {
     max_total_pct: 100,
     overweight_tolerance_pct: 5,
     enabled: true,
+    adaptive_enabled: false,
     bots: botId === undefined ? [] : [{
       id: botId,
       name: botName ?? `Bot ${botId}`,
@@ -398,5 +399,99 @@ describe('proportionalFill', () => {
     const { proportionalFill } = await import('./rebalancerMath')
     const slots = [slot(1, 40, { locked: true }), slot(2, 40, { enabled: false })]
     expect(proportionalFill(slots, 180)).toBe(slots)
+  })
+})
+
+describe('BotBudgetRebalancer adaptive display', () => {
+  beforeEach(() => {
+    vi.resetAllMocks()
+  })
+
+  function adaptiveGroup(adaptive: boolean, busyLive: number, idleLive: number) {
+    return [{
+      base_currency: 'USDC',
+      max_total_pct: 200,
+      overweight_tolerance_pct: 5,
+      enabled: true,
+      adaptive_enabled: adaptive,
+      bots: [
+        {
+          id: 1,
+          name: 'Busy Bot',
+          is_active: true,
+          budget_percentage: busyLive,
+          bot_rebalancer_enabled: true,
+          bot_rebalancer_target_pct: 50,
+          rebalancer_bot_overweight: false,
+          quote_currency: 'USDC',
+          open_positions_count: 9,
+        },
+        {
+          id: 2,
+          name: 'Idle Bot',
+          is_active: true,
+          budget_percentage: idleLive,
+          bot_rebalancer_enabled: true,
+          bot_rebalancer_target_pct: 50,
+          rebalancer_bot_overweight: false,
+          quote_currency: 'USDC',
+          open_positions_count: 0,
+        },
+      ],
+    }]
+  }
+
+  async function expandUsdc() {
+    fireEvent.click(await screen.findByText('USDC Bots'))
+    expect(await screen.findByText('Busy Bot')).toBeInTheDocument()
+  }
+
+  test('shows boost and lent pills with live-vs-target when adaptive is live', async () => {
+    mockGetRebalancerState.mockResolvedValue(adaptiveGroup(true, 55, 45))
+    render(<BotBudgetRebalancer accountId={1} />)
+    await expandUsdc()
+
+    expect(screen.getByText('+5.0')).toBeInTheDocument()
+    expect(screen.getByText('−5.0')).toBeInTheDocument()
+    expect(screen.getByText('55.0%')).toBeInTheDocument()
+    expect(screen.getAllByText('tgt 50.0').length).toBe(2)
+    expect(screen.getByText('Adaptive • live')).toBeInTheDocument()
+  })
+
+  test('hides live display when adaptive is off even with drift', async () => {
+    mockGetRebalancerState.mockResolvedValue(adaptiveGroup(false, 55, 45))
+    render(<BotBudgetRebalancer accountId={1} />)
+    await expandUsdc()
+
+    expect(screen.queryByText('+5.0')).not.toBeInTheDocument()
+    expect(screen.queryByText('−5.0')).not.toBeInTheDocument()
+    expect(screen.queryByText('Adaptive • live')).not.toBeInTheDocument()
+    // Targets still shown.
+    expect(screen.getAllByText('50.0%').length).toBeGreaterThan(0)
+  })
+
+  test('shows no pills when live equals target', async () => {
+    mockGetRebalancerState.mockResolvedValue(adaptiveGroup(true, 50, 50))
+    render(<BotBudgetRebalancer accountId={1} />)
+    await expandUsdc()
+
+    expect(screen.queryByText('+5.0')).not.toBeInTheDocument()
+    expect(screen.getByText('Adaptive')).toBeInTheDocument()
+    expect(screen.queryByText('Adaptive • live')).not.toBeInTheDocument()
+  })
+
+  test('toggling adaptive persists through save', async () => {
+    mockGetRebalancerState.mockResolvedValue(adaptiveGroup(false, 50, 50))
+    mockSaveRebalancerGroup.mockResolvedValue([])
+    render(<BotBudgetRebalancer accountId={1} />)
+    await expandUsdc()
+
+    fireEvent.click(screen.getByRole('switch', { name: 'Adaptive allocation for USDC group' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Save USDC Group' }))
+
+    await waitFor(() => expect(mockSaveRebalancerGroup).toHaveBeenCalledTimes(1))
+    expect(mockSaveRebalancerGroup).toHaveBeenCalledWith(
+      expect.objectContaining({ adaptive_enabled: true })
+    )
   })
 })

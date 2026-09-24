@@ -85,6 +85,7 @@ async def get_rebalancer_state(
             "max_total_pct": group.max_total_pct if group else 100.0,
             "overweight_tolerance_pct": group.overweight_tolerance_pct if group else 5.0,
             "enabled": group.enabled if group else True,
+            "adaptive_enabled": bool(getattr(group, "adaptive_enabled", False)) if group else False,
             "bots": bot_list,
         })
     return result
@@ -148,6 +149,8 @@ async def save_rebalancer(
     group.max_total_pct = payload.max_total_pct
     group.overweight_tolerance_pct = payload.overweight_tolerance_pct
     group.enabled = True
+    if payload.adaptive_enabled is not None:
+        group.adaptive_enabled = payload.adaptive_enabled
 
     # Verify all bot IDs belong to this account and current user
     bot_ids = [s.bot_id for s in payload.bots]

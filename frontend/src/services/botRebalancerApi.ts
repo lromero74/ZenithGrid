@@ -17,6 +17,7 @@ export interface RebalancerCurrencyGroup {
   max_total_pct: number
   overweight_tolerance_pct: number
   enabled: boolean
+  adaptive_enabled: boolean
   bots: RebalancerBot[]
 }
 
@@ -25,6 +26,7 @@ export interface RebalancerSavePayload {
   base_currency: string
   max_total_pct: number
   overweight_tolerance_pct: number
+  adaptive_enabled: boolean
   bots: Array<{ bot_id: number; enabled: boolean; target_pct: number }>
 }
 

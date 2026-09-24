@@ -1,5 +1,30 @@
 # Changelog
 
+## [v3.53.11] - 2026-09-24
+
+### Fixed
+
+- Report AI-insights failures no longer render as an empty insights section.
+  When every AI provider fails, the HTML and PDF reports now say insights
+  are temporarily unavailable instead of showing nothing.
+
+### Added
+
+- Delist-risk and delisted blacklists are now exchange-scoped. Category rows
+  carry an exchange (`NULL` = every exchange); the Coinbase view ignores
+  Binance rows and vice versa, and the delist classifier stamps the rows it
+  manages with its exchange. AI review additionally answers whether a coin
+  is already delisted — confirmed delistings are blacklisted per exchange
+  (final, never auto-restored) while human bans stay untouched.
+- The Bot Budget Rebalancer has an opt-in Adaptive allocation mode per
+  currency group. When a bot is full (at max deals or its soft ceiling)
+  while a sibling bot sits idle, the monitor temporarily lends the idle
+  bot's unused share to the full bot as a soft-ceiling bump — always
+  leaving the lender enough for one fresh trade, never exceeding Max Total
+  Allocation, and reversing automatically when contention clears. Sliders
+  keep showing your target and gain a live-allocation tick, live/target
+  readout, and boost/lent pills. Details in docs/ADAPTIVE_REBALANCER.md.
+
 ## [v3.53.10] - 2026-09-24
 
 ### Added

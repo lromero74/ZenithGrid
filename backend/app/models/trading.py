@@ -388,6 +388,9 @@ class BotRebalancerGroup(Base):
     max_total_pct = Column(Float, default=100.0)
     overweight_tolerance_pct = Column(Float, default=5.0)
     enabled = Column(Boolean, default=True)
+    # Adaptive mode: lend idle bots' unused share to full bots as a temporary
+    # soft-ceiling bump (reversible; totals still capped at max_total_pct).
+    adaptive_enabled = Column(Boolean, default=False)
     created_at = Column(DateTime, default=utcnow)
 
 
@@ -898,6 +901,11 @@ class BlacklistedCoin(Base):
     user_id = Column(Integer, ForeignKey("auth.users.id"), nullable=True, index=True)  # Owner (nullable for migration)
     symbol = Column(String, index=True)  # e.g., "ICP", "EOS", "DOGE" - unique per user, not globally
     reason = Column(Text, nullable=True)  # Why the coin is blacklisted
+    # Exchange scope for machine category rows (delist risk / delisted):
+    # NULL = applies to every exchange (human bans, legacy rows).
+    # A stored string (e.g. "coinbase", "binance") scopes the row to that
+    # exchange's view only — delisted on Coinbase is still tradeable on Binance.
+    exchange = Column(String(20), nullable=True, default=None)
     created_at = Column(DateTime, default=utcnow)
 
     # Relationships

@@ -1,0 +1,326 @@
+"""Tests for the pure adaptive-budget engine (no DB, no exchange).
+
+The engine recomputes every pass from the slider targets, so reversibility is
+structural: when contention disappears the outputs equal the targets again.
+"""
+
+import pytest
+
+from app.services.rebalance.adaptive_budgets import (
+    ADAPTIVE_SNAP_PCT,
+    AdaptiveBotState,
+    compute_adaptive_allocations,
+)
+
+
+def _bot(bot_id, target, open_deals, effective_max, per_deal=5.0, util=0.0):
+    return AdaptiveBotState(
+        bot_id=bot_id,
+        target_pct=target,
+        open_deals=open_deals,
+        effective_max=effective_max,
+        required_per_deal_pct=per_deal,
+        utilization=util,
+    )
+
+
+def test_all_below_capacity_is_a_no_op():
+    bots = [_bot(1, 50.0, 2, 9), _bot(2, 50.0, 0, 9)]
+
+    assert compute_adaptive_allocations(bots, 200.0) == {1: 50.0, 2: 50.0}
+
+
+def test_full_borrower_takes_one_deal_from_idle_lender():
+    # Lender: target 50, empty, one deal costs 5 -> lends only the 5 asked for.
+    # Borrower: target 50, full at 9/9, one more deal costs 5 -> gains 5.
+    bots = [_bot(1, 50.0, 0, 9, per_deal=5.0, util=0.0), _bot(2, 50.0, 9, 9, per_deal=5.0, util=1.0)]
+
+    result = compute_adaptive_allocations(bots, 200.0)
+
+    assert result[1] == pytest.approx(45.0)
+    assert result[2] == pytest.approx(55.0)
+    assert sum(result.values()) == pytest.approx(100.0)
+
+
+def test_lender_keeps_deployed_plus_one_deal_floor():
+    # Lender has 2/9 deals using ~20 of its 50 (util 0.4 of target).
+    # Spare = 50 * 0.6 - 5 = 25; borrower needs 5 -> lender keeps 45.
+    bots = [_bot(1, 50.0, 2, 9, per_deal=5.0, util=0.4), _bot(2, 50.0, 9, 9, per_deal=5.0, util=1.0)]
+
+    result = compute_adaptive_allocations(bots, 200.0)
+
+    assert result[1] == pytest.approx(45.0)
+    assert result[2] == pytest.approx(55.0)
+
+
+def test_borrower_gain_capped_by_available_spare():
+    # Borrower needs 30 but the lender only has 10 spare: gets all 10.
+    bots = [_bot(1, 50.0, 8, 9, per_deal=5.0, util=0.7), _bot(2, 50.0, 9, 9, per_deal=30.0, util=1.0)]
+
+    result = compute_adaptive_allocations(bots, 200.0)
+
+    assert result[1] == pytest.approx(40.0)
+    assert result[2] == pytest.approx(60.0)
+
+
+def test_multiple_borrowers_split_spare_pro_rata():
+    # Spare 40 total; needs 10 and 30 -> gains split 10 / 30.
+    bots = [
+        _bot(1, 50.0, 0, 9, per_deal=5.0, util=0.0),
+        _bot(2, 50.0, 9, 9, per_deal=10.0, util=1.0),
+        _bot(3, 50.0, 9, 9, per_deal=30.0, util=1.0),
+    ]
+
+    result = compute_adaptive_allocations(bots, 200.0)
+
+    assert result[1] == pytest.approx(10.0)
+    assert result[2] == pytest.approx(60.0)
+    assert result[3] == pytest.approx(80.0)
+    assert sum(result.values()) == pytest.approx(150.0)
+
+
+def test_recovery_returns_everyone_to_target():
+    # Borrower cooled off (8/9) and lender is busy again: no contention,
+    # so outputs equal targets even though the previous pass had moved money.
+    bots = [_bot(1, 50.0, 8, 9, per_deal=5.0, util=0.9), _bot(2, 50.0, 8, 9, per_deal=5.0, util=0.9)]
+
+    assert compute_adaptive_allocations(bots, 200.0) == {1: 50.0, 2: 50.0}
+
+
+def test_unknown_utilization_cannot_lend_but_can_borrow():
+    lender = _bot(1, 50.0, 0, 9, per_deal=5.0, util=None)
+    borrower = _bot(2, 50.0, 9, 9, per_deal=5.0, util=1.0)
+
+    assert compute_adaptive_allocations([lender, borrower], 200.0) == {1: 50.0, 2: 50.0}
+
+
+def test_bot_without_known_deal_cost_sits_out():
+    lender = _bot(1, 50.0, 0, 9, per_deal=0.0, util=0.0)
+    borrower = _bot(2, 50.0, 9, 9, per_deal=5.0, util=1.0)
+
+    assert compute_adaptive_allocations([lender, borrower], 200.0) == {1: 50.0, 2: 50.0}
+
+
+def test_floor_never_exceeds_target():
+    # A bot whose single deal costs more than its whole target cannot lend.
+    bots = [_bot(1, 5.0, 0, 9, per_deal=30.0, util=0.0), _bot(2, 50.0, 9, 9, per_deal=5.0, util=1.0)]
+
+    assert compute_adaptive_allocations(bots, 200.0) == {1: 5.0, 2: 50.0}
+
+
+def test_dust_adjustments_snap_back_to_target():
+    # 0.04pp of movement is noise: leave the slider value alone.
+    bots = [_bot(1, 50.0, 0, 9, per_deal=5.0, util=0.8992), _bot(2, 50.0, 9, 9, per_deal=5.0, util=1.0)]
+
+    result = compute_adaptive_allocations(bots, 200.0)
+
+    assert result[1] == pytest.approx(50.0)
+    assert result[2] == pytest.approx(50.0)
+    assert ADAPTIVE_SNAP_PCT == pytest.approx(0.05)
+
+
+# ---------------------------------------------------------------------------
+# Applier pass (DB-backed, cross-account isolation)
+# ---------------------------------------------------------------------------
+
+from unittest.mock import AsyncMock, MagicMock, patch  # noqa: E402
+
+from app.models import Account, Bot, BotProduct, User  # noqa: E402
+from app.models.trading import BotRebalancerGroup  # noqa: E402
+from app.services.rebalance import adaptive_budgets as adaptive_mod  # noqa: E402
+from app.services.rebalance import rebalancer_gates as gates_mod  # noqa: E402
+from app.services.rebalance.adaptive_budgets import (  # noqa: E402
+    maybe_run_adaptive_pass,
+    reset_adaptive_pass_throttle,
+    run_adaptive_budget_pass,
+)
+from app.utils.timeutil import utcnow  # noqa: E402
+
+
+@pytest.fixture
+def _clean_adaptive_state():
+    gates_mod._group_cache.clear()
+    reset_adaptive_pass_throttle()
+    yield
+    gates_mod._group_cache.clear()
+    reset_adaptive_pass_throttle()
+
+
+async def _make_user(db_session, email):
+    user = User(email=email, hashed_password="x", is_active=True, is_superuser=True, created_at=utcnow())
+    db_session.add(user)
+    await db_session.flush()
+    return user
+
+
+async def _make_account(db_session, user, name="A"):
+    account = Account(user_id=user.id, name=name, type="cex", exchange="coinbase", is_active=True)
+    db_session.add(account)
+    await db_session.flush()
+    return account
+
+
+async def _make_group(db_session, account, currency="USDC", adaptive=True):
+    group = BotRebalancerGroup(
+        account_id=account.id,
+        base_currency=currency,
+        max_total_pct=200.0,
+        overweight_tolerance_pct=5.0,
+        enabled=True,
+        adaptive_enabled=adaptive,
+    )
+    db_session.add(group)
+    await db_session.flush()
+    return group
+
+
+async def _make_bot(db_session, user, account, name, target, budget=None):
+    bot = Bot(
+        user_id=user.id,
+        account_id=account.id,
+        name=name,
+        strategy_type="macd_dca",
+        strategy_config={"max_concurrent_deals": 9, "max_safety_orders": 2},
+        product_id="ETH-USDC",
+        product_ids=["ETH-USDC"],
+        is_active=True,
+        budget_percentage=target if budget is None else budget,
+        bot_rebalancer_enabled=True,
+        bot_rebalancer_target_pct=target,
+    )
+    db_session.add(bot)
+    await db_session.flush()
+    db_session.add(BotProduct(bot_id=bot.id, product_id="ETH-USDC"))
+    await db_session.flush()
+    await db_session.refresh(bot)
+    return bot
+
+
+def _make_exchange(aggregate=10000.0):
+    exchange = MagicMock()
+    exchange.calculate_market_budget = AsyncMock(return_value=aggregate)
+    return exchange
+
+
+def _patch_position_deps(open_by_bot, util_by_bot):
+    """Patch per-bot positions, utilization (percent), and product minimums."""
+    return (
+        patch(
+            "app.trading_engine.position_manager.get_active_positions",
+            side_effect=lambda db, bot: open_by_bot.get(bot.id, []),
+        ),
+        patch(
+            "app.trading_engine.position_quote.compute_budget_utilization",
+            side_effect=lambda exchange, bot, positions: util_by_bot.get(bot.id, 0.0),
+        ),
+        patch(
+            "app.services.order_validation.get_product_minimums",
+            new=AsyncMock(return_value={"quote_min_size": "100.0"}),
+        ),
+    )
+
+
+@pytest.mark.asyncio
+async def test_pass_moves_idle_share_to_full_bot(db_session, _clean_adaptive_state):
+    """Lender 50/target idle + borrower 50/target full at 9/9.
+
+    One deal = 100 quote_min * 2.0 multiplier = 200 = 2% of 10000
+    aggregate -> lender 48, borrower 52.
+    """
+    user = await _make_user(db_session, "adaptive1@example.com")
+    account = await _make_account(db_session, user)
+    await _make_group(db_session, account)
+    lender = await _make_bot(db_session, user, account, "Lender", 50.0)
+    borrower = await _make_bot(db_session, user, account, "Borrower", 50.0)
+    await db_session.commit()
+
+    exchange = _make_exchange()
+    p1, p2, p3 = _patch_position_deps(
+        {lender.id: [], borrower.id: [object()] * 9},
+        {lender.id: 0.0, borrower.id: 95.0},
+    )
+    with p1, p2, p3:
+        rewritten = await run_adaptive_budget_pass(db_session, exchange, account.id, "USDC")
+
+    assert rewritten == 2
+    await db_session.refresh(lender)
+    await db_session.refresh(borrower)
+    assert lender.budget_percentage == pytest.approx(48.0)
+    assert borrower.budget_percentage == pytest.approx(52.0)
+
+
+@pytest.mark.asyncio
+async def test_pass_leaves_second_account_untouched(db_session, _clean_adaptive_state):
+    """Same user, second account: its bots are never read or written."""
+    user = await _make_user(db_session, "adaptive2@example.com")
+    account1 = await _make_account(db_session, user, name="A1")
+    account2 = await _make_account(db_session, user, name="A2")
+    await _make_group(db_session, account1)
+    await _make_group(db_session, account2)
+    lender = await _make_bot(db_session, user, account1, "Lender", 50.0)
+    borrower = await _make_bot(db_session, user, account1, "Borrower", 50.0)
+    other = await _make_bot(db_session, user, account2, "Other", 50.0)
+    await db_session.commit()
+
+    exchange = _make_exchange()
+    p1, p2, p3 = _patch_position_deps(
+        {lender.id: [], borrower.id: [object()] * 9, other.id: [object()] * 9},
+        {lender.id: 0.0, borrower.id: 95.0, other.id: 95.0},
+    )
+    with p1, p2, p3:
+        rewritten = await run_adaptive_budget_pass(db_session, exchange, account1.id, "USDC")
+
+    assert rewritten == 2
+    await db_session.refresh(other)
+    assert other.budget_percentage == pytest.approx(50.0)
+
+
+@pytest.mark.asyncio
+async def test_pass_is_off_by_default(db_session, _clean_adaptive_state):
+    user = await _make_user(db_session, "adaptive3@example.com")
+    account = await _make_account(db_session, user)
+    await _make_group(db_session, account, adaptive=False)
+    lender = await _make_bot(db_session, user, account, "Lender", 50.0)
+    borrower = await _make_bot(db_session, user, account, "Borrower", 50.0)
+    await db_session.commit()
+
+    exchange = _make_exchange()
+    p1, p2, p3 = _patch_position_deps(
+        {lender.id: [], borrower.id: [object()] * 9},
+        {lender.id: 0.0, borrower.id: 95.0},
+    )
+    with p1, p2, p3:
+        rewritten = await run_adaptive_budget_pass(db_session, exchange, account.id, "USDC")
+
+    assert rewritten == 0
+    await db_session.refresh(borrower)
+    assert borrower.budget_percentage == pytest.approx(50.0)
+
+
+@pytest.mark.asyncio
+async def test_maybe_run_is_throttled_and_never_raises(db_session, _clean_adaptive_state):
+    user = await _make_user(db_session, "adaptive4@example.com")
+    account = await _make_account(db_session, user)
+    await _make_group(db_session, account)
+    bot = await _make_bot(db_session, user, account, "Lender", 50.0)
+    await db_session.commit()
+    runner = MagicMock()
+    runner.exchange = _make_exchange()
+
+    with patch.object(adaptive_mod, "run_adaptive_budget_pass", new=AsyncMock(return_value=1)) as run_mock:
+        await maybe_run_adaptive_pass(runner, db_session, bot)
+        await maybe_run_adaptive_pass(runner, db_session, bot)
+        assert run_mock.await_count == 1
+
+    with patch.object(
+        adaptive_mod, "run_adaptive_budget_pass", new=AsyncMock(side_effect=RuntimeError("boom"))
+    ):
+        reset_adaptive_pass_throttle()
+        await maybe_run_adaptive_pass(runner, db_session, bot)  # must not raise
+
+    stopped = await _make_bot(db_session, user, account, "Stopped", 50.0)
+    stopped.is_active = False
+    with patch.object(adaptive_mod, "run_adaptive_budget_pass", new=AsyncMock()) as run_mock:
+        reset_adaptive_pass_throttle()
+        await maybe_run_adaptive_pass(runner, db_session, stopped)
+        assert run_mock.await_count == 0

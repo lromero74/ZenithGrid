@@ -19,7 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models import Bot, BotProduct, Account
 from app.services.exchange_service import get_exchange_client_for_account
 from app.services.session_maker_mixin import SessionMakerMixin
-from app.services.coin_category_filter import filter_pairs_by_allowed_categories
+from app.services.coin_category_filter import filter_pairs_by_allowed_categories, get_account_exchange
 from app.utils.candle_utils import get_timeframes_for_phases
 
 logger = logging.getLogger(__name__)
@@ -675,6 +675,7 @@ class TradingPairMonitor(SessionMakerMixin):
             filtered = await filter_pairs_by_allowed_categories(
                 db, list(candidate_pairs), allowed_categories,
                 user_id=bot.user_id,
+                exchange=await get_account_exchange(db, bot.account_id),
             )
             new_pairs = set(filtered)
         else:

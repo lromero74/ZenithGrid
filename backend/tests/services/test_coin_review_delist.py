@@ -88,3 +88,26 @@ async def test_general_review_does_not_clobber_delist_risk(db_session):
     )).scalars().first()
     assert row.reason.startswith("[DELIST_RISK]")  # untouched
     assert stats["updated"] == 0
+
+
+def test_delist_prompt_asks_about_confirmed_delisting():
+    """The AI pass must ask whether the coin is ALREADY delisted (catalog
+    absence, completed delistings, delist news) — not just at-risk."""
+    lowered = svc.DELIST_REVIEW_PROMPT.lower()
+    assert "delist" in lowered
+    assert "delisted" in lowered
+    assert '"delisted"' in svc.DELIST_REVIEW_PROMPT
+
+
+@pytest.mark.asyncio
+async def test_ai_pass_parses_delisted_flag_with_safe_default():
+    """delisted yes/no parses to bool; absent field defaults to False so old
+    cached responses never blacklist."""
+    call_func = AsyncMock(return_value=json.dumps({
+        "GONE": {"risk": "yes", "delisted": "yes", "reason": "delisting completed"},
+        "OMNI": {"risk": "yes", "reason": "thin volume"},
+    }))
+    with patch.object(svc, "_resolve_ai_call_func", AsyncMock(return_value=("claude", call_func))):
+        out = await svc.ai_review_delist_candidates({"GONE": ["gone from catalog"], "OMNI": ["low volume"]})
+    assert out["GONE"]["delisted"] is True
+    assert out["OMNI"]["delisted"] is False
