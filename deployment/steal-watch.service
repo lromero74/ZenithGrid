@@ -1,0 +1,14 @@
+[Unit]
+Description=ZenithGrid CPU-steal watchdog (alert on sustained contention)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=ubuntu
+Group=ubuntu
+# Host-side config (NOT in git): BACKEND_ENV path is fixed, ALERT_TO lives in
+# /home/ubuntu/.config/steal-watch/env (600) so no address is committed.
+Environment=BACKEND_ENV=/home/ubuntu/ZenithGrid/backend/.env
+EnvironmentFile=/home/ubuntu/.config/steal-watch/env
+ExecStart=/home/ubuntu/ZenithGrid/scripts/steal-alert.sh

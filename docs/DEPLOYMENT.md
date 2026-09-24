@@ -201,13 +201,17 @@ Delta to translate between the hosts:
 
 Failback steps (as run 2026-09-24):
 
-1. On Lightsail: `sudo systemctl stop zenithgrid-trader.service
-   zenithgrid-web.service`, then `pg_dump -Fc` the `zenithgrid` DB and relay
-   it to fedora (Mac as relay; `chmod 600`; never print secrets).
-2. On fedora: wake the box (`distrobox enter zenith-box -- true`), start its
-   Postgres, restore the dump, confirm `.env` is still the untouched original.
-3. `systemctl --user enable --now zenithgrid-local.service`; verify **both**
-   health endpoints report the intended version and roles.
-4. Flip the four Cloudflare DNS records back to the tunnel CNAMEs above.
-5. Confirm public traffic serves from fedora, then disable the Lightsail units
-   so they cannot come back on reboot.
+1. On the source: stop web+trader, then `pg_dump -Fc` the `zenithgrid` DB
+   and push it to `s3://REDACTED-BACKUP-BUCKET/zenithgrid/failback/` — never
+   relay bulk dumps through the operator laptop. (`chmod 600` on any local
+   copy; never print secrets or keys.)
+2. Snapshot discipline: snapshot only AFTER trading stops, with app units
+   disabled, so a restored snapshot can never boot into a live trader.
+3. On the target: wake the box, start its Postgres, pull + restore the dump,
+   verify row counts (open positions, bots) against pre-stop counts, confirm
+   `.env` is still the untouched original.
+4. Enable + start the target stack; verify **both** health endpoints report
+   the intended version and roles.
+5. Flip the four Cloudflare DNS records to the target ingress above.
+6. Confirm public traffic serves from the target, then disable the source
+   units so a restored snapshot cannot come back trading.
