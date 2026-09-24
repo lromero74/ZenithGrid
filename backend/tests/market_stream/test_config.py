@@ -2,7 +2,11 @@ import pytest
 from pydantic import ValidationError
 from types import SimpleNamespace
 
-from app.market_stream.config import StreamMarketDataConfig
+from app.market_stream.config import (
+    STREAM_REST_PROFILES,
+    StreamMarketDataConfig,
+    resolve_stream_rest_profile,
+)
 
 
 def test_stream_config_is_disabled_and_shadow_only_by_default():
@@ -20,6 +24,7 @@ def test_stream_config_is_disabled_and_shadow_only_by_default():
     assert config.subscription_reconcile_seconds == 60
     assert config.product_reconcile_seconds == 3600
     assert config.canonical_close_requests_per_minute == 48
+    assert config.rest_profile == "conservative"
     assert config.canary_bot_ids == ()
     assert config.canary_routes == ()
 
@@ -77,6 +82,7 @@ def test_stream_config_maps_all_application_settings():
         stream_reconnect_max_seconds=90,
         stream_parity_sample_size=12,
         stream_canonical_close_requests_per_minute=48,
+        stream_rest_profile="standard",
         get_stream_canary_bot_ids=lambda: [41, 42],
         get_stream_canary_routes=lambda: [(10, 41, 7), (11, 42, 8)],
         get_stream_acceptance_routes=lambda: [],
@@ -102,6 +108,7 @@ def test_stream_config_maps_all_application_settings():
         "reconnect_max_seconds": 90,
         "parity_sample_size": 12,
         "canonical_close_requests_per_minute": 48,
+        "rest_profile": "standard",
         "canary_bot_ids": (41, 42),
         "canary_routes": ((10, 41, 7), (11, 42, 8)),
         "acceptance_routes": (),
@@ -127,6 +134,7 @@ def test_stream_config_rejects_unsafe_connection_limit_from_settings():
         stream_reconnect_max_seconds=60,
         stream_parity_sample_size=20,
         stream_canonical_close_requests_per_minute=48,
+        stream_rest_profile="conservative",
         get_stream_canary_bot_ids=lambda: [],
         get_stream_canary_routes=lambda: [],
         get_stream_acceptance_routes=lambda: [],
@@ -151,3 +159,30 @@ def test_canonical_close_capacity_accepts_deployed_runtime_override():
 def test_canonical_close_capacity_rejects_values_above_runtime_ceiling():
     with pytest.raises(ValidationError, match="canonical_close_requests_per_minute"):
         StreamMarketDataConfig(canonical_close_requests_per_minute=361)
+
+
+def test_rest_profile_rejects_unknown_host_class():
+    with pytest.raises(ValidationError, match="rest_profile"):
+        StreamMarketDataConfig(rest_profile="lightsail-turbo")
+
+
+def test_conservative_profile_keeps_legacy_repair_shape():
+    profile = resolve_stream_rest_profile("conservative")
+
+    assert profile.warmup_boost_enabled is False
+    assert profile.repair_max_requests_per_batch == 8
+    assert profile.repair_max_concurrency == 2
+
+
+def test_standard_profile_enables_warmup_boost_with_canonical_reserve():
+    profile = resolve_stream_rest_profile("standard")
+
+    assert profile.warmup_boost_enabled is True
+    assert profile.warmup_canonical_reserve_per_minute > 0
+    assert profile.repair_max_requests_per_batch > 8
+    assert profile.repair_max_concurrency > 2
+
+
+@pytest.mark.parametrize("name", [None, "standard ", "BURSTABLE", 42, object()])
+def test_unknown_rest_profile_names_stay_conservative(name):
+    assert resolve_stream_rest_profile(name) is STREAM_REST_PROFILES["conservative"]

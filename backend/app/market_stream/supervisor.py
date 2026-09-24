@@ -20,7 +20,7 @@ from app.market_stream.close_finalizer import (
     CANONICAL_CLOSE_PUBLICATION_GRACE_SECONDS,
     CanonicalCloseFinalizer,
 )
-from app.market_stream.config import StreamMarketDataConfig
+from app.market_stream.config import StreamMarketDataConfig, resolve_stream_rest_profile
 from app.market_stream.connection import (
     ProductSubscriptionPlan,
     assign_logical_products_to_shards,
@@ -140,6 +140,7 @@ class CoinbaseStreamSupervisor(
         self._repair_not_before: dict[tuple[str, str], float] = {}
         self._repair_quiet_keys: set[tuple[str, str]] = set()
         self.repair_telemetry = LiveRepairTelemetry(logger=logger)
+        rest_profile = resolve_stream_rest_profile(getattr(self.config, "rest_profile", "conservative"))
         self._rebalance_rest_budget = lambda *, at=None: rebalance_rest_budget(
             self.rest_budget,
             self.candle_pipeline,
@@ -155,6 +156,8 @@ class CoinbaseStreamSupervisor(
                 self._pinned_product_transports.get(product_id, product_id)
                 for product_id, _timeframe in self._requirements
             }),
+            warmup_boost_enabled=rest_profile.warmup_boost_enabled,
+            warmup_canonical_reserve_per_minute=rest_profile.warmup_canonical_reserve_per_minute,
         )
         self._parity_ticks = 0
         self._acceptance_ticks = 0

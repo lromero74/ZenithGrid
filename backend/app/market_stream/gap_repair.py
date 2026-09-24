@@ -93,6 +93,7 @@ class BoundedCandleBackfill:
             notify_rate_limit=False,
             priority=priority,
         )
+        self.max_concurrency = max_concurrency
         self.max_requests_per_run = max_requests_per_run
         self.max_requests_per_batch = max_requests_per_batch
         self.request_permit = request_permit
