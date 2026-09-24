@@ -5806,6 +5806,7 @@
   "backend/app/utils/client_ip.py": {
     "classes": {},
     "functions": [
+      "_is_loopback",
       "client_ip_from_request",
       "client_ip_from_scope",
       "resolve_client_ip"
