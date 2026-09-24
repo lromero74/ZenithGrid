@@ -10,6 +10,9 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { act, render, screen, fireEvent, waitFor } from '@testing-library/react'
 import '@testing-library/jest-dom'
 import React from 'react'
+import { readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 // ─── Mock heavy dependencies ─────────────────────────────────────────────────
 
@@ -432,5 +435,23 @@ describe('PortfolioManagement — cache writeback on mode toggle', () => {
     const cache = readCache()
     expect(cache?.autoBuy[ACCOUNT_ID].enabled).toBe(false)
     expect(cache?.rebalance[ACCOUNT_ID].enabled).toBe(false)
+  })
+})
+
+describe('PortfolioManagement.tsx wiring', () => {
+  const source = readFileSync(
+    join(dirname(fileURLToPath(import.meta.url)), 'PortfolioManagement.tsx'),
+    'utf8',
+  )
+
+  it.each(['handleModeChange', 'handleSaveAutoBuy', 'handleSaveRebalance', 'fetchStatus', 'handleSweepNow'])(
+    '%s is defined once, in the state hook',
+    (name) => {
+      expect(source).not.toMatch(new RegExp(`const ${name} =`))
+    },
+  )
+
+  it('renders from the extracted state hook', () => {
+    expect(source).toMatch(/from '\.\/usePortfolioManagement'/)
   })
 })

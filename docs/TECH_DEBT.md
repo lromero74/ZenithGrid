@@ -11,6 +11,6 @@ its current length (it may shrink, never grow). When a split lands, lower
 (never raise) its ceiling in `RATCHETED`, and delete the entry once the file
 fits the base cap.
 
-| File | Lines | Seam / split order |
-|---|---|---|
-| `components/account/PortfolioManagement.tsx` | 1304 | Single component. 1. Extract the rebalance status/settings state + fetchers (`fetchStatus`, `hasAnyReserve`, …) into a `usePortfolioRebalance` hook. 2. Split the per-account panel JSX into a child component. Add a render test before moving. |
+Nothing queued — every frontend source file fits the base cap (2026-09-24).
+A new oversized file gets a row here (file, lines, seam, split order) and a
+matching `RATCHETED` entry.
