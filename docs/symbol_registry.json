@@ -1832,7 +1832,9 @@
         "validate_execution_gate"
       ]
     },
-    "functions": []
+    "functions": [
+      "resolve_stream_rest_profile"
+    ]
   },
   "backend/app/market_stream/connection.py": {
     "classes": {

@@ -1,8 +1,50 @@
 """Validated feature flags and safety limits for streaming market data."""
 
-from typing import Any
+from dataclasses import dataclass
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field, PositiveInt, model_validator
+
+
+@dataclass(frozen=True)
+class StreamRestProfile:
+    """How a host spends the shared public-REST budget.
+
+    `conservative` preserves the historical allocation: history repair gets a
+    single request per minute, which protects burstable hosts (Lightsail)
+    whose CPU burst bank collapses under full-rate warmup. `standard` spends
+    spare capacity on histories still warming (fedora.local, EC2) and sizes
+    repair batches for it; the Coinbase throttle guard stays the same on both
+    (the 0.2s physical pacer plus 429 backoff in public_market_data).
+    """
+
+    warmup_boost_enabled: bool
+    warmup_canonical_reserve_per_minute: int
+    repair_max_requests_per_batch: int
+    repair_max_concurrency: int
+
+
+STREAM_REST_PROFILES = {
+    "conservative": StreamRestProfile(
+        warmup_boost_enabled=False,
+        warmup_canonical_reserve_per_minute=0,
+        repair_max_requests_per_batch=8,
+        repair_max_concurrency=2,
+    ),
+    "standard": StreamRestProfile(
+        warmup_boost_enabled=True,
+        warmup_canonical_reserve_per_minute=12,
+        repair_max_requests_per_batch=32,
+        repair_max_concurrency=8,
+    ),
+}
+
+
+def resolve_stream_rest_profile(name: Any) -> StreamRestProfile:
+    """Return the REST spending profile, staying conservative for unknown names."""
+    if isinstance(name, str) and name in STREAM_REST_PROFILES:
+        return STREAM_REST_PROFILES[name]
+    return STREAM_REST_PROFILES["conservative"]
 
 
 class StreamMarketDataConfig(BaseModel):
@@ -23,6 +65,7 @@ class StreamMarketDataConfig(BaseModel):
     reconnect_max_seconds: int = Field(default=60, ge=5, le=600)
     parity_sample_size: int = Field(default=20, ge=0, le=200)
     canonical_close_requests_per_minute: int = Field(default=48, ge=4, le=360)
+    rest_profile: Literal["conservative", "standard"] = "conservative"
     canary_bot_ids: tuple[PositiveInt, ...] = ()  # Stopped subscription-only validation; never execution.
     canary_routes: tuple[tuple[PositiveInt, PositiveInt, PositiveInt], ...] = ()
     acceptance_routes: tuple[tuple[PositiveInt, PositiveInt, PositiveInt], ...] = ()
@@ -61,6 +104,7 @@ class StreamMarketDataConfig(BaseModel):
             reconnect_max_seconds=settings.stream_reconnect_max_seconds,
             parity_sample_size=settings.stream_parity_sample_size,
             canonical_close_requests_per_minute=settings.stream_canonical_close_requests_per_minute,
+            rest_profile=settings.stream_rest_profile,
             canary_bot_ids=tuple(settings.get_stream_canary_bot_ids()),
             canary_routes=tuple(settings.get_stream_canary_routes()),
             acceptance_routes=tuple(settings.get_stream_acceptance_routes()),

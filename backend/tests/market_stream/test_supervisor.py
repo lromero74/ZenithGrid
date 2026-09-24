@@ -343,6 +343,68 @@ def test_history_warmup_uses_spare_capacity_after_reserving_each_canonical_trans
     assert budget.owner_limits["canonical"] == maximum - 4
 
 
+def test_standard_profile_spends_spare_capacity_on_warming_histories():
+    maximum = 240
+    budget = StreamRestRequestBudget(max_requests_per_minute=maximum)
+    pipeline = MagicMock()
+    pending = {(f"COIN{i}-USD", "ONE_MINUTE"): 200 for i in range(400)}
+    pipeline.get_warming_requirements.return_value = dict(pending)
+    pipeline.get_repair_requirements.return_value = dict(pending)
+    pipeline.get_gap_requirements.return_value = {}
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True, rest_profile="standard"),
+        redis=AsyncMock(), candle_pipeline=pipeline, rest_budget=budget,
+    )
+    supervisor._requirements = dict(pending)
+    supervisor._pinned_product_transports = {}
+
+    supervisor._rebalance_rest_budget()
+
+    assert budget.owner_limits == {"repair": 224, "canonical": 12, "parity": 1, "replay": 3}
+    assert sum(budget.owner_limits.values()) == maximum
+
+
+def test_standard_profile_returns_capacity_to_canonical_as_warmup_tail_drains():
+    maximum = 240
+    budget = StreamRestRequestBudget(max_requests_per_minute=maximum)
+    pipeline = MagicMock()
+    pending = {(f"COIN{i}-USD", "ONE_MINUTE"): 200 for i in range(3)}
+    pipeline.get_warming_requirements.return_value = dict(pending)
+    pipeline.get_repair_requirements.return_value = dict(pending)
+    pipeline.get_gap_requirements.return_value = {}
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True, rest_profile="standard"),
+        redis=AsyncMock(), candle_pipeline=pipeline, rest_budget=budget,
+    )
+    supervisor._requirements = dict(pending)
+    supervisor._pinned_product_transports = {}
+
+    supervisor._rebalance_rest_budget()
+
+    assert budget.owner_limits == {"repair": 3, "canonical": 233, "parity": 1, "replay": 3}
+    assert sum(budget.owner_limits.values()) == maximum
+
+
+def test_conservative_profile_keeps_single_repair_request_for_large_warmup_universe():
+    maximum = 48
+    budget = StreamRestRequestBudget(max_requests_per_minute=maximum)
+    pipeline = MagicMock()
+    pending = {(f"COIN{i}-USD", "ONE_MINUTE"): 200 for i in range(400)}
+    pipeline.get_warming_requirements.return_value = dict(pending)
+    pipeline.get_repair_requirements.return_value = dict(pending)
+    pipeline.get_gap_requirements.return_value = {}
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True),
+        redis=AsyncMock(), candle_pipeline=pipeline, rest_budget=budget,
+    )
+    supervisor._requirements = dict(pending)
+    supervisor._pinned_product_transports = {}
+
+    supervisor._rebalance_rest_budget()
+
+    assert budget.owner_limits == {"repair": 1, "canonical": 43, "parity": 1, "replay": 3}
+
+
 def test_rest_budget_rebalances_for_warming_repairs_and_ready_parity():
     budget = MagicMock(spec=StreamRestRequestBudget)
     budget.max_requests_per_minute = 20
