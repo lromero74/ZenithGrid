@@ -1,5 +1,14 @@
 # Changelog
 
+## [v3.53.5] - 2026-09-23
+
+### Security
+
+- The fix from v3.53.4 now also finds the real visitor address behind the
+  production proxy chain (Cloudflare tunnel, then nginx). It no longer
+  depends on one Cloudflare header being present, so visitors can't end up
+  sharing a single rate-limit bucket.
+
 ## [v3.53.4] - 2026-09-23
 
 ### Security
