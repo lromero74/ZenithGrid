@@ -12,7 +12,11 @@ import React from 'react'
  */
 export function isSafeMarkdownUrl(rawUrl: string): boolean {
   if (!rawUrl) return false
-  const cleaned = rawUrl.replace(/[\x00-\x20]+/g, '').toLowerCase()
+  let cleaned = ''
+  for (const ch of rawUrl) {
+    if (ch.charCodeAt(0) > 0x20) cleaned += ch
+  }
+  cleaned = cleaned.toLowerCase()
   return cleaned.startsWith('http://') || cleaned.startsWith('https://')
 }
 // titleToSkip: optional title to skip (avoids duplicate title when metadata title is shown)
