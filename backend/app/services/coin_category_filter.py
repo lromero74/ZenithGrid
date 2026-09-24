@@ -1,7 +1,8 @@
 """Authoritative per-user coin-category filtering for trading pairs."""
 
 import logging
-from typing import List, Optional
+import time
+from typing import Dict, List, Optional, Tuple
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -10,14 +11,71 @@ from app.constants import DELIST_RISK_CATEGORY
 
 logger = logging.getLogger(__name__)
 
+# Short-TTL cache of account exchange names to avoid a DB hit per bot cycle.
+_account_exchange_cache: Dict[int, Tuple[str, float]] = {}
+_ACCOUNT_EXCHANGE_CACHE_TTL = 60  # seconds
+
+
+def reset_account_exchange_cache() -> None:
+    """Forget cached account exchanges (tests)."""
+    _account_exchange_cache.clear()
+
+
+async def get_account_exchange(db: AsyncSession, account_id: Optional[int]) -> str:
+    """Return the exchange name for an account, defaulting to coinbase.
+
+    Delist-risk and delisted rows are exchange-scoped; this is how a caller
+    learns which scope applies. Unknown accounts and lookup failures fail
+    toward "coinbase" (today's only wired exchange).
+    """
+    if account_id is None:
+        return "coinbase"
+    cached = _account_exchange_cache.get(account_id)
+    if cached is not None:
+        exchange, ts = cached
+        if time.monotonic() - ts < _ACCOUNT_EXCHANGE_CACHE_TTL:
+            return exchange
+    try:
+        from app.models import Account
+
+        result = await db.execute(select(Account.exchange).where(Account.id == account_id))
+        name = result.scalars().first()
+        exchange = str(name).strip().lower() if name else "coinbase"
+        if not exchange:
+            exchange = "coinbase"
+    except Exception as e:
+        logger.debug("Account exchange lookup failed for %s: %s", account_id, e)
+        exchange = "coinbase"
+    _account_exchange_cache[account_id] = (exchange, time.monotonic())
+    return exchange
+
+
+def _row_applies_to_exchange(row_exchange: object, exchange: str) -> bool:
+    """Whether a BlacklistedCoin row applies to an exchange view.
+
+    NULL (and any non-string, e.g. test doubles) means every exchange;
+    a stored string scopes the row to that exchange only.
+    """
+    if row_exchange is None:
+        return True
+    if not isinstance(row_exchange, str) or not row_exchange.strip():
+        return True
+    return row_exchange.strip().lower() == exchange.strip().lower()
+
 
 async def filter_pairs_by_allowed_categories(
     db: AsyncSession,
     trading_pairs: List[str],
     allowed_categories: Optional[List[str]] = None,
     user_id: Optional[int] = None,
+    exchange: str = "coinbase",
 ) -> List[str]:
-    """Return pairs whose effective global/per-user category is allowed."""
+    """Return pairs whose effective global/per-user category is allowed.
+
+    Delist-risk and delisted rows are exchange-scoped: a row applies when its
+    exchange is NULL (human bans, legacy rows) or matches ``exchange``.
+    Delisted on Coinbase is still tradeable on Binance and vice versa.
+    """
     if not allowed_categories:
         return trading_pairs
 
@@ -54,6 +112,7 @@ async def filter_pairs_by_allowed_categories(
     currency_categories = {
         entry.symbol: _category_from_reason(entry.reason or "")
         for entry in blacklist_entries
+        if _row_applies_to_exchange(getattr(entry, "exchange", None), exchange)
     }
 
     if user_id is not None:
@@ -63,7 +122,8 @@ async def filter_pairs_by_allowed_categories(
         )
         override_result = await db.execute(override_query)
         for entry in override_result.scalars().all():
-            currency_categories[entry.symbol] = _category_from_reason(entry.reason or "")
+            if _row_applies_to_exchange(getattr(entry, "exchange", None), exchange):
+                currency_categories[entry.symbol] = _category_from_reason(entry.reason or "")
 
     normalized_allowed = {str(category).upper() for category in allowed_categories}
     filtered_pairs = []

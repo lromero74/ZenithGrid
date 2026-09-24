@@ -1,0 +1,267 @@
+"""Adaptive bot-budget reallocation inside a rebalancer currency group.
+
+The slider targets stay the anchor: every pass recomputes effective budgets
+from the targets, so reversibility is structural — when contention disappears
+the outputs equal the targets again and the pass writes the targets back.
+
+A pass moves percentage points from idle bots to full bots:
+
+- A *borrower* is at capacity (open deals >= effective max deals) and asks
+  for one more soft-ceiling-sized deal.
+- A *lender* is below capacity and offers its unused target share down to a
+  floor of one soft-ceiling deal (``required_per_deal_pct`` — the same
+  per-deal cost the soft-ceiling calculation uses, so there is exactly one
+  formula for "what a deal costs").
+- Totals are conserved by construction, so the group can never exceed
+  ``max_total_pct``. No borrowers or no spare means no-op.
+
+The engine is pure (no DB, no exchange); the caller in this module gathers
+inputs and persists the result into ``Bot.budget_percentage`` (the live
+field — the slider target lives in ``bot_rebalancer_target_pct``).
+"""
+
+import logging
+import time
+from dataclasses import dataclass
+from typing import Any, Optional, Sequence
+
+logger = logging.getLogger(__name__)
+
+# Adjustments smaller than this (percentage points) snap back to target so
+# consecutive passes do not churn the live budget over noise.
+ADAPTIVE_SNAP_PCT = 0.05
+
+# Minimum seconds between adaptive passes per (account, currency) group.
+ADAPTIVE_PASS_MIN_INTERVAL_SECONDS = 300
+
+# Only persist effective budgets that moved at least this far from the live
+# value (percentage points) — avoids a DB write every pass once converged.
+ADAPTIVE_WRITE_EPSILON_PCT = 0.05
+
+_last_pass_at: dict[tuple[int, str], float] = {}
+
+
+@dataclass(frozen=True)
+class AdaptiveBotState:
+    """One participating bot's snapshot for a single adaptive pass."""
+
+    bot_id: int
+    target_pct: float
+    open_deals: int
+    effective_max: int
+    # One soft-ceiling deal as % of aggregate (the lender floor basis).
+    # Unknown/zero means the bot sits out this pass (fail closed).
+    required_per_deal_pct: float
+    # Fraction 0..1 of the target-based budget currently deployed.
+    # None = unknown -> the bot may borrow but never lends.
+    utilization: Optional[float]
+
+
+def _is_finite_positive(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0
+
+
+def compute_adaptive_allocations(
+    bots: Sequence[AdaptiveBotState],
+    max_total_pct: float,
+) -> dict[int, float]:
+    """Return the effective budget % per bot for this pass.
+
+    Every bot maps to at least its target when there is nothing to move;
+    borrowers rise above target and lenders fall toward (never below) their
+    one-deal floor, with the moved total conserved.
+    """
+    result = {b.bot_id: b.target_pct for b in bots}
+    valid = [
+        b for b in bots
+        if b.target_pct > 0 and b.effective_max >= 1 and _is_finite_positive(b.required_per_deal_pct)
+    ]
+    if not valid:
+        return result
+    borrowers = [b for b in valid if b.open_deals >= b.effective_max]
+    lenders = [
+        b for b in valid
+        if b.open_deals < b.effective_max and b.utilization is not None
+    ]
+    if not borrowers or not lenders:
+        return result
+
+    floor = {b.bot_id: min(b.target_pct, b.required_per_deal_pct) for b in valid}
+    spare = {
+        b.bot_id: max(0.0, b.target_pct * (1.0 - b.utilization) - floor[b.bot_id])  # type: ignore[operator]
+        for b in lenders
+    }
+    need = {b.bot_id: b.required_per_deal_pct for b in borrowers}
+    total_spare = sum(spare.values())
+    total_need = sum(need.values())
+    if total_spare <= 0 or total_need <= 0:
+        return result
+
+    give = min(total_need, total_spare)
+    for b in borrowers:
+        result[b.bot_id] = b.target_pct + need[b.bot_id] * (give / total_need)
+    for b in lenders:
+        if spare[b.bot_id] > 0:
+            result[b.bot_id] = b.target_pct - spare[b.bot_id] * (give / total_spare)
+
+    for bot_id, target in ((b.bot_id, b.target_pct) for b in bots):
+        if abs(result[bot_id] - target) < ADAPTIVE_SNAP_PCT:
+            result[bot_id] = target
+        elif result[bot_id] < 0:
+            result[bot_id] = 0.0
+
+    # Conservation: every point lent is a point borrowed, so the group total
+    # still equals the slider total (which the save path already caps at
+    # max_total_pct) up to snap dust.
+    return result
+
+
+def adaptive_pass_due(account_id: int, base_currency: str, *, now: Optional[float] = None) -> bool:
+    """Throttle gate: at most one adaptive pass per group per interval."""
+    key = (account_id, base_currency)
+    at = now if now is not None else time.monotonic()
+    last = _last_pass_at.get(key, 0.0)
+    if at - last < ADAPTIVE_PASS_MIN_INTERVAL_SECONDS:
+        return False
+    _last_pass_at[key] = at
+    return True
+
+
+def reset_adaptive_pass_throttle() -> None:
+    """Forget throttle state (tests)."""
+    _last_pass_at.clear()
+
+
+async def maybe_run_adaptive_pass(runner: Any, db: Any, bot: Any) -> None:
+    """Best-effort group adaptive pass, throttled per (account, currency).
+
+    Called once per bot cycle; the first bot crossing the throttle runs the
+    group pass. Never raises — a failed pass must not break the bot cycle.
+    """
+    try:
+        if not getattr(bot, "bot_rebalancer_enabled", False):
+            return
+        if not getattr(bot, "is_active", False):
+            return
+        if getattr(bot, "strategy_type", None) == "grid":
+            return
+        account_id = getattr(bot, "account_id", None)
+        if account_id is None:
+            return
+        get_quote = getattr(bot, "get_quote_currency", None)
+        currency = get_quote() if callable(get_quote) else None
+        if not currency:
+            return
+        if not adaptive_pass_due(account_id, currency):
+            return
+        exchange = getattr(runner, "exchange", None)
+        if exchange is None:
+            return
+        await run_adaptive_budget_pass(db, exchange, account_id, currency)
+    except Exception as exc:
+        logger.warning(
+            "Adaptive budget pass skipped for account %s: %s",
+            getattr(bot, "account_id", None), exc,
+        )
+
+
+async def run_adaptive_budget_pass(db: Any, exchange: Any, account_id: int, base_currency: str) -> int:
+    """Recompute one group's effective budgets from slider targets.
+
+    Returns the number of bots whose live ``budget_percentage`` was rewritten.
+    Scoped strictly to ``account_id`` — a second account (same user or not)
+    is never read or written.
+    """
+    from sqlalchemy import select
+
+    from app.services.rebalance.rebalancer_gates import get_bot_rebalancer_group
+
+    group = await get_bot_rebalancer_group(db, account_id, base_currency)
+    if group is None or not getattr(group, "enabled", True):
+        return 0
+    if not getattr(group, "adaptive_enabled", False):
+        return 0
+
+    from app.models import Bot
+
+    bots_q = await db.execute(
+        select(Bot).where(
+            Bot.account_id == account_id,
+            Bot.bot_rebalancer_enabled.is_(True),
+            Bot.is_active.is_(True),
+            Bot.bot_rebalancer_target_pct > 0,
+        )
+    )
+    participants = [
+        b for b in bots_q.scalars().all()
+        if getattr(b, "strategy_type", None) != "grid"
+        and callable(getattr(b, "get_quote_currency", None))
+        and b.get_quote_currency() == base_currency
+    ]
+    if not participants:
+        return 0
+
+    aggregate = await exchange.calculate_market_budget(base_currency)
+    if aggregate is None or float(aggregate) <= 0:
+        logger.warning("Adaptive budget pass skipped for account %s: unknown aggregate", account_id)
+        return 0
+
+    from app.services.order_validation import get_product_minimums
+    from app.strategies.safety_order_calculator import get_total_multiplier
+    from app.trading_engine.position_manager import get_active_positions
+    from app.trading_engine.position_quote import compute_budget_utilization
+    from app.trading_engine.soft_ceiling_config import get_configured_max_concurrent_deals, is_soft_ceiling_enabled
+
+    states: list[AdaptiveBotState] = []
+    live_by_id: dict[int, float] = {}
+    for bot in participants:
+        try:
+            open_positions = await get_active_positions(db, bot)
+            if is_soft_ceiling_enabled(bot):
+                effective_max = getattr(bot, "soft_ceiling_effective_max", None)
+                if effective_max is None:
+                    continue  # No computed ceiling yet — fail closed.
+            else:
+                effective_max = get_configured_max_concurrent_deals(bot.strategy_config or {})
+            utilization = await compute_budget_utilization(exchange, bot, open_positions)
+            multiplier = get_total_multiplier(bot.strategy_config or {})
+            max_min_quote = 0.0
+            for pid in bot.product_ids or ([bot.product_id] if bot.product_id else []):
+                try:
+                    min_info = await get_product_minimums(exchange, pid)
+                    min_quote = float(min_info.get("quote_min_size", 0) or 0)
+                    max_min_quote = max(max_min_quote, min_quote)
+                except Exception as exc:
+                    logger.warning("Adaptive pass: minimums unavailable for %s: %s", pid, exc)
+                    max_min_quote = 0.0
+                    break
+            if max_min_quote <= 0:
+                continue  # Cannot price one deal — fail closed.
+            required_pct = (max_min_quote * multiplier) / float(aggregate) * 100.0
+            states.append(AdaptiveBotState(
+                bot_id=bot.id,
+                target_pct=float(bot.bot_rebalancer_target_pct),
+                open_deals=len(open_positions),
+                effective_max=int(effective_max),
+                required_per_deal_pct=required_pct,
+                utilization=(utilization / 100.0) if utilization is not None else None,
+            ))
+            live_by_id[bot.id] = float(bot.budget_percentage or 0.0)
+        except Exception as exc:
+            logger.warning("Adaptive pass skipped bot %s: %s", getattr(bot, "id", None), exc)
+
+    if not states:
+        return 0
+    allocations = compute_adaptive_allocations(states, float(group.max_total_pct or 0.0))
+    by_id = {b.id: b for b in participants}
+    rewritten = 0
+    for bot_id, effective in allocations.items():
+        bot = by_id[bot_id]
+        if abs(effective - live_by_id[bot_id]) > ADAPTIVE_WRITE_EPSILON_PCT:
+            bot.budget_percentage = round(effective, 2)
+            rewritten += 1
+    if rewritten:
+        await db.commit()
+        moved = {bid: round(eff, 2) for bid, eff in allocations.items() if abs(eff - live_by_id[bid]) > 0}
+        logger.info("Adaptive budgets account=%s %s: %s", account_id, base_currency, moved)
+    return rewritten

@@ -226,4 +226,6 @@ class BotRebalancerSaveRequest(BaseModel):
     base_currency: str
     max_total_pct: float                    # group-level max (1..300)
     overweight_tolerance_pct: float = 5.0   # % above target before gating kicks in
+    # Adaptive mode toggle. None = leave unchanged (older clients omit it).
+    adaptive_enabled: Optional[bool] = None
     bots: List[BotRebalancerBotSlot]

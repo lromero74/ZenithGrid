@@ -355,6 +355,12 @@ async def _load_positions_and_feed_gate(runner, db: AsyncSession, bot: Bot):
             runner.exchange, bot, open_positions,
         )
 
+        # Adaptive budgets: throttled group pass that lends idle bots' unused
+        # share to full bots (best-effort; never breaks this bot's cycle).
+        from app.services.rebalance.adaptive_budgets import maybe_run_adaptive_pass
+
+        await maybe_run_adaptive_pass(runner, db, bot)
+
     return open_positions, pairs_with_positions
 
 

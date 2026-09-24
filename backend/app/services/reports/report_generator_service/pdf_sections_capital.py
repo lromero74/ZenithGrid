@@ -178,6 +178,21 @@ def _build_pdf_ai_section(pdf, report_data: Dict, brand_rgb: tuple):
     """Render the AI Summary section with tiered or legacy plain text."""
     br, bg, bb = brand_rgb
     raw_summary = report_data.get("_ai_summary")
+    if isinstance(raw_summary, dict) and "_error" in raw_summary:
+        # Same dead-branch trap as the HTML builder: normalize turns the
+        # error dict truthy, so check it first and say so in the PDF.
+        pdf.ln(6)
+        pdf.set_font("Helvetica", "B", 12)
+        pdf.set_text_color(br, bg, bb)
+        pdf.cell(0, 8, "AI Analysis", new_x="LMARGIN", new_y="NEXT")
+        pdf.ln(2)
+        pdf.set_font("Helvetica", "", 10)
+        pdf.set_text_color(60, 60, 60)
+        pdf.multi_cell(
+            0, 6,
+            "AI insights temporarily unavailable — provider rate-limited or credits exhausted.",
+        )
+        return
     tiered = _normalize_ai_summary(raw_summary)
     if tiered:
         _render_pdf_tiers(pdf, tiered, br, bg, bb)
