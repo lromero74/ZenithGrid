@@ -1,5 +1,26 @@
 # Changelog
 
+## [v3.53.8] - 2026-09-24
+
+### Fixed
+
+- News videos no longer load from YouTube before you agree to functional
+  cookies. The player shows a short prompt instead (play once, always allow,
+  or open cookie settings), just like the TradingView charts. Because the
+  cookie policy now covers YouTube too, everyone is asked once more.
+- The cookie banner, cookie preferences, and Settings → Privacy & cookies now
+  name YouTube, and list every outside service your browser talks to
+  directly (Cloudflare, YouTube, TradingView, and news publishers for images
+  not yet cached), since each one can see your IP address.
+- Paging through the changelog in the About window no longer stalls the
+  server while it checks GitHub for new versions on every page.
+
+### Changed
+
+- Internal cleanup with no behavior change: the Lode Runner and Dino Runner
+  games' drawing code and help screens now live in their own files, and the
+  test suite no longer reaches out to the internet.
+
 ## [v3.53.7] - 2026-09-24
 
 ### Fixed
