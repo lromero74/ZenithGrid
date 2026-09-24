@@ -6,6 +6,7 @@
 import { useCookieConsent } from './CookieConsentContext'
 import { useConfirm } from '../../contexts/ConfirmContext'
 import { useNotifications } from '../../contexts/NotificationContext'
+import { ThirdPartyServicesList } from './ThirdPartyServicesList'
 
 export function PrivacyCookiesSection() {
   const { status, choices, decidedAt, setPreferencesOpen, withdrawFunctional } = useCookieConsent()
@@ -23,8 +24,8 @@ export function PrivacyCookiesSection() {
     const ok = await confirm({
       title: 'Withdraw functional cookie consent?',
       message:
-        'TradingView price charts will stop loading until you allow them again — ' +
-        'you will see a consent prompt instead of the chart.\n\n' +
+        'TradingView price charts and YouTube news videos will stop loading ' +
+        'until you allow them again — you will see a consent prompt instead.\n\n' +
         'Your login session, bots, deals, and everything else keep working. ' +
         'Strictly-necessary security cookies cannot be withdrawn: the site ' +
         'cannot function without them.',
@@ -36,7 +37,9 @@ export function PrivacyCookiesSection() {
     addToast({
       type: 'info',
       title: 'Consent withdrawn',
-      message: 'TradingView charts are blocked until you allow functional cookies again.',
+      message:
+        'TradingView charts and YouTube videos are blocked until you allow ' +
+        'functional cookies again.',
     })
   }
 
@@ -51,9 +54,9 @@ export function PrivacyCookiesSection() {
       </div>
       <p className="text-xs text-slate-400 mb-3">
         ZenithGrid itself sets no cookies. Functional cookies come only from the
-        optional TradingView charts. Strictly-necessary security cookies are
-        always on — the site cannot be delivered without them. Your choice is
-        remembered on this device.
+        optional TradingView charts and YouTube videos. Strictly-necessary
+        security cookies are always on — the site cannot be delivered without
+        them. Your choice is remembered on this device.
       </p>
       <div className="flex flex-wrap gap-2">
         <button
@@ -72,6 +75,9 @@ export function PrivacyCookiesSection() {
             Withdraw functional consent
           </button>
         )}
+      </div>
+      <div className="mt-4">
+        <ThirdPartyServicesList />
       </div>
     </div>
   )

@@ -8,8 +8,11 @@
  * file only exports components (react-refresh).
  */
 
-/** Bump to re-prompt every visitor after a policy/usage change. */
-export const COOKIE_POLICY_VERSION = 1
+/**
+ * Bump to re-prompt every visitor after a policy/usage change.
+ * v2: YouTube video embeds joined TradingView in the functional category.
+ */
+export const COOKIE_POLICY_VERSION = 2
 export const CONSENT_STORAGE_KEY = 'zenith-cookie-consent'
 
 export interface CookieChoices {

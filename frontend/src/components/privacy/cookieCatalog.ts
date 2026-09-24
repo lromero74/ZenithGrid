@@ -7,8 +7,12 @@
  * cookies:
  * - Cloudflare (strictly necessary security cookies, set at the network edge
  *   before the page loads — they cannot be gated client-side, only disclosed).
- * - TradingView (functional embeds, loaded only when a chart is opened AND
- *   the visitor allows functional cookies).
+ * - TradingView and YouTube (functional embeds, loaded only when a chart or
+ *   video is opened AND the visitor allows functional cookies).
+ *
+ * THIRD_PARTY_SERVICES separately discloses every outside service the
+ * visitor's browser contacts directly — each one sees their network address,
+ * cookies or not.
  */
 
 export interface CookieEntry {
@@ -54,12 +58,12 @@ export const COOKIE_CATEGORIES: CookieCategory[] = [
   },
   {
     id: 'functional',
-    title: 'Functional (embedded charts)',
+    title: 'Functional (embedded charts and videos)',
     description:
-      'Used only by the optional TradingView price charts. Nothing from ' +
-      'TradingView loads — and no TradingView cookie is set — until a chart ' +
-      'is opened and these cookies are allowed. The built-in lightweight ' +
-      'charts keep working without them.',
+      'Used only by the optional TradingView price charts and YouTube news ' +
+      'videos. Neither loads — and neither sets a cookie — until a chart or ' +
+      'video is opened and these cookies are allowed. The built-in lightweight ' +
+      'charts and everything else keep working without them.',
     alwaysOn: false,
     cookies: [
       {
@@ -70,6 +74,46 @@ export const COOKIE_CATEGORIES: CookieCategory[] = [
           'Exact names are set by TradingView and may change.',
         expiry: 'Set by TradingView (session to persistent)',
       },
+      {
+        name: 'Playback and preference cookies set by YouTube',
+        provider: 'YouTube (youtube.com)',
+        purpose:
+          'Play embedded news videos and remember player settings. Exact ' +
+          'names are set by YouTube (Google) and may change.',
+        expiry: 'Set by YouTube (session to persistent)',
+      },
     ],
+  },
+]
+
+export interface ThirdPartyService {
+  name: string
+  when: string
+}
+
+/**
+ * Outside services the visitor's browser contacts directly. Each sees the
+ * visitor's network (IP) address when it is contacted.
+ */
+export const THIRD_PARTY_SERVICES: ThirdPartyService[] = [
+  {
+    name: 'Cloudflare',
+    when: 'Every visit — it delivers and protects the whole site.',
+  },
+  {
+    name: 'YouTube (Google)',
+    when:
+      'When news video thumbnails are shown, and when a video plays ' +
+      '(playback only after you allow functional cookies).',
+  },
+  {
+    name: 'TradingView',
+    when: 'Only when you open a TradingView chart and allow functional cookies.',
+  },
+  {
+    name: 'News publishers',
+    when:
+      'When a news article image has not been cached by ZenithGrid yet, it ' +
+      "loads from the publisher's own site.",
   },
 ]
