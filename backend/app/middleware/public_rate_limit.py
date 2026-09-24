@@ -10,6 +10,8 @@ from collections import defaultdict
 from starlette.types import ASGIApp, Receive, Scope, Send
 from starlette.responses import JSONResponse
 
+from app.utils.client_ip import client_ip_from_scope
+
 # Public path prefixes that should be rate-limited
 _PUBLIC_PREFIXES = (
     "/api/ticker/",
@@ -49,15 +51,7 @@ class PublicEndpointRateLimiter:
             await self.app(scope, receive, send)
             return
 
-        # Extract client IP (X-Forwarded-For from Nginx, fallback to direct)
-        client_ip = None
-        for header_name, header_value in scope.get("headers", []):
-            if header_name == b"x-forwarded-for":
-                client_ip = header_value.decode().split(",")[0].strip()
-                break
-        if not client_ip:
-            client = scope.get("client")
-            client_ip = client[0] if client else "unknown"
+        client_ip = client_ip_from_scope(scope)
 
         now = time.time()
         cutoff = now - _WINDOW
