@@ -8,16 +8,18 @@ come from a header the client can write.
 Resolution order:
 1. ``CF-Connecting-IP`` — production ingress is Cloudflare, which overwrites
    this header on every request, so a client cannot forge it through the edge.
-2. The RIGHTMOST ``X-Forwarded-For`` entry — proxies append the peer they saw,
-   so the last hop was written by the nearest proxy. The leftmost entry is
-   whatever the client sent and is never trusted.
+2. The rightmost ``X-Forwarded-For`` hop that is not loopback. Proxies append
+   the peer they saw, so walking from the right past our own local proxies
+   (nginx appends cloudflared's loopback address) reaches the hop Cloudflare
+   appended. The client can only prepend, so the leftmost, client-written
+   entries are never reached while a real hop exists.
 3. The socket peer address.
 
-The socket peer alone is not enough: the Cloudflare tunnel reaches uvicorn over
-``::1``, which uvicorn's proxy-header middleware does not trust by default, so
-every visitor would collapse into one bucket.
+The socket peer alone is not enough: in production the request arrives from
+nginx/cloudflared on loopback, so every visitor would collapse into one bucket.
 """
 
+import ipaddress
 from typing import Optional
 
 from starlette.requests import Request
@@ -35,9 +37,18 @@ def resolve_client_ip(
         return cf_connecting_ip.strip()
     if x_forwarded_for:
         hops = [hop.strip() for hop in x_forwarded_for.split(",") if hop.strip()]
-        if hops:
-            return hops[-1]
+        for hop in reversed(hops):
+            if not _is_loopback(hop):
+                return hop
     return peer_host or _UNKNOWN
+
+
+def _is_loopback(host: str) -> bool:
+    """True for our own local proxy hops (127.0.0.0/8, ::1)."""
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
 
 
 def client_ip_from_scope(scope: dict) -> str:

@@ -40,6 +40,21 @@ class TestResolveClientIp:
         """Edge: one hop — the entry the proxy appended is the client."""
         assert resolve_client_ip(None, "203.0.113.9", "127.0.0.1") == "203.0.113.9"
 
+    def test_skips_local_proxy_hops(self):
+        """Prod chain: CF appends the client, then nginx appends cloudflared's
+        loopback address. Loopback hops are our own proxies, never the client."""
+        assert resolve_client_ip(None, "6.6.6.6, 203.0.113.9, ::1", "127.0.0.1") == "203.0.113.9"
+        assert resolve_client_ip(None, "203.0.113.9, 127.0.0.1, 127.0.0.1", "127.0.0.1") == "203.0.113.9"
+
+    def test_only_loopback_hops_fall_back_to_peer(self):
+        """Edge: a purely local request (health checks) keys on the peer."""
+        assert resolve_client_ip(None, "127.0.0.1, ::1", "::1") == "::1"
+
+    def test_unparseable_hop_is_treated_as_client(self):
+        """Failure: a garbage rightmost hop is not a trusted proxy; it becomes
+        the key rather than letting the walk reach a client-written entry."""
+        assert resolve_client_ip(None, "6.6.6.6, not-an-ip", "127.0.0.1") == "not-an-ip"
+
     def test_blank_headers_fall_back_to_peer(self):
         """Edge: empty/whitespace headers are ignored, not returned as ''."""
         assert resolve_client_ip("  ", " , ", "10.0.0.5") == "10.0.0.5"
