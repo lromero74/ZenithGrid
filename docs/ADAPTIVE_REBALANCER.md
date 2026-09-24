@@ -1,0 +1,65 @@
+# Adaptive Bot-Budget Allocation
+
+The Bot Budget Rebalancer sliders set each bot's **target** allocation
+(`bot_rebalancer_target_pct`). Saving writes the target straight into the
+bot's live `budget_percentage`. With **Adaptive allocation** switched on for
+a currency group, the monitor additionally moves budget between bots on its
+own — reversibly, and never above the group's Max Total Allocation.
+
+## When it moves money
+
+A pass runs at most every 5 minutes per (account, currency) group, and only
+when **both** of these hold:
+
+- A **borrower** is full: open deals >= its effective max (soft-ceiling max
+  when the soft ceiling is enabled, else configured max deals).
+- A **lender** is idle: below capacity with unused target share.
+
+If every bot is below capacity there is no contention and the pass is a
+no-op — targets stand as-is.
+
+## How much moves
+
+- The borrower asks for **one more soft-ceiling-sized deal**. Big asks are
+  served progressively, one deal per pass, while the borrower stays full.
+- The lender gives down to a **floor of one soft-ceiling deal**: the same
+  per-deal cost the soft-ceiling calculation uses
+  (`largest minimum order × DCA multiplier`, as % of aggregate), so there is
+  exactly one formula for "what a deal costs". A bot that cannot afford even
+  one deal at its target never lends; unknown minimums/aggregate/utilization
+  fail closed (that bot sits the pass out).
+- Multiple borrowers split the spare pro-rata. Totals are conserved, so the
+  group can never exceed Max Total Allocation by construction.
+
+## Reversibility
+
+Every pass recomputes from the slider targets — nothing is remembered. When
+the borrower cools off or the lender gets busy again, the next pass puts
+everyone back toward target automatically. Adjustments under 0.05pp snap to
+target so the live budget does not churn over noise.
+
+## Coherence with the overweight gate
+
+The overweight gate compares deployed capital against the **live** budget,
+not the slider target (they are equal when adaptive is off, via the save
+write-through). A temporary adaptive bump therefore raises what the bot may
+deploy instead of getting the bot gated for using it.
+
+## UI
+
+With adaptive on, each slider keeps showing the draggable **target**, plus:
+
+- a white tick on the track at the **live** allocation,
+- a `live%` readout with `tgt x` beside it,
+- a `+x.x` boost pill (borrower) or `−x.x` lent pill (lender),
+- an `Adaptive • live` badge in the group header while any bot is moved
+  (`Adaptive` alone when everything sits at target).
+
+## Ops notes
+
+- Toggle per group, persisted on `BotRebalancerGroup.adaptive_enabled`
+  (migration `104_rebalancer_adaptive_enabled`, default off). The save API
+  accepts `adaptive_enabled`; omitting it leaves the stored value alone.
+- Strictly account-scoped: a pass reads and writes one `account_id` only.
+- Best-effort by design: a failed pass logs a warning and never breaks the
+  bot's monitor cycle.

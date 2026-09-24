@@ -4077,7 +4077,10 @@
   "backend/app/services/coin_category_filter.py": {
     "classes": {},
     "functions": [
-      "filter_pairs_by_allowed_categories"
+      "_row_applies_to_exchange",
+      "filter_pairs_by_allowed_categories",
+      "get_account_exchange",
+      "reset_account_exchange_cache"
     ]
   },
   "backend/app/services/coin_review_service.py": {
@@ -4139,7 +4142,10 @@
     "classes": {},
     "functions": [
       "_get_last_delist_risk_run_timestamp",
+      "_in_scope",
+      "_normalize_exchange",
       "_record_delist_risk_run_timestamp",
+      "build_delist_blacklist_reason",
       "build_delist_reason",
       "category_of",
       "parse_prior_category",
@@ -4699,6 +4705,17 @@
       "record_order",
       "set_subsystem",
       "subsystem"
+    ]
+  },
+  "backend/app/services/rebalance/adaptive_budgets.py": {
+    "classes": {},
+    "functions": [
+      "_is_finite_positive",
+      "adaptive_pass_due",
+      "compute_adaptive_allocations",
+      "maybe_run_adaptive_pass",
+      "reset_adaptive_pass_throttle",
+      "run_adaptive_budget_pass"
     ]
   },
   "backend/app/services/rebalance/rebalance_monitor.py": {

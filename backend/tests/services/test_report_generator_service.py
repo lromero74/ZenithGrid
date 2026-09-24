@@ -504,6 +504,22 @@ class TestBuildReportHtmlCspCompliance:
         assert "<script" not in html.lower()
 
     @patch("app.services.reports.report_generator_service.html_builder.get_brand", return_value=MOCK_BRAND)
+    def test_provider_failure_shows_unavailable_note(self, mock_brand):
+        """An {"_error": ...} summary must say insights are unavailable.
+
+        Regression: _normalize_ai_summary turned the error dict into the
+        truthy {"simple": None, "detailed": None}, so the dead elif rendered
+        an empty AI section and the note never showed.
+        """
+        html = build_report_html(BuildReportHtmlParams(
+            report_data=_minimal_report_data(),
+            ai_summary={"_error": "all_providers_failed"},
+            user_name="Test User",
+            period_label="Jan 1 - Jan 7, 2026",
+        ))
+        assert "temporarily unavailable" in html
+
+    @patch("app.services.reports.report_generator_service.html_builder.get_brand", return_value=MOCK_BRAND)
     def test_string_ai_summary_uses_single_section(self, mock_brand):
         """Plain string ai_summary should render as single section (no tabs)."""
         html = build_report_html(BuildReportHtmlParams(
