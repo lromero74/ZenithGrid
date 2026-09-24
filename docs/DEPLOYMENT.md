@@ -1,17 +1,20 @@
 # Production Deployment
 
-> **Current production topology (as of 2026-09-23):** AWS Lightsail instance
-> `zenithgrid` (us-east-1a, Ubuntu 24.04). History: Lightsail 2026-06-13 →
-> fedora.local 2026-07-29 → Lightsail 2026-09-23 (fedora outage recovery).
-> Fedora's ZenithGrid stack is fully stopped and disabled — see
-> [Failback to fedora.local](#failback-to-fedorallocal) before touching it.
+> **Current production topology (as of 2026-09-24):** fedora.local,
+> `zenith-box` distrobox (user unit `zenithgrid-local.service`). History:
+> Lightsail 2026-06-13 → fedora.local 2026-07-29 → Lightsail 2026-09-23
+> (fedora outage recovery) → fedora.local 2026-09-24 (cost: bots did not
+> cover the $44/mo large_3_0). Lightsail `zenithgrid-large` is **stopped**
+> (units disabled); clean snapshot `zenithgrid-large-fedora-failback-20260924`
+> retained (~$8/mo). See [Failback to fedora.local](#failback-to-fedorallocal)
+> — it now documents the completed return, kept as the repeatable runbook.
 
 ## Where production runs
 
 | Item | Value |
 |------|-------|
-| Host | Lightsail `zenithgrid-large`, us-east-1a, Ubuntu 24.04, bundle `large_3_0` (2 vCPU / 8 GB / 160 GB, $44/mo). Upsized from `medium_3_0` on 2026-09-23: a warming trader burned the burstable burst credits to zero in ~1h and throttled at the 20% baseline (see the burst lesson in `docs/SCALABILITY_ROADMAP.md`). Migration path was snapshot → new instance → static-IP swap (no in-place plan change in the CLI); snapshot `zenithgrid-large-mig` retained. |
-| Network | Static IP `REDACTED-IP`; Lightsail firewall open on 22/80/443 |
+| Host | fedora.local, `zenith-box` distrobox (as of 2026-09-24; moved back from Lightsail for cost). Previous: Lightsail `zenithgrid-large`, us-east-1a, Ubuntu 24.04, bundle `large_3_0` (2 vCPU / 8 GB / 160 GB, $44/mo) — now **stopped**, units disabled, clean snapshot `zenithgrid-large-fedora-failback-20260924` retained. Upsize lesson from 2026-09-23 kept below: a warming trader burned the burstable burst credits to zero in ~1h and throttled at the 20% baseline (see the burst lesson in `docs/SCALABILITY_ROADMAP.md`). |
+| Network | Cloudflare Tunnel (fedora `cloudflared` user unit); no inbound ports needed. Previous: static IP `REDACTED-IP`, Lightsail firewall 22/80/443 |
 | SSH | `ssh -i ~/.ssh/lightsail/zenithgrid-2026-09.pem ubuntu@REDACTED-IP` (key is 600, Mac only — the host holds **no** GitHub credentials) |
 | App services | Native systemd **system** units: `zenithgrid-web.service` (web, `127.0.0.1:8100`) + `zenithgrid-trader.service` (trader, `127.0.0.1:8101`). No distrobox, no user units — the fedora orphan-on-stop problem does not apply. |
 | Data services | Native PostgreSQL 16 (`127.0.0.1:5432`, db `zenithgrid`, role `zenithgrid_app`) + redis-server (`127.0.0.1:6379`) |
@@ -97,6 +100,17 @@ each would acquire the lease and trade; see failback warning below).
 Production DB backups (nightly fulls + WAL differentials to S3) are documented
 in [docs/DB_BACKUPS.md](DB_BACKUPS.md). The timer, script, and bucket already
 exist — re-run that page's host setup if prod ever moves again.
+
+## Stream warmup tuning (do not "restore defaults")
+
+Lightsail's `backend/.env` carried intentionally reduced warmup concurrency
+(fedora's does not — its `.env` is the untouched July original):
+`STREAM_CONNECTION_SHARDS=6`, `STREAM_EVALUATION_WORKERS=4`,
+`STREAM_CANONICAL_CLOSE_REQUESTS_PER_MINUTE=120` (code defaults are 12/8/360).
+Full-rate warmup burns the burstable burst bank in ~1h, throttles the box, and
+starves the event loop into keepalive-ping reconnect storms that reset
+warmup windows. Throttled-but-stable warms monotonically in ~6–12h; do not
+raise these without checking `BurstCapacityTime` headroom first.
 
 ## Operational commands
 
