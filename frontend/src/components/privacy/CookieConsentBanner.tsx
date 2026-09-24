@@ -2,13 +2,14 @@
  * Cookie-consent banner + preferences modal.
  *
  * Shown before any non-essential cookie can be set: the app itself sets no
- * cookies, and the only non-essential source (TradingView embeds) loads
- * exclusively behind this consent. Accept and reject carry equal prominence
- * and nothing is pre-ticked.
+ * cookies, and the only non-essential sources (TradingView and YouTube
+ * embeds) load exclusively behind this consent. Accept and reject carry
+ * equal prominence and nothing is pre-ticked.
  */
 import { useState } from 'react'
 import { useCookieConsent } from './CookieConsentContext'
 import { COOKIE_CATEGORIES } from './cookieCatalog'
+import { ThirdPartyServicesList } from './ThirdPartyServicesList'
 
 function Toggle({
   label,
@@ -109,6 +110,10 @@ function PreferencesModal({ onClose }: { onClose: () => void }) {
           ))}
         </div>
 
+        <div className="mt-4 border-t border-slate-700 pt-4">
+          <ThirdPartyServicesList />
+        </div>
+
         <div className="flex flex-wrap justify-end gap-2 mt-5">
           <button
             type="button"
@@ -158,7 +163,8 @@ export function CookieConsentBanner() {
             <p className="text-xs text-slate-300 flex-1">
               We use strictly-necessary security cookies to deliver the site,
               and optional functional cookies only for embedded TradingView
-              charts. Nothing non-essential loads until you allow it.{' '}
+              charts and YouTube videos. Nothing non-essential loads until you
+              allow it.{' '}
               <button
                 type="button"
                 onClick={() => setPreferencesOpen(true)}
