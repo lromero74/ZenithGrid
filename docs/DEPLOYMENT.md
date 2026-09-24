@@ -18,8 +18,8 @@
 | SSH | `ssh fedora.local` (Tailscale-backed alias). The host checkout `~/ZenithGrid` has GitHub credentials, so `git pull` works. |
 | App services | One fedora **user** unit, `zenithgrid-local.service`, runs `deployment/run-zenithgrid-local.sh` inside `zenith-box`. That script starts Postgres, Valkey, a web Uvicorn (`PROCESS_ROLE=web`, `127.0.0.1:8100`), and a trader Uvicorn (`PROCESS_ROLE=trader`, `127.0.0.1:8101`, restarted in a loop so a lease conflict never interrupts web). **Distrobox orphan caveat:** a stop or restart can leave the real uvicorn running inside the box; after every restart, check `distrobox enter zenith-box -- ps aux \| grep uvicorn` and kill anything older than the restart. |
 | Data services | PostgreSQL 16 in `zenith-box` (`127.0.0.1:5433`, db `zenithgrid`) + Valkey (`127.0.0.1:6379`) |
-| Web frontend | No nginx. The backend serves `frontend/dist`, a symlink to the active immutable build in `frontend/releases/vX.Y.Z`, and records the previous target in `frontend/.previous-frontend-release`. |
-| TLS / DNS / ingress | Cloudflare edge TLS → Tunnel CNAMEs (`REDACTED-TUNNEL-ID.cfargotunnel.com`, proxied) for `@`+`www` on `bigtruckincrypto.com` and `bigtruckincryptobot.com`, plus `tradebot.romerotechsolutions.com`. The `cloudflared` user unit forwards to `localhost:8100` over `::1`. CF API token: `~/.config/cloudflared/api-token.env` on the Mac (`CF_API_TOKEN`; 600, never committed). |
+| Web frontend | nginx `:80` (`/etc/nginx/conf.d/zenithgrid.conf`, plain HTTP behind the tunnel) serves immutable releases from `/var/www/zenithgrid/current` and proxies `/api/`, `/ws`, `/static/` to `:8100`. `activate-frontend-release.sh` swaps `frontend/dist` → `frontend/releases/vX.Y.Z` and publishes to that root (passwordless sudo). |
+| TLS / DNS / ingress | Cloudflare edge TLS → Tunnel CNAMEs (`REDACTED-TUNNEL-ID.cfargotunnel.com`, proxied) for `@`+`www` on `bigtruckincrypto.com` and `bigtruckincryptobot.com`, plus `tradebot.romerotechsolutions.com`. The `cloudflared` user unit forwards to nginx on `localhost:80`. CF API token: `~/.config/cloudflared/api-token.env` on the Mac (`CF_API_TOKEN`; 600, never committed). |
 | App config | `/home/louis/ZenithGrid/backend/.env` + `.env.banmonitor` (both 600) |
 | Code version | Read live from git tags on the host (`git describe`); the host checkout must resolve to the deployed tag |
 
@@ -54,16 +54,15 @@ snapshot's old data into a live trader.
    ssh fedora.local 'cd ~/ZenithGrid && git fetch --tags origin && git checkout main \
      && git pull --ff-only && git describe --tags --exact-match'
    ```
-3. Build an immutable frontend release inside the box (never into the live
-   `dist` target), then atomically swap the symlink. `activate-frontend-release.sh`
-   also publishes to an nginx root with `sudo`, which fedora lacks, so there
-   do only its symlink swap:
+3. Build the frontend **off-host** from the tagged checkout (never into the
+   live production `dist`), upload it, and activate it:
 
    ```bash
-   ssh fedora.local 'distrobox enter zenith-box -- bash -lc "cd ~/ZenithGrid/frontend \
-     && npm ci && npm run build -- --outDir releases/vX.Y.Z --emptyOutDir"'
-   ssh fedora.local 'cd ~/ZenithGrid/frontend && readlink dist > .previous-frontend-release \
-     && ln -s releases/vX.Y.Z dist.new && python3 -c "import os; os.replace(\"dist.new\", \"dist\")"'
+   VERSION=vX.Y.Z
+   (cd frontend && npm run build -- --outDir "releases/$VERSION" --emptyOutDir)
+   rsync -az --delete "frontend/releases/$VERSION/" \
+     "fedora.local:ZenithGrid/frontend/releases/$VERSION/"
+   ssh fedora.local "cd ~/ZenithGrid && bash deployment/activate-frontend-release.sh $VERSION"
    ```
 4. Refresh `backend/venv` (`backend/venv/bin/python3 -m pip install -r
    backend/requirements.txt`, inside the box) only if dependencies changed.
@@ -76,8 +75,7 @@ snapshot's old data into a live trader.
    (`curl -fsS http://127.0.0.1:8100/api/health` / `:8101` on the host), plus
    the public URL. A prior leader lease can delay the trader by ~30s; allow
    the retry loop and never delete the lease.
-8. Frontend rollback: repoint `dist` to the release named in
-   `.previous-frontend-release`. Backend rollback: check out the previous tag
+8. Frontend rollback: `bash deployment/activate-frontend-release.sh --rollback`. Backend rollback: check out the previous tag
    and restart.
 
 ## Tagged release procedure (Lightsail, when promoted)
