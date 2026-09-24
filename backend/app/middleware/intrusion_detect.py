@@ -16,6 +16,8 @@ import time
 import urllib.parse
 from collections import defaultdict
 
+from app.utils.client_ip import client_ip_from_scope
+
 logger = logging.getLogger(__name__)
 
 # Patterns that indicate injection attempts
@@ -74,16 +76,6 @@ _ip_attempts: dict[str, list[float]] = defaultdict(list)
 # Log file path
 _LOG_DIR = "/var/log/zenithgrid"
 _LOG_FILE = os.path.join(_LOG_DIR, "intrusion.log")
-
-
-def _get_client_ip(scope: dict) -> str:
-    """Extract client IP from ASGI scope, checking X-Forwarded-For."""
-    headers = dict(scope.get("headers", []))
-    xff = headers.get(b"x-forwarded-for", b"").decode()
-    if xff:
-        return xff.split(",")[0].strip()
-    client = scope.get("client")
-    return client[0] if client else "unknown"
 
 
 def _write_log(line: str) -> None:
@@ -169,7 +161,7 @@ class IntrusionDetector:
         if query_string:
             result = _check_body(query_string)
             if result:
-                ip = _get_client_ip(scope)
+                ip = client_ip_from_scope(scope)
                 pattern_type, matched = result
                 path = scope.get("path", "?")
                 self._log_and_track(ip, method, path, pattern_type, matched)
@@ -208,7 +200,7 @@ class IntrusionDetector:
         if body_text:
             result = _check_body(body_text)
             if result:
-                ip = _get_client_ip(scope)
+                ip = client_ip_from_scope(scope)
                 pattern_type, matched = result
                 path = scope.get("path", "?")
                 self._log_and_track(ip, method, path, pattern_type, matched)

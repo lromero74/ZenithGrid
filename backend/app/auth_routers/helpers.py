@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.models import TrustedDevice, User
+from app.utils.client_ip import client_ip_from_request
 
 from app.auth_routers.schemas import GroupResponse, LoginResponse, UserResponse
 
@@ -30,14 +31,6 @@ _DUMMY_HASH = bcrypt.hashpw(b"dummy", bcrypt.gensalt()).decode()
 # Free-tier geolocation API (plain HTTP is a free-tier constraint; swap here
 # if we ever move to a paid HTTPS endpoint)
 _GEOLOCATE_BASE_URL = "http://ip-api.com/json"
-
-
-def get_client_ip(request: Request) -> str:
-    """Extract real client IP — reads X-Forwarded-For first (nginx proxy)."""
-    forwarded = request.headers.get("X-Forwarded-For")
-    if forwarded:
-        return forwarded.split(",")[0].strip()
-    return request.client.host if request.client else "unknown"
 
 
 def create_access_token(user_id: int, email: str, session_id: str = None) -> str:
@@ -214,7 +207,7 @@ async def _create_device_trust(
     device_trust = create_device_trust_token(user.id, device_uuid)
 
     user_agent = request.headers.get("user-agent", "")
-    client_ip = get_client_ip(request)
+    client_ip = client_ip_from_request(request)
     location = await _geolocate_ip(client_ip)
 
     trusted_device = TrustedDevice(
@@ -276,7 +269,7 @@ async def _complete_mfa_login(
     session_expires_at = None
 
     if has_any_limits(policy):
-        client_ip = get_client_ip(http_request)
+        client_ip = client_ip_from_request(http_request)
         try:
             await check_session_limits(user.id, client_ip, policy, db)
 

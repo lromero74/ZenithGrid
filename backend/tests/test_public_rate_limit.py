@@ -6,7 +6,7 @@ Covers:
   - Passes through non-HTTP scopes (websocket)
   - Passes through non-public paths
   - Rate limits public paths after _MAX_REQUESTS
-  - Extracts client IP from X-Forwarded-For header
+  - Extracts client IP via the shared resolver (rightmost X-Forwarded-For hop)
   - Falls back to scope["client"] IP
   - Falls back to "unknown" when no client info
   - Returns 429 with Retry-After header when limited
@@ -264,7 +264,8 @@ class TestIPExtraction:
 
     @pytest.mark.asyncio
     async def test_ip_from_x_forwarded_for_multiple_ips(self, middleware):
-        """Edge case: X-Forwarded-For with multiple IPs should use the first."""
+        """Security: multi-hop XFF keys on the proxy-appended (rightmost) hop,
+        never the client-written leftmost entry."""
         headers = [(b"x-forwarded-for", b"1.2.3.4, 5.6.7.8, 9.10.11.12")]
         scope = _make_scope(path="/api/ticker/X", headers=headers)
         receive = AsyncMock()
@@ -272,7 +273,7 @@ class TestIPExtraction:
 
         await middleware(scope, receive, send)
 
-        assert "1.2.3.4" in PublicEndpointRateLimiter._ip_timestamps
+        assert list(PublicEndpointRateLimiter._ip_timestamps) == ["9.10.11.12"]
 
     @pytest.mark.asyncio
     async def test_ip_from_scope_client_fallback(self, middleware):
