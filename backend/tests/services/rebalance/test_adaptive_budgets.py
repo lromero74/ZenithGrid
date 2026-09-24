@@ -324,3 +324,134 @@ async def test_maybe_run_is_throttled_and_never_raises(db_session, _clean_adapti
         reset_adaptive_pass_throttle()
         await maybe_run_adaptive_pass(runner, db_session, stopped)
         assert run_mock.await_count == 0
+
+
+# ---------------------------------------------------------------------------
+# Wave-level runner (monitor-loop trigger; needs no member bot cycle)
+# ---------------------------------------------------------------------------
+#
+# A group whose member bots are starved (slow waves, long scans) must still
+# adapt. The monitor loop calls run_due_adaptive_passes once per iteration so
+# every due adaptive group gets a pass even when none of its bots cycled.
+
+
+@pytest.mark.asyncio
+async def test_due_runner_adapts_every_due_group_without_bot_cycle(db_session, _clean_adaptive_state):
+    """Two adaptive groups on different accounts both move, with no bot cycle.
+
+    One deal = 100 quote_min * 2.0 multiplier = 200 = 2% of 10000
+    aggregate -> lenders 48, borrowers 52.
+    """
+    from app.services.rebalance.adaptive_budgets import run_due_adaptive_passes
+
+    user = await _make_user(db_session, "adaptive-due1@example.com")
+    account_a = await _make_account(db_session, user, name="A")
+    account_b = await _make_account(db_session, user, name="B")
+    await _make_group(db_session, account_a)
+    await _make_group(db_session, account_b)
+    lender_a = await _make_bot(db_session, user, account_a, "LenderA", 50.0)
+    borrower_a = await _make_bot(db_session, user, account_a, "BorrowerA", 50.0)
+    lender_b = await _make_bot(db_session, user, account_b, "LenderB", 50.0)
+    borrower_b = await _make_bot(db_session, user, account_b, "BorrowerB", 50.0)
+    await db_session.commit()
+
+    calls = []
+
+    async def factory(account_id):
+        calls.append(account_id)
+        return _make_exchange()
+
+    p1, p2, p3 = _patch_position_deps(
+        {
+            lender_a.id: [], borrower_a.id: [object()] * 9,
+            lender_b.id: [], borrower_b.id: [object()] * 9,
+        },
+        {
+            lender_a.id: 0.0, borrower_a.id: 95.0,
+            lender_b.id: 0.0, borrower_b.id: 95.0,
+        },
+    )
+    with p1, p2, p3:
+        groups_moved = await run_due_adaptive_passes(db_session, factory)
+
+    assert groups_moved == 2
+    assert sorted(calls) == [account_a.id, account_b.id]
+    for bot, expected in (
+        (lender_a, 48.0), (borrower_a, 52.0),
+        (lender_b, 48.0), (borrower_b, 52.0),
+    ):
+        await db_session.refresh(bot)
+        assert bot.budget_percentage == pytest.approx(expected)
+
+
+@pytest.mark.asyncio
+async def test_due_runner_skips_opted_out_groups(db_session, _clean_adaptive_state):
+    """Disabled or non-adaptive groups never get an exchange built."""
+    from app.services.rebalance.adaptive_budgets import run_due_adaptive_passes
+
+    user = await _make_user(db_session, "adaptive-due2@example.com")
+    manual_account = await _make_account(db_session, user, name="Manual")
+    off_account = await _make_account(db_session, user, name="Off")
+    manual_group = await _make_group(db_session, manual_account, adaptive=True)
+    manual_group.enabled = False
+    await _make_group(db_session, off_account, adaptive=False)
+    await db_session.commit()
+
+    async def factory(account_id):
+        raise AssertionError("exchange must not be built for opted-out groups")
+
+    assert await run_due_adaptive_passes(db_session, factory) == 0
+
+
+@pytest.mark.asyncio
+async def test_due_runner_throttles_repeat_scans(db_session, _clean_adaptive_state):
+    """A second immediate scan runs no passes and builds no exchanges."""
+    from app.services.rebalance.adaptive_budgets import run_due_adaptive_passes
+
+    user = await _make_user(db_session, "adaptive-due3@example.com")
+    account = await _make_account(db_session, user)
+    await _make_group(db_session, account)
+    lender = await _make_bot(db_session, user, account, "Lender", 50.0)
+    borrower = await _make_bot(db_session, user, account, "Borrower", 50.0)
+    await db_session.commit()
+
+    calls = []
+
+    async def factory(account_id):
+        calls.append(account_id)
+        return _make_exchange()
+
+    p1, p2, p3 = _patch_position_deps(
+        {lender.id: [], borrower.id: [object()] * 9},
+        {lender.id: 0.0, borrower.id: 95.0},
+    )
+    with p1, p2, p3:
+        assert await run_due_adaptive_passes(db_session, factory) == 1
+        assert await run_due_adaptive_passes(db_session, factory) == 0
+    assert calls == [account.id]
+
+
+@pytest.mark.asyncio
+async def test_due_runner_never_raises_on_missing_exchange(db_session, _clean_adaptive_state):
+    """An account with no exchange client is skipped; budgets untouched."""
+    from app.services.rebalance.adaptive_budgets import run_due_adaptive_passes
+
+    user = await _make_user(db_session, "adaptive-due4@example.com")
+    account = await _make_account(db_session, user)
+    await _make_group(db_session, account)
+    lender = await _make_bot(db_session, user, account, "Lender", 50.0)
+    borrower = await _make_bot(db_session, user, account, "Borrower", 50.0)
+    await db_session.commit()
+
+    async def factory(account_id):
+        return None
+
+    p1, p2, p3 = _patch_position_deps(
+        {lender.id: [], borrower.id: [object()] * 9},
+        {lender.id: 0.0, borrower.id: 95.0},
+    )
+    with p1, p2, p3:
+        assert await run_due_adaptive_passes(db_session, factory) == 0
+
+    await db_session.refresh(borrower)
+    assert borrower.budget_percentage == pytest.approx(50.0)

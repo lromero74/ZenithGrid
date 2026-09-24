@@ -23,7 +23,7 @@ field — the slider target lives in ``bot_rebalancer_target_pct``).
 import logging
 import time
 from dataclasses import dataclass
-from typing import Any, Optional, Sequence
+from typing import Any, Awaitable, Callable, Optional, Sequence
 
 logger = logging.getLogger(__name__)
 
@@ -265,3 +265,52 @@ async def run_adaptive_budget_pass(db: Any, exchange: Any, account_id: int, base
         moved = {bid: round(eff, 2) for bid, eff in allocations.items() if abs(eff - live_by_id[bid]) > 0}
         logger.info("Adaptive budgets account=%s %s: %s", account_id, base_currency, moved)
     return rewritten
+
+
+async def run_due_adaptive_passes(
+    db: Any,
+    exchange_factory: Callable[[int], Awaitable[Any]],
+) -> int:
+    """Run one adaptive pass for every due adaptive-enabled group.
+
+    The monitor loop calls this once per iteration so a group adapts even
+    when none of its member bots cycled recently (slow waves, long scans).
+    ``exchange_factory`` builds the per-account exchange client (or None
+    when the account has no credentials). Per-group throttling still bounds
+    passes to one per interval. Never raises — returns the number of groups
+    whose live budgets were rewritten.
+    """
+    from sqlalchemy import select
+
+    from app.models.trading import BotRebalancerGroup
+
+    try:
+        result = await db.execute(
+            select(BotRebalancerGroup).where(
+                BotRebalancerGroup.enabled.is_(True),
+                BotRebalancerGroup.adaptive_enabled.is_(True),
+            )
+        )
+        groups = result.scalars().all()
+    except Exception as exc:
+        logger.warning("Adaptive group scan skipped: %s", exc)
+        return 0
+    rewritten_groups = 0
+    for group in groups:
+        account_id = getattr(group, "account_id", None)
+        currency = getattr(group, "base_currency", None)
+        try:
+            if account_id is None or not currency:
+                continue
+            if not adaptive_pass_due(account_id, currency):
+                continue
+            exchange = await exchange_factory(account_id)
+            if exchange is None:
+                continue
+            if await run_adaptive_budget_pass(db, exchange, account_id, currency):
+                rewritten_groups += 1
+        except Exception as exc:
+            logger.warning(
+                "Adaptive group pass skipped for account %s: %s", account_id, exc,
+            )
+    return rewritten_groups

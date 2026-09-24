@@ -4715,7 +4715,8 @@
       "compute_adaptive_allocations",
       "maybe_run_adaptive_pass",
       "reset_adaptive_pass_throttle",
-      "run_adaptive_budget_pass"
+      "run_adaptive_budget_pass",
+      "run_due_adaptive_passes"
     ]
   },
   "backend/app/services/rebalance/rebalance_monitor.py": {
