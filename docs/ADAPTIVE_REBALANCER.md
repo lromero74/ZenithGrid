@@ -9,7 +9,10 @@ own — reversibly, and never above the group's Max Total Allocation.
 ## When it moves money
 
 A pass runs at most every 5 minutes per (account, currency) group, and only
-when **both** of these hold:
+when **both** of these hold. Passes are triggered two ways: every monitor-loop
+iteration scans all due adaptive groups (so a group adapts even when none of
+its member bots cycled recently), and each member bot's own cycle also offers
+a pass — the 5-minute throttle keeps the two triggers from doubling up:
 
 - A **borrower** is full: open deals >= its effective max (soft-ceiling max
   when the soft ceiling is enabled, else configured max deals).
