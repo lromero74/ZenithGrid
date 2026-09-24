@@ -7,7 +7,7 @@
 
 import { useState, useCallback, useMemo, useEffect } from 'react'
 import { HelpCircle } from 'lucide-react'
-import { HelpModal } from '../../HelpModal'
+import { HelpModal, B, Li, Sec } from '../../HelpModal'
 import { GameLayout } from '../../GameLayout'
 import { GameOverModal } from '../../GameOverModal'
 import { CardFace, CardBack, CARD_SIZE_COMPACT } from '../../PlayingCard'
@@ -56,13 +56,13 @@ function ShalasHelp({ onClose }: { onClose: () => void }) {
         <p className="text-[0.65rem] text-slate-500 mb-4">&copy; 2026 David Damir Greene</p>
 
         {/* Goal */}
-        <Section title="Goal">
+        <Sec title="Goal">
           Clear every card from your hand and the table. The discard pile and
           burned pile don&apos;t count — only cards you still control matter.
-        </Section>
+        </Sec>
 
         {/* Setup */}
-        <Section title="Setup">
+        <Sec title="Setup">
           A standard 52-card deck is shuffled and dealt into four areas:
           <ul className="mt-1.5 space-y-1 text-slate-300">
             <Li><B>Row 4</B> (top) — 3 stacks of 2 cards each: one face-down, one face-up on top.</Li>
@@ -70,10 +70,10 @@ function ShalasHelp({ onClose }: { onClose: () => void }) {
             <Li><B>Row 2</B> — 4 face-up cards.</Li>
             <Li><B>Your Hand</B> (bottom) — 5 face-up cards. The rest go to the <B>draw stack</B>.</Li>
           </ul>
-        </Section>
+        </Sec>
 
         {/* Basic play */}
-        <Section title="Playing Cards">
+        <Sec title="Playing Cards">
           <ul className="space-y-1 text-slate-300">
             <Li>Play a card from your hand onto the discard pile. It must be
               <B> equal or higher rank</B> than the current top card.</Li>
@@ -83,10 +83,10 @@ function ShalasHelp({ onClose }: { onClose: () => void }) {
             <Li>When your hand drops below 3 cards, it <B>auto-refills to 5</B> from the draw stack.</Li>
             <Li>You can also click the draw stack at any time to draw an extra card.</Li>
           </ul>
-        </Section>
+        </Sec>
 
         {/* Card order */}
-        <Section title="Card Ranking">
+        <Sec title="Card Ranking">
           <p className="text-slate-300">
             Low to high: <B>A, 3, 4, 5, 6, 7, 8, 9, 10, J, Q, K</B>
           </p>
@@ -98,10 +98,10 @@ function ShalasHelp({ onClose }: { onClose: () => void }) {
           <p className="text-slate-400 text-[0.7rem] mt-1">
             <B>2</B> is not in the normal rank order — it&apos;s a Wildcard (see below).
           </p>
-        </Section>
+        </Sec>
 
         {/* Special cards */}
-        <Section title="Special Cards">
+        <Sec title="Special Cards">
           <div className="space-y-3">
             <SpecialCard color="text-red-400" name="10 — Destroyer">
               Removes itself <B>and the entire discard pile</B> from the
@@ -143,10 +143,10 @@ function ShalasHelp({ onClose }: { onClose: () => void }) {
               bypassing the King block.
             </SpecialCard>
           </div>
-        </Section>
+        </Sec>
 
         {/* Table progression */}
-        <Section title="Table Progression">
+        <Sec title="Table Progression">
           You must empty your hand (and draw stack) before touching the table.
           Then play from the table <B>top to bottom</B>:
           <ol className="mt-1.5 space-y-1 text-slate-300 list-decimal list-inside">
@@ -154,43 +154,43 @@ function ShalasHelp({ onClose }: { onClose: () => void }) {
             <li><B>Row 3</B> next — all face-down (blind plays). Click a stack to flip and play the top card.</li>
             <li><B>Row 2</B> last — the 4 face-up cards.</li>
           </ol>
-        </Section>
+        </Sec>
 
         {/* Blind plays */}
-        <Section title="Blind Plays (Face-Down Cards)">
+        <Sec title="Blind Plays (Face-Down Cards)">
           When playing face-down cards from Row 3 or Row 4, the card is revealed
           as you play it. If it <B>can&apos;t beat the current top</B>, the play fails:
           the revealed card plus <B>the entire discard pile</B> go into your hand.
           The discard resets to empty.
-        </Section>
+        </Sec>
 
         {/* Can't play */}
-        <Section title="Can&apos;t Play?">
+        <Sec title="Can&apos;t Play?">
           If no card in your active area can beat the discard, a <B>&quot;Can&apos;t
           Play&quot;</B> button appears. Clicking it shuffles the discard pile,
           and you take 10 cards from it into your hand. Remaining cards stay
           on the discard pile. This is a penalty — avoid it if you can!
-        </Section>
+        </Sec>
 
         {/* Invalid plays */}
-        <Section title="Invalid Play Penalty">
+        <Sec title="Invalid Play Penalty">
           If you play a card that <B>doesn&apos;t meet the rank requirement</B>,
           you pick up the played card plus the entire discard pile into your hand.
           The discard resets to empty.
-        </Section>
+        </Sec>
 
         {/* Multiplayer mechanics */}
-        <Section title="Multiplayer Mechanics">
+        <Sec title="Multiplayer Mechanics">
           In multiplayer games, some cards have additional effects:
           <ul className="mt-1.5 space-y-1 text-slate-300">
             <Li><B>7 — Push</B>: Playing a 7 pushes the discard pile to your opponent. They must take it into their hand.</Li>
             <Li><B>3 — Block</B>: If your opponent plays a 7 to push the pile to you, playing a 3 blocks the push and sends it back.</Li>
             <Li><B>4-of-a-Kind — Block &amp; Burn</B>: Completing a 4-of-a-kind also blocks a push — the pile is burned instead of being received.</Li>
           </ul>
-        </Section>
+        </Sec>
 
         {/* Strategy tips */}
-        <Section title="Strategy Tips">
+        <Sec title="Strategy Tips">
           <ul className="space-y-1 text-slate-300">
             <Li>Save <B>10s</B> (Destroyers) for when the discard pile is large — burn more cards at once.</Li>
             <Li>Use <B>2s</B> (Wildcards) to reset a high discard rank back down to something manageable.</Li>
@@ -200,10 +200,10 @@ function ShalasHelp({ onClose }: { onClose: () => void }) {
             <Li>Keep your hand small when possible — a huge hand means more cards to clear later.</Li>
             <Li>Draw extra cards when the draw stack is running low to keep options open.</Li>
           </ul>
-        </Section>
+        </Sec>
 
         {/* Controls */}
-        <Section title="Controls">
+        <Sec title="Controls">
           <ul className="space-y-1 text-slate-300">
             <Li><B>Click</B> a hand card to select it. Click more of the same rank to multi-select.</Li>
             <Li><B>Double-click</B> a hand card to play it instantly.</Li>
@@ -212,7 +212,7 @@ function ShalasHelp({ onClose }: { onClose: () => void }) {
             <Li><B>Draw stack</B> — click to draw an extra card into your hand.</Li>
             <Li>Yellow highlight shows which cards are currently clickable.</Li>
           </ul>
-        </Section>
+        </Sec>
 
         <div className="mt-4 pt-3 border-t border-slate-700 text-center">
           <button onClick={onClose} className="px-6 py-2 text-sm rounded-lg bg-slate-700 text-slate-200 hover:bg-slate-600 transition-colors">
@@ -223,15 +223,6 @@ function ShalasHelp({ onClose }: { onClose: () => void }) {
   )
 }
 
-function Section({ title, children }: { title: string; children: React.ReactNode }) {
-  return (
-    <div className="mb-4">
-      <h3 className="text-sm font-semibold text-slate-200 mb-1">{title}</h3>
-      <div className="text-xs leading-relaxed text-slate-400">{children}</div>
-    </div>
-  )
-}
-
 function SpecialCard({ color, name, children }: { color: string; name: string; children: React.ReactNode }) {
   return (
     <div className="pl-3 border-l-2 border-slate-700">
@@ -239,14 +230,6 @@ function SpecialCard({ color, name, children }: { color: string; name: string; c
       <div className="text-xs text-slate-400 leading-relaxed">{children}</div>
     </div>
   )
-}
-
-function Li({ children }: { children: React.ReactNode }) {
-  return <li className="flex gap-1.5 text-xs"><span className="text-slate-600 mt-0.5">•</span><span>{children}</span></li>
-}
-
-function B({ children }: { children: React.ReactNode }) {
-  return <span className="text-white font-medium">{children}</span>
 }
 
 // ── Multiplayer imports ──────────────────────────────────────────────

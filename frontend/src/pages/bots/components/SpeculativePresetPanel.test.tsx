@@ -22,6 +22,10 @@ vi.mock('../../../services/api', () => ({
 
 import { SpeculativePresetPanel } from './SpeculativePresetPanel'
 
+// The panel loads bucket info in an effect; let that promise resolve inside
+// act() so its state update doesn't land after the test (React act warning).
+const settleBucketFetch = () => act(async () => {})
+
 const makeProps = (overrides: Partial<React.ComponentProps<typeof SpeculativePresetPanel>> = {}) => ({
   strategyConfig: {} as Record<string, unknown>,
   onChange: vi.fn(),
@@ -63,16 +67,17 @@ describe('SpeculativePresetPanel', () => {
     expect(screen.queryByText(/under 20%/i)).not.toBeInTheDocument()
   })
 
-  it('renders the warning banner when speculative is selected', () => {
+  it('renders the warning banner when speculative is selected', async () => {
     render(
       <SpeculativePresetPanel
         {...makeProps({ strategyConfig: { ai_risk_preset: 'speculative' } })}
       />
     )
+    await settleBucketFetch()
     expect(screen.getByText(/under 20%/i)).toBeInTheDocument()
   })
 
-  it('requires the confirmation checkbox before allowing save', () => {
+  it('requires the confirmation checkbox before allowing save', async () => {
     const onBlockingStateChange = vi.fn()
     render(
       <SpeculativePresetPanel
@@ -82,6 +87,7 @@ describe('SpeculativePresetPanel', () => {
         })}
       />
     )
+    await settleBucketFetch()
     // Confirmation unchecked by default → blocked.
     expect(onBlockingStateChange).toHaveBeenCalledWith(expect.objectContaining({ blocked: true }))
     const checkbox = screen.getByLabelText(/I understand the risk/i)
@@ -91,7 +97,7 @@ describe('SpeculativePresetPanel', () => {
     expect(onBlockingStateChange).toHaveBeenCalledWith(expect.objectContaining({ blocked: false }))
   })
 
-  it('blocks save with actionable copy when the account bucket is 0', () => {
+  it('blocks save with actionable copy when the account bucket is 0', async () => {
     const onBlockingStateChange = vi.fn()
     render(
       <SpeculativePresetPanel
@@ -102,6 +108,7 @@ describe('SpeculativePresetPanel', () => {
         })}
       />
     )
+    await settleBucketFetch()
     // Actionable copy points the user to the Speculative Bucket settings.
     expect(screen.getByText(/Speculative Bucket/i)).toBeInTheDocument()
     expect(onBlockingStateChange).toHaveBeenCalledWith(
@@ -149,7 +156,7 @@ describe('SpeculativePresetPanel', () => {
     expect(onBlockingStateChange).toHaveBeenCalledWith({ blocked: false, reason: null })
   })
 
-  it('does not block save on unsupported strategy even if speculative was picked earlier', () => {
+  it('does not block save on unsupported strategy even if speculative was picked earlier', async () => {
     // User picked speculative on indicator_based, then switched strategy to grid_trading.
     // The panel disappears AND must clear any prior blocking state.
     const onBlockingStateChange = vi.fn()
@@ -163,6 +170,7 @@ describe('SpeculativePresetPanel', () => {
         })}
       />
     )
+    await settleBucketFetch()
     expect(onBlockingStateChange).toHaveBeenCalledWith({ blocked: false, reason: null })
   })
 

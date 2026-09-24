@@ -1,6 +1,6 @@
 import { useState, useCallback, useEffect, useRef, useMemo} from 'react'
 import { HelpCircle } from 'lucide-react'
-import { HelpModal } from '../../HelpModal'
+import { HelpModal, B, Li, Sec } from '../../HelpModal'
 import { GameLayout } from '../../GameLayout'
 import { GameOverModal } from '../../GameOverModal'
 import { DifficultySelector } from '../../DifficultySelector'
@@ -30,14 +30,14 @@ function BackgammonHelp({ onClose }: { onClose: () => void }) {
         <h2 className="text-lg font-bold text-white mb-4">How to Play Backgammon</h2>
 
         {/* Goal */}
-        <Section title="Goal">
+        <Sec title="Goal">
           Be the first player to move all 15 of your checkers off the board
           (called <B>bearing off</B>). You play as <B>white</B> against
           a <B>brown</B> AI opponent.
-        </Section>
+        </Sec>
 
         {/* Board Layout */}
-        <Section title="Board Layout">
+        <Sec title="Board Layout">
           <ul className="space-y-1 text-slate-300">
             <Li>The board has <B>24 narrow triangles</B> called points,
               numbered 1 through 24.</Li>
@@ -46,10 +46,10 @@ function BackgammonHelp({ onClose }: { onClose: () => void }) {
               The AI&apos;s home board is on the opposite side.</Li>
             <Li>A center strip called the <B>bar</B> divides the board in half.</Li>
           </ul>
-        </Section>
+        </Sec>
 
         {/* Starting Position */}
-        <Section title="Starting Position">
+        <Sec title="Starting Position">
           Each player begins with 15 checkers arranged in a fixed pattern:
           <ul className="space-y-1 text-slate-300 mt-1">
             <Li><B>2 checkers</B> on your farthest point from home</Li>
@@ -57,10 +57,10 @@ function BackgammonHelp({ onClose }: { onClose: () => void }) {
             <Li><B>3 checkers</B> near the midpoint</Li>
             <Li><B>5 checkers</B> in your home board area</Li>
           </ul>
-        </Section>
+        </Sec>
 
         {/* Dice & Moving */}
-        <Section title="Dice &amp; Moving">
+        <Sec title="Dice &amp; Moving">
           <ul className="space-y-1 text-slate-300">
             <Li>Click <B>Roll Dice</B> to roll two dice on your turn.</Li>
             <Li>Each die is a separate move &mdash; you must use both if
@@ -72,10 +72,10 @@ function BackgammonHelp({ onClose }: { onClose: () => void }) {
             <Li>If only one die can be used, you must play the <B>larger
               value</B> when possible.</Li>
           </ul>
-        </Section>
+        </Sec>
 
         {/* How to Move */}
-        <Section title="How to Move">
+        <Sec title="How to Move">
           <ul className="space-y-1 text-slate-300">
             <Li><B>Click</B> one of your white checkers to select it. Valid
               destinations will be highlighted.</Li>
@@ -86,10 +86,10 @@ function BackgammonHelp({ onClose }: { onClose: () => void }) {
             <Li>You <B>cannot</B> land on a point held by two or more
               opponent checkers &mdash; it is blocked.</Li>
           </ul>
-        </Section>
+        </Sec>
 
         {/* Hitting & the Bar */}
-        <Section title="Hitting &amp; the Bar">
+        <Sec title="Hitting &amp; the Bar">
           <ul className="space-y-1 text-slate-300">
             <Li>A single checker sitting alone on a point is called
               a <B>blot</B>.</Li>
@@ -101,10 +101,10 @@ function BackgammonHelp({ onClose }: { onClose: () => void }) {
               a die value. If all entry points are blocked, you lose
               your turn.</Li>
           </ul>
-        </Section>
+        </Sec>
 
         {/* Bearing Off */}
-        <Section title="Bearing Off">
+        <Sec title="Bearing Off">
           <ul className="space-y-1 text-slate-300">
             <Li>Once <B>all 15</B> of your checkers are in your home board
               (points 1-6), you may begin bearing off.</Li>
@@ -117,10 +117,10 @@ function BackgammonHelp({ onClose }: { onClose: () => void }) {
             <Li>Click the <B>bear-off tray</B> after selecting a checker
               to remove it from the board.</Li>
           </ul>
-        </Section>
+        </Sec>
 
         {/* AI Opponent */}
-        <Section title="AI Opponent">
+        <Sec title="AI Opponent">
           <ul className="space-y-1 text-slate-300">
             <Li>The AI evaluates each possible move and picks the best
               one using a scoring system.</Li>
@@ -129,10 +129,10 @@ function BackgammonHelp({ onClose }: { onClose: () => void }) {
               checkers), and advancing toward home.</Li>
             <Li>It avoids leaving its own blots exposed when possible.</Li>
           </ul>
-        </Section>
+        </Sec>
 
         {/* Controls */}
-        <Section title="Controls">
+        <Sec title="Controls">
           <ul className="space-y-1 text-slate-300">
             <Li><B>Roll Dice</B> &mdash; appears when it is your turn to roll.</Li>
             <Li><B>Click a checker</B> to select it, then click a highlighted
@@ -144,10 +144,10 @@ function BackgammonHelp({ onClose }: { onClose: () => void }) {
             <Li>Scores are tracked across games: <B>W</B> (white/you)
               and <B>B</B> (brown/AI).</Li>
           </ul>
-        </Section>
+        </Sec>
 
         {/* Strategy Tips */}
-        <Section title="Strategy Tips">
+        <Sec title="Strategy Tips">
           <ul className="space-y-1 text-slate-300">
             <Li><B>Build points</B> &mdash; stack two or more checkers on a
               point to block your opponent and protect your pieces.</Li>
@@ -163,7 +163,7 @@ function BackgammonHelp({ onClose }: { onClose: () => void }) {
               in your home board, the harder it is for your opponent to
               re-enter from the bar.</Li>
           </ul>
-        </Section>
+        </Sec>
 
         <div className="mt-4 pt-3 border-t border-slate-700 text-center">
           <button onClick={onClose} className="px-6 py-2 text-sm rounded-lg bg-slate-700 text-slate-200 hover:bg-slate-600 transition-colors">
@@ -172,23 +172,6 @@ function BackgammonHelp({ onClose }: { onClose: () => void }) {
         </div>
     </HelpModal>
   )
-}
-
-function Section({ title, children }: { title: string; children: React.ReactNode }) {
-  return (
-    <div className="mb-4">
-      <h3 className="text-sm font-semibold text-slate-200 mb-1">{title}</h3>
-      <div className="text-xs leading-relaxed text-slate-400">{children}</div>
-    </div>
-  )
-}
-
-function Li({ children }: { children: React.ReactNode }) {
-  return <li className="flex gap-1.5 text-xs"><span className="text-slate-600 mt-0.5">•</span><span>{children}</span></li>
-}
-
-function B({ children }: { children: React.ReactNode }) {
-  return <span className="text-white font-medium">{children}</span>
 }
 
 interface SavedState {
@@ -404,7 +387,6 @@ function BackgammonSinglePlayer({ onGameEnd, onStateChange: _onStateChange }: { 
       return () => clearTimeout(timer)
     }
   }, [gameState, gameStatus, finishTurn, handleRollForAI])
-
 
   const handleNewGame = useCallback(() => {
     setGameState(createBoard())

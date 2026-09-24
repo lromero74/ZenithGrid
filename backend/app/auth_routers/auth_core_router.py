@@ -27,6 +27,7 @@ from app.auth.dependencies import (
 from app.config import settings
 from app.database import get_db
 from app.models import EmailVerificationToken, Group, RevokedToken, TrustedDevice, User
+from app.utils.client_ip import client_ip_from_request
 
 from app.auth_routers.helpers import (
     _DUMMY_HASH,
@@ -35,7 +36,6 @@ from app.auth_routers.helpers import (
     create_mfa_token,
     create_refresh_token,
     decode_device_trust_token,
-    get_client_ip,
 )
 from app.services.auth_helpers import get_user_by_email, hash_password, verify_password
 from app.auth_routers.rate_limiters import (
@@ -74,7 +74,7 @@ async def login(
     The client must then call POST /api/auth/mfa/verify with the mfa_token + TOTP code.
     """
     # Rate limiting by IP + username — only FAILED attempts count (S11)
-    client_ip = get_client_ip(http_request)
+    client_ip = client_ip_from_request(http_request)
     email_lower = request.email.lower()
     _check_rate_limit(client_ip, username=email_lower)
 
@@ -545,11 +545,11 @@ async def signup(
             detail="Public registration is currently disabled. Contact an administrator.",
         )
 
-    # Rate limit by IP. Use get_client_ip (reads X-Forwarded-For) like the login
-    # path — behind nginx/Cloudflare, http_request.client.host is always the
-    # loopback, which would collapse every signup into one shared rate-limit /
-    # disposable-email-jail bucket.
-    client_ip = get_client_ip(http_request)
+    # Rate limit by IP. Use the shared resolver like the login path — behind
+    # nginx/Cloudflare, http_request.client.host is the loopback, which would
+    # collapse every signup into one shared rate-limit / disposable-email-jail
+    # bucket.
+    client_ip = client_ip_from_request(http_request)
     _check_signup_rate_limit(client_ip)
     _record_signup_attempt(client_ip)
 

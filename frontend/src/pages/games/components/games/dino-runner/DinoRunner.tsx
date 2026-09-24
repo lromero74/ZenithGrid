@@ -18,7 +18,7 @@ import {
   type GameState, type InputState,
 } from 'shared-games/engines/dino-runner'
 import { Eye, EyeOff, HelpCircle, Music } from 'lucide-react'
-import { HelpModal } from '../../HelpModal'
+import { HelpModal, B, Li, Sec } from '../../HelpModal'
 import type { GameStatus } from '../../../types'
 import { useGameMusic } from '../../../audio/useGameMusic'
 import { getSongForGame } from '../../../audio/songRegistry'
@@ -650,23 +650,6 @@ function DinoRunnerHelp({ onClose }: { onClose: () => void }) {
         </div>
     </HelpModal>
   )
-}
-
-function Sec({ title, children }: { title: string; children: React.ReactNode }) {
-  return (
-    <div className="mb-4">
-      <h3 className="text-sm font-semibold text-slate-200 mb-1">{title}</h3>
-      <div className="text-xs leading-relaxed text-slate-400">{children}</div>
-    </div>
-  )
-}
-
-function Li({ children }: { children: React.ReactNode }) {
-  return <li className="flex gap-1.5 text-xs"><span className="text-slate-600 mt-0.5">&bull;</span><span>{children}</span></li>
-}
-
-function B({ children }: { children: React.ReactNode }) {
-  return <span className="text-white font-medium">{children}</span>
 }
 
 // ---------------------------------------------------------------------------
