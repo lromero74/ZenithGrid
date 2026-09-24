@@ -7,7 +7,7 @@
 
 import { useState, useCallback, useEffect, useRef, useMemo} from 'react'
 import { HelpCircle } from 'lucide-react'
-import { HelpModal } from '../../HelpModal'
+import { HelpModal, B, Li, Sec } from '../../HelpModal'
 import { MultiplayerWrapper } from '../../multiplayer/MultiplayerWrapper'
 import { RaceOverlay } from '../../multiplayer/RaceOverlay'
 import { useRaceMode } from '../../multiplayer/useRaceMode'
@@ -37,30 +37,30 @@ function CheckersHelp({ onClose }: { onClose: () => void }) {
         <h2 className="text-lg font-bold text-white mb-4">How to Play Checkers</h2>
 
         {/* Goal */}
-        <Section title="Goal">
+        <Sec title="Goal">
           Capture all of your opponent&apos;s pieces or block them so they
           have no valid moves. You play as <B>red</B> against a <B>black</B> AI opponent.
-        </Section>
+        </Sec>
 
         {/* Setup */}
-        <Section title="Setup">
+        <Sec title="Setup">
           The game is played on an 8x8 board. Only the dark squares are used.
           Each player starts with <B>12 pieces</B> arranged on the three rows
           closest to their side. Red pieces start at the bottom; black pieces
           start at the top.
-        </Section>
+        </Sec>
 
         {/* Piece movement */}
-        <Section title="Piece Movement">
+        <Sec title="Piece Movement">
           <ul className="space-y-1 text-slate-300">
             <Li>Regular pieces move <B>diagonally forward</B> one square at a time.</Li>
             <Li>Red pieces move upward (toward the top of the board).</Li>
             <Li>Pieces can only land on <B>empty dark squares</B>.</Li>
           </ul>
-        </Section>
+        </Sec>
 
         {/* Jumps / Captures */}
-        <Section title="Jumps &amp; Captures">
+        <Sec title="Jumps &amp; Captures">
           <ul className="space-y-1 text-slate-300">
             <Li>To capture an opponent&apos;s piece, jump over it diagonally
               to an empty square beyond it.</Li>
@@ -68,17 +68,17 @@ function CheckersHelp({ onClose }: { onClose: () => void }) {
             <Li>Captures are <B>mandatory</B> — if a jump is available, you
               must take it. You cannot make a regular move instead.</Li>
           </ul>
-        </Section>
+        </Sec>
 
         {/* Multi-jumps */}
-        <Section title="Multi-Jumps">
+        <Sec title="Multi-Jumps">
           If after a capture your piece can immediately jump another
           opponent&apos;s piece, you <B>must continue jumping</B> with the
           same piece. A single turn can chain multiple captures across the board.
-        </Section>
+        </Sec>
 
         {/* Kinging */}
-        <Section title="Kinging">
+        <Sec title="Kinging">
           <ul className="space-y-1 text-slate-300">
             <Li>When a piece reaches the <B>far end of the board</B> (the
               opponent&apos;s back row), it is promoted to a <B>King</B>.</Li>
@@ -86,19 +86,19 @@ function CheckersHelp({ onClose }: { onClose: () => void }) {
             <Li>Kings can move and capture <B>diagonally in all four
               directions</B> — both forward and backward.</Li>
           </ul>
-        </Section>
+        </Sec>
 
         {/* Winning */}
-        <Section title="Winning Conditions">
+        <Sec title="Winning Conditions">
           <ul className="space-y-1 text-slate-300">
             <Li><B>Capture all</B> of your opponent&apos;s pieces, or</Li>
             <Li><B>Block all</B> of your opponent&apos;s pieces so they have
               no legal moves on their turn.</Li>
           </ul>
-        </Section>
+        </Sec>
 
         {/* AI */}
-        <Section title="AI Opponent">
+        <Sec title="AI Opponent">
           <ul className="space-y-1 text-slate-300">
             <Li>The AI uses minimax search with alpha-beta pruning.</Li>
             <Li>Three difficulty levels control how far ahead the AI looks:</Li>
@@ -117,10 +117,10 @@ function CheckersHelp({ onClose }: { onClose: () => void }) {
               <span>— looks 6 moves ahead</span>
             </div>
           </div>
-        </Section>
+        </Sec>
 
         {/* Controls */}
-        <Section title="Controls">
+        <Sec title="Controls">
           <ul className="space-y-1 text-slate-300">
             <Li><B>Click</B> one of your red pieces to select it. Valid moves
               will be highlighted on the board.</Li>
@@ -131,10 +131,10 @@ function CheckersHelp({ onClose }: { onClose: () => void }) {
               (starts a new game).</Li>
             <Li>Scores are tracked across games in your session.</Li>
           </ul>
-        </Section>
+        </Sec>
 
         {/* Strategy tips */}
-        <Section title="Strategy Tips">
+        <Sec title="Strategy Tips">
           <ul className="space-y-1 text-slate-300">
             <Li><B>Control the center</B> — pieces in the middle of the board
               have more options than pieces on the edges.</Li>
@@ -149,7 +149,7 @@ function CheckersHelp({ onClose }: { onClose: () => void }) {
             <Li><B>Avoid isolated pieces</B> — pieces that stray too far from
               support are easy targets for capture.</Li>
           </ul>
-        </Section>
+        </Sec>
 
         <div className="mt-4 pt-3 border-t border-slate-700 text-center">
           <button onClick={onClose} className="px-6 py-2 text-sm rounded-lg bg-slate-700 text-slate-200 hover:bg-slate-600 transition-colors">
@@ -158,23 +158,6 @@ function CheckersHelp({ onClose }: { onClose: () => void }) {
         </div>
     </HelpModal>
   )
-}
-
-function Section({ title, children }: { title: string; children: React.ReactNode }) {
-  return (
-    <div className="mb-4">
-      <h3 className="text-sm font-semibold text-slate-200 mb-1">{title}</h3>
-      <div className="text-xs leading-relaxed text-slate-400">{children}</div>
-    </div>
-  )
-}
-
-function Li({ children }: { children: React.ReactNode }) {
-  return <li className="flex gap-1.5 text-xs"><span className="text-slate-600 mt-0.5">•</span><span>{children}</span></li>
-}
-
-function B({ children }: { children: React.ReactNode }) {
-  return <span className="text-white font-medium">{children}</span>
 }
 
 const DIFFICULTY_DEPTH: Record<string, number> = {
