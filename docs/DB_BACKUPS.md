@@ -27,7 +27,11 @@ Restoring yesterday's full plus WAL gives any-minute PITR inside the window.
   from `backend/.env` with grep (the file is never sourced — it holds a
   multi-line PEM that breaks sourcing and systemd `EnvironmentFile`).
 
-## Setup on a host (done on Lightsail 2026-09-23; repeat for failback)
+## Setup on a host (done on Lightsail 2026-09-23, on fedora 2026-09-24)
+
+Each host gets its **own** access key on the `zenithgrid-db-backup` IAM user
+(create + install per host, never print or reuse keys across hosts). Fedora
+differences are noted inline below.
 
 ```bash
 # 1. tools + creds dir
