@@ -44,6 +44,13 @@ async def intruder_user(db_session):
 
 
 class TestSpeculativeBucketEndpoint:
+    @pytest.fixture(autouse=True)
+    def _no_live_eth_price(self):
+        """The route prices ETH via the public Coinbase API — fake it (no network)."""
+        with patch("app.coinbase_api.public_market_data.get_eth_usd_price",
+                   new_callable=AsyncMock, return_value=2500.0):
+            yield
+
     @pytest.mark.asyncio
     async def test_returns_bucket_info_for_owner(self, db_session, owner_user_account):
         """Happy path: the owner of an account with a configured bucket
