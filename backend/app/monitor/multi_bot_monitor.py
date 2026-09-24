@@ -528,6 +528,25 @@ class MultiBotMonitor(CandleCacheMixin, ScannablePairsMixin, BotRunnerMixin):
                             active_pairs.add((bot.account_id, bot.id, product_id))
                             all_active_pairs.add(product_id)
 
+                    # Adaptive budgets: one pass per due adaptive-enabled group
+                    # on the parent session, independent of which member bots
+                    # cycled this wave — a group whose bots are starved (slow
+                    # waves, long scans) still adapts. Per-group throttling
+                    # bounds the cadence; never breaks the loop.
+                    try:
+                        # local imports: mirror the per-bot hook (import cycles)
+                        from app.services.exchange_service import get_exchange_client_for_account
+                        from app.services.rebalance.adaptive_budgets import run_due_adaptive_passes
+
+                        await run_due_adaptive_passes(
+                            db,
+                            lambda account_id: get_exchange_client_for_account(
+                                db, account_id
+                            ),
+                        )
+                    except Exception as e:
+                        logger.warning(f"Adaptive group scan skipped: {e}")
+
                 logger.info(
                     "  🧭 Monitor cycle prep: due_bots=%s pair_concurrency=%s bot_concurrency=%s",
                     len(bots_to_process),
@@ -540,25 +559,6 @@ class MultiBotMonitor(CandleCacheMixin, ScannablePairsMixin, BotRunnerMixin):
                 # session and each pair task still uses its own isolated session.
                 if bots_to_process:
                     await self._run_bot_wave(bots_to_process)
-
-                # Adaptive budgets: one pass per due adaptive-enabled group,
-                # independent of which member bots cycled this wave — a group
-                # whose bots are starved (slow waves, long scans) still adapts.
-                # Per-group throttling bounds the cadence; never breaks the loop.
-                try:
-                    # local imports: mirror the per-bot hook (avoid import cycles)
-                    from app.services.exchange_service import get_exchange_client_for_account
-                    from app.services.rebalance.adaptive_budgets import run_due_adaptive_passes
-
-                    async with async_session_maker() as adaptive_db:
-                        await run_due_adaptive_passes(
-                            adaptive_db,
-                            lambda account_id: get_exchange_client_for_account(
-                                adaptive_db, account_id
-                            ),
-                        )
-                except Exception as e:
-                    logger.warning(f"Adaptive group scan skipped: {e}")
 
                 if has_active_bots:
                     self._prune_monitor_caches(active_bot_ids, active_pairs, all_active_pairs)
