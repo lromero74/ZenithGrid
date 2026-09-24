@@ -504,6 +504,12 @@ class TestListSubscribedSources:
 class TestAddCustomSourceDedup:
     """Tests for URL deduplication and robots.txt rejection paths."""
 
+    @pytest.fixture(autouse=True)
+    def _no_dns(self):
+        """These hosts are fictional; keep the SSRF guard's real DNS lookup out."""
+        with patch("app.routers.sources_router.validate_url_not_internal"):
+            yield
+
     @pytest.mark.asyncio
     @patch("app.routers.sources_router.check_robots_txt", new_callable=AsyncMock)
     @patch("app.routers.sources_router.domain_blacklist_service")
