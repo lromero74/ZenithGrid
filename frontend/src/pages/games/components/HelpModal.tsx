@@ -29,3 +29,23 @@ export function HelpModal({ onClose, children }: HelpModalProps) {
     </div>
   )
 }
+
+/** Titled rules section. Shared by every game's help content. */
+export function Sec({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <div className="mb-4">
+      <h3 className="text-sm font-semibold text-slate-200 mb-1">{title}</h3>
+      <div className="text-xs leading-relaxed text-slate-400">{children}</div>
+    </div>
+  )
+}
+
+/** Bulleted rules line (render inside a `<ul>`). */
+export function Li({ children }: { children: ReactNode }) {
+  return <li className="flex gap-1.5 text-xs"><span className="text-slate-600 mt-0.5">&bull;</span><span>{children}</span></li>
+}
+
+/** Emphasized term; `className` overrides the default white text color. */
+export function B({ children, className }: { children: ReactNode; className?: string }) {
+  return <span className={`${className ?? 'text-white'} font-medium`}>{children}</span>
+}

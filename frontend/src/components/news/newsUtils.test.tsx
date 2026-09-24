@@ -287,6 +287,13 @@ describe('isSafeMarkdownUrl', () => {
     expect(isSafeMarkdownUrl('vbscript:msgbox(1)')).toBe(false)
   })
 
+  test('strips every ASCII control char (NUL..space) before the scheme check', () => {
+    expect(isSafeMarkdownUrl('java\x00script:alert(1)')).toBe(false)
+    expect(isSafeMarkdownUrl('\x1fjavascript:alert(1)')).toBe(false)
+    expect(isSafeMarkdownUrl('ht\x00tp\x1fs://example.com/')).toBe(true)
+    expect(isSafeMarkdownUrl('\x00\x01\x20')).toBe(false)
+  })
+
   test('blocks relative urls and empty input', () => {
     expect(isSafeMarkdownUrl('/relative/path')).toBe(false)
     expect(isSafeMarkdownUrl('')).toBe(false)

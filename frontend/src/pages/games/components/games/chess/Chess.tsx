@@ -8,7 +8,7 @@
 
 import { useState, useCallback, useEffect, useRef, useMemo} from 'react'
 import { HelpCircle } from 'lucide-react'
-import { HelpModal } from '../../HelpModal'
+import { HelpModal, B, Li, Sec } from '../../HelpModal'
 import { GameLayout } from '../../GameLayout'
 import { GameOverModal } from '../../GameOverModal'
 import { DifficultySelector } from '../../DifficultySelector'
@@ -38,13 +38,13 @@ function ChessHelp({ onClose }: { onClose: () => void }) {
         <h2 className="text-lg font-bold text-white mb-4">How to Play Chess</h2>
 
         {/* Goal */}
-        <Section title="Goal">
+        <Sec title="Goal">
           Checkmate your opponent&apos;s king. A king is in checkmate when it is
           under attack (in check) and has no legal move to escape.
-        </Section>
+        </Sec>
 
         {/* Piece Movement */}
-        <Section title="Piece Movement">
+        <Sec title="Piece Movement">
           <div className="space-y-3">
             <PieceInfo symbol="♔" name="King">
               Moves one square in any direction (horizontally, vertically, or
@@ -70,10 +70,10 @@ function ChessHelp({ onClose }: { onClose: () => void }) {
               Captures diagonally one square forward. Cannot move backward.
             </PieceInfo>
           </div>
-        </Section>
+        </Sec>
 
         {/* Special Moves */}
-        <Section title="Special Moves">
+        <Sec title="Special Moves">
           <div className="space-y-3">
             <SpecialMove name="Castling">
               A combined king-and-rook move. The king moves two squares toward a rook,
@@ -93,10 +93,10 @@ function ChessHelp({ onClose }: { onClose: () => void }) {
               choose the piece.
             </SpecialMove>
           </div>
-        </Section>
+        </Sec>
 
         {/* Check, Checkmate, Stalemate */}
-        <Section title="Check, Checkmate &amp; Draws">
+        <Sec title="Check, Checkmate &amp; Draws">
           <ul className="space-y-1 text-slate-300">
             <Li><B>Check</B> — your king is under attack. You must get out of check on your next move.</Li>
             <Li><B>Checkmate</B> — your king is in check and there is no legal move to escape. The game is over.</Li>
@@ -104,10 +104,10 @@ function ChessHelp({ onClose }: { onClose: () => void }) {
             <Li><B>Fifty-move rule</B> — if 50 moves pass with no capture and no pawn move, the game is drawn.</Li>
             <Li><B>Threefold repetition</B> — if the same board position occurs three times, the game is drawn.</Li>
           </ul>
-        </Section>
+        </Sec>
 
         {/* AI Opponent */}
-        <Section title="AI Opponent">
+        <Sec title="AI Opponent">
           <ul className="space-y-1 text-slate-300">
             <Li>You play as <B>white</B> (bottom). The AI plays as <B>black</B> (top).</Li>
             <Li>Three difficulty levels control how far ahead the AI looks:</Li>
@@ -121,10 +121,10 @@ function ChessHelp({ onClose }: { onClose: () => void }) {
             The AI uses minimax search with alpha-beta pruning and evaluates piece
             values plus positional bonuses.
           </p>
-        </Section>
+        </Sec>
 
         {/* Controls */}
-        <Section title="Controls">
+        <Sec title="Controls">
           <ul className="space-y-1 text-slate-300">
             <Li><B>Click</B> one of your pieces to select it. Valid destination squares will be highlighted.</Li>
             <Li><B>Click</B> a highlighted square to move the selected piece there.</Li>
@@ -133,10 +133,10 @@ function ChessHelp({ onClose }: { onClose: () => void }) {
             <Li>Use the <B>difficulty selector</B> to change the AI strength (starts a new game).</Li>
             <Li><B>New Game</B> resets the board.</Li>
           </ul>
-        </Section>
+        </Sec>
 
         {/* Strategy Tips */}
-        <Section title="Strategy Tips">
+        <Sec title="Strategy Tips">
           <ul className="space-y-1 text-slate-300">
             <Li>Control the <B>center</B> of the board (d4, d5, e4, e5) with pawns and pieces early on.</Li>
             <Li>Develop your <B>knights and bishops</B> before moving the queen or advancing edge pawns.</Li>
@@ -145,7 +145,7 @@ function ChessHelp({ onClose }: { onClose: () => void }) {
             <Li>Keep an eye on <B>piece values</B>: Queen (9), Rook (5), Bishop (3), Knight (3), Pawn (1).</Li>
             <Li>Look for <B>forks</B> (one piece attacking two), <B>pins</B>, and <B>skewers</B> to win material.</Li>
           </ul>
-        </Section>
+        </Sec>
 
         <div className="mt-4 pt-3 border-t border-slate-700 text-center">
           <button onClick={onClose} className="px-6 py-2 text-sm rounded-lg bg-slate-700 text-slate-200 hover:bg-slate-600 transition-colors">
@@ -153,15 +153,6 @@ function ChessHelp({ onClose }: { onClose: () => void }) {
           </button>
         </div>
     </HelpModal>
-  )
-}
-
-function Section({ title, children }: { title: string; children: React.ReactNode }) {
-  return (
-    <div className="mb-4">
-      <h3 className="text-sm font-semibold text-slate-200 mb-1">{title}</h3>
-      <div className="text-xs leading-relaxed text-slate-400">{children}</div>
-    </div>
   )
 }
 
@@ -183,14 +174,6 @@ function SpecialMove({ name, children }: { name: string; children: React.ReactNo
       <div className="text-xs text-slate-400 leading-relaxed">{children}</div>
     </div>
   )
-}
-
-function Li({ children }: { children: React.ReactNode }) {
-  return <li className="flex gap-1.5 text-xs"><span className="text-slate-600 mt-0.5">•</span><span>{children}</span></li>
-}
-
-function B({ children }: { children: React.ReactNode }) {
-  return <span className="text-white font-medium">{children}</span>
 }
 
 // ── Constants ────────────────────────────────────────────────────────

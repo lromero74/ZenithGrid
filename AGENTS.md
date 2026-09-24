@@ -25,8 +25,8 @@ Why this is non-negotiable here:
 - **Editing a stale tree silently re-introduces already-fixed bugs** and produces
   diffs that conflict with work another agent already shipped.
 - **When diagnosing production behavior, match versions first.** Compare your local
-  `git describe --tags` against the deployed tag on Lightsail
-  (`ssh -i ~/.ssh/lightsail/zenithgrid-2026-09.pem ubuntu@REDACTED-IP "cd ~/ZenithGrid && git describe --tags"`)
+  `git describe --tags` against the deployed tag on fedora.local
+  (`ssh fedora.local "cd ~/ZenithGrid && git describe --tags"`)
   before reasoning about code paths — otherwise you may be reading code that no
   longer runs in prod.
 
@@ -56,7 +56,7 @@ both health endpoints). Outside the skill, leave work uncommitted for review.
   as part of every tagged commit.
 - **Back up the DB and stop services before migrations.** Nightly fulls + WAL
   differentials already run to S3 — see [docs/DB_BACKUPS.md](docs/DB_BACKUPS.md).
-  Fedora is a stopped/disabled warm spare with its own failback runbook in
+  Lightsail is a stopped/disabled warm standby with its runbook in
   [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md); never run traders on both hosts.
 - **Bots created during development must NOT be started** — create them stopped.
 
@@ -133,44 +133,52 @@ python scripts/symbol_registry.py --verify         # exit non-zero if snapshot i
 
 ## Environment note
 
-- **Production is the AWS Lightsail instance `zenithgrid-large`** (us-east-1a,
-  Ubuntu 24.04, `large_3_0` (2 vCPU / 8 GB / 160 GB, $44/mo),
-  static IP `REDACTED-IP`) — moved back from
-  fedora.local on 2026-09-23 after a fedora outage. Native systemd **system**
-  units: `zenithgrid-web.service` (web, `127.0.0.1:8100`) and
-  `zenithgrid-trader.service` (trader, `127.0.0.1:8101`), plus native
-  PostgreSQL 16 (`:5432`) and redis-server (`:6379`). No distrobox, no user
-  units. SSH with
-  `ssh -i ~/.ssh/lightsail/zenithgrid-2026-09.pem ubuntu@REDACTED-IP`.
-  (History: Lightsail 2026-06-13 → fedora.local 2026-07-29 → Lightsail
-  2026-09-23. Fedora's stack is fully stopped/disabled as a warm spare —
-  see the failback runbook in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).)
-- **Canonical deploy:** build the frontend artifact off-host, upload it to
-  `~/ZenithGrid/frontend/releases/vX.Y.Z/`, ship the tagged backend tree to
-  the host (it holds no GitHub credentials, so plain `git pull` does not
-  work — send a tarball/bundle and point HEAD at the tag, then verify
-  `git describe --tags --exact-match`), activate the frontend with
-  `bash deployment/activate-frontend-release.sh vX.Y.Z`,
-  then `sudo systemctl restart zenithgrid-web.service zenithgrid-trader.service`.
-  Never run a frontend build against the live production `dist` directory.
-  Frontend rollback is `bash deployment/activate-frontend-release.sh --rollback`
-  on the host. NOTE: `deployment/ship-lightsail.sh` still defaults to the dead
-  `zenithgrid-ls` alias and assumes `git pull` works on the host (it holds no
-  GitHub credentials) — override `SSH_TARGET` and ship the tree out-of-band.
+- **Production is fedora.local** (as of 2026-09-24, failed back from Lightsail
+  for cost). One fedora **user** unit, `zenithgrid-local.service`, runs
+  `deployment/run-zenithgrid-local.sh` inside the `zenith-box` distrobox:
+  PostgreSQL 16 (`127.0.0.1:5433`), valkey (`:6379`), a web Uvicorn
+  (`PROCESS_ROLE=web`, `127.0.0.1:8100`), and a trader Uvicorn
+  (`PROCESS_ROLE=trader`, `127.0.0.1:8101`). Ingress is the Cloudflare Tunnel
+  (`cloudflared` user unit → `localhost:8100`). There is no nginx: the backend
+  serves `frontend/dist`, a symlink into `frontend/releases/vX.Y.Z`. SSH with
+  `ssh fedora.local`. (History: Lightsail 2026-06-13 → fedora.local
+  2026-07-29 → Lightsail 2026-09-23 after a fedora outage → fedora.local
+  2026-09-24.)
+- **Canonical deploy (fedora):** on the host, `cd ~/ZenithGrid && git fetch
+  --tags origin && git checkout main && git pull --ff-only` (the host has
+  GitHub credentials), then verify `git describe --tags --exact-match`. Build
+  the frontend inside `zenith-box` into `frontend/releases/vX.Y.Z/` and
+  atomically repoint `frontend/dist`, recording the old target in
+  `frontend/.previous-frontend-release`. `activate-frontend-release.sh` also
+  publishes to an nginx root with `sudo`, which fedora lacks, so there do
+  only the symlink swap. Then `systemctl --user restart zenithgrid-local`,
+  which also restarts Postgres/valkey (batch releases). **After every restart,
+  check for distrobox orphans**
+  (`distrobox enter zenith-box -- ps aux | grep uvicorn`) and kill any
+  process that predates the restart. Never build into the live `dist` target.
+- **Lightsail `zenithgrid-large` is the warm standby** (us-east-1a, static IP
+  `REDACTED-IP`, `ssh -i ~/.ssh/lightsail/zenithgrid-2026-09.pem
+  ubuntu@REDACTED-IP`). It is stopped with its units disabled, and a clean
+  snapshot `zenithgrid-large-fedora-failback-20260924` is retained. Its
+  topology is native system units `zenithgrid-web.service` /
+  `zenithgrid-trader.service`, nginx with the origin cert, and PostgreSQL 16
+  on `:5432`. It has no GitHub credentials, so it uses the off-host artifact
+  deploy. All of that stays documented in
+  [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md). Move hosts only with the
+  `switch_bigtruckincrypto_to` skill. `deployment/ship-lightsail.sh` still
+  defaults to the dead `zenithgrid-ls` alias, so override `SSH_TARGET`.
 - `PROCESS_ROLE` defaults to `combined`. A `web` process cannot start trading
   loops; a `trader`/`combined` process must own the Redis
   `zenith:trading-leader` lease. Never run a second trading role by bypassing
-  that lease or changing its key — and never run traders on two hosts at once
-  (each host has its own Redis, so the lease does not protect across hosts).
-- **Do not use any fedora deployment path** (`zenithgrid-local.service`,
-  `zenith-box`, `systemctl --user`). All production validation, recovery, and
-  deployment commands target Lightsail through the native system units.
-  Otherwise you are on a dev machine — push to git, then deploy the tagged
-  release on Lightsail.
+  that lease or changing its key, and never run traders on two hosts at once:
+  each host has its own Redis, so the lease does not protect across hosts.
+  Never start anything on Lightsail while fedora is trading.
+- Otherwise you are on a dev machine: push to git, then deploy the tagged
+  release on fedora.local.
 
 ## Deployment verification
 
-- Use [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for Lightsail. `bot.sh` production-mode commands are local/legacy helpers, not the Lightsail release procedure.
+- Use [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) (fedora.local prod; Lightsail standby). `bot.sh` production-mode commands are local/legacy helpers, not the production release procedure.
 - Verify **both** `:8100/api/health` (`web`) and `:8101/api/health` (`trader`) report the intended version. Unit `active` status alone is insufficient.
 - A previous leader lease may briefly block trader startup (default TTL 30 seconds); inspect logs/TTL and allow normal retry. Never delete or bypass the lease.
 - For streaming fixes, require fresh health and account-scoped bot telemetry newer than the restarted trader. Check candle-close recency and evaluated-pair progress, not just active routes. Redis can retain old telemetry across restarts.

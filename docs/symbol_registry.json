@@ -249,8 +249,7 @@
       "create_device_trust_token",
       "create_mfa_token",
       "create_refresh_token",
-      "decode_device_trust_token",
-      "get_client_ip"
+      "decode_device_trust_token"
     ]
   },
   "backend/app/auth_routers/mfa_email_router.py": {
@@ -2600,7 +2599,6 @@
         "_acceptance_requirements_for",
         "_apply_parity_invalidations",
         "_drain_pipeline_provisional_closes",
-        "_has_confirmed_alternate_source",
         "_observe_task",
         "_reconcile_subscriptions",
         "_reconcile_subscriptions_locked",
@@ -2609,23 +2607,16 @@
         "_run_canonical_close_finalizer",
         "_run_close_sweep",
         "_run_guarded",
-        "_run_trade_replay",
         "_scope_loaded_subscription_index",
         "_stop_execution_components",
         "_validate_execution_capacity",
         "capture_initial_evidence_restart_backlog",
-        "drain_trade_replays",
         "finalize_canonical_closes",
         "handle_published_candles",
-        "quarantine_startup_first_live_buckets",
-        "quarantine_uncovered_snapshot_buckets",
         "reconcile_subscriptions",
-        "record_live_trade_observations",
-        "recover_source_trade_gaps",
         "run_close_sweep",
         "start",
-        "stop",
-        "update_source_trade_observations"
+        "stop"
       ]
     },
     "functions": []
@@ -2657,6 +2648,21 @@
     },
     "functions": []
   },
+  "backend/app/market_stream/supervisor_trade_gaps.py": {
+    "classes": {
+      "StreamTradeGapMixin": [
+        "_has_confirmed_alternate_source",
+        "_run_trade_replay",
+        "drain_trade_replays",
+        "quarantine_startup_first_live_buckets",
+        "quarantine_uncovered_snapshot_buckets",
+        "record_live_trade_observations",
+        "recover_source_trade_gaps",
+        "update_source_trade_observations"
+      ]
+    },
+    "functions": []
+  },
   "backend/app/middleware/datetime_timezone.py": {
     "classes": {
       "DatetimeTimezoneMiddleware": [
@@ -2676,7 +2682,6 @@
     },
     "functions": [
       "_check_body",
-      "_get_client_ip",
       "_write_log"
     ]
   },
@@ -5796,6 +5801,14 @@
       "next_check_time_aligned",
       "prepare_market_context",
       "timeframe_to_seconds"
+    ]
+  },
+  "backend/app/utils/client_ip.py": {
+    "classes": {},
+    "functions": [
+      "client_ip_from_request",
+      "client_ip_from_scope",
+      "resolve_client_ip"
     ]
   },
   "backend/app/utils/db_corruption.py": {
