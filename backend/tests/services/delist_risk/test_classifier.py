@@ -321,6 +321,6 @@ async def test_absent_from_catalog_coin_gets_flagged(db_session):
     with patch.object(cl, "get_tracked_coins", AsyncMock(return_value=["GONE"])), \
          patch.object(cl, "compute_coin_metrics", AsyncMock(return_value=m)), \
          patch.object(cl, "ai_review_delist_candidates",
-                      AsyncMock(return_value={"GONE": {"risk": True, "reason": "gone" }})):
+                      AsyncMock(return_value={"GONE": {"risk": True, "reason": "gone"}})):
         stats = await cl.run_delist_risk_classifier_once(session_maker=_sm(db_session))
     assert stats["flagged"] == 1
