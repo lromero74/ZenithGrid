@@ -19,7 +19,6 @@ const DATA_EXEMPT = new Set([
 
 // Tracked debt: split order and seams recorded in docs/TECH_DEBT.md.
 const RATCHETED: Record<string, number> = {
-  'pages/games/components/games/dino-runner/DinoRunner.tsx': 1387,
   'components/account/PortfolioManagement.tsx': 1304,
 }
 
