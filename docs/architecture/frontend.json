@@ -578,6 +578,10 @@
         "purpose": "Account-scoped bot budget rebalancer UI for server-authoritative base-currency groups, allocation targets, locks, and linked sliders. v3.39.40 reloads when the bot revision changes and assigns every account/revision fetch a monotonic component-local generation; only the newest generation may replace groups, error, or loading state, so a slower response from an earlier USD-to-USDC conversion or previously selected account cannot overwrite current grouping. Saves also capture the exact account/revision scope and revalidate it before showing success or error toasts, reloading groups, or clearing the saving flag, preventing a delayed save completion from mutating the newly selected account or revision."
       },
       {
+        "file": "components/account/usePortfolioManagement.ts",
+        "purpose": "State hook behind PortfolioManagement (v3.53.9 extraction, behavior unchanged): account-scoped settings loading, session cache, stablecoin-warning detection, mode/auto-buy/rebalance/dust-sweep actions, and status polling. The component renders only what this hook returns."
+      },
+      {
         "file": "components/account/PortfolioManagement.helpers.ts",
         "purpose": "Shared types and cache helpers for PortfolioManagement: CurrencySlider type, mode constants, and versioned sessionStorage cache read/write helpers. v3.39.25 schema v3 stores the authenticated user ID, canonical account IDs, settings, and stablecoin-warning account IDs rather than full bot responses; malformed and older payloads are rejected."
       },

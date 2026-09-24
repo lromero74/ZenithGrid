@@ -18,9 +18,8 @@ const DATA_EXEMPT = new Set([
 ])
 
 // Tracked debt: split order and seams recorded in docs/TECH_DEBT.md.
-const RATCHETED: Record<string, number> = {
-  'components/account/PortfolioManagement.tsx': 1304,
-}
+// Empty: every source file fits the base cap. Add an entry only with a queued split.
+const RATCHETED: Record<string, number> = {}
 
 const srcRoot = join(dirname(fileURLToPath(import.meta.url)), '..')
 
