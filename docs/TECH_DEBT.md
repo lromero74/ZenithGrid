@@ -13,6 +13,5 @@ fits the base cap.
 
 | File | Lines | Seam / split order |
 |---|---|---|
-| `pages/games/components/games/lode-runner/LodeRunner.tsx` | 1423 | No tests yet — add a render smoke test first. 1. Move `LodeRunnerHelp` to `LodeRunnerHelp.tsx`. 2. Move the canvas draw helpers (`drawBrickPattern`, `drawDigBlast`, `drawBrickRefill`, `drawBackground`, …) and the `C_*` palette to `lodeRunnerRender.ts`. |
 | `pages/games/components/games/dino-runner/DinoRunner.tsx` | 1387 | No tests yet — add a render smoke test first. 1. Move palette/sky/cloud helpers and `renderDinoState` to `dinoRunnerRender.ts` (~450 lines, pure canvas functions). 2. Move `DinoRunnerHelp` to `DinoRunnerHelp.tsx`. |
 | `components/account/PortfolioManagement.tsx` | 1304 | Single component. 1. Extract the rebalance status/settings state + fetchers (`fetchStatus`, `hasAnyReserve`, …) into a `usePortfolioRebalance` hook. 2. Split the per-account panel JSX into a child component. Add a render test before moving. |
