@@ -8,7 +8,7 @@ from typing import Any
 
 from app.coinbase_api.public_market_data import subscribe_public_rate_limits
 from app.market_stream.acceptance import StreamAcceptanceTracker
-from app.market_stream.config import StreamMarketDataConfig
+from app.market_stream.config import StreamMarketDataConfig, resolve_stream_rest_profile
 from app.market_stream.close_finalizer import CANONICAL_CLOSE_PUBLICATION_GRACE_SECONDS
 from app.market_stream.bot_telemetry import StreamBotTelemetryStore
 from app.market_stream.decision_comparison_store import (
@@ -98,9 +98,11 @@ async def start_market_stream(app: Any, settings: Any, redis: Any, *, rest_monit
         close_settle_delay_seconds=CANONICAL_RAW_CLOSE_SETTLE_SECONDS,
         canonical_requests_per_minute=canonical_owner_capacity,
     )
+    rest_profile = resolve_stream_rest_profile(getattr(config, "rest_profile", "conservative"))
     repair = BoundedCandleBackfill(
+        max_concurrency=rest_profile.repair_max_concurrency,
         max_requests_per_run=rest_budget.max_requests_per_minute,
-        max_requests_per_batch=8,
+        max_requests_per_batch=rest_profile.repair_max_requests_per_batch,
         request_permit=rest_budget.reserve_request,
         request_owner="repair",
         priority=True,

@@ -151,14 +151,50 @@ exist — re-run that page's host setup if prod ever moves again.
 
 ## Stream warmup tuning (do not "restore defaults")
 
-Lightsail's `backend/.env` carried intentionally reduced warmup concurrency
-(fedora's does not — its `.env` is the untouched July original):
-`STREAM_CONNECTION_SHARDS=6`, `STREAM_EVALUATION_WORKERS=4`,
-`STREAM_CANONICAL_CLOSE_REQUESTS_PER_MINUTE=120` (code defaults are 12/8/360).
-Full-rate warmup burns the burstable burst bank in ~1h, throttles the box, and
-starves the event loop into keepalive-ping reconnect storms that reset
-warmup windows. Throttled-but-stable warms monotonically in ~6–12h; do not
-raise these without checking `BurstCapacityTime` headroom first.
+Stream REST spending is host-aware via `STREAM_REST_PROFILE`
+(`backend/app/config.py`, default `"conservative"`). The profile decides how
+the shared public-REST budget is *allocated*; the Coinbase throttle guard is
+identical on both profiles (0.2s physical pacer + 60s cooldown with 0.8x
+backoff on real 429s in `backend/app/coinbase_api/public_market_data.py`,
+surfaced as `rate_limit_events` in the budget snapshot).
+
+| Profile | Hosts | History repair while warming | Repair batch / concurrency |
+|---|---|---|---|
+| `conservative` (default) | Lightsail (burstable) | 1 req/min trickle, one current-candle request reserved per physical product | 8 / 2 |
+| `standard` | fedora.local, EC2 | spare capacity above a 12 req/min canonical reserve goes to warming histories; releases back to canonical as the due set drains | 32 / 8 |
+
+Live-gap repair (12 req/min) and restart recovery always outrank background
+warming on both profiles, so the boost only spends capacity nothing urgent
+needs. Expected cold-start warmup: ~6–12h on `conservative`, ~20–30 min on
+`standard` at the fedora recipe below.
+
+fedora.local / EC2 recipe (fast warmup, still Coinbase-safe):
+
+```bash
+STREAM_REST_PROFILE=standard
+# Leave the existing STREAM_CANONICAL_CLOSE_REQUESTS_PER_MINUTE=360 in place
+# (6/s configured; the 5/s physical pacer + 429 backoff stay the real ceiling).
+STREAM_REPAIR_INTERVAL_SECONDS=5                # default 60; shards/workers stay at defaults 12/8
+```
+
+Lightsail recipe (do not raise without checking `BurstCapacityTime`
+headroom first — full-rate warmup burns the burstable burst bank in ~1h,
+throttles the box, and starves the event loop into keepalive-ping reconnect
+storms that reset warmup windows):
+
+```bash
+STREAM_REST_PROFILE=conservative  # or unset; this is the default
+STREAM_CONNECTION_SHARDS=6
+STREAM_EVALUATION_WORKERS=4
+STREAM_CANONICAL_CLOSE_REQUESTS_PER_MINUTE=120
+STREAM_REPAIR_INTERVAL_SECONDS=60
+```
+
+Watch during warmup: per-bot `coverage_pct` and `warming` counts in
+`zenith:market-stream:bot-telemetry:*`, the `repair` owner limit in the
+budget snapshot (should read ~200+ on `standard`, 1 on `conservative`), and
+`Public API rate-limited (429)` log lines — a 429 means Coinbase, not the
+profile, is now the meter, which is the intended ceiling.
 
 ## Operational commands
 

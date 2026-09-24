@@ -1,5 +1,19 @@
 # Changelog
 
+## [v3.53.10] - 2026-09-24
+
+### Added
+
+- Stream REST spending is now host-aware via `STREAM_REST_PROFILE`. The
+  default `conservative` profile keeps the historical 1-request/minute
+  history-repair trickle for burstable hosts (Lightsail). Setting
+  `standard` (fedora.local, EC2) spends spare REST capacity on histories
+  still warming above a small canonical reserve, with larger repair batches,
+  so cold-start warmup drops from hours to roughly half an hour. Live-gap
+  repair and restart recovery still outrank warming on both profiles, and
+  the Coinbase 429 backoff remains the ceiling. Per-host recipes are in
+  docs/DEPLOYMENT.md ("Stream warmup tuning").
+
 ## [v3.53.9] - 2026-09-24
 
 ### Fixed

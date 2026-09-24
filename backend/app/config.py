@@ -1,5 +1,5 @@
 import logging
-from typing import List
+from typing import List, Literal
 
 from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -95,6 +95,11 @@ class Settings(BaseSettings):
     stream_reconnect_max_seconds: int = Field(default=60, ge=5, le=600)
     stream_parity_sample_size: int = Field(default=20, ge=0, le=200)
     stream_canonical_close_requests_per_minute: int = Field(default=48, ge=4, le=360)
+    # Shared public-REST spending profile: "conservative" (default) preserves
+    # the historical 1-request/minute history-repair trickle for burstable
+    # hosts (Lightsail); "standard" spends spare capacity on warming histories
+    # (fedora.local, EC2). See docs/DEPLOYMENT.md "Stream warmup tuning".
+    stream_rest_profile: Literal["conservative", "standard"] = "conservative"
     # Stopped-bot public subscription validation only; executable ownership uses exact routes.
     stream_canary_bot_ids: str = ""
     stream_canary_routes: str = ""
