@@ -1,7 +1,7 @@
 # ZenithGrid — Scalability & Microservices Roadmap
 
 **Written:** 2026-03-21
-**Context:** App is a layered monolith. Production runs on the AWS Lightsail `zenithgrid` host (native systemd units, local PostgreSQL 16 and Redis). Good internal structure, tight coupling at the data layer.
+**Context:** App is a layered monolith. Production runs on fedora.local (one `zenithgrid-local` user unit in the `zenith-box` distrobox: web + trader Uvicorn, PostgreSQL 16, valkey), with a stopped Lightsail warm standby. Good internal structure, tight coupling at the data layer.
 
 This document is divided into three phases:
 - **Phase 1 — Immediate wins** (low risk, high bang-for-buck, no architecture change)

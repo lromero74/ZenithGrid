@@ -1,5 +1,7 @@
 """Guards for the reversible web/trader systemd deployment."""
 
+import os
+import subprocess
 from pathlib import Path
 
 
@@ -48,3 +50,16 @@ def test_ship_script_migrates_between_stop_and_start_for_backend_mode():
     migrate_index = backend_block.index("update.py --migrate-only")
     start_index = backend_block.index("systemctl start")
     assert stop_index < migrate_index < start_index
+
+
+def test_ship_script_requires_explicit_ssh_target():
+    # The old default (`zenithgrid-ls`) is a dead alias, and the standby must never be
+    # shipped to by accident — so an unset SSH_TARGET fails fast, before any build or ssh.
+    env = {k: v for k, v in os.environ.items() if k != "SSH_TARGET"}
+    result = subprocess.run(
+        ["bash", str(DEPLOYMENT / "ship-lightsail.sh"), "v9.9.9"],
+        env=env, capture_output=True, text=True, timeout=30,
+    )
+    assert result.returncode != 0
+    assert "SSH_TARGET" in result.stderr
+    assert "zenithgrid-ls" not in (DEPLOYMENT / "ship-lightsail.sh").read_text()

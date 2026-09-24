@@ -4,7 +4,7 @@ set -euo pipefail
 REPO_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 VERSION="${1:-}"
 MODE="${2:---backend}"
-SSH_TARGET="${SSH_TARGET:-zenithgrid-ls}"
+SSH_TARGET="${SSH_TARGET:-}"
 
 [[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][A-Za-z0-9]+)*$ ]] || {
     echo "usage: $0 VERSION [--backend|--frontend-only]" >&2
@@ -12,6 +12,10 @@ SSH_TARGET="${SSH_TARGET:-zenithgrid-ls}"
 }
 [ "$MODE" = "--backend" ] || [ "$MODE" = "--frontend-only" ] || {
     echo "invalid mode: $MODE" >&2
+    exit 1
+}
+[ -n "$SSH_TARGET" ] || {
+    echo "SSH_TARGET must name the Lightsail host explicitly (see docs/DEPLOYMENT.md)" >&2
     exit 1
 }
 
