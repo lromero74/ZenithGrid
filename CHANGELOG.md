@@ -1,5 +1,15 @@
 # Changelog
 
+## [v3.53.13] - 2026-09-24
+
+### Fixed
+
+- Adaptive rebalancer passes now also run once per monitor-loop iteration
+  for every due group, instead of only when a member bot happens to cycle.
+  Groups whose bots cycle slowly (long scans, deep queues) adapt within
+  minutes instead of potentially never firing. Cadence is still throttled
+  to one pass per group every 5 minutes.
+
 ## [v3.53.12] - 2026-09-24
 
 ### Fixed
