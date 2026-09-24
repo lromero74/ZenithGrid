@@ -180,3 +180,118 @@ class TestFilterPairsByAllowedCategories:
         )
 
         assert result == ["RISK-USD"]
+
+
+# ===========================================================================
+# Class: TestFilterPairsByExchangeScope
+# ===========================================================================
+
+
+class TestFilterPairsByExchangeScope:
+    """Delist-risk / blacklist rows apply only to their exchange scope.
+
+    exchange NULL = applies everywhere (human bans, legacy rows).
+    A real stored string scopes the row to that exchange.
+    """
+
+    @pytest.mark.asyncio
+    async def test_coinbase_scoped_risk_filters_coinbase_view_only(self, db_session):
+        db_session.add(BlacklistedCoin(
+            symbol="RISK", reason="[DELIST_RISK] thin (was APPROVED)",
+            user_id=None, exchange="coinbase",
+        ))
+        await db_session.flush()
+
+        allow = ["APPROVED", "BLACKLISTED"]
+        coinbase_view = await filter_pairs_by_allowed_categories(
+            db_session, ["RISK-USD"], allow, exchange="coinbase",
+        )
+        binance_view = await filter_pairs_by_allowed_categories(
+            db_session, ["RISK-USD"], allow, exchange="binance",
+        )
+        # Coinbase view: DELIST_RISK is neither APPROVED nor BLACKLISTED.
+        assert coinbase_view == []
+        # Binance view: the coinbase row does not apply, so the coin is
+        # unreviewed (default BLACKLISTED) and passes the BLACKLISTED allow.
+        assert binance_view == ["RISK-USD"]
+
+    @pytest.mark.asyncio
+    async def test_binance_scoped_blacklist_ignored_on_coinbase_view(self, db_session):
+        db_session.add(BlacklistedCoin(
+            symbol="GONE", reason="Delisted from Binance per AI review",
+            user_id=None, exchange="binance",
+        ))
+        await db_session.flush()
+
+        result = await filter_pairs_by_allowed_categories(
+            db_session, ["GONE-USD"], ["APPROVED", "MEME"], exchange="coinbase",
+        )
+        assert result == []
+        # No coinbase-scoped (or global) BLACKLISTED row -> unreviewed -> blocked,
+        # but crucially NOT because of the binance row: allowing BLACKLISTED
+        # must still pass it on the coinbase view.
+        allowed = await filter_pairs_by_allowed_categories(
+            db_session, ["GONE-USD"], ["APPROVED", "MEME", "BLACKLISTED"], exchange="coinbase",
+        )
+        assert allowed == ["GONE-USD"]
+
+    @pytest.mark.asyncio
+    async def test_null_exchange_row_applies_everywhere(self, db_session):
+        db_session.add(BlacklistedCoin(
+            symbol="SCAM", reason="human ban", user_id=None, exchange=None,
+        ))
+        await db_session.flush()
+
+        for view in ("coinbase", "binance"):
+            result = await filter_pairs_by_allowed_categories(
+                db_session, ["SCAM-USD"], ["APPROVED"], exchange=view,
+            )
+            assert result == []
+
+    @pytest.mark.asyncio
+    async def test_default_view_preserves_legacy_behavior(self, db_session):
+        db_session.add(BlacklistedCoin(
+            symbol="RISK", reason="[DELIST_RISK] thin (was APPROVED)",
+            user_id=None, exchange="coinbase",
+        ))
+        await db_session.flush()
+
+        result = await filter_pairs_by_allowed_categories(
+            db_session, ["RISK-USD"], ["APPROVED"],
+        )
+        assert result == []
+
+
+# ===========================================================================
+# Class: TestGetAccountExchange
+# ===========================================================================
+
+
+class TestGetAccountExchange:
+    @pytest.mark.asyncio
+    async def test_returns_account_exchange_lowercased(self, db_session):
+        from app.models import Account, User
+        from app.services.coin_category_filter import get_account_exchange, reset_account_exchange_cache
+        from app.utils.timeutil import utcnow
+
+        reset_account_exchange_cache()
+        user = User(email="exch@example.com", hashed_password="x", is_active=True,
+                    is_superuser=True, created_at=utcnow())
+        db_session.add(user)
+        await db_session.flush()
+        account = Account(user_id=user.id, name="Binance", type="cex",
+                          exchange="Binance", is_active=True)
+        db_session.add(account)
+        await db_session.flush()
+
+        assert await get_account_exchange(db_session, account.id) == "binance"
+        reset_account_exchange_cache()
+
+    @pytest.mark.asyncio
+    async def test_unknown_account_defaults_to_coinbase(self, db_session):
+        from app.services.coin_category_filter import get_account_exchange, reset_account_exchange_cache
+
+        reset_account_exchange_cache()
+        assert await get_account_exchange(db_session, 987654321) == "coinbase"
+        assert await get_account_exchange(db_session, None) == "coinbase"
+        reset_account_exchange_cache()

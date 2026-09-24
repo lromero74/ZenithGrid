@@ -39,6 +39,7 @@ interface GroupState {
   max_total_pct: number
   overweight_tolerance_pct: number
   enabled: boolean
+  adaptiveEnabled: boolean
   bots: RebalancerBot[]
   slots: BotSlotState[]
   expanded: boolean
@@ -46,6 +47,14 @@ interface GroupState {
   // Raw string drafts while user is typing — avoids clamping fighting backspace
   maxTotalDraft: string
   toleranceDraft: string
+}
+
+// A live-vs-target gap worth showing (percentage points).
+const LIVE_DELTA_THRESHOLD = 0.05
+
+function liveDelta(bot: RebalancerBot, slot: BotSlotState): number {
+  if (!slot.enabled) return 0
+  return bot.budget_percentage - slot.target_pct
 }
 
 function buildSlots(group: RebalancerCurrencyGroup): BotSlotState[] {
@@ -90,6 +99,7 @@ export function BotBudgetRebalancer({ accountId, botsRevision }: BotBudgetRebala
           max_total_pct: g.max_total_pct,
           overweight_tolerance_pct: g.overweight_tolerance_pct,
           enabled: g.enabled,
+          adaptiveEnabled: g.adaptive_enabled ?? false,
           bots: g.bots,
           slots: buildSlots(g),
           expanded: false,
@@ -194,6 +204,15 @@ export function BotBudgetRebalancer({ accountId, botsRevision }: BotBudgetRebala
             s.bot_id === botId ? { ...s, locked: !s.locked, bound: false } : s
           ),
         }
+      })
+    )
+  }
+
+  function toggleAdaptive(groupIdx: number) {
+    setGroups((prev) =>
+      prev.map((g, i) => {
+        if (i !== groupIdx) return g
+        return { ...g, adaptiveEnabled: !g.adaptiveEnabled }
       })
     )
   }
@@ -304,6 +323,7 @@ export function BotBudgetRebalancer({ accountId, botsRevision }: BotBudgetRebala
         base_currency: g.base_currency,
         max_total_pct: g.max_total_pct,
         overweight_tolerance_pct: g.overweight_tolerance_pct,
+        adaptive_enabled: g.adaptiveEnabled,
         bots: g.slots.map((s) => ({
           bot_id: s.bot_id,
           enabled: s.enabled,
@@ -391,6 +411,10 @@ export function BotBudgetRebalancer({ accountId, botsRevision }: BotBudgetRebala
           )
           const anyLocked = group.slots.some((s) => s.enabled && s.locked)
           const anyBound = group.slots.some((s) => s.enabled && s.bound)
+          const adaptiveLive = group.adaptiveEnabled && group.bots.some((b) => {
+            const slot = group.slots.find((s) => s.bot_id === b.id)
+            return slot !== undefined && Math.abs(liveDelta(b, slot)) >= LIVE_DELTA_THRESHOLD
+          })
 
           return (
             <div
@@ -430,6 +454,22 @@ export function BotBudgetRebalancer({ accountId, botsRevision }: BotBudgetRebala
                   {anyBound && (
                     <span className="text-xs px-2 py-0.5 rounded-full bg-indigo-900/40 text-indigo-400 border border-indigo-700/50">
                       Bound
+                    </span>
+                  )}
+                  {group.adaptiveEnabled && (
+                    <span
+                      className={`text-xs px-2 py-0.5 rounded-full border ${
+                        adaptiveLive
+                          ? 'bg-emerald-900/40 text-emerald-300 border-emerald-700/50'
+                          : 'bg-slate-700/60 text-slate-400 border-slate-600/60'
+                      }`}
+                      title={
+                        adaptiveLive
+                          ? 'Adaptive is moving budget between bots right now'
+                          : 'Adaptive is on but every bot sits at its target'
+                      }
+                    >
+                      Adaptive{adaptiveLive ? ' • live' : ''}
                     </span>
                   )}
                 </div>
@@ -571,11 +611,46 @@ export function BotBudgetRebalancer({ accountId, botsRevision }: BotBudgetRebala
                     </div>
                   </div>
 
+                  {/* Adaptive mode */}
+                  <div className="flex items-center gap-3 rounded border border-slate-600/50 bg-slate-700/30 px-3 py-2.5">
+                    <button
+                      role="switch"
+                      aria-checked={group.adaptiveEnabled}
+                      aria-label={`Adaptive allocation for ${group.base_currency} group`}
+                      onClick={() => toggleAdaptive(groupIdx)}
+                      className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${
+                        group.adaptiveEnabled ? 'bg-emerald-600' : 'bg-slate-600'
+                      }`}
+                    >
+                      <span
+                        className={`absolute top-0.5 h-4 w-4 rounded-full bg-white transition-all ${
+                          group.adaptiveEnabled ? 'left-[18px]' : 'left-0.5'
+                        }`}
+                      />
+                    </button>
+                    <div className="min-w-0">
+                      <p className="text-xs font-medium text-slate-200">
+                        Adaptive allocation
+                      </p>
+                      <p className="text-xs text-slate-500">
+                        Lend idle bots&apos; unused share to full bots as a temporary
+                        soft-ceiling bump. Reverses automatically — totals stay under
+                        Max Total Allocation.
+                      </p>
+                    </div>
+                  </div>
+
                   {/* Per-bot rows */}
                   <div className="space-y-3">
                     {group.bots.map((bot) => {
                       const slot = group.slots.find((s) => s.bot_id === bot.id)
                       if (!slot) return null
+                      const delta = group.adaptiveEnabled ? liveDelta(bot, slot) : 0
+                      const showLive = Math.abs(delta) >= LIVE_DELTA_THRESHOLD
+                      const livePct = bot.budget_percentage
+                      const markerLeft = Math.min(
+                        100, Math.max(0, (livePct / group.max_total_pct) * 100)
+                      )
                       return (
                         <div
                           key={bot.id}
@@ -618,35 +693,68 @@ export function BotBudgetRebalancer({ accountId, botsRevision }: BotBudgetRebala
                                 </span>
                               )}
                             </div>
-                            <span
-                              className={`text-sm font-mono shrink-0 ${
-                                slot.enabled ? 'text-emerald-400' : 'text-slate-500'
-                              }`}
-                            >
-                              {slot.target_pct.toFixed(1)}%
+                            <span className="flex items-center gap-1.5 shrink-0">
+                              {showLive && (
+                                <span
+                                  className={`text-xs px-1.5 py-0.5 rounded border font-mono ${
+                                    delta > 0
+                                      ? 'bg-emerald-900/40 text-emerald-300 border-emerald-700/40'
+                                      : 'bg-slate-700 text-slate-300 border-slate-600/60'
+                                  }`}
+                                  title={
+                                    delta > 0
+                                      ? 'Adaptive boost: idle bots lent this bot extra budget'
+                                      : 'Adaptive lent: this bot gave unused budget to a full bot'
+                                  }
+                                >
+                                  {delta > 0 ? `+${delta.toFixed(1)}` : `−${Math.abs(delta).toFixed(1)}`}
+                                </span>
+                              )}
+                              <span
+                                className={`text-sm font-mono ${
+                                  slot.enabled ? 'text-emerald-400' : 'text-slate-500'
+                                }`}
+                                title={showLive ? `Live ${livePct.toFixed(1)}% (target ${slot.target_pct.toFixed(1)}%)` : undefined}
+                              >
+                                {showLive ? livePct.toFixed(1) : slot.target_pct.toFixed(1)}%
+                              </span>
+                              {showLive && (
+                                <span className="text-xs font-mono text-slate-500">
+                                  tgt {slot.target_pct.toFixed(1)}
+                                </span>
+                              )}
                             </span>
                           </div>
                           <div className="flex items-center gap-2">
-                            <input
-                              type="range"
-                              min={0}
-                              max={group.max_total_pct}
-                              step={0.5}
-                              value={slot.target_pct}
-                              disabled={!slot.enabled || slot.locked}
-                              onChange={(e) =>
-                                handleSliderChange(groupIdx, bot.id, parseFloat(e.target.value))
-                              }
-                              className={`flex-1 h-1.5 rounded-full appearance-none ${
-                                !slot.enabled
-                                  ? 'opacity-40 cursor-not-allowed'
-                                  : slot.locked
-                                  ? 'opacity-60 cursor-not-allowed accent-blue-500'
-                                  : slot.bound
-                                  ? 'cursor-pointer accent-indigo-500'
-                                  : 'cursor-pointer accent-emerald-500'
-                              }`}
-                            />
+                            <div className="relative flex-1">
+                              <input
+                                type="range"
+                                min={0}
+                                max={group.max_total_pct}
+                                step={0.5}
+                                value={slot.target_pct}
+                                disabled={!slot.enabled || slot.locked}
+                                onChange={(e) =>
+                                  handleSliderChange(groupIdx, bot.id, parseFloat(e.target.value))
+                                }
+                                className={`w-full h-1.5 rounded-full appearance-none ${
+                                  !slot.enabled
+                                    ? 'opacity-40 cursor-not-allowed'
+                                    : slot.locked
+                                    ? 'opacity-60 cursor-not-allowed accent-blue-500'
+                                    : slot.bound
+                                    ? 'cursor-pointer accent-indigo-500'
+                                    : 'cursor-pointer accent-emerald-500'
+                                }`}
+                              />
+                              {showLive && (
+                                <span
+                                  title={`Live allocation ${livePct.toFixed(1)}%`}
+                                  className="pointer-events-none absolute top-1/2 h-3 w-0.5 -translate-y-1/2 rounded bg-white/80"
+                                  style={{ left: `${markerLeft}%` }}
+                                />
+                              )}
+                            </div>
                             {slot.enabled && (
                               <div className="flex items-center gap-1 shrink-0">
                                 <button

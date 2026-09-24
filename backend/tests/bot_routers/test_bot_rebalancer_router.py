@@ -24,6 +24,8 @@ from app.models.trading import BotRebalancerGroup
 # Helpers
 # =============================================================================
 
+_SENTINEL = object()
+
 
 async def _create_user(db_session, email="user@example.com") -> User:
     user = User(
@@ -252,6 +254,43 @@ class TestGetRebalancerState:
         usdc_group = next(g for g in data if g["base_currency"] == "USDC")
         assert usdc_group["max_total_pct"] == 80.0
         assert usdc_group["overweight_tolerance_pct"] == 10.0
+        assert usdc_group["adaptive_enabled"] is False
+
+    @pytest.mark.asyncio
+    async def test_get_rebalancer_state_reports_adaptive_enabled(
+        self, db_session
+    ):
+        """GET surfaces the adaptive toggle for the group."""
+        user = await _create_user(db_session)
+        account = await _create_account(db_session, user)
+        await _create_bot(
+            db_session, user, account, name="Bot USDC", product_ids=["ETH-USDC"]
+        )
+        db_session.add(
+            BotRebalancerGroup(
+                account_id=account.id,
+                base_currency="USDC",
+                max_total_pct=200.0,
+                overweight_tolerance_pct=5.0,
+                enabled=True,
+                adaptive_enabled=True,
+            )
+        )
+        await db_session.flush()
+
+        app = _build_app(db_session, user)
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            response = await client.get(
+                f"/api/bots/rebalancer?account_id={account.id}"
+            )
+
+        assert response.status_code == 200
+        usdc_group = next(
+            g for g in response.json() if g["base_currency"] == "USDC"
+        )
+        assert usdc_group["adaptive_enabled"] is True
 
 
 class TestSaveRebalancer:
@@ -288,6 +327,60 @@ class TestSaveRebalancer:
         assert bot.bot_rebalancer_enabled is True
         assert bot.bot_rebalancer_target_pct == 60.0
         assert bot.budget_percentage == 60.0
+
+    @pytest.mark.asyncio
+    async def test_save_rebalancer_toggles_adaptive_without_touching_it_when_omitted(
+        self, db_session
+    ):
+        """PUT sets adaptive_enabled explicitly, and leaves it alone when omitted."""
+        from sqlalchemy import select
+
+        user = await _create_user(db_session)
+        account = await _create_account(db_session, user)
+        bot = await _create_bot(
+            db_session, user, account, name="Bot USDC", product_ids=["ETH-USDC"]
+        )
+
+        def payload(adaptive=_SENTINEL):
+            body = {
+                "account_id": account.id,
+                "base_currency": "USDC",
+                "max_total_pct": 100.0,
+                "overweight_tolerance_pct": 5.0,
+                "bots": [
+                    {"bot_id": bot.id, "enabled": True, "target_pct": 60.0}
+                ],
+            }
+            if adaptive is not _SENTINEL:
+                body["adaptive_enabled"] = adaptive
+            return body
+
+        app = _build_app(db_session, user)
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            response = await client.put("/api/bots/rebalancer", json=payload(True))
+            assert response.status_code == 200
+
+            async def adaptive_flag():
+                res = await db_session.execute(
+                    select(BotRebalancerGroup).where(
+                        BotRebalancerGroup.account_id == account.id,
+                        BotRebalancerGroup.base_currency == "USDC",
+                    )
+                )
+                return res.scalar_one().adaptive_enabled
+
+            assert await adaptive_flag() is True
+
+            # Omitted toggle preserves the stored value.
+            response = await client.put("/api/bots/rebalancer", json=payload())
+            assert response.status_code == 200
+            assert await adaptive_flag() is True
+
+            response = await client.put("/api/bots/rebalancer", json=payload(False))
+            assert response.status_code == 200
+            assert await adaptive_flag() is False
 
     @pytest.mark.asyncio
     async def test_save_rebalancer_sum_exceeds_max_returns_400(self, db_session):

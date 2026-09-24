@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.constants import BOT_PAIR_SLICE_MAX
 from app.models import Bot
 from app.monitor.pair_filters import get_available_trading_products
-from app.services.coin_category_filter import filter_pairs_by_allowed_categories
+from app.services.coin_category_filter import filter_pairs_by_allowed_categories, get_account_exchange
 from app.services.rebalance.rebalance_monitor import (
     get_account_gate_data as _get_account_gate_data,
     quote_is_overweight as _quote_is_overweight,
@@ -207,7 +207,8 @@ class ScannablePairsMixin:
         allowed_categories = bot.strategy_config.get("allowed_categories") if bot.strategy_config else None
         if allowed_categories:
             filtered_pairs = await filter_pairs_by_allowed_categories(
-                db, trading_pairs, allowed_categories, user_id=bot.user_id
+                db, trading_pairs, allowed_categories, user_id=bot.user_id,
+                exchange=await get_account_exchange(db, bot.account_id),
             )
             # Add back any pairs with open positions (must monitor existing positions!)
             trading_pairs = list(set(filtered_pairs) | pairs_with_positions)
@@ -292,18 +293,31 @@ class ScannablePairsMixin:
             # for new-base gate only when util is known and overweight.
             _budget_util = getattr(bot, "_monitor_budget_utilization", None)
             _actual_pct = bot_overweight_actual_pct(bot, _budget_util)
+            # Compare against the LIVE budget (adaptive effective allocation),
+            # not the slider target: a temporary adaptive bump raises what the
+            # bot may deploy, so gating it against the un-bumped target would
+            # block exactly the stretch the bump was granted for. Without
+            # adaptive the live budget equals the target (save write-through),
+            # so this comparison is unchanged there. Fall back to the target
+            # for legacy bots whose live budget was never written.
+            _allowed_pct = (
+                bot.budget_percentage
+                if (bot.budget_percentage or 0) > 0
+                else bot.bot_rebalancer_target_pct
+            )
             if _actual_pct is None:
                 logger.warning(
                     f"  ⚠ Bot rebalancer: {bot.name} — utilization unknown, "
                     f"soft fail-open (not blocking new base orders this cycle)"
                 )
             else:
-                if _actual_pct > bot.bot_rebalancer_target_pct + _tolerance:
+                if _actual_pct > _allowed_pct + _tolerance:
                     mark_overweight(bot.id)
                     trading_pairs = [p for p in trading_pairs if p in pairs_with_positions]
                     logger.info(
                         f"  ⏸ Bot rebalancer: {bot.name} is overweight "
-                        f"({_actual_pct:.1f}% > target {bot.bot_rebalancer_target_pct:.1f}%"
+                        f"({_actual_pct:.1f}% > live budget {_allowed_pct:.1f}%"
+                        f" (target {bot.bot_rebalancer_target_pct:.1f}%)"
                         f" + tolerance {_tolerance:.1f}%), blocking new base orders"
                     )
                     if not trading_pairs:

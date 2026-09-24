@@ -342,6 +342,11 @@ symbol even though the project itself is healthy. Say so in the reason.
 4. Pair-level wind-down — the flag reasons may note restricted book modes, a sole remaining book, or \
 an odd book status. A coin losing non-USD pairs while the USD book thins is further along the path \
 than a coin with many healthy pairs.
+5. ALREADY DELISTED — some coins below are flagged precisely because their USD book is GONE from \
+the current catalog ("no longer listed on Coinbase"). Cross-check against delisting news you know \
+(delisting announcements, completed removals, project-declared chain shutdowns or ticker migrations \
+where the old symbol dies on purpose). A coin that has actually been delisted is worse than \
+at-risk: say so with "delisted": "yes" even when "risk" would otherwise be moot.
 
 Freshness rule: your training data has a knowledge cutoff and goes stale on listings news. The \
 liquidity/book metrics beside each coin are CURRENT (as of {as_of_date}) — weigh them ABOVE your \
@@ -352,11 +357,15 @@ Coins (with the liquidity concern that flagged them):
 
 Respond with ONLY valid JSON in this exact format:
 {{
-  "SYM": {{"risk": "yes", "reason": "abandoned repo, no updates 12mo, thin volume"}},
-  "SYM2": {{"risk": "no", "reason": "healthy L2, active dev; volume dip looks temporary"}}
+  "SYM": {{"risk": "yes", "delisted": "no", "reason": "abandoned repo, no updates 12mo, thin volume"}},
+  "SYM2": {{"risk": "no", "delisted": "no", "reason": "healthy L2, active dev; volume dip looks temporary"}},
+  "SYM3": {{"risk": "yes", "delisted": "yes", "reason": "delisting completed Jan 2026, per announcement"}}
 }}
 - "risk": "yes" if genuinely at delist risk (weak fundamentals confirming the liquidity concern);
   "no" if fundamentally healthy despite thin recent volume.
+- "delisted": "yes" ONLY if the coin has actually been delisted from Coinbase already
+  (catalog absence confirmed by news of a completed removal/migration/shutdown); else "no".
+  When unsure, "no" — an unconfirmed guess must never blacklist a tradeable coin.
 - reason: max 70 chars. Include ALL coins from the list."""
 
 
@@ -380,7 +389,10 @@ async def ai_review_delist_candidates(candidates: Dict[str, List[str]]) -> Dict[
     out: Dict[str, Dict[str, object]] = {}
     for sym, v in raw.items():
         risk = str(v.get("risk", "")).strip().lower() in ("yes", "true", "1")
-        out[sym.upper()] = {"risk": risk, "reason": str(v.get("reason", ""))[:70]}
+        # Absent "delisted" defaults to False: an old/cached response shape
+        # must never blacklist a tradeable coin.
+        delisted = str(v.get("delisted", "")).strip().lower() in ("yes", "true", "1")
+        out[sym.upper()] = {"risk": risk, "delisted": delisted, "reason": str(v.get("reason", ""))[:70]}
     return out
 
 

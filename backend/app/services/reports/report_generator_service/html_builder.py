@@ -231,14 +231,12 @@ def build_report_html(params: BuildReportHtmlParams) -> str:
     )
     comparison_html = _build_comparison_section(params.report_data)
 
-    tiered = _normalize_ai_summary(params.ai_summary)
+    # NOTE: the provider-failure dict must be checked before _normalize —
+    # normalize turns {"_error": ...} into the truthy
+    # {"simple": None, "detailed": None}, which used to render an empty AI
+    # section and made this branch dead code (insights silently missing).
     ai_html = ""
-    if tiered:
-        if params.email_mode:
-            ai_html = _build_email_ai_section(tiered, params.default_level, brand_color)
-        else:
-            ai_html = _build_tabbed_ai_section(tiered, params.default_level, brand_color)
-    elif isinstance(params.ai_summary, dict) and "_error" in params.ai_summary:
+    if isinstance(params.ai_summary, dict) and "_error" in params.ai_summary:
         ai_html = """
         <div style="margin: 25px 0; padding: 15px; background-color: #1e293b;
                     border-radius: 8px; border: 1px solid #334155; text-align: center;">
@@ -246,6 +244,14 @@ def build_report_html(params: BuildReportHtmlParams) -> str:
                 AI insights temporarily unavailable — provider rate-limited or credits exhausted.
                 Check your AI provider dashboard.</p>
         </div>"""
+        tiered = None
+    else:
+        tiered = _normalize_ai_summary(params.ai_summary)
+    if tiered:
+        if params.email_mode:
+            ai_html = _build_email_ai_section(tiered, params.default_level, brand_color)
+        else:
+            ai_html = _build_tabbed_ai_section(tiered, params.default_level, brand_color)
     elif params.ai_summary is None:
         ai_html = """
         <div style="margin: 25px 0; padding: 15px; background-color: #1e293b;
