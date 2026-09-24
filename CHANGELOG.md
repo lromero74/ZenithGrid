@@ -1,5 +1,15 @@
 # Changelog
 
+## [v3.53.6] - 2026-09-24
+
+### Changed
+
+- No trading or user-facing changes. Production docs now describe fedora.local
+  as prod (Lightsail as the stopped spare), the host-move runbook records the
+  S3 transfer path and snapshot discipline, and the rollback/canary notes
+  match verified fedora behavior. Adds the CPU-steal watchdog, the host-update
+  wrapper, and the `switch_bigtruckincrypto_to` skill for future host moves.
+
 ## [v3.53.5] - 2026-09-23
 
 ### Security
