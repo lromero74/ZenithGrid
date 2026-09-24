@@ -1,5 +1,19 @@
 # Changelog
 
+## [v3.53.9] - 2026-09-24
+
+### Fixed
+
+- Refreshing the changelog in the About window no longer freezes the site
+  for everyone else while it checks for new versions — that work now runs in
+  the background.
+
+### Changed
+
+- Internal cleanup with no behavior change: the Portfolio Management
+  settings keep their loading, saving, and caching logic in a dedicated
+  module, so every frontend file is now within the project's size limit.
+
 ## [v3.53.8] - 2026-09-24
 
 ### Fixed
