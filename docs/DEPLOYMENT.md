@@ -15,13 +15,12 @@
 |------|-------|
 | Host | fedora.local, `zenith-box` distrobox (as of 2026-09-24; moved back from Lightsail for cost). Previous: Lightsail `zenithgrid-large`, us-east-1a, Ubuntu 24.04, bundle `large_3_0` (2 vCPU / 8 GB / 160 GB, $44/mo) — now **stopped**, units disabled, clean snapshot `zenithgrid-large-fedora-failback-20260924` retained. Upsize lesson from 2026-09-23 kept below: a warming trader burned the burstable burst credits to zero in ~1h and throttled at the 20% baseline (see the burst lesson in `docs/SCALABILITY_ROADMAP.md`). |
 | Network | Cloudflare Tunnel (fedora `cloudflared` user unit); no inbound ports needed. Previous: static IP `REDACTED-IP`, Lightsail firewall 22/80/443 |
-| SSH | `ssh -i ~/.ssh/lightsail/zenithgrid-2026-09.pem ubuntu@REDACTED-IP` (key is 600, Mac only — the host holds **no** GitHub credentials) |
-| App services | Native systemd **system** units: `zenithgrid-web.service` (web, `127.0.0.1:8100`) + `zenithgrid-trader.service` (trader, `127.0.0.1:8101`). No distrobox, no user units — the fedora orphan-on-stop problem does not apply. |
-| Data services | Native PostgreSQL 16 (`127.0.0.1:5432`, db `zenithgrid`, role `zenithgrid_app`) + redis-server (`127.0.0.1:6379`) |
-| Web frontend | nginx site `zenithgrid` serves immutable releases from `/var/www/zenithgrid/current`; `/api/`, `/ws`, `/static/` proxy to :8100 |
-| TLS | Self-signed origin cert `/etc/ssl/zenithgrid/origin.crt` (SAN covers all hostnames); Cloudflare SSL mode = Full |
-| DNS / ingress | Cloudflare **A records** (proxied) for `bigtruckincrypto.com`, `www.bigtruckincrypto.com`, `bigtruckincryptobot.com`, `www.bigtruckincryptobot.com` → `REDACTED-IP`. CF API token lives in `~/.config/cloudflared/api-token.env` on the Mac (`CF_API_TOKEN`; 600 perms, never committed). |
-| App config | `/home/ubuntu/ZenithGrid/backend/.env` + `.env.banmonitor` (both 600; `.env.banmonitor` exists because the units declare it as a required `EnvironmentFile`) |
+| SSH | `ssh fedora.local` (Tailscale-backed alias). The host checkout `~/ZenithGrid` has GitHub credentials, so `git pull` works. |
+| App services | One fedora **user** unit, `zenithgrid-local.service`, runs `deployment/run-zenithgrid-local.sh` inside `zenith-box`. That script starts Postgres, Valkey, a web Uvicorn (`PROCESS_ROLE=web`, `127.0.0.1:8100`), and a trader Uvicorn (`PROCESS_ROLE=trader`, `127.0.0.1:8101`, restarted in a loop so a lease conflict never interrupts web). **Distrobox orphan caveat:** a stop or restart can leave the real uvicorn running inside the box; after every restart, check `distrobox enter zenith-box -- ps aux \| grep uvicorn` and kill anything older than the restart. |
+| Data services | PostgreSQL 16 in `zenith-box` (`127.0.0.1:5433`, db `zenithgrid`) + Valkey (`127.0.0.1:6379`) |
+| Web frontend | No nginx. The backend serves `frontend/dist`, a symlink to the active immutable build in `frontend/releases/vX.Y.Z`, and records the previous target in `frontend/.previous-frontend-release`. |
+| TLS / DNS / ingress | Cloudflare edge TLS → Tunnel CNAMEs (`REDACTED-TUNNEL-ID.cfargotunnel.com`, proxied) for `@`+`www` on `bigtruckincrypto.com` and `bigtruckincryptobot.com`, plus `tradebot.romerotechsolutions.com`. The `cloudflared` user unit forwards to `localhost:8100` over `::1`. CF API token: `~/.config/cloudflared/api-token.env` on the Mac (`CF_API_TOKEN`; 600, never committed). |
+| App config | `/home/louis/ZenithGrid/backend/.env` + `.env.banmonitor` (both 600) |
 | Code version | Read live from git tags on the host (`git describe`); the host checkout must resolve to the deployed tag |
 
 `PROCESS_ROLE` defaults to `combined`. A `web` process cannot start trading
@@ -30,7 +29,58 @@ Never run a second trading role by bypassing that lease or changing its key —
 and never run traders on two hosts at once (each host has its own Redis, so
 each would acquire the lease and trade; see failback warning below).
 
-## Tagged release procedure
+## Lightsail warm standby
+
+| Item | Value |
+|------|-------|
+| Instance | `zenithgrid-large`, us-east-1a, Ubuntu 24.04, `large_3_0` (2 vCPU / 8 GB / 160 GB, $44/mo while running). **Stopped**, units disabled. Clean idle snapshot `zenithgrid-large-fedora-failback-20260924` retained (~$8/mo). |
+| Network / SSH | Static IP `REDACTED-IP`, firewall 22/80/443. `ssh -i ~/.ssh/lightsail/zenithgrid-2026-09.pem ubuntu@REDACTED-IP` (key 600, Mac only; the host has **no** GitHub credentials) |
+| App services | Native systemd **system** units `zenithgrid-web.service` (`:8100`) + `zenithgrid-trader.service` (`:8101`); native PostgreSQL 16 (`:5432`, db `zenithgrid`, role `zenithgrid_app`) + redis-server (`:6379`). |
+| Web / TLS | nginx site `zenithgrid` serves `/var/www/zenithgrid/current` and proxies `/api/`, `/ws`, `/static/` to `:8100`. Self-signed origin cert `/etc/ssl/zenithgrid/origin.crt`, Cloudflare SSL mode Full. When promoted, DNS uses CF A records → `REDACTED-IP`. |
+| App config | `/home/ubuntu/ZenithGrid/backend/.env` + `.env.banmonitor` (600). Carries the reduced warmup tuning below. |
+
+Its DB copy goes stale while fedora is live. Promotion means a fresh dump and
+restore (see the `switch_bigtruckincrypto_to` skill), never booting the
+snapshot's old data into a live trader.
+
+## Tagged release procedure (fedora.local, current prod)
+
+1. Merge the release branch into `main`, tag, push, confirm clean. Bump
+   `docs/architecture/index.json` and verify with
+   `python scripts/check_version_consistency.py` (exit 0).
+2. On the host, update the checkout and confirm the tag:
+
+   ```bash
+   ssh fedora.local 'cd ~/ZenithGrid && git fetch --tags origin && git checkout main \
+     && git pull --ff-only && git describe --tags --exact-match'
+   ```
+3. Build an immutable frontend release inside the box (never into the live
+   `dist` target), then atomically swap the symlink. `activate-frontend-release.sh`
+   also publishes to an nginx root with `sudo`, which fedora lacks, so there
+   do only its symlink swap:
+
+   ```bash
+   ssh fedora.local 'distrobox enter zenith-box -- bash -lc "cd ~/ZenithGrid/frontend \
+     && npm ci && npm run build -- --outDir releases/vX.Y.Z --emptyOutDir"'
+   ssh fedora.local 'cd ~/ZenithGrid/frontend && readlink dist > .previous-frontend-release \
+     && ln -s releases/vX.Y.Z dist.new && python3 -c "import os; os.replace(\"dist.new\", \"dist\")"'
+   ```
+4. Refresh `backend/venv` (`backend/venv/bin/python3 -m pip install -r
+   backend/requirements.txt`, inside the box) only if dependencies changed.
+5. Migrations: `pg_dump -Fc` first, stop `zenithgrid-local`, migrate against
+   the database alone, then start the unit. Never migrate against running
+   processes.
+6. `systemctl --user restart zenithgrid-local`. This also restarts
+   Postgres/Valkey, so batch releases. Then run the distrobox orphan check.
+7. Verify **both** role endpoints report the tag and their role
+   (`curl -fsS http://127.0.0.1:8100/api/health` / `:8101` on the host), plus
+   the public URL. A prior leader lease can delay the trader by ~30s; allow
+   the retry loop and never delete the lease.
+8. Frontend rollback: repoint `dist` to the release named in
+   `.previous-frontend-release`. Backend rollback: check out the previous tag
+   and restart.
+
+## Tagged release procedure (Lightsail, when promoted)
 
 1. Merge the release branch into `main`, tag, push, confirm clean. Bump the
    `version`/`updated` header in `docs/architecture/index.json` and verify with
@@ -114,6 +164,13 @@ raise these without checking `BurstCapacityTime` headroom first.
 
 ## Operational commands
 
+fedora.local (current):
+
+- Logs (web + trader + DB): `journalctl --user -u zenithgrid-local -f`
+- Leader lease (read-only): `distrobox enter zenith-box -- valkey-cli get zenith:trading-leader`
+
+Lightsail (standby, when promoted):
+
 - Web logs: `sudo journalctl -u zenithgrid-web.service -f`
 - Trader logs: `sudo journalctl -u zenithgrid-trader.service -f`
 - Leader lease (read-only): `redis-cli -h 127.0.0.1 get zenith:trading-leader`
@@ -123,13 +180,10 @@ raise these without checking `BurstCapacityTime` headroom first.
 
 ## Failback to fedora.local
 
-Fedora's ZenithGrid stack is retired but preserved as a warm spare: all zenith
-systemd units (`zenithgrid-local`, `zenithgrid-web`, `zenithgrid-trader`,
-`zenithgrid-postgres`, `zenithgrid-redis`, watchdog) are disabled/masked, the
-`zenith-box` container is stopped, and the originals are untouched —
-`~/ZenithGrid/backend/.env` + `.env.banmonitor` (600) and a full
-`pg_dump -Fc` at `~/zenithgrid-prod.dump` (2026-09-22). Fedora's `cloudflared`
-connector is still active, so the tunnel hostname below stays live.
+**Completed 2026-09-24.** fedora.local is production again, and Lightsail is
+the stopped warm standby. The steps below record how that return was done.
+Run them in reverse (fedora → Lightsail) to promote the standby, preferably
+through the `switch_bigtruckincrypto_to` skill.
 
 > **Split-brain warning:** each host has its own Redis, so the trading-leader
 > lease does NOT protect across hosts. **Stop the Lightsail trader (and web)
@@ -138,16 +192,16 @@ connector is still active, so the tunnel hostname below stays live.
 
 Delta to translate between the hosts:
 
-| Setting | Lightsail (current) | fedora.local (spare) |
+| Setting | Lightsail (standby) | fedora.local (current) |
 |---------|--------------------|----------------------|
 | `DATABASE_URL` host/port | `127.0.0.1:5432` | `127.0.0.1:5433` (zenith-box port; role password is per-host, keep each host's `.env` matched to its own role) |
 | `.env.banmonitor` | Identical file, works on both | Untouched original in place |
-| Services | System units `zenithgrid-web` / `zenithgrid-trader` | User unit `zenithgrid-local.service` manager (owns Postgres, Valkey, web, trader) — currently **disabled** |
+| Services | System units `zenithgrid-web` / `zenithgrid-trader` | User unit `zenithgrid-local.service` manager (owns Postgres, Valkey, web, trader), enabled and active |
 | Cache | redis-server :6379 | Valkey :6379 (same protocol/port) |
 | nginx/TLS | :443 origin cert, CF Full | plain :80 behind Cloudflare Tunnel |
 | DNS | CF A records → `REDACTED-IP` (proxied) | CF CNAMEs → `REDACTED-TUNNEL-ID.cfargotunnel.com` (proxied) for `@`+`www` on both domains |
 
-Failback steps (reverse of the 2026-09-23 recovery):
+Failback steps (as run 2026-09-24):
 
 1. On Lightsail: `sudo systemctl stop zenithgrid-trader.service
    zenithgrid-web.service`, then `pg_dump -Fc` the `zenithgrid` DB and relay
