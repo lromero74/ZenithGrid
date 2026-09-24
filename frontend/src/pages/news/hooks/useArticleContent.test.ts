@@ -264,15 +264,17 @@ describe('useArticleContent clearContent', () => {
 })
 
 describe('useArticleContent reader mode toggle', () => {
-  test('setReaderModeEnabled enables reader mode', () => {
+  test('setReaderModeEnabled enables reader mode', async () => {
     const { result } = renderHook(() =>
       useArticleContent({ previewArticle: mockArticle })
     )
 
-    act(() => { result.current.setReaderModeEnabled(true) })
+    // Enabling reader mode starts the content fetch; async act lets it settle
+    // so its state update doesn't land after the test (React act warning).
+    await act(async () => { result.current.setReaderModeEnabled(true) })
     expect(result.current.readerModeEnabled).toBe(true)
 
-    act(() => { result.current.setReaderModeEnabled(false) })
+    await act(async () => { result.current.setReaderModeEnabled(false) })
     expect(result.current.readerModeEnabled).toBe(false)
   })
 })
