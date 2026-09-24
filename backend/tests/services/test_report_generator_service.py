@@ -519,6 +519,21 @@ class TestBuildReportHtmlCspCompliance:
         ))
         assert "temporarily unavailable" in html
 
+    def test_pdf_provider_failure_renders_without_unicode_crash(self):
+        """The PDF error note must be font-safe: an unsanitized em-dash
+        raised FPDFUnicodeEncodingException, killing PDF generation and the
+        report-history Download option (v3.53.11 regression)."""
+        from fpdf import FPDF
+
+        from app.services.reports.report_generator_service.pdf_sections_capital import (
+            _build_pdf_ai_section,
+        )
+
+        pdf = FPDF()
+        pdf.add_page()
+        _build_pdf_ai_section(pdf, {"_ai_summary": {"_error": "all_providers_failed"}}, (30, 30, 30))
+        assert len(bytes(pdf.output())) > 0
+
     @patch("app.services.reports.report_generator_service.html_builder.get_brand", return_value=MOCK_BRAND)
     def test_string_ai_summary_uses_single_section(self, mock_brand):
         """Plain string ai_summary should render as single section (no tabs)."""

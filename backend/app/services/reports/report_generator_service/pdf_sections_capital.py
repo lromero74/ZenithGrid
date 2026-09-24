@@ -190,7 +190,9 @@ def _build_pdf_ai_section(pdf, report_data: Dict, brand_rgb: tuple):
         pdf.set_text_color(60, 60, 60)
         pdf.multi_cell(
             0, 6,
-            "AI insights temporarily unavailable — provider rate-limited or credits exhausted.",
+            _sanitize_for_pdf(
+                "AI insights temporarily unavailable — provider rate-limited or credits exhausted."
+            ),
         )
         return
     tiered = _normalize_ai_summary(raw_summary)
