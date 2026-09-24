@@ -421,6 +421,12 @@ class TestFetchArticleContentURLValidation:
 class TestFetchArticleContentExtraction:
     """Tests for the HTTP fetch + trafilatura extraction path."""
 
+    @pytest.fixture(autouse=True)
+    def _no_dns(self):
+        """Keep the SSRF guard's real DNS lookup out of these unit tests."""
+        with patch.object(acs_mod, 'validate_url_not_internal', side_effect=_ssrf_guard_fake):
+            yield
+
     @pytest.mark.asyncio
     async def test_successful_extraction(self):
         """Happy path: article fetched and extracted successfully."""
@@ -586,6 +592,12 @@ class TestFetchArticleContentExtraction:
 
 class TestPaywallDetection:
     """Tests for dynamic paywall content detection."""
+
+    @pytest.fixture(autouse=True)
+    def _no_dns(self):
+        """Keep the SSRF guard's real DNS lookup out of these unit tests."""
+        with patch.object(acs_mod, 'validate_url_not_internal', side_effect=_ssrf_guard_fake):
+            yield
 
     @pytest.mark.asyncio
     async def test_paywall_content_detected(self):

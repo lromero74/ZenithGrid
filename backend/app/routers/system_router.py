@@ -100,39 +100,11 @@ def get_git_version_cached() -> str:
     return _version_cache
 
 
-def get_latest_git_tag() -> str:
-    """Get the latest git tag available (may be newer than running version)"""
-    try:
-        # Fetch latest tags from origin (silent, quick timeout)
-        subprocess.run(
-            ["git", "fetch", "--tags", "--quiet"],
-            capture_output=True,
-            cwd=str(get_repo_root()),
-            timeout=10
-        )
-        # Get the latest tag sorted by version
-        result = subprocess.run(
-            ["git", "tag", "--sort=-version:refname"],
-            capture_output=True,
-            text=True,
-            cwd=str(get_repo_root()),
-            timeout=5
-        )
-        if result.returncode == 0 and result.stdout.strip():
-            # Return the first (latest) tag
-            return result.stdout.strip().split('\n')[0]
-    except Exception:
-        logger.debug("best-effort git query failed", exc_info=True)
-
-    return get_git_version()  # Fallback to current version
-
-
 def get_latest_git_tag_cached() -> str:
     """Return the newest locally available tag without fetching the network.
 
-    The bootstrap endpoint uses this path so a hard refresh never waits for
-    GitHub. Explicit changelog refreshes retain the remote-fetching behavior in
-    ``get_latest_git_tag``.
+    Request paths use this so they never wait on GitHub; only an explicit
+    changelog rebuild (``build_changelog_cache``) fetches tags from origin.
     """
     global _latest_tag_cache, _latest_tag_cache_at
     now = time.time()
@@ -407,9 +379,10 @@ async def get_changelog(
     # Check if cache needs rebuilding
     needs_rebuild = not _changelog_cache["versions"] or refresh
 
-    # Auto-invalidate cache if new tags are available
+    # Auto-invalidate cache if new tags are available. Local tags only: deploys fetch
+    # tags on the host, and a per-page `git fetch` blocks the event loop on GitHub.
     if not needs_rebuild:
-        actual_latest = get_latest_git_tag()
+        actual_latest = get_latest_git_tag_cached()
         cached_latest = _changelog_cache["latest_tag"]
         if actual_latest != cached_latest:
             logger.info(f"New tag detected: {actual_latest} (cached: {cached_latest}), rebuilding changelog cache")

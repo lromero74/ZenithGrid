@@ -1923,9 +1923,11 @@ class TestGetDustSweepSettings:
         await db_session.flush()
 
         from app.accounts_routers.accounts_query_router import get_dust_sweep_settings
-        result = await get_dust_sweep_settings(
-            account_id=account.id, db=db_session, current_user=test_user,
-        )
+        with patch("app.accounts_routers.accounts_query_router.get_public_prices",
+                   new_callable=AsyncMock, return_value={}):
+            result = await get_dust_sweep_settings(
+                account_id=account.id, db=db_session, current_user=test_user,
+            )
         assert result["enabled"] is False
         assert result["threshold_usd"] == 5.0
         assert result["dust_positions"] == []

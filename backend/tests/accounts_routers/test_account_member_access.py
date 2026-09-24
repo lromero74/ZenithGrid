@@ -175,6 +175,10 @@ class TestAccessibleAccountsFilter:
 # =============================================================================
 
 
+# Paper valuation prices altcoins via one bulk public lookup — fake it (no network).
+_bulk_prices = "app.services.paper_valuation_service.bulk_prices_for_products"
+
+
 class TestGetPortfolioForAccountAccess:
     """Member can read portfolio; non-member gets NotFoundError."""
 
@@ -189,7 +193,8 @@ class TestGetPortfolioForAccountAccess:
 
         _price_module = "app.coinbase_api.public_market_data"
         with patch(f"{_price_module}.get_btc_usd_price", new=AsyncMock(return_value=50000.0)), \
-             patch(f"{_price_module}.get_current_price", new=AsyncMock(return_value=0.05)):
+             patch(f"{_price_module}.get_current_price", new=AsyncMock(return_value=0.05)), \
+             patch(_bulk_prices, new=AsyncMock(return_value={})):
             result = await get_portfolio_for_account(db_session, owner, acct.id)
 
         assert result is not None
@@ -208,7 +213,8 @@ class TestGetPortfolioForAccountAccess:
 
         _price_module = "app.coinbase_api.public_market_data"
         with patch(f"{_price_module}.get_btc_usd_price", new=AsyncMock(return_value=50000.0)), \
-             patch(f"{_price_module}.get_current_price", new=AsyncMock(return_value=0.05)):
+             patch(f"{_price_module}.get_current_price", new=AsyncMock(return_value=0.05)), \
+             patch(_bulk_prices, new=AsyncMock(return_value={})):
             result = await get_portfolio_for_account(db_session, member, acct.id)
 
         assert result is not None

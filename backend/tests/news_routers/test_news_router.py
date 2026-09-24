@@ -41,6 +41,14 @@ async def _isolate_news_db_sessions(monkeypatch, db_session):
     yield
 
 
+@pytest.fixture(autouse=True)
+def _no_live_feed_fetch(monkeypatch):
+    """The endpoints fire fetch_all_news/fetch_all_videos as background tasks when no
+    refresh has happened yet — unfaked, that scrapes every real RSS/YouTube feed."""
+    monkeypatch.setattr("app.news_routers.news_router.fetch_all_news", AsyncMock())
+    monkeypatch.setattr("app.news_routers.news_router.fetch_all_videos", AsyncMock())
+
+
 @pytest.fixture
 async def test_user(db_session):
     user = User(
