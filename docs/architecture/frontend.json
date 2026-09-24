@@ -276,8 +276,12 @@
     ],
     "news_and_media": [
       {
-        "file": "components/MiniPlayer.tsx",
-        "purpose": "Persistent minimizable video player. v3.40.6: playlist menu width is min(20rem, calc(100vw-2rem)); YouTube iframe uses the valid React playsInline prop. v3.40.7: Space toggles video play/pause when the mini player is up, ignoring inputs via mediaHotkeys; removed the invalid playsInline iframe prop (embed URL already has playsinline=1)."
+        "file": "components/news/MiniPlayer.tsx",
+        "purpose": "Persistent minimizable video player. v3.40.6: playlist menu width is min(20rem, calc(100vw-2rem)); YouTube iframe uses the valid React playsInline prop. v3.40.7: Space toggles video play/pause when the mini player is up, ignoring inputs via mediaHotkeys; removed the invalid playsInline iframe prop (embed URL already has playsinline=1). v3.53.8: consent-gated — the YouTube iframe never loads without functional-cookie consent; YouTubeConsentBar renders instead."
+      },
+      {
+        "file": "components/news/YouTubeConsentBar.tsx",
+        "purpose": "Bottom bar shown in place of the mini player until functional cookies are allowed: Play once (tab-only) / Always allow / Cookie settings / close."
       },
       {
         "file": "components/news/ArticleReaderMiniPlayer.tsx",
@@ -762,7 +766,11 @@
       },
       {
         "file": "components/privacy/cookieCatalog.ts",
-        "purpose": "Required cookie disclosures: always-on Cloudflare security cookies (__cf_bm, _cfuvid) and opt-in TradingView embed cookies; notes the app itself sets no cookies."
+        "purpose": "Required cookie disclosures: always-on Cloudflare security cookies (__cf_bm, _cfuvid) and opt-in TradingView + YouTube embed cookies; notes the app itself sets no cookies. THIRD_PARTY_SERVICES lists every outside service the browser contacts directly (sees the visitor's IP): Cloudflare, YouTube, TradingView, news publishers."
+      },
+      {
+        "file": "components/privacy/ThirdPartyServicesList.tsx",
+        "purpose": "Single rendering of THIRD_PARTY_SERVICES (plain-language IP-exposure disclosure), used by the preferences modal and Settings -> Privacy & Cookies."
       },
       {
         "file": "components/privacy/CookieConsentBanner.tsx",
@@ -770,7 +778,7 @@
       },
       {
         "file": "components/privacy/PrivacyCookiesSection.tsx",
-        "purpose": "Settings -> Privacy & Cookies: consent status, re-entry to preferences, and warned withdrawal of functional consent (TradingView charts stop until re-allowed)."
+        "purpose": "Settings -> Privacy & Cookies: consent status, re-entry to preferences, and warned withdrawal of functional consent (TradingView charts and YouTube videos stop until re-allowed), plus the third-party services disclosure."
       }
     ]
   },

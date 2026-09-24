@@ -4,7 +4,7 @@
 import { describe, test, expect, beforeEach } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { loadConsent } from './consentStorage'
+import { COOKIE_POLICY_VERSION, loadConsent } from './consentStorage'
 import { CookieConsentProvider } from './CookieConsentProvider'
 import { CookieConsentBanner } from './CookieConsentBanner'
 
@@ -28,6 +28,13 @@ describe('CookieConsentBanner', () => {
     expect(screen.getByRole('button', { name: /customize/i })).toBeTruthy()
   })
 
+  test('names both optional embeds that set cookies', async () => {
+    renderBanner()
+    const region = await screen.findByRole('region', { name: /cookie consent/i })
+    expect(region.textContent).toMatch(/TradingView/)
+    expect(region.textContent).toMatch(/YouTube/)
+  })
+
   test('accept-all hides the banner and remembers functional consent', async () => {
     const user = userEvent.setup()
     renderBanner()
@@ -49,7 +56,7 @@ describe('CookieConsentBanner', () => {
   test('stays hidden when a decision is already remembered', () => {
     localStorage.setItem(
       'zenith-cookie-consent',
-      JSON.stringify({ version: 1, decidedAt: new Date().toISOString(), choices: { functional: false } })
+      JSON.stringify({ version: COOKIE_POLICY_VERSION, decidedAt: new Date().toISOString(), choices: { functional: false } })
     )
     renderBanner()
     expect(screen.queryByRole('button', { name: /accept all/i })).toBeNull()
