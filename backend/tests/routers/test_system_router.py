@@ -334,6 +334,34 @@ class TestChangelogEndpoint:
         assert [v["version"] for v in result["versions"]] == ["v1.0.0"]
 
     @pytest.mark.asyncio
+    async def test_refresh_rebuild_does_not_block_the_event_loop(self, warm_cache):
+        """Failure (pre-fix): any user's refresh=true ran the blocking rebuild (git fetch,
+        up to 10s) on the event loop, stalling every other request on the web process."""
+        import asyncio
+        import time
+        from app.routers.system_router import get_changelog
+
+        def slow_rebuild():
+            time.sleep(0.3)
+
+        ticks = 0
+
+        async def ticker():
+            nonlocal ticks
+            while True:
+                await asyncio.sleep(0.02)
+                ticks += 1
+
+        tick_task = asyncio.create_task(ticker())
+        try:
+            with patch("app.routers.system_router.build_changelog_cache", side_effect=slow_rebuild):
+                await get_changelog(limit=5, offset=0, refresh=True, current_user=MagicMock(spec=User))
+        finally:
+            tick_task.cancel()
+
+        assert ticks >= 5, f"event loop starved during rebuild (only {ticks} ticks)"
+
+    @pytest.mark.asyncio
     async def test_new_local_tag_still_invalidates_cache(self, warm_cache, git_fetches):
         """Edge case: a tag newer than the cached one (deploys fetch tags) triggers a rebuild."""
         from app.routers.system_router import get_changelog
