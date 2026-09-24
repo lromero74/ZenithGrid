@@ -88,6 +88,27 @@ async def test_enabled_lifecycle_starts_and_stores_supervisor():
 
 
 @pytest.mark.asyncio
+async def test_lifecycle_sizes_repair_backfill_from_rest_profile():
+    from app.market_stream.config import STREAM_REST_PROFILES, StreamMarketDataConfig
+
+    app = SimpleNamespace(state=SimpleNamespace())
+    settings = MagicMock(stream_market_data_enabled=True)
+    supervisor = MagicMock(start=AsyncMock(return_value=True))
+    config = StreamMarketDataConfig(enabled=True, rest_profile="standard")
+    with (
+        patch("app.market_stream.lifecycle.StreamMarketDataConfig.from_settings", return_value=config),
+        patch("app.market_stream.lifecycle.StreamAcceptanceTracker"),
+        patch("app.market_stream.lifecycle.CoinbaseStreamSupervisor", return_value=supervisor) as supervisor_class,
+    ):
+        assert await start_market_stream(app, settings, AsyncMock()) is True
+
+    repair_backfill = supervisor_class.call_args.kwargs["backfill"]
+    expected = STREAM_REST_PROFILES["standard"]
+    assert repair_backfill.max_requests_per_batch == expected.repair_max_requests_per_batch
+    assert repair_backfill.max_concurrency == expected.repair_max_concurrency
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("capacity", [4, 48, 240])
 async def test_lifecycle_request_pacing_can_deliver_configured_capacity_without_bursting(capacity):
     app = SimpleNamespace(state=SimpleNamespace())
