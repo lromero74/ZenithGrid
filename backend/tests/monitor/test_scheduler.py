@@ -265,3 +265,35 @@ class TestAccountSnapshotScheduling:
             f"misfire_grace_time={job.misfire_grace_time} — a saturated "
             "post-restart loop would misfire the daily snapshot"
         )
+
+
+class TestSchedulerTimezone:
+    """Startup offsets are naive UTC (utcnow()); the scheduler must read them as UTC."""
+
+    @pytest.mark.asyncio
+    async def test_startup_offsets_fire_on_time_on_a_non_utc_host(self):
+        """On a PDT host a naive-UTC next_run_time read as local time fired every
+        startup-offset job ~7h late (prod: delist classifier starved 3 weeks)."""
+        import datetime as dt
+        from zoneinfo import ZoneInfo
+
+        from app.monitor import scheduler as scheduler_mod
+
+        with mock.patch(
+            "apscheduler.schedulers.base.get_localzone", return_value=ZoneInfo("America/Los_Angeles"),
+        ):
+            sched = scheduler_mod.build_scheduler()
+        sched.start(paused=True)
+        try:
+            scheduler_mod.register_jobs(utcnow(), scheduler=sched, process_role="trader")
+            now = dt.datetime.now(dt.timezone.utc)
+            # A first run is either a startup offset (minutes) or one full
+            # interval away (jobs without an offset); a 7h skew is neither.
+            late = {
+                j.id: j.next_run_time - now for j in sched.get_jobs()
+                if j.next_run_time - now > timedelta(hours=2)
+                and abs(j.next_run_time - now - j.trigger.interval) > timedelta(minutes=1)
+            }
+            assert not late, f"jobs scheduled hours late: {late}"
+        finally:
+            sched.shutdown(wait=False)
