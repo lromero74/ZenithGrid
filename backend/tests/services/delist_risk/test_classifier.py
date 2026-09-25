@@ -408,3 +408,38 @@ async def test_delisted_blacklist_row_is_never_auto_restored(db_session):
     assert stats["flagged"] == 0
     row = (await db_session.execute(select(BlacklistedCoin).where(BlacklistedCoin.symbol == "GONE"))).scalars().first()
     assert row.reason.startswith("Delisted from Coinbase")
+
+
+@pytest.mark.asyncio
+async def test_failed_ai_attempt_throttles_retries_for_the_daily_window(db_session):
+    """No AI credits: the AI pass fails every time. A failed attempt must still
+    hold off the next run for the daily window, or every hourly tick re-scans
+    ~450 coins against Coinbase's public API (shared with live trading) only to
+    fail at the AI step again. Completion stays unadvanced."""
+    attempted_at = datetime(2026, 9, 25, 7, 0, tzinfo=timezone.utc)
+    prior_at = attempted_at - timedelta(days=21)
+    db_session.add_all([
+        Settings(key=cl.DELIST_RISK_LAST_COMPLETED_KEY, value=prior_at.isoformat(), value_type="datetime"),
+        BlacklistedCoin(symbol="OMNI", user_id=None, reason="[APPROVED] interoperability L2"),
+    ])
+    await db_session.flush()
+    metrics = AsyncMock(return_value=_low())
+    with patch.object(cl, "get_tracked_coins", AsyncMock(return_value=["OMNI"])), \
+         patch.object(cl, "compute_coin_metrics", metrics), \
+         patch.object(cl, "ai_review_delist_candidates",
+                      AsyncMock(side_effect=RuntimeError("credit balance is too low"))):
+        await cl.run_delist_risk_classifier_once(session_maker=_sm(db_session), clock=lambda: attempted_at)
+        assert metrics.await_count == 1
+        await cl.run_delist_risk_classifier_once(
+            session_maker=_sm(db_session), clock=lambda: attempted_at + timedelta(hours=1),
+        )
+        assert metrics.await_count == 1, "second hourly tick re-scanned despite a fresh failed attempt"
+        await cl.run_delist_risk_classifier_once(
+            session_maker=_sm(db_session), clock=lambda: attempted_at + timedelta(hours=23, minutes=5),
+        )
+        assert metrics.await_count == 2, "a new attempt is allowed once the daily window passes"
+
+    completed = (await db_session.execute(
+        select(Settings).where(Settings.key == cl.DELIST_RISK_LAST_COMPLETED_KEY)
+    )).scalars().one()
+    assert completed.value == prior_at.isoformat()
