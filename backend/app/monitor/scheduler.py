@@ -10,7 +10,7 @@ The scheduler uses AsyncIOScheduler so it shares the FastAPI event loop.
 
 import logging
 import asyncio
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 from apscheduler.events import EVENT_JOB_ERROR
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
@@ -23,7 +23,21 @@ logger = logging.getLogger(__name__)
 # (including bound-method targets), which fails when those objects hold
 # threading.Lock attributes.  The interval-based jobs here tolerate missing
 # one cycle at restart, so in-memory state is sufficient.
-scheduler = AsyncIOScheduler()
+
+
+def build_scheduler() -> AsyncIOScheduler:
+    """Construct the process scheduler, pinned to UTC.
+
+    Every startup offset is built from naive-UTC ``utcnow()``; APScheduler reads
+    a naive ``next_run_time`` in the scheduler's timezone, which defaults to the
+    host's. On a non-UTC host (fedora.local is PDT) that pushed each offset job
+    ~7h out, so jobs like the daily delist-risk classifier never fired between
+    deploys.
+    """
+    return AsyncIOScheduler(timezone=timezone.utc)
+
+
+scheduler = build_scheduler()
 
 
 def _job_error_handler(event):
