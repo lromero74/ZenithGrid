@@ -1,5 +1,14 @@
 # Changelog
 
+## [v3.54.5] - 2026-09-25
+
+### Fixed
+
+- Warming up live price history no longer slows the trading engine to a
+  crawl. Each backfilled minute rebuilt every later candle window by copying
+  and scanning the whole history, so the work grew quadratically as warmup
+  progressed and pushed the engine back to full CPU. Window lookups are now
+  direct.
 ## [v3.54.4] - 2026-09-25
 
 ### Fixed
