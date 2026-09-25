@@ -16,13 +16,12 @@ from sqlalchemy import case, desc, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
-from app.models import AIBotLog, AIOpinionLog, BlacklistedCoin, Bot, PendingOrder, Position, Trade, User
+from app.models import Account, AIBotLog, AIOpinionLog, BlacklistedCoin, Bot, PendingOrder, Position, Trade, User
 from app.auth.dependencies import get_current_user, get_current_user_cached
 from app.services.account.account_access import accessible_account_ids, wealth_account_ids
 from app.services.portfolio_aggregate_service import get_account_balances
 from app.schemas import AIBotLogResponse, AIOpinionLogResponse, PositionResponse, TradeResponse
 from app.schemas.position import LimitOrderDetails, PendingOrderSummary
-from app.constants import VALID_CATEGORIES
 from app.services.pnl_service import resolve_btc_usd_price
 
 logger = logging.getLogger(__name__)
@@ -206,7 +205,21 @@ async def _load_position_enrichment_maps(db, user_id: int, positions, position_r
     )
     blacklist_result = await db.execute(blacklist_query)
     blacklisted_coins = blacklist_result.scalars().all()
-    blacklist_map = {coin.symbol: coin.reason for coin in blacklisted_coins}
+    # Blacklist rows are exchange-scoped: resolve per account exchange with the
+    # one authoritative precedence (user override > stamped > global).
+    from app.services.coin_category_filter import resolve_blacklist_entries
+
+    account_ids = {pos.account_id for pos in positions if pos.account_id is not None}
+    exchange_by_account = {}
+    if account_ids:
+        rows = await db.execute(select(Account.id, Account.exchange).where(Account.id.in_(account_ids)))
+        exchange_by_account = {
+            acc_id: ((name or "").strip().lower() or "coinbase") for acc_id, name in rows.all()
+        }
+    blacklist_by_exchange = {
+        exchange: {sym: row.reason for sym, row in resolve_blacklist_entries(blacklisted_coins, exchange).items()}
+        for exchange in set(exchange_by_account.values()) | {"coinbase"}
+    }
 
     trade_count_map = {
         row[0].id: row.trade_count
@@ -237,7 +250,7 @@ async def _load_position_enrichment_maps(db, user_id: int, positions, position_r
             select(PendingOrder).where(
                 PendingOrder.position_id.in_(position_ids),
                 PendingOrder.status.in_(("pending", "partially_filled")),
-            )
+            ).order_by(PendingOrder.id)  # deterministic live_orders order
         )
         for po in pending_rows.scalars().all():
             pending_orders_map.setdefault(po.position_id, []).append(po)
@@ -269,7 +282,8 @@ async def _load_position_enrichment_maps(db, user_id: int, positions, position_r
         bots_map = {b.id: b for b in bots_result.scalars().all()}
 
     return {
-        "blacklist": blacklist_map,
+        "blacklist_by_exchange": blacklist_by_exchange,
+        "exchange_by_account": exchange_by_account,
         "trade_count": trade_count_map,
         "so_deployed": so_deployed_map,
         "buy_price": buy_price_map,
@@ -302,19 +316,17 @@ def _assemble_position_response(pos, status: Optional[str], maps: dict) -> Posit
     pos_response.first_buy_price = first_buy_price
     pos_response.last_buy_price = last_buy_price
 
-    # Attach coin category from blacklist (category is embedded in reason prefix)
+    # Attach coin category from the account-exchange-scoped blacklist view.
+    from app.services.coin_category_filter import category_from_reason
+
     base_symbol = pos.product_id.split("-")[0]  # "ETH-BTC" -> "ETH"
-    if base_symbol in maps["blacklist"]:
-        reason = maps["blacklist"][base_symbol]
+    exchange = maps["exchange_by_account"].get(pos.account_id, "coinbase")
+    blacklist = maps["blacklist_by_exchange"].get(exchange, {})
+    if base_symbol in blacklist:
+        reason = blacklist[base_symbol]
         pos_response.is_blacklisted = True
         pos_response.blacklist_reason = reason
-        # Extract category tag from reason prefix (e.g., "[APPROVED] good coin" → "APPROVED")
-        for cat in VALID_CATEGORIES:
-            if reason and reason.startswith(f"[{cat}]"):
-                pos_response.coin_category = cat
-                break
-        else:
-            pos_response.coin_category = "BLACKLISTED"
+        pos_response.coin_category = category_from_reason(reason)
 
     # Compute resize budget for open positions
     if pos.status == "open":
@@ -328,12 +340,18 @@ def _assemble_position_response(pos, status: Optional[str], maps: dict) -> Posit
         limit_order = maps["limit_orders"].get(pos.limit_close_order_id)
 
         if limit_order:
-            filled_amount = limit_order.base_amount - (limit_order.remaining_base_amount or limit_order.base_amount)
-            fill_percentage = (filled_amount / limit_order.base_amount * 100) if limit_order.base_amount > 0 else 0
+            # remaining 0.0 means fully filled; only None means "not reported".
+            base_amount = limit_order.base_amount or 0.0
+            remaining = (
+                limit_order.remaining_base_amount
+                if limit_order.remaining_base_amount is not None else base_amount
+            )
+            filled_amount = base_amount - remaining
+            fill_percentage = (filled_amount / base_amount * 100) if base_amount > 0 else 0
 
             pos_response.limit_order_details = LimitOrderDetails(
                 limit_price=limit_order.limit_price,
-                remaining_amount=limit_order.remaining_base_amount or limit_order.base_amount,
+                remaining_amount=remaining,
                 filled_amount=filled_amount,
                 fill_percentage=fill_percentage,
                 fills=[],

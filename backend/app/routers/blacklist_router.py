@@ -27,6 +27,7 @@ from app.auth.dependencies import (
     Perm,
 )
 from app.constants import VALID_CATEGORIES
+from app.services.coin_category_filter import category_from_reason, resolve_blacklist_entries
 from app.services.settings_service import (
     ALLOWED_CATEGORIES_KEY,
     AI_REVIEW_PROVIDER_KEY,
@@ -283,16 +284,6 @@ async def update_ai_provider_setting(
 # ============================================================================
 
 
-def _extract_category(reason: Optional[str]) -> str:
-    """Extract category from reason prefix."""
-    if not reason:
-        return "BLACKLISTED"
-    for cat in VALID_CATEGORIES:
-        if reason.startswith(f"[{cat}]"):
-            return cat
-    return "BLACKLISTED"
-
-
 @router.get("/overrides/", response_model=List[UserOverrideResponse])
 async def list_user_overrides(
     db: AsyncSession = Depends(get_db),
@@ -308,7 +299,7 @@ async def list_user_overrides(
     return [
         UserOverrideResponse(
             symbol=o.symbol,
-            category=_extract_category(o.reason),
+            category=category_from_reason(o.reason),
             reason=o.reason.split("] ", 1)[1] if o.reason and "] " in o.reason else o.reason,
         )
         for o in overrides
@@ -449,7 +440,7 @@ async def list_blacklisted_coins(
     )
     all_coins = result.scalars().all()
     coins = [c for c in all_coins if c.user_id is None]
-    user_overrides = {c.symbol: _extract_category(c.reason) for c in all_coins if c.user_id is not None}
+    user_overrides = {c.symbol: category_from_reason(c.reason) for c in all_coins if c.user_id is not None}
 
     return [
         BlacklistEntry(
@@ -631,7 +622,7 @@ async def update_blacklist_reason(
         # category (weekly review + delist classifier key off the prefix;
         # dropping it would silently convert a categorized row — or a
         # DELIST_RISK restore chain — into a human note).
-        existing_cat = _extract_category(entry.reason)
+        existing_cat = category_from_reason(entry.reason)
         new_reason = f"[{existing_cat}] {new_reason}".strip()
     entry.reason = new_reason
     await db.commit()
@@ -661,24 +652,15 @@ async def check_if_blacklisted(
     """
     normalized_symbol = symbol.upper().strip()
 
-    # Only look at global entries (user_id IS NULL)
+    # Global entries (user_id IS NULL), resolved like every other consumer:
+    # exchange-scoped (default view: coinbase), explicit precedence.
     query = select(BlacklistedCoin).where(
         BlacklistedCoin.symbol == normalized_symbol,
         BlacklistedCoin.user_id.is_(None)
     )
     result = await db.execute(query)
-    entry = result.scalars().first()
-
-    # Parse category from reason prefix
-    category = None
-    if entry and entry.reason:
-        for cat in ["APPROVED", "BORDERLINE", "QUESTIONABLE", "BLACKLISTED"]:
-            if entry.reason.startswith(f"[{cat}]"):
-                category = cat
-                break
-        if not category:
-            # No prefix means BLACKLISTED
-            category = "BLACKLISTED"
+    entry = resolve_blacklist_entries(result.scalars().all(), "coinbase").get(normalized_symbol)
+    category = category_from_reason(entry.reason) if entry is not None else None
 
     return {
         "symbol": normalized_symbol,
