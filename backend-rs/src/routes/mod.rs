@@ -1,0 +1,70 @@
+//! Route table. Every route here must also be listed in
+//! parity/route_ledger.json as ported, with a differential scenario.
+
+use axum::Router;
+use axum::http::{HeaderName, HeaderValue};
+use axum::middleware;
+
+use crate::AppState;
+
+pub mod system;
+
+pub fn router() -> Router<AppState> {
+    Router::new()
+        .merge(system::router())
+        .fallback(unrouted)
+        .method_not_allowed_fallback(method_not_allowed)
+        .layer(middleware::from_fn(security_headers))
+}
+
+/// Header marking a request the Rust backend has no route for. The parity
+/// ledger probes with it to learn which Python routes are ported; nginx never
+/// forwards unported prefixes here in production.
+pub const UNROUTED_HEADER: &str = "x-zenith-unrouted";
+
+fn unrouted_response(status: axum::http::StatusCode, detail: &str) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    let mut resp = (status, axum::Json(serde_json::json!({ "detail": detail }))).into_response();
+    resp.headers_mut().insert(
+        HeaderName::from_static(UNROUTED_HEADER),
+        HeaderValue::from_static("1"),
+    );
+    resp
+}
+
+/// Starlette's 404 for an unknown path.
+async fn unrouted() -> axum::response::Response {
+    unrouted_response(axum::http::StatusCode::NOT_FOUND, "Not Found")
+}
+
+/// Starlette's 405 for a known path with an unsupported method.
+async fn method_not_allowed() -> axum::response::Response {
+    unrouted_response(
+        axum::http::StatusCode::METHOD_NOT_ALLOWED,
+        "Method Not Allowed",
+    )
+}
+
+const SECURITY_HEADERS: [(&str, &str); 3] = [
+    ("x-content-type-options", "nosniff"),
+    ("x-frame-options", "DENY"),
+    ("referrer-policy", "strict-origin-when-cross-origin"),
+];
+
+/// main.py SecurityHeadersMiddleware + ServerTimingMiddleware.
+async fn security_headers(
+    req: axum::extract::Request,
+    next: middleware::Next,
+) -> axum::response::Response {
+    let started = std::time::Instant::now();
+    let mut resp = next.run(req).await;
+    let headers = resp.headers_mut();
+    for (k, v) in SECURITY_HEADERS {
+        headers.insert(HeaderName::from_static(k), HeaderValue::from_static(v));
+    }
+    let dur = started.elapsed().as_secs_f64() * 1000.0;
+    if let Ok(v) = HeaderValue::from_str(&format!("app;dur={dur:.1}")) {
+        headers.insert(HeaderName::from_static("server-timing"), v);
+    }
+    resp
+}
