@@ -714,3 +714,39 @@ class TestSetTradingPairMonitor:
             assert sm._trading_pair_monitor is mock
         finally:
             sm._trading_pair_monitor = original
+
+
+class TestReleaseTagsOnly:
+    """Non-release tags (e.g. rust-X.Y.Z strangler releases) sort below every
+    vX.Y.Z tag. They must never become the changelog's range boundary or the
+    "latest" version (prod: rust-0.1.0 emptied the changelog)."""
+
+    _TAGS = "v3.54.2\nv3.54.1\nv3.10.0\nv0.70.0\nrust-0.1.0\n"
+
+    def _run(self, stdout):
+        from types import SimpleNamespace
+
+        return patch(
+            "app.routers.system_router.subprocess.run",
+            return_value=SimpleNamespace(returncode=0, stdout=stdout, stderr=""),
+        )
+
+    def test_sorted_tags_are_release_tags_only(self):
+        from app.routers.system_router import get_sorted_tags
+
+        with self._run(self._TAGS):
+            assert get_sorted_tags() == ["v3.54.2", "v3.54.1", "v3.10.0", "v0.70.0"]
+
+    def test_latest_tag_ignores_non_release_tags(self):
+        import app.routers.system_router as sr
+
+        sr._latest_tag_cache, sr._latest_tag_cache_at = None, 0.0
+        with self._run("zz-experiment\n" + self._TAGS):
+            assert sr.get_latest_git_tag_cached() == "v3.54.2"
+        sr._latest_tag_cache, sr._latest_tag_cache_at = None, 0.0
+
+    def test_no_release_tags_is_empty(self):
+        from app.routers.system_router import get_sorted_tags
+
+        with self._run("rust-0.1.0\n"):
+            assert get_sorted_tags() == []

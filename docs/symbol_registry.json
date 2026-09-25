@@ -3590,6 +3590,7 @@
       "health_check",
       "is_update_available",
       "prepare_shutdown",
+      "release_tags",
       "root",
       "set_trading_pair_monitor",
       "start_monitor",
