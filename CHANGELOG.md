@@ -1,5 +1,20 @@
 # Changelog
 
+## [v3.54.2] - 2026-09-25
+
+### Fixed
+
+- The trading engine no longer restarts itself several times a day. Its
+  connection to the internal cache looked up "localhost" on a shared worker
+  pool that stalls under load; the lookup timed out, the engine lost its
+  safety lock, and shut down to stay safe. It now connects to 127.0.0.1
+  directly.
+- Background jobs that run a few seconds late (routine on a busy server) now
+  still run, instead of being skipped until their next cycle — which for the
+  weekly coin review meant a full week.
+- The daily delist-risk review now retries at most once a day when its AI
+  step fails (for example when the AI provider has no credits), instead of
+  re-scanning every coin against Coinbase every hour.
 ## [v3.54.1] - 2026-09-24
 
 ### Fixed
