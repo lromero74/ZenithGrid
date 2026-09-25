@@ -40,7 +40,8 @@ def read_latest_tag() -> str:
         text=True,
         check=True,
     )
-    tags = [line.strip() for line in result.stdout.splitlines() if line.strip()]
+    # App releases only: other tag namespaces (e.g. rust-X.Y.Z) are not versions.
+    tags = [t for t in (line.strip() for line in result.stdout.splitlines()) if re.match(r"^v\d+\.\d+\.\d+$", t)]
     if not tags:
         raise RuntimeError("No git tags found")
     return tags[0]
