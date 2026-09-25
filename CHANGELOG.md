@@ -1,5 +1,13 @@
 # Changelog
 
+## [v3.54.6] - 2026-09-25
+
+### Fixed
+
+- Server restarts no longer occasionally leave the site down. Stopping the
+  stack could leave its database process running, and the next start then
+  failed repeatedly until someone stopped it by hand. Restarts now stop the
+  database cleanly, and a start clears any leftover database process first.
 ## [v3.54.5] - 2026-09-25
 
 ### Fixed
