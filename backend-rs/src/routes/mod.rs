@@ -23,6 +23,16 @@ pub fn router() -> Router<AppState> {
         .fallback(unrouted)
         .method_not_allowed_fallback(method_not_allowed)
         .layer(middleware::from_fn(security_headers))
+        // main.py GZipMiddleware(minimum_size=1000): gzip bodies >= 1000 bytes
+        // when the client accepts it.
+        .layer(
+            tower_http::compression::CompressionLayer::new()
+                .gzip(true)
+                .no_br()
+                .no_deflate()
+                .no_zstd()
+                .compress_when(tower_http::compression::predicate::SizeAbove::new(999)),
+        )
 }
 
 /// Header marking a request the Rust backend has no route for. The parity

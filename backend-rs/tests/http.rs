@@ -59,3 +59,38 @@ async fn wrong_method_is_405() {
     assert_eq!(resp.status(), StatusCode::METHOD_NOT_ALLOWED);
     assert_eq!(resp.headers()["x-zenith-unrouted"], "1");
 }
+
+#[tokio::test]
+async fn large_json_is_gzipped_like_python_gzip_middleware() {
+    // /api/brand with a padded brand exceeds 1000 bytes; Python's GZipMiddleware
+    // (minimum_size=1000) gzips such responses when the client accepts gzip.
+    let mut st = state();
+    st.brand = Arc::new(serde_json::json!({"shortName": "x".repeat(2000)}));
+    let big = app(st.clone())
+        .oneshot(
+            Request::get("/api/brand")
+                .header("accept-encoding", "gzip")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        big.headers()
+            .get("content-encoding")
+            .map(|v| v.to_str().unwrap()),
+        Some("gzip")
+    );
+
+    // Small responses stay uncompressed.
+    let small = app(state())
+        .oneshot(
+            Request::get("/api/health")
+                .header("accept-encoding", "gzip")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert!(small.headers().get("content-encoding").is_none());
+}
