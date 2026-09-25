@@ -34,7 +34,14 @@ def build_scheduler() -> AsyncIOScheduler:
     ~7h out, so jobs like the daily delist-risk classifier never fired between
     deploys.
     """
-    return AsyncIOScheduler(timezone=timezone.utc)
+    # misfire_grace_time: the trader's loop routinely runs 1-3s late; with
+    # APScheduler's 1s default a late fire is dropped and the job slips a full
+    # interval (a weekly job by a week). coalesce collapses any backlog into
+    # a single run. Jobs that set their own grace keep it.
+    return AsyncIOScheduler(
+        timezone=timezone.utc,
+        job_defaults={"misfire_grace_time": 300, "coalesce": True},
+    )
 
 
 scheduler = build_scheduler()
