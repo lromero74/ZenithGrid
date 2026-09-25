@@ -204,7 +204,7 @@ async def _make_account(db_session, user, name="A"):
     return account
 
 
-async def _make_group(db_session, account, currency="USDC", adaptive=True):
+async def _make_group(db_session, account, currency="USDC", adaptive=True, intensity="medium"):
     group = BotRebalancerGroup(
         account_id=account.id,
         base_currency=currency,
@@ -212,6 +212,7 @@ async def _make_group(db_session, account, currency="USDC", adaptive=True):
         overweight_tolerance_pct=5.0,
         enabled=True,
         adaptive_enabled=adaptive,
+        adaptive_intensity=intensity,
     )
     db_session.add(group)
     await db_session.flush()
@@ -291,6 +292,34 @@ async def test_pass_moves_idle_share_to_full_bot(db_session, _clean_adaptive_sta
     await db_session.refresh(borrower)
     assert lender.budget_percentage == pytest.approx(48.0)
     assert borrower.budget_percentage == pytest.approx(52.0)
+
+
+@pytest.mark.asyncio
+async def test_pass_applies_group_intensity(db_session, _clean_adaptive_state):
+    """A heavy group moves two deals: lender 50 -> 46, borrower 50 -> 54.
+
+    One deal = 100 quote_min * 2.0 multiplier = 200 = 2% of 10000 aggregate.
+    """
+    user = await _make_user(db_session, "adaptive-heavy@example.com")
+    account = await _make_account(db_session, user)
+    await _make_group(db_session, account, intensity="heavy")
+    lender = await _make_bot(db_session, user, account, "Lender", 50.0)
+    borrower = await _make_bot(db_session, user, account, "Borrower", 50.0)
+    await db_session.commit()
+
+    exchange = _make_exchange()
+    p1, p2, p3 = _patch_position_deps(
+        {lender.id: [], borrower.id: [object()] * 9},
+        {lender.id: 0.0, borrower.id: 95.0},
+    )
+    with p1, p2, p3:
+        rewritten = await run_adaptive_budget_pass(db_session, exchange, account.id, "USDC")
+
+    assert rewritten == 2
+    await db_session.refresh(lender)
+    await db_session.refresh(borrower)
+    assert lender.budget_percentage == pytest.approx(46.0)
+    assert borrower.budget_percentage == pytest.approx(54.0)
 
 
 @pytest.mark.asyncio
