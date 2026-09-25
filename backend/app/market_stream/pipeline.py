@@ -907,10 +907,10 @@ class StreamCandlePipeline(
         }
         for product_id in product_ids:
             for source_timeframe in self._rollup_targets.get(product_id, {}):
-                history = self.store.get_history(product_id, source_timeframe)
-                if not history:
+                source_bounds = self.store.bounds(product_id, source_timeframe)
+                if source_bounds is None:
                     continue
-                latest = history[-1]
+                latest = source_bounds[1]
                 key = (latest.product_id, latest.timeframe, latest.start)
                 if key not in pending_keys:
                     pending.append(latest)
@@ -938,21 +938,22 @@ class StreamCandlePipeline(
                 current_target_start = current_target_end - interval
                 if current_target_start < 0:
                     continue
-                source_history = self.store.get_history(product_id, source_timeframe)
-                if not source_history:
+                source_bounds = self.store.bounds(product_id, source_timeframe)
+                if source_bounds is None:
                     continue
-                aligned = (source_history[0].start // interval) * interval
-                first_window = aligned if aligned == source_history[0].start else aligned + interval
+                source_first = source_bounds[0]
+                aligned = (source_first.start // interval) * interval
+                first_window = aligned if aligned == source_first.start else aligned + interval
                 required = self._requirements.get((product_id, timeframe), 1)
                 earliest_needed = current_target_start - (required - 1) * interval
                 target_key = (product_id, timeframe)
-                target_history = self.store.get_history(product_id, timeframe)
+                target_bounds = self.store.bounds(product_id, timeframe)
                 # Catch up the unpublished tail only. Older missing buckets belong
                 # to backfill; appending behind an existing close is a conflict.
                 target_start = max(
                     first_window,
                     earliest_needed,
-                    target_history[-1].start if target_history else 0,
+                    target_bounds[1].start if target_bounds else 0,
                     self._last_published_rollup_start.get(target_key, -interval) + interval,
                 )
                 if canonical_source:
@@ -963,14 +964,11 @@ class StreamCandlePipeline(
                     if canonical_source and refresh_key in refreshed_canonical_windows:
                         target_start += interval
                         continue
-                    target_history = self.store.get_history(product_id, timeframe)
-                    existing = next(
-                        (candle for candle in reversed(target_history) if candle.start == target_start),
-                        None,
-                    ) if target_history else None
+                    existing = self.store.candle_at(product_id, timeframe, target_start)
+                    target_bounds = self.store.bounds(product_id, timeframe)
                     if (
-                        canonical_source and existing is None and target_history
-                        and target_start < target_history[-1].start
+                        canonical_source and existing is None and target_bounds
+                        and target_start < target_bounds[1].start
                     ):
                         target_start += interval
                         continue
@@ -981,11 +979,7 @@ class StreamCandlePipeline(
                             pending.append(existing)
                             target_start += interval
                             continue
-                    source_history = self.store.get_history(product_id, source_timeframe)
-                    history = tuple(
-                        candle for candle in source_history
-                        if target_start <= candle.start < target_end
-                    )
+                    history = self.store.window(product_id, source_timeframe, target_start, target_end)
                     if canonical_source and (
                         len(history) != interval // TIMEFRAME_MAP[source_timeframe]
                         or not history or history[0].start != target_start
@@ -1000,10 +994,8 @@ class StreamCandlePipeline(
                         # but must not invent an unverified missing minute.
                         target_start += interval
                         continue
-                    prior_close = next(
-                        (candle.close for candle in reversed(source_history) if candle.start < target_start),
-                        None,
-                    )
+                    prior = self.store.last_before(product_id, source_timeframe, target_start)
+                    prior_close = prior.close if prior is not None else None
                     if history and history[0].start > target_start and prior_close is None:
                         target_start += interval
                         continue
@@ -1026,7 +1018,7 @@ class StreamCandlePipeline(
                     ):
                         replacement = tuple(
                             candidate if stored.start == candidate.start else stored
-                            for stored in target_history
+                            for stored in self.store.get_history(product_id, timeframe)
                         )
                         self.store.replace_history(replacement, recorded_at=recorded_at, repaired_starts=set())
                         stored = True
