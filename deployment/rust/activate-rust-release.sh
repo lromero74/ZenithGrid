@@ -75,4 +75,7 @@ for r in json.load(open(sys.argv[1]))["routes"]:
 PY
 )
 [ "$FAIL" = 0 ] || die "routing verification failed"
+
+# 5. Live parity smoke on real prod data (read-only GETs, both backends).
+python3 "$REL/live_parity.py" "$REL/route_ledger.json" || die "live parity smoke failed; run --rollback"
 echo "Activated $TAG (Rust $RS_VERSION) — $(python3 -c "import json;s=json.load(open('$REL/route_ledger.json'))['summary'];print(f\"{s['verified']}/{s['routes']} routes on Rust\")")"

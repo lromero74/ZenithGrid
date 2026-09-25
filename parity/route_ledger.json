@@ -1,8 +1,8 @@
 {
  "summary": {
   "routes": 393,
-  "rust": 2,
-  "verified": 2
+  "rust": 3,
+  "verified": 3
  },
  "routes": [
   {
@@ -741,8 +741,8 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": false,
-   "covered": false
+   "rust": true,
+   "covered": true
   },
   {
    "method": "DELETE",
