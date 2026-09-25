@@ -74,19 +74,19 @@ class TestExtractCategory:
     """Tests for _extract_category helper."""
 
     def test_extract_approved(self):
-        from app.routers.blacklist_router import _extract_category
+        from app.services.coin_category_filter import category_from_reason as _extract_category
         assert _extract_category("[APPROVED] Good coin") == "APPROVED"
 
     def test_extract_blacklisted(self):
-        from app.routers.blacklist_router import _extract_category
+        from app.services.coin_category_filter import category_from_reason as _extract_category
         assert _extract_category("[BLACKLISTED] Bad coin") == "BLACKLISTED"
 
     def test_extract_none_reason(self):
-        from app.routers.blacklist_router import _extract_category
+        from app.services.coin_category_filter import category_from_reason as _extract_category
         assert _extract_category(None) == "BLACKLISTED"
 
     def test_extract_no_prefix(self):
-        from app.routers.blacklist_router import _extract_category
+        from app.services.coin_category_filter import category_from_reason as _extract_category
         assert _extract_category("Just some reason") == "BLACKLISTED"
 
 

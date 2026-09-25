@@ -1808,3 +1808,64 @@ class TestGetPositionsPagination:
             current_user=user,
         )
         assert result == []
+
+
+class TestPositionsListCorrectness:
+    """Bugs found by the Rust parity port (2026-09-25), fixed in both backends."""
+
+    async def _list(self, db_session, user, **kw):
+        from app.position_routers.position_query_router import get_positions
+
+        response_mock = MagicMock()
+        response_mock.headers = {}
+        return await get_positions(
+            response=response_mock, status=kw.get("status"), limit=50, offset=0, db=db_session,
+            account_id=None, current_user=user,
+        )
+
+    @pytest.mark.asyncio
+    async def test_user_override_wins_over_global_row(self, db_session):
+        user, account = await _create_user_with_account(db_session, "override_order@example.com")
+        await _create_position(db_session, account, status="open", product_id="LINK-USD")
+        # Override inserted FIRST: "last row wins" used to hand LINK to the global row.
+        db_session.add(BlacklistedCoin(user_id=user.id, symbol="LINK", reason="[MEME] my call"))
+        await db_session.flush()
+        db_session.add(BlacklistedCoin(user_id=None, symbol="LINK", reason="[APPROVED] global"))
+        await db_session.flush()
+        result = await self._list(db_session, user)
+        assert result[0].coin_category == "MEME"
+
+    @pytest.mark.asyncio
+    async def test_rows_scoped_to_another_exchange_are_ignored(self, db_session):
+        user, account = await _create_user_with_account(db_session, "scope_positions@example.com")
+        account.exchange = "coinbase"
+        await _create_position(db_session, account, status="open", product_id="LINK-USD")
+        db_session.add(BlacklistedCoin(user_id=None, symbol="LINK", reason="[DELIST_RISK] bn", exchange="binance"))
+        await db_session.flush()
+        result = await self._list(db_session, user)
+        assert result[0].is_blacklisted is False
+        assert result[0].coin_category is None
+
+    @pytest.mark.asyncio
+    async def test_fully_filled_limit_close_reports_full_fill(self, db_session):
+        """remaining_base_amount == 0.0 means fully filled; `or` treated it as
+        unset and reported 0 filled / 0%."""
+        user, account = await _create_user_with_account(db_session, "limit_full@example.com")
+        bot = await _create_bot(db_session, user, account)
+        position = await _create_position(
+            db_session, account, bot=bot, status="open", product_id="ETH-USD",
+            closing_via_limit=True, limit_close_order_id="LC-FULL",
+        )
+        db_session.add(PendingOrder(
+            position_id=position.id, bot_id=bot.id, order_id="LC-FULL", product_id="ETH-USD", side="SELL",
+            order_type="limit", limit_price=2600.0, quote_amount=2600.0, base_amount=1.0,
+            trade_type="limit_close", status="filled", created_at=utcnow(), filled_base_amount=1.0,
+            remaining_base_amount=0.0, reserved_amount_quote=0.0, reserved_amount_base=1.0,
+            time_in_force="GTC", is_manual=True,
+        ))
+        await db_session.flush()
+        result = await self._list(db_session, user)
+        details = result[0].limit_order_details
+        assert details.filled_amount == pytest.approx(1.0)
+        assert details.remaining_amount == pytest.approx(0.0)
+        assert details.fill_percentage == pytest.approx(100.0)

@@ -25,7 +25,8 @@ from typing import Callable, Dict, List, Optional
 
 from sqlalchemy import or_, select
 
-from app.constants import DELIST_RISK_CATEGORY, VALID_CATEGORIES
+from app.constants import DELIST_RISK_CATEGORY
+from app.services.coin_category_filter import category_of
 from app.models import BlacklistedCoin, Settings
 from app.services.coin_review_service import ai_review_delist_candidates, get_tracked_coins
 from app.services.delist_risk.metrics import (
@@ -42,16 +43,6 @@ DELIST_RISK_LAST_COMPLETED_KEY = "delist_risk_classifier_last_completed_at"
 # (e.g. AI provider out of credits) must not re-scan every hourly tick.
 DELIST_RISK_LAST_ATTEMPTED_KEY = "delist_risk_classifier_last_attempted_at"
 DELIST_RISK_MIN_INTERVAL_SECONDS = 23 * 60 * 60
-
-
-def category_of(reason: Optional[str]) -> Optional[str]:
-    """The [CATEGORY] prefix of a reason, or None if unprefixed/unknown."""
-    if not reason:
-        return None
-    for cat in VALID_CATEGORIES:
-        if reason.startswith(f"[{cat}]"):
-            return cat
-    return None
 
 
 def parse_prior_category(reason: Optional[str]) -> Optional[str]:
