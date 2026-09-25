@@ -1,8 +1,8 @@
 {
  "summary": {
   "routes": 393,
-  "rust": 6,
-  "verified": 6
+  "rust": 7,
+  "verified": 7
  },
  "routes": [
   {
@@ -1276,8 +1276,8 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": false,
-   "covered": false
+   "rust": true,
+   "covered": true
   },
   {
    "method": "POST",
