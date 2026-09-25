@@ -15,17 +15,38 @@ This file is the authoritative source of truth for how to work on ZenithGrid. Re
 1. **Never silently drop code.** Always `git diff` before staging. If a diff shows deleted logic, confirm it was intentional.
 2. **No spaghetti.** Layered architecture: utilities → services → routers (never upward). No circular imports, no cross-layer reaches, no god files.
 3. **Always update CHANGELOG.md** as part of every tagged commit. Use Keep a Changelog format (Added/Changed/Fixed/Removed/Security). Entries are user-facing — plain language, no branch names or merge notes.
-4. **New work in dev branches.** Never commit directly to main. After required checks pass, merge and deploy work within the user's requested scope without asking for separate release confirmation. Honor any explicit request to hold a release.
+4. **New work in dev branches.** Never commit directly to `main` or `release/v3.x` (see Release Lines below: prod ships v3 tags from `release/v3.x`; `main` is the v4/Rust trunk). After required checks pass, merge and deploy work within the user's requested scope without asking for separate release confirmation. Honor any explicit request to hold a release.
 5. **Lint everything.** Python: `flake8 --max-line-length=120`. TypeScript: `npx tsc --noEmit`. All code must pass before committing.
 6. **Back up the database** before any migration or schema change. Production uses PostgreSQL: use `pg_dump -Fc` against the ZenithGrid database in `zenith-box`. Copying `backend/trading.db` only backs up the SQLite development database.
 7. **Stop application services before migrations.** On fedora.local prod, dump first, then stop the stack (`systemctl --user stop zenithgrid-local`) and start only the database inside `zenith-box` to migrate; on the Lightsail warm standby it would be `sudo systemctl stop zenithgrid-web.service zenithgrid-trader.service`; on a local dev setup use `./bot.sh stop`. Never migrate against a running application.
 8. **Bots created during development must NOT be started.** Create them in a stopped state.
 9. **Think "How do leading platforms do it?"** when building features — match best-in-class UX patterns.
 10. **Test first.** Write failing tests before writing implementation code. No feature ships without tests. See the TDD section below.
-11. **Always sync before you edit.** Run `git fetch origin && git pull --ff-only origin main` (or rebase your branch onto the latest `main`) at the start of every working session, before reading or editing code. Multiple agents (Claude, Codex) and the prod host all push to this repo, so a local checkout goes stale fast — editing against an out-of-date tree silently re-introduces fixed bugs and produces conflicting diffs. If a `--ff-only` pull is rejected, stop and reconcile before touching code. When diagnosing prod behavior, confirm the version your local matches the deployed tag (`git describe --tags` locally vs. on the prod box, fedora.local as of 2026-09-24 — see Environment Detection below) before reasoning about the code.
+11. **Always sync before you edit.** Run `git fetch origin && git pull --ff-only` on the line you are working on (`release/v3.x` for anything prod needs now, `main` for v4/Rust work; see Release Lines), or rebase your branch onto its latest tip, at the start of every working session, before reading or editing code. Multiple agents (Claude, Codex) and the prod host all push to this repo, so a local checkout goes stale fast — editing against an out-of-date tree silently re-introduces fixed bugs and produces conflicting diffs. If a `--ff-only` pull is rejected, stop and reconcile before touching code. When diagnosing prod behavior, confirm the version your local matches the deployed tag (`git describe --tags` locally vs. on the prod box, fedora.local as of 2026-09-24 — see Environment Detection below) before reasoning about the code.
 12. **Always be wary of cross-account contamination.** Every balance, position, budget, soft-ceiling, P&L, cache, or aggregate calculation MUST be scoped to a single `account_id` — never just `user_id`, and never unscoped. A user owns *multiple* accounts (several exchanges + paper accounts), so "scoped to the user" is NOT enough: a real Coinbase account's budget must never include a paper account's positions, and vice-versa. Concretely: (a) any DB query touching `positions`, `bots`, `trades`, `orders`, or balances must filter by `account_id` (join `bots.account_id` when starting from positions); (b) any cache key for per-account data must include the `account_id` in the key — a `None`/`"none"` suffix is a leak across all accounts AND all users; (c) any exchange client built from an `Account` must pass `account_id=account.id` into `CoinbaseCredentials`/the client so downstream calls inherit the scope. When you add or modify any of these paths, write a test that proves a second account (same user, and a different user) does NOT bleed in, and run the `multiuser-security` agent. See the regression in `tests/services/test_portfolio_service.py::TestGetCoinbaseFromDbAccountScoping`.
 13. **One source of truth for every financial calculation — mirrored copies drift.** Budget, soft-ceiling, DCA multiplier, per-position sizing, fees, and P&L formulas must have ONE authoritative implementation. Do not paste the formula inline at a call site when a shared helper exists, and do not let two backend paths (e.g. batch vs single-pair vs bidirectional) each re-derive the same split. When a calc legitimately must exist on both sides of the language boundary (Python engine + TypeScript UI, which can't share code), the **backend is authoritative**: the UI prefers the backend's computed value (e.g. `Bot.soft_ceiling_effective_max`) and uses its local copy only as a live-edit preview / loading fallback, and the TS copy carries a test asserting parity with known backend outputs. Guard divide-by-zero/unloaded inputs by returning "not computable" (null) and falling back to the authoritative value — never let `x/0 → Infinity` silently clamp to a default. (June 2026: three bugs in one session — modal showed `20`/`$1` while the engine used `1`/`$1.83` — all traced to divergent copies of the soft-ceiling/multiplier/sizing math.)
 14. **Consult the symbol registry before adding a function — don't create a duplicate.** Before writing a new function or method, check whether one already exists: `python scripts/symbol_registry.py --check <name>`. It scans `backend/app` live with `ast` (never stale) and prints every existing definition (file:line, class). Use `--duplicates` to see module-level names already defined in more than one file. If a suitable function exists, reuse or extend it instead of re-implementing. When you intentionally add/rename/remove a function, regenerate the browsable snapshot (`python scripts/symbol_registry.py --write`) — the snapshot lives at `docs/symbol_registry.json` and `backend/tests/test_symbol_registry.py` fails if it goes stale.
+
+## Release Lines: v3 (Python) and v4 (Rust)
+
+As of 2026-09-24 the backend is being migrated to Rust (plan:
+`docs/RUST_MIGRATION_PLAN.md`). Two lines are maintained, following the usual
+"main is the newest line, the old line lives on a maintenance branch" model:
+
+| Line | Branch | Tags | Status |
+|---|---|---|---|
+| **v4** (Rust backend, Python alongside during the strangler migration) | `main` | `v4.0.0`+ (none until the first Rust-served release) | Active development |
+| **v3** (Python backend) | `release/v3.x` | `v3.54.2`+ | **What prod runs today.** Features continue until v4.0.0; after that, **security fixes only** |
+
+`archive/python-backend-v3.54.1` is a frozen snapshot of the Python backend at the fork point. Never commit to it.
+
+**Rules:**
+
+- **Prod deploys a tag, never a branch tip.** On the host: `git fetch --tags origin && git checkout vX.Y.Z`, then check `git describe --tags --exact-match`. Until v4.0.0 ships, every prod release is a `v3.*` tag cut on `release/v3.x`.
+- **v3 work** (anything prod needs now: fixes, features, security) branches from `release/v3.x`, merges back into it with `--no-ff`, and is tagged there. Then **forward-merge `release/v3.x` into `main`** in the same session so v4 never loses a v3 fix. Never merge `main` into `release/v3.x`. Backports go the other way by cherry-pick, only when needed.
+- **v4 work** (Rust, parity harness, migration plumbing) branches from `main` and merges into `main`. Do not tag `main` until the v4.0.0 release. Prod reads the highest fetched tag as "latest", so a stray v4 tag shows up on the live v3 app.
+- **Dual implementation:** once a route, job, or engine path exists in both backends, every behavior change lands in both, with a parity test. A path only Python owns changes on `release/v3.x` and reaches `main` through the forward merge.
+- **Version numbers:** `v3.x` keeps the minor-rolls-at-99 policy within 3.x. v4.0.0 is reserved for the first Rust-served release, not for rolling the odometer. If 3.x ever reaches 3.99, continue with patch releases or ask Louis.
 
 ## Test-Driven Development
 
@@ -128,7 +149,8 @@ frontend/src/
 
 ```bash
 # Feature development
-git checkout -b feature/my-feature    # Branch from main
+git checkout -b fix/my-fix release/v3.x      # v3 (Python/prod) work — see Release Lines
+git checkout -b feature/my-feature main      # v4 (Rust) work
 # ... develop, lint, test ...
 # After required checks pass: follow the release process without separate confirmation
 
@@ -176,7 +198,7 @@ These ignored dirs ignore their contents wholesale, so put throwaway scripts the
 - **Never restart unnecessarily** — it disrupts the running trading bot
 - **Do NOT restart before `/shipit`** — `/shipit` always restarts as its final deploy step. Restarting mid-session to test changes and then running `/shipit` causes a double restart for no benefit.
 - **PROD is fedora.local (since 2026-09-24), not Lightsail.** One fedora **user** unit, `zenithgrid-local.service`, runs `deployment/run-zenithgrid-local.sh` inside the `zenith-box` distrobox. That script starts PostgreSQL 16 (`127.0.0.1:5433`), valkey/Redis (`:6379`), the web Uvicorn (`PROCESS_ROLE=web`, `127.0.0.1:8100`), and a trader Uvicorn (`PROCESS_ROLE=trader`, `127.0.0.1:8101`, restarted in a loop so a lease conflict never takes web down). Restart with `ssh fedora.local "systemctl --user restart zenithgrid-local"`. This restarts the database too, so batch releases. **Distrobox orphan caveat:** after any stop or restart, check `distrobox enter zenith-box -- ps aux | grep uvicorn` for processes older than the restart, and kill them before trusting health.
-- **Deploy fedora releases** from the host's own checkout: `~/ZenithGrid` has GitHub credentials, so `git fetch --tags && git checkout main && git pull --ff-only` works. Build the frontend off-host into `frontend/releases/vX.Y.Z/`, upload it, activate with `bash deployment/activate-frontend-release.sh vX.Y.Z` (symlink swap + nginx root publish), restart `zenithgrid-local`, then verify.
+- **Deploy fedora releases** from the host's own checkout: `~/ZenithGrid` has GitHub credentials, so `git fetch --tags origin && git checkout vX.Y.Z` works (prod deploys a v3 tag, never a branch tip; see Release Lines). Build the frontend off-host into `frontend/releases/vX.Y.Z/`, upload it, activate with `bash deployment/activate-frontend-release.sh vX.Y.Z` (symlink swap + nginx root publish), restart `zenithgrid-local`, then verify.
 - **Lightsail `zenithgrid-large` is the warm standby** (stopped, units disabled, snapshot `zenithgrid-large-fedora-failback-20260924` retained). Its native split-unit topology (`zenithgrid-web.service` / `zenithgrid-trader.service`, nginx, PostgreSQL 16 on `:5432`) and the off-host artifact deploy are documented in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md). Use the `switch_bigtruckincrypto_to` skill for any host move, and never start it while fedora is trading.
 - **Process-role fencing:** `PROCESS_ROLE=combined` is the safe default/fallback. `web` skips every trading monitor and scheduler; `trader` runs them. Both `combined` and `trader` must acquire and continuously renew the token-checked Redis key `zenith:trading-leader`; contention aborts startup and lease loss exits fail-closed. Never bypass, delete, rename, or manually forge this key while a trader is running. A split deployment must verify `/api/health.process_role` for each process before traffic is switched. Never run traders on two hosts at once — each host has its own Redis, so the lease does not protect across hosts.
 - **Split-process cutover/rollback:** `rollback-stream-execution.sh` and `enable-stream-paper-canary.sh` select `user:zenithgrid-local.service` on fedora (verified 2026-09-24: full-stack stop/start, split-web logic safely no-ops) and fail closed on any ambiguous unit combination. Never hand-edit Valkey to compensate.
@@ -268,11 +290,11 @@ Use `/shipit` or follow the equivalent steps below for the full process. No sepa
    - Update `CHANGELOG.md` (user-facing plain language, Keep a Changelog format)
    - Update `docs/architecture/index.json` version field
 3. Commit with all code + all documentation updates together
-4. Merge to main (--no-ff)
+4. Merge to `release/v3.x` (--no-ff) for v3 releases (see Release Lines), then forward-merge `release/v3.x` into `main`
 5. **Tag BEFORE deploy** — version is read live from git tags
-6. Push main + tags
+6. Push `release/v3.x`, `main`, and the tag
 7. Deploy to **fedora.local** using [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md):
-   - On the host: `cd ~/ZenithGrid && git fetch --tags origin && git checkout main && git pull --ff-only`, then verify `git describe --tags --exact-match` prints the new tag.
+   - On the host: `cd ~/ZenithGrid && git fetch --tags origin && git checkout vX.Y.Z`, then verify `git describe --tags --exact-match` prints the new tag.
    - Build the frontend off-host (`npm run build -- --outDir releases/vX.Y.Z --emptyOutDir`), rsync it to `~/ZenithGrid/frontend/releases/vX.Y.Z/`, and activate with `bash deployment/activate-frontend-release.sh vX.Y.Z` on the host. Never build into the live `dist` target.
    - Backend changes: `systemctl --user restart zenithgrid-local`, then run the distrobox orphan check. For migrations: `pg_dump -Fc` first, stop the unit, migrate against the DB alone, then start it. Never migrate against a running process.
    - Frontend rollback: `bash deployment/activate-frontend-release.sh --rollback` on the host.
