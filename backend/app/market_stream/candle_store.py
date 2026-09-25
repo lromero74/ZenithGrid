@@ -35,6 +35,11 @@ class CandleStore:
         self._unchanged_change_confirmations: dict[tuple[str, str], dict[int, int]] = {}
         self._parity_quarantines: set[tuple[str, str]] = set()
         self._updated_at: dict[tuple[str, str], datetime] = {}
+        # Start of each history's newest contiguous run, kept current on append
+        # so readiness checks never rebuild a suffix copy just to measure it.
+        # Absent = recompute lazily (after a wholesale replace). Trimming can't
+        # stale it: trimmed candles are always older than the retained ones.
+        self._contiguous_from: dict[tuple[str, str], int] = {}
 
     def set_requirement(self, product_id: str, timeframe: str, lookback: int) -> None:
         if timeframe not in TIMEFRAME_MAP:
@@ -79,6 +84,7 @@ class CandleStore:
         self._retention = dict(retention)
         for key in stale:
             self._history.pop(key, None)
+            self._contiguous_from.pop(key, None)
             self._forced_gaps.pop(key, None)
             self._change_required_gaps.pop(key, None)
             self._unchanged_change_confirmations.pop(key, None)
@@ -99,6 +105,8 @@ class CandleStore:
             raise PublishedCandleConflict(
                 f"closed candle conflicts with published {candle.product_id} {candle.timeframe} history"
             )
+        if not history or candle.start - history[-1].start != TIMEFRAME_MAP[candle.timeframe]:
+            self._contiguous_from[key] = candle.start
         history.append(candle)
         self._updated_at[key] = update_time
         self._trim(key)
@@ -184,6 +192,7 @@ class CandleStore:
                 if start not in change_required and window_start <= start < window_end
             )
         self._history[key] = ordered
+        self._contiguous_from.pop(key, None)
         self._updated_at[key] = update_time
         self._trim(key)
         self._record_proven_starts(key, proven_starts)
@@ -345,6 +354,19 @@ class CandleStore:
         index = bisect_left(history, start, key=_start_of)
         return history[index - 1] if index > 0 else None
 
+    def contiguous_count(self, product_id: str, timeframe: str, limit: int | None = None) -> int:
+        """len(get_history(limit=limit, contiguous=True)) without building it."""
+        key = (product_id, timeframe)
+        history = self._history.get(key)
+        if not history:
+            return 0
+        start = self._contiguous_from.get(key)
+        if start is None:
+            start = contiguous_candle_suffix(history)[0].start
+            self._contiguous_from[key] = start
+        count = len(history) - bisect_left(history, start, key=_start_of)
+        return count if limit is None else max(0, min(count, limit))
+
     def get_history(
         self,
         product_id: str,
@@ -378,7 +400,7 @@ class CandleStore:
         ):
             return ProductStreamState.GAP
         required = self._requirements.get(key, 1)
-        if len(self.get_history(product_id, timeframe, limit=required, contiguous=True)) < required:
+        if self.contiguous_count(product_id, timeframe, required) < required:
             return ProductStreamState.WARMING
         if stale_after_seconds is not None:
             if stale_after_seconds <= 0:
