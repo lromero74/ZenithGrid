@@ -126,6 +126,86 @@ async def _populate(url: str) -> None:
             f"(4, {USER_BOT}, 7, '2026-09-03 08:00:00', 'exit', 'sell', 91.25, 2610, 'closed', 'ETH-USD', "
             "'{\"pnl\": 4.2}'), "
             f"(5, {ADMIN_BOT}, NULL, '2026-09-02 12:00:00', 'grid', 'hold', 1, 60000, NULL, 'BTC-USD', NULL)",
+            # Positions: user 2 (account 1) open+closed, admin (account 2).
+            # Configs cover snapshot / no-snapshot (bot config) / fixed / pct.
+            "INSERT INTO trading.positions (id, bot_id, account_id, user_id, user_attempt_number, "
+            "user_deal_number, product_id, status, opened_at, closed_at, direction, exchange_type, "
+            "strategy_config_snapshot, initial_quote_balance, max_quote_allowed, total_quote_spent, "
+            "total_base_acquired, average_buy_price, sell_price, total_quote_received, profit_quote, "
+            "profit_percentage, btc_usd_price_at_open, btc_usd_price_at_close, profit_usd, "
+            "last_error_message, last_error_timestamp, notes, closing_via_limit, limit_close_order_id, "
+            "exit_reason, entry_fees_quote, exit_fees_quote, exit_source, execution_override, safety_order_plan) VALUES "
+            f"(101, {USER_BOT}, {USER_ACCOUNT}, {USER_ID}, 1, 1, 'ETH-USD', 'open', '2026-09-01 10:00:00', NULL, "
+            "'long', 'cex', '{\"base_order_type\": \"fixed\", \"base_order_fixed\": 10, \"max_safety_orders\": 3, "
+            "\"safety_order_percentage\": 100, \"safety_order_volume_scale\": 1.5, \"take_profit_percentage\": 2, "
+            "\"secret_internal_knob\": 7}', 100.0, 47.5, 30.0, 0.012, 2500.0, NULL, NULL, NULL, NULL, 60000.0, NULL, "
+            "NULL, 'Insufficient funds', '2026-09-01 10:05:00', 'watch this', true, 'LIMIT-1', NULL, 0.12, 0.0, NULL, "
+            "'post_only', '{\"levels\": [1, 2]}'), "
+            f"(102, {USER_BOT}, {USER_ACCOUNT}, {USER_ID}, 2, NULL, 'BTC-USD', 'open', '2026-09-02 10:00:00', NULL, "
+            "'long', 'cex', NULL, 200.0, 200.0, 20.0, 0.0003, 66000.0, NULL, NULL, NULL, NULL, 61000.0, NULL, NULL, "
+            "NULL, NULL, NULL, false, NULL, NULL, 0.05, 0.0, NULL, NULL, NULL), "
+            f"(103, {USER_BOT}, {USER_ACCOUNT}, {USER_ID}, 3, 2, 'SOL-USD', 'closed', '2026-08-20 10:00:00', "
+            "'2026-08-25 12:00:00', 'long', 'cex', '{\"take_profit_percentage\": 1.5}', 50.0, 50.0, 50.0, 0.3, "
+            "166.0, 170.5, 51.15, 1.15, 2.3, 59000.0, 59500.0, 1.15, NULL, NULL, NULL, false, NULL, 'take_profit', "
+            "0.1, 0.1, 'engine', NULL, NULL), "
+            f"(104, NULL, {USER_ACCOUNT}, {USER_ID}, 4, NULL, 'DOGE-USD', 'open', '2026-09-03 10:00:00', NULL, "
+            "'long', 'cex', '{}', 10.0, 10.0, 0.0, 0.0, 0.0, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, "
+            "NULL, false, NULL, NULL, 0.0, 0.0, NULL, NULL, NULL), "
+            f"(105, {ADMIN_BOT}, {ADMIN_ACCOUNT}, {ADMIN_ID}, 1, 1, 'BTC-USD', 'open', '2026-09-01 09:00:00', NULL, "
+            "'long', 'cex', NULL, 500.0, 500.0, 100.0, 0.0016, 62000.0, NULL, NULL, NULL, NULL, 62000.0, NULL, NULL, "
+            "NULL, NULL, NULL, false, NULL, NULL, 0.0, 0.0, NULL, NULL, NULL)",
+            "UPDATE trading.bots SET strategy_config = '{\"base_order_type\": \"percentage\", "
+            "\"max_safety_orders\": 2, \"safety_order_percentage\": 50}' WHERE id = 10",
+            "INSERT INTO trading.trades (id, position_id, timestamp, side, quote_amount, base_amount, price, "
+            "trade_type, order_id, dca_levels, fee_quote) VALUES "
+            "(1, 101, '2026-09-01 10:00:00', 'buy', 10.0, 0.004, 2500.0, 'initial', 'o1', 1, 0.04), "
+            "(2, 101, '2026-09-01 11:00:00', 'buy', 20.0, 0.008, 2450.0, 'dca', 'o2', 2, 0.08), "
+            "(3, 102, '2026-09-02 10:00:00', 'buy', 20.0, 0.0003, 66000.0, 'initial', 'o3', 1, 0.05), "
+            "(4, 103, '2026-08-20 10:00:00', 'buy', 50.0, 0.3, 166.0, 'initial', 'o4', 1, 0.1), "
+            "(5, 103, '2026-08-25 12:00:00', 'sell', 51.15, 0.3, 170.5, 'sell', 'o5', 1, 0.1), "
+            "(6, 105, '2026-09-01 09:00:00', 'buy', 100.0, 0.0016, 62000.0, 'initial', 'o6', 1, 0.0)",
+            "INSERT INTO trading.pending_orders (id, position_id, bot_id, order_id, product_id, side, order_type, "
+            "limit_price, quote_amount, base_amount, trade_type, status, created_at, filled_base_amount, "
+            "remaining_base_amount, reserved_amount_quote, reserved_amount_base, time_in_force, is_manual, "
+            "is_post_only) VALUES "
+            f"(1, 101, {USER_BOT}, 'LIMIT-1', 'ETH-USD', 'SELL', 'limit', 2600.0, 31.2, 0.012, 'limit_close', "
+            f"'partially_filled', '{T0}', 0.004, 0.008, 0.0, 0.012, 'GTC', true, true), "
+            f"(2, 101, {USER_BOT}, 'SO-3', 'ETH-USD', 'BUY', 'limit', 2300.0, 22.5, 0.0098, 'safety_order_3', "
+            f"'pending', '{T0}', NULL, NULL, 22.5, 0.0, 'GTC', false, false), "
+            f"(3, 102, {USER_BOT}, 'SO-1', 'BTC-USD', 'BUY', 'limit', 64000.0, 10.0, NULL, 'dca', "
+            f"'filled', '{T0}', 0.00015, 0.0, 0.0, 0.0, 'GTC', false, false)",
+            "INSERT INTO trading.blacklisted_coins (id, user_id, symbol, reason, created_at, exchange) VALUES "
+            f"(1, NULL, 'ETH', '[APPROVED] blue chip', '{T0}', NULL), "
+            f"(2, NULL, 'DOGE', 'rug risk', '{T0}', NULL), "
+            f"(3, {USER_ID}, 'SOL', '[MEME] my override', '{T0}', NULL), "
+            f"(4, {OTHER_ID}, 'BTC', '[QUESTIONABLE] not mine', '{T0}', NULL)",
+            # Bug-regression rows (v3.54.10, fixed in both backends):
+            # LINK override inserted BEFORE the global row; ETH also carries a
+            # Binance-only rating; 107 has a fully filled limit close.
+            "INSERT INTO trading.positions (id, bot_id, account_id, user_id, product_id, status, opened_at, "
+            "exchange_type, strategy_config_snapshot, initial_quote_balance, max_quote_allowed, total_quote_spent, "
+            "total_base_acquired, average_buy_price, closing_via_limit, limit_close_order_id, entry_fees_quote, "
+            "exit_fees_quote) VALUES "
+            f"(106, {USER_BOT}, {USER_ACCOUNT}, {USER_ID}, 'LINK-USD', 'open', '2026-09-04 10:00:00', 'cex', "
+            "'{\"max_safety_orders\": 0}', 30.0, 30.0, 10.0, 1.0, 10.0, false, NULL, 0.0, 0.0), "
+            f"(107, {USER_BOT}, {USER_ACCOUNT}, {USER_ID}, 'AVAX-USD', 'open', '2026-09-04 11:00:00', 'cex', "
+            "NULL, 30.0, 30.0, 25.0, 1.0, 25.0, true, 'LIMIT-2', 0.0, 0.0)",
+            f"INSERT INTO trading.blacklisted_coins (id, user_id, symbol, reason, created_at, exchange) VALUES "
+            f"(5, {USER_ID}, 'LINK', '[MEME] my call', '{T0}', NULL), "
+            f"(6, NULL, 'LINK', '[APPROVED] global', '{T0}', NULL), "
+            f"(7, NULL, 'ETH', '[DELIST_RISK] binance only', '{T0}', 'binance')",
+            "INSERT INTO trading.pending_orders (id, position_id, bot_id, order_id, product_id, side, order_type, "
+            "limit_price, quote_amount, base_amount, trade_type, status, created_at, filled_base_amount, "
+            "remaining_base_amount, reserved_amount_quote, reserved_amount_base, time_in_force, is_manual) VALUES "
+            f"(4, 107, {USER_BOT}, 'LIMIT-2', 'AVAX-USD', 'SELL', 'limit', 26.0, 26.0, 1.0, 'limit_close', "
+            f"'filled', '{T0}', 1.0, 0.0, 0.0, 1.0, 'GTC', true)",
+            # Move pending order 1's tuple to the end of the heap: without an
+            # ORDER BY, live_orders came back as [2, 1].
+            "UPDATE trading.pending_orders SET reprice_count = 1 WHERE id = 1",
+            "SELECT setval('trading.positions_id_seq', 1000)",
+            "SELECT setval('trading.trades_id_seq', 1000)",
+            "SELECT setval('trading.pending_orders_id_seq', 1000)",
+            "SELECT setval('trading.blacklisted_coins_id_seq', 1000)",
             "SELECT setval('trading.accounts_id_seq', 100)",
             "SELECT setval('auth.account_memberships_id_seq', 100)",
             "SELECT setval('trading.bots_id_seq', 100)",
