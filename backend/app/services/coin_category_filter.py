@@ -2,12 +2,12 @@
 
 import logging
 import time
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.constants import DELIST_RISK_CATEGORY
+from app.constants import VALID_CATEGORIES
 
 logger = logging.getLogger(__name__)
 
@@ -63,6 +63,54 @@ def _row_applies_to_exchange(row_exchange: object, exchange: str) -> bool:
     return row_exchange.strip().lower() == exchange.strip().lower()
 
 
+def category_of(reason: Optional[str]) -> Optional[str]:
+    """The [CATEGORY] prefix of a reason, or None if unprefixed/unknown.
+
+    Single source of truth for parsing category prefixes (VALID_CATEGORIES
+    order); every consumer uses this or :func:`category_from_reason`.
+    """
+    if not reason:
+        return None
+    for cat in VALID_CATEGORIES:
+        if reason.startswith(f"[{cat}]"):
+            return cat
+    return None
+
+
+def category_from_reason(reason: Optional[str]) -> str:
+    """Effective category of a blacklist row: its prefix, else BLACKLISTED
+    (no prefix / NULL reason = a human blacklist)."""
+    return category_of(reason) or "BLACKLISTED"
+
+
+def _is_exchange_stamped(row: Any) -> bool:
+    value = getattr(row, "exchange", None)
+    return isinstance(value, str) and bool(value.strip())
+
+
+def _precedence(row: Any) -> tuple:
+    # user override > exchange-stamped > global legacy; newest row breaks ties.
+    return (getattr(row, "user_id", None) is not None, _is_exchange_stamped(row), getattr(row, "id", None) or 0)
+
+
+def resolve_blacklist_entries(rows: Iterable[Any], exchange: str) -> Dict[str, Any]:
+    """The one effective BlacklistedCoin row per symbol for an exchange view.
+
+    Rows scoped to another exchange never apply. Among applicable rows the
+    winner is chosen by explicit precedence (user override, then
+    exchange-stamped, then global; newest breaks ties) -- never by query
+    order, which PostgreSQL does not guarantee.
+    """
+    best: Dict[str, Any] = {}
+    for row in rows:
+        if not _row_applies_to_exchange(getattr(row, "exchange", None), exchange):
+            continue
+        current = best.get(row.symbol)
+        if current is None or _precedence(row) > _precedence(current):
+            best[row.symbol] = row
+    return best
+
+
 async def filter_pairs_by_allowed_categories(
     db: AsyncSession,
     trading_pairs: List[str],
@@ -89,41 +137,18 @@ async def filter_pairs_by_allowed_categories(
             base_currencies.add(base.upper())
             pair_to_base[pair] = base.upper()
 
-    query = select(BlacklistedCoin).where(
-        BlacklistedCoin.symbol.in_(base_currencies),
-        BlacklistedCoin.user_id.is_(None),
-    )
-    result = await db.execute(query)
-    blacklist_entries = result.scalars().all()
+    from sqlalchemy import or_
 
-    def _category_from_reason(reason: str) -> str:
-        if reason.startswith("[APPROVED]"):
-            return "APPROVED"
-        if reason.startswith("[BORDERLINE]"):
-            return "BORDERLINE"
-        if reason.startswith("[QUESTIONABLE]"):
-            return "QUESTIONABLE"
-        if reason.startswith("[MEME]"):
-            return "MEME"
-        if reason.startswith(f"[{DELIST_RISK_CATEGORY}]"):
-            return DELIST_RISK_CATEGORY
-        return "BLACKLISTED"
-
-    currency_categories = {
-        entry.symbol: _category_from_reason(entry.reason or "")
-        for entry in blacklist_entries
-        if _row_applies_to_exchange(getattr(entry, "exchange", None), exchange)
-    }
-
+    owner_clause = BlacklistedCoin.user_id.is_(None)
     if user_id is not None:
-        override_query = select(BlacklistedCoin).where(
-            BlacklistedCoin.symbol.in_(base_currencies),
-            BlacklistedCoin.user_id == user_id,
-        )
-        override_result = await db.execute(override_query)
-        for entry in override_result.scalars().all():
-            if _row_applies_to_exchange(getattr(entry, "exchange", None), exchange):
-                currency_categories[entry.symbol] = _category_from_reason(entry.reason or "")
+        owner_clause = or_(owner_clause, BlacklistedCoin.user_id == user_id)
+    result = await db.execute(
+        select(BlacklistedCoin).where(BlacklistedCoin.symbol.in_(base_currencies), owner_clause)
+    )
+    currency_categories = {
+        symbol: category_from_reason(entry.reason)
+        for symbol, entry in resolve_blacklist_entries(result.scalars().all(), exchange).items()
+    }
 
     normalized_allowed = {str(category).upper() for category in allowed_categories}
     filtered_pairs = []
