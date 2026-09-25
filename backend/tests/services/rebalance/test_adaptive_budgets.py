@@ -108,6 +108,50 @@ def test_floor_never_exceeds_target():
     assert compute_adaptive_allocations(bots, 200.0) == {1: 5.0, 2: 50.0}
 
 
+def test_intensity_light_keeps_two_deal_reserve():
+    # per_deal=10, lender util 0.7: medium floor 10 -> spare 5, moves money;
+    # light floor 20 -> spare max(0, 15-20) = 0, everything stands.
+    bots = [_bot(1, 50.0, 0, 9, per_deal=10.0, util=0.7), _bot(2, 50.0, 9, 9, per_deal=10.0, util=1.0)]
+
+    assert compute_adaptive_allocations(bots, 200.0, "light") == {1: 50.0, 2: 50.0}
+
+    moved = compute_adaptive_allocations(bots, 200.0, "medium")
+    assert moved[1] == pytest.approx(45.0)
+    assert moved[2] == pytest.approx(55.0)
+
+
+def test_intensity_heavy_borrower_asks_two_deals():
+    # Heavy borrowers ask 2 x per_deal; lender spare 45 covers the 10 ask.
+    bots = [_bot(1, 50.0, 0, 9, per_deal=5.0, util=0.0), _bot(2, 50.0, 9, 9, per_deal=5.0, util=1.0)]
+
+    result = compute_adaptive_allocations(bots, 200.0, "heavy")
+
+    assert result[1] == pytest.approx(40.0)
+    assert result[2] == pytest.approx(60.0)
+    assert sum(result.values()) == pytest.approx(100.0)
+
+
+def test_intensity_medium_is_the_default_and_unknown_falls_back():
+    bots = [_bot(1, 50.0, 0, 9, per_deal=5.0, util=0.0), _bot(2, 50.0, 9, 9, per_deal=5.0, util=1.0)]
+
+    assert compute_adaptive_allocations(bots, 200.0) == compute_adaptive_allocations(
+        bots, 200.0, "medium"
+    )
+    assert compute_adaptive_allocations(bots, 200.0, "turbo") == compute_adaptive_allocations(
+        bots, 200.0, "medium"
+    )
+
+
+def test_normalize_adaptive_intensity():
+    from app.services.rebalance.adaptive_budgets import normalize_adaptive_intensity
+
+    assert normalize_adaptive_intensity("heavy") == "heavy"
+    assert normalize_adaptive_intensity(" Light ") == "light"
+    assert normalize_adaptive_intensity("MEDIUM") == "medium"
+    assert normalize_adaptive_intensity("turbo") == "medium"
+    assert normalize_adaptive_intensity(None) == "medium"
+
+
 def test_dust_adjustments_snap_back_to_target():
     # 0.04pp of movement is noise: leave the slider value alone.
     bots = [_bot(1, 50.0, 0, 9, per_deal=5.0, util=0.8992), _bot(2, 50.0, 9, 9, per_deal=5.0, util=1.0)]
