@@ -5,9 +5,8 @@ Handles AI bot reasoning/thinking log creation and retrieval.
 """
 
 import json
-from app.utils.timeutil import utcnow
+from app.utils.timeutil import NaiveUtcDatetime, utcnow
 import logging
-from datetime import datetime
 from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -71,7 +70,7 @@ async def get_ai_bot_logs(
     offset: int = 0,
     product_id: Optional[str] = None,
     position_id: Optional[int] = None,
-    since: Optional[datetime] = None,
+    since: Optional[NaiveUtcDatetime] = None,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):
@@ -126,7 +125,7 @@ async def get_unified_decision_logs(
     limit: int = Query(50, ge=1, le=1000),
     offset: int = 0,
     product_id: Optional[str] = None,
-    since: Optional[datetime] = None,
+    since: Optional[NaiveUtcDatetime] = None,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):
