@@ -1,5 +1,11 @@
 # Changelog
 
+## [v3.54.8] - 2026-09-25
+
+### Fixed
+
+- Paging bot logs or the changelog with a negative offset now returns a
+  clear validation error instead of a server error.
 ## [v3.54.7] - 2026-09-25
 
 ### Fixed
