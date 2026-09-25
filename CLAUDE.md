@@ -46,6 +46,7 @@ As of 2026-09-24 the backend is being migrated to Rust (plan:
 - **v3 work** (anything prod needs now: fixes, features, security) branches from `release/v3.x`, merges back into it with `--no-ff`, and is tagged there. Then **forward-merge `release/v3.x` into `main`** in the same session so v4 never loses a v3 fix. Never merge `main` into `release/v3.x`. Backports go the other way by cherry-pick, only when needed.
 - **v4 work** (Rust, parity harness, migration plumbing) branches from `main` and merges into `main`. Do not tag `main` until the v4.0.0 release. Prod reads the highest fetched tag as "latest", so a stray v4 tag shows up on the live v3 app.
 - **Dual implementation:** once a route, job, or engine path exists in both backends, every behavior change lands in both, with a parity test. A path only Python owns changes on `release/v3.x` and reaches `main` through the forward merge.
+- **Bugs found while porting are fixed in BOTH backends, never mirrored.** When the parity suite exposes a v3 bug (a 500, a wrong value), fix it test-first in v3 (release on `release/v3.x`), then make Rust match the fixed behavior. Parity is with *correct* v3 behavior, not with its defects. (Louis, 2026-09-25; examples: v3.54.7 aware datetimes, v3.54.8 negative offsets.)
 - **Version numbers:** `v3.x` keeps the minor-rolls-at-99 policy within 3.x. v4.0.0 is reserved for the first Rust-served release, not for rolling the odometer. If 3.x ever reaches 3.99, continue with patch releases or ask Louis.
 
 ## Test-Driven Development
