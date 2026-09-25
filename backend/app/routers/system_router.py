@@ -14,6 +14,7 @@ Handles system-level endpoints:
 import asyncio
 import logging
 from app.utils.timeutil import utcnow
+import re
 import subprocess
 import time
 from datetime import timedelta
@@ -70,6 +71,19 @@ _latest_tag_cache: Optional[str] = None
 _latest_tag_cache_at: float = 0.0
 
 
+_RELEASE_TAG = re.compile(r"^v\d+\.\d+\.\d+$")
+
+
+def release_tags(git_tag_output: str) -> list:
+    """App release tags (vX.Y.Z) from `git tag` output, order preserved.
+
+    Other tags share the repo (e.g. rust-X.Y.Z Rust strangler releases) and
+    sort below every vX.Y.Z; they are not app versions and must never become
+    the changelog range boundary or the "latest" version.
+    """
+    return [t for t in (line.strip() for line in git_tag_output.splitlines()) if _RELEASE_TAG.match(t)]
+
+
 def get_git_version() -> str:
     """Get the current git version tag (live query, not cached).
 
@@ -120,10 +134,8 @@ def get_latest_git_tag_cached() -> str:
             cwd=str(get_repo_root()),
             timeout=5,
         )
-        if result.returncode == 0 and result.stdout.strip():
-            _latest_tag_cache = result.stdout.strip().split("\n")[0]
-        else:
-            _latest_tag_cache = get_git_version_cached()
+        releases = release_tags(result.stdout) if result.returncode == 0 else []
+        _latest_tag_cache = releases[0] if releases else get_git_version_cached()
     except Exception:
         _latest_tag_cache = get_git_version_cached()
     _latest_tag_cache_at = now
@@ -232,8 +244,8 @@ def get_sorted_tags() -> list:
             cwd=str(get_repo_root()),
             timeout=5
         )
-        if result.returncode == 0 and result.stdout.strip():
-            return result.stdout.strip().split('\n')
+        if result.returncode == 0:
+            return release_tags(result.stdout)
     except Exception:
         logger.debug("best-effort git query failed", exc_info=True)
     return []

@@ -297,3 +297,22 @@ class TestSchedulerTimezone:
             assert not late, f"jobs scheduled hours late: {late}"
         finally:
             sched.shutdown(wait=False)
+
+
+class TestSchedulerMisfireGrace:
+    """A busy trader loop runs 1-3s late; the default 1s grace dropped runs."""
+
+    @pytest.mark.asyncio
+    async def test_every_job_tolerates_event_loop_lag(self):
+        from app.monitor import scheduler as scheduler_mod
+
+        sched = scheduler_mod.build_scheduler()
+        scheduler_mod.register_jobs(utcnow(), scheduler=sched, process_role="trader")
+        # Pending jobs get scheduler defaults applied on start; resolve them now.
+        sched.start(paused=True)
+        try:
+            short = {j.id: j.misfire_grace_time for j in sched.get_jobs()
+                     if j.misfire_grace_time is not None and j.misfire_grace_time < 60}
+            assert not short, f"jobs that drop runs when the loop lags: {short}"
+        finally:
+            sched.shutdown(wait=False)
