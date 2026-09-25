@@ -17,6 +17,7 @@ fn state() -> AppState {
         db: sqlx::postgres::PgPoolOptions::new()
             .connect_lazy("postgresql://nobody@127.0.0.1:1/none")
             .unwrap(),
+        brand: Arc::new(serde_json::json!({})),
         version: Arc::new(GitVersion::new(PathBuf::from("."))),
         started_at: pytime::utcnow(),
     }
