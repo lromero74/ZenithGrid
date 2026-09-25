@@ -140,3 +140,6 @@ CLAUDE.md
 .claude-musings.md
 backend/db_backups/
 .claude/scheduled_tasks.lock
+
+# Rust backend build output
+backend-rs/target/
