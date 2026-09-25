@@ -1,16 +1,16 @@
 {
  "summary": {
   "routes": 393,
-  "rust": 3,
-  "verified": 3
+  "rust": 6,
+  "verified": 6
  },
  "routes": [
   {
    "method": "GET",
    "path": "/api/",
    "auth": [],
-   "rust": false,
-   "covered": false
+   "rust": true,
+   "covered": true
   },
   {
    "method": "GET",
@@ -1373,8 +1373,8 @@
    "method": "GET",
    "path": "/api/brand",
    "auth": [],
-   "rust": false,
-   "covered": false
+   "rust": true,
+   "covered": true
   },
   {
    "method": "GET",
@@ -1576,8 +1576,8 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": false,
-   "covered": false
+   "rust": true,
+   "covered": true
   },
   {
    "method": "GET",
