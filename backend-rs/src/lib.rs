@@ -2,6 +2,7 @@
 //! route; see docs/RUST_MIGRATION_PLAN.md. Parity with Python is proven by the
 //! differential suite in `parity/`.
 
+pub mod auth;
 pub mod config;
 pub mod db;
 pub mod dotenv;

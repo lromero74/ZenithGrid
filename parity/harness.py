@@ -46,6 +46,7 @@ class Result:
     py_db: Optional[dict] = None
     rs_db: Optional[dict] = None
     ignore: set = field(default_factory=set)
+    unordered: frozenset = frozenset()
 
     def assert_same(self) -> "Result":
         assert self.rs.status == self.py.status, (
@@ -57,8 +58,8 @@ class Result:
                 f"header {h}: python={self.py.headers.get(h)!r} rust={self.rs.headers.get(h)!r}"
             )
         if self.py.is_json():
-            py_body = _strip(self.py.json, self.ignore)
-            rs_body = _strip(self.rs.json, self.ignore)
+            py_body = _strip(self.py.json, self.ignore, unordered=self.unordered)
+            rs_body = _strip(self.rs.json, self.ignore, unordered=self.unordered)
             assert rs_body == py_body, _diff("body", py_body, rs_body)
         else:
             assert self.rs.body == self.py.body, "non-JSON bodies differ"
@@ -67,14 +68,19 @@ class Result:
         return self
 
 
-def _strip(value: Any, ignore: set, path: str = "") -> Any:
-    """Replace ignored JSON paths (dotted, `*` for any list index) with a marker."""
+def _strip(value: Any, ignore: set, path: str = "", unordered: frozenset = frozenset()) -> Any:
+    """Replace ignored JSON paths (dotted, `*` for any list index) with a
+    marker; sort lists at ``unordered`` paths (Python builds some from sets,
+    so their order is hash-seed dependent and not part of the contract)."""
     if path and path in ignore:
         return "<ignored>"
     if isinstance(value, dict):
-        return {k: _strip(v, ignore, f"{path}.{k}" if path else k) for k, v in value.items()}
+        return {k: _strip(v, ignore, f"{path}.{k}" if path else k, unordered) for k, v in value.items()}
     if isinstance(value, list):
-        return [_strip(v, ignore, f"{path}.*" if path else "*") for v in value]
+        items = [_strip(v, ignore, f"{path}.*" if path else "*", unordered) for v in value]
+        if path in unordered:
+            items.sort(key=lambda x: json.dumps(x, sort_keys=True, default=str))
+        return items
     return value
 
 
@@ -131,7 +137,8 @@ class Pair:
 
     # -- transport ------------------------------------------------------------
     async def _py(self, method, path, **kw) -> Side:
-        transport = httpx.ASGITransport(app=self.py_app)
+        # raise_app_exceptions=False: see the 500 a real client gets.
+        transport = httpx.ASGITransport(app=self.py_app, raise_app_exceptions=False)
         async with httpx.AsyncClient(transport=transport, base_url="http://parity") as c:
             r = await c.request(method, path, **kw)
             return Side(r.status_code, {k.lower(): v for k, v in r.headers.items()}, r.content)
@@ -151,6 +158,7 @@ class Pair:
         headers: Optional[dict] = None,
         tables: Iterable[str] = (),
         ignore: Iterable[str] = (),
+        unordered: Iterable[str] = (),
         ignore_columns: Iterable[str] = (),
     ) -> Result:
         """Same request to both backends, each on a fresh seeded database.
@@ -175,4 +183,4 @@ class Pair:
         rs = self._rs(method, path, **kw)
         rs_db = snapshot(self.run_db, tables, ignore_columns) if tables else None
 
-        return Result(py, rs, py_db, rs_db, set(ignore))
+        return Result(py, rs, py_db, rs_db, set(ignore), frozenset(unordered))

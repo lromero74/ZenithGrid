@@ -21,6 +21,14 @@ pub fn utcnow() -> NaiveDateTime {
         .unwrap_or(now)
 }
 
+/// Optional naive datetime as JSON (`null` or `isoformat()`).
+pub fn opt_iso(dt: &Option<NaiveDateTime>) -> serde_json::Value {
+    match dt {
+        Some(d) => serde_json::Value::String(isoformat(d)),
+        None => serde_json::Value::Null,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
