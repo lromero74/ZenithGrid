@@ -13,6 +13,7 @@ the live trader keeps running. Speedup = Python / Rust (higher is better).
 | rust-0.1.0 | 2/393 | 2 | 6.0x | 2.4x | 5.2x | 415 MiB / 3 MiB |
 | rust-0.2.0 | 3/393 | 3 | 6.8x | 2.0x | 5.3x | 192 MiB / 6 MiB |
 | rust-0.3.0 | 6/393 | 6 | 7.2x | 2.7x | 5.4x | 178 MiB / 6 MiB |
+| rust-0.4.0 | 7/393 | 7 | 7.0x | 1.9x | 4.8x | 384 MiB / 8 MiB |
 
 ## rust-0.1.0 (measured 2026-09-25T06:39:24Z, 400 req @ concurrency 8)
 
@@ -39,3 +40,15 @@ the live trader keeps running. Speedup = Python / Rust (higher is better).
 | `GET /api/chat/unread` | 52.135 / 160.827 | 2.215 / 4.172 | 23.5x | 140.0 | 3380.4 |
 | `GET /api/health` | 7.252 / 9.835 | 1.192 / 4.44 | 6.1x | 1069.8 | 5099.7 |
 | `GET /api/health/version` | 6.834 / 13.406 | 0.945 / 5.053 | 7.2x | 1052.6 | 5706.8 |
+
+## rust-0.4.0 (measured 2026-09-25T11:45:45Z, 400 req @ concurrency 8)
+
+| Route | Python p50 / p99 ms | Rust p50 / p99 ms | p50 speedup | Python rps | Rust rps |
+|---|---|---|---|---|---|
+| `GET /api/` | 6.809 / 8.852 | 1.095 / 5.291 | 6.2x | 1143.8 | 5350.0 |
+| `GET /api/auth/me` | 45.065 / 169.783 | 2.283 / 3.982 | 19.7x | 167.5 | 3337.0 |
+| `GET /api/bots/{bot_id}/logs` | 74.409 / 210.796 | 2.62 / 4.035 | 28.4x | 99.1 | 2933.8 |
+| `GET /api/brand` | 3.005 / 8.814 | 0.999 / 4.521 | 3.0x | 2009.6 | 5764.1 |
+| `GET /api/chat/unread` | 51.974 / 176.817 | 2.177 / 3.667 | 23.9x | 144.3 | 3425.3 |
+| `GET /api/health` | 6.683 / 9.37 | 1.172 / 5.505 | 5.7x | 1163.1 | 5053.1 |
+| `GET /api/health/version` | 6.473 / 8.491 | 0.924 / 4.582 | 7.0x | 1196.4 | 5739.3 |
