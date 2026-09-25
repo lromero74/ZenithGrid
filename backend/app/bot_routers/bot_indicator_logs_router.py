@@ -6,8 +6,7 @@ Shows which indicators matched, at what values, for non-AI bots.
 """
 
 import logging
-from app.utils.timeutil import utcnow
-from datetime import datetime
+from app.utils.timeutil import NaiveUtcDatetime, utcnow
 from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -108,7 +107,7 @@ async def get_indicator_logs(
     product_id: Optional[str] = None,
     phase: Optional[str] = None,
     conditions_met: Optional[bool] = None,
-    since: Optional[datetime] = None,
+    since: Optional[NaiveUtcDatetime] = None,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):

@@ -1,5 +1,14 @@
 # Changelog
 
+## [v3.54.7] - 2026-09-25
+
+### Fixed
+
+- Filtering bot logs by a time given with a timezone (for example
+  `2026-09-01T11:00:00Z` or a Unix timestamp) no longer fails with a server
+  error; the time is converted to UTC.
+- Creating or editing a report goal with a target or start date that
+  includes a timezone (what browsers send by default) no longer fails.
 ## [v3.54.6] - 2026-09-25
 
 ### Fixed
