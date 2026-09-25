@@ -380,7 +380,7 @@ def build_changelog_cache() -> None:
 
 @router.get("/api/changelog")
 async def get_changelog(
-    limit: int = Query(20, ge=1, le=100), offset: int = 0,
+    limit: int = Query(20, ge=1, le=100), offset: int = Query(0, ge=0),
     refresh: bool = False, current_user: User = Depends(get_current_user)
 ):
     """
