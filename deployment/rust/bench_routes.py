@@ -2,8 +2,8 @@
 """Per-deploy performance comparison: Python (:8100) vs Rust (:8200).
 
 Runs ON the prod host after activation (stdlib only). For every route that is
-verified in the shipped ledger, safe to repeat (GET, no path params, listed as
-public or marked read-only below), it sends the same bounded load to both
+verified in the shipped ledger and safe to repeat (GET, no path params;
+authenticated as the smoke user when the route needs auth), it sends the same bounded load to both
 backends directly (bypassing nginx) and reports latency percentiles,
 throughput, and process RSS. Load is deliberately modest (default 400
 requests at concurrency 8 per route per backend) so trading is unaffected.
@@ -14,6 +14,7 @@ Output: one JSON document on stdout.
 import argparse
 import http.client
 import json
+import os
 import statistics
 import subprocess
 import sys
@@ -34,7 +35,7 @@ def rss_kb(port: int):
     return None
 
 
-def bench(port: int, path: str, total: int, concurrency: int, warmup: int) -> dict:
+def bench(port: int, path: str, total: int, concurrency: int, warmup: int, token=None) -> dict:
     lat = []
     errors = 0
     lock = threading.Lock()
@@ -47,7 +48,7 @@ def bench(port: int, path: str, total: int, concurrency: int, warmup: int) -> di
         for _ in range(n):
             t = time.perf_counter()
             try:
-                conn.request("GET", path)
+                conn.request("GET", path, headers={"Authorization": f"Bearer {token}"} if token else {})
                 r = conn.getresponse()
                 r.read()
                 ok = r.status < 500
@@ -97,9 +98,13 @@ def main():
     ap.add_argument("--warmup", type=int, default=20)
     args = ap.parse_args()
     ledger = json.load(open(args.ledger))
-    paths = [
-        r["path"] for r in ledger["routes"]
-        if r["rust"] and r["covered"] and r["method"] == "GET" and "{" not in r["path"] and not r["auth"]
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import hostauth
+
+    token = hostauth.mint_access_token(int(os.environ.get("ZENITH_SMOKE_USER_ID", "1")), ttl_seconds=900)
+    routes = [
+        r for r in ledger["routes"]
+        if r["rust"] and r["covered"] and r["method"] == "GET" and "{" not in r["path"]
     ]
     result = {
         "tag": args.tag,
@@ -108,10 +113,11 @@ def main():
         "load": {"requests": args.requests, "concurrency": args.concurrency},
         "routes": {},
     }
-    for path in paths:
-        result["routes"][path] = {
-            "python": bench(8100, path, args.requests, args.concurrency, args.warmup),
-            "rust": bench(8200, path, args.requests, args.concurrency, args.warmup),
+    for r in routes:
+        tok = token if r["auth"] else None
+        result["routes"][r["path"]] = {
+            "python": bench(8100, r["path"], args.requests, args.concurrency, args.warmup, tok),
+            "rust": bench(8200, r["path"], args.requests, args.concurrency, args.warmup, tok),
         }
     result["rss_kb"] = {"python_web": rss_kb(8100), "rust": rss_kb(8200)}
     json.dump(result, sys.stdout, indent=1)

@@ -12,7 +12,15 @@ from datetime import datetime
 T0 = datetime(2026, 9, 1, 12, 0, 0)
 PASSWORD = "Parity-Passw0rd!"
 
-ADMIN_ID, USER_ID, INACTIVE_ID, OTHER_ID = 1, 2, 3, 4
+ADMIN_ID, USER_ID, INACTIVE_ID, OTHER_ID, BULK_REVOKED_ID = 1, 2, 3, 4, 5
+FAR_FUTURE = datetime(2099, 1, 1)
+PAST = datetime(2020, 1, 1)
+REVOKED_JTI = "parity-revoked-jti"
+SESSION_OK, SESSION_EXPIRED, SESSION_ENDED = (
+    "00000000-0000-4000-8000-000000000001",
+    "00000000-0000-4000-8000-000000000002",
+    "00000000-0000-4000-8000-000000000003",
+)
 
 
 async def _populate(url: str) -> None:
@@ -31,6 +39,7 @@ async def _populate(url: str) -> None:
             (USER_ID, "user@parity.test", False, True),
             (INACTIVE_ID, "inactive@parity.test", False, False),
             (OTHER_ID, "other@parity.test", False, True),
+            (BULK_REVOKED_ID, "bulk@parity.test", False, True),
         ):
             db.add(User(
                 id=uid, email=email, hashed_password=hashed, is_active=active,
@@ -39,10 +48,37 @@ async def _populate(url: str) -> None:
                 terms_accepted_at=T0, created_at=T0, updated_at=T0,
             ))
         await db.commit()
-        # Keep sequences ahead of the fixed ids.
         from sqlalchemy import text
 
-        await db.execute(text("SELECT setval('auth.users_id_seq', 100)"))
+        stmts = [
+            # Bulk revocation: every token issued before 2099 is dead for user 5.
+            f"UPDATE auth.users SET tokens_valid_after = '{FAR_FUTURE}' WHERE id = {BULK_REVOKED_ID}",
+            f"UPDATE auth.users SET last_login_at = '{T0}', last_seen_history_count = 7 WHERE id = {USER_ID}",
+            # RBAC: user 2 -> 2 groups -> roles -> permissions (overlapping on purpose).
+            "INSERT INTO auth.permissions (id, name, description) VALUES "
+            "(1, 'bots:read', 'Read bots'), (2, 'bots:write', NULL), (3, 'reports:read', 'Reports'), "
+            "(4, 'games:play', NULL)",
+            f"INSERT INTO auth.roles (id, name, description, is_system, requires_mfa, created_at) VALUES "
+            f"(1, 'trader', 'Trades', true, false, '{T0}'), (2, 'viewer', NULL, false, true, '{T0}')",
+            f"INSERT INTO auth.groups (id, name, description, is_system, created_at) VALUES "
+            f"(1, 'Traders', 'People who trade', true, '{T0}'), (2, 'Observers', NULL, false, '{T0}')",
+            "INSERT INTO auth.role_permissions (role_id, permission_id) VALUES (1,1),(1,2),(1,3),(2,1),(2,4)",
+            "INSERT INTO auth.group_roles (group_id, role_id) VALUES (1,1),(2,2)",
+            f"INSERT INTO auth.user_groups (user_id, group_id) VALUES ({USER_ID},1),({USER_ID},2),({OTHER_ID},2)",
+            f"INSERT INTO auth.revoked_tokens (jti, user_id, revoked_at, expires_at) VALUES "
+            f"('{REVOKED_JTI}', {USER_ID}, '{T0}', '{FAR_FUTURE}')",
+            f"INSERT INTO auth.active_sessions (user_id, session_id, created_at, expires_at, is_active) VALUES "
+            f"({USER_ID}, '{SESSION_OK}', '{T0}', '{FAR_FUTURE}', true), "
+            f"({USER_ID}, '{SESSION_EXPIRED}', '{T0}', '{PAST}', true), "
+            f"({USER_ID}, '{SESSION_ENDED}', '{T0}', '{FAR_FUTURE}', false)",
+            # Keep sequences ahead of the fixed ids.
+            "SELECT setval('auth.users_id_seq', 100)",
+            "SELECT setval('auth.groups_id_seq', 100)",
+            "SELECT setval('auth.roles_id_seq', 100)",
+            "SELECT setval('auth.permissions_id_seq', 100)",
+        ]
+        for stmt in stmts:
+            await db.execute(text(stmt))
         await db.commit()
     await engine.dispose()
 
@@ -51,8 +87,17 @@ def populate(url: str) -> None:
     asyncio.run(_populate(url))
 
 
-def token(user_id: int, email: str, session_id: str | None = None) -> str:
+def token(user_id: int, email: str = "x@parity.test", session_id: str | None = None) -> str:
     """Access token minted by the Python backend's own helper."""
     from app.auth_routers.helpers import create_access_token
 
     return create_access_token(user_id, email, session_id)
+
+
+def raw_token(claims: dict, secret: str | None = None) -> str:
+    """Arbitrary claims, signed like the backend does (or with ``secret``)."""
+    from jose import jwt
+
+    from app.config import settings
+
+    return jwt.encode(claims, secret or settings.jwt_secret_key, algorithm="HS256")
