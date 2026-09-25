@@ -640,3 +640,62 @@ def test_bisect_accessors_match_linear_scans_on_gappy_history():
     assert store.window("ETH-USD", "FIVE_MINUTE", 0, 10**12) == ()
     assert store.candle_at("ETH-USD", "FIVE_MINUTE", 60) is None
     assert store.last_before("ETH-USD", "FIVE_MINUTE", 60) is None
+
+
+def _mk(start, product="ETH-USD"):
+    from decimal import Decimal as D
+
+    from app.market_stream.models import ClosedCandle as C
+
+    return C(product_id=product, timeframe="ONE_MINUTE", start=start, open=D("1"), high=D("1"), low=D("1"),
+             close=D("1"), volume=D("1"), trade_count=1)
+
+
+def test_contiguous_count_matches_suffix_scan_across_mutations():
+    """contiguous_count replaces building a contiguous-suffix copy just to
+    measure it (35% of the trader's CPU after v3.54.5). It must equal
+    len(get_history(limit=L, contiguous=True)) after every kind of mutation."""
+    import random
+
+    from app.market_stream.candle_store import CandleStore
+
+    rng = random.Random(11)
+    store = CandleStore(safety_margin=5, max_history_candles=400)
+    store.set_requirement("ETH-USD", "ONE_MINUTE", 150)
+    t = 60 * 100
+
+    def check():
+        for limit in (1, 5, 40, 150, 10_000):
+            expected = len(store.get_history("ETH-USD", "ONE_MINUTE", limit=limit, contiguous=True))
+            assert store.contiguous_count("ETH-USD", "ONE_MINUTE", limit) == expected
+
+    for step in range(900):  # far past capacity: exercises trimming
+        t += 60 * rng.choice((1, 1, 1, 1, 2, 7))
+        store.append(_mk(t))
+        check()
+        if step % 150 == 149:  # rewrite history wholesale, with a gap
+            history = list(store.get_history("ETH-USD", "ONE_MINUTE"))
+            del history[len(history) // 2]
+            store.replace_history(tuple(history), recorded_at=None, repaired_starts=set())
+            check()
+    assert store.contiguous_count("SOL-USD", "ONE_MINUTE", 10) == 0
+
+
+def test_health_cost_does_not_scale_with_requirement():
+    import time
+
+    from app.market_stream.candle_store import CandleStore
+
+    def cost(required):
+        store = CandleStore(max_history_candles=50_000)
+        store.set_requirement("ETH-USD", "ONE_MINUTE", required)
+        for i in range(required + 10):
+            store.append(_mk(60 * (i + 1)))
+        started = time.perf_counter()
+        for _ in range(2000):
+            store.get_health("ETH-USD", "ONE_MINUTE")
+        return time.perf_counter() - started
+
+    small = min(cost(50) for _ in range(3))
+    large = min(cost(5000) for _ in range(3))
+    assert large < small * 4, f"get_health scales with requirement: 50->{small:.4f}s 5000->{large:.4f}s"

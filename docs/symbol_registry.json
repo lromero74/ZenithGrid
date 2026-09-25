@@ -1740,6 +1740,7 @@
         "bounds",
         "candle_at",
         "capacity",
+        "contiguous_count",
         "get_gap_bucket_start",
         "get_gap_bucket_starts",
         "get_gap_bucket_window",
