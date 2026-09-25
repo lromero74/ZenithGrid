@@ -47,7 +47,7 @@ both health endpoints). Outside the skill, leave work uncommitted for review.
 - **Release lines** — prod runs **v3 (Python)** from tags on `release/v3.x`; `main` is the
   **v4 (Rust)** trunk. v3 work branches from and merges into `release/v3.x`, then
   `release/v3.x` is forward-merged into `main`. Prod deploys a tag, never a branch tip.
-  No tags on `main` until v4.0.0. Paths owned by both backends change in both with a
+  Rust strangler releases on `main` are tagged `rust-X.Y.Z`; never create a `v4.*` tag before v4.0.0. Paths owned by both backends change in both with a
   parity test. Full rules: CLAUDE.md, "Release Lines".
 - **New work in dev branches** — never commit directly to `main` or `release/v3.x`. After required
   checks pass, merge and deploy work within the user's requested scope without

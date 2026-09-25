@@ -4,6 +4,7 @@
 
 pub mod config;
 pub mod db;
+pub mod dotenv;
 pub mod error;
 pub mod pytime;
 pub mod routes;
