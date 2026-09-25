@@ -432,6 +432,68 @@ async def test_due_runner_throttles_repeat_scans(db_session, _clean_adaptive_sta
 
 
 @pytest.mark.asyncio
+async def test_pass_resets_session_after_perbot_query_death(db_session, _clean_adaptive_state):
+    """One bot's query dying mid-pass must reset the shared session before
+    the next bot (prod: the first death cascaded 'invalid transaction' onto
+    every sibling and the whole pass no-op'd). The dead bot is skipped and
+    the siblings still move."""
+    from sqlalchemy import event
+
+    from app.services.rebalance.adaptive_budgets import run_adaptive_budget_pass
+
+    user = await _make_user(db_session, "adaptive-due7@example.com")
+    account = await _make_account(db_session, user)
+    await _make_group(db_session, account)
+    doomed = await _make_bot(db_session, user, account, "Doomed", 50.0)
+    lender = await _make_bot(db_session, user, account, "Lender", 50.0)
+    borrower = await _make_bot(db_session, user, account, "Borrower", 50.0)
+    await db_session.commit()
+
+    # Capture plain ids now: the pass's recovery rollback expires every ORM
+    # instance in the session, so holding ORM refs across the call and then
+    # reading attributes off them would raise MissingGreenlet — in the test
+    # and in any real caller.
+    doomed_id, lender_id, borrower_id = doomed.id, lender.id, borrower.id
+
+    async def flaky_positions(db, bot):
+        if bot.id == doomed_id:
+            raise RuntimeError("underlying connection is closed")
+        return {lender_id: [], borrower_id: [object()] * 9}[bot.id]
+
+    # Observe rollbacks via the session event hook: patching
+    # AsyncSession.rollback itself breaks its greenlet plumbing
+    # (MissingGreenlet on later IO).
+    rollback_calls = []
+    event.listen(
+        db_session.sync_session,
+        "after_rollback",
+        lambda *args: rollback_calls.append(1),
+    )
+
+    exchange = _make_exchange()
+    p2, p3 = _patch_position_deps(
+        {lender_id: [], borrower_id: [object()] * 9},
+        {lender_id: 0.0, borrower_id: 95.0},
+    )[1:]
+    with (
+        patch(
+            "app.trading_engine.position_manager.get_active_positions",
+            side_effect=flaky_positions,
+        ),
+        p2,
+        p3,
+    ):
+        rewritten = await run_adaptive_budget_pass(db_session, exchange, account.id, "USDC")
+
+    assert rollback_calls, "a dead per-bot query must reset the shared session"
+    assert rewritten == 2
+    await db_session.refresh(lender)
+    await db_session.refresh(borrower)
+    assert lender.budget_percentage == pytest.approx(48.0)
+    assert borrower.budget_percentage == pytest.approx(52.0)
+
+
+@pytest.mark.asyncio
 async def test_due_runner_never_raises_on_missing_exchange(db_session, _clean_adaptive_state):
     """An account with no exchange client is skipped; budgets untouched."""
     from app.services.rebalance.adaptive_budgets import run_due_adaptive_passes
