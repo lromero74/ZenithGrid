@@ -254,6 +254,10 @@ async def run_adaptive_budget_pass(db: Any, exchange: Any, account_id: int, base
             # cascade 'invalid transaction' (the per-bot body above is
             # read-only, so discarding its transaction state is safe).
             # Driver-level deaths keep their traceback for diagnosis.
+            # A rollback expires every ORM instance, and expired attribute
+            # reads raise MissingGreenlet under AsyncSession — so reload all
+            # participants before continuing, or the "reset" just trades one
+            # cascade for another.
             logger.warning(
                 "Adaptive pass skipped bot %s: %s",
                 getattr(bot, "id", None), exc,
@@ -261,6 +265,8 @@ async def run_adaptive_budget_pass(db: Any, exchange: Any, account_id: int, base
             )
             try:
                 await db.rollback()
+                for other in participants:
+                    await db.refresh(other)
             except Exception:
                 logger.debug("Adaptive pass: session reset failed for account %s", account_id)
 

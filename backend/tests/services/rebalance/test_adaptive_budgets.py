@@ -449,10 +449,16 @@ async def test_pass_resets_session_after_perbot_query_death(db_session, _clean_a
     borrower = await _make_bot(db_session, user, account, "Borrower", 50.0)
     await db_session.commit()
 
+    # Capture plain ids now: the pass's recovery rollback expires every ORM
+    # instance in the session, so holding ORM refs across the call and then
+    # reading attributes off them would raise MissingGreenlet — in the test
+    # and in any real caller.
+    doomed_id, lender_id, borrower_id = doomed.id, lender.id, borrower.id
+
     async def flaky_positions(db, bot):
-        if bot.id == doomed.id:
+        if bot.id == doomed_id:
             raise RuntimeError("underlying connection is closed")
-        return {lender.id: [], borrower.id: [object()] * 9}[bot.id]
+        return {lender_id: [], borrower_id: [object()] * 9}[bot.id]
 
     # Observe rollbacks via the session event hook: patching
     # AsyncSession.rollback itself breaks its greenlet plumbing
@@ -466,8 +472,8 @@ async def test_pass_resets_session_after_perbot_query_death(db_session, _clean_a
 
     exchange = _make_exchange()
     p2, p3 = _patch_position_deps(
-        {lender.id: [], borrower.id: [object()] * 9},
-        {lender.id: 0.0, borrower.id: 95.0},
+        {lender_id: [], borrower_id: [object()] * 9},
+        {lender_id: 0.0, borrower_id: 95.0},
     )[1:]
     with (
         patch(
