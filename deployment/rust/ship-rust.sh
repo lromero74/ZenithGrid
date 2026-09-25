@@ -27,7 +27,7 @@ STAGE=$(mktemp -d)
 cp backend-rs/target/x86_64-unknown-linux-musl/release/zenith-server "$STAGE/"
 cp parity/route_ledger.json deployment/rust/zenithgrid-rs.service deployment/rust/nginx-zenithgrid-fedora.conf "$STAGE/"
 python3 deployment/rust/nginx_rust_map.py parity/route_ledger.json > "$STAGE/rust-routes.conf"
-cp deployment/rust/activate-rust-release.sh "$STAGE/"
+cp deployment/rust/activate-rust-release.sh deployment/rust/bench_routes.py "$STAGE/"
 
 echo "== upload"
 ssh "$SSH_TARGET" "mkdir -p ~/ZenithGrid-rs/releases/$TAG"
@@ -36,3 +36,9 @@ rm -rf "$STAGE"
 
 echo "== activate"
 ssh "$SSH_TARGET" "bash ~/ZenithGrid-rs/releases/$TAG/activate-rust-release.sh $TAG"
+
+echo "== benchmark (Python baseline vs Rust, on the prod host)"
+ssh "$SSH_TARGET" "python3 ~/ZenithGrid-rs/releases/$TAG/bench_routes.py ~/ZenithGrid-rs/releases/$TAG/route_ledger.json --tag $TAG" \
+    > "docs/rust_perf/$TAG.json"
+python3 deployment/rust/perf_report.py
+echo "Commit docs/rust_perf/$TAG.json and docs/RUST_PERF.md on a branch and merge to main."
