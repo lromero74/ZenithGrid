@@ -1,5 +1,21 @@
 # Changelog
 
+## [v3.54.1] - 2026-09-24
+
+### Fixed
+
+- Background jobs scheduled "a few minutes after startup" (daily account
+  snapshots, the delist-risk classifier, the ban monitor, cleanup jobs) now
+  actually run then. On servers not set to UTC they were being scheduled
+  about 7 hours late, so between restarts several of them rarely or never
+  ran — the delist-risk review had not completed in three weeks.
+- Adaptive rebalancer now prices "one deal" exactly like the soft ceiling
+  does. Previously one pricier coin in a large pair list made a deal look
+  5x more expensive, so borrowers were lent more than one deal's worth.
+- A full bot that was lent budget keeps it while it stays full, instead of
+  having the loan taken back every other pass.
+- Lenders' spare budget is now measured against their target, so a bot that
+  has already lent does not lend a different amount on the next pass.
 ## [v3.54.0] - 2026-09-24
 
 ### Added
