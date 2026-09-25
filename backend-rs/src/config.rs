@@ -1,0 +1,98 @@
+//! Settings read from the same environment variables / `.env` file as the
+//! Python backend's pydantic `Settings` (backend/app/config.py). Only the
+//! fields the Rust side needs are loaded; names and defaults must match.
+
+use std::env;
+
+#[derive(Clone, Debug)]
+pub struct Settings {
+    pub database_url: String,
+    pub redis_url: String,
+    pub process_role: String,
+    pub single_user_mode: bool,
+    pub jwt_secret_key: String,
+    pub jwt_algorithm: String,
+    pub environment: String,
+}
+
+/// Parse a pydantic-style boolean ("1/true/yes/on" true, "0/false/no/off" false).
+pub fn parse_bool(raw: &str) -> Option<bool> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "1" | "true" | "t" | "yes" | "y" | "on" => Some(true),
+        "0" | "false" | "f" | "no" | "n" | "off" => Some(false),
+        _ => None,
+    }
+}
+
+fn var(name: &str) -> Option<String> {
+    // pydantic-settings matches env names case-insensitively; upper-case is
+    // what every deployment uses.
+    env::var(name.to_ascii_uppercase()).ok()
+}
+
+/// Convert the SQLAlchemy URL form (`postgresql+asyncpg://`) to a plain
+/// libpq URL that sqlx accepts.
+pub fn normalize_database_url(url: &str) -> String {
+    for prefix in [
+        "postgresql+asyncpg://",
+        "postgresql+psycopg2://",
+        "postgres+asyncpg://",
+    ] {
+        if let Some(rest) = url.strip_prefix(prefix) {
+            return format!("postgresql://{rest}");
+        }
+    }
+    url.to_string()
+}
+
+impl Settings {
+    /// Load `.env` (if present, never overriding real env vars) then read vars.
+    pub fn load(env_file: Option<&str>) -> anyhow::Result<Self> {
+        if let Some(path) = env_file
+            && std::path::Path::new(path).exists()
+        {
+            crate::dotenv::load_file(path)?;
+        }
+        Ok(Self::from_env())
+    }
+
+    pub fn from_env() -> Self {
+        Settings {
+            database_url: normalize_database_url(
+                &var("database_url").unwrap_or_else(|| "sqlite+aiosqlite:///./trading.db".into()),
+            ),
+            redis_url: var("redis_url").unwrap_or_else(|| "redis://localhost:6379/0".into()),
+            process_role: var("process_role").unwrap_or_else(|| "combined".into()),
+            single_user_mode: var("single_user_mode")
+                .and_then(|v| parse_bool(&v))
+                .unwrap_or(false),
+            jwt_secret_key: var("jwt_secret_key").unwrap_or_default(),
+            jwt_algorithm: var("jwt_algorithm").unwrap_or_else(|| "HS256".into()),
+            environment: var("environment").unwrap_or_else(|| "development".into()),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn database_url_drops_the_async_driver() {
+        assert_eq!(
+            normalize_database_url("postgresql+asyncpg://u:p@127.0.0.1:5433/zenithgrid"),
+            "postgresql://u:p@127.0.0.1:5433/zenithgrid"
+        );
+        assert_eq!(
+            normalize_database_url("postgresql://x/y"),
+            "postgresql://x/y"
+        );
+    }
+
+    #[test]
+    fn booleans_parse_like_pydantic() {
+        assert_eq!(parse_bool("True"), Some(true));
+        assert_eq!(parse_bool(" off "), Some(false));
+        assert_eq!(parse_bool("maybe"), None);
+    }
+}

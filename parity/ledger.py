@@ -1,0 +1,82 @@
+"""Route ledger: every Python route, whether Rust serves it, and whether a
+parity scenario covers it.
+
+The ledger is generated, never hand-edited:
+- Python routes come from introspecting the FastAPI app.
+- "rust" comes from probing the Rust server: its fallback marks unrouted
+  requests with ``x-zenith-unrouted``.
+- "covered" comes from ``@pytest.mark.covers("METHOD /path", ...)`` markers on
+  parity tests.
+
+``test_ledger.py`` fails when the committed ``route_ledger.json`` is stale,
+when a ported route has no covering scenario, or when a route disappears.
+Regenerate after porting: ``pytest parity --write-ledger``.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+
+LEDGER_PATH = Path(__file__).with_name("route_ledger.json")
+UNROUTED_HEADER = "x-zenith-unrouted"
+
+
+def python_routes(app) -> list[dict]:
+    from fastapi.routing import APIRoute, APIWebSocketRoute
+
+    def deps(dependant, out):
+        for sub in dependant.dependencies:
+            out.add(getattr(sub.call, "__name__", str(sub.call)))
+            deps(sub, out)
+
+    rows = []
+    for r in app.routes:
+        if isinstance(r, APIRoute):
+            names: set = set()
+            deps(r.dependant, names)
+            auth = sorted(n for n in names if n.startswith(("get_current", "require")))
+            for method in sorted(r.methods - {"HEAD"}):
+                rows.append({"method": method, "path": r.path, "auth": auth})
+        elif isinstance(r, APIWebSocketRoute):
+            rows.append({"method": "WS", "path": r.path, "auth": ["token_query"]})
+    return sorted(rows, key=lambda x: (x["path"], x["method"]))
+
+
+def probe_path(path: str) -> str:
+    """Concrete URL for a templated path (`{x}` -> 1, `{x:path}` -> x)."""
+    path = re.sub(r"\{[^}]+:path\}", "x", path)
+    return re.sub(r"\{[^}]+\}", "1", path)
+
+
+def rust_serves(client, method: str, path: str) -> bool:
+    if method == "WS":
+        return False  # WebSocket parity is tracked by its own scenario marker.
+    r = client.request(method, probe_path(path))
+    return r.headers.get(UNROUTED_HEADER) != "1"
+
+
+def build(app, client, covered: set[str]) -> dict:
+    routes = []
+    for row in python_routes(app):
+        key = f"{row['method']} {row['path']}"
+        routes.append({
+            **row,
+            "rust": rust_serves(client, row["method"], row["path"]) or key in covered and row["method"] == "WS",
+            "covered": key in covered,
+        })
+    ported = sum(1 for r in routes if r["rust"])
+    verified = sum(1 for r in routes if r["rust"] and r["covered"])
+    return {
+        "summary": {"routes": len(routes), "rust": ported, "verified": verified},
+        "routes": routes,
+    }
+
+
+def load() -> dict:
+    return json.loads(LEDGER_PATH.read_text()) if LEDGER_PATH.exists() else {}
+
+
+def write(ledger: dict) -> None:
+    LEDGER_PATH.write_text(json.dumps(ledger, indent=1) + "\n")
