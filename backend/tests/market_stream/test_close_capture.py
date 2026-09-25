@@ -216,3 +216,55 @@ async def test_stop_cancels_replacement_worker_started_to_flush_pending_work():
         task.get_name() == "stream-shadow-close-capture" and not task.done()
         for task in asyncio.all_tasks()
     )
+
+
+def _time_single_queues(pending_backlog: int, calls: int = 300) -> float:
+    import time
+
+    writer = ShadowCloseCaptureWriter(_coordinator(), max_pending=10**9, retry_delay_seconds=0)
+    # Writer task never started: the backlog stays pending, like a stalled
+    # downstream in prod.
+    writer.queue_closes(tuple(_candle(60 * (i + 1)) for i in range(pending_backlog)))
+    base = 60 * (pending_backlog + 10)
+    started = time.perf_counter()
+    for i in range(calls):
+        writer.queue_closes((_candle(base + 60 * i),))
+    return time.perf_counter() - started
+
+
+@pytest.mark.asyncio
+async def test_queue_cost_does_not_grow_with_pending_backlog():
+    """Prod (2026-09-25): ~25k pending closes made every queue_closes copy the
+    whole backlog and re-sum it, pinning the trader's event loop at 100% CPU
+    (keepalive reconnect storms, stale feeds, warmup never finishing). Queuing
+    one close must cost the same whatever the backlog."""
+    small = min(_time_single_queues(200) for _ in range(3))
+    large = min(_time_single_queues(20_000) for _ in range(3))
+    assert large < small * 5, f"queue cost scales with backlog: 200->{small:.4f}s 20000->{large:.4f}s"
+
+
+@pytest.mark.asyncio
+async def test_pending_count_tracks_every_mutation():
+    coordinator = _coordinator()
+    writer = ShadowCloseCaptureWriter(coordinator, max_pending=3, retry_delay_seconds=0)
+
+    def true_total():
+        return sum(item.work_count for item in writer._pending.values())
+
+    writer.queue_closes((_candle(60), _candle(120)))
+    assert writer.pending_count == true_total() == 2
+    writer.queue_closes((_candle(60),))  # duplicate: no change
+    assert writer.pending_count == true_total() == 2
+    with pytest.raises(ShadowCloseCaptureCapacityError):
+        writer.queue_closes((_candle(180), _candle(240)))  # 2 + 2 > 3: rejected whole
+    assert writer.pending_count == true_total() == 2
+    assert writer.capture_failures == 2
+
+    await writer.flush()  # coordinator accepts: backlog drains
+    assert writer.pending_count == true_total() == 0
+
+    coordinator.capture_closes.side_effect = ValueError("stored shadow work conflicts")
+    writer.queue_closes((_candle(300),))
+    await writer.flush()  # rejected batch is dropped and counted
+    assert writer.pending_count == true_total() == 0
+    await writer.stop()
