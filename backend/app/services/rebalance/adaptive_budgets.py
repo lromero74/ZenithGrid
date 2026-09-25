@@ -299,12 +299,11 @@ async def run_due_adaptive_passes(
     from app.models.trading import BotRebalancerGroup
 
     try:
-        # Start from a clean transaction: the caller (monitor loop) reuses a
-        # long-lived session whose transaction may hold aborted state from
-        # earlier work. The scan is read-only up to each pass's own commit,
-        # so resetting first is safe — and one dead query must not doom the
-        # whole scan (prod: siblings cascaded 'invalid transaction').
-        await db.rollback()
+        # NOTE: no session reset here — the caller (monitor loop) may hold
+        # uncommitted work on this session and a rollback would discard it.
+        # Resilience against a poisoned transaction lives one level down, in
+        # the pass's per-bot handler, which only resets after a failure (an
+        # already-aborted transaction holds nothing committable).
         result = await db.execute(
             select(BotRebalancerGroup).where(
                 BotRebalancerGroup.enabled.is_(True),

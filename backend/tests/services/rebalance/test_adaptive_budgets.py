@@ -432,45 +432,6 @@ async def test_due_runner_throttles_repeat_scans(db_session, _clean_adaptive_sta
 
 
 @pytest.mark.asyncio
-async def test_due_runner_starts_group_scan_from_clean_transaction(db_session, _clean_adaptive_state):
-    """The scan resets the caller session before querying, so leftover
-    transaction state from earlier loop work cannot poison the pass (prod:
-    one dead query cascaded 'invalid transaction' onto every sibling). The
-    reset must not disturb the pass itself: budgets still move."""
-    from app.services.rebalance.adaptive_budgets import run_due_adaptive_passes
-
-    user = await _make_user(db_session, "adaptive-due5@example.com")
-    account = await _make_account(db_session, user)
-    await _make_group(db_session, account)
-    lender = await _make_bot(db_session, user, account, "Lender", 50.0)
-    borrower = await _make_bot(db_session, user, account, "Borrower", 50.0)
-    await db_session.commit()
-
-    rollback_calls = []
-    orig_rollback = db_session.rollback
-
-    async def rollback_spy():
-        rollback_calls.append(1)
-        return await orig_rollback()
-
-    async def factory(account_id):
-        return _make_exchange()
-
-    p1, p2, p3 = _patch_position_deps(
-        {lender.id: [], borrower.id: [object()] * 9},
-        {lender.id: 0.0, borrower.id: 95.0},
-    )
-    with patch.object(db_session, "rollback", rollback_spy), p1, p2, p3:
-        assert await run_due_adaptive_passes(db_session, factory) == 1
-    assert rollback_calls, "scan must reset the caller session before querying"
-
-    await db_session.refresh(lender)
-    await db_session.refresh(borrower)
-    assert lender.budget_percentage == pytest.approx(48.0)
-    assert borrower.budget_percentage == pytest.approx(52.0)
-
-
-@pytest.mark.asyncio
 async def test_pass_resets_session_after_perbot_query_death(db_session, _clean_adaptive_state):
     """One bot's query dying mid-pass must reset the shared session before
     the next bot (prod: the first death cascaded 'invalid transaction' onto

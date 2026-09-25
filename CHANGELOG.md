@@ -1,5 +1,14 @@
 # Changelog
 
+## [v3.53.14] - 2026-09-24
+
+### Fixed
+
+- Adaptive rebalancer passes now reset the shared DB session after a
+  per-bot query failure, so one dead query can no longer cascade
+  `invalid transaction` onto every sibling bot and silently no-op the
+  whole pass. Driver-level failures keep their traceback for diagnosis.
+
 ## [v3.53.13] - 2026-09-24
 
 ### Fixed
