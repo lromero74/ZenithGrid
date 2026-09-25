@@ -12,11 +12,20 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { ChevronDown, ChevronUp, AlertTriangle, Save, RefreshCw, Lock, LockOpen, Link, Link2 } from 'lucide-react'
 import {
+  ADAPTIVE_INTENSITIES,
   getRebalancerState,
+  normalizeAdaptiveIntensity,
   saveRebalancerGroup,
+  type AdaptiveIntensity,
   type RebalancerCurrencyGroup,
   type RebalancerBot,
 } from '../../services/botRebalancerApi'
+
+const ADAPTIVE_INTENSITY_HINTS: Record<AdaptiveIntensity, string> = {
+  light: 'Gentle: borrowers ask one deal per pass, lenders keep a two-deal reserve.',
+  medium: 'Balanced: borrowers ask one deal per pass, lenders keep a one-deal reserve.',
+  heavy: 'Aggressive: borrowers ask two deals per pass, lenders keep a one-deal reserve.',
+}
 import { useNotifications } from '../../contexts/NotificationContext'
 import { proportionalFill, redistributeSlots } from './rebalancerMath'
 import { useConfirm } from '../../contexts/ConfirmContext'
@@ -40,6 +49,7 @@ interface GroupState {
   overweight_tolerance_pct: number
   enabled: boolean
   adaptiveEnabled: boolean
+  adaptiveIntensity: AdaptiveIntensity
   bots: RebalancerBot[]
   slots: BotSlotState[]
   expanded: boolean
@@ -100,6 +110,7 @@ export function BotBudgetRebalancer({ accountId, botsRevision }: BotBudgetRebala
           overweight_tolerance_pct: g.overweight_tolerance_pct,
           enabled: g.enabled,
           adaptiveEnabled: g.adaptive_enabled ?? false,
+          adaptiveIntensity: normalizeAdaptiveIntensity(g.adaptive_intensity),
           bots: g.bots,
           slots: buildSlots(g),
           expanded: false,
@@ -217,6 +228,15 @@ export function BotBudgetRebalancer({ accountId, botsRevision }: BotBudgetRebala
     )
   }
 
+  function setAdaptiveIntensity(groupIdx: number, intensity: AdaptiveIntensity) {
+    setGroups((prev) =>
+      prev.map((g, i) => {
+        if (i !== groupIdx) return g
+        return { ...g, adaptiveIntensity: intensity }
+      })
+    )
+  }
+
   function toggleBotBound(groupIdx: number, botId: number) {
     setGroups((prev) =>
       prev.map((g, i) => {
@@ -324,6 +344,7 @@ export function BotBudgetRebalancer({ accountId, botsRevision }: BotBudgetRebala
         max_total_pct: g.max_total_pct,
         overweight_tolerance_pct: g.overweight_tolerance_pct,
         adaptive_enabled: g.adaptiveEnabled,
+        adaptive_intensity: g.adaptiveIntensity,
         bots: g.slots.map((s) => ({
           bot_id: s.bot_id,
           enabled: s.enabled,
@@ -639,6 +660,33 @@ export function BotBudgetRebalancer({ accountId, botsRevision }: BotBudgetRebala
                       </p>
                     </div>
                   </div>
+
+                  {/* Lend strength: how hard idle share is lent each pass */}
+                  {group.adaptiveEnabled && (
+                    <div
+                      className="flex items-center gap-1.5 px-1"
+                      role="group"
+                      aria-label={`Lend strength for ${group.base_currency} group`}
+                    >
+                      <span className="text-xs text-slate-500">Strength</span>
+                      {ADAPTIVE_INTENSITIES.map((level) => (
+                        <button
+                          key={level}
+                          type="button"
+                          aria-pressed={group.adaptiveIntensity === level}
+                          title={ADAPTIVE_INTENSITY_HINTS[level]}
+                          onClick={() => setAdaptiveIntensity(groupIdx, level)}
+                          className={`text-xs px-2.5 py-1 rounded-full border transition-colors ${
+                            group.adaptiveIntensity === level
+                              ? 'bg-emerald-900/40 text-emerald-300 border-emerald-700/50'
+                              : 'bg-slate-700/60 text-slate-400 border-slate-600/60 hover:text-slate-200'
+                          }`}
+                        >
+                          {level.charAt(0).toUpperCase() + level.slice(1)}
+                        </button>
+                      ))}
+                    </div>
+                  )}
 
                   {/* Per-bot rows */}
                   <div className="space-y-3">

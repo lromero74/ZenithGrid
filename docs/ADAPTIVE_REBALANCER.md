@@ -31,6 +31,22 @@ no-op — targets stand as-is.
   exactly one formula for "what a deal costs". A bot that cannot afford even
   one deal at its target never lends; unknown minimums/aggregate/utilization
   fail closed (that bot sits the pass out).
+
+## Lend strength (Light / Medium / Heavy)
+
+Each group has a strength setting (Medium by default) that scales both sides
+of the trade above. The one-deal floor is inviolable at every level — a
+lender always keeps enough for one fresh trade:
+
+- **Light** — borrowers still ask one deal per pass, but lenders keep a
+  **two-deal** reserve. For when you want gentle help that leaves lenders
+  room for at least one extra deal of their own.
+- **Medium** — the original behavior: one-deal asks, one-deal reserve.
+- **Heavy** — borrowers ask **two deals** per pass; lenders still keep their
+  one-deal reserve. For when a full bot should catch up fast.
+
+Unknown values fail closed to Medium, and pre-migration groups (which have
+no stored setting) behave as Medium.
 - Multiple borrowers split the spare pro-rata. Totals are conserved, so the
   group can never exceed Max Total Allocation by construction.
 

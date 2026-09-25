@@ -292,6 +292,43 @@ class TestGetRebalancerState:
         )
         assert usdc_group["adaptive_enabled"] is True
 
+    @pytest.mark.asyncio
+    async def test_get_rebalancer_state_reports_adaptive_intensity(
+        self, db_session
+    ):
+        """GET surfaces the group's intensity, defaulting to medium."""
+        user = await _create_user(db_session)
+        account = await _create_account(db_session, user)
+        await _create_bot(
+            db_session, user, account, name="Bot USDC", product_ids=["ETH-USDC"]
+        )
+        db_session.add(
+            BotRebalancerGroup(
+                account_id=account.id,
+                base_currency="USDC",
+                max_total_pct=200.0,
+                overweight_tolerance_pct=5.0,
+                enabled=True,
+                adaptive_enabled=True,
+                adaptive_intensity="heavy",
+            )
+        )
+        await db_session.flush()
+
+        app = _build_app(db_session, user)
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            response = await client.get(
+                f"/api/bots/rebalancer?account_id={account.id}"
+            )
+
+        assert response.status_code == 200
+        usdc_group = next(
+            g for g in response.json() if g["base_currency"] == "USDC"
+        )
+        assert usdc_group["adaptive_intensity"] == "heavy"
+
 
 class TestSaveRebalancer:
     @pytest.mark.asyncio
@@ -381,6 +418,60 @@ class TestSaveRebalancer:
             response = await client.put("/api/bots/rebalancer", json=payload(False))
             assert response.status_code == 200
             assert await adaptive_flag() is False
+
+    @pytest.mark.asyncio
+    async def test_save_rebalancer_sets_keeps_and_rejects_intensity(
+        self, db_session
+    ):
+        """PUT stores a valid intensity, keeps it when omitted, 400s garbage."""
+        from sqlalchemy import select
+
+        user = await _create_user(db_session)
+        account = await _create_account(db_session, user)
+        bot = await _create_bot(
+            db_session, user, account, name="Bot USDC", product_ids=["ETH-USDC"]
+        )
+
+        def payload(intensity=_SENTINEL):
+            body = {
+                "account_id": account.id,
+                "base_currency": "USDC",
+                "max_total_pct": 100.0,
+                "overweight_tolerance_pct": 5.0,
+                "bots": [
+                    {"bot_id": bot.id, "enabled": True, "target_pct": 60.0}
+                ],
+            }
+            if intensity is not _SENTINEL:
+                body["adaptive_intensity"] = intensity
+            return body
+
+        async def stored_intensity():
+            res = await db_session.execute(
+                select(BotRebalancerGroup).where(
+                    BotRebalancerGroup.account_id == account.id,
+                    BotRebalancerGroup.base_currency == "USDC",
+                )
+            )
+            return res.scalar_one().adaptive_intensity
+
+        app = _build_app(db_session, user)
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            response = await client.put("/api/bots/rebalancer", json=payload("heavy"))
+            assert response.status_code == 200
+            assert await stored_intensity() == "heavy"
+
+            # Omitted intensity preserves the stored value.
+            response = await client.put("/api/bots/rebalancer", json=payload())
+            assert response.status_code == 200
+            assert await stored_intensity() == "heavy"
+
+            # Unknown intensity is rejected, stored value untouched.
+            response = await client.put("/api/bots/rebalancer", json=payload("turbo"))
+            assert response.status_code == 400
+            assert await stored_intensity() == "heavy"
 
     @pytest.mark.asyncio
     async def test_save_rebalancer_sum_exceeds_max_returns_400(self, db_session):

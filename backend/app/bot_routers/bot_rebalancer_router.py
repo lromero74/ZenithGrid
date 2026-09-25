@@ -23,6 +23,7 @@ from app.bot_routers.bot_crud_router import sanitize_bot_response
 from app.database import get_db
 from app.models import Account, Bot, User
 from app.models.trading import BotRebalancerGroup
+from app.services.rebalance.adaptive_budgets import ADAPTIVE_INTENSITIES
 from app.services.rebalance.rebalancer_gates import is_rebalancer_gated, is_rebalancer_bot_overweight
 from app.services.account.account_access import accessible_accounts_filter
 
@@ -86,6 +87,7 @@ async def get_rebalancer_state(
             "overweight_tolerance_pct": group.overweight_tolerance_pct if group else 5.0,
             "enabled": group.enabled if group else True,
             "adaptive_enabled": bool(getattr(group, "adaptive_enabled", False)) if group else False,
+            "adaptive_intensity": (getattr(group, "adaptive_intensity", "medium") or "medium") if group else "medium",
             "bots": bot_list,
         })
     return result
@@ -151,6 +153,14 @@ async def save_rebalancer(
     group.enabled = True
     if payload.adaptive_enabled is not None:
         group.adaptive_enabled = payload.adaptive_enabled
+    if payload.adaptive_intensity is not None:
+        intensity = payload.adaptive_intensity.strip().lower()
+        if intensity not in ADAPTIVE_INTENSITIES:
+            raise HTTPException(
+                status_code=400,
+                detail=f"adaptive_intensity must be one of {', '.join(ADAPTIVE_INTENSITIES)}",
+            )
+        group.adaptive_intensity = intensity
 
     # Verify all bot IDs belong to this account and current user
     bot_ids = [s.bot_id for s in payload.bots]

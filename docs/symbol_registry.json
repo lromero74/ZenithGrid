@@ -4714,6 +4714,7 @@
       "adaptive_pass_due",
       "compute_adaptive_allocations",
       "maybe_run_adaptive_pass",
+      "normalize_adaptive_intensity",
       "reset_adaptive_pass_throttle",
       "run_adaptive_budget_pass",
       "run_due_adaptive_passes"

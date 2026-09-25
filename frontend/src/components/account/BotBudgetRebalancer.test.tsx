@@ -9,10 +9,14 @@ const { mockAddToast, mockConfirm } = vi.hoisted(() => ({
   mockConfirm: vi.fn(),
 }))
 
-vi.mock('../../services/botRebalancerApi', () => ({
-  getRebalancerState: vi.fn(),
-  saveRebalancerGroup: vi.fn(),
-}))
+vi.mock('../../services/botRebalancerApi', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../services/botRebalancerApi')>()
+  return {
+    ...actual,
+    getRebalancerState: vi.fn(),
+    saveRebalancerGroup: vi.fn(),
+  }
+})
 
 vi.mock('../../contexts/ConfirmContext', () => ({
   useConfirm: () => mockConfirm,
@@ -407,13 +411,14 @@ describe('BotBudgetRebalancer adaptive display', () => {
     vi.resetAllMocks()
   })
 
-  function adaptiveGroup(adaptive: boolean, busyLive: number, idleLive: number) {
+  function adaptiveGroup(adaptive: boolean, busyLive: number, idleLive: number, intensity?: string) {
     return [{
       base_currency: 'USDC',
       max_total_pct: 200,
       overweight_tolerance_pct: 5,
       enabled: true,
       adaptive_enabled: adaptive,
+      ...(intensity !== undefined ? { adaptive_intensity: intensity } : {}),
       bots: [
         {
           id: 1,
@@ -492,6 +497,39 @@ describe('BotBudgetRebalancer adaptive display', () => {
     await waitFor(() => expect(mockSaveRebalancerGroup).toHaveBeenCalledTimes(1))
     expect(mockSaveRebalancerGroup).toHaveBeenCalledWith(
       expect.objectContaining({ adaptive_enabled: true })
+    )
+  })
+
+  test('shows stored lend strength selected', async () => {
+    mockGetRebalancerState.mockResolvedValue(adaptiveGroup(true, 50, 50, 'heavy'))
+    render(<BotBudgetRebalancer accountId={1} />)
+    await expandUsdc()
+
+    expect(screen.getByRole('button', { name: 'Heavy' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('button', { name: 'Light' })).toHaveAttribute('aria-pressed', 'false')
+    expect(screen.getByRole('button', { name: 'Medium' })).toHaveAttribute('aria-pressed', 'false')
+  })
+
+  test('falls back to Medium when intensity is missing', async () => {
+    mockGetRebalancerState.mockResolvedValue(adaptiveGroup(true, 50, 50))
+    render(<BotBudgetRebalancer accountId={1} />)
+    await expandUsdc()
+
+    expect(screen.getByRole('button', { name: 'Medium' })).toHaveAttribute('aria-pressed', 'true')
+  })
+
+  test('changing strength persists through save', async () => {
+    mockGetRebalancerState.mockResolvedValue(adaptiveGroup(true, 50, 50))
+    mockSaveRebalancerGroup.mockResolvedValue([])
+    render(<BotBudgetRebalancer accountId={1} />)
+    await expandUsdc()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Heavy' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Save USDC Group' }))
+
+    await waitFor(() => expect(mockSaveRebalancerGroup).toHaveBeenCalledTimes(1))
+    expect(mockSaveRebalancerGroup).toHaveBeenCalledWith(
+      expect.objectContaining({ adaptive_intensity: 'heavy' })
     )
   })
 })
