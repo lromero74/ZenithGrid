@@ -80,6 +80,19 @@ never migrate against running consumers (the plan stops the schema consumers
 first); on any failed readiness gate, stop and report, leaving earlier
 services up.
 
+## Measured after the fixes (2026-09-25)
+
+v3.54.4 (O(1) capture accounting) and v3.54.5 (bisect window lookups)
+removed the two CPU amplifiers. On a fresh v3.54.5 trader: loop CPU mostly
+~25% (occasional transient spikes that drain), 0 reconnects, 1,990/1,990
+routes held with 0 lease losses, and evaluations clear (bot 39: 51 of 249
+pairs evaluated per candle ~40 min in, 69 still warming). Warmup is still
+slower than DEPLOYMENT.md's "~20–30 min": REST usage is ~90/min of 300,
+with repair spending ~70/min against a 284/min allowance, so repair
+throughput is bound by per-iteration processing in the shared Python
+process, not by the Coinbase budget. That is the case for moving the stream
+into its own (Rust) service rather than tuning the Python loop further.
+
 ## Delivery plan
 
 1. **Split the fedora unit (v3, small).** Replace `zenithgrid-local` with
